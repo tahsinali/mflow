@@ -3,7 +3,7 @@ import type { TaskFormProps } from '../types'
 import ChoiceSelect from '../fields/ChoiceSelect'
 
 export default function SieveSetupForm({ onSubmit, loading }: TaskFormProps) {
-  const [meshGrade, setMeshGrade] = useState('28')
+  const [meshGrade, setMeshGrade] = useState('40')
   return (
     <div className="space-y-3 mt-2">
       <ChoiceSelect label="Required mesh grade" value={meshGrade} options={['23', '28', '40', '120']} onChange={setMeshGrade} />
