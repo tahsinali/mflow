@@ -52,7 +52,12 @@ export default function TaskQueue() {
           <p className="text-xs text-gray-400">MFlow</p>
           <p className="font-semibold text-gray-900">{user?.displayName}</p>
         </div>
-        <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
+        <div className="flex items-center gap-2">
+          {['plant_manager', 'quality_manager'].includes(user?.role ?? '') && (
+            <a href="/config" className="text-sm text-blue-600 mr-3">Config</a>
+          )}
+          <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
+        </div>
       </div>
       <MillStatusBar />
 

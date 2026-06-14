@@ -1,0 +1,54 @@
+import { Router } from 'express'
+import ProductConfig from '../models/ProductConfig'
+import ConfigAuditLog from '../models/ConfigAuditLog'
+import { requireAuth } from '../middleware/auth'
+
+const router = Router()
+const MANAGER_ROLES = ['plant_manager', 'quality_manager']
+
+// List all product configs for the org
+router.get('/', requireAuth, async (_req, res) => {
+  const configs = await ProductConfig.find({ orgId: res.locals.orgId }).sort({ productKey: 1 })
+  res.json(configs)
+})
+
+// Get one product's config (used by Label Drums); 404 if unset
+router.get('/:productKey', requireAuth, async (req, res) => {
+  const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
+  if (!cfg) return res.status(404).json({ error: 'not_configured' })
+  res.json(cfg)
+})
+
+// Upsert kgPerDrum (manager only) + audit
+router.post('/:productKey', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const kgPerDrum = Number(req.body?.kgPerDrum)
+  if (!Number.isFinite(kgPerDrum) || kgPerDrum <= 0) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
+    await ProductConfig.findOneAndUpdate(
+      { orgId: res.locals.orgId, productKey: req.params.productKey },
+      { $set: { kgPerDrum, updatedBy: res.locals.uid } },
+      { upsert: true }
+    )
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
+      param: 'kgPerDrum', oldValue: existing?.kgPerDrum ?? null, newValue: kgPerDrum,
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[product-config update]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
+// Audit history for a product
+router.get('/:productKey/audit', requireAuth, async (req, res) => {
+  const log = await ConfigAuditLog.find({
+    orgId: res.locals.orgId, scope: 'product_config', key: req.params.productKey,
+  }).sort({ createdAt: -1 }).limit(50)
+  res.json(log)
+})
+
+export default router
