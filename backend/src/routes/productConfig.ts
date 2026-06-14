@@ -2,6 +2,7 @@ import { Router } from 'express'
 import ProductConfig from '../models/ProductConfig'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth } from '../middleware/auth'
+import { PSD_KEYS } from '../constants/psd'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'quality_manager']
@@ -49,6 +50,39 @@ router.get('/:productKey/audit', requireAuth, async (req, res) => {
     orgId: res.locals.orgId, scope: 'product_config', key: req.params.productKey,
   }).sort({ createdAt: -1 }).limit(50)
   res.json(log)
+})
+
+// Upsert psdSpec (manager only) + audit
+router.post('/:productKey/psd-spec', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const input = req.body?.psdSpec
+  if (!input || typeof input !== 'object') return res.status(400).json({ error: 'invalid_value' })
+  const psdSpec: Record<string, { min: number; max: number }> = {}
+  for (const key of PSD_KEYS) {
+    const min = Number(input[key]?.min)
+    const max = Number(input[key]?.max)
+    if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max < min) {
+      return res.status(400).json({ error: 'invalid_value', field: key })
+    }
+    psdSpec[key] = { min, max }
+  }
+  try {
+    const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
+    await ProductConfig.findOneAndUpdate(
+      { orgId: res.locals.orgId, productKey: req.params.productKey },
+      { $set: { psdSpec, updatedBy: res.locals.uid }, $setOnInsert: { kgPerDrum: existing?.kgPerDrum ?? 0 } },
+      { upsert: true }
+    )
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
+      param: 'psdSpec', oldValue: existing?.get('psdSpec') ?? null, newValue: psdSpec,
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[product-config psd update]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
 })
 
 export default router
