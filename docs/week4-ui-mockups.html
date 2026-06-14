@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MFlow — Week 4 UI Mockups</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background:#f9fafb; }
+  .phone { max-width: 420px; }
+  .seg-active { background:#16a34a; color:#fff; }
+  .seg-active-red { background:#dc2626; color:#fff; }
+</style>
+</head>
+<body class="text-gray-900">
+
+<div class="phone mx-auto pb-24">
+
+  <!-- Header (matches TaskQueue) -->
+  <div class="bg-white border-b px-4 py-3 flex items-center justify-between sticky top-0 z-10">
+    <div>
+      <p class="text-xs text-gray-400">MFlow · MOCKUP</p>
+      <p class="font-semibold text-gray-900">Week 4 — Siever + QM forms</p>
+    </div>
+    <button class="text-sm text-gray-400">Sign out</button>
+  </div>
+
+  <div class="p-4 space-y-3">
+    <p class="text-xs text-gray-400">These are static mockups for design review — not wired to the backend. Drum counter, yield %, and Reject/Fail → quarantine are interactive.</p>
+
+    <!-- ============ QM ============ -->
+    <h2 class="text-sm font-medium text-gray-500 uppercase tracking-wide pt-2">Quality Manager</h2>
+
+    <!-- Grain Inspection -->
+    <div class="border-l-4 border-l-orange-400 bg-orange-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour</p>
+      <p class="font-semibold">Grain Inspection</p>
+      <span class="inline-block mt-1 text-xs px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">In Progress</span>
+
+      <div class="mt-4 space-y-3">
+        <p class="text-xs font-medium text-gray-500">Record values — you decide the overall result</p>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="text-xs text-gray-600">Moisture %<input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="e.g. 11.5"></label>
+          <label class="text-xs text-gray-600">Foreign matter %<input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="e.g. 0.4"></label>
+          <label class="text-xs text-gray-600">Broken / damaged %<input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"></label>
+          <label class="text-xs text-gray-600">Live insects (count)<input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="0"></label>
+          <label class="text-xs text-gray-600">Weevilled %<input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"></label>
+          <label class="text-xs text-gray-600">Admixture %<input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"></label>
+          <label class="text-xs text-gray-600">Discoloured %<input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"></label>
+          <label class="text-xs text-gray-600">Bulk density (kg/L)<input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"></label>
+        </div>
+        <div>
+          <p class="text-xs text-gray-600 mb-1">Odour</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button class="seg-toggle border rounded-lg py-2 text-sm" data-group="odour">Normal</button>
+            <button class="seg-toggle border rounded-lg py-2 text-sm" data-group="odour">Musty</button>
+          </div>
+        </div>
+        <label class="block text-xs text-gray-600">Photo <span class="text-gray-300">(deferred — Week 4 has no photo upload)</span>
+          <button disabled class="mt-1 w-full border border-dashed border-gray-200 rounded-lg py-2 text-sm text-gray-300">+ Add photo (later)</button>
+        </label>
+        <div>
+          <p class="text-xs text-gray-600 mb-1">Overall result</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="setResult(this,'pass')" class="result border rounded-lg py-2.5 text-sm font-medium" data-card="grain">✓ Pass</button>
+            <button onclick="setResult(this,'reject')" class="result border rounded-lg py-2.5 text-sm font-medium" data-card="grain">✕ Reject</button>
+          </div>
+        </div>
+        <div data-banner="grain" class="hidden text-sm rounded-lg px-3 py-2"></div>
+        <button class="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Submit Inspection</button>
+      </div>
+    </div>
+
+    <!-- Flour Moisture Test -->
+    <div class="border-l-4 border-l-orange-400 bg-orange-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour</p>
+      <p class="font-semibold">Flour Moisture Test</p>
+      <span class="inline-block mt-1 text-xs px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">In Progress</span>
+      <div class="mt-4 space-y-3">
+        <label class="block text-xs text-gray-600">Moisture %
+          <input type="number" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-center text-lg" placeholder="e.g. 12.0">
+        </label>
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="setResult(this,'pass')" class="result border rounded-lg py-2.5 text-sm font-medium" data-card="moist">✓ Pass</button>
+          <button onclick="setResult(this,'reject')" class="result border rounded-lg py-2.5 text-sm font-medium" data-card="moist">✕ Fail</button>
+        </div>
+        <div data-banner="moist" class="hidden text-sm rounded-lg px-3 py-2"></div>
+        <button class="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Submit</button>
+      </div>
+    </div>
+
+    <!-- QC Gate 1 -->
+    <div class="border-l-4 border-l-orange-400 bg-orange-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour</p>
+      <p class="font-semibold">QC Gate 1</p>
+      <span class="inline-block mt-1 text-xs px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">In Progress</span>
+      <div class="mt-4 space-y-3">
+        <p class="text-xs font-medium text-gray-500">Confirm before release</p>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="rounded"> Moisture test passed</label>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="rounded"> PSD within spec</label>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="rounded"> No foreign matter observed</label>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="rounded"> Drums labelled correctly</label>
+        <label class="block text-xs text-gray-600">Note (optional)<input class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"></label>
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="setResult(this,'pass')" class="result border rounded-lg py-2.5 text-sm font-medium" data-card="qc1">✓ Release</button>
+          <button onclick="setResult(this,'reject')" class="result border rounded-lg py-2.5 text-sm font-medium" data-card="qc1">✕ Hold</button>
+        </div>
+        <div data-banner="qc1" class="hidden text-sm rounded-lg px-3 py-2"></div>
+        <button class="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Submit QC Gate</button>
+      </div>
+    </div>
+
+    <!-- ============ SIEVER ============ -->
+    <h2 class="text-sm font-medium text-gray-500 uppercase tracking-wide pt-2">Siever</h2>
+
+    <!-- Sieve Setup -->
+    <div class="border-l-4 border-l-orange-400 bg-orange-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour</p>
+      <p class="font-semibold">Sieve Setup</p>
+      <div class="mt-4 space-y-3">
+        <label class="block text-xs text-gray-600">Required mesh grade
+          <select class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <option>23</option><option selected>28</option><option>40</option><option>120</option>
+          </select>
+        </label>
+        <button class="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Confirm Setup</button>
+      </div>
+    </div>
+
+    <!-- Confirm Mesh Fitted -->
+    <div class="border-l-4 border-l-orange-400 bg-orange-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour</p>
+      <p class="font-semibold">Confirm Mesh Fitted</p>
+      <div class="mt-4 space-y-3">
+        <div class="bg-white rounded-lg p-3 text-center"><p class="text-xs text-gray-400">Required mesh</p><p class="text-2xl font-bold">28</p></div>
+        <p class="text-xs text-gray-600">Mesh integrity — inspect for tears</p>
+        <div class="grid grid-cols-2 gap-2">
+          <button class="seg-toggle border rounded-lg py-2 text-sm" data-group="mesh">✓ Intact</button>
+          <button class="seg-toggle border rounded-lg py-2 text-sm" data-group="mesh">✕ Torn</button>
+        </div>
+        <button class="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Confirm & Continue</button>
+      </div>
+    </div>
+
+    <!-- Pre-Run Clean -->
+    <div class="border-l-4 border-l-orange-400 bg-orange-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour</p>
+      <p class="font-semibold">Pre-Run Sieve Clean</p>
+      <div class="mt-4 space-y-2">
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="rounded"> Sieve body wiped down</label>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="rounded"> Mesh brushed clean</label>
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="rounded"> Collection tray cleared</label>
+        <p class="text-xs text-gray-300">Photo capture deferred to a later week</p>
+        <button class="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Mark Clean Done</button>
+      </div>
+    </div>
+
+    <!-- Label Flour Drums (interactive) -->
+    <div class="border-l-4 border-l-orange-400 bg-orange-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour · Lot RG-2406</p>
+      <p class="font-semibold">Label Flour Drums</p>
+      <div class="mt-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-sm text-gray-600">Full drums</span>
+          <div class="flex items-center gap-3">
+            <button onclick="drum(-1)" class="w-9 h-9 rounded-lg bg-gray-200 text-lg font-bold">−</button>
+            <span id="drumCount" class="text-xl font-bold w-8 text-center">0</span>
+            <button onclick="drum(1)" class="w-9 h-9 rounded-lg bg-blue-600 text-white text-lg font-bold">+</button>
+          </div>
+        </div>
+        <label class="block text-xs text-gray-600">Partial last drum (fraction 0–1)
+          <input id="partial" type="number" step="0.05" min="0" max="1" value="0" oninput="recalcKg()" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+        </label>
+        <div class="bg-white rounded-lg p-3 text-center">
+          <p class="text-xs text-gray-400">Calculated flour (Ragi · 60 kg per full drum, from config)</p>
+          <p class="text-2xl font-bold text-green-600"><span id="drumKg">0.0</span> kg</p>
+        </div>
+        <button class="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Save Drums</button>
+      </div>
+    </div>
+
+    <!-- Log Choker (interactive yield) -->
+    <div class="border-l-4 border-l-orange-400 bg-orange-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour</p>
+      <p class="font-semibold">Log Choker</p>
+      <div class="mt-4 space-y-3">
+        <p class="text-xs text-gray-500">Miller input: <b>95.0 kg</b> · Flour logged: <b>82.5 kg</b></p>
+        <label class="block text-xs text-gray-600">Choker output (kg)
+          <input id="choker" type="number" step="0.1" value="0" oninput="recalcYield()" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+        </label>
+        <div class="bg-white rounded-lg p-3 text-center">
+          <p class="text-xs text-gray-400">Yield % = (flour + choker) ÷ input</p>
+          <p class="text-2xl font-bold" id="yieldVal">86.8%</p>
+          <p id="yieldNote" class="text-xs text-gray-400"></p>
+        </div>
+        <button class="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium">Save Choker Log</button>
+      </div>
+    </div>
+
+    <!-- ============ PRODUCT CONFIG (manager-owned) ============ -->
+    <h2 class="text-sm font-medium text-gray-500 uppercase tracking-wide pt-2">Plant Manager / QM — Product Config</h2>
+    <div class="border-l-4 border-l-blue-400 bg-white rounded-lg p-4 shadow-sm">
+      <p class="font-semibold">Ragi Flour — Parameters</p>
+      <div class="mt-3 space-y-3">
+        <label class="block text-xs text-gray-600">kg per full drum
+          <input id="cfgKg" type="number" value="60" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+        </label>
+        <button onclick="askConfirm()" class="w-full bg-blue-600 text-white rounded-lg py-2.5 font-medium">Save change</button>
+        <div id="confirmBox" class="hidden bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm">
+          <p class="text-amber-800">Are you sure? Changing kg/drum affects all future drum→kg calculations for Ragi.</p>
+          <div class="grid grid-cols-2 gap-2 mt-2">
+            <button onclick="confirmSave()" class="bg-amber-600 text-white rounded-lg py-2 text-sm font-medium">Yes, change it</button>
+            <button onclick="document.getElementById('confirmBox').classList.add('hidden')" class="border rounded-lg py-2 text-sm">Cancel</button>
+          </div>
+        </div>
+        <div>
+          <p class="text-xs font-medium text-gray-500 mb-1">Change history (audit log)</p>
+          <ul id="auditLog" class="text-xs text-gray-500 space-y-1">
+            <li>60 kg/drum · set by Tahsin (plant_manager) · 14 Jun 2026</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Siever blocked when product unconfigured -->
+    <h2 class="text-sm font-medium text-gray-500 uppercase tracking-wide pt-2">Siever — product with no kg/drum set</h2>
+    <div class="border-l-4 border-l-gray-300 bg-white rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Bajra Flour</p>
+      <p class="font-semibold">Label Flour Drums</p>
+      <div class="mt-3 bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-600">
+        ⚠ kg/drum not set for Bajra Flour. Weigh a full drum of Bajra flour and ask your manager to configure it.
+      </div>
+    </div>
+
+    <!-- Quarantine state example -->
+    <h2 class="text-sm font-medium text-gray-500 uppercase tracking-wide pt-2">Quarantined job (what a FAIL produces)</h2>
+    <div class="border-l-4 border-l-red-500 bg-red-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour</p>
+      <p class="font-semibold text-red-700">Job on QC Hold — Quarantined</p>
+      <p class="text-sm text-gray-600 mt-1">Flour Moisture Test failed (13.8% > spec). Downstream tasks are locked. Disposition (discard / treat → re-test → release) is a separate feature — deferred.</p>
+      <span class="inline-block mt-2 text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700">qc_hold</span>
+    </div>
+
+    <!-- Manager view: held job with Close valve -->
+    <h2 class="text-sm font-medium text-gray-500 uppercase tracking-wide pt-2">Plant Manager — Held Jobs (the "Close" valve)</h2>
+    <div id="heldCard" class="border-l-4 border-l-red-500 bg-red-50 rounded-lg p-4 shadow-sm">
+      <p class="text-xs text-gray-400 mb-0.5">Ragi Flour · Job #1042</p>
+      <p class="font-semibold text-red-700">QC Hold — Quarantined</p>
+      <p class="text-sm text-gray-600 mt-1">Failed: Flour Moisture Test (13.8%). Held by Vedika (QM) · 14 Jun 2026.</p>
+      <span class="inline-block mt-2 text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700">qc_hold</span>
+      <div class="mt-3 space-y-2">
+        <p class="text-xs text-gray-500">Disposition of the quarantined flour (discard / treat → re-test → release) is a deferred feature. For now a manager can only close out the job; to keep producing, create a new job.</p>
+        <button onclick="document.getElementById('closeBox').classList.remove('hidden')" class="w-full border border-red-300 text-red-700 rounded-lg py-2.5 text-sm font-medium">Close held job</button>
+        <div id="closeBox" class="hidden bg-white border border-gray-200 rounded-lg p-3 space-y-2">
+          <label class="block text-xs text-gray-600">Reason (required)<input id="closeReason" class="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="e.g. discarded, restarting with new lot"></label>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="closeJob()" class="bg-red-600 text-white rounded-lg py-2 text-sm font-medium">Confirm close</button>
+            <button onclick="document.getElementById('closeBox').classList.add('hidden')" class="border rounded-lg py-2 text-sm">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- System mode + purge test data (plant_manager only) -->
+    <h2 class="text-sm font-medium text-gray-500 uppercase tracking-wide pt-2">Plant Manager — System Mode & Test Data</h2>
+    <div class="border-l-4 border-l-amber-400 bg-amber-50 rounded-lg p-4 shadow-sm">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="font-semibold text-amber-800">Mode: PILOT</p>
+          <p class="text-xs text-gray-600">All jobs created now are auto-marked as test data.</p>
+        </div>
+        <span class="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">pilot</span>
+      </div>
+      <button class="mt-3 w-full border border-amber-300 text-amber-800 rounded-lg py-2 text-sm font-medium">Go live (real data) →</button>
+      <p class="text-xs text-gray-400 mt-1">Flipping to live is a one-way, audited action — new jobs become real & protected.</p>
+    </div>
+
+    <div class="border-l-4 border-l-blue-400 bg-white rounded-lg p-4 shadow-sm">
+      <p class="font-semibold">Purge test data</p>
+      <p class="text-xs text-gray-600 mt-1">Deletes <b>only</b> jobs marked as test (and their tasks, drum/check records, and RTDB timers). Real data can never be touched.</p>
+      <div id="purgeStat" class="text-xs text-gray-500 mt-2">12 test jobs · 41 tasks will be removed.</div>
+      <button onclick="document.getElementById('purgeBox').classList.remove('hidden')" class="mt-3 w-full bg-red-600 text-white rounded-lg py-2.5 text-sm font-medium">Purge test data</button>
+      <div id="purgeBox" class="hidden bg-red-50 border border-red-200 rounded-lg p-3 mt-2 text-sm">
+        <p class="text-red-700">Delete all 12 test jobs and their records? This cannot be undone.</p>
+        <div class="grid grid-cols-2 gap-2 mt-2">
+          <button onclick="purgeDone()" class="bg-red-600 text-white rounded-lg py-2 text-sm font-medium">Yes, purge</button>
+          <button onclick="document.getElementById('purgeBox').classList.add('hidden')" class="border rounded-lg py-2 text-sm">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  const KG_PER_DRUM = 60, FLOUR = 82.5, INPUT = 95.0;  // Ragi = 60 kg/drum (from ProductConfig)
+  let drums = 0;
+  function drum(d){ drums = Math.max(0, drums + d); document.getElementById('drumCount').textContent = drums; recalcKg(); }
+  function recalcKg(){
+    const partial = parseFloat(document.getElementById('partial').value) || 0;
+    const kg = (drums + partial) * KG_PER_DRUM;
+    document.getElementById('drumKg').textContent = kg.toFixed(1);
+  }
+  function askConfirm(){ document.getElementById('confirmBox').classList.remove('hidden'); }
+  function confirmSave(){
+    const v = document.getElementById('cfgKg').value;
+    const li = document.createElement('li');
+    li.textContent = v + ' kg/drum · set by Tahsin (plant_manager) · just now';
+    document.getElementById('auditLog').prepend(li);
+    document.getElementById('confirmBox').classList.add('hidden');
+  }
+  function recalcYield(){
+    const choker = parseFloat(document.getElementById('choker').value) || 0;
+    const y = ((FLOUR + choker) / INPUT) * 100;
+    document.getElementById('yieldVal').textContent = y.toFixed(1) + '%';
+    const note = document.getElementById('yieldNote');
+    if (y < 80) { note.textContent = 'Below range — escalates to Plant Manager'; note.className='text-xs text-red-600'; }
+    else { note.textContent = 'Within expected range'; note.className='text-xs text-green-600'; }
+  }
+  // segmented toggles
+  document.querySelectorAll('.seg-toggle').forEach(b=>{
+    b.addEventListener('click',()=>{
+      document.querySelectorAll(`.seg-toggle[data-group="${b.dataset.group}"]`).forEach(x=>x.classList.remove('seg-active','seg-active-red'));
+      b.classList.add(b.textContent.includes('✕')||/Musty/.test(b.textContent)?'seg-active-red':'seg-active');
+    });
+  });
+  // overall result pass/fail
+  function setResult(btn, kind){
+    const card = btn.dataset.card;
+    document.querySelectorAll(`.result[data-card="${card}"]`).forEach(x=>x.classList.remove('seg-active','seg-active-red'));
+    btn.classList.add(kind==='pass'?'seg-active':'seg-active-red');
+    const banner = document.querySelector(`[data-banner="${card}"]`);
+    banner.classList.remove('hidden');
+    if(kind==='reject'){ banner.className='text-sm rounded-lg px-3 py-2 bg-red-100 text-red-700'; banner.textContent='⚠ Submitting will QUARANTINE the lot and halt the chain (qc_hold).'; }
+    else { banner.className='text-sm rounded-lg px-3 py-2 bg-green-100 text-green-700'; banner.textContent='✓ Pass — chain continues to the next task.'; }
+  }
+  function closeJob(){
+    const reason = document.getElementById('closeReason').value || '(no reason)';
+    const card = document.getElementById('heldCard');
+    card.className = 'border-l-4 border-l-gray-400 bg-gray-50 rounded-lg p-4 shadow-sm';
+    card.innerHTML = '<p class="text-xs text-gray-400 mb-0.5">Ragi Flour · Job #1042</p>'
+      + '<p class="font-semibold text-gray-700">Cancelled</p>'
+      + '<p class="text-sm text-gray-600 mt-1">Closed by Tahsin (plant_manager) · just now</p>'
+      + '<p class="text-xs text-gray-500 mt-1">Reason: ' + reason + '</p>'
+      + '<span class="inline-block mt-2 text-xs px-2 py-0.5 rounded-full bg-gray-200 text-gray-700">cancelled</span>';
+  }
+  function purgeDone(){
+    document.getElementById('purgeBox').classList.add('hidden');
+    document.getElementById('purgeStat').textContent = '✓ Purged. 0 test jobs remaining.';
+  }
+  recalcYield();
+</script>
+</body>
+</html>
