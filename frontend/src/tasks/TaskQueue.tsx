@@ -14,16 +14,41 @@ interface Task {
   completionData: Record<string, unknown>
 }
 
+interface Waiting {
+  jobId: string
+  product: string
+  jobStatus: string
+  waitingForRole: string | null
+  waitingForTask: string | null
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  plant_manager: 'Plant Manager',
+  ops_manager: 'Ops Manager',
+  quality_manager: 'Quality Manager',
+  supervisor: 'Supervisor',
+  inventory_manager: 'Inventory',
+  miller: 'Miller',
+  siever: 'Siever',
+  packer: 'Packer',
+  dispatcher: 'Dispatcher',
+}
+
 export default function TaskQueue() {
   const { user, logout } = useAuth()
   const [tasks, setTasks] = useState<Task[]>([])
+  const [waiting, setWaiting] = useState<Waiting[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const fetchTasks = async () => {
     try {
-      const data = await apiGet<Task[]>('/tasks/my')
+      const [data, wait] = await Promise.all([
+        apiGet<Task[]>('/tasks/my'),
+        apiGet<Waiting[]>('/tasks/waiting'),
+      ])
       setTasks(data)
+      setWaiting(wait)
       setError(null)
     } catch (err) {
       console.error(err)
@@ -72,16 +97,29 @@ export default function TaskQueue() {
           </div>
         )}
 
-        {!error && tasks.length === 0 && (
+        {tasks.map(task => (
+          <TaskCard key={task._id} task={task} onComplete={fetchTasks} />
+        ))}
+
+        {!error && waiting.map(w => (
+          <div key={w.jobId} className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
+            <p className="text-sm font-medium text-amber-800">
+              {w.jobStatus === 'qc_hold'
+                ? 'On quality hold'
+                : `Waiting for ${ROLE_LABELS[w.waitingForRole ?? ''] ?? 'another team'}`}
+            </p>
+            <p className="text-xs text-amber-700/80 mt-0.5">
+              {w.product} · your next step unlocks when they finish
+            </p>
+          </div>
+        ))}
+
+        {!error && tasks.length === 0 && waiting.length === 0 && (
           <div className="text-center py-12">
             <p className="text-gray-400">No tasks assigned</p>
             <p className="text-sm text-gray-300 mt-1">Check back soon</p>
           </div>
         )}
-
-        {tasks.map(task => (
-          <TaskCard key={task._id} task={task} onComplete={fetchTasks} />
-        ))}
       </div>
     </div>
   )

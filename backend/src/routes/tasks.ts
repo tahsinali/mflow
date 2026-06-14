@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import Task from '../models/Task'
+import ProductionJob from '../models/ProductionJob'
 import { startTask, completeTask } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 
@@ -13,6 +14,50 @@ router.get('/my', requireAuth, async (req, res) => {
     status: { $in: ['ready', 'in_progress'] },
   }).populate('jobId').sort({ sequence: 1 })
   res.json(tasks)
+})
+
+// Jobs where my role has upcoming (locked) work but nothing actionable yet —
+// surfaces "Waiting for <role>" instead of an empty queue. Workflow is linear by
+// sequence, so the lowest-sequence ready/in_progress task is who we're waiting on.
+router.get('/waiting', requireAuth, async (req, res) => {
+  const { orgId, role } = res.locals
+  const mine = await Task.find({
+    orgId,
+    roleRequired: role,
+    status: { $in: ['locked', 'ready', 'in_progress'] },
+  }).select('jobId status')
+
+  const actionable = new Set<string>()
+  const blocked = new Set<string>()
+  for (const t of mine) {
+    const jid = String(t.jobId)
+    if (t.status === 'ready' || t.status === 'in_progress') actionable.add(jid)
+    else blocked.add(jid)
+  }
+  const waitingJobIds = [...blocked].filter(jid => !actionable.has(jid))
+
+  const out = []
+  for (const jid of waitingJobIds) {
+    const job = await ProductionJob.findOne({
+      _id: jid,
+      orgId,
+      status: { $in: ['pending', 'in_progress', 'qc_hold'] },
+    }).select('product status')
+    if (!job) continue
+    const front = await Task.findOne({
+      orgId,
+      jobId: jid,
+      status: { $in: ['ready', 'in_progress'] },
+    }).sort({ sequence: 1 }).select('roleRequired taskType')
+    out.push({
+      jobId: jid,
+      product: job.get('product'),
+      jobStatus: job.get('status'),
+      waitingForRole: front?.roleRequired ?? null,
+      waitingForTask: front?.taskType ?? null,
+    })
+  }
+  res.json(out)
 })
 
 // All tasks for a job
