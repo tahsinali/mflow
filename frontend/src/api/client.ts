@@ -1,0 +1,29 @@
+import { auth } from '../firebase'
+
+const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000'
+
+async function getToken(): Promise<string> {
+  const user = auth.currentUser
+  if (!user) throw new Error('Not authenticated')
+  return user.getIdToken()
+}
+
+export async function apiGet<T>(path: string): Promise<T> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
+export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}

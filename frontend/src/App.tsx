@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import LoginPage from './auth/LoginPage'
 import ProtectedRoute from './auth/ProtectedRoute'
+import TaskQueue from './tasks/TaskQueue'
 
 function RoleRouter() {
   const { user } = useAuth()
@@ -40,7 +41,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/" element={<ProtectedRoute><RoleRouter /></ProtectedRoute>} />
-          <Route path="/tasks" element={<ProtectedRoute><PlaceholderPage title="Task Queue" /></ProtectedRoute>} />
+          <Route path="/tasks" element={<ProtectedRoute><TaskQueue /></ProtectedRoute>} />
           <Route path="/ops" element={<ProtectedRoute><PlaceholderPage title="Ops Manager" /></ProtectedRoute>} />
           <Route path="/quality" element={<ProtectedRoute><PlaceholderPage title="Quality Manager" /></ProtectedRoute>} />
           <Route path="/supervisor" element={<ProtectedRoute><PlaceholderPage title="Supervisor" /></ProtectedRoute>} />
