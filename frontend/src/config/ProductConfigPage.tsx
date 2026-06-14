@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import PsdSpecEditor from './PsdSpecEditor'
+import type { PsdSpec } from '../tasks/fields/psdFields'
 
-interface Cfg { _id: string; productKey: string; kgPerDrum: number; updatedBy: string }
-interface Audit { _id: string; oldValue: number | null; newValue: number; changedBy: string; createdAt: string }
+interface Cfg { _id: string; productKey: string; kgPerDrum: number; updatedBy: string; psdSpec?: PsdSpec }
+interface Audit { _id: string; param?: string; oldValue: unknown; newValue: unknown; changedBy: string; createdAt: string }
 
 export default function ProductConfigPage() {
   const { logout } = useAuth()
@@ -52,9 +54,12 @@ export default function ProductConfigPage() {
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="text-xs font-medium text-gray-500 mb-2">Configured products</p>
         {configs.map(c => (
-          <div key={c._id} className="flex justify-between items-center py-1 text-sm">
-            <span>{c.productKey} · <b>{c.kgPerDrum} kg/drum</b></span>
-            <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
+          <div key={c._id} className="py-2 text-sm border-t first:border-t-0">
+            <div className="flex justify-between items-center">
+              <span>{c.productKey} · <b>{c.kgPerDrum} kg/drum</b></span>
+              <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
+            </div>
+            {c.psdSpec && <PsdSpecEditor productKey={c.productKey} spec={c.psdSpec} onSaved={load} />}
           </div>
         ))}
         {configs.length === 0 && <p className="text-sm text-gray-400">None yet.</p>}
@@ -65,7 +70,9 @@ export default function ProductConfigPage() {
           <p className="text-xs font-medium text-gray-500 mb-2">Change history</p>
           <ul className="text-xs text-gray-500 space-y-1">
             {audit.map(a => (
-              <li key={a._id}>{a.newValue} kg/drum · by {a.changedBy} · {new Date(a.createdAt).toLocaleString()}</li>
+              <li key={a._id}>
+                {a.param === 'psdSpec' ? 'PSD ranges updated' : `${String(a.newValue)} kg/drum`} · by {a.changedBy} · {new Date(a.createdAt).toLocaleString()}
+              </li>
             ))}
           </ul>
         </div>
