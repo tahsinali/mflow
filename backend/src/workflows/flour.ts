@@ -26,8 +26,10 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'siever_confirm_mesh_fitted', roleRequired: 'siever', sequence: 11, dependsOn: ['siever_sieve_setup'], displayName: 'Confirm Mesh Fitted' },
   { taskType: 'siever_clean_sieve_pre_run', roleRequired: 'siever', sequence: 12, dependsOn: ['siever_confirm_mesh_fitted'], displayName: 'Pre-Run Sieve Clean' },
   { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run' },
-  { taskType: 'siever_label_flour_drums', roleRequired: 'siever', sequence: 14, dependsOn: ['siever_sieve_run'], displayName: 'Label Flour Drums' },
-  { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_label_flour_drums'], displayName: 'Log Choker Output' },
+  // Labelling runs in parallel with the sieve run — drums are labelled as they fill.
+  { taskType: 'siever_label_flour_drums', roleRequired: 'siever', sequence: 14, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Label Flour Drums' },
+  // Choker log needs both the run finished (final choker amount) and drums counted.
+  { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run', 'siever_label_flour_drums'], displayName: 'Log Choker Output' },
   { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Flour Moisture Test' },
   { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean' },
   // QC Gate 1
