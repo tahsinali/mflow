@@ -22,6 +22,12 @@ Living list of outstanding work, as of 2026-06-14 (branch `week4-siever-qm`).
   PSD/temperature work (we built only the QM bookend PSD). Extends the Week 3 mill-check RTDB
   timer/alert, NOT the task forms — its own effort.
 
+- [ ] **User management screen (plant manager).** Create users (email, name, role),
+  assign / change / remove roles, deactivate — replacing the seed-script-only user creation
+  today. Backend: Firebase Admin (`createUser` + `setCustomUserClaims`) + the Mongo `User` doc,
+  manager-only. Decisions for design: invite vs temp-password flow, role-change propagation
+  (custom-claim/token refresh), deactivate vs delete, audit of role changes.
+
 ## 3. Built — needs browser testing
 - [ ] **Sub-lot QC SP1** end-to-end: set lot size in Product Config (audit), log/edit/delete
   sub-lots on the Sieve Run task (siever), complete the run, role-guard (non-siever rejected).
