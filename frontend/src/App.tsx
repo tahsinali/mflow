@@ -4,12 +4,13 @@ import LoginPage from './auth/LoginPage'
 import ProtectedRoute from './auth/ProtectedRoute'
 import TaskQueue from './tasks/TaskQueue'
 import ProductConfigPage from './config/ProductConfigPage'
+import SystemAdminPage from './admin/SystemAdminPage'
 
 function RoleRouter() {
   const { user } = useAuth()
   if (!user) return null
   const roleRoutes: Record<string, string> = {
-    plant_manager: '/dashboard',
+    plant_manager: '/admin',
     ops_manager: '/ops',
     quality_manager: '/tasks',
     supervisor: '/tasks',
@@ -49,6 +50,7 @@ export default function App() {
           <Route path="/inventory" element={<ProtectedRoute><PlaceholderPage title="Inventory Manager" /></ProtectedRoute>} />
           <Route path="/dashboard" element={<ProtectedRoute><PlaceholderPage title="Plant Manager Dashboard" /></ProtectedRoute>} />
           <Route path="/config" element={<ProtectedRoute><ProductConfigPage /></ProtectedRoute>} />
+          <Route path="/admin" element={<ProtectedRoute><SystemAdminPage /></ProtectedRoute>} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>
