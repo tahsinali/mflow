@@ -5,8 +5,9 @@ import { priorBag, priorNum } from './prior'
 
 export default function LogChokerForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
+  const priorGrain = priorNum(prior, 'grainKg')
   const [flourKg, setFlourKg] = useState<number>(typeof prior.flourKg === 'number' ? prior.flourKg : 0)
-  const [inputKg, setInputKg] = useState<number | ''>(priorNum(prior, 'inputKg'))
+  const [grainKg, setGrainKg] = useState<number | ''>(priorGrain !== '' ? priorGrain : priorNum(prior, 'inputKg'))
   const [chokerKg, setChokerKg] = useState<number | ''>(priorNum(prior, 'chokerKg'))
 
   useEffect(() => {
@@ -16,31 +17,52 @@ export default function LogChokerForm({ task, onSubmit, loading }: TaskFormProps
         const drumsT = tasks.find(t => t.taskType === 'siever_label_flour_drums')
         const hopperT = tasks.find(t => t.taskType === 'miller_log_hopper_input')
         if (typeof drumsT?.completionData?.flourKg === 'number') setFlourKg(drumsT.completionData.flourKg as number)
-        if (typeof hopperT?.completionData?.totalKg === 'number') setInputKg(prev => prev === '' ? (hopperT.completionData.totalKg as number) : prev)
+        if (typeof hopperT?.completionData?.totalKg === 'number') setGrainKg(prev => prev === '' ? (hopperT.completionData.totalKg as number) : prev)
       }).catch(() => {})
   }, [task.jobId])
 
-  const inK = inputKg === '' ? 0 : Number(inputKg)
+  const grain = grainKg === '' ? 0 : Number(grainKg)
   const chK = chokerKg === '' ? 0 : Number(chokerKg)
-  const yieldPct = inK > 0 ? ((flourKg + chK) / inK) * 100 : 0
+  const lossKg = grain - flourKg - chK
+  const yieldPct = grain > 0 ? (flourKg / grain) * 100 : 0
+  const chokerPct = grain > 0 ? (chK / grain) * 100 : 0
+  const lossPct = grain > 0 ? (lossKg / grain) * 100 : 0
+  const reconciled = grain > 0 && Math.abs(lossPct) <= 1
+
+  const submit = () => {
+    if (grainKg === '' || chokerKg === '') return
+    onSubmit({
+      grainKg: grain, flourKg, chokerKg: chK,
+      yieldPct: Number(yieldPct.toFixed(2)), chokerPct: Number(chokerPct.toFixed(2)),
+      lossKg: Number(lossKg.toFixed(2)), lossPct: Number(lossPct.toFixed(2)),
+      reconciled, method: 'log_choker_form',
+    })
+  }
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs text-gray-500">Flour logged: <b>{flourKg.toFixed(1)} kg</b></p>
-      <label className="block text-xs text-gray-600">Miller input (kg)
-        <input type="number" step="0.1" value={inputKg} onChange={e => setInputKg(e.target.value === '' ? '' : Number(e.target.value))}
+      <p className="text-xs text-gray-500">Sieved flour (from drums): <b>{flourKg.toFixed(1)} kg</b></p>
+      <label className="block text-xs text-gray-600">Grain input (kg)
+        <input type="number" step="0.1" value={grainKg} onChange={e => setGrainKg(e.target.value === '' ? '' : Number(e.target.value))}
           className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
       </label>
       <label className="block text-xs text-gray-600">Choker output (kg)
         <input type="number" step="0.1" value={chokerKg} onChange={e => setChokerKg(e.target.value === '' ? '' : Number(e.target.value))}
           className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
       </label>
-      <div className="bg-white rounded-lg p-3 text-center">
-        <p className="text-xs text-gray-400">Yield % = (flour + choker) ÷ input</p>
-        <p className={`text-2xl font-bold ${yieldPct > 0 && yieldPct < 80 ? 'text-red-600' : 'text-green-600'}`}>{yieldPct.toFixed(1)}%</p>
+
+      <div className="bg-white rounded-lg p-3 shadow-sm space-y-1 text-sm">
+        <div className="flex justify-between"><span className="text-gray-500">Yield (flour ÷ grain)</span><b className="text-gray-900">{yieldPct.toFixed(1)}%</b></div>
+        <div className="flex justify-between"><span className="text-gray-500">Choker</span><b className="text-gray-900">{chokerPct.toFixed(1)}%</b></div>
+        <div className="flex justify-between"><span className="text-gray-500">Loss (grain − flour − choker)</span><b className="text-gray-900">{lossKg.toFixed(1)} kg · {lossPct.toFixed(1)}%</b></div>
       </div>
-      <button onClick={() => chokerKg !== '' && inputKg !== '' && onSubmit({ chokerKg: chK, flourKg, inputKg: inK, yieldPct: Number(yieldPct.toFixed(1)), method: 'log_choker_form' })}
-        disabled={loading || chokerKg === '' || inputKg === ''}
+
+      {grain > 0 && (reconciled
+        ? <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2">✓ Reconciles — flour + choker is within 1% of grain weight.</p>
+        : <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">⚠ Does not reconcile — off by {Math.abs(lossPct).toFixed(1)}% ({Math.abs(lossKg).toFixed(1)} kg). Check the weights.</p>
+      )}
+
+      <button onClick={submit} disabled={loading || grainKg === '' || chokerKg === ''}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Save Choker Log'}
       </button>
