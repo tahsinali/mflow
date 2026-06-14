@@ -9,10 +9,10 @@ export interface TaskTemplate {
 export const flourWorkflow: TaskTemplate[] = [
   // Grain inspection (first task — inventory receipt step removed; grain comes from the job target)
   { taskType: 'qm_grain_inspection', roleRequired: 'quality_manager', sequence: 2, dependsOn: [], displayName: 'Grain Inspection' },
-  // Milling
-  { taskType: 'miller_mill_setup', roleRequired: 'miller', sequence: 3, dependsOn: ['qm_grain_inspection'], displayName: 'Mill Setup' },
-  { taskType: 'miller_clean_mill_pre_run', roleRequired: 'miller', sequence: 4, dependsOn: ['miller_mill_setup'], displayName: 'Pre-Run Mill Clean' },
-  { taskType: 'miller_trial_run', roleRequired: 'miller', sequence: 5, dependsOn: ['miller_clean_mill_pre_run'], displayName: 'Trial Run (2kg)' },
+  // Milling — clean the mill first, then set it up.
+  { taskType: 'miller_clean_mill_pre_run', roleRequired: 'miller', sequence: 3, dependsOn: ['qm_grain_inspection'], displayName: 'Pre-Run Mill Clean' },
+  { taskType: 'miller_mill_setup', roleRequired: 'miller', sequence: 4, dependsOn: ['miller_clean_mill_pre_run'], displayName: 'Mill Setup' },
+  { taskType: 'miller_trial_run', roleRequired: 'miller', sequence: 5, dependsOn: ['miller_mill_setup'], displayName: 'Trial Run (2kg)' },
   { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['miller_trial_run'], displayName: 'Trial PSD Check' },
   { taskType: 'miller_log_hopper_input', roleRequired: 'miller', sequence: 7, dependsOn: ['qm_trial_psd_check'], displayName: 'Log Hopper Input' },
   { taskType: 'miller_full_milling_run', roleRequired: 'miller', sequence: 8, dependsOn: ['miller_log_hopper_input'], displayName: 'Full Milling Run' },
