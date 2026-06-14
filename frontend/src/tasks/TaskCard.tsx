@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import MillSetupForm from './MillSetupForm'
 import { useMillTimer } from '../miller/useMillTimer'
 import MillCountdown from '../miller/MillCountdown'
+import MillCheckAlert from '../miller/MillCheckAlert'
 
 interface Task {
   _id: string
@@ -53,7 +54,7 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
   const [millNumber, setMillNumber] = useState(1)
   const [timerExpired, setTimerExpired] = useState(false)
   const isMillingRun = task.taskType === 'miller_full_milling_run'
-  const { timer, startTimer, stopTimer } = useMillTimer(
+  const { timer, startTimer, resetTimer, stopTimer } = useMillTimer(
     user?.orgId ?? '',
     isMillingRun ? task._id : ''
   )
@@ -104,7 +105,18 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
   const isMillSetup = task.taskType === 'miller_mill_setup'
 
   return (
-    <div className={`border-l-4 ${statusColor} rounded-lg p-4 shadow-sm`}>
+    <>
+      {isMillingRun && timerExpired && task.status === 'in_progress' && timer && (
+        <MillCheckAlert
+          millNumber={timer.millNumber}
+          checkCount={timer.checkCount}
+          onSubmit={async (temperature) => {
+            await resetTimer(temperature)
+            setTimerExpired(false)
+          }}
+        />
+      )}
+      <div className={`border-l-4 ${statusColor} rounded-lg p-4 shadow-sm`}>
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>
           <p className="text-xs text-gray-400 mb-0.5">{product}</p>
@@ -182,6 +194,7 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
           )}
         </div>
       )}
-    </div>
+      </div>
+    </>
   )
 }
