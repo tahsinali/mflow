@@ -28,6 +28,27 @@ Living list of outstanding work, as of 2026-06-14 (branch `week4-siever-qm`).
   manager-only. Decisions for design: invite vs temp-password flow, role-change propagation
   (custom-claim/token refresh), deactivate vs delete, audit of role changes.
 
+- [ ] **Multi-mill milling subsystem (MAJOR — design next session).** A job runs on many mills
+  concurrently. Mill count configurable (seed 10, max 20). Each mill is a first-class record with
+  its own lifecycle: **setup → trial → QM PSD approval → running → stopped**. **Mid-run add**: the
+  miller can bring a mill online anytime (e.g. start mill #7 while #1–4 run), and it gets its own
+  setup + PSD. **Continuous per-mill hopper loading** — miller logs sack counts into whichever mill
+  as he loads. **Job milled total = sum of hopper loads across all mills** at "milling complete".
+  - Structurally parallels the **sub-lot subsystem**: parallel records + operator management UI +
+    per-item QM approval queue. Replaces today's single-machine linear milling steps (mill setup,
+    trial run, trial PSD, log hopper, full milling run).
+  - **Overlaps to reconcile:** sub-lot **SP2** (same per-item QM-approval pattern); the Week 3
+    **mill-check timer** (already per-mill — attach it to these mill records); the **miller in-run
+    fineness/temp** item (per-mill, during the run).
+  - Suggested decomposition: **MM1** mill records + miller management UI; **MM2** per-mill QM PSD
+    approval queue; **MM3** mill-check timer integration + milled-total aggregation.
+  - This is what the **continuous Log Hopper Input** folds into (per-mill loading), so that paused
+    item is subsumed here — don't build it standalone.
+- [ ] **Expiry-today alert ribbon (small, paused mid-build).** Under "My Tasks", show a red ribbon
+  when any of the user's tasks belong to a job whose `expiryDate` is today or overdue — helpful when
+  the queue has many tasks. (Half-started edit was reverted for a clean tree; ~15 lines in
+  `TaskQueue.tsx`.)
+
 ## 3. Built — needs browser testing
 - [ ] **Sub-lot QC SP1** end-to-end: set lot size in Product Config (audit), log/edit/delete
   sub-lots on the Sieve Run task (siever), complete the run, role-guard (non-siever rejected).
