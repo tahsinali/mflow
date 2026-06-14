@@ -72,8 +72,8 @@ for it. While the task is `in_progress`:
   (`{ subLotCount, totalDrums, method: 'sieve_run_form' }`).
 
 This keeps logging where it physically happens — during the run — and leaves the task-completion
-mechanics unchanged. **Label Flour Drums (#14), Log Choker (#15), the moisture test, and QC Gate 1
-are all untouched in SP1.**
+mechanics unchanged. **(Post-SP1 update: the redundant Label Flour Drums stage was removed — sub-lots
+now carry the drum counts — and Log Choker sources sieved-flour kg from the sub-lots.)**
 
 ## Backend
 
@@ -107,7 +107,8 @@ logged server-side. The `pending`-only guard means correction degrades safely on
 
 ## Out of scope (SP1)
 - Any QC disposition of sub-lots (release/hold/quarantine) — that's SP2.
-- Removing/replacing Label Flour Drums, Log Choker, moisture, or QC Gate 1 — SP2/SP3.
+- Removing/replacing Log Choker, moisture, or QC Gate 1 — SP2/SP3. (Label Flour Drums has since
+  been removed — superseded by sub-lot drum counts.)
 - Per-sub-lot packing — SP3 keeps packing batched.
 
 ## Testing
