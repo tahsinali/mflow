@@ -1,0 +1,15 @@
+export interface Task {
+  _id: string
+  taskType: string
+  roleRequired: string
+  status: string
+  sequence: number
+  jobId: { _id: string; product: string; grainVariety?: string } | null
+  completionData: Record<string, unknown>
+}
+
+export interface TaskFormProps {
+  task: Task
+  onSubmit: (completionData: Record<string, unknown>) => void
+  loading: boolean
+}

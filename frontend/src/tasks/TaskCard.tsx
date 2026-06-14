@@ -1,20 +1,11 @@
 import { useState } from 'react'
 import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import MillSetupForm from './MillSetupForm'
 import { useMillTimer } from '../miller/useMillTimer'
 import MillCountdown from '../miller/MillCountdown'
 import MillCheckAlert from '../miller/MillCheckAlert'
-
-interface Task {
-  _id: string
-  taskType: string
-  roleRequired: string
-  status: string
-  sequence: number
-  jobId: { _id: string; product: string } | null
-  completionData: Record<string, unknown>
-}
+import { TASK_FORMS } from './taskForms'
+import type { Task } from './types'
 
 const TASK_DISPLAY: Record<string, string> = {
   inv_receive_grain: 'Receive Grain Delivery',
@@ -102,8 +93,6 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
     ? 'border-l-orange-400 bg-orange-50'
     : 'border-l-blue-400 bg-white'
 
-  const isMillSetup = task.taskType === 'miller_mill_setup'
-
   return (
     <>
       {isMillingRun && timerExpired && task.status === 'in_progress' && timer && (
@@ -157,32 +146,34 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
               </button>
             </div>
           )}
-          {task.status === 'in_progress' && (
-            isMillSetup ? (
-              <MillSetupForm
-                loading={loading}
-                onSubmit={(data) => handleTapDone({ ...data, method: 'mill_setup_form' })}
-              />
-            ) : isMillingRun ? (
-              <div className="space-y-3">
-                {timer && timer.status === 'active' && (
-                  <MillCountdown
-                    dueAt={timer.dueAt}
-                    onExpired={() => setTimerExpired(true)}
-                  />
-                )}
-                {!timer && (
-                  <p className="text-xs text-gray-400 text-center">Starting timer…</p>
-                )}
-                <button
-                  onClick={() => handleTapDone({ method: 'milling_complete', checkCount: timer?.checkCount ?? 0 })}
-                  disabled={loading}
-                  className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50"
-                >
-                  {loading ? 'Saving…' : 'Milling Complete'}
-                </button>
-              </div>
-            ) : (
+          {task.status === 'in_progress' && (() => {
+            const FormComp = TASK_FORMS[task.taskType]
+            if (FormComp) {
+              return <FormComp task={task} loading={loading} onSubmit={(data) => handleTapDone(data)} />
+            }
+            if (isMillingRun) {
+              return (
+                <div className="space-y-3">
+                  {timer && timer.status === 'active' && (
+                    <MillCountdown
+                      dueAt={timer.dueAt}
+                      onExpired={() => setTimerExpired(true)}
+                    />
+                  )}
+                  {!timer && (
+                    <p className="text-xs text-gray-400 text-center">Starting timer…</p>
+                  )}
+                  <button
+                    onClick={() => handleTapDone({ method: 'milling_complete', checkCount: timer?.checkCount ?? 0 })}
+                    disabled={loading}
+                    className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50"
+                  >
+                    {loading ? 'Saving…' : 'Milling Complete'}
+                  </button>
+                </div>
+              )
+            }
+            return (
               <button
                 onClick={() => handleTapDone()}
                 disabled={loading}
@@ -191,7 +182,7 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
                 {loading ? 'Saving…' : 'Mark Done'}
               </button>
             )
-          )}
+          })()}
         </div>
       )}
       </div>

@@ -1,24 +1,14 @@
 import { useState } from 'react'
+import type { TaskFormProps } from './types'
 
-interface MillSetupData {
-  millNumber: number
-  stoneGapMm: number
-  rpm: number
-}
-
-interface Props {
-  onSubmit: (data: MillSetupData) => void
-  loading: boolean
-}
-
-export default function MillSetupForm({ onSubmit, loading }: Props) {
+export default function MillSetupForm({ onSubmit, loading }: TaskFormProps) {
   const [millNumber, setMillNumber] = useState(1)
   const [stoneGapMm, setStoneGapMm] = useState<number | ''>('')
   const [rpm, setRpm] = useState<number | ''>('')
 
   const handleSubmit = () => {
     if (stoneGapMm === '' || rpm === '') return
-    onSubmit({ millNumber, stoneGapMm: Number(stoneGapMm), rpm: Number(rpm) })
+    onSubmit({ millNumber, stoneGapMm: Number(stoneGapMm), rpm: Number(rpm), method: 'mill_setup_form' })
   }
 
   return (
