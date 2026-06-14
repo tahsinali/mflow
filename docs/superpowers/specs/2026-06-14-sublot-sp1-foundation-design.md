@@ -35,7 +35,7 @@ New collection `sublots`:
   index: number,            // 1,2,3… per job (server-assigned = existing count + 1)
   drumCount: number,        // drums in this sub-lot (defaults to lot size, editable)
   quality: 'normal' | 'coarse' | 'fine',
-  notes: string,            // required when quality !== 'normal'
+  notes: string,            // optional free-text (default '')
   status: 'pending',        // SP1 only sets 'pending'; SP2 adds 'released' | 'held'
   createdBy: string,        // res.locals.uid
   createdAt, updatedAt,     // timestamps
@@ -60,7 +60,7 @@ for it. While the task is `in_progress`:
 - On open it fetches the job's product config (for the default `drumCount` = lot size) and the
   existing sub-lots for the job (`GET`), shown as a running list (`#1 · 2 drums · Normal`, …).
 - An **"Add sub-lot"** sub-form: `drumCount` (number, prefilled to lot size, editable),
-  **Normal / Coarse / Fine** toggle, and a **notes** field that is required when not Normal.
+  **Normal / Coarse / Fine** toggle, and an **optional notes** field (shown for Coarse/Fine).
   Submitting it `POST`s a `SubLot` and refreshes the list. It does **not** complete the task.
 - A separate **"Complete Sieve Run"** button completes the task as today (via the existing
   `onSubmit`/`completeTask` path), with a small summary `completionData`
@@ -75,7 +75,7 @@ are all untouched in SP1.**
 New `routes/sublots.ts` mounted at `/sublots`:
 - **`POST /sublots`** — body `{ jobId, drumCount, quality, notes }`. `requireAuth`, role must be
   `siever`. Validates: job exists and belongs to `res.locals.orgId`; `drumCount` finite > 0;
-  `quality ∈ {normal,coarse,fine}`; `notes` non-empty when quality ≠ normal. Assigns
+  `quality ∈ {normal,coarse,fine}`; `notes` is optional. Assigns
   `index = (count of sub-lots for job) + 1`, `status: 'pending'`, `createdBy = res.locals.uid`,
   `orgId = res.locals.orgId`. Field allowlist only (no `...req.body`).
 - **`GET /sublots?jobId=`** — `requireAuth`, returns the job's sub-lots (org-scoped) sorted by
@@ -108,8 +108,8 @@ logged server-side. The `pending`-only guard means correction degrades safely on
 ## Testing
 No automated framework — verify via `tsc --noEmit` (both ends) + `vite build` + manual:
 - Set lot size in Product Config; confirm audit entry.
-- Start Sieve Run as siever; add several sub-lots (default drum count = lot size; notes required
-  when Coarse/Fine); confirm they list with incrementing `index` and persist (DB / refetch).
+- Start Sieve Run as siever; add several sub-lots (default drum count = lot size; notes optional
+  even for Coarse/Fine); confirm they list with incrementing `index` and persist (DB / refetch).
 - Edit a sub-lot (change quality/drumCount/notes) → persists; delete one → removed, gap left in
   indexes, others unchanged.
 - Complete Sieve Run; confirm the task completes and the rest of the chain is unchanged.

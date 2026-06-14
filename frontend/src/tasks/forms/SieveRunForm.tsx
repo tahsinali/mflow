@@ -33,7 +33,7 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
 
   const startAdd = () => { setEditing('new'); setDrumCount(lotSize); setQuality('normal'); setNotes('') }
   const startEdit = (l: SubLot) => { setEditing(l._id); setDrumCount(l.drumCount); setQuality(l.quality); setNotes(l.notes) }
-  const valid = drumCount !== '' && Number(drumCount) > 0 && (quality === 'normal' || notes.trim() !== '')
+  const valid = drumCount !== '' && Number(drumCount) > 0
 
   const save = async () => {
     if (!valid) return
@@ -90,7 +90,7 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
             </div>
           </div>
           {quality !== 'normal' && (
-            <label className="block text-xs text-gray-600">Notes (required)
+            <label className="block text-xs text-gray-600">Notes (optional)
               <input value={notes} onChange={e => setNotes(e.target.value)}
                 className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
             </label>

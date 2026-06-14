@@ -14,7 +14,6 @@ function validate(body: unknown): { drumCount: number; quality: 'normal' | 'coar
   const notes = typeof b.notes === 'string' ? b.notes.trim() : ''
   if (!Number.isFinite(drumCount) || drumCount <= 0) return null
   if (!QUALITIES.includes(quality)) return null
-  if (quality !== 'normal' && notes.length === 0) return null
   return { drumCount, quality: quality as 'normal' | 'coarse' | 'fine', notes }
 }
 
