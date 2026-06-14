@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import MillSetupForm from './MillSetupForm'
+import { useMillTimer } from '../miller/useMillTimer'
+import MillCountdown from '../miller/MillCountdown'
 
 interface Task {
   _id: string
@@ -48,6 +50,13 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [millNumber, setMillNumber] = useState(1)
+  const [timerExpired, setTimerExpired] = useState(false)
+  const isMillingRun = task.taskType === 'miller_full_milling_run'
+  const { timer, startTimer, stopTimer } = useMillTimer(
+    user?.orgId ?? '',
+    isMillingRun ? task._id : ''
+  )
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
@@ -56,6 +65,14 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
     setLoading(true)
     try {
       await apiPost(`/tasks/${task._id}/start`, { userName: user?.displayName })
+      if (isMillingRun && user) {
+        await startTimer({
+          jobId: task.jobId?._id ?? '',
+          millNumber,
+          millerUid: user.uid,
+          millerName: user.displayName,
+        })
+      }
       onComplete()
     } catch (err) {
       console.error('Failed to start task', err)
@@ -67,6 +84,7 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
   const handleTapDone = async (completionData: Record<string, unknown> = { method: 'tap_done' }) => {
     setLoading(true)
     try {
+      if (isMillingRun) await stopTimer()
       await apiPost(`/tasks/${task._id}/complete`, {
         completionData,
         userName: user?.displayName,
@@ -103,13 +121,29 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
       {expanded && (
         <div className="mt-4 space-y-2">
           {task.status === 'ready' && (
-            <button
-              onClick={handleStart}
-              disabled={loading}
-              className="w-full bg-blue-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50"
-            >
-              {loading ? 'Starting…' : 'Start Task'}
-            </button>
+            <div className="space-y-3">
+              {isMillingRun && (
+                <div>
+                  <label className="text-xs font-medium text-gray-600 block mb-1">Mill Number</label>
+                  <select
+                    value={millNumber}
+                    onChange={e => setMillNumber(Number(e.target.value))}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+                  >
+                    {[1, 2, 3, 4, 5].map(n => (
+                      <option key={n} value={n}>Mill {n}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button
+                onClick={handleStart}
+                disabled={loading}
+                className="w-full bg-blue-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50"
+              >
+                {loading ? 'Starting…' : isMillingRun ? 'Start Milling Run' : 'Start Task'}
+              </button>
+            </div>
           )}
           {task.status === 'in_progress' && (
             isMillSetup ? (
@@ -117,6 +151,25 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
                 loading={loading}
                 onSubmit={(data) => handleTapDone({ ...data, method: 'mill_setup_form' })}
               />
+            ) : isMillingRun ? (
+              <div className="space-y-3">
+                {timer && timer.status === 'active' && (
+                  <MillCountdown
+                    dueAt={timer.dueAt}
+                    onExpired={() => setTimerExpired(true)}
+                  />
+                )}
+                {!timer && (
+                  <p className="text-xs text-gray-400 text-center">Starting timer…</p>
+                )}
+                <button
+                  onClick={() => handleTapDone({ method: 'milling_complete', checkCount: timer?.checkCount ?? 0 })}
+                  disabled={loading}
+                  className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50"
+                >
+                  {loading ? 'Saving…' : 'Milling Complete'}
+                </button>
+              </div>
             ) : (
               <button
                 onClick={() => handleTapDone()}
