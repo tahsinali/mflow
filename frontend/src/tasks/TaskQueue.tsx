@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
+import MillStatusBar from '../miller/MillStatusBar'
 
 interface Task {
   _id: string
@@ -53,6 +54,7 @@ export default function TaskQueue() {
         </div>
         <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
       </div>
+      <MillStatusBar />
 
       <div className="p-4 space-y-3">
         <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
