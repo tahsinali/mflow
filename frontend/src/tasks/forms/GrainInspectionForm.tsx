@@ -1,16 +1,17 @@
 import { useState } from 'react'
 import type { TaskFormProps } from '../types'
 import NumberField from '../fields/NumberField'
+import { priorBag, priorNum, priorEnum } from './prior'
 
 type Num = number | ''
+const NUM_KEYS = ['moisture', 'foreignMatter', 'broken', 'liveInsects', 'weevilled', 'admixture', 'discoloured', 'bulkDensity'] as const
 
-export default function GrainInspectionForm({ onSubmit, loading }: TaskFormProps) {
-  const [v, setV] = useState<Record<string, Num>>({
-    moisture: '', foreignMatter: '', broken: '', liveInsects: '',
-    weevilled: '', admixture: '', discoloured: '', bulkDensity: '',
-  })
-  const [odour, setOdour] = useState<'normal' | 'musty' | null>(null)
-  const [result, setResult] = useState<'pass' | 'fail' | null>(null)
+export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFormProps) {
+  const prior = priorBag(task)
+  const [v, setV] = useState<Record<string, Num>>(() =>
+    Object.fromEntries(NUM_KEYS.map(k => [k, priorNum(prior, k)])) as Record<string, Num>)
+  const [odour, setOdour] = useState<'normal' | 'musty' | null>(priorEnum(prior, 'odour', ['normal', 'musty'] as const))
+  const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
   const set = (k: string) => (val: Num) => setV(prev => ({ ...prev, [k]: val }))
 
   const fields: [string, string][] = [

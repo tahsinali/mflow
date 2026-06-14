@@ -4,18 +4,20 @@ import ChecklistField from '../fields/ChecklistField'
 import PassFailToggle from '../fields/PassFailToggle'
 import PSDTable from '../fields/PSDTable'
 import { apiGet } from '../../api/client'
-import { evaluatePSD, emptyPsdValues } from '../fields/psdFields'
+import { evaluatePSD } from '../fields/psdFields'
 import type { PsdSpec, PsdValues } from '../fields/psdFields'
+import { priorBag, priorChecks, priorStr, priorEnum, priorPsdValues } from './prior'
 
 const CHECKS = ['Moisture test passed', 'No foreign matter observed', 'Drums labelled correctly']
 
 export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) {
   const productKey = task.jobId?.grainVariety ?? ''
+  const prior = priorBag(task)
   const [spec, setSpec] = useState<PsdSpec | null>(null)
-  const [values, setValues] = useState<PsdValues>(emptyPsdValues())
-  const [checks, setChecks] = useState<Record<string, boolean>>({})
-  const [note, setNote] = useState('')
-  const [result, setResult] = useState<'pass' | 'fail' | null>(null)
+  const [values, setValues] = useState<PsdValues>(priorPsdValues(prior))
+  const [checks, setChecks] = useState<Record<string, boolean>>(priorChecks(prior))
+  const [note, setNote] = useState(priorStr(prior, 'note'))
+  const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
 
   useEffect(() => {
     if (!productKey) return
@@ -25,9 +27,7 @@ export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) 
 
   const e = spec ? evaluatePSD(spec, values) : null
   const psdComplete = !spec || !!e?.complete
-  // Only a conflict when PSD is fully entered — partial data has no meaningful result.
   const conflict = !!e && e.complete && result !== null && (result === 'pass') !== (e.psdResult === 'pass')
-  // A note is required to release/hold without full PSD, or when overriding the PSD result.
   const needsNote = result !== null && (!psdComplete || conflict)
   const canSubmit = !!result && (!needsNote || note.trim().length > 0)
 

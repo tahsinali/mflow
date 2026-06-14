@@ -2,17 +2,19 @@ import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet } from '../../api/client'
 import PSDTable from '../fields/PSDTable'
-import { evaluatePSD, emptyPsdValues } from '../fields/psdFields'
+import { evaluatePSD } from '../fields/psdFields'
 import type { PsdSpec, PsdValues } from '../fields/psdFields'
+import { priorBag, priorEnum, priorStr, priorPsdValues } from './prior'
 
 export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps) {
   const productKey = task.jobId?.grainVariety ?? ''
+  const prior = priorBag(task)
   const [spec, setSpec] = useState<PsdSpec | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'unset'>(productKey ? 'loading' : 'unset')
-  const [values, setValues] = useState<PsdValues>(emptyPsdValues())
-  const [override, setOverride] = useState<'pass' | 'fail' | null>(null)
-  const [notTested, setNotTested] = useState(false)
-  const [note, setNote] = useState('')
+  const [values, setValues] = useState<PsdValues>(priorPsdValues(prior))
+  const [override, setOverride] = useState<'pass' | 'fail' | null>(prior.overridden === true ? priorEnum(prior, 'result', ['pass', 'fail'] as const) : null)
+  const [notTested, setNotTested] = useState<boolean>(prior.notTested === true)
+  const [note, setNote] = useState<string>(priorStr(prior, 'notes'))
 
   useEffect(() => {
     if (!productKey) return
