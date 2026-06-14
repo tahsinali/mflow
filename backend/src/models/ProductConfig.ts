@@ -6,6 +6,7 @@ const ProductConfigSchema = new mongoose.Schema({
   productKey: { type: String, required: true },   // grainVariety, e.g. 'ragi'
   kgPerDrum: { type: Number, required: true },
   psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },
+  lotSizeDrums: { type: Number, default: 2 },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })
 

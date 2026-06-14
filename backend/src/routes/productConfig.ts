@@ -85,4 +85,28 @@ router.post('/:productKey/psd-spec', requireAuth, async (req, res) => {
   }
 })
 
+// Upsert lotSizeDrums (manager only) + audit
+router.post('/:productKey/lot-size', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const lotSizeDrums = Number(req.body?.lotSizeDrums)
+  if (!Number.isFinite(lotSizeDrums) || lotSizeDrums <= 0) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
+    await ProductConfig.findOneAndUpdate(
+      { orgId: res.locals.orgId, productKey: req.params.productKey },
+      { $set: { lotSizeDrums, updatedBy: res.locals.uid }, $setOnInsert: { kgPerDrum: existing?.kgPerDrum ?? 0 } },
+      { upsert: true }
+    )
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
+      param: 'lotSizeDrums', oldValue: existing?.get('lotSizeDrums') ?? null, newValue: lotSizeDrums,
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[product-config lot-size update]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
 export default router
