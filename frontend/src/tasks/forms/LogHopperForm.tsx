@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import type { TaskFormProps } from '../types'
+import { priorBag, priorNum } from './prior'
 
-export default function LogHopperForm({ onSubmit, loading }: TaskFormProps) {
-  const [sacks, setSacks] = useState<number | ''>('')
-  const [kgPerSack, setKgPerSack] = useState<number | ''>(30)
+export default function LogHopperForm({ task, onSubmit, loading }: TaskFormProps) {
+  const prior = priorBag(task)
+  const [sacks, setSacks] = useState<number | ''>(priorNum(prior, 'sacks'))
+  const [kgPerSack, setKgPerSack] = useState<number | ''>(priorNum(prior, 'kgPerSack', 30))
 
   const totalKg = (sacks === '' ? 0 : Number(sacks)) * (kgPerSack === '' ? 0 : Number(kgPerSack))
   const canSubmit = sacks !== '' && Number(sacks) > 0 && kgPerSack !== '' && Number(kgPerSack) > 0

@@ -1,14 +1,17 @@
 import { useState } from 'react'
 import type { TaskFormProps } from '../types'
+import { priorBag, priorStr } from './prior'
 
 const NOT_DONE_REASONS = [
   'Not required — same grain will be milled next',
   'Not done — other issue',
 ]
 
-export default function MillPostCleanForm({ onSubmit, loading }: TaskFormProps) {
-  const [mode, setMode] = useState<'done' | 'not_done' | null>(null)
-  const [reason, setReason] = useState('')
+export default function MillPostCleanForm({ task, onSubmit, loading }: TaskFormProps) {
+  const prior = priorBag(task)
+  const initMode: 'done' | 'not_done' | null = prior.done === true ? 'done' : prior.done === false ? 'not_done' : null
+  const [mode, setMode] = useState<'done' | 'not_done' | null>(initMode)
+  const [reason, setReason] = useState(priorStr(prior, 'reason'))
 
   const canSubmit = mode === 'done' || (mode === 'not_done' && reason !== '')
 
