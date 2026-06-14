@@ -3,6 +3,8 @@ import express from 'express'
 import cors from 'cors'
 import { connectDB } from './db'
 import usersRouter from './routes/users'
+import jobsRouter from './routes/jobs'
+import tasksRouter from './routes/tasks'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
@@ -21,6 +23,8 @@ app.use(express.json())
 
 app.get('/health', (_, res) => res.json({ ok: true }))
 app.use('/api/users', usersRouter)
+app.use('/api/jobs', jobsRouter)
+app.use('/api/tasks', tasksRouter)
 
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {
