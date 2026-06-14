@@ -25,7 +25,8 @@ async function seed() {
     { email: 'shobhit@millstory.in', displayName: 'Shobhit', role: 'ops_manager' },
     { email: 'vedika@millstory.in', displayName: 'Vedika', role: 'quality_manager' },
     { email: 'sonu@millstory.in', displayName: 'Sonu', role: 'supervisor' },
-    { email: 'raja@millstory.in', displayName: 'Raja', role: 'miller' },
+    { email: 'raja@millstory.in', displayName: 'Raja', role: 'supervisor' },
+    { email: 'miller@millstory.in', displayName: 'Miller', role: 'miller' },
   ] as const
 
   for (const u of users) {
