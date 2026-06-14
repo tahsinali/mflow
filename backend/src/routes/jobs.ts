@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import mongoose from 'mongoose'
 import ProductionJob from '../models/ProductionJob'
+import Organization from '../models/Organization'
 import Equipment from '../models/Equipment'
 import { createTasksForJob } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
@@ -49,6 +50,9 @@ router.post('/', requireAuth, async (req, res) => {
       if (!equip) return res.status(400).json({ error: 'Equipment not found' })
     }
 
+    const org = await Organization.findOne({ slug: res.locals.orgId })
+    const isTest = (org?.settings?.mode ?? 'pilot') === 'pilot'
+
     const job = await ProductionJob.create({
       product,
       productCategory,
@@ -63,6 +67,7 @@ router.post('/', requireAuth, async (req, res) => {
       grainVariety,
       orgId: res.locals.orgId,
       createdBy: res.locals.uid,
+      isTest,
     })
     await createTasksForJob(job._id.toString(), res.locals.orgId, job.productCategory)
     res.json(job)

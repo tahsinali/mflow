@@ -1,5 +1,12 @@
 import Task from '../models/Task'
+import ProductionJob from '../models/ProductionJob'
 import { flourWorkflow, TaskTemplate } from '../workflows/flour'
+
+const GATING_TASK_TYPES = new Set([
+  'qm_grain_inspection',
+  'qm_flour_moisture_test',
+  'qm_qc_gate_1',
+])
 
 const workflowMap: Record<string, TaskTemplate[]> = {
   flour: flourWorkflow,
@@ -81,6 +88,17 @@ export async function completeTask(taskId: string, completionData: Record<string
     { $set: { status: 'done', completedAt: now, durationMinutes, completionData } }
   )
   if (!updated) throw new Error('Task completion failed — state changed concurrently')
+
+  // Quality gate: a failing gating task quarantines the job and halts the chain.
+  if (GATING_TASK_TYPES.has(task.taskType) && completionData.result === 'fail') {
+    await ProductionJob.findByIdAndUpdate(task.jobId, {
+      status: 'qc_hold',
+      holdReason: `${task.taskType} failed`,
+      heldByTask: task._id,
+      heldAt: now,
+    })
+    return
+  }
 
   // Unlock tasks whose all dependencies are now done
   const allJobTasks = await Task.find({ jobId: task.jobId })
