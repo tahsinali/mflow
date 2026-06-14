@@ -1,0 +1,84 @@
+import Task from '../models/Task'
+import { flourWorkflow, TaskTemplate } from '../workflows/flour'
+
+const workflowMap: Record<string, TaskTemplate[]> = {
+  flour: flourWorkflow,
+}
+
+export async function createTasksForJob(jobId: string, orgId: string, productCategory: string) {
+  const template = workflowMap[productCategory]
+  if (!template) throw new Error(`No workflow for category: ${productCategory}`)
+
+  const createdTasks = await Task.insertMany(
+    template.map(t => ({
+      orgId,
+      jobId,
+      taskType: t.taskType,
+      roleRequired: t.roleRequired,
+      sequence: t.sequence,
+      status: 'locked',
+      dependsOn: [],
+      completionData: {},
+    }))
+  )
+
+  // Build taskType → _id map
+  const typeToId = new Map(createdTasks.map(t => [t.taskType, t._id]))
+
+  // Wire dependencies
+  for (let i = 0; i < template.length; i++) {
+    const depIds = template[i].dependsOn
+      .map(depType => typeToId.get(depType))
+      .filter(Boolean)
+
+    await Task.findByIdAndUpdate(createdTasks[i]._id, { dependsOn: depIds })
+  }
+
+  // Unlock tasks with no dependencies (root tasks)
+  const rootTasks = createdTasks.filter((_, i) => template[i].dependsOn.length === 0)
+  for (const task of rootTasks) {
+    await Task.findByIdAndUpdate(task._id, { status: 'ready', readyAt: new Date() })
+  }
+
+  return createdTasks
+}
+
+export async function startTask(taskId: string, userId: string, userName: string) {
+  await Task.findByIdAndUpdate(taskId, {
+    status: 'in_progress',
+    assignedTo: userId,
+    assignedToName: userName,
+    startedAt: new Date(),
+  })
+}
+
+export async function completeTask(taskId: string, completionData: Record<string, unknown>, userId: string, userName: string) {
+  const task = await Task.findById(taskId)
+  if (!task) throw new Error('Task not found')
+  if (task.assignedTo !== userId) throw new Error('Not assigned to you')
+
+  const now = new Date()
+  const durationMinutes = task.startedAt
+    ? Math.round((now.getTime() - task.startedAt.getTime()) / 60000)
+    : 0
+
+  await Task.findByIdAndUpdate(taskId, {
+    status: 'done',
+    completedAt: now,
+    durationMinutes,
+    completionData,
+  })
+
+  // Unlock tasks whose all dependencies are now done
+  const allJobTasks = await Task.find({ jobId: task.jobId })
+  const doneTasks = new Set(allJobTasks.filter(t => t.status === 'done').map(t => t._id.toString()))
+  doneTasks.add(taskId)
+
+  for (const jobTask of allJobTasks) {
+    if (jobTask.status !== 'locked') continue
+    const allDepsDone = jobTask.dependsOn.every(depId => doneTasks.has(depId.toString()))
+    if (allDepsDone) {
+      await Task.findByIdAndUpdate(jobTask._id, { status: 'ready', readyAt: new Date() })
+    }
+  }
+}
