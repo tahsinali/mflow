@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import MillSetupForm from './MillSetupForm'
 
 interface Task {
   _id: string
@@ -63,11 +64,11 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
     }
   }
 
-  const handleTapDone = async () => {
+  const handleTapDone = async (completionData: Record<string, unknown> = { method: 'tap_done' }) => {
     setLoading(true)
     try {
       await apiPost(`/tasks/${task._id}/complete`, {
-        completionData: { method: 'tap_done' },
+        completionData,
         userName: user?.displayName,
       })
       onComplete()
@@ -81,6 +82,8 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
   const statusColor = task.status === 'in_progress'
     ? 'border-l-orange-400 bg-orange-50'
     : 'border-l-blue-400 bg-white'
+
+  const isMillSetup = task.taskType === 'miller_mill_setup'
 
   return (
     <div className={`border-l-4 ${statusColor} rounded-lg p-4 shadow-sm`}>
@@ -109,13 +112,20 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
             </button>
           )}
           {task.status === 'in_progress' && (
-            <button
-              onClick={handleTapDone}
-              disabled={loading}
-              className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50"
-            >
-              {loading ? 'Saving…' : 'Mark Done'}
-            </button>
+            isMillSetup ? (
+              <MillSetupForm
+                loading={loading}
+                onSubmit={(data) => handleTapDone({ ...data, method: 'mill_setup_form' })}
+              />
+            ) : (
+              <button
+                onClick={() => handleTapDone()}
+                disabled={loading}
+                className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50"
+              >
+                {loading ? 'Saving…' : 'Mark Done'}
+              </button>
+            )
           )}
         </div>
       )}
