@@ -20,7 +20,9 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'miller_full_milling_run', roleRequired: 'miller', sequence: 8, dependsOn: ['miller_log_hopper_input'], displayName: 'Full Milling Run' },
   { taskType: 'miller_clean_mill_post_run', roleRequired: 'miller', sequence: 9, dependsOn: ['miller_full_milling_run'], displayName: 'Post-Run Mill Clean' },
   // Sieving
-  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['miller_clean_mill_post_run'], displayName: 'Sieve Setup' },
+  // Depends on the milling run (not the miller's post-run clean) so sieving can
+  // start as soon as flour is available, in parallel with mill cleanup.
+  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['miller_full_milling_run'], displayName: 'Sieve Setup' },
   { taskType: 'siever_confirm_mesh_fitted', roleRequired: 'siever', sequence: 11, dependsOn: ['siever_sieve_setup'], displayName: 'Confirm Mesh Fitted' },
   { taskType: 'siever_clean_sieve_pre_run', roleRequired: 'siever', sequence: 12, dependsOn: ['siever_confirm_mesh_fitted'], displayName: 'Pre-Run Sieve Clean' },
   { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run' },
