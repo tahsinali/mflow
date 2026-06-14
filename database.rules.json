@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "timers": {
+      "$orgId": {
+        ".read": "auth != null && auth.token.orgId === $orgId",
+        "$taskId": {
+          ".write": "auth != null && auth.token.orgId === $orgId && newData.child('millerUid').val() === auth.uid",
+          ".validate": "newData.hasChildren(['jobId', 'millNumber', 'millerUid', 'millerName', 'startedAt', 'dueAt', 'checkCount', 'status'])",
+          "millerUid": { ".validate": "newData.val() === auth.uid" },
+          "status": { ".validate": "newData.val() === 'active' || newData.val() === 'checked' || newData.val() === 'stopped'" }
+        }
+      }
+    }
+  }
+}
