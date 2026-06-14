@@ -17,6 +17,8 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
   const productKey = task.jobId?.grainVariety ?? ''
   const jobId = task.jobId?._id ?? ''
   const [lotSize, setLotSize] = useState(2)
+  const [kgPerDrum, setKgPerDrum] = useState(0)
+  const [totalToSieve, setTotalToSieve] = useState<number | null>(null)
   const [lots, setLots] = useState<SubLot[]>([])
   const [editing, setEditing] = useState<string | null>(null) // sub-lot _id, or 'new', or null
   const [drumCount, setDrumCount] = useState<number | ''>('')
@@ -26,7 +28,13 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
 
   const loadLots = () => { if (jobId) apiGet<SubLot[]>(`/sublots?jobId=${jobId}`).then(setLots).catch(() => {}) }
   useEffect(() => {
-    if (productKey) apiGet<{ lotSizeDrums?: number }>(`/product-config/${productKey}`).then(c => setLotSize(c.lotSizeDrums ?? 2)).catch(() => {})
+    if (productKey) apiGet<{ lotSizeDrums?: number; kgPerDrum?: number }>(`/product-config/${productKey}`)
+      .then(c => { setLotSize(c.lotSizeDrums ?? 2); setKgPerDrum(c.kgPerDrum ?? 0) }).catch(() => {})
+    if (jobId) apiGet<{ taskType: string; completionData: Record<string, unknown> }[]>(`/tasks/job/${jobId}`)
+      .then(tasks => {
+        const hopper = tasks.find(t => t.taskType === 'miller_log_hopper_input')
+        if (typeof hopper?.completionData?.totalKg === 'number') setTotalToSieve(hopper.completionData.totalKg as number)
+      }).catch(() => {})
     loadLots()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey, jobId])
@@ -53,9 +61,26 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
   }
 
   const totalDrums = lots.reduce((s, l) => s + l.drumCount, 0)
+  const sievedKg = totalDrums * kgPerDrum
+  const remaining = totalToSieve !== null ? Math.max(0, totalToSieve - sievedKg) : null
+  const pct = totalToSieve && totalToSieve > 0 ? Math.min(100, (sievedKg / totalToSieve) * 100) : 0
 
   return (
     <div className="space-y-3 mt-2">
+      {totalToSieve !== null ? (
+        <div className="bg-white rounded-lg p-3 shadow-sm">
+          <div className="flex justify-between text-xs text-gray-600 mb-1">
+            <span>Sieved <b className="text-gray-900">{sievedKg.toFixed(0)} kg</b> of {totalToSieve.toFixed(0)} kg</span>
+            <span className="text-gray-500">{remaining!.toFixed(0)} kg left</span>
+          </div>
+          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+            <div className="h-full bg-green-500" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-gray-400">Total to sieve not available (miller hopper input not logged).</p>
+      )}
+
       <div className="flex items-center justify-between">
         <p className="text-xs font-medium text-gray-500">Sub-lots ({lots.length} · {totalDrums} drums)</p>
         {editing === null && <button type="button" onClick={startAdd} className="text-sm text-blue-600">+ Add sub-lot</button>}

@@ -57,8 +57,13 @@ Config screen gains an editable **lot size (drums)** field, manager-only and aud
 `siever_sieve_run` (#13) is currently a plain mark-done task. SP1 registers a **`SieveRunForm`**
 for it. While the task is `in_progress`:
 
-- On open it fetches the job's product config (for the default `drumCount` = lot size) and the
-  existing sub-lots for the job (`GET`), shown as a running list (`#1 · 2 drums · Normal`, …).
+- On open it fetches the job's product config (for the default `drumCount` = lot size and
+  `kgPerDrum`), the milling phase's hopper input (`miller_log_hopper_input.completionData.totalKg`
+  = total flour to sieve), and the existing sub-lots (`GET`), shown as a running list
+  (`#1 · 2 drums · Normal`, …).
+- A **progress header** shows sieved vs total: `sieved = totalDrums × kgPerDrum`, against the
+  hopper `totalKg`, with remaining and a bar. If the hopper input wasn't logged, it shows a
+  "not available" note instead.
 - An **"Add sub-lot"** sub-form: `drumCount` (number, prefilled to lot size, editable),
   **Normal / Coarse / Fine** toggle, and an **optional notes** field (shown for Coarse/Fine).
   Submitting it `POST`s a `SubLot` and refreshes the list. It does **not** complete the task.
