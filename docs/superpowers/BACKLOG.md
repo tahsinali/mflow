@@ -1,6 +1,6 @@
 # MFlow — Pending Items / Backlog
 
-Living list of outstanding work, as of 2026-06-14 (branch `week4-siever-qm`).
+Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
 
 ## 1. Designed, plan ready — not yet built
 - (none — SP1 built; see section 3 for testing)
