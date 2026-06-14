@@ -62,8 +62,9 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
 
   const totalDrums = lots.reduce((s, l) => s + l.drumCount, 0)
   const sievedKg = totalDrums * kgPerDrum
-  const remaining = totalToSieve !== null ? Math.max(0, totalToSieve - sievedKg) : null
-  const pct = totalToSieve && totalToSieve > 0 ? Math.min(100, (sievedKg / totalToSieve) * 100) : 0
+  const remaining = totalToSieve !== null ? totalToSieve - sievedKg : null // can go negative
+  const overflow = totalToSieve !== null && remaining! < 0
+  const barPct = totalToSieve && totalToSieve > 0 ? Math.min(100, (sievedKg / totalToSieve) * 100) : 0
 
   return (
     <div className="space-y-3 mt-2">
@@ -71,11 +72,19 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
         <div className="bg-white rounded-lg p-3 shadow-sm">
           <div className="flex justify-between text-xs text-gray-600 mb-1">
             <span>Sieved <b className="text-gray-900">{sievedKg.toFixed(0)} kg</b> of {totalToSieve.toFixed(0)} kg</span>
-            <span className="text-gray-500">{remaining!.toFixed(0)} kg left</span>
+            <span className={overflow ? 'text-red-600 font-medium' : 'text-gray-500'}>
+              {overflow ? `over by ${Math.abs(remaining!).toFixed(0)} kg` : `${remaining!.toFixed(0)} kg left`}
+            </span>
           </div>
           <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-            <div className="h-full bg-green-500" style={{ width: `${pct}%` }} />
+            <div className={`h-full ${overflow ? 'bg-red-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} />
           </div>
+          {overflow && (
+            <p className="text-xs text-red-700 mt-2">
+              ⚠ Sieved exceeds grain input by {Math.abs(remaining!).toFixed(0)} kg. Grain may be under-logged
+              (milled off-system?) or a sub-lot is wrong. Not blocked — flag for the QM.
+            </p>
+          )}
         </div>
       ) : (
         <p className="text-xs text-gray-400">Total to sieve not available (miller hopper input not logged).</p>
