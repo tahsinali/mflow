@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import PsdSpecEditor from './PsdSpecEditor'
+import LotSizeEditor from './LotSizeEditor'
 import type { PsdSpec } from '../tasks/fields/psdFields'
 
-interface Cfg { _id: string; productKey: string; kgPerDrum: number; updatedBy: string; psdSpec?: PsdSpec }
+interface Cfg { _id: string; productKey: string; kgPerDrum: number; updatedBy: string; psdSpec?: PsdSpec; lotSizeDrums?: number }
 interface Audit { _id: string; param?: string; oldValue: unknown; newValue: unknown; changedBy: string; createdAt: string }
 
 export default function ProductConfigPage() {
@@ -60,6 +61,7 @@ export default function ProductConfigPage() {
               <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
             </div>
             {c.psdSpec && <PsdSpecEditor productKey={c.productKey} spec={c.psdSpec} onSaved={load} />}
+            {typeof c.lotSizeDrums === 'number' && <LotSizeEditor productKey={c.productKey} value={c.lotSizeDrums} onSaved={load} />}
           </div>
         ))}
         {configs.length === 0 && <p className="text-sm text-gray-400">None yet.</p>}
@@ -71,7 +73,7 @@ export default function ProductConfigPage() {
           <ul className="text-xs text-gray-500 space-y-1">
             {audit.map(a => (
               <li key={a._id}>
-                {a.param === 'psdSpec' ? 'PSD ranges updated' : `${String(a.newValue)} kg/drum`} · by {a.changedBy} · {new Date(a.createdAt).toLocaleString()}
+                {a.param === 'psdSpec' ? 'PSD ranges updated' : a.param === 'lotSizeDrums' ? `Lot size → ${String(a.newValue)} drums` : `${String(a.newValue)} kg/drum`} · by {a.changedBy} · {new Date(a.createdAt).toLocaleString()}
               </li>
             ))}
           </ul>
