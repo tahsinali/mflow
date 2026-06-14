@@ -1,0 +1,30 @@
+import mongoose from 'mongoose'
+
+const OrgSchema = new mongoose.Schema({
+  name: { type: String, required: true },
+  slug: { type: String, required: true, unique: true },
+  type: { type: String, enum: ['platform_admin', 'standard'], default: 'standard' },
+  branding: {
+    appName: { type: String, default: 'MFlow' },
+    logoUrl: String,
+    primaryColor: { type: String, default: '#2563eb' },
+  },
+  productCategories: [{ type: String, enum: ['flour', 'spice', 'mix'] }],
+  subscriptionTier: { type: String, enum: ['starter', 'growth', 'enterprise'], default: 'starter' },
+  settings: {
+    timezone: { type: String, default: 'Asia/Kolkata' },
+    currency: { type: String, default: 'INR' },
+    drumVolumeLitres: Number,
+    weeklyMaintenanceDay: String,
+    millCheckIntervalMinutes: { type: Number, default: 45 },
+    psdCheckIntervalHours: { type: Number, default: 2 },
+    hygieneCheckIntervalMinutes: { type: Number, default: 90 },
+    hygieneEscalationMinutes: { type: Number, default: 30 },
+    absenteeismGracePeriodMinutes: { type: Number, default: 30 },
+    jobAtRiskHoursBeforeDeadline: { type: Number, default: 4 },
+    poEmailAddress: String,
+  },
+  isActive: { type: Boolean, default: true },
+}, { timestamps: true })
+
+export default mongoose.model('Organization', OrgSchema)

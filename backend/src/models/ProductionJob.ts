@@ -1,0 +1,35 @@
+import mongoose from 'mongoose'
+
+const ProductionJobSchema = new mongoose.Schema({
+  orgId: { type: String, required: true, index: true },
+  product: { type: String, required: true },
+  productCategory: { type: String, enum: ['flour', 'spice', 'mix'], required: true },
+  qty: { type: Number, required: true },
+  unit: { type: String, default: 'kg' },
+  status: {
+    type: String,
+    enum: ['pending', 'in_progress', 'qc_hold', 'completed', 'cancelled'],
+    default: 'pending'
+  },
+  priority: { type: String, enum: ['urgent', 'normal', 'low'], default: 'normal' },
+  deliveryDeadline: { type: Date, required: true },
+  plannedDate: Date,
+  plannedEquipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },
+  batchCode: String,
+  mfgDate: Date,
+  expiryDate: Date,
+  batchCodeReleasedBy: String,
+  batchCodeReleasedAt: Date,
+  batchCodeApproved: { type: Boolean, default: false },
+  batchCodePhotoUrl: String,
+  clientName: String,
+  poNumber: String,
+  grainVariety: String,
+  materialLots: [{
+    materialLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialLot' },
+    qtyUsedKg: Number,
+  }],
+  createdBy: { type: String, required: true },
+}, { timestamps: true })
+
+export default mongoose.model('ProductionJob', ProductionJobSchema)
