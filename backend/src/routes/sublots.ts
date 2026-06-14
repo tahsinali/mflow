@@ -1,0 +1,83 @@
+import { Router } from 'express'
+import mongoose from 'mongoose'
+import SubLot from '../models/SubLot'
+import ProductionJob from '../models/ProductionJob'
+import { requireAuth } from '../middleware/auth'
+
+const router = Router()
+const QUALITIES = ['normal', 'coarse', 'fine']
+
+function validate(body: unknown): { drumCount: number; quality: 'normal' | 'coarse' | 'fine'; notes: string } | null {
+  const b = (body ?? {}) as Record<string, unknown>
+  const drumCount = Number(b.drumCount)
+  const quality = String(b.quality)
+  const notes = typeof b.notes === 'string' ? b.notes.trim() : ''
+  if (!Number.isFinite(drumCount) || drumCount <= 0) return null
+  if (!QUALITIES.includes(quality)) return null
+  if (quality !== 'normal' && notes.length === 0) return null
+  return { drumCount, quality: quality as 'normal' | 'coarse' | 'fine', notes }
+}
+
+// List sub-lots for a job
+router.get('/', requireAuth, async (req, res) => {
+  const jobId = req.query.jobId as string
+  if (!jobId) return res.status(400).json({ error: 'missing_jobId' })
+  const lots = await SubLot.find({ orgId: res.locals.orgId, jobId }).sort({ index: 1 })
+  res.json(lots)
+})
+
+// Create a sub-lot (siever only)
+router.post('/', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'siever') return res.status(403).json({ error: 'forbidden' })
+  const fields = validate(req.body)
+  if (!fields) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const jobId = new mongoose.Types.ObjectId(String(req.body?.jobId))
+    const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId })
+    if (!job) return res.status(404).json({ error: 'job_not_found' })
+    const count = await SubLot.countDocuments({ orgId: res.locals.orgId, jobId: job._id })
+    const lot = await SubLot.create({
+      orgId: res.locals.orgId, jobId: job._id, index: count + 1,
+      drumCount: fields.drumCount, quality: fields.quality, notes: fields.notes,
+      status: 'pending', createdBy: res.locals.uid,
+    })
+    res.json(lot)
+  } catch (err) {
+    console.error('[sublot create]', err)
+    res.status(400).json({ error: 'sublot_create_failed' })
+  }
+})
+
+// Edit a pending sub-lot (siever only)
+router.patch('/:id', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'siever') return res.status(403).json({ error: 'forbidden' })
+  const fields = validate(req.body)
+  if (!fields) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const updated = await SubLot.findOneAndUpdate(
+      { _id: req.params.id, orgId: res.locals.orgId, status: 'pending' },
+      { $set: { drumCount: fields.drumCount, quality: fields.quality, notes: fields.notes } },
+      { new: true }
+    )
+    if (!updated) return res.status(404).json({ error: 'not_found_or_locked' })
+    res.json(updated)
+  } catch (err) {
+    console.error('[sublot update]', err)
+    res.status(400).json({ error: 'sublot_update_failed' })
+  }
+})
+
+// Delete a pending sub-lot (siever only)
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'siever') return res.status(403).json({ error: 'forbidden' })
+  try {
+    const deleted = await SubLot.findOneAndDelete({ _id: req.params.id, orgId: res.locals.orgId, status: 'pending' })
+    if (!deleted) return res.status(404).json({ error: 'not_found_or_locked' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[sublot delete]', err)
+    res.status(400).json({ error: 'sublot_delete_failed' })
+  }
+})
+
+export default router

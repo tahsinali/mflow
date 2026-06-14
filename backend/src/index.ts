@@ -7,6 +7,7 @@ import jobsRouter from './routes/jobs'
 import tasksRouter from './routes/tasks'
 import productConfigRouter from './routes/productConfig'
 import adminRouter from './routes/admin'
+import subLotsRouter from './routes/sublots'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
@@ -29,6 +30,7 @@ app.use('/api/jobs', jobsRouter)
 app.use('/api/tasks', tasksRouter)
 app.use('/api/product-config', productConfigRouter)
 app.use('/api/admin', adminRouter)
+app.use('/api/sublots', subLotsRouter)
 
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {
