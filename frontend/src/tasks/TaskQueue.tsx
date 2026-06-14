@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
 import { TASK_DISPLAY } from './TaskCard'
 import MillStatusBar from '../miller/MillStatusBar'
+import Logo from '../components/Logo'
 
 interface Task {
   _id: string
@@ -89,7 +90,7 @@ export default function TaskQueue() {
     <div className="min-h-screen bg-gray-50">
       <div className="bg-white border-b px-4 py-3 flex items-center justify-between sticky top-0">
         <div>
-          <p className="text-xs text-gray-400">MFlow</p>
+          <Logo className="h-6 mb-0.5" />
           <p className="font-semibold text-gray-900">{user?.displayName}</p>
         </div>
         <div className="flex items-center gap-2">

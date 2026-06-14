@@ -8,7 +8,6 @@ import { TASK_FORMS } from './taskForms'
 import type { Task } from './types'
 
 export const TASK_DISPLAY: Record<string, string> = {
-  inv_receive_grain: 'Receive Grain Delivery',
   qm_grain_inspection: 'Grain Inspection',
   miller_mill_setup: 'Mill Setup',
   miller_clean_mill_pre_run: 'Pre-Run Mill Clean',
@@ -51,6 +50,14 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
+
+  const job = task.jobId
+  const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
+  const jobMeta = job ? [
+    job.qty != null ? `${job.qty} ${job.unit ?? 'kg'}` : '',
+    job.expiryDate ? `exp ${fmtDate(job.expiryDate)}` : '',
+    job.clientName || '',
+  ].filter(Boolean).join(' · ') : ''
 
   const handleStart = async () => {
     setLoading(true)
@@ -108,6 +115,7 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>
           <p className="text-xs text-gray-400 mb-0.5">{product}</p>
+          {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>
           <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
             task.status === 'in_progress' ? 'bg-orange-100 text-orange-700' : 'bg-blue-100 text-blue-700'

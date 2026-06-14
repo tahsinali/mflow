@@ -4,6 +4,9 @@ import { priorBag, priorNum } from './prior'
 
 export default function LogHopperForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
+  const job = task.jobId
+  const target = typeof job?.qty === 'number' ? job.qty : null
+  const grainToTake = target != null ? Math.ceil(target * 1.05) : null
   const [sacks, setSacks] = useState<number | ''>(priorNum(prior, 'sacks'))
   const [kgPerSack, setKgPerSack] = useState<number | ''>(priorNum(prior, 'kgPerSack', 30))
 
@@ -12,6 +15,11 @@ export default function LogHopperForm({ task, onSubmit, loading }: TaskFormProps
 
   return (
     <div className="space-y-3 mt-2">
+      {grainToTake != null && (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-800">
+          Produce <b>{target} {job?.unit ?? 'kg'} {job?.product}</b> → take <b>≈ {grainToTake} kg grain</b> (target × 1.05)
+        </div>
+      )}
       <label className="block text-xs text-gray-600">Number of grain sacks
         <input type="number" step="1" min="0" value={sacks}
           onChange={e => setSacks(e.target.value === '' ? '' : Number(e.target.value))}

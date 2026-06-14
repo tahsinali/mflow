@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
-interface Job { _id: string; product: string; holdReason?: string }
+interface Job { _id: string; product: string; holdReason?: string; qty?: number; unit?: string; clientName?: string; expiryDate?: string }
+
+const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
+const jobMetaLine = (j: Job) => [
+  j.qty != null ? `${j.qty} ${j.unit ?? 'kg'}` : '',
+  j.expiryDate ? `exp ${fmtDate(j.expiryDate)}` : '',
+  j.clientName || '',
+].filter(Boolean).join(' · ')
 
 export default function SystemAdminPage() {
   const { user, logout } = useAuth()
@@ -58,6 +65,7 @@ export default function SystemAdminPage() {
         {held.map(j => (
           <div key={j._id} className="border-t pt-2 mt-2">
             <p className="text-sm">{j.product} — <span className="text-red-700">{j.holdReason}</span></p>
+            {jobMetaLine(j) && <p className="text-[11px] text-gray-400">{jobMetaLine(j)}</p>}
             {closing === j._id ? (
               <div className="mt-1 space-y-1">
                 <input value={reason} onChange={e => setReason(e.target.value)} placeholder="reason (required)" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />

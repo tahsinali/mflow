@@ -7,10 +7,8 @@ export interface TaskTemplate {
 }
 
 export const flourWorkflow: TaskTemplate[] = [
-  // Grain receipt
-  { taskType: 'inv_receive_grain', roleRequired: 'inventory_manager', sequence: 1, dependsOn: [], displayName: 'Receive Grain Delivery' },
-  // Grain inspection
-  { taskType: 'qm_grain_inspection', roleRequired: 'quality_manager', sequence: 2, dependsOn: ['inv_receive_grain'], displayName: 'Grain Inspection' },
+  // Grain inspection (first task — inventory receipt step removed; grain comes from the job target)
+  { taskType: 'qm_grain_inspection', roleRequired: 'quality_manager', sequence: 2, dependsOn: [], displayName: 'Grain Inspection' },
   // Milling
   { taskType: 'miller_mill_setup', roleRequired: 'miller', sequence: 3, dependsOn: ['qm_grain_inspection'], displayName: 'Mill Setup' },
   { taskType: 'miller_clean_mill_pre_run', roleRequired: 'miller', sequence: 4, dependsOn: ['miller_mill_setup'], displayName: 'Pre-Run Mill Clean' },

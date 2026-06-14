@@ -1,7 +1,6 @@
 import type { ComponentType } from 'react'
 import type { TaskFormProps } from './types'
 import MillSetupForm from './MillSetupForm'
-import ReceiveGrainForm from './forms/ReceiveGrainForm'
 import LogHopperForm from './forms/LogHopperForm'
 import GrainInspectionForm from './forms/GrainInspectionForm'
 import MoistureForm from './forms/MoistureForm'
@@ -17,7 +16,6 @@ import SieveRunForm from './forms/SieveRunForm'
 // taskType → in-progress form component. Tasks not listed fall back to a plain
 // "Mark Done" button in TaskCard. The milling run is handled bespoke in TaskCard.
 export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
-  inv_receive_grain: ReceiveGrainForm,
   miller_mill_setup: MillSetupForm,
   miller_log_hopper_input: LogHopperForm,
   miller_clean_mill_post_run: MillPostCleanForm,

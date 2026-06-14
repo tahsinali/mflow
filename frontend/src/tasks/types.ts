@@ -4,7 +4,7 @@ export interface Task {
   roleRequired: string
   status: string
   sequence: number
-  jobId: { _id: string; product: string; grainVariety?: string } | null
+  jobId: { _id: string; product: string; grainVariety?: string; qty?: number; unit?: string; clientName?: string; expiryDate?: string } | null
   completionData: Record<string, unknown>
 }
 

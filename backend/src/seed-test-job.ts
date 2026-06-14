@@ -3,24 +3,29 @@ import { connectDB } from './db'
 import ProductionJob from './models/ProductionJob'
 import { createTasksForJob } from './services/taskEngine'
 
+// Client list — kept as a constant until the job-creation module manages it.
+const CLIENTS = ['FirstClub', 'Blinkit Gourmet', 'Swiggy NOICE']
+
 async function seed() {
   await connectDB()
 
+  const now = Date.now()
   const job = await ProductionJob.create({
     orgId: 'millstory-bangalore',
     product: 'Ragi Flour',
     productCategory: 'flour',
     qty: 100,
     unit: 'kg',
-    deliveryDeadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-    clientName: 'FirstClub',
+    deliveryDeadline: new Date(now + 7 * 24 * 60 * 60 * 1000),
+    expiryDate: new Date(now + 180 * 24 * 60 * 60 * 1000),
+    clientName: CLIENTS[0],
     grainVariety: 'ragi',
     createdBy: 'seed-script',
   })
 
-  await createTasksForJob(job._id.toString(), 'millstory-bangalore', 'flour')
+  const tasks = await createTasksForJob(job._id.toString(), 'millstory-bangalore', 'flour')
   console.log(`Job created: ${job._id}`)
-  console.log('28 tasks created')
+  console.log(`${tasks.length} tasks created`)
   process.exit(0)
 }
 
