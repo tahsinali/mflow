@@ -1,0 +1,99 @@
+# MFlow — Claude Operating Manual
+
+## Project Overview
+
+MFlow is a role-based production operations app for MillStory flour mill. 9 roles, 28-task flour workflow, deployed to the floor in 8 weeks at 2h/day.
+
+**Owner:** Tahsin Ali (tahsin@millstory.in)
+**Repo:** ~/mill-story/mflow/ (private GitHub repo under tahsin.ali@gmail.com)
+**Plan file:** ~/mill-story/Mill-Story/operations/2026-06-14-mflow-implementation-plan.md
+
+## Tech Stack
+
+- **Frontend:** React 19 + Vite + TypeScript + **Tailwind v4** (use `@import "tailwindcss"` in CSS, `@tailwindcss/vite` plugin — NOT v3 config file or `@tailwind` directives)
+- **Backend:** Express 5 + TypeScript + Mongoose (MongoDB) + **Firebase Admin v14** (modular imports only — `import { initializeApp } from 'firebase-admin/app'`, NOT `import admin from 'firebase-admin'`)
+- **Auth:** Firebase Auth (Email/Password) with custom claims (role, orgId, displayName)
+- **Database:** MongoDB Atlas M0 (Mumbai) + Firebase RTDB (Singapore) for real-time features
+- **Hosting:** Firebase Hosting (not yet deployed)
+
+## Starting Dev Servers
+
+Always need two terminals:
+```bash
+# Terminal 1 — backend
+cd ~/mill-story/mflow/backend && npm run dev
+# Expected: "MongoDB connected" then "Server running on port 4000"
+
+# Terminal 2 — frontend
+cd ~/mill-story/mflow/frontend && npm run dev
+# Expected: Vite dev server at http://localhost:5173
+```
+
+## Security Rules (never break these)
+
+- `orgId` always comes from `res.locals.orgId` (Firebase token claim) — NEVER from `req.body`
+- `createdBy` always from `res.locals.uid` — never from request body
+- Explicit field allowlists on all `Model.create()` calls — no `...req.body` spreads
+- Task state transitions use atomic `findOneAndUpdate` with condition filter (no blind updates)
+- Role check on both start AND complete for task routes
+- Error details logged server-side only — opaque codes to client (`task_start_failed` etc.)
+- CORS restricted to explicit origin list via `CORS_ORIGINS` env var
+
+## Key Architecture Decisions
+
+- **Task workflow:** Linear 28-task graph per production job. Tasks are `locked` → `ready` → `in_progress` → `done`. Unlocking is automatic when all dependencies complete.
+- **Role routing:** All task-based roles (miller, siever, packer, dispatcher, inventory_manager, quality_manager, supervisor) route to `/tasks` → `TaskQueue` component
+- **Firebase RTDB:** Used for real-time features (mill check timers). Timer path: `/timers/{orgId}/{taskId}`
+- **MongoDB:** All persistent business data (jobs, tasks, users, equipment, org)
+
+## Roles & Users (seeded)
+
+| Email | Role | 
+|-------|------|
+| tahsin@millstory.in | plant_manager |
+| shobhit@millstory.in | ops_manager |
+| vedika@millstory.in | quality_manager |
+| sonu@millstory.in | supervisor |
+| raja@millstory.in | supervisor |
+| miller@millstory.in | miller |
+| inventory@millstory.in | inventory_manager |
+| siever@millstory.in | siever |
+| packer@millstory.in | packer |
+| dispatcher@millstory.in | dispatcher |
+
+Passwords were randomly generated at seed time — check terminal output from seed-users.ts run.
+
+## Build Status
+
+**Weeks 1–2: COMPLETE**
+- Auth system (Firebase custom claims, role-based routing)
+- 28-task flour workflow engine with dependency graph
+- Task Queue UI (workers see their ready/in-progress tasks)
+- Task handoffs (completing a task unlocks the next role's task)
+- Job creation API + all REST routes
+
+**Week 3: IN PROGRESS**
+- Miller UI — mill setup form, 45-min mill check alert timer (Firebase RTDB), audio alert, multi-machine status bar
+
+## TypeScript Rules
+
+- Run `npx tsc --noEmit` before every commit (both frontend and backend)
+- Backend: `strict: true`, `module: commonjs`, `target: ES2020`
+- Frontend: Vite handles bundling — `tsc --noEmit` for type checking only
+- Firebase Admin v14: all imports must be modular (`firebase-admin/app`, `firebase-admin/auth`)
+
+## Seeding Scripts (backend/src/)
+
+- `seed-org.ts` — creates MillStory Bangalore org (slug `millstory-bangalore`) + 5 mill Equipment docs
+- `migrate-org-rename.ts` — one-off: rewrites Firebase claims + Mongo orgId when renaming an org slug
+- `seed-users.ts` — creates 5 core users (plant mgr, ops, QM, supervisor, miller)
+- `seed-more-users.ts` — creates remaining 4 roles (inv mgr, siever, packer, dispatcher)
+- `seed-test-job.ts` — creates a Ragi Flour job with 28 tasks for testing
+
+Run any with: `cd backend && npx ts-node src/<script>.ts`
+
+## Local Credentials
+
+- `backend/.env` — MongoDB URI + Firebase project ID + CORS origins (gitignored)
+- `frontend/.env` — Firebase client config (gitignored)
+- gcloud ADC configured for tahsin@millstory.in (needed for Firebase Admin to work locally)
