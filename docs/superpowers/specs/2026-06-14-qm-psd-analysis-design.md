@@ -94,9 +94,9 @@ psdSpec: {
 
 - Backfill/seed **every existing product config** with the shared defaults above; new configs
   get the defaults too.
-- The Product Config screen gains read/edit of these ranges (manager-only, audit-logged like
-  `kgPerDrum`). Editing is a follow-on nicety; seeding the defaults is the must-have so the
-  forms have a spec to evaluate against.
+- The Product Config screen gains **read + edit of these ranges (manager-only, audit-logged,
+  same pattern as `kgPerDrum`)** — included in this spec, not deferred. Each of the six ranges
+  is an editable `{min, max}`; saving writes an audit-log entry (who/old/new) like `kgPerDrum`.
 - Forms read the spec via the existing product-config GET path, keyed by the job's product key.
 
 ## Data captured (`completionData`)
@@ -123,6 +123,4 @@ The gating engine already keys on `completionData.result === 'fail'` for `qm_qc_
 - Miller's in-run periodic **simple** PSD (normal / fine / coarse) every 45 min alongside the
   temperature check.
 - Temperature and PSD **remedy → "mark corrected"** flow during the run.
-- Per-product PSD spec **editing UI** is optional in this spec (seeding defaults is required);
-  full edit + audit can land here or in #2.
 - No "release from `qc_hold`" path is introduced (tracked separately as a known gap).
