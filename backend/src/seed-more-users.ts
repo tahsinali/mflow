@@ -17,7 +17,7 @@ async function seed() {
     process.exit(1)
   }
   await connectDB()
-  const ORG_ID = 'millstory-noida'
+  const ORG_ID = 'millstory-bangalore'
 
   const users = [
     { email: 'inventory@millstory.in', displayName: 'Inventory', role: 'inventory_manager' },

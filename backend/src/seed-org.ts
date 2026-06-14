@@ -5,12 +5,12 @@ import Equipment from './models/Equipment'
 
 async function seed() {
   await connectDB()
-  const ORG_ID = 'millstory-noida'
+  const ORG_ID = 'millstory-bangalore'
 
   await Organization.findOneAndUpdate(
     { slug: ORG_ID },
     {
-      name: 'MillStory Noida',
+      name: 'MillStory Bangalore',
       slug: ORG_ID,
       type: 'platform_admin',
       productCategories: ['flour', 'spice', 'mix'],

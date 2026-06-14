@@ -7,7 +7,7 @@ async function seed() {
   await connectDB()
 
   const job = await ProductionJob.create({
-    orgId: 'millstory-noida',
+    orgId: 'millstory-bangalore',
     product: 'Ragi Flour',
     productCategory: 'flour',
     qty: 100,
@@ -18,7 +18,7 @@ async function seed() {
     createdBy: 'seed-script',
   })
 
-  await createTasksForJob(job._id.toString(), 'millstory-noida', 'flour')
+  await createTasksForJob(job._id.toString(), 'millstory-bangalore', 'flour')
   console.log(`Job created: ${job._id}`)
   console.log('28 tasks created')
   process.exit(0)
