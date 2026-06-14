@@ -32,7 +32,7 @@ router.post('/:id/start', requireAuth, async (req, res) => {
     res.json({ ok: true })
   } catch (err: any) {
     console.error('[task start]', err)
-    res.status(400).json({ error: err.message })
+    res.status(400).json({ error: 'task_start_failed' })
   }
 })
 
@@ -46,7 +46,7 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     res.json({ ok: true })
   } catch (err: any) {
     console.error('[task complete]', err)
-    res.status(400).json({ error: err.message })
+    res.status(400).json({ error: 'task_complete_failed' })
   }
 })
 
