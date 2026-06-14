@@ -12,6 +12,7 @@ import LabelDrumsForm from './forms/LabelDrumsForm'
 import LogChokerForm from './forms/LogChokerForm'
 import TrialPSDForm from './forms/TrialPSDForm'
 import MillPostCleanForm from './forms/MillPostCleanForm'
+import SieveRunForm from './forms/SieveRunForm'
 
 // taskType → in-progress form component. Tasks not listed fall back to a plain
 // "Mark Done" button in TaskCard. The milling run is handled bespoke in TaskCard.
@@ -29,4 +30,5 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   siever_clean_sieve_post_run: CleaningChecklistForm,
   siever_label_flour_drums: LabelDrumsForm,
   siever_log_choker: LogChokerForm,
+  siever_sieve_run: SieveRunForm,
 }
