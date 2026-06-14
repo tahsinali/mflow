@@ -1,31 +1,65 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import ChecklistField from '../fields/ChecklistField'
 import PassFailToggle from '../fields/PassFailToggle'
+import PSDTable from '../fields/PSDTable'
+import { apiGet } from '../../api/client'
+import { evaluatePSD, emptyPsdValues } from '../fields/psdFields'
+import type { PsdSpec, PsdValues } from '../fields/psdFields'
 
-const CHECKS = ['Moisture test passed', 'PSD within spec', 'No foreign matter observed', 'Drums labelled correctly']
+const CHECKS = ['Moisture test passed', 'No foreign matter observed', 'Drums labelled correctly']
 
-export default function QCGate1Form({ onSubmit, loading }: TaskFormProps) {
+export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) {
+  const productKey = task.jobId?.grainVariety ?? ''
+  const [spec, setSpec] = useState<PsdSpec | null>(null)
+  const [values, setValues] = useState<PsdValues>(emptyPsdValues())
   const [checks, setChecks] = useState<Record<string, boolean>>({})
   const [note, setNote] = useState('')
   const [result, setResult] = useState<'pass' | 'fail' | null>(null)
 
+  useEffect(() => {
+    if (!productKey) return
+    apiGet<{ psdSpec?: PsdSpec }>(`/product-config/${productKey}`)
+      .then(cfg => { if (cfg.psdSpec) setSpec(cfg.psdSpec) }).catch(() => {})
+  }, [productKey])
+
+  const e = spec ? evaluatePSD(spec, values) : null
+  const conflict = !!e && result !== null && (result === 'pass') !== (e.psdResult === 'pass')
+  const canSubmit = !!result && (!spec || (!!e?.complete && (!conflict || note.trim().length > 0)))
+
   const submit = () => {
-    if (!result) return
-    onSubmit({ checks, note, result, method: 'qc_gate_1_form' })
+    if (!canSubmit || !result) return
+    onSubmit({
+      checks, note, result, method: 'qc_gate_1_form',
+      ...(e ? {
+        fractions: e.fractions, totalRecovery: e.totalRecovery,
+        inRangeCount: e.inRangeCount, psdResult: e.psdResult, overridden: conflict,
+      } : {}),
+    })
   }
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs font-medium text-gray-500">Confirm before release</p>
+      <p className="text-xs font-medium text-gray-500">Particle size distribution</p>
+      {spec
+        ? <PSDTable spec={spec} values={values} onChange={setValues} />
+        : <p className="text-xs text-amber-600">⚠ PSD spec not configured for this product.</p>}
+      <p className="text-xs font-medium text-gray-500 pt-1">Confirm before release</p>
       <ChecklistField items={CHECKS} checked={checks} onChange={setChecks} />
-      <label className="block text-xs text-gray-600">Note (optional)
-        <input value={note} onChange={e => setNote(e.target.value)}
-          className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-      </label>
       <PassFailToggle value={result} onChange={setResult} passLabel="✓ Release" failLabel="✕ Hold" />
       {result === 'fail' && <p className="text-xs text-red-600">Holding will quarantine the lot (qc_hold).</p>}
-      <button onClick={submit} disabled={loading || !result}
+      {conflict ? (
+        <label className="block text-xs text-amber-700">Result differs from PSD ({e?.psdResult.toUpperCase()}). Reason (required)
+          <input value={note} onChange={ev => setNote(ev.target.value)}
+            className="mt-1 w-full border border-amber-300 rounded-lg px-3 py-2 text-sm" />
+        </label>
+      ) : (
+        <label className="block text-xs text-gray-600">Note (optional)
+          <input value={note} onChange={ev => setNote(ev.target.value)}
+            className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        </label>
+      )}
+      <button onClick={submit} disabled={loading || !canSubmit}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit QC Gate'}
       </button>
