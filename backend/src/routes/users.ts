@@ -11,7 +11,15 @@ router.post('/', requireAuth, async (req, res) => {
     res.status(403).json({ error: 'Forbidden' })
     return
   }
-  const { email, password, displayName, role, orgId } = req.body
+  const { email, password, displayName, role } = req.body
+  const orgId = res.locals.orgId  // derive from authenticated token, never from body
+
+  const ASSIGNABLE_ROLES = ['ops_manager', 'quality_manager', 'supervisor',
+    'inventory_manager', 'miller', 'siever', 'packer', 'dispatcher'] as const
+  if (!ASSIGNABLE_ROLES.includes(role)) {
+    return res.status(400).json({ error: 'Invalid role' })
+  }
+
   try {
     const firebaseUser = await getAuth().createUser({ email, password, displayName })
     await getAuth().setCustomUserClaims(firebaseUser.uid, { role, orgId, displayName })
@@ -20,7 +28,8 @@ router.post('/', requireAuth, async (req, res) => {
     })
     res.json(user)
   } catch (err: any) {
-    res.status(400).json({ error: err.message })
+    console.error('[users POST]', err)
+    res.status(400).json({ error: 'user_create_failed' })
   }
 })
 

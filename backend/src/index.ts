@@ -5,7 +5,18 @@ import { connectDB } from './db'
 import usersRouter from './routes/users'
 
 const app = express()
-app.use(cors())
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin)) {
+      callback(null, true)
+    } else {
+      callback(new Error('Not allowed by CORS'))
+    }
+  },
+  methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+  allowedHeaders: ['Authorization', 'Content-Type'],
+}))
 app.use(express.json())
 
 app.get('/health', (_, res) => res.json({ ok: true }))
