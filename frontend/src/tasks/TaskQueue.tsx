@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { apiGet } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
+import { TASK_DISPLAY } from './TaskCard'
 import MillStatusBar from '../miller/MillStatusBar'
 
 interface Task {
@@ -22,6 +23,12 @@ interface Waiting {
   waitingForTask: string | null
 }
 
+interface Reopenable {
+  _id: string
+  taskType: string
+  jobId: { _id: string; product: string } | null
+}
+
 const ROLE_LABELS: Record<string, string> = {
   plant_manager: 'Plant Manager',
   ops_manager: 'Ops Manager',
@@ -38,17 +45,20 @@ export default function TaskQueue() {
   const { user, logout } = useAuth()
   const [tasks, setTasks] = useState<Task[]>([])
   const [waiting, setWaiting] = useState<Waiting[]>([])
+  const [reopenable, setReopenable] = useState<Reopenable[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const fetchTasks = async () => {
     try {
-      const [data, wait] = await Promise.all([
+      const [data, wait, reop] = await Promise.all([
         apiGet<Task[]>('/tasks/my'),
         apiGet<Waiting[]>('/tasks/waiting'),
+        apiGet<Reopenable[]>('/tasks/reopenable'),
       ])
       setTasks(data)
       setWaiting(wait)
+      setReopenable(reop)
       setError(null)
     } catch (err) {
       console.error(err)
@@ -56,6 +66,11 @@ export default function TaskQueue() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const reopen = async (id: string) => {
+    try { await apiPost(`/tasks/${id}/reopen`, {}); fetchTasks() }
+    catch (err) { console.error(err) }
   }
 
   useEffect(() => {
@@ -100,6 +115,21 @@ export default function TaskQueue() {
         {tasks.map(task => (
           <TaskCard key={task._id} task={task} onComplete={fetchTasks} />
         ))}
+
+        {!error && reopenable.length > 0 && (
+          <div className="space-y-2 pt-1">
+            <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Recently completed — tap to fix</p>
+            {reopenable.map(t => (
+              <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
+                <div>
+                  <p className="text-xs text-gray-400">{t.jobId?.product}</p>
+                  <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
+                </div>
+                <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {!error && waiting.map(w => (
           <div key={w.jobId} className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">

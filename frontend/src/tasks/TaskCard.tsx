@@ -7,7 +7,7 @@ import MillCheckAlert from '../miller/MillCheckAlert'
 import { TASK_FORMS } from './taskForms'
 import type { Task } from './types'
 
-const TASK_DISPLAY: Record<string, string> = {
+export const TASK_DISPLAY: Record<string, string> = {
   inv_receive_grain: 'Receive Grain Delivery',
   qm_grain_inspection: 'Grain Inspection',
   miller_mill_setup: 'Mill Setup',
