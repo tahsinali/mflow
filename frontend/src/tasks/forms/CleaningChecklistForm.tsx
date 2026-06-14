@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import type { TaskFormProps } from '../types'
 import ChecklistField from '../fields/ChecklistField'
+import { priorBag, priorChecks } from './prior'
 
 const ITEMS = ['Sieve body wiped down', 'Mesh brushed clean', 'Collection tray cleared']
 
-export default function CleaningChecklistForm({ onSubmit, loading }: TaskFormProps) {
-  const [checks, setChecks] = useState<Record<string, boolean>>({})
+export default function CleaningChecklistForm({ task, onSubmit, loading }: TaskFormProps) {
+  const [checks, setChecks] = useState<Record<string, boolean>>(priorChecks(priorBag(task)))
   const allDone = ITEMS.every(i => checks[i])
   return (
     <div className="space-y-3 mt-2">

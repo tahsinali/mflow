@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet } from '../../api/client'
+import { priorBag, priorNum } from './prior'
 
 export default function LogChokerForm({ task, onSubmit, loading }: TaskFormProps) {
-  const [flourKg, setFlourKg] = useState(0)
-  const [inputKg, setInputKg] = useState<number | ''>('')
-  const [chokerKg, setChokerKg] = useState<number | ''>('')
+  const prior = priorBag(task)
+  const [flourKg, setFlourKg] = useState<number>(typeof prior.flourKg === 'number' ? prior.flourKg : 0)
+  const [inputKg, setInputKg] = useState<number | ''>(priorNum(prior, 'inputKg'))
+  const [chokerKg, setChokerKg] = useState<number | ''>(priorNum(prior, 'chokerKg'))
 
   useEffect(() => {
     if (!task.jobId) return
@@ -14,7 +16,7 @@ export default function LogChokerForm({ task, onSubmit, loading }: TaskFormProps
         const drumsT = tasks.find(t => t.taskType === 'siever_label_flour_drums')
         const hopperT = tasks.find(t => t.taskType === 'miller_log_hopper_input')
         if (typeof drumsT?.completionData?.flourKg === 'number') setFlourKg(drumsT.completionData.flourKg as number)
-        if (typeof hopperT?.completionData?.totalKg === 'number') setInputKg(hopperT.completionData.totalKg as number)
+        if (typeof hopperT?.completionData?.totalKg === 'number') setInputKg(prev => prev === '' ? (hopperT.completionData.totalKg as number) : prev)
       }).catch(() => {})
   }, [task.jobId])
 

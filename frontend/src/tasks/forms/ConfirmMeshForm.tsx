@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet } from '../../api/client'
 import PassFailToggle from '../fields/PassFailToggle'
+import { priorBag, priorEnum } from './prior'
 
 export default function ConfirmMeshForm({ task, onSubmit, loading }: TaskFormProps) {
   const [meshGrade, setMeshGrade] = useState<string>('—')
-  const [integrity, setIntegrity] = useState<'pass' | 'fail' | null>(null)
+  const [integrity, setIntegrity] = useState<'pass' | 'fail' | null>(priorEnum(priorBag(task), 'integrity', ['pass', 'fail'] as const))
 
   useEffect(() => {
     if (!task.jobId) return

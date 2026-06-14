@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet } from '../../api/client'
+import { priorBag, priorNum } from './prior'
 
 export default function LabelDrumsForm({ task, onSubmit, loading }: TaskFormProps) {
+  const prior = priorBag(task)
   const productKey = task.jobId?.grainVariety ?? ''
   const productName = task.jobId?.product ?? 'this product'
   const [kgPerDrum, setKgPerDrum] = useState<number | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'unset'>(productKey ? 'loading' : 'unset')
-  const [drums, setDrums] = useState(0)
-  const [partial, setPartial] = useState<number | ''>(0)
+  const [drums, setDrums] = useState<number>(typeof prior.fullDrums === 'number' ? prior.fullDrums : 0)
+  const [partial, setPartial] = useState<number | ''>(priorNum(prior, 'partialFraction', 0))
 
   useEffect(() => {
     if (!productKey) return
