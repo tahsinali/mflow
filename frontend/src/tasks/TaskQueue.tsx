@@ -90,7 +90,7 @@ export default function TaskQueue() {
     <div className="min-h-screen bg-gray-50">
       <div className="bg-white border-b px-4 py-3 flex items-center justify-between sticky top-0">
         <div>
-          <Logo className="h-6 mb-0.5" />
+          <Logo className="h-6 mb-0.5 brightness-0" />
           <p className="font-semibold text-gray-900">{user?.displayName}</p>
         </div>
         <div className="flex items-center gap-2">
