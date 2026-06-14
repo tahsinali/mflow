@@ -10,9 +10,9 @@ function RoleRouter() {
   const roleRoutes: Record<string, string> = {
     plant_manager: '/dashboard',
     ops_manager: '/ops',
-    quality_manager: '/quality',
-    supervisor: '/supervisor',
-    inventory_manager: '/inventory',
+    quality_manager: '/tasks',
+    supervisor: '/tasks',
+    inventory_manager: '/tasks',
     miller: '/tasks',
     siever: '/tasks',
     packer: '/tasks',
