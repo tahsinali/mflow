@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import NumberField from '../fields/NumberField'
+import { apiGet } from '../../api/client'
 import { priorBag, priorNum, priorEnum } from './prior'
 
 type Num = number | ''
 const NUM_KEYS = ['moisture', 'foreignMatter', 'broken', 'liveInsects', 'weevilled', 'admixture', 'discoloured', 'bulkDensity'] as const
+
+interface Receipt { quantityKg?: number; supplier?: string; lotNumber?: string; deliveryRef?: string }
 
 export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
@@ -12,7 +15,17 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
     Object.fromEntries(NUM_KEYS.map(k => [k, priorNum(prior, k)])) as Record<string, Num>)
   const [odour, setOdour] = useState<'normal' | 'musty' | null>(priorEnum(prior, 'odour', ['normal', 'musty'] as const))
   const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
+  const [receipt, setReceipt] = useState<Receipt | null>(null)
   const set = (k: string) => (val: Num) => setV(prev => ({ ...prev, [k]: val }))
+
+  useEffect(() => {
+    if (!task.jobId) return
+    apiGet<{ taskType: string; completionData: Record<string, unknown> }[]>(`/tasks/job/${task.jobId._id}`)
+      .then(tasks => {
+        const recv = tasks.find(t => t.taskType === 'inv_receive_grain')
+        if (recv?.completionData && recv.completionData.method === 'receive_grain_form') setReceipt(recv.completionData as Receipt)
+      }).catch(() => {})
+  }, [task.jobId])
 
   const fields: [string, string][] = [
     ['moisture', 'Moisture %'], ['foreignMatter', 'Foreign matter %'],
@@ -32,6 +45,15 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
 
   return (
     <div className="space-y-3 mt-2">
+      {receipt && (
+        <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs text-gray-600 space-y-0.5">
+          <p className="font-medium text-gray-700">Grain received</p>
+          {typeof receipt.quantityKg === 'number' && <p>Quantity: <b className="text-gray-800">{receipt.quantityKg} kg</b></p>}
+          {receipt.supplier && <p>Supplier: {receipt.supplier}</p>}
+          {receipt.lotNumber && <p>Lot #: {receipt.lotNumber}</p>}
+          {receipt.deliveryRef && <p>Delivery: {receipt.deliveryRef}</p>}
+        </div>
+      )}
       <p className="text-xs font-medium text-gray-500">Record values — you decide the overall result</p>
       <div className="grid grid-cols-2 gap-2">
         {fields.map(([k, label]) => (

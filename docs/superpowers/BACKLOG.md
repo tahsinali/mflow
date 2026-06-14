@@ -11,6 +11,11 @@ Living list of outstanding work, as of 2026-06-14 (branch `week4-siever-qm`).
   standalone moisture test.
 - [ ] **Sub-lot QC SP3 — packing integration.** Wire released sub-lots into the existing
   *batched* packing flow (packing stays batched, per your decision).
+- [ ] **Grain inwarding / inventory module (option B).** Grain *deliveries* as first-class
+  inventory records (supplier, lot/batch, quantity, variety) with a **quality check at inwarding**;
+  jobs draw from inventory (one delivery → many milling runs). Needed for multi-grain receipt +
+  lot traceability. **Not urgent** but required. (Option A — per-job receive-grain capture — built
+  separately, see §3.)
 - [ ] **Miller in-run fineness + temperature remedy flow.** The miller's lightweight
   Normal/Fine/Coarse check throughout the run, alongside the 45-min temperature check, with a
   remedy → "mark corrected" loop for both temp and fineness. This was "sub-project #2" of the
