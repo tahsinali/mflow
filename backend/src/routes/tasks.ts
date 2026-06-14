@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
-import { startTask, completeTask } from '../services/taskEngine'
+import { startTask, completeTask, reopenTask } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 
 const router = Router()
@@ -60,6 +60,23 @@ router.get('/waiting', requireAuth, async (req, res) => {
   res.json(out)
 })
 
+// My completed tasks that can still be reopened (no dependent has started)
+router.get('/reopenable', requireAuth, async (req, res) => {
+  const { orgId, uid } = res.locals
+  const done = await Task.find({ orgId, assignedTo: uid, status: 'done' })
+    .populate('jobId').sort({ completedAt: -1 })
+  const out = []
+  for (const t of done) {
+    const job = t.jobId as unknown as { status?: string } | null
+    if (!job || !['pending', 'in_progress'].includes(job.status ?? '')) continue
+    const started = await Task.exists({
+      jobId: t.jobId, dependsOn: t._id, status: { $in: ['in_progress', 'done'] },
+    })
+    if (!started) out.push(t)
+  }
+  res.json(out)
+})
+
 // All tasks for a job
 router.get('/job/:jobId', requireAuth, async (req, res) => {
   const tasks = await Task.find({ jobId: req.params.jobId, orgId: res.locals.orgId })
@@ -92,6 +109,17 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   } catch (err: any) {
     console.error('[task complete]', err)
     res.status(400).json({ error: 'task_complete_failed' })
+  }
+})
+
+// Reopen a completed task to correct a mistake
+router.post('/:id/reopen', requireAuth, async (req, res) => {
+  try {
+    await reopenTask(req.params.id as string, res.locals.uid, res.locals.role)
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[task reopen]', err)
+    res.status(400).json({ error: 'task_reopen_failed' })
   }
 })
 
