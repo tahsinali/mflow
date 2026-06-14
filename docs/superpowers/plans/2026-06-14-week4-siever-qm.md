@@ -156,14 +156,14 @@ main().catch(e => { console.error(e); process.exit(1) })
 
 Run:
 ```bash
-cd ~/mill-story/mflow/backend && npx tsc --noEmit && npx ts-node src/test-gating.ts
+cd ~/code/mflow/backend && npx tsc --noEmit && npx ts-node src/test-gating.ts
 ```
 Expected: `job.status = qc_hold` and `mill_setup.status = locked`, exit 0.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-cd ~/mill-story/mflow
+cd ~/code/mflow
 git add backend/src/models/ProductionJob.ts backend/src/models/Organization.ts backend/src/services/taskEngine.ts backend/src/routes/jobs.ts backend/src/test-gating.ts
 git commit -m "feat: quality gating (fail -> qc_hold), job isTest stamping from org mode"
 ```
@@ -377,7 +377,7 @@ Remove the now-unused `isMillSetup` const and the direct `MillSetupForm` import 
 - [ ] **Step 9: Verify**
 
 ```bash
-cd ~/mill-story/mflow/frontend && npx tsc --noEmit && npx eslint src/tasks/ 2>&1 | tail -5
+cd ~/code/mflow/frontend && npx tsc --noEmit && npx eslint src/tasks/ 2>&1 | tail -5
 ```
 Expected: zero TS errors; no new eslint errors in the new files.
 
@@ -386,7 +386,7 @@ Then manual: log in as `miller@millstory.in`, open a Mill Setup task → the for
 - [ ] **Step 10: Commit**
 
 ```bash
-cd ~/mill-story/mflow
+cd ~/code/mflow
 git add frontend/src/tasks/types.ts frontend/src/tasks/fields frontend/src/tasks/taskForms.tsx frontend/src/tasks/MillSetupForm.tsx frontend/src/tasks/TaskCard.tsx
 git commit -m "refactor: task form registry + field primitives; mill setup via registry"
 ```
@@ -556,7 +556,7 @@ import QCGate1Form from './forms/QCGate1Form'
 - [ ] **Step 5: Verify**
 
 ```bash
-cd ~/mill-story/mflow/frontend && npx tsc --noEmit && npx eslint src/tasks/forms 2>&1 | tail -5
+cd ~/code/mflow/frontend && npx tsc --noEmit && npx eslint src/tasks/forms 2>&1 | tail -5
 ```
 Expected: zero TS errors; no eslint errors.
 
@@ -565,7 +565,7 @@ Manual (as `vedika@millstory.in`): open Grain Inspection → enter values, tap R
 - [ ] **Step 6: Commit**
 
 ```bash
-cd ~/mill-story/mflow
+cd ~/code/mflow
 git add frontend/src/tasks/forms frontend/src/tasks/taskForms.tsx
 git commit -m "feat: QM forms (grain inspection, moisture, QC Gate 1) with pass/fail gating"
 ```
@@ -691,7 +691,7 @@ app.use('/api/product-config', productConfigRouter)
 - [ ] **Step 5: Verify backend**
 
 ```bash
-cd ~/mill-story/mflow/backend && npx tsc --noEmit
+cd ~/code/mflow/backend && npx tsc --noEmit
 ```
 Expected: zero errors. (Smoke test the routes after the frontend exists in Step 8.)
 
@@ -789,14 +789,14 @@ In `frontend/src/tasks/TaskQueue.tsx` header (quality_manager lands on `/tasks`)
 - [ ] **Step 8: Verify**
 
 ```bash
-cd ~/mill-story/mflow/frontend && npx tsc --noEmit
+cd ~/code/mflow/frontend && npx tsc --noEmit
 ```
 Manual (as `tahsin@millstory.in`, plant_manager): open `/config`, set `ragi = 60`, confirm dialog → saved; tap "history" → see the audit entry. Try as `raja` (supervisor) → the PUT should 403 (Config link hidden anyway).
 
 - [ ] **Step 9: Commit**
 
 ```bash
-cd ~/mill-story/mflow
+cd ~/code/mflow
 git add backend/src/models/ProductConfig.ts backend/src/models/ConfigAuditLog.ts backend/src/routes/productConfig.ts backend/src/index.ts frontend/src/config frontend/src/App.tsx frontend/src/tasks/TaskQueue.tsx
 git commit -m "feat: product config (kgPerDrum) with manager-only edits and audit log"
 ```
@@ -1030,14 +1030,14 @@ import LogChokerForm from './forms/LogChokerForm'
 - [ ] **Step 7: Verify**
 
 ```bash
-cd ~/mill-story/mflow/frontend && npx tsc --noEmit && npx eslint src/tasks/forms 2>&1 | tail -5
+cd ~/code/mflow/frontend && npx tsc --noEmit && npx eslint src/tasks/forms 2>&1 | tail -5
 ```
 Manual (as `siever@millstory.in`): walk a job's siever tasks. Label Drums on a configured product (ragi=60) shows kg; on an unconfigured product shows the blocked message. Log Choker computes yield (turns red < 80%).
 
 - [ ] **Step 8: Commit**
 
 ```bash
-cd ~/mill-story/mflow
+cd ~/code/mflow
 git add frontend/src/tasks/forms frontend/src/tasks/taskForms.tsx
 git commit -m "feat: siever forms (setup, mesh, cleaning, label drums w/ config gate, log choker yield)"
 ```
@@ -1168,7 +1168,7 @@ app.use('/api/admin', adminRouter)
 - [ ] **Step 5: Verify backend**
 
 ```bash
-cd ~/mill-story/mflow/backend && npx tsc --noEmit
+cd ~/code/mflow/backend && npx tsc --noEmit
 ```
 Expected: zero errors.
 
@@ -1269,15 +1269,15 @@ In `SystemAdminPage.tsx`, add a link to the config page near the top (so plant_m
 - [ ] **Step 8: Verify**
 
 ```bash
-cd ~/mill-story/mflow/frontend && npx tsc --noEmit
-cd ~/mill-story/mflow/backend && npx tsc --noEmit
+cd ~/code/mflow/frontend && npx tsc --noEmit
+cd ~/code/mflow/backend && npx tsc --noEmit
 ```
 Manual (as `tahsin@millstory.in`): create a few jobs, fail a moisture test to make a held job → `/admin` shows it → Close held job with a reason → it disappears (status `cancelled`). Purge test data → stats drop to 0, queues clear, and the held job's RTDB timer (if any) is gone. Confirm a non-plant_manager gets 403 on these endpoints.
 
 - [ ] **Step 9: Commit**
 
 ```bash
-cd ~/mill-story/mflow
+cd ~/code/mflow
 git add backend/src/routes/jobs.ts backend/src/routes/admin.ts backend/src/index.ts backend/src/middleware/auth.ts frontend/src/admin frontend/src/App.tsx frontend/src/tasks/TaskQueue.tsx
 git commit -m "feat: test-data regime (pilot/live + purge), close held job, admin screen"
 ```
@@ -1287,8 +1287,8 @@ git commit -m "feat: test-data regime (pilot/live + purge), close held job, admi
 ## Final verification (after all sessions)
 
 ```bash
-cd ~/mill-story/mflow/frontend && npx tsc --noEmit && npm run build
-cd ~/mill-story/mflow/backend && npx tsc --noEmit
+cd ~/code/mflow/frontend && npx tsc --noEmit && npm run build
+cd ~/code/mflow/backend && npx tsc --noEmit
 ```
 End-to-end manual: pilot mode → create job → walk inventory → QM grain inspection (pass) → miller → siever (config-gated drums + yield) → moisture → QC Gate 1; then a second job with a moisture **fail** → quarantine → close from `/admin`; then **purge** to clear test data.
 

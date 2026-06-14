@@ -5,8 +5,8 @@
 MFlow is a role-based production operations app for MillStory flour mill. 9 roles, 28-task flour workflow, deployed to the floor in 8 weeks at 2h/day.
 
 **Owner:** Tahsin Ali (tahsin@millstory.in)
-**Repo:** ~/mill-story/mflow/ (private GitHub repo under tahsin.ali@gmail.com)
-**Plan file:** ~/mill-story/Mill-Story/operations/2026-06-14-mflow-implementation-plan.md
+**Repo:** ~/code/mflow/ (private GitHub repo under tahsin.ali@gmail.com)
+**Plan file:** ~/mill-story/ops-design/2026-06-14-mflow-implementation-plan.md
 
 ## Tech Stack
 
@@ -21,11 +21,11 @@ MFlow is a role-based production operations app for MillStory flour mill. 9 role
 Always need two terminals:
 ```bash
 # Terminal 1 — backend
-cd ~/mill-story/mflow/backend && npm run dev
+cd ~/code/mflow/backend && npm run dev
 # Expected: "MongoDB connected" then "Server running on port 4000"
 
 # Terminal 2 — frontend
-cd ~/mill-story/mflow/frontend && npm run dev
+cd ~/code/mflow/frontend && npm run dev
 # Expected: Vite dev server at http://localhost:5173
 ```
 
