@@ -10,6 +10,7 @@ import ConfirmMeshForm from './forms/ConfirmMeshForm'
 import CleaningChecklistForm from './forms/CleaningChecklistForm'
 import LabelDrumsForm from './forms/LabelDrumsForm'
 import LogChokerForm from './forms/LogChokerForm'
+import TrialPSDForm from './forms/TrialPSDForm'
 
 // taskType → in-progress form component. Tasks not listed fall back to a plain
 // "Mark Done" button in TaskCard. The milling run is handled bespoke in TaskCard.
@@ -17,6 +18,7 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   miller_mill_setup: MillSetupForm,
   miller_log_hopper_input: LogHopperForm,
   qm_grain_inspection: GrainInspectionForm,
+  qm_trial_psd_check: TrialPSDForm,
   qm_flour_moisture_test: MoistureForm,
   qm_qc_gate_1: QCGate1Form,
   siever_sieve_setup: SieveSetupForm,
