@@ -1,6 +1,7 @@
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import { flourWorkflow, TaskTemplate } from '../workflows/flour'
+import ConfigAuditLog from '../models/ConfigAuditLog'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
@@ -112,4 +113,41 @@ export async function completeTask(taskId: string, completionData: Record<string
       await Task.findByIdAndUpdate(jobTask._id, { status: 'ready', readyAt: new Date() })
     }
   }
+}
+
+// Reopen a completed task so its owner can fix a mistake. Only allowed while no
+// dependent task has started (in_progress/done) — re-locks the ready successors
+// this completion had unlocked, and preserves completionData for form prefill.
+export async function reopenTask(taskId: string, uid: string, role: string) {
+  const task = await Task.findById(taskId)
+  if (!task) throw new Error('Task not found')
+  if (task.roleRequired !== role) throw new Error('Role mismatch')
+  if (task.assignedTo !== uid) throw new Error('Not the owner')
+  if (task.status !== 'done') throw new Error('Task is not done')
+
+  const job = await ProductionJob.findById(task.jobId)
+  if (!job || !['pending', 'in_progress'].includes(job.status as string)) throw new Error('Job not editable')
+
+  const dependents = await Task.find({ jobId: task.jobId, dependsOn: task._id })
+  if (dependents.some(d => d.status === 'in_progress' || d.status === 'done')) {
+    throw new Error('A later step has already started')
+  }
+
+  const now = new Date()
+  const reopened = await Task.findOneAndUpdate(
+    { _id: taskId, status: 'done', assignedTo: uid },
+    { $set: { status: 'in_progress', startedAt: now }, $unset: { completedAt: '', durationMinutes: '' } }
+  )
+  if (!reopened) throw new Error('Reopen failed — state changed concurrently')
+
+  for (const dep of dependents) {
+    if (dep.status === 'ready') {
+      await Task.findByIdAndUpdate(dep._id, { $set: { status: 'locked' }, $unset: { readyAt: '' } })
+    }
+  }
+
+  await ConfigAuditLog.create({
+    orgId: task.orgId, scope: 'task', key: String(task._id), param: 'reopened',
+    oldValue: task.completionData ?? null, newValue: null, changedBy: uid,
+  })
 }
