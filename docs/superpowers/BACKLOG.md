@@ -3,11 +3,7 @@
 Living list of outstanding work, as of 2026-06-14 (branch `week4-siever-qm`).
 
 ## 1. Designed, plan ready — not yet built
-- [ ] **Sub-lot QC SP1 — foundation + siever logging.** SubLot model, configurable lot size
-  (seed 2), siever logs sub-lots (drum count + Normal/Coarse/Fine + notes) during the Sieve Run,
-  with edit/delete. Spec + plan written.
-  - Spec: `docs/superpowers/specs/2026-06-14-sublot-sp1-foundation-design.md`
-  - Plan: `docs/superpowers/plans/2026-06-14-sublot-sp1-foundation.md`
+- (none — SP1 built; see section 3 for testing)
 
 ## 2. Not yet designed (need brainstorm → spec → plan)
 - [ ] **Sub-lot QC SP2 — per-sub-lot QC.** QM queue of pending sub-lots, acceptance form
@@ -22,6 +18,8 @@ Living list of outstanding work, as of 2026-06-14 (branch `week4-siever-qm`).
   timer/alert, NOT the task forms — its own effort.
 
 ## 3. Built — needs browser testing
+- [ ] **Sub-lot QC SP1** end-to-end: set lot size in Product Config (audit), log/edit/delete
+  sub-lots on the Sieve Run task (siever), complete the run, role-guard (non-siever rejected).
 - [ ] **Edit-last-submission** end-to-end (reopen + prefill, blocked-once-dependent-started,
   successor re-lock, owner-only, audit). (Task 8 of its plan.)
 - [ ] **QM bookend PSD** end-to-end: Trial PSD on fresh job `…b91ec6` (#6 ready), QC Gate 1 PSD
