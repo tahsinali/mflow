@@ -36,6 +36,12 @@ export const TASK_DISPLAY: Record<string, string> = {
   dispatcher_dispatch: 'Dispatch',
 }
 
+// Informational notes shown on a task card (for steps where the next action isn't obvious).
+const TASK_NOTES: Record<string, string> = {
+  miller_trial_run: 'After this, the Quality Manager checks the particle size (Trial PSD) — full milling begins once it’s approved.',
+  miller_clean_mill_pre_run: 'Photo capture for cleaning will be added later.',
+}
+
 export default function TaskCard({ task, onComplete }: { task: Task; onComplete: () => void }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
@@ -128,6 +134,9 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
 
       {expanded && (
         <div className="mt-4 space-y-2">
+          {TASK_NOTES[task.taskType] && (
+            <p className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">{TASK_NOTES[task.taskType]}</p>
+          )}
           {task.status === 'ready' && (
             <div className="space-y-3">
               {isMillingRun && (

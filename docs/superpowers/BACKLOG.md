@@ -58,7 +58,8 @@ Living list of outstanding work, as of 2026-06-14 (branch `week4-siever-qm`).
   miss them.
 
 ## 6. Previously deferred (tracked in Week 4 spec; ~Week 8)
-- [ ] Photo upload (pouch photos, cleaning photos).
+- [ ] Photo upload — pouch photos + cleaning photos. Mill/sieve clean steps currently show a
+  "photo capture will be added later" note in lieu of the real upload.
 - [ ] Quarantine disposition workflow; CAR / mycotoxin handling.
 - [ ] Server-authoritative form validation (currently client-side).
 - [ ] RTDB security re-architecture for the mill-check timer.
