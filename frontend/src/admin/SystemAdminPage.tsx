@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 
 interface Job { _id: string; product: string; holdReason?: string }
 
 export default function SystemAdminPage() {
+  const { user, logout } = useAuth()
   const [stats, setStats] = useState<{ jobs: number; tasks: number } | null>(null)
   const [held, setHeld] = useState<Job[]>([])
   const [confirm, setConfirm] = useState<'purge' | 'golive' | null>(null)
@@ -22,7 +24,11 @@ export default function SystemAdminPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <h1 className="font-semibold text-gray-900">System Admin (Plant Manager)</h1>
+      <div className="flex justify-between items-start">
+        <h1 className="font-semibold text-gray-900">System Admin (Plant Manager)</h1>
+        <button onClick={logout} className="text-sm text-gray-500">Sign out</button>
+      </div>
+      <p className="text-xs text-gray-400 -mt-2">{user?.email}</p>
       <a href="/config" className="text-sm text-blue-600">→ Product Config</a>
 
       <div className="bg-amber-50 border-l-4 border-l-amber-400 rounded-lg p-4">
