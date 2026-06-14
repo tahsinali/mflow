@@ -1,9 +1,11 @@
 import mongoose from 'mongoose'
+import { PSD_DEFAULT_SPEC } from '../constants/psd'
 
 const ProductConfigSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   productKey: { type: String, required: true },   // grainVariety, e.g. 'ragi'
   kgPerDrum: { type: Number, required: true },
+  psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })
 
