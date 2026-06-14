@@ -17,6 +17,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     res.locals.uid = decoded.uid
     res.locals.role = decoded.role
     res.locals.orgId = decoded.orgId
+    res.locals.displayName = decoded.displayName || ''
     next()
   } catch {
     res.status(401).json({ error: 'Invalid token' })
