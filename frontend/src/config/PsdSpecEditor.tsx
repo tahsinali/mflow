@@ -19,7 +19,11 @@ export default function PsdSpecEditor({ productKey, spec, onSaved }: { productKe
     if (anyBad) return
     setSaving(true); setErr(null)
     try { await apiPost(`/product-config/${productKey}/psd-spec`, { psdSpec: draft }); setOpen(false); onSaved() }
-    catch { setErr('Save failed — please retry.') }
+    catch (e) {
+      const msg = e instanceof Error ? e.message : ''
+      setErr(msg.includes('forbidden') ? 'Save failed — you must be logged in as a manager (plant_manager / quality_manager).'
+        : msg ? `Save failed: ${msg.slice(0, 140)}` : 'Save failed — please retry.')
+    }
     finally { setSaving(false) }
   }
 
