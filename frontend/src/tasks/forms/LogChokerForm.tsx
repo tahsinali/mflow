@@ -5,21 +5,31 @@ import { priorBag, priorNum } from './prior'
 
 export default function LogChokerForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
+  const productKey = task.jobId?.grainVariety ?? ''
+  const jobId = task.jobId?._id ?? ''
   const priorGrain = priorNum(prior, 'grainKg')
   const [flourKg, setFlourKg] = useState<number>(typeof prior.flourKg === 'number' ? prior.flourKg : 0)
   const [grainKg, setGrainKg] = useState<number | ''>(priorGrain !== '' ? priorGrain : priorNum(prior, 'inputKg'))
   const [chokerKg, setChokerKg] = useState<number | ''>(priorNum(prior, 'chokerKg'))
 
   useEffect(() => {
-    if (!task.jobId) return
-    apiGet<{ taskType: string; completionData: Record<string, unknown> }[]>(`/tasks/job/${task.jobId._id}`)
+    if (!jobId) return
+    // Sieved flour = total sub-lot drums × kg/drum (Label Flour Drums stage removed).
+    Promise.all([
+      productKey
+        ? apiGet<{ kgPerDrum?: number }>(`/product-config/${productKey}`).then(c => c.kgPerDrum ?? 0).catch(() => 0)
+        : Promise.resolve(0),
+      apiGet<{ drumCount: number }[]>(`/sublots?jobId=${jobId}`).then(ls => ls.reduce((s, l) => s + l.drumCount, 0)).catch(() => 0),
+    ]).then(([kgPerDrum, totalDrums]) => {
+      if (kgPerDrum > 0) setFlourKg(totalDrums * kgPerDrum)
+    })
+    // Grain = miller hopper input.
+    apiGet<{ taskType: string; completionData: Record<string, unknown> }[]>(`/tasks/job/${jobId}`)
       .then(tasks => {
-        const drumsT = tasks.find(t => t.taskType === 'siever_label_flour_drums')
         const hopperT = tasks.find(t => t.taskType === 'miller_log_hopper_input')
-        if (typeof drumsT?.completionData?.flourKg === 'number') setFlourKg(drumsT.completionData.flourKg as number)
-        if (typeof hopperT?.completionData?.totalKg === 'number') setGrainKg(prev => prev === '' ? (hopperT.completionData.totalKg as number) : prev)
+        if (typeof hopperT?.completionData?.totalKg === 'number') setGrainKg(prev => prev === '' ? (hopperT.completionData!.totalKg as number) : prev)
       }).catch(() => {})
-  }, [task.jobId])
+  }, [jobId, productKey])
 
   const grain = grainKg === '' ? 0 : Number(grainKg)
   const chK = chokerKg === '' ? 0 : Number(chokerKg)
@@ -41,7 +51,7 @@ export default function LogChokerForm({ task, onSubmit, loading }: TaskFormProps
 
   return (
     <div className="space-y-3 mt-2">
-      <p className="text-xs text-gray-500">Sieved flour (from drums): <b>{flourKg.toFixed(1)} kg</b></p>
+      <p className="text-xs text-gray-500">Sieved flour (from sub-lots): <b>{flourKg.toFixed(1)} kg</b></p>
       <label className="block text-xs text-gray-600">Grain input (kg)
         <input type="number" step="0.1" value={grainKg} onChange={e => setGrainKg(e.target.value === '' ? '' : Number(e.target.value))}
           className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />

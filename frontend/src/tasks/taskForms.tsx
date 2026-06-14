@@ -8,7 +8,6 @@ import QCGate1Form from './forms/QCGate1Form'
 import SieveSetupForm from './forms/SieveSetupForm'
 import ConfirmMeshForm from './forms/ConfirmMeshForm'
 import CleaningChecklistForm from './forms/CleaningChecklistForm'
-import LabelDrumsForm from './forms/LabelDrumsForm'
 import LogChokerForm from './forms/LogChokerForm'
 import TrialPSDForm from './forms/TrialPSDForm'
 import MillPostCleanForm from './forms/MillPostCleanForm'
@@ -28,7 +27,6 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   siever_confirm_mesh_fitted: ConfirmMeshForm,
   siever_clean_sieve_pre_run: CleaningChecklistForm,
   siever_clean_sieve_post_run: CleaningChecklistForm,
-  siever_label_flour_drums: LabelDrumsForm,
   siever_log_choker: LogChokerForm,
   siever_sieve_run: SieveRunForm,
 }

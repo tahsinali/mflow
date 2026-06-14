@@ -21,7 +21,6 @@ export const TASK_DISPLAY: Record<string, string> = {
   siever_confirm_mesh_fitted: 'Confirm Mesh Fitted',
   siever_clean_sieve_pre_run: 'Pre-Run Sieve Clean',
   siever_sieve_run: 'Sieve Run',
-  siever_label_flour_drums: 'Label Flour Drums',
   siever_log_choker: 'Log Choker Output',
   qm_flour_moisture_test: 'Flour Moisture Test',
   siever_clean_sieve_post_run: 'Post-Run Sieve Clean',
