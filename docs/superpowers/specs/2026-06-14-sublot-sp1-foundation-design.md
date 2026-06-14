@@ -80,22 +80,29 @@ New `routes/sublots.ts` mounted at `/sublots`:
   `orgId = res.locals.orgId`. Field allowlist only (no `...req.body`).
 - **`GET /sublots?jobId=`** — `requireAuth`, returns the job's sub-lots (org-scoped) sorted by
   `index`. Used by the Sieve Run form now and the QM queue in SP2.
+- **`PATCH /sublots/:id`** — basic correction. `requireAuth`, role `siever`. Updates only
+  `drumCount` / `quality` / `notes` (same validation as create). Allowed **only while
+  `status === 'pending'`** (a sub-lot already dispositioned in SP2 can't be edited) and org-scoped.
+- **`DELETE /sublots/:id`** — remove a mis-logged sub-lot. `requireAuth`, role `siever`,
+  `status === 'pending'` only, org-scoped. Indexes are labels, not required contiguous —
+  deletion leaves a gap; remaining sub-lots keep their assigned `index` (no renumbering).
 
-Follows existing security rules: `orgId`/`createdBy` from `res.locals`, opaque error codes
-(`sublot_create_failed`), errors logged server-side.
+Follows existing security rules: `orgId`/`createdBy` from `res.locals`, field allowlists, opaque
+error codes (`sublot_create_failed` / `sublot_update_failed` / `sublot_delete_failed`), errors
+logged server-side. The `pending`-only guard means correction degrades safely once SP2 lands.
 
 ## Frontend
 
 - **`SieveRunForm`** (`tasks/forms/SieveRunForm.tsx`), registered for `siever_sieve_run` — the
-  add-sub-lot sub-form + running list + Complete Sieve Run, as described above.
+  add-sub-lot sub-form + running list + Complete Sieve Run, as described above. Each row in the
+  running list has **Edit** (reopens the sub-form prefilled with that sub-lot's values → `PATCH`)
+  and **Delete** (`DELETE`, with a confirm) affordances, available while the sub-lot is `pending`.
 - **`ProductConfigPage`** gains the lot-size editor (small field + save), reusing the audit display.
 - New API calls use the existing `apiGet`/`apiPost` client.
 
 ## Out of scope (SP1)
 - Any QC disposition of sub-lots (release/hold/quarantine) — that's SP2.
 - Removing/replacing Label Flour Drums, Log Choker, moisture, or QC Gate 1 — SP2/SP3.
-- Editing or deleting a logged sub-lot (add-only in SP1; correction can ride on the separate
-  "edit last submission" work if needed).
 - Per-sub-lot packing — SP3 keeps packing batched.
 
 ## Testing
@@ -103,5 +110,7 @@ No automated framework — verify via `tsc --noEmit` (both ends) + `vite build` 
 - Set lot size in Product Config; confirm audit entry.
 - Start Sieve Run as siever; add several sub-lots (default drum count = lot size; notes required
   when Coarse/Fine); confirm they list with incrementing `index` and persist (DB / refetch).
+- Edit a sub-lot (change quality/drumCount/notes) → persists; delete one → removed, gap left in
+  indexes, others unchanged.
 - Complete Sieve Run; confirm the task completes and the rest of the chain is unchanged.
 - Confirm sub-lots are `status: 'pending'` and scoped to the job/org.
