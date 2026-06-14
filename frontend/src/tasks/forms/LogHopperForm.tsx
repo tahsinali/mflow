@@ -2,17 +2,31 @@ import { useState } from 'react'
 import type { TaskFormProps } from '../types'
 
 export default function LogHopperForm({ onSubmit, loading }: TaskFormProps) {
-  const [totalKg, setTotalKg] = useState<number | ''>('')
+  const [sacks, setSacks] = useState<number | ''>('')
+  const [kgPerSack, setKgPerSack] = useState<number | ''>(30)
+
+  const totalKg = (sacks === '' ? 0 : Number(sacks)) * (kgPerSack === '' ? 0 : Number(kgPerSack))
+  const canSubmit = sacks !== '' && Number(sacks) > 0 && kgPerSack !== '' && Number(kgPerSack) > 0
 
   return (
     <div className="space-y-3 mt-2">
-      <label className="block text-xs text-gray-600">Total hopper input (kg)
-        <input type="number" step="0.1" value={totalKg} onChange={e => setTotalKg(e.target.value === '' ? '' : Number(e.target.value))}
-          placeholder="grain loaded into hopper" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+      <label className="block text-xs text-gray-600">Number of grain sacks
+        <input type="number" step="1" min="0" value={sacks}
+          onChange={e => setSacks(e.target.value === '' ? '' : Number(e.target.value))}
+          placeholder="sacks loaded into hopper" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
       </label>
+      <label className="block text-xs text-gray-600">Kg per sack
+        <input type="number" step="0.1" min="0" value={kgPerSack}
+          onChange={e => setKgPerSack(e.target.value === '' ? '' : Number(e.target.value))}
+          className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+      </label>
+      <div className="bg-white rounded-lg p-3 text-center">
+        <p className="text-xs text-gray-400">Total hopper input</p>
+        <p className="text-2xl font-bold text-green-600">{totalKg.toFixed(1)} kg</p>
+      </div>
       <p className="text-xs text-gray-400">Used downstream to compute sieving yield %.</p>
-      <button onClick={() => totalKg !== '' && totalKg > 0 && onSubmit({ totalKg: Number(totalKg), method: 'log_hopper_form' })}
-        disabled={loading || totalKg === '' || totalKg <= 0}
+      <button onClick={() => canSubmit && onSubmit({ sacks: Number(sacks), kgPerSack: Number(kgPerSack), totalKg, method: 'log_hopper_form' })}
+        disabled={loading || !canSubmit}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Save Hopper Input'}
       </button>
