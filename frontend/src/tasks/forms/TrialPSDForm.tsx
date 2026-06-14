@@ -11,6 +11,7 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
   const [state, setState] = useState<'loading' | 'ready' | 'unset'>(productKey ? 'loading' : 'unset')
   const [values, setValues] = useState<PsdValues>(emptyPsdValues())
   const [override, setOverride] = useState<'pass' | 'fail' | null>(null)
+  const [notTested, setNotTested] = useState(false)
   const [note, setNote] = useState('')
 
   useEffect(() => {
@@ -28,12 +29,21 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
   )
 
   const e = evaluatePSD(spec, values)
-  const finalResult = override ?? e.psdResult
-  const overridden = override !== null && override !== e.psdResult
-  const canSubmit = e.complete && (!overridden || note.trim().length > 0)
+  const overridden = !notTested && override !== null && override !== e.psdResult
+  const finalResult = notTested ? 'not_tested' : (override ?? e.psdResult)
+  const needsNote = notTested || overridden
+  const canSubmit = notTested
+    ? note.trim().length > 0
+    : e.complete && (!overridden || note.trim().length > 0)
+
+  const toggleNotTested = () => { setNotTested(v => !v); setOverride(null) }
 
   const submit = () => {
     if (!canSubmit) return
+    if (notTested) {
+      onSubmit({ result: 'not_tested', notTested: true, notes: note, method: 'trial_psd_form' })
+      return
+    }
     onSubmit({
       fractions: e.fractions, totalRecovery: e.totalRecovery, inRangeCount: e.inRangeCount,
       psdResult: e.psdResult, result: finalResult, overridden, notes: note, method: 'trial_psd_form',
@@ -42,30 +52,38 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
 
   return (
     <div className="space-y-3 mt-2">
-      <PSDTable spec={spec} values={values} onChange={setValues} />
-      {finalResult === 'fail' && (
+      <div className={notTested ? 'opacity-40 pointer-events-none' : ''}>
+        <PSDTable spec={spec} values={values} onChange={setValues} />
+      </div>
+      {!notTested && finalResult === 'fail' && (
         <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
           Trial out of spec — adjust mill setup before the full run. (Recorded; run not blocked.)
         </p>
       )}
-      <div>
-        <p className="text-xs text-gray-500 mb-1">Override result (optional)</p>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => setOverride(o => o === 'pass' ? null : 'pass')}
-            className={`rounded-lg py-2 text-sm border ${override === 'pass' ? 'bg-green-600 text-white' : 'border-gray-200'}`}>Pass</button>
-          <button type="button" onClick={() => setOverride(o => o === 'fail' ? null : 'fail')}
-            className={`rounded-lg py-2 text-sm border ${override === 'fail' ? 'bg-red-600 text-white' : 'border-gray-200'}`}>Fail</button>
+      {!notTested && (
+        <div>
+          <p className="text-xs text-gray-500 mb-1">Override result (optional)</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setOverride(o => o === 'pass' ? null : 'pass')}
+              className={`rounded-lg py-2 text-sm border ${override === 'pass' ? 'bg-green-600 text-white' : 'border-gray-200'}`}>Pass</button>
+            <button type="button" onClick={() => setOverride(o => o === 'fail' ? null : 'fail')}
+              className={`rounded-lg py-2 text-sm border ${override === 'fail' ? 'bg-red-600 text-white' : 'border-gray-200'}`}>Fail</button>
+          </div>
         </div>
-      </div>
-      {overridden && (
-        <label className="block text-xs text-gray-600">Override reason (required)
+      )}
+      <button type="button" onClick={toggleNotTested}
+        className={`w-full rounded-lg py-2 text-sm border ${notTested ? 'bg-gray-700 text-white border-gray-700' : 'border-gray-200 text-gray-600'}`}>
+        {notTested ? '✓ Marked not tested' : 'Mark as not tested'}
+      </button>
+      {needsNote && (
+        <label className="block text-xs text-gray-600">{notTested ? 'Reason not tested (required)' : 'Override reason (required)'}
           <input value={note} onChange={ev => setNote(ev.target.value)}
             className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         </label>
       )}
       <button onClick={submit} disabled={loading || !canSubmit}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
-        {loading ? 'Saving…' : `Save Trial PSD (${finalResult.toUpperCase()})`}
+        {loading ? 'Saving…' : notTested ? 'Save (Not Tested)' : `Save Trial PSD (${finalResult.toUpperCase()})`}
       </button>
     </div>
   )

@@ -68,6 +68,10 @@ Plus a derived **Total Recovery** = sum of all six fractions.
 - **Non-gating.** On `psdResult === 'fail'` (or an override to fail) it shows a clear warning
   ("Trial out of spec — adjust setup before the full run"), but submitting still completes the
   task and the run proceeds.
+- **"Not tested" option.** The QM can mark the trial as not tested (skipped) instead of entering
+  values. This supersedes the value entry, **requires a reason note**, and records
+  `result: 'not_tested', notTested: true, notes` (no fractions). Trial-only — QC Gate 1 has no
+  such option.
 
 ### `QCGate1Form` — modified (`tasks/forms/QCGate1Form.tsx`)
 - Embeds `PSDTable` in place of the current "PSD within spec" checklist item.
