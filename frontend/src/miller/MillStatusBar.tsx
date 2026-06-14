@@ -24,11 +24,15 @@ function LiveRemaining({ dueAt }: { dueAt: number }) {
   )
 }
 
+const MILL_ROLES = ['miller', 'supervisor', 'plant_manager', 'ops_manager']
+
 export default function MillStatusBar() {
   const { user } = useAuth()
-  const timers = useAllMillTimers(user?.orgId ?? '')
+  const showsMills = !!user && MILL_ROLES.includes(user.role)
+  // Only subscribe to RTDB for roles that see the bar (empty orgId = no subscription).
+  const timers = useAllMillTimers(showsMills ? (user?.orgId ?? '') : '')
 
-  if (timers.length === 0) return null
+  if (!showsMills || timers.length === 0) return null
 
   return (
     <div className="bg-gray-800 px-4 py-2 flex gap-3 overflow-x-auto">
