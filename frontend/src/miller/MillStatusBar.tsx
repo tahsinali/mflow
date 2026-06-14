@@ -3,7 +3,7 @@ import { useAllMillTimers } from './useAllMillTimers'
 import { useAuth } from '../auth/AuthContext'
 
 function LiveRemaining({ dueAt }: { dueAt: number }) {
-  const [remaining, setRemaining] = useState(dueAt - Date.now())
+  const [remaining, setRemaining] = useState(() => dueAt - Date.now())
 
   useEffect(() => {
     const interval = setInterval(() => setRemaining(dueAt - Date.now()), 1000)

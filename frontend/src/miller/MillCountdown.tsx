@@ -14,7 +14,7 @@ function formatTime(ms: number): string {
 }
 
 export default function MillCountdown({ dueAt, onExpired }: Props) {
-  const [remaining, setRemaining] = useState(dueAt - Date.now())
+  const [remaining, setRemaining] = useState(() => dueAt - Date.now())
 
   useEffect(() => {
     const interval = setInterval(() => {
