@@ -28,7 +28,7 @@ router.post('/:id/start', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (task.roleRequired !== res.locals.role) return res.status(403).json({ error: 'Role mismatch' })
-    await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '')
+    await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId, res.locals.role)
     res.json({ ok: true })
   } catch (err: any) {
     console.error('[task start]', err)
@@ -41,6 +41,7 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   try {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
+    if (task.roleRequired !== res.locals.role) return res.status(403).json({ error: 'Role mismatch' })
     await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
     res.json({ ok: true })
   } catch (err: any) {

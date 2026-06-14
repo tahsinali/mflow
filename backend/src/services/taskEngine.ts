@@ -43,31 +43,44 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   return createdTasks
 }
 
-export async function startTask(taskId: string, userId: string, userName: string) {
-  await Task.findByIdAndUpdate(taskId, {
-    status: 'in_progress',
-    assignedTo: userId,
-    assignedToName: userName,
-    startedAt: new Date(),
-  })
+export async function startTask(taskId: string, userId: string, userName: string, orgId: string, role: string) {
+  const updated = await Task.findOneAndUpdate(
+    {
+      _id: taskId,
+      orgId,
+      status: 'ready',
+      roleRequired: role,
+      assignedTo: { $exists: false },
+    } as any,
+    {
+      $set: {
+        status: 'in_progress',
+        assignedTo: userId,
+        assignedToName: userName,
+        startedAt: new Date(),
+      }
+    },
+    { new: true }
+  )
+  if (!updated) throw new Error('Task not available or already claimed')
 }
 
 export async function completeTask(taskId: string, completionData: Record<string, unknown>, userId: string, userName: string) {
   const task = await Task.findById(taskId)
   if (!task) throw new Error('Task not found')
   if (task.assignedTo !== userId) throw new Error('Not assigned to you')
+  if (task.status !== 'in_progress') throw new Error('Task is not in progress')
 
   const now = new Date()
   const durationMinutes = task.startedAt
     ? Math.round((now.getTime() - task.startedAt.getTime()) / 60000)
     : 0
 
-  await Task.findByIdAndUpdate(taskId, {
-    status: 'done',
-    completedAt: now,
-    durationMinutes,
-    completionData,
-  })
+  const updated = await Task.findOneAndUpdate(
+    { _id: taskId, status: 'in_progress', assignedTo: userId },
+    { $set: { status: 'done', completedAt: now, durationMinutes, completionData } }
+  )
+  if (!updated) throw new Error('Task completion failed — state changed concurrently')
 
   // Unlock tasks whose all dependencies are now done
   const allJobTasks = await Task.find({ jobId: task.jobId })
