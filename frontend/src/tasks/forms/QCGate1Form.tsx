@@ -24,8 +24,12 @@ export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) 
   }, [productKey])
 
   const e = spec ? evaluatePSD(spec, values) : null
-  const conflict = !!e && result !== null && (result === 'pass') !== (e.psdResult === 'pass')
-  const canSubmit = !!result && (!spec || (!!e?.complete && (!conflict || note.trim().length > 0)))
+  const psdComplete = !spec || !!e?.complete
+  // Only a conflict when PSD is fully entered — partial data has no meaningful result.
+  const conflict = !!e && e.complete && result !== null && (result === 'pass') !== (e.psdResult === 'pass')
+  // A note is required to release/hold without full PSD, or when overriding the PSD result.
+  const needsNote = result !== null && (!psdComplete || conflict)
+  const canSubmit = !!result && (!needsNote || note.trim().length > 0)
 
   const submit = () => {
     if (!canSubmit || !result) return
@@ -33,7 +37,8 @@ export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) 
       checks, note, result, method: 'qc_gate_1_form',
       ...(e ? {
         fractions: e.fractions, totalRecovery: e.totalRecovery,
-        inRangeCount: e.inRangeCount, psdResult: e.psdResult, overridden: conflict,
+        inRangeCount: e.inRangeCount, psdResult: e.psdResult,
+        psdComplete: e.complete, overridden: conflict,
       } : {}),
     })
   }
@@ -48,8 +53,9 @@ export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) 
       <ChecklistField items={CHECKS} checked={checks} onChange={setChecks} />
       <PassFailToggle value={result} onChange={setResult} passLabel="✓ Release" failLabel="✕ Hold" />
       {result === 'fail' && <p className="text-xs text-red-600">Holding will quarantine the lot (qc_hold).</p>}
-      {conflict ? (
-        <label className="block text-xs text-amber-700">Result differs from PSD ({e?.psdResult.toUpperCase()}). Reason (required)
+      {needsNote ? (
+        <label className="block text-xs text-amber-700">
+          {conflict ? `Result differs from PSD (${e?.psdResult.toUpperCase()}). Reason (required)` : 'PSD not fully entered — reason (required)'}
           <input value={note} onChange={ev => setNote(ev.target.value)}
             className="mt-1 w-full border border-amber-300 rounded-lg px-3 py-2 text-sm" />
         </label>

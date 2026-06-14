@@ -79,7 +79,10 @@ Plus a derived **Total Recovery** = sum of all six fractions.
   labelled correctly), the optional note, and the overall **Release / Hold** decision.
 - The PSD auto-result is shown prominently as guidance; the **QM's overall Release/Hold is the
   authoritative `result`** submitted. A Hold drives the existing `qc_hold` gating unchanged.
-- If the QM releases while PSD computed Fail (or holds while PSD computed Pass), require a note.
+- **PSD entry is not mandatory.** The QM can Release/Hold without fully entering the PSD table,
+  but a **note is required** when PSD is incomplete (recorded as `psdComplete: false`) or when the
+  decision conflicts with a fully-entered PSD result. With a complete, non-conflicting PSD, the
+  result alone submits.
 
 ## Config + seeding
 
