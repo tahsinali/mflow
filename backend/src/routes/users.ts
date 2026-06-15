@@ -38,4 +38,13 @@ router.get('/me', requireAuth, async (req, res) => {
   res.json(user)
 })
 
+// Lightweight roster for per-entry name attribution on shared station tablets:
+// active users of a role (default packer) in the org. Any authenticated user.
+router.get('/roster', requireAuth, async (req, res) => {
+  const role = typeof req.query.role === 'string' ? req.query.role : 'packer'
+  const users = await User.find({ orgId: res.locals.orgId, role, isActive: { $ne: false } } as any)
+    .select('displayName').sort({ displayName: 1 })
+  res.json(users.map(u => u.displayName).filter(Boolean))
+})
+
 export default router

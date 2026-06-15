@@ -124,6 +124,17 @@ export async function completeTask(taskId: string, completionData: Record<string
     })
   }
 
+  // QM releases the manually-assigned batch code; record it on the job so the packer
+  // batch-coding track can reference it.
+  if (task.taskType === 'qm_release_batch_code' && typeof completionData.batchCode === 'string') {
+    await ProductionJob.findByIdAndUpdate(task.jobId, {
+      batchCode: (completionData.batchCode as string).trim(),
+      batchCodeReleasedBy: userId,
+      batchCodeReleasedAt: now,
+      batchCodeApproved: true,
+    })
+  }
+
   // Quality gate: a failing gating task quarantines the job and halts the chain.
   if (GATING_TASK_TYPES.has(task.taskType) && completionData.result === 'fail') {
     await ProductionJob.findByIdAndUpdate(task.jobId, {

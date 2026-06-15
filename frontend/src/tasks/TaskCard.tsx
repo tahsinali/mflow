@@ -41,6 +41,14 @@ const TASK_NOTES: Record<string, string> = {
   miller_clean_mill_pre_run: 'Photo capture for cleaning will be added later.',
 }
 
+// Packing/dispatch tasks: shown with a unit-based meta line (not kg).
+const PACK_TASK_TYPES = new Set([
+  'qm_release_batch_code', 'packer_print_sample_pouches', 'packer_upload_sample_photo',
+  'qm_review_batch_code_photo', 'packer_code_all_pouches', 'packer_fill_pouches',
+  'packer_seal_pouches', 'qm_metal_detection', 'qm_qc_gate_2', 'packer_box_and_carton',
+  'dispatcher_dispatch',
+])
+
 export default function TaskCard({ task, onComplete }: { task: Task; onComplete: () => void }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
@@ -51,11 +59,19 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
 
   const job = task.jobId
   const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
-  const jobMeta = job ? [
-    job.qty != null ? `${job.qty} ${job.unit ?? 'kg'}` : '',
-    job.expiryDate ? `exp ${fmtDate(job.expiryDate)}` : '',
-    job.clientName || '',
-  ].filter(Boolean).join(' · ') : ''
+  // Packing/dispatch tasks are unit-based (pouches/jars), not kg — show "N units of <product> · <size> g".
+  const isPackTask = PACK_TASK_TYPES.has(task.taskType)
+  const jobMeta = !job ? '' : (isPackTask && job.targetUnits != null
+    ? [
+        `${job.targetUnits} units of ${product}`,
+        job.packSizeGrams != null ? `${job.packSizeGrams} g` : '',
+        job.clientName || '',
+      ].filter(Boolean).join(' · ')
+    : [
+        job.qty != null ? `${job.qty} ${job.unit ?? 'kg'}` : '',
+        job.expiryDate ? `exp ${fmtDate(job.expiryDate)}` : '',
+        job.clientName || '',
+      ].filter(Boolean).join(' · '))
 
   const handleStart = async () => {
     setLoading(true)
