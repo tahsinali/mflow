@@ -179,7 +179,20 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
                   className="w-1/2 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
               </div>
               <button disabled={busy} onClick={() => addLoad(r)} className="w-full border border-blue-200 text-blue-700 rounded-lg py-2 text-sm disabled:opacity-50">+ Add hopper load</button>
-              <p className="text-xs text-gray-500">Loaded: {r.hopperLoads.reduce((a, l) => a + l.kg, 0)} kg · countdown in the Mills bar above.</p>
+              {r.hopperLoads.length > 0 ? (
+                <div className="rounded-lg bg-gray-50 border border-gray-100 p-2 space-y-0.5">
+                  {r.hopperLoads.map((l, i) => (
+                    <p key={i} className="text-xs text-gray-600 flex justify-between">
+                      <span>✓ Load {i + 1}: {l.sacks} × {l.kgPerSack} kg</span><span>{l.kg} kg</span>
+                    </p>
+                  ))}
+                  <p className="text-xs font-medium text-gray-800 flex justify-between border-t border-gray-200 pt-1">
+                    <span>Total loaded</span><span>{r.hopperLoads.reduce((a, l) => a + l.kg, 0)} kg</span>
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-gray-400">No loads yet — enter sacks and tap “+ Add hopper load”.</p>
+              )}
               <button disabled={busy} onClick={() => stop(r)} className="w-full bg-gray-700 text-white rounded-lg py-2 text-sm disabled:opacity-50">Done milling</button>
             </div>
           )}
