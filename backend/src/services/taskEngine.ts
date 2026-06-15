@@ -1,5 +1,6 @@
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
+import MillRun from '../models/MillRun'
 import { flourWorkflow, TaskTemplate } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 
@@ -79,6 +80,14 @@ export async function completeTask(taskId: string, completionData: Record<string
   if (task.assignedTo !== userId) throw new Error('Not assigned to you')
   if (task.status !== 'in_progress') throw new Error('Task is not in progress')
 
+  // Milling host task: cannot complete while any machine is still active.
+  if (task.taskType === 'miller_milling') {
+    const runs = await MillRun.find({ orgId: task.orgId, jobId: task.jobId })
+    if (runs.length === 0 || runs.some(r => (r.get('status') as string) !== 'done')) {
+      throw new Error('Mill runs not all done')
+    }
+  }
+
   const now = new Date()
   const durationMinutes = task.startedAt
     ? Math.round((now.getTime() - task.startedAt.getTime()) / 60000)
@@ -89,6 +98,16 @@ export async function completeTask(taskId: string, completionData: Record<string
     { $set: { status: 'done', completedAt: now, durationMinutes, completionData } }
   )
   if (!updated) throw new Error('Task completion failed — state changed concurrently')
+
+  // Milling host task: milled total = sum of all hopper loads across this job's mill-runs.
+  if (task.taskType === 'miller_milling') {
+    const runs = await MillRun.find({ orgId: task.orgId, jobId: task.jobId })
+    const milledTotalKg = runs.reduce(
+      (sum, r) => sum + (r.get('hopperLoads') as Array<{ kg: number }>).reduce((a, l) => a + l.kg, 0),
+      0
+    )
+    await ProductionJob.findByIdAndUpdate(task.jobId, { milledTotalKg })
+  }
 
   // Quality gate: a failing gating task quarantines the job and halts the chain.
   if (GATING_TASK_TYPES.has(task.taskType) && completionData.result === 'fail') {
