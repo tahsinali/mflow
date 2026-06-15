@@ -5,6 +5,10 @@ import { connectDB } from './db'
 import usersRouter from './routes/users'
 import jobsRouter from './routes/jobs'
 import tasksRouter from './routes/tasks'
+import productConfigRouter from './routes/productConfig'
+import adminRouter from './routes/admin'
+import subLotsRouter from './routes/sublots'
+import millRunsRouter from './routes/millRuns'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
@@ -25,6 +29,10 @@ app.get('/health', (_, res) => res.json({ ok: true }))
 app.use('/api/users', usersRouter)
 app.use('/api/jobs', jobsRouter)
 app.use('/api/tasks', tasksRouter)
+app.use('/api/product-config', productConfigRouter)
+app.use('/api/admin', adminRouter)
+app.use('/api/sublots', subLotsRouter)
+app.use('/api/mill-runs', millRunsRouter)
 
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {

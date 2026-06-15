@@ -29,7 +29,15 @@ const ProductionJobSchema = new mongoose.Schema({
     materialLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialLot' },
     qtyUsedKg: Number,
   }],
+  milledTotalKg: Number,
   createdBy: { type: String, required: true },
+  isTest: { type: Boolean, default: true, index: true },
+  holdReason: String,
+  heldByTask: { type: mongoose.Schema.Types.ObjectId, ref: 'Task' },
+  heldAt: Date,
+  closedReason: String,
+  closedBy: String,
+  closedAt: Date,
 }, { timestamps: true })
 
 export default mongoose.model('ProductionJob', ProductionJobSchema)

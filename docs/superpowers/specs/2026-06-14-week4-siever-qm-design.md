@@ -3,7 +3,7 @@
 **Date:** 2026-06-14
 **Status:** Approved (design); implementation plan to follow
 **Mockups:** `docs/week4-ui-mockups.html`
-**Source requirements:** `~/mill-story/Mill-Story/operations/2026-06-12-wbs-design.md`
+**Source requirements:** `~/mill-story/ops-design/2026-06-12-wbs-design.md`
 
 ## Goal
 

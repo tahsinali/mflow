@@ -5,8 +5,17 @@
 MFlow is a role-based production operations app for MillStory flour mill. 9 roles, 28-task flour workflow, deployed to the floor in 8 weeks at 2h/day.
 
 **Owner:** Tahsin Ali (tahsin@millstory.in)
-**Repo:** ~/mill-story/mflow/ (private GitHub repo under tahsin.ali@gmail.com)
-**Plan file:** ~/mill-story/Mill-Story/operations/2026-06-14-mflow-implementation-plan.md
+**Repo:** ~/code/mflow/ (private GitHub repo under tahsin.ali@gmail.com)
+**Plan file:** `docs/superpowers/plans/2026-06-14-mflow-implementation-plan.md` (overall 8-week plan)
+
+## Where Design Docs & Plans Go
+
+Code lives at `~/code/mflow/`; the Obsidian notes vault is separate at `~/mill-story/`. Follow this split when writing docs:
+
+- **Implementation specs & plans** (per-feature/per-week build plans tied to this code) → **stay in this repo** under `docs/superpowers/specs/` and `docs/superpowers/plans/`. This is the default for the `brainstorming` and `writing-plans` skills — do NOT redirect them elsewhere. They version-control with the code they describe.
+- **Domain/product design** (app-agnostic ops vision, WBS, HACCP — the "what & why") → lives in the vault at **`~/mill-story/ops-design/`**. Read it for context (`2026-06-11-ops-app-design.md`, `2026-06-12-wbs-design.md`); only edit it there.
+
+Rule of thumb: if it describes *how to build the code*, it belongs in this repo. If it describes *what the mill operation should be*, it belongs in the vault.
 
 ## Tech Stack
 
@@ -21,11 +30,11 @@ MFlow is a role-based production operations app for MillStory flour mill. 9 role
 Always need two terminals:
 ```bash
 # Terminal 1 — backend
-cd ~/mill-story/mflow/backend && npm run dev
+cd ~/code/mflow/backend && npm run dev
 # Expected: "MongoDB connected" then "Server running on port 4000"
 
 # Terminal 2 — frontend
-cd ~/mill-story/mflow/frontend && npm run dev
+cd ~/code/mflow/frontend && npm run dev
 # Expected: Vite dev server at http://localhost:5173
 ```
 

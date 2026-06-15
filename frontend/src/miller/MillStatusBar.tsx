@@ -39,7 +39,7 @@ export default function MillStatusBar() {
       <span className="text-xs text-gray-400 shrink-0 self-center">Mills:</span>
       {timers.map(t => (
         <div
-          key={t.taskId}
+          key={t.millRunId}
           className="flex items-center gap-1.5 bg-gray-700 rounded-lg px-3 py-1.5 shrink-0"
         >
           <span className="text-xs text-white font-medium">Mill {t.millNumber}</span>

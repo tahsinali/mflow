@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import Task from '../models/Task'
-import { startTask, completeTask } from '../services/taskEngine'
+import ProductionJob from '../models/ProductionJob'
+import { startTask, completeTask, reopenTask } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 
 const router = Router()
@@ -13,6 +14,67 @@ router.get('/my', requireAuth, async (req, res) => {
     status: { $in: ['ready', 'in_progress'] },
   }).populate('jobId').sort({ sequence: 1 })
   res.json(tasks)
+})
+
+// Jobs where my role has upcoming (locked) work but nothing actionable yet —
+// surfaces "Waiting for <role>" instead of an empty queue. Workflow is linear by
+// sequence, so the lowest-sequence ready/in_progress task is who we're waiting on.
+router.get('/waiting', requireAuth, async (req, res) => {
+  const { orgId, role } = res.locals
+  const mine = await Task.find({
+    orgId,
+    roleRequired: role,
+    status: { $in: ['locked', 'ready', 'in_progress'] },
+  }).select('jobId status')
+
+  const actionable = new Set<string>()
+  const blocked = new Set<string>()
+  for (const t of mine) {
+    const jid = String(t.jobId)
+    if (t.status === 'ready' || t.status === 'in_progress') actionable.add(jid)
+    else blocked.add(jid)
+  }
+  const waitingJobIds = [...blocked].filter(jid => !actionable.has(jid))
+
+  const out = []
+  for (const jid of waitingJobIds) {
+    const job = await ProductionJob.findOne({
+      _id: jid,
+      orgId,
+      status: { $in: ['pending', 'in_progress', 'qc_hold'] },
+    }).select('product status')
+    if (!job) continue
+    const front = await Task.findOne({
+      orgId,
+      jobId: jid,
+      status: { $in: ['ready', 'in_progress'] },
+    }).sort({ sequence: 1 }).select('roleRequired taskType')
+    out.push({
+      jobId: jid,
+      product: job.get('product'),
+      jobStatus: job.get('status'),
+      waitingForRole: front?.roleRequired ?? null,
+      waitingForTask: front?.taskType ?? null,
+    })
+  }
+  res.json(out)
+})
+
+// My completed tasks that can still be reopened (no dependent has started)
+router.get('/reopenable', requireAuth, async (req, res) => {
+  const { orgId, uid } = res.locals
+  const done = await Task.find({ orgId, assignedTo: uid, status: 'done' })
+    .populate('jobId').sort({ completedAt: -1 })
+  const out = []
+  for (const t of done) {
+    const job = t.jobId as unknown as { status?: string } | null
+    if (!job || !['pending', 'in_progress'].includes(job.status ?? '')) continue
+    const started = await Task.exists({
+      jobId: t.jobId, dependsOn: t._id, status: { $in: ['in_progress', 'done'] },
+    })
+    if (!started) out.push(t)
+  }
+  res.json(out)
 })
 
 // All tasks for a job
@@ -47,6 +109,17 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   } catch (err: any) {
     console.error('[task complete]', err)
     res.status(400).json({ error: 'task_complete_failed' })
+  }
+})
+
+// Reopen a completed task to correct a mistake
+router.post('/:id/reopen', requireAuth, async (req, res) => {
+  try {
+    await reopenTask(req.params.id as string, res.locals.uid, res.locals.role)
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[task reopen]', err)
+    res.status(400).json({ error: 'task_reopen_failed' })
   }
 })
 

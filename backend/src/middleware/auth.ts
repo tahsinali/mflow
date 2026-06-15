@@ -3,7 +3,7 @@ import { initializeApp, getApps } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 
 if (!getApps().length) {
-  initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID })
+  initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID, databaseURL: process.env.FIREBASE_DATABASE_URL })
 }
 
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -17,6 +17,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     res.locals.uid = decoded.uid
     res.locals.role = decoded.role
     res.locals.orgId = decoded.orgId
+    res.locals.displayName = decoded.displayName || ''
     next()
   } catch {
     res.status(401).json({ error: 'Invalid token' })

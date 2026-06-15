@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
-import { apiGet } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
+import { TASK_DISPLAY } from './TaskCard'
 import MillStatusBar from '../miller/MillStatusBar'
+import MillCheckWatcher from '../miller/MillCheckWatcher'
+import Logo from '../components/Logo'
 
 interface Task {
   _id: string
@@ -10,20 +13,74 @@ interface Task {
   roleRequired: string
   status: string
   sequence: number
-  jobId: { _id: string; product: string } | null
+  readyAt?: string
+  jobId: { _id: string; product: string; priority?: string; deliveryDeadline?: string; expiryDate?: string } | null
   completionData: Record<string, unknown>
+}
+
+const PRIORITY_RANK: Record<string, number> = { urgent: 0, normal: 1, low: 2 }
+const ts = (d?: string) => (d ? Date.parse(d) : Infinity)
+
+// Urgency order across jobs: priority → earliest deadline (fallback expiry) → longest waiting → step.
+// Job-level keys tie, so a job's tasks stay contiguous (clustered) within the priority order.
+function byUrgency(a: Task, b: Task): number {
+  const pa = PRIORITY_RANK[a.jobId?.priority ?? 'normal'] ?? 1
+  const pb = PRIORITY_RANK[b.jobId?.priority ?? 'normal'] ?? 1
+  if (pa !== pb) return pa - pb
+  const da = ts(a.jobId?.deliveryDeadline ?? a.jobId?.expiryDate)
+  const db = ts(b.jobId?.deliveryDeadline ?? b.jobId?.expiryDate)
+  if (da !== db) return da - db
+  const ra = ts(a.readyAt), rb = ts(b.readyAt)
+  if (ra !== rb) return ra - rb
+  return a.sequence - b.sequence
+}
+
+const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : ''
+
+interface Waiting {
+  jobId: string
+  product: string
+  jobStatus: string
+  waitingForRole: string | null
+  waitingForTask: string | null
+}
+
+interface Reopenable {
+  _id: string
+  taskType: string
+  jobId: { _id: string; product: string } | null
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  plant_manager: 'Plant Manager',
+  ops_manager: 'Ops Manager',
+  quality_manager: 'Quality Manager',
+  supervisor: 'Supervisor',
+  inventory_manager: 'Inventory',
+  miller: 'Miller',
+  siever: 'Siever',
+  packer: 'Packer',
+  dispatcher: 'Dispatcher',
 }
 
 export default function TaskQueue() {
   const { user, logout } = useAuth()
   const [tasks, setTasks] = useState<Task[]>([])
+  const [waiting, setWaiting] = useState<Waiting[]>([])
+  const [reopenable, setReopenable] = useState<Reopenable[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const fetchTasks = async () => {
     try {
-      const data = await apiGet<Task[]>('/tasks/my')
+      const [data, wait, reop] = await Promise.all([
+        apiGet<Task[]>('/tasks/my'),
+        apiGet<Waiting[]>('/tasks/waiting'),
+        apiGet<Reopenable[]>('/tasks/reopenable'),
+      ])
       setTasks(data)
+      setWaiting(wait)
+      setReopenable(reop)
       setError(null)
     } catch (err) {
       console.error(err)
@@ -31,6 +88,11 @@ export default function TaskQueue() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const reopen = async (id: string) => {
+    try { await apiPost(`/tasks/${id}/reopen`, {}); fetchTasks() }
+    catch (err) { console.error(err) }
   }
 
   useEffect(() => {
@@ -49,12 +111,18 @@ export default function TaskQueue() {
     <div className="min-h-screen bg-gray-50">
       <div className="bg-white border-b px-4 py-3 flex items-center justify-between sticky top-0">
         <div>
-          <p className="text-xs text-gray-400">MFlow</p>
+          <Logo className="h-6 mb-0.5 brightness-0" />
           <p className="font-semibold text-gray-900">{user?.displayName}</p>
         </div>
-        <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
+        <div className="flex items-center gap-2">
+          {['plant_manager', 'quality_manager'].includes(user?.role ?? '') && (
+            <a href="/config" className="text-sm text-blue-600 mr-3">Config</a>
+          )}
+          <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
+        </div>
       </div>
       <MillStatusBar />
+      <MillCheckWatcher />
 
       <div className="p-4 space-y-3">
         <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
@@ -67,16 +135,60 @@ export default function TaskQueue() {
           </div>
         )}
 
-        {!error && tasks.length === 0 && (
+        {[...tasks].sort(byUrgency).map((task, i, sorted) => {
+          const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
+          const showHeader = task.jobId && task.jobId._id !== prevJob
+          const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
+          return (
+            <div key={task._id} className="space-y-3">
+              {showHeader && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}</span>
+                  {task.jobId?.priority === 'urgent' && (
+                    <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
+                  )}
+                  {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
+                </div>
+              )}
+              <TaskCard task={task} onComplete={fetchTasks} />
+            </div>
+          )
+        })}
+
+        {!error && reopenable.length > 0 && (
+          <div className="space-y-2 pt-1">
+            <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Recently completed — tap to fix</p>
+            {reopenable.map(t => (
+              <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
+                <div>
+                  <p className="text-xs text-gray-400">{t.jobId?.product}</p>
+                  <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
+                </div>
+                <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!error && waiting.map(w => (
+          <div key={w.jobId} className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
+            <p className="text-sm font-medium text-amber-800">
+              {w.jobStatus === 'qc_hold'
+                ? 'On quality hold'
+                : `Waiting for ${ROLE_LABELS[w.waitingForRole ?? ''] ?? 'another team'}`}
+            </p>
+            <p className="text-xs text-amber-700/80 mt-0.5">
+              {w.product} · your next step unlocks when they finish
+            </p>
+          </div>
+        ))}
+
+        {!error && tasks.length === 0 && waiting.length === 0 && (
           <div className="text-center py-12">
             <p className="text-gray-400">No tasks assigned</p>
             <p className="text-sm text-gray-300 mt-1">Check back soon</p>
           </div>
         )}
-
-        {tasks.map(task => (
-          <TaskCard key={task._id} task={task} onComplete={fetchTasks} />
-        ))}
       </div>
     </div>
   )

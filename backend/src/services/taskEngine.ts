@@ -1,5 +1,14 @@
 import Task from '../models/Task'
+import ProductionJob from '../models/ProductionJob'
+import MillRun from '../models/MillRun'
 import { flourWorkflow, TaskTemplate } from '../workflows/flour'
+import ConfigAuditLog from '../models/ConfigAuditLog'
+
+const GATING_TASK_TYPES = new Set([
+  'qm_grain_inspection',
+  // Intermediate Goods Quality Check — the sole pre-packing quality gate (QC Gate 1 removed).
+  'qm_flour_moisture_test',
+])
 
 const workflowMap: Record<string, TaskTemplate[]> = {
   flour: flourWorkflow,
@@ -71,6 +80,14 @@ export async function completeTask(taskId: string, completionData: Record<string
   if (task.assignedTo !== userId) throw new Error('Not assigned to you')
   if (task.status !== 'in_progress') throw new Error('Task is not in progress')
 
+  // Milling host task: cannot complete while any machine is still active.
+  if (task.taskType === 'miller_milling') {
+    const runs = await MillRun.find({ orgId: task.orgId, jobId: task.jobId })
+    if (runs.length === 0 || runs.some(r => (r.get('status') as string) !== 'done')) {
+      throw new Error('Mill runs not all done')
+    }
+  }
+
   const now = new Date()
   const durationMinutes = task.startedAt
     ? Math.round((now.getTime() - task.startedAt.getTime()) / 60000)
@@ -81,6 +98,27 @@ export async function completeTask(taskId: string, completionData: Record<string
     { $set: { status: 'done', completedAt: now, durationMinutes, completionData } }
   )
   if (!updated) throw new Error('Task completion failed — state changed concurrently')
+
+  // Milling host task: milled total = sum of all hopper loads across this job's mill-runs.
+  if (task.taskType === 'miller_milling') {
+    const runs = await MillRun.find({ orgId: task.orgId, jobId: task.jobId })
+    const milledTotalKg = runs.reduce(
+      (sum, r) => sum + (r.get('hopperLoads') as Array<{ kg: number }>).reduce((a, l) => a + l.kg, 0),
+      0
+    )
+    await ProductionJob.findByIdAndUpdate(task.jobId, { milledTotalKg })
+  }
+
+  // Quality gate: a failing gating task quarantines the job and halts the chain.
+  if (GATING_TASK_TYPES.has(task.taskType) && completionData.result === 'fail') {
+    await ProductionJob.findByIdAndUpdate(task.jobId, {
+      status: 'qc_hold',
+      holdReason: `${task.taskType} failed`,
+      heldByTask: task._id,
+      heldAt: now,
+    })
+    return
+  }
 
   // Unlock tasks whose all dependencies are now done
   const allJobTasks = await Task.find({ jobId: task.jobId })
@@ -94,4 +132,41 @@ export async function completeTask(taskId: string, completionData: Record<string
       await Task.findByIdAndUpdate(jobTask._id, { status: 'ready', readyAt: new Date() })
     }
   }
+}
+
+// Reopen a completed task so its owner can fix a mistake. Only allowed while no
+// dependent task has started (in_progress/done) — re-locks the ready successors
+// this completion had unlocked, and preserves completionData for form prefill.
+export async function reopenTask(taskId: string, uid: string, role: string) {
+  const task = await Task.findById(taskId)
+  if (!task) throw new Error('Task not found')
+  if (task.roleRequired !== role) throw new Error('Role mismatch')
+  if (task.assignedTo !== uid) throw new Error('Not the owner')
+  if (task.status !== 'done') throw new Error('Task is not done')
+
+  const job = await ProductionJob.findById(task.jobId)
+  if (!job || !['pending', 'in_progress'].includes(job.status as string)) throw new Error('Job not editable')
+
+  const dependents = await Task.find({ jobId: task.jobId, dependsOn: task._id })
+  if (dependents.some(d => d.status === 'in_progress' || d.status === 'done')) {
+    throw new Error('A later step has already started')
+  }
+
+  const now = new Date()
+  const reopened = await Task.findOneAndUpdate(
+    { _id: taskId, status: 'done', assignedTo: uid },
+    { $set: { status: 'in_progress', startedAt: now }, $unset: { completedAt: '', durationMinutes: '' } }
+  )
+  if (!reopened) throw new Error('Reopen failed — state changed concurrently')
+
+  for (const dep of dependents) {
+    if (dep.status === 'ready') {
+      await Task.findByIdAndUpdate(dep._id, { $set: { status: 'locked' }, $unset: { readyAt: '' } })
+    }
+  }
+
+  await ConfigAuditLog.create({
+    orgId: task.orgId, scope: 'task', key: String(task._id), param: 'reopened',
+    oldValue: task.completionData ?? null, newValue: null, changedBy: uid,
+  })
 }

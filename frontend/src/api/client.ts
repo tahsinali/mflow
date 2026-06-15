@@ -27,3 +27,24 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   if (!res.ok) throw new Error(await res.text())
   return res.json()
 }
+
+export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
+export async function apiDelete<T>(path: string): Promise<T> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
