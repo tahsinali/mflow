@@ -10,6 +10,9 @@ const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
   // Intermediate Goods Quality Check — the sole pre-packing quality gate (QC Gate 1 removed).
   'qm_flour_moisture_test',
+  // Packing-line quality gates: a fail quarantines the job (qc_hold).
+  'qm_metal_detection',
+  'qm_qc_gate_2',
 ])
 
 const workflowMap: Record<string, TaskTemplate[]> = {
