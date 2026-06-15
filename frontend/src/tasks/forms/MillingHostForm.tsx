@@ -77,18 +77,22 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
     try { await apiPatch(`/mill-runs/${r._id}`, { to: 'stopped' }); await stopMillTimerNode(orgId, r._id); load() }
     catch (e) { console.error(e) } finally { setBusy(false) }
   }
-  const finishClean = async (r: MillRun) => {
+  // Finish a stopped mill. cleaned=false records honestly that no post-clean was done
+  // (e.g. same material continues) — safe because the next run's pre-clean is the allergen gate.
+  const finishMill = async (r: MillRun, cleaned: boolean) => {
     setBusy(true)
     try {
       await apiPatch(`/mill-runs/${r._id}`, { to: 'post_clean' })
-      await apiPatch(`/mill-runs/${r._id}`, { to: 'done', data: { items: POSTCLEAN_ITEMS } })
+      await apiPatch(`/mill-runs/${r._id}`, { to: 'done', data: cleaned
+        ? { cleaned: true, items: POSTCLEAN_ITEMS }
+        : { cleaned: false, note: 'Same material continuing — no clean needed' } })
       load()
     } catch (e) { console.error(e) } finally { setBusy(false) }
   }
-  // Recovery if a mill is left in post_clean (e.g. the second finishClean PATCH failed).
+  // Recovery if a mill is left in post_clean (e.g. the second PATCH failed); assumes the clean was done.
   const finishPostClean = async (r: MillRun) => {
     setBusy(true)
-    try { await apiPatch(`/mill-runs/${r._id}`, { to: 'done', data: { items: POSTCLEAN_ITEMS } }); load() }
+    try { await apiPatch(`/mill-runs/${r._id}`, { to: 'done', data: { cleaned: true, items: POSTCLEAN_ITEMS } }); load() }
     catch (e) { console.error(e) } finally { setBusy(false) }
   }
   const addLoad = async (r: MillRun) => {
@@ -210,7 +214,10 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
           )}
 
           {r.status === 'stopped' && (
-            <button disabled={busy} onClick={() => finishClean(r)} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Post-clean done → Done</button>
+            <div className="space-y-2">
+              <button disabled={busy} onClick={() => finishMill(r, true)} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Cleaned → Done</button>
+              <button disabled={busy} onClick={() => finishMill(r, false)} className="w-full border border-gray-300 text-gray-700 rounded-lg py-2 text-sm disabled:opacity-50">No clean needed (same material) → Done</button>
+            </div>
           )}
 
           {r.status === 'post_clean' && (

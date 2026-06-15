@@ -31,7 +31,7 @@ const MillRunSchema = new mongoose.Schema({
   trial: { handFeel: { type: String, enum: ['normal', 'fine', 'coarse'] }, notes: String, at: Date },
   hopperLoads: { type: [HopperLoadSchema], default: [] },
   inRunChecks: { type: [InRunCheckSchema], default: [] },
-  postClean: { items: [String], at: Date },
+  postClean: { cleaned: Boolean, items: [String], note: String, at: Date },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 

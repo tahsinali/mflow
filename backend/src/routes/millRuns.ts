@@ -96,7 +96,12 @@ router.patch('/:id', requireAuth, async (req, res) => {
       set.setup = { coarseness, rpm: Number(data.rpm), at: new Date() }
     }
     if (to === 'running' && from === 'trial') set.trial = { at: new Date() }
-    if (to === 'done') set.postClean = { items: data.items ?? [], at: new Date() }
+    if (to === 'done') set.postClean = {
+      cleaned: data.cleaned !== false,
+      items: Array.isArray(data.items) ? data.items : [],
+      note: typeof data.note === 'string' ? data.note : '',
+      at: new Date(),
+    }
 
     const filter = { _id: run._id, orgId: res.locals.orgId, status: from }
     const updated = await MillRun.findOneAndUpdate(
