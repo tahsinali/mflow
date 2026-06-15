@@ -100,6 +100,30 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
   the queue has many tasks. (Half-started edit was reverted for a clean tree; ~15 lines in
   `TaskQueue.tsx`.)
 
+- [ ] **Floor orchestration & planning model (MAJOR — DESIGN DONE, no impl plan yet).** Full operating
+  model in vault `~/mill-story/ops-design/2026-06-15-orchestration-planning-model-design.md`: PO-driven
+  dynamic jobs; per-worker **clearance sets** + **mixed station gating** (fill/seal/carton open;
+  batchcode/QC/dispatch gated); **station tag** on tasks; **single-claim vs poolable** task modes;
+  **skill-aware pull queue** + least-loaded tie-break; Ops priorities + exceptions (retires mandatory
+  daily `PackerStationAssignment` → optional supervisor pin); **per-entry name-pick attribution** on
+  shared station tablets (Web NFC badge-tap a later upgrade — needs HTTPS + NFC Android tablets);
+  **gaming-resistant idle measurement** (output-cadence; flow-vs-worker idle; claim-without-output
+  stall; supervisor gap annotation); **visibility-only** individual data + **team/quality bonus**;
+  **capacity / at-risk / person-hours** projection (overtime decision-support); **role → menu registry**
+  with management-wide dashboard visibility. Decompose into separate specs→plans→builds. Not built now.
+- [ ] **Gamification — Floor Feed + private personal index (DESIGN DONE; vault §9a).** Common all-roles
+  phone view: live team/job celebrations, shared daily goal, team/station records ("fastest this
+  month"), quality streaks; plus a **private** normalized personal pace index (output vs own 4-wk avg) +
+  personal bests. **No public individual leaderboard.** Depends on the **product short-name catalog**
+  (org-scoped, plain `shortName`, ~12 seeded) — `shortName` is introduced now in the packing build for
+  the unit meta line.
+- [ ] **Packing→dispatch tail deferrals (from packing-dispatch build).** (a) **App-generated invoice
+  PDF** from job/FG data (needs pricing model + PDF render). (b) **GRN reconciliation** — automated
+  client-email GRN parse → invoice-vs-GRN match → discrepancy/loss surfacing. (c) **30-min "log your
+  counts" reminder alarm** for the packing loggers (reuse mill-check RTDB+audio timer). (d) **Metal
+  Detection + QC Gate 2 as real hard-stop gates** (currently tap-done). (e) Sample-pouch **photo
+  upload** (also tracked in §6).
+
 ## 3. Built — needs browser testing
 - [ ] **Sub-lot QC SP1** end-to-end: set lot size in Product Config (audit), log/edit/delete
   sub-lots on the Sieve Run task (siever), complete the run, role-guard (non-siever rejected).

@@ -8,7 +8,7 @@ const ProductionJobSchema = new mongoose.Schema({
   unit: { type: String, default: 'kg' },
   status: {
     type: String,
-    enum: ['pending', 'in_progress', 'qc_hold', 'completed', 'cancelled'],
+    enum: ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled'],
     default: 'pending'
   },
   priority: { type: String, enum: ['urgent', 'normal', 'low'], default: 'normal' },
@@ -30,6 +30,14 @@ const ProductionJobSchema = new mongoose.Schema({
     qtyUsedKg: Number,
   }],
   milledTotalKg: Number,
+  // Packing — unit-based (pouches/jars), not kg. Target from PO (seeded for now).
+  packSizeGrams: Number,        // grams per unit (e.g. 500)
+  targetUnits: Number,          // unit count to produce
+  packForm: { type: String, enum: ['pouch', 'jar'], default: 'pouch' },
+  // Finished-goods rollups, written on Box & Carton completion.
+  packedUnits: Number,
+  cartonCount: Number,
+  packedTotalKg: Number,
   createdBy: { type: String, required: true },
   isTest: { type: Boolean, default: true, index: true },
   holdReason: String,

@@ -25,13 +25,16 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run'], displayName: 'Log Choker Output' },
   { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Intermediate Goods Quality Check' },
   { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean' },
-  // Batch coding + packing — gated by the Intermediate Goods Quality Check (QC Gate 1 removed;
-  // the intermediate check is the sole pre-packing quality gate).
-  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_flour_moisture_test'], displayName: 'Print Sample Pouches' },
+  // QM assigns + releases the batch code for this job (not system-generated); the packer
+  // batch-coding track depends on it. Gated by the Intermediate Goods Quality Check (QC Gate 1
+  // removed; the intermediate check is the sole pre-packing quality gate).
+  { taskType: 'qm_release_batch_code', roleRequired: 'quality_manager', sequence: 18, dependsOn: ['qm_flour_moisture_test'], displayName: 'Release Batch Code' },
+  // Batch coding + packing.
+  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print Sample Pouches' },
   { taskType: 'packer_upload_sample_photo', roleRequired: 'packer', sequence: 20, dependsOn: ['packer_print_sample_pouches'], displayName: 'Upload Pouch Photo' },
   { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_upload_sample_photo'], displayName: 'Review Batch Code Photo' },
-  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Code All Pouches' },
-  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches'], displayName: 'Fill Pouches' },
+  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Batchcode all labels/pouches' },
+  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches'], displayName: 'Fill Pouches/Jars' },
   { taskType: 'packer_seal_pouches', roleRequired: 'packer', sequence: 24, dependsOn: ['packer_fill_pouches'], displayName: 'Seal Pouches' },
   { taskType: 'qm_metal_detection', roleRequired: 'quality_manager', sequence: 25, dependsOn: ['packer_seal_pouches'], displayName: 'Metal Detection' },
   { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['qm_metal_detection'], displayName: 'QC Gate 2' },
