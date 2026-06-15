@@ -14,8 +14,10 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'miller_milling', roleRequired: 'miller', sequence: 4, dependsOn: ['qm_grain_inspection'], displayName: 'Milling' },
   // Job-level trial PSD — advisory hand-feel, parallel to milling (never gates).
   { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['qm_grain_inspection'], displayName: 'Trial PSD Check' },
-  // Sieving — depends on the milling host task.
-  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['miller_milling'], displayName: 'Sieve Setup' },
+  // Sieving runs in PARALLEL with milling — the siever sieves flour as it becomes available,
+  // so this depends only on grain inspection, not on milling completion. Milled-vs-sieved
+  // variance is reconciled afterward by the ops manager, not gated here.
+  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['qm_grain_inspection'], displayName: 'Sieve Setup' },
   { taskType: 'siever_confirm_mesh_fitted', roleRequired: 'siever', sequence: 11, dependsOn: ['siever_sieve_setup'], displayName: 'Confirm Mesh Fitted' },
   { taskType: 'siever_clean_sieve_pre_run', roleRequired: 'siever', sequence: 12, dependsOn: ['siever_confirm_mesh_fitted'], displayName: 'Pre-Run Sieve Clean' },
   { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run' },
