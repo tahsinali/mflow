@@ -66,6 +66,19 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
   const overflow = totalToSieve !== null && remaining! < 0
   const barPct = totalToSieve && totalToSieve > 0 ? Math.min(100, (sievedKg / totalToSieve) * 100) : 0
 
+  // On complete, sanity-check sieved flour vs the job's finished-flour target — warn (don't block)
+  // if they differ by more than 5%, so the siever double-checks drum counts before finishing.
+  const target = typeof task.jobId?.qty === 'number' ? task.jobId.qty : null
+  const handleComplete = () => {
+    if (target && target > 0 && kgPerDrum > 0) {
+      const diffPct = Math.abs(sievedKg - target) / target * 100
+      if (diffPct > 5 && !window.confirm(
+        `Sieved flour ≈ ${sievedKg.toFixed(0)} kg but the job target is ${target.toFixed(0)} kg (${diffPct.toFixed(0)}% off). ` +
+        `Please double-check the drum counts before completing.\n\nComplete anyway?`)) return
+    }
+    onSubmit({ subLotCount: lots.length, totalDrums, sievedKg, method: 'sieve_run_form' })
+  }
+
   return (
     <div className="space-y-3 mt-2">
       {totalToSieve !== null ? (
@@ -136,7 +149,7 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
         </div>
       )}
 
-      <button onClick={() => onSubmit({ subLotCount: lots.length, totalDrums, method: 'sieve_run_form' })}
+      <button onClick={handleComplete}
         disabled={loading || editing !== null}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Sieve Run'}
