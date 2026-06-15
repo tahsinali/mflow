@@ -20,7 +20,7 @@ export const TASK_DISPLAY: Record<string, string> = {
   siever_clean_sieve_pre_run: 'Pre-Run Sieve Clean',
   siever_sieve_run: 'Sieve Run',
   siever_log_choker: 'Log Choker Output',
-  qm_flour_moisture_test: 'Flour Moisture Test',
+  qm_flour_moisture_test: 'Intermediate Goods Quality Check',
   siever_clean_sieve_post_run: 'Post-Run Sieve Clean',
   qm_qc_gate_1: 'QC Gate 1',
   packer_print_sample_pouches: 'Print Sample Pouches',

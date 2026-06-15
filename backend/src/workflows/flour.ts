@@ -23,7 +23,7 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run' },
   // Sieved-flour kg comes from the sub-lots logged during the run (Label Flour Drums removed).
   { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run'], displayName: 'Log Choker Output' },
-  { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Flour Moisture Test' },
+  { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Intermediate Goods Quality Check' },
   { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean' },
   // QC Gate 1
   // QC Gate 1 depends on the quality inputs (moisture), not the siever's housekeeping

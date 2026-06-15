@@ -6,6 +6,13 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
 - (none — SP1 built; see section 3 for testing)
 
 ## 2. Not yet designed (need brainstorm → spec → plan)
+- [ ] **QC task notifications + SLA escalation (NEW 2026-06-15, needs comms/notification module).**
+  When something is ready for the Quality Manager to act on (e.g. Intermediate Goods Quality Check,
+  QC gates), she should get an **alert**. If a QM quality task stays **pending > 24 h**, notify the
+  QM again; if **not done within 48 h**, **escalate to the plant manager**. Generalize the
+  ready→notify + pending-SLA→reminder→escalation pattern across QC tasks (and likely other roles).
+  Depends on the comms/notification module (FCM/WhatsApp per the mill-check production-readiness
+  notes); needs a server-side deadline watcher (Cloud Function/cron) + per-task SLA config.
 - [ ] **Progress indicators across all worker task forms (NEW 2026-06-15).** Tahsin wants a
   consistent "how much done / how much left" progress bar as a reinforcing mechanism for every
   worker, not just milling/sieving (both done). Apply where a task has a natural quantity target —

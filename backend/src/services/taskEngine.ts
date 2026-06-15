@@ -6,7 +6,7 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
-  'qm_flour_moisture_test',
+  // qm_flour_moisture_test (Intermediate Goods Quality Check) is advisory — not a hard gate.
   'qm_qc_gate_1',
 ])
 
