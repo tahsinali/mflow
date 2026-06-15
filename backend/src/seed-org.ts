@@ -24,7 +24,7 @@ async function seed() {
   )
   console.log('Org created')
 
-  const mills = Array.from({ length: 5 }, (_, i) => ({
+  const mills = Array.from({ length: 10 }, (_, i) => ({
     orgId: ORG_ID,
     name: `Mill ${i + 1}`,
     machineNumber: i + 1,
