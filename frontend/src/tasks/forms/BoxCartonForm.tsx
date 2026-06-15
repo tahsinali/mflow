@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet, apiPost, apiDelete } from '../../api/client'
+import { confirmOnTargetMismatch } from './targetWarn'
 
 interface Tally { _id: string; count: number; cartons?: number; unitsPerCarton?: number; loggedByName?: string; createdAt: string }
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -89,7 +90,7 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
         </div>
       </div>
 
-      <button onClick={() => onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' })} disabled={loading}
+      <button onClick={() => { if (!confirmOnTargetMismatch(totalUnits, target)) return; onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' }) }} disabled={loading}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Cartoning'}
       </button>
