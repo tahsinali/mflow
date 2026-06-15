@@ -39,8 +39,6 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
     ? note.trim().length > 0
     : (override !== null || e.complete)
 
-  const toggleNotTested = () => { setNotTested(v => !v); setOverride(null) }
-
   const submit = () => {
     if (!canSubmit) return
     if (notTested) {
@@ -58,26 +56,22 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
       <div className={notTested ? 'opacity-40 pointer-events-none' : ''}>
         <PSDTable spec={spec} values={values} onChange={setValues} />
       </div>
+      <div>
+        <p className="text-xs text-gray-500 mb-1">Result</p>
+        <div className="grid grid-cols-3 gap-2">
+          <button type="button" onClick={() => { setNotTested(false); setOverride('pass') }}
+            className={`rounded-lg py-2 text-sm border ${!notTested && override === 'pass' ? 'bg-green-600 text-white border-green-600' : 'border-gray-200'}`}>Pass</button>
+          <button type="button" onClick={() => { setNotTested(false); setOverride('fail') }}
+            className={`rounded-lg py-2 text-sm border ${!notTested && override === 'fail' ? 'bg-red-600 text-white border-red-600' : 'border-gray-200'}`}>Fail</button>
+          <button type="button" onClick={() => { setNotTested(true); setOverride(null) }}
+            className={`rounded-lg py-2 text-sm border ${notTested ? 'bg-gray-700 text-white border-gray-700' : 'border-gray-200'}`}>Not tested</button>
+        </div>
+      </div>
       {!notTested && finalResult === 'fail' && (
         <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
           Trial out of spec — adjust mill setup before the full run. (Recorded; run not blocked.)
         </p>
       )}
-      {!notTested && (
-        <div>
-          <p className="text-xs text-gray-500 mb-1">Override result (optional)</p>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => setOverride(o => o === 'pass' ? null : 'pass')}
-              className={`rounded-lg py-2 text-sm border ${override === 'pass' ? 'bg-green-600 text-white' : 'border-gray-200'}`}>Pass</button>
-            <button type="button" onClick={() => setOverride(o => o === 'fail' ? null : 'fail')}
-              className={`rounded-lg py-2 text-sm border ${override === 'fail' ? 'bg-red-600 text-white' : 'border-gray-200'}`}>Fail</button>
-          </div>
-        </div>
-      )}
-      <button type="button" onClick={toggleNotTested}
-        className={`w-full rounded-lg py-2 text-sm border ${notTested ? 'bg-gray-700 text-white border-gray-700' : 'border-gray-200 text-gray-600'}`}>
-        {notTested ? '✓ Marked not tested' : 'Mark as not tested'}
-      </button>
       <label className="block text-xs text-gray-600">{notTested ? 'Reason not tested (required)' : 'Notes (optional)'}
         <input value={note} onChange={ev => setNote(ev.target.value)}
           className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
