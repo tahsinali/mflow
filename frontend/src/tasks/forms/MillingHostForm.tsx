@@ -179,7 +179,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
                   onChange={e => setKgPerSack(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
                   className="w-1/2 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
               </div>
-              <button disabled={busy} onClick={() => addLoad(r)} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Log this load</button>
+              <button disabled={busy} onClick={() => addLoad(r)} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Add to hopper</button>
               {r.hopperLoads.length > 0 ? (
                 <div className="rounded-lg bg-gray-50 border border-gray-100 p-2 space-y-0.5">
                   {r.hopperLoads.map((l, i) => (
