@@ -60,8 +60,8 @@ export default function ProductConfigPage() {
               <span>{c.productKey} · <b>{c.kgPerDrum} kg/drum</b></span>
               <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
             </div>
-            {c.psdSpec && <PsdSpecEditor productKey={c.productKey} spec={c.psdSpec} onSaved={load} />}
-            {typeof c.lotSizeDrums === 'number' && <LotSizeEditor productKey={c.productKey} value={c.lotSizeDrums} onSaved={load} />}
+            {c.psdSpec && <div><PsdSpecEditor productKey={c.productKey} spec={c.psdSpec} onSaved={load} /></div>}
+            {typeof c.lotSizeDrums === 'number' && <div className="mt-1"><LotSizeEditor productKey={c.productKey} value={c.lotSizeDrums} onSaved={load} /></div>}
           </div>
         ))}
         {configs.length === 0 && <p className="text-sm text-gray-400">None yet.</p>}
