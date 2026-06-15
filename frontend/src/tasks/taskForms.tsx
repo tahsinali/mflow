@@ -18,6 +18,7 @@ import BatchcodeForm from './forms/BatchcodeForm'
 import FillForm from './forms/FillForm'
 import SealForm from './forms/SealForm'
 import BoxCartonForm from './forms/BoxCartonForm'
+import DispatchForm from './forms/DispatchForm'
 
 // taskType → in-progress form component. Tasks not listed fall back to a plain
 // "Mark Done" button in TaskCard. The milling run is handled bespoke in TaskCard.
@@ -41,4 +42,5 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   packer_fill_pouches: FillForm,
   packer_seal_pouches: SealForm,
   packer_box_and_carton: BoxCartonForm,
+  dispatcher_dispatch: DispatchForm,
 }

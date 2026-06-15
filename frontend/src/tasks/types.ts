@@ -8,6 +8,7 @@ export interface Task {
     _id: string; product: string; grainVariety?: string; qty?: number; unit?: string
     clientName?: string; expiryDate?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
+    packedUnits?: number; cartonCount?: number; packedTotalKg?: number
   } | null
   completionData: Record<string, unknown>
 }

@@ -2,6 +2,7 @@ import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
 import PackTally from '../models/PackTally'
+import Dispatch from '../models/Dispatch'
 import { flourWorkflow, TaskTemplate } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 
@@ -53,13 +54,15 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   return createdTasks
 }
 
-export async function startTask(taskId: string, userId: string, userName: string, orgId: string, role: string) {
+// Role/eligibility is validated by the route before this is called (some tasks — e.g.
+// dispatch — are claimable by more than one role), so the atomic claim guards only
+// status + unclaimed.
+export async function startTask(taskId: string, userId: string, userName: string, orgId: string) {
   const updated = await Task.findOneAndUpdate(
     {
       _id: taskId,
       orgId,
       status: 'ready',
-      roleRequired: role,
       assignedTo: { $exists: false },
     } as any,
     {
@@ -122,6 +125,26 @@ export async function completeTask(taskId: string, completionData: Record<string
       cartonCount,
       ...(packSizeGrams ? { packedTotalKg: (packedUnits * packSizeGrams) / 1000 } : {}),
     })
+  }
+
+  // Dispatch: record the shipment (driver/truck/receiver + FG totals) and mark the job dispatched.
+  if (task.taskType === 'dispatcher_dispatch') {
+    const d = completionData as Record<string, unknown>
+    await Dispatch.create({
+      orgId: task.orgId,
+      jobId: task.jobId,
+      driverName: String(d.driverName ?? ''),
+      driverPhone: String(d.driverPhone ?? ''),
+      truckPlate: String(d.truckPlate ?? ''),
+      insuranceNo: String(d.insuranceNo ?? ''),
+      receiverPhone: String(d.receiverPhone ?? ''),
+      totalCartons: Number(d.cartonCount) || undefined,
+      totalUnits: Number(d.packedUnits) || undefined,
+      totalWeightKg: Number(d.packedTotalKg) || undefined,
+      dispatchedBy: userId,
+      dispatchedAt: now,
+    })
+    await ProductionJob.findByIdAndUpdate(task.jobId, { status: 'dispatched' })
   }
 
   // QM releases the manually-assigned batch code; record it on the job so the packer

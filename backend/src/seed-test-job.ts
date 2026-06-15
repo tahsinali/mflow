@@ -1,13 +1,22 @@
 import 'dotenv/config'
 import { connectDB } from './db'
 import ProductionJob from './models/ProductionJob'
+import Driver from './models/Driver'
+import Truck from './models/Truck'
 import { createTasksForJob } from './services/taskEngine'
 
 // Client list — kept as a constant until the job-creation module manages it.
 const CLIENTS = ['FirstClub', 'Blinkit Gourmet', 'Swiggy NOICE']
+const ORG = 'millstory-bangalore'
 
 async function seed() {
   await connectDB()
+
+  // Driver/truck registry for the dispatch dropdowns (upsert so reseeding is idempotent).
+  await Driver.findOneAndUpdate({ orgId: ORG, name: 'Suresh K' }, { $setOnInsert: { phone: '98450 12345', createdBy: 'seed-script' } }, { upsert: true })
+  await Driver.findOneAndUpdate({ orgId: ORG, name: 'Manjunath' }, { $setOnInsert: { phone: '99001 22334', createdBy: 'seed-script' } }, { upsert: true })
+  await Truck.findOneAndUpdate({ orgId: ORG, plate: 'KA-01-AB-1234' }, { $setOnInsert: { insuranceNo: 'INS-88210', createdBy: 'seed-script' } }, { upsert: true })
+  await Truck.findOneAndUpdate({ orgId: ORG, plate: 'KA-05-CD-9911' }, { $setOnInsert: { insuranceNo: 'INS-77321', createdBy: 'seed-script' } }, { upsert: true })
 
   const now = Date.now()
   const job = await ProductionJob.create({
