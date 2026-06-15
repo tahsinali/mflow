@@ -33,10 +33,11 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
   const e = evaluatePSD(spec, values)
   const overridden = !notTested && override !== null && override !== e.psdResult
   const finalResult = notTested ? 'not_tested' : (override ?? e.psdResult)
-  const needsNote = notTested || overridden
+  // Trial PSD is advisory and the full PSD table is OPTIONAL: an explicit Pass/Fail is
+  // enough on its own; only "not tested" requires a reason. Notes are otherwise optional.
   const canSubmit = notTested
     ? note.trim().length > 0
-    : e.complete && (!overridden || note.trim().length > 0)
+    : (override !== null || e.complete)
 
   const toggleNotTested = () => { setNotTested(v => !v); setOverride(null) }
 
@@ -77,12 +78,10 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
         className={`w-full rounded-lg py-2 text-sm border ${notTested ? 'bg-gray-700 text-white border-gray-700' : 'border-gray-200 text-gray-600'}`}>
         {notTested ? '✓ Marked not tested' : 'Mark as not tested'}
       </button>
-      {needsNote && (
-        <label className="block text-xs text-gray-600">{notTested ? 'Reason not tested (required)' : 'Override reason (required)'}
-          <input value={note} onChange={ev => setNote(ev.target.value)}
-            className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-        </label>
-      )}
+      <label className="block text-xs text-gray-600">{notTested ? 'Reason not tested (required)' : 'Notes (optional)'}
+        <input value={note} onChange={ev => setNote(ev.target.value)}
+          className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+      </label>
       <button onClick={submit} disabled={loading || !canSubmit}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : notTested ? 'Save (Not Tested)' : `Save Trial PSD (${finalResult.toUpperCase()})`}
