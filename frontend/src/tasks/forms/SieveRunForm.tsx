@@ -18,7 +18,6 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
   const jobId = task.jobId?._id ?? ''
   const [lotSize, setLotSize] = useState(2)
   const [kgPerDrum, setKgPerDrum] = useState(0)
-  const [totalToSieve, setTotalToSieve] = useState<number | null>(null)
   const [lots, setLots] = useState<SubLot[]>([])
   const [editing, setEditing] = useState<string | null>(null) // sub-lot _id, or 'new', or null
   const [drumCount, setDrumCount] = useState<number | ''>('')
@@ -30,11 +29,6 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
   useEffect(() => {
     if (productKey) apiGet<{ lotSizeDrums?: number; kgPerDrum?: number }>(`/product-config/${productKey}`)
       .then(c => { setLotSize(c.lotSizeDrums ?? 2); setKgPerDrum(c.kgPerDrum ?? 0) }).catch(() => {})
-    if (jobId) apiGet<{ taskType: string; completionData: Record<string, unknown> }[]>(`/tasks/job/${jobId}`)
-      .then(tasks => {
-        const hopper = tasks.find(t => t.taskType === 'miller_log_hopper_input')
-        if (typeof hopper?.completionData?.totalKg === 'number') setTotalToSieve(hopper.completionData.totalKg as number)
-      }).catch(() => {})
     loadLots()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey, jobId])
@@ -62,13 +56,13 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
 
   const totalDrums = lots.reduce((s, l) => s + l.drumCount, 0)
   const sievedKg = totalDrums * kgPerDrum
-  const remaining = totalToSieve !== null ? totalToSieve - sievedKg : null // can go negative
-  const overflow = totalToSieve !== null && remaining! < 0
-  const barPct = totalToSieve && totalToSieve > 0 ? Math.min(100, (sievedKg / totalToSieve) * 100) : 0
+  const target = typeof task.jobId?.qty === 'number' ? task.jobId.qty : null
+  const overTarget = target !== null && sievedKg > target
+  const barPct = target && target > 0 ? Math.min(100, (sievedKg / target) * 100) : 0
+  const draftKg = drumCount !== '' && kgPerDrum > 0 ? Number(drumCount) * kgPerDrum : null
 
   // On complete, sanity-check sieved flour vs the job's finished-flour target — warn (don't block)
   // if they differ by more than 5%, so the siever double-checks drum counts before finishing.
-  const target = typeof task.jobId?.qty === 'number' ? task.jobId.qty : null
   const handleComplete = () => {
     if (target && target > 0 && kgPerDrum > 0) {
       const diffPct = Math.abs(sievedKg - target) / target * 100
@@ -81,36 +75,32 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
 
   return (
     <div className="space-y-3 mt-2">
-      {totalToSieve !== null ? (
+      {target && kgPerDrum > 0 ? (
         <div className="bg-white rounded-lg p-3 shadow-sm">
           <div className="flex justify-between text-xs text-gray-600 mb-1">
-            <span>Sieved <b className="text-gray-900">{sievedKg.toFixed(0)} kg</b> of {totalToSieve.toFixed(0)} kg</span>
-            <span className={overflow ? 'text-red-600 font-medium' : 'text-gray-500'}>
-              {overflow ? `over by ${Math.abs(remaining!).toFixed(0)} kg` : `${remaining!.toFixed(0)} kg left`}
+            <span>Sieved <b className="text-gray-900">{sievedKg.toFixed(0)} kg</b> of {target.toFixed(0)} kg target</span>
+            <span className={overTarget ? 'text-amber-700 font-medium' : 'text-gray-500'}>
+              {overTarget ? `over by ${(sievedKg - target).toFixed(0)} kg` : `${(target - sievedKg).toFixed(0)} kg to target`}
             </span>
           </div>
           <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-            <div className={`h-full ${overflow ? 'bg-red-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} />
+            <div className={`h-full ${overTarget ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} />
           </div>
-          {overflow && (
-            <p className="text-xs text-red-700 mt-2">
-              ⚠ Sieved exceeds grain input by {Math.abs(remaining!).toFixed(0)} kg. Grain may be under-logged
-              (milled off-system?) or a sub-lot is wrong. Not blocked — flag for the QM.
-            </p>
-          )}
         </div>
       ) : (
-        <p className="text-xs text-gray-400">Total to sieve not available (miller hopper input not logged).</p>
+        <p className="text-xs text-gray-400">Set kg/drum in Product Config to see kg vs target.</p>
       )}
 
       <div className="flex items-center justify-between">
-        <p className="text-xs font-medium text-gray-500">Sub-lots ({lots.length} · {totalDrums} drums)</p>
+        <p className="text-xs font-medium text-gray-500">
+          Sub-lots ({lots.length} · {totalDrums} drums{kgPerDrum > 0 ? ` · ${sievedKg.toFixed(0)} kg` : ''})
+        </p>
         {editing === null && <button type="button" onClick={startAdd} className="text-sm text-blue-600">+ Add sub-lot</button>}
       </div>
 
       {lots.map(l => (
         <div key={l._id} className="flex items-center justify-between border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <span>#{l.index} · {l.drumCount} drums · <span className={l.quality === 'normal' ? 'text-gray-700' : 'text-amber-700'}>{l.quality}</span>{l.notes ? ` · ${l.notes}` : ''}</span>
+          <span>#{l.index} · {l.drumCount} drums{kgPerDrum > 0 ? ` (${(l.drumCount * kgPerDrum).toFixed(0)} kg)` : ''} · <span className={l.quality === 'normal' ? 'text-gray-700' : 'text-amber-700'}>{l.quality}</span>{l.notes ? ` · ${l.notes}` : ''}</span>
           {editing === null && (
             <span className="flex gap-3">
               <button type="button" onClick={() => startEdit(l)} className="text-xs text-blue-600">edit</button>
@@ -127,6 +117,7 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
               onChange={e => setDrumCount(e.target.value === '' ? '' : Number(e.target.value))}
               className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           </label>
+          {draftKg !== null && <p className="text-xs text-gray-500">≈ {draftKg.toFixed(0)} kg ({kgPerDrum} kg/drum)</p>}
           <div>
             <p className="text-xs text-gray-600 mb-1">Flour quality</p>
             <div className="grid grid-cols-3 gap-2">

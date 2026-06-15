@@ -100,11 +100,11 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
   SP2 only quarantines + flags.
 
 ## 5. Known issues / cosmetic
-- [ ] **Multi-mill follow-up — mass-balance prefill on new jobs.** `LogChokerForm` and
-  `SieveRunForm` still prefill grain-input/total-to-sieve from the removed
-  `miller_log_hopper_input` task, which no longer exists on jobs created with the `miller_milling`
-  host task — so those fields start blank (manual entry; mass-balance still works). Update
-  `LogChokerForm` to read `job.milledTotalKg` (now written on milling completion) instead.
+- [ ] **Multi-mill follow-up — Log Choker mass-balance reference.** `LogChokerForm` still reads
+  grain-input from the removed `miller_log_hopper_input` task, which no longer exists on
+  `miller_milling` jobs — so its field starts blank / its mass-balance is unreliable. Update it to
+  read `job.milledTotalKg` (written on milling completion), or fold into the ops-manager
+  reconciliation. (`SieveRunForm` already fixed — it now gauges sieved kg against the job target.)
 - [ ] `/admin` banner hardcodes **"Mode: PILOT"** — won't reflect live mode.
 - [ ] Test-data **purge** RTDB cleanup needs `FIREBASE_DATABASE_URL` in `backend/.env`
   (best-effort today).
