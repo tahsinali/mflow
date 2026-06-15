@@ -65,3 +65,18 @@ export function useMillTimer(orgId: string, millRunId: string) {
 
   return { timer, startTimer, resetTimer, stopTimer }
 }
+
+// Standalone RTDB writes for callers that aren't a single-timer hook (e.g. the host form).
+export async function startMillTimerNode(orgId: string, data: {
+  millRunId: string; jobId: string; millNumber: number; millerUid: string; millerName: string
+}) {
+  const now = Date.now()
+  await set(ref(db, `timers/${orgId}/${data.millRunId}`), {
+    ...data, startedAt: now, dueAt: now + 45 * 60 * 1000, checkCount: 0,
+    status: 'active', lastCheckAt: null, lastTemperature: null,
+  } satisfies MillTimerData)
+}
+
+export async function stopMillTimerNode(orgId: string, millRunId: string) {
+  await update(ref(db, `timers/${orgId}/${millRunId}`), { status: 'stopped' })
+}

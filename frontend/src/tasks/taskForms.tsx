@@ -12,10 +12,12 @@ import LogChokerForm from './forms/LogChokerForm'
 import TrialPSDForm from './forms/TrialPSDForm'
 import MillPostCleanForm from './forms/MillPostCleanForm'
 import SieveRunForm from './forms/SieveRunForm'
+import MillingHostForm from './forms/MillingHostForm'
 
 // taskType → in-progress form component. Tasks not listed fall back to a plain
 // "Mark Done" button in TaskCard. The milling run is handled bespoke in TaskCard.
 export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
+  miller_milling: MillingHostForm,
   miller_mill_setup: MillSetupForm,
   miller_log_hopper_input: LogHopperForm,
   miller_clean_mill_post_run: MillPostCleanForm,
