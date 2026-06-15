@@ -6,6 +6,11 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
 - (none — SP1 built; see section 3 for testing)
 
 ## 2. Not yet designed (need brainstorm → spec → plan)
+- [ ] **Progress indicators across all worker task forms (NEW 2026-06-15).** Tahsin wants a
+  consistent "how much done / how much left" progress bar as a reinforcing mechanism for every
+  worker, not just milling/sieving (both done). Apply where a task has a natural quantity target —
+  e.g. packing (pouches filled vs job qty), dispatch (boxes vs total) — and a sensible completion
+  indicator where there isn't (checklists). Standardize the bar component/pattern.
 - [ ] **Ops-manager per-job reconciliation / post-job retrospective (NEW 2026-06-15).** A dedicated
   ops_manager view, one card per job, run **after both milling and sieving complete** — a
   retrospective on "what went well / didn't" for the job. Core is a **milled-vs-sieved variance**
