@@ -180,7 +180,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
               </div>
               <button disabled={busy} onClick={() => addLoad(r)} className="w-full border border-blue-200 text-blue-700 rounded-lg py-2 text-sm disabled:opacity-50">+ Add hopper load</button>
               <p className="text-xs text-gray-500">Loaded: {r.hopperLoads.reduce((a, l) => a + l.kg, 0)} kg · countdown in the Mills bar above.</p>
-              <button disabled={busy} onClick={() => stop(r)} className="w-full bg-gray-700 text-white rounded-lg py-2 text-sm disabled:opacity-50">Stop</button>
+              <button disabled={busy} onClick={() => stop(r)} className="w-full bg-gray-700 text-white rounded-lg py-2 text-sm disabled:opacity-50">Done milling</button>
             </div>
           )}
 
@@ -188,7 +188,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
             <div className="space-y-2">
               <p className="text-xs text-orange-700">Cooling — timer paused.</p>
               <button disabled={busy} onClick={() => resume(r)} className="w-full bg-green-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Resume</button>
-              <button disabled={busy} onClick={() => stop(r)} className="w-full bg-gray-700 text-white rounded-lg py-2 text-sm disabled:opacity-50">Stop</button>
+              <button disabled={busy} onClick={() => stop(r)} className="w-full bg-gray-700 text-white rounded-lg py-2 text-sm disabled:opacity-50">Done milling</button>
             </div>
           )}
 
