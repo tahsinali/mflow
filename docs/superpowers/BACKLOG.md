@@ -6,6 +6,23 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
 - (none — SP1 built; see section 3 for testing)
 
 ## 2. Not yet designed (need brainstorm → spec → plan)
+- [ ] **Ops-manager per-job reconciliation / post-job retrospective (NEW 2026-06-15).** A dedicated
+  ops_manager view, one card per job, run **after both milling and sieving complete** — a
+  retrospective on "what went well / didn't" for the job. Core is a **milled-vs-sieved variance**
+  check: compare milled (grain in, `job.milledTotalKg`) against sieved output (sub-lots) + choker;
+  flag when **loss % exceeds an org tolerance** (raw grain-in vs flour-out always differs by yield,
+  so the metric is loss beyond tolerance, generalizing the existing Log-Choker mass-balance to the
+  job level). Ops manager can **correct mis-entered inputs** (a mill-run's hopper loads, or
+  sub-lots) with audit, **or** record a **loss/damage disposition** (qty + reason: milling loss,
+  lost drum, spillage) that explains the variance and clears the flag. Open design Qs: tolerance
+  metric & per-product expected yield; the ops view/surface (ops_manager currently lands on /tasks);
+  edit-vs-disposition model + audit; whether clearing a flag needs sign-off.
+  - **Context:** sieving now runs in **parallel** with milling (sieve setup depends on grain
+    inspection, not milling completion), so reconciliation only makes sense post-job — hence this
+    view, not an in-flow gate.
+  - **Related cleanup:** the siever's **Log Choker** step computes a per-step mass-balance against
+    `job.milledTotalKg`, which may be 0/incomplete under parallel flow — soften or drop that
+    per-step alert; this job-level reconciliation is the authoritative check.
 - [ ] **Sub-lot QC SP2 — per-sub-lot QC.** QM queue of pending sub-lots, acceptance form
   (PSD + moisture) per sub-lot, release/hold, quarantine. Replaces single `qm_qc_gate_1` and the
   standalone moisture test.
