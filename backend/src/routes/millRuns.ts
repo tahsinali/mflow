@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 import MillRun from '../models/MillRun'
 import Equipment from '../models/Equipment'
 import ProductionJob from '../models/ProductionJob'
+import Organization from '../models/Organization'
 import { requireAuth } from '../middleware/auth'
 
 const router = Router()
@@ -177,6 +178,12 @@ router.delete('/:id', requireAuth, async (req, res) => {
     console.error('[millrun delete]', err)
     res.status(400).json({ error: 'millrun_delete_failed' })
   }
+})
+
+// Org milling config for the alert (temp threshold)
+router.get('/config', requireAuth, async (_req, res) => {
+  const org = await Organization.findOne({ slug: res.locals.orgId })
+  res.json({ millTempMaxC: (org?.get('settings')?.millTempMaxC as number) ?? 50 })
 })
 
 export default router
