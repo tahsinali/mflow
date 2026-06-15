@@ -29,6 +29,7 @@ const ProductionJobSchema = new mongoose.Schema({
     materialLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialLot' },
     qtyUsedKg: Number,
   }],
+  milledTotalKg: Number,
   createdBy: { type: String, required: true },
   isTest: { type: Boolean, default: true, index: true },
   holdReason: String,

@@ -22,6 +22,7 @@ const OrgSchema = new mongoose.Schema({
     hygieneEscalationMinutes: { type: Number, default: 30 },
     absenteeismGracePeriodMinutes: { type: Number, default: 30 },
     jobAtRiskHoursBeforeDeadline: { type: Number, default: 4 },
+    millTempMaxC: { type: Number, default: 50 },
     poEmailAddress: String,
     mode: { type: String, enum: ['pilot', 'live'], default: 'pilot' },
     wentLiveAt: Date,
