@@ -23,6 +23,11 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
   - **Related cleanup:** the siever's **Log Choker** step computes a per-step mass-balance against
     `job.milledTotalKg`, which may be 0/incomplete under parallel flow — soften or drop that
     per-step alert; this job-level reconciliation is the authoritative check.
+- [ ] **PSD check after sieving, before packing (NEW 2026-06-15).** A required particle-size
+  distribution check on the **sieved flour** between sieving and packing — a real QC gate the
+  product needs. Decide: per-sub-lot (overlaps Sub-lot QC SP2's per-sub-lot PSD) vs one job-level
+  gate; how it relates to the existing `qm_qc_gate_1`; pass/fail → release vs hold. Likely folds
+  into SP2's acceptance form. Must be implemented.
 - [ ] **Sub-lot QC SP2 — per-sub-lot QC.** QM queue of pending sub-lots, acceptance form
   (PSD + moisture) per sub-lot, release/hold, quarantine. Replaces single `qm_qc_gate_1` and the
   standalone moisture test.
