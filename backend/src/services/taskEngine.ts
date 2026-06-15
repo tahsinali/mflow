@@ -1,6 +1,7 @@
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
+import PackTally from '../models/PackTally'
 import { flourWorkflow, TaskTemplate } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 
@@ -107,6 +108,20 @@ export async function completeTask(taskId: string, completionData: Record<string
       0
     )
     await ProductionJob.findByIdAndUpdate(task.jobId, { milledTotalKg })
+  }
+
+  // Box & Carton: finished-goods rollup from this job's carton tally entries.
+  if (task.taskType === 'packer_box_and_carton') {
+    const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_box_and_carton' })
+    const packedUnits = tallies.reduce((s, t) => s + (t.get('count') as number), 0)
+    const cartonCount = tallies.reduce((s, t) => s + ((t.get('cartons') as number) || 0), 0)
+    const job = await ProductionJob.findById(task.jobId)
+    const packSizeGrams = (job?.get('packSizeGrams') as number) || 0
+    await ProductionJob.findByIdAndUpdate(task.jobId, {
+      packedUnits,
+      cartonCount,
+      ...(packSizeGrams ? { packedTotalKg: (packedUnits * packSizeGrams) / 1000 } : {}),
+    })
   }
 
   // Quality gate: a failing gating task quarantines the job and halts the chain.

@@ -9,6 +9,7 @@ import productConfigRouter from './routes/productConfig'
 import adminRouter from './routes/admin'
 import subLotsRouter from './routes/sublots'
 import millRunsRouter from './routes/millRuns'
+import packTallyRouter from './routes/packTally'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
@@ -33,6 +34,7 @@ app.use('/api/product-config', productConfigRouter)
 app.use('/api/admin', adminRouter)
 app.use('/api/sublots', subLotsRouter)
 app.use('/api/mill-runs', millRunsRouter)
+app.use('/api/pack-tally', packTallyRouter)
 
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {
