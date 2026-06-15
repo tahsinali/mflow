@@ -12,7 +12,9 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
   const [spec, setSpec] = useState<PsdSpec | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'unset'>(productKey ? 'loading' : 'unset')
   const [values, setValues] = useState<PsdValues>(priorPsdValues(prior))
-  const [override, setOverride] = useState<'pass' | 'fail' | null>(prior.overridden === true ? priorEnum(prior, 'result', ['pass', 'fail'] as const) : null)
+  const [override, setOverride] = useState<'pass' | 'fail' | null>(
+    prior.overridden === true || prior.psdConfigured === false ? priorEnum(prior, 'result', ['pass', 'fail'] as const) : null
+  )
   const [notTested, setNotTested] = useState<boolean>(prior.notTested === true)
   const [note, setNote] = useState<string>(priorStr(prior, 'notes'))
 
@@ -24,25 +26,31 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
   }, [productKey])
 
   if (state === 'loading') return <p className="text-xs text-gray-400 mt-2">Loading spec…</p>
-  if (state === 'unset' || !spec) return (
-    <div className="mt-2 bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-600">
-      ⚠ PSD spec not configured for this product. Ask your manager to set it in Product Config.
-    </div>
-  )
 
-  const e = evaluatePSD(spec, values)
-  const overridden = !notTested && override !== null && override !== e.psdResult
-  const finalResult = notTested ? 'not_tested' : (override ?? e.psdResult)
-  // Trial PSD is advisory and the full PSD table is OPTIONAL: an explicit Pass/Fail is
-  // enough on its own; only "not tested" requires a reason. Notes are otherwise optional.
+  const hasSpec = !!spec
+  const e = hasSpec ? evaluatePSD(spec, values) : null
+  const overridden = hasSpec && !notTested && override !== null && e !== null && override !== e.psdResult
+  const finalResult: 'pass' | 'fail' | 'not_tested' | null =
+    notTested ? 'not_tested' : (override ?? (e ? e.psdResult : null))
+
+  // Trial PSD is advisory; the table is OPTIONAL. With a spec, an explicit Pass/Fail OR a complete
+  // table suffices. With NO spec configured, a Pass/Fail must be chosen (there are no numbers to
+  // enter). "Not tested" always requires a reason.
   const canSubmit = notTested
     ? note.trim().length > 0
-    : (override !== null || e.complete)
+    : hasSpec
+      ? (override !== null || (e?.complete ?? false))
+      : override !== null
 
   const submit = () => {
     if (!canSubmit) return
     if (notTested) {
       onSubmit({ result: 'not_tested', notTested: true, notes: note, method: 'trial_psd_form' })
+      return
+    }
+    if (!hasSpec || !e) {
+      // No PSD spec configured — record the QM's Pass/Fail without spec evaluation.
+      onSubmit({ result: override, psdConfigured: false, notes: note, method: 'trial_psd_form' })
       return
     }
     onSubmit({
@@ -53,9 +61,15 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
 
   return (
     <div className="space-y-3 mt-2">
-      <div className={notTested ? 'opacity-40 pointer-events-none' : ''}>
-        <PSDTable spec={spec} values={values} onChange={setValues} />
-      </div>
+      {hasSpec ? (
+        <div className={notTested ? 'opacity-40 pointer-events-none' : ''}>
+          <PSDTable spec={spec!} values={values} onChange={setValues} />
+        </div>
+      ) : (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800">
+          ⚠ PSD spec not configured for this product. Ask your manager to configure it in Product Config — you can still record a Pass/Fail below.
+        </div>
+      )}
       <div>
         <p className="text-xs text-gray-500 mb-1">Result</p>
         <div className="grid grid-cols-3 gap-2">
@@ -78,7 +92,7 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
       </label>
       <button onClick={submit} disabled={loading || !canSubmit}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
-        {loading ? 'Saving…' : notTested ? 'Save (Not Tested)' : `Save Trial PSD (${finalResult.toUpperCase()})`}
+        {loading ? 'Saving…' : notTested ? 'Save (Not Tested)' : `Save Trial PSD${finalResult && finalResult !== 'not_tested' ? ` (${finalResult.toUpperCase()})` : ''}`}
       </button>
     </div>
   )
