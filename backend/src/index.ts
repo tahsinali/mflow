@@ -9,12 +9,19 @@ import productConfigRouter from './routes/productConfig'
 import adminRouter from './routes/admin'
 import subLotsRouter from './routes/sublots'
 import millRunsRouter from './routes/millRuns'
+import packTallyRouter from './routes/packTally'
+import driversRouter from './routes/drivers'
+import trucksRouter from './routes/trucks'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
+// In dev, accept any localhost / 127.0.0.1 origin — Vite hops ports (5173→5174…) when one
+// is taken, and a hard-coded single origin then silently breaks every API call via CORS.
+// Production stays strict (set NODE_ENV=production + an explicit CORS_ORIGINS allowlist).
+const isDevLocalOrigin = (o: string) => /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o)
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin)) {
+    if (!origin || allowedOrigins.includes(origin) || (process.env.NODE_ENV !== 'production' && isDevLocalOrigin(origin))) {
       callback(null, true)
     } else {
       callback(new Error('Not allowed by CORS'))
@@ -33,6 +40,9 @@ app.use('/api/product-config', productConfigRouter)
 app.use('/api/admin', adminRouter)
 app.use('/api/sublots', subLotsRouter)
 app.use('/api/mill-runs', millRunsRouter)
+app.use('/api/pack-tally', packTallyRouter)
+app.use('/api/drivers', driversRouter)
+app.use('/api/trucks', trucksRouter)
 
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {

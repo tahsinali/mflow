@@ -1,0 +1,99 @@
+import { useEffect, useState } from 'react'
+import type { TaskFormProps } from '../types'
+import { apiGet, apiPost, apiDelete } from '../../api/client'
+import { confirmOnTargetMismatch } from './targetWarn'
+
+interface Tally { _id: string; count: number; cartons?: number; unitsPerCarton?: number; loggedByName?: string; createdAt: string }
+const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+
+// Carton variant of the count logger: add cartons × units/carton (self-stamped by name);
+// progress tracked by unit count, total weight kept for dispatch. Rolls up to the job on
+// completion (packedUnits/cartonCount/packedTotalKg).
+export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps) {
+  const jobId = task.jobId?._id ?? ''
+  const target = task.jobId?.targetUnits ?? null
+  const packG = task.jobId?.packSizeGrams ?? 0
+  const [tallies, setTallies] = useState<Tally[]>([])
+  const [roster, setRoster] = useState<string[]>([])
+  const [cartons, setCartons] = useState<number | ''>('')
+  const [upc, setUpc] = useState<number | ''>('')
+  const [busy, setBusy] = useState(false)
+
+  const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=packer_box_and_carton`).then(setTallies).catch(() => {})
+  useEffect(() => {
+    load()
+    apiGet<string[]>('/users/roster').then(setRoster).catch(() => setRoster([]))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId])
+
+  const totalUnits = tallies.reduce((s, t) => s + t.count, 0)
+  const totalCartons = tallies.reduce((s, t) => s + (t.cartons || 0), 0)
+  const totalKg = packG ? (totalUnits * packG) / 1000 : 0
+  const over = target != null && totalUnits > target
+  const barPct = target && target > 0 ? Math.min(100, (totalUnits / target) * 100) : 0
+
+  const add = async (name: string) => {
+    if (cartons === '' || upc === '' || Number(cartons) <= 0 || Number(upc) <= 0) return
+    setBusy(true)
+    try {
+      await apiPost('/pack-tally', {
+        jobId, taskType: 'packer_box_and_carton',
+        count: Number(cartons) * Number(upc), cartons: Number(cartons), unitsPerCarton: Number(upc), loggedByName: name,
+      })
+      setCartons(''); setUpc(''); await load()
+    } catch (e) { console.error(e) } finally { setBusy(false) }
+  }
+  const del = async (id: string) => {
+    setBusy(true)
+    try { await apiDelete(`/pack-tally/${id}`); await load() } catch (e) { console.error(e) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="space-y-3 mt-2">
+      <div className="bg-white rounded-lg p-3 shadow-sm">
+        {target != null && (
+          <>
+            <div className="flex justify-between text-xs text-gray-600 mb-1">
+              <span>Cartoned <b className="text-gray-900">{totalUnits.toLocaleString()}</b> of {target.toLocaleString()} units</span>
+              <span className={over ? 'text-amber-700 font-medium' : 'text-gray-500'}>{over ? `over by ${totalUnits - target}` : `${target - totalUnits} to go`}</span>
+            </div>
+            <div className="h-2 bg-gray-100 rounded-full overflow-hidden"><div className={`h-full ${over ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} /></div>
+          </>
+        )}
+        <div className="grid grid-cols-2 gap-2 mt-3 text-center">
+          <div><p className="text-[10px] text-gray-400 uppercase">Cartons</p><p className="text-base font-semibold text-gray-900">{totalCartons}</p></div>
+          <div><p className="text-[10px] text-gray-400 uppercase">Total weight</p><p className="text-base font-semibold text-gray-900">{totalKg.toFixed(0)} kg</p></div>
+        </div>
+      </div>
+
+      {tallies.length > 0 && (
+        <div className="space-y-1">
+          {tallies.map(t => (
+            <div key={t._id} className="flex items-center justify-between text-xs bg-white/70 rounded-md px-3 py-1.5">
+              <span className="text-gray-600">+{t.cartons ?? '?'} cartons × {t.unitsPerCarton ?? '?'} · {fmtTime(t.createdAt)}{t.loggedByName ? ' · ' : ''}<b className="text-gray-700">{t.loggedByName ?? ''}</b></span>
+              <button onClick={() => del(t._id)} disabled={busy} className="text-red-500">×</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-xs font-medium text-gray-600">Cartons<input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="block text-xs font-medium text-gray-600">Units / carton<input type="number" min="1" value={upc} onChange={e => setUpc(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+        </div>
+        <p className="text-[11px] text-gray-500">Who logged this? Tap your name:</p>
+        <div className="flex flex-wrap gap-2">
+          {(roster.length ? roster : ['Me']).map(n => (
+            <button key={n} type="button" onClick={() => add(n)} disabled={busy || cartons === '' || upc === ''} className="text-xs border border-gray-200 bg-white rounded-full px-3 py-1 text-gray-700 disabled:opacity-40">{n}</button>
+          ))}
+        </div>
+      </div>
+
+      <button onClick={() => { if (!confirmOnTargetMismatch(totalUnits, target)) return; onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' }) }} disabled={loading}
+        className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
+        {loading ? 'Saving…' : 'Complete Cartoning'}
+      </button>
+    </div>
+  )
+}

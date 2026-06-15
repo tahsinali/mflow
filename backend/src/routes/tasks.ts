@@ -6,12 +6,24 @@ import { requireAuth } from '../middleware/auth'
 
 const router = Router()
 
-// My tasks — ready and in-progress tasks for my role
+// Dispatch is claimable by either packer or dispatcher (the packing team also dispatches).
+const DISPATCH_ROLES = ['packer', 'dispatcher']
+function canDoTask(role: string, task: { roleRequired: string; taskType: string }): boolean {
+  if (task.roleRequired === role) return true
+  if (task.taskType === 'dispatcher_dispatch' && DISPATCH_ROLES.includes(role)) return true
+  return false
+}
+
+// My tasks — ready and in-progress tasks for my role (+ dispatch for packer/dispatcher)
 router.get('/my', requireAuth, async (req, res) => {
+  const role = res.locals.role
+  const roleFilter = DISPATCH_ROLES.includes(role)
+    ? { $or: [{ roleRequired: role }, { taskType: 'dispatcher_dispatch' }] }
+    : { roleRequired: role }
   const tasks = await Task.find({
     orgId: res.locals.orgId,
-    roleRequired: res.locals.role,
     status: { $in: ['ready', 'in_progress'] },
+    ...roleFilter,
   }).populate('jobId').sort({ sequence: 1 })
   res.json(tasks)
 })
@@ -89,8 +101,8 @@ router.post('/:id/start', requireAuth, async (req, res) => {
   try {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
-    if (task.roleRequired !== res.locals.role) return res.status(403).json({ error: 'Role mismatch' })
-    await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId, res.locals.role)
+    if (!canDoTask(res.locals.role, task)) return res.status(403).json({ error: 'Role mismatch' })
+    await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId)
     res.json({ ok: true })
   } catch (err: any) {
     console.error('[task start]', err)
@@ -103,7 +115,7 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   try {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
-    if (task.roleRequired !== res.locals.role) return res.status(403).json({ error: 'Role mismatch' })
+    if (!canDoTask(res.locals.role, task)) return res.status(403).json({ error: 'Role mismatch' })
     await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
     res.json({ ok: true })
   } catch (err: any) {

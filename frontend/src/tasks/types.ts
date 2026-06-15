@@ -4,7 +4,12 @@ export interface Task {
   roleRequired: string
   status: string
   sequence: number
-  jobId: { _id: string; product: string; grainVariety?: string; qty?: number; unit?: string; clientName?: string; expiryDate?: string } | null
+  jobId: {
+    _id: string; product: string; grainVariety?: string; qty?: number; unit?: string
+    clientName?: string; expiryDate?: string
+    targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
+    packedUnits?: number; cartonCount?: number; packedTotalKg?: number
+  } | null
   completionData: Record<string, unknown>
 }
 

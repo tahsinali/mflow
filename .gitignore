@@ -6,3 +6,6 @@ dist
 
 # Brainstorming visual companion (transient)
 .superpowers/
+
+# throwaway local wireframes (not for commit)
+wireframes/

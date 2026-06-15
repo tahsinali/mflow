@@ -4,6 +4,7 @@ import { PSD_DEFAULT_SPEC } from '../constants/psd'
 const ProductConfigSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   productKey: { type: String, required: true },   // grainVariety, e.g. 'ragi'
+  shortName: { type: String },   // short display name for cards/feed, e.g. 'Ragi' (catalog)
   kgPerDrum: { type: Number, required: true },
   psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },
   lotSizeDrums: { type: Number, default: 2 },

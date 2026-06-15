@@ -13,6 +13,12 @@ import TrialPSDForm from './forms/TrialPSDForm'
 import MillPostCleanForm from './forms/MillPostCleanForm'
 import SieveRunForm from './forms/SieveRunForm'
 import MillingHostForm from './forms/MillingHostForm'
+import ReleaseBatchCodeForm from './forms/ReleaseBatchCodeForm'
+import BatchcodeForm from './forms/BatchcodeForm'
+import FillForm from './forms/FillForm'
+import SealForm from './forms/SealForm'
+import BoxCartonForm from './forms/BoxCartonForm'
+import DispatchForm from './forms/DispatchForm'
 
 // taskType → in-progress form component. Tasks not listed fall back to a plain
 // "Mark Done" button in TaskCard. The milling run is handled bespoke in TaskCard.
@@ -31,4 +37,10 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   siever_clean_sieve_post_run: CleaningChecklistForm,
   siever_log_choker: LogChokerForm,
   siever_sieve_run: SieveRunForm,
+  qm_release_batch_code: ReleaseBatchCodeForm,
+  packer_code_all_pouches: BatchcodeForm,
+  packer_fill_pouches: FillForm,
+  packer_seal_pouches: SealForm,
+  packer_box_and_carton: BoxCartonForm,
+  dispatcher_dispatch: DispatchForm,
 }
