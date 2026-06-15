@@ -40,7 +40,10 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
 
   const loadKg = (r: MillRun) => r.hopperLoads.reduce((a, l) => a + l.kg, 0)
   const totalLoadedKg = runs.reduce((s, r) => s + loadKg(r), 0)
-  const milledFlourKg = runs.filter(r => r.status === 'done').reduce((s, r) => s + loadKg(r), 0)
+  // Flour is milled once a mill finishes milling ("Done milling" → stopped); post-clean
+  // is just housekeeping, so count from 'stopped' onward (not only 'done').
+  const MILLED_STATUSES = ['stopped', 'post_clean', 'done']
+  const milledFlourKg = runs.filter(r => MILLED_STATUSES.includes(r.status)).reduce((s, r) => s + loadKg(r), 0)
   const allDone = runs.length > 0 && runs.every(r => r.status === 'done')
 
   const pull = async (equipmentId: string) => {
@@ -109,7 +112,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
         <span>Hopper loaded (all): <b>{totalLoadedKg} kg</b></span>
       </div>
       <div className="flex items-center justify-end text-xs text-green-700">
-        <span>Milled Flour (done mills): <b>{milledFlourKg} kg</b></span>
+        <span>Milled Flour (milling done): <b>{milledFlourKg} kg</b></span>
       </div>
 
       {avail.length > 0 && (
