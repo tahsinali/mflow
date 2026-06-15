@@ -25,12 +25,9 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run'], displayName: 'Log Choker Output' },
   { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Intermediate Goods Quality Check' },
   { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean' },
-  // QC Gate 1
-  // QC Gate 1 depends on the quality inputs (moisture), not the siever's housekeeping
-  // clean — so the gate and the post-run sieve clean run in parallel.
-  { taskType: 'qm_qc_gate_1', roleRequired: 'quality_manager', sequence: 18, dependsOn: ['qm_flour_moisture_test'], displayName: 'QC Gate 1' },
-  // Batch coding + packing
-  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_qc_gate_1'], displayName: 'Print Sample Pouches' },
+  // Batch coding + packing — gated by the Intermediate Goods Quality Check (QC Gate 1 removed;
+  // the intermediate check is the sole pre-packing quality gate).
+  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_flour_moisture_test'], displayName: 'Print Sample Pouches' },
   { taskType: 'packer_upload_sample_photo', roleRequired: 'packer', sequence: 20, dependsOn: ['packer_print_sample_pouches'], displayName: 'Upload Pouch Photo' },
   { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_upload_sample_photo'], displayName: 'Review Batch Code Photo' },
   { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Code All Pouches' },

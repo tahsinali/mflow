@@ -6,8 +6,8 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
-  // qm_flour_moisture_test (Intermediate Goods Quality Check) is advisory — not a hard gate.
-  'qm_qc_gate_1',
+  // Intermediate Goods Quality Check — the sole pre-packing quality gate (QC Gate 1 removed).
+  'qm_flour_moisture_test',
 ])
 
 const workflowMap: Record<string, TaskTemplate[]> = {
