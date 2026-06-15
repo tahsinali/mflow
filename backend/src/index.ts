@@ -15,9 +15,13 @@ import trucksRouter from './routes/trucks'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
+// In dev, accept any localhost / 127.0.0.1 origin — Vite hops ports (5173→5174…) when one
+// is taken, and a hard-coded single origin then silently breaks every API call via CORS.
+// Production stays strict (set NODE_ENV=production + an explicit CORS_ORIGINS allowlist).
+const isDevLocalOrigin = (o: string) => /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o)
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin)) {
+    if (!origin || allowedOrigins.includes(origin) || (process.env.NODE_ENV !== 'production' && isDevLocalOrigin(origin))) {
       callback(null, true)
     } else {
       callback(new Error('Not allowed by CORS'))
