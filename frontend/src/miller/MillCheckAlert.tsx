@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react'
-import { startAlarm, stopAlarm } from './audioAlert'
+import { useState } from 'react'
+// Audio alarm suppressed for now — with many mills logging temperature it's noise.
+// Re-introduce as a phone vibration/notification once there's a native app. (audioAlert.ts kept.)
 
 export type CheckAction = 'continue' | 'corrected' | 'cooled' | 'stopped'
 
@@ -25,15 +26,12 @@ export default function MillCheckAlert({ millNumber, checkCount, tempMaxC, onRes
   const [notes, setNotes] = useState('')
   const [loading, setLoading] = useState(false)
 
-  useEffect(() => { startAlarm(); return () => stopAlarm() }, [])
-
   const tempHigh = temperature !== '' && Number(temperature) > tempMaxC
   const needsRemedy = tempHigh || fineness !== 'normal'
 
   const resolve = async (action: CheckAction) => {
     if (temperature === '') return
     setLoading(true)
-    stopAlarm()
     try {
       await onResolve({ temperature: Number(temperature), fineness, action, notes })
     } finally {
