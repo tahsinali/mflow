@@ -124,6 +124,14 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
   Detection + QC Gate 2 as real hard-stop gates** (currently tap-done). (e) Sample-pouch **photo
   upload** (also tracked in §6).
 
+- [ ] **SKU → product mapping; product-level milling/sieving with shared intermediate stock (NEW 2026-06-16 — design next).**
+  POs arrive at **SKU level** (e.g. Sharbati 400g / 1kg / 5kg — and the Swiggy "Noice" SKUs are Sharbati too). Multiple SKUs map to **one product** (Sharbati). Today a job is created per PO line (per SKU) and milling/sieving run per job — which is wrong. The production model should split:
+  - **SKU → product mapping** (client SKU / PO line → internal product/grain variety). First-class mapping (relates to the `ClientProductMapping` idea in ops-design §5).
+  - **Milling + sieving are PRODUCT-level, not SKU-level.** Consolidate all SKUs of the same product (+ delivery window / mill settings) into **one milling target = sum of the SKU purchase weights**, and one sieving flow — the miller sees a single combined target, not three tiny SKU runs. Builds on the ops-design "Milling Consolidation / MillingRun" concept (Module 2).
+  - **Packing stays SKU-level** — each pack size is its own SKU with its own batch-code / fill / seal / carton + target unit count.
+  - **Shared intermediate-goods stock per product.** Milled+sieved output flows into a **shared "intermediate goods" stock** for the product (e.g. Sharbati atta); the SKU packing jobs **draw it down concurrently**. If 3 packers fill 3 Sharbati SKUs at once they all deplete the same atta and can **run out simultaneously**. So we need to: track intermediate-goods inventory per product (produced by sieving, consumed by packing); handle concurrent depletion (reserve/allocate per SKU? warn or block packing when stock is short? show packers the remaining intermediate stock); and reconcile produced-vs-consumed (ties to the ops-mgr yield reconciliation item).
+  - **Model impact:** today's `ProductionJob` ≈ one SKU through the *whole* flow. This separates **product-level production (mill/sieve → intermediate stock)** from **SKU-level packing (draw from stock → dispatch)** — significant rework of the job/workflow model. Relates to: orchestration model, multi-mill subsystem, grain-inwarding/inventory, and per-job reconciliation. Needs its own brainstorm → spec → plan.
+
 ## 3. Built — needs browser testing
 - [ ] **Sub-lot QC SP1** end-to-end: set lot size in Product Config (audit), log/edit/delete
   sub-lots on the Sieve Run task (siever), complete the run, role-guard (non-siever rejected).
