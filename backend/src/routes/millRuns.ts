@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import mongoose from 'mongoose'
 import MillRun from '../models/MillRun'
 import Equipment from '../models/Equipment'
 import ProductionJob from '../models/ProductionJob'
@@ -11,9 +12,12 @@ const BUSY_STATES = ['pre_clean', 'setup', 'trial', 'running', 'cooling', 'stopp
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const FINENESS = ['normal', 'fine', 'coarse']
 
-async function ownJob(orgId: string, jobId: unknown) {
-  if (!jobId) return null
-  return ProductionJob.findOne({ _id: jobId as string, orgId })
+// Guard against NoSQL operator injection: only accept well-formed ObjectId strings
+// from client input before it reaches a query.
+const isId = (v: unknown): v is string => typeof v === 'string' && mongoose.Types.ObjectId.isValid(v)
+
+async function ownJob(orgId: string, jobId: string) {
+  return ProductionJob.findOne({ _id: jobId, orgId })
 }
 
 // Free stone mills for the pool picker
@@ -28,8 +32,8 @@ router.get('/equipment/available', requireAuth, async (_req, res) => {
 
 // List a job's mill-runs
 router.get('/', requireAuth, async (req, res) => {
-  const jobId = req.query.jobId as string
-  if (!jobId) return res.status(400).json({ error: 'missing_jobId' })
+  const jobId = req.query.jobId
+  if (!isId(jobId)) return res.status(400).json({ error: 'missing_jobId' })
   const runs = await MillRun.find({ orgId: res.locals.orgId, jobId }).sort({ createdAt: 1 })
   res.json(runs)
 })
@@ -39,10 +43,15 @@ router.post('/', requireAuth, async (req, res) => {
   if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId as string
-    const job = await ownJob(orgId, req.body?.jobId)
+    if (!isId(req.body?.jobId)) return res.status(400).json({ error: 'invalid_jobId' })
+    if (!isId(req.body?.equipmentId)) return res.status(400).json({ error: 'invalid_equipmentId' })
+    const job = await ownJob(orgId, req.body.jobId)
     if (!job) return res.status(404).json({ error: 'job_not_found' })
-    const equipment = await Equipment.findOne({ _id: req.body?.equipmentId, orgId, type: 'stone_mill', isActive: true })
+    const equipment = await Equipment.findOne({ _id: req.body.equipmentId, orgId, type: 'stone_mill', isActive: true })
     if (!equipment) return res.status(404).json({ error: 'equipment_not_found' })
+    // NOTE: busy-check + create is a TOCTOU window (two near-simultaneous pulls of the
+    // same machine could both pass). Accepted for the pilot — the UI hides busy mills and
+    // there is a single miller. Harden later via a transaction or a status-scoped unique guard.
     const busy = await MillRun.findOne({ orgId, equipmentId: equipment._id, status: { $in: [...BUSY_STATES] } })
     if (busy) return res.status(409).json({ error: 'equipment_busy' })
     const run = await MillRun.create({
@@ -53,6 +62,120 @@ router.post('/', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[millrun create]', err)
     res.status(400).json({ error: 'millrun_create_failed' })
+  }
+})
+
+// Allowed status transitions (current -> next)
+const TRANSITIONS: Record<string, string[]> = {
+  pre_clean: ['setup'],
+  setup: ['trial'],
+  trial: ['running'],
+  running: ['cooling', 'stopped'],
+  cooling: ['running'],
+  stopped: ['post_clean'],
+  post_clean: ['done'],
+}
+
+// Advance a mill-run's lifecycle (miller only). Body: { to, data }
+router.patch('/:id', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  const to = String(req.body?.to ?? '')
+  const data = (req.body?.data ?? {}) as Record<string, unknown>
+  try {
+    const run = await MillRun.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!run) return res.status(404).json({ error: 'not_found' })
+    const from = run.get('status') as string
+    if (!TRANSITIONS[from]?.includes(to)) return res.status(409).json({ error: 'bad_transition' })
+
+    const set: Record<string, unknown> = { status: to }
+    if (to === 'setup') set.preClean = { items: data.items ?? [], grainVerified: !!data.grainVerified, at: new Date() }
+    if (to === 'trial') set.setup = { stoneGapMm: Number(data.stoneGapMm), rpm: Number(data.rpm), at: new Date() }
+    if (to === 'running' && from === 'trial') {
+      const hf = String(data.handFeel)
+      if (!FINENESS.includes(hf)) return res.status(400).json({ error: 'invalid_value' })
+      set.trial = { handFeel: hf, notes: typeof data.notes === 'string' ? data.notes : '', at: new Date() }
+    }
+    if (to === 'done') set.postClean = { items: data.items ?? [], at: new Date() }
+
+    const filter = { _id: run._id, orgId: res.locals.orgId, status: from }
+    const updated = await MillRun.findOneAndUpdate(
+      filter as any,
+      { $set: set }, { new: true }
+    )
+    if (!updated) return res.status(409).json({ error: 'state_changed' })
+    res.json(updated)
+  } catch (err) {
+    console.error('[millrun update]', err)
+    res.status(400).json({ error: 'millrun_update_failed' })
+  }
+})
+
+// Append a hopper load (miller only, running only)
+router.post('/:id/loads', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  const sacks = Number(req.body?.sacks)
+  const kgPerSack = Number(req.body?.kgPerSack)
+  if (!Number.isFinite(sacks) || sacks <= 0 || !Number.isFinite(kgPerSack) || kgPerSack <= 0) {
+    return res.status(400).json({ error: 'invalid_value' })
+  }
+  try {
+    const filter = { _id: req.params.id, orgId: res.locals.orgId, status: 'running' }
+    const updated = await MillRun.findOneAndUpdate(
+      filter as any,
+      { $push: { hopperLoads: { sacks, kgPerSack, kg: sacks * kgPerSack, at: new Date() } } },
+      { new: true }
+    )
+    if (!updated) return res.status(409).json({ error: 'not_running' })
+    res.json(updated)
+  } catch (err) {
+    console.error('[millrun load]', err)
+    res.status(400).json({ error: 'millrun_load_failed' })
+  }
+})
+
+// Append an in-run check (miller only, running/cooling)
+router.post('/:id/checks', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  const temperature = Number(req.body?.temperature)
+  const fineness = String(req.body?.fineness)
+  const action = req.body?.action == null ? null : String(req.body.action)
+  if (!Number.isFinite(temperature) || !FINENESS.includes(fineness)) return res.status(400).json({ error: 'invalid_value' })
+  if (action !== null && !['corrected', 'cooled'].includes(action)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const filter = { _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['running', 'cooling'] } }
+    const updated = await MillRun.findOneAndUpdate(
+      filter as any,
+      { $push: { inRunChecks: {
+        temperature, fineness, action,
+        remedied: action === 'corrected',
+        notes: typeof req.body?.notes === 'string' ? req.body.notes : '', at: new Date(),
+      } } },
+      { new: true }
+    )
+    if (!updated) return res.status(409).json({ error: 'not_active' })
+    res.json(updated)
+  } catch (err) {
+    console.error('[millrun check]', err)
+    res.status(400).json({ error: 'millrun_check_failed' })
+  }
+})
+
+// Remove a mis-added machine (miller only, pre_clean + no loads)
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  try {
+    const filter: Record<string, unknown> = {
+      _id: req.params.id,
+      orgId: res.locals.orgId,
+      status: 'pre_clean',
+      'hopperLoads.0': { $exists: false },
+    }
+    const deleted = await MillRun.findOneAndDelete(filter as any)
+    if (!deleted) return res.status(409).json({ error: 'not_removable' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[millrun delete]', err)
+    res.status(400).json({ error: 'millrun_delete_failed' })
   }
 })
 
