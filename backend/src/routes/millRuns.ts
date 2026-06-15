@@ -10,7 +10,6 @@ const router = Router()
 
 // A machine is "busy" if it has a mill-run in any non-done state, in any job.
 const BUSY_STATES = ['pre_clean', 'setup', 'trial', 'running', 'cooling', 'stopped', 'post_clean'] as const
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const FINENESS = ['normal', 'fine', 'coarse']
 
 // Guard against NoSQL operator injection: only accept well-formed ObjectId strings
@@ -72,7 +71,7 @@ const TRANSITIONS: Record<string, string[]> = {
   setup: ['trial'],
   trial: ['running'],
   running: ['cooling', 'stopped'],
-  cooling: ['running'],
+  cooling: ['running', 'stopped'],
   stopped: ['post_clean'],
   post_clean: ['done'],
 }
