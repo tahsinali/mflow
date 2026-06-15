@@ -187,6 +187,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
               <button disabled={busy || rpm[r._id] === ''}
                 onClick={() => patch(r._id, 'trial', { coarseness: coarseness[r._id] ?? 'fine', rpm: Number(rpm[r._id] ?? 140) })}
                 className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Setup done → Trial</button>
+              <button disabled={busy} onClick={() => remove(r._id)} className="w-full border rounded-lg py-2 text-xs text-red-600">Remove machine</button>
             </div>
           )}
 

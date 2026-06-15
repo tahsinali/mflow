@@ -166,14 +166,15 @@ router.post('/:id/checks', requireAuth, async (req, res) => {
   }
 })
 
-// Remove a mis-added machine (miller only, pre_clean + no loads)
+// Remove a mis-added machine (miller only) — allowed until it's acted upon, i.e. while
+// still in pre_clean or setup (before trial), so accidental adds can be undone.
 router.delete('/:id', requireAuth, async (req, res) => {
   if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
   try {
     const filter: Record<string, unknown> = {
       _id: req.params.id,
       orgId: res.locals.orgId,
-      status: 'pre_clean',
+      status: { $in: ['pre_clean', 'setup'] },
       'hopperLoads.0': { $exists: false },
     }
     const deleted = await MillRun.findOneAndDelete(filter as any)
