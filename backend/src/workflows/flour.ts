@@ -9,18 +9,13 @@ export interface TaskTemplate {
 export const flourWorkflow: TaskTemplate[] = [
   // Grain inspection (first task — inventory receipt step removed; grain comes from the job target)
   { taskType: 'qm_grain_inspection', roleRequired: 'quality_manager', sequence: 2, dependsOn: [], displayName: 'Grain Inspection' },
-  // Milling — clean the mill first, then set it up.
-  { taskType: 'miller_clean_mill_pre_run', roleRequired: 'miller', sequence: 3, dependsOn: ['qm_grain_inspection'], displayName: 'Pre-Run Mill Clean' },
-  { taskType: 'miller_mill_setup', roleRequired: 'miller', sequence: 4, dependsOn: ['miller_clean_mill_pre_run'], displayName: 'Mill Setup' },
-  { taskType: 'miller_trial_run', roleRequired: 'miller', sequence: 5, dependsOn: ['miller_mill_setup'], displayName: 'Trial Run (2kg)' },
-  { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['miller_trial_run'], displayName: 'Trial PSD Check' },
-  { taskType: 'miller_log_hopper_input', roleRequired: 'miller', sequence: 7, dependsOn: ['qm_trial_psd_check'], displayName: 'Log Hopper Input' },
-  { taskType: 'miller_full_milling_run', roleRequired: 'miller', sequence: 8, dependsOn: ['miller_log_hopper_input'], displayName: 'Full Milling Run' },
-  { taskType: 'miller_clean_mill_post_run', roleRequired: 'miller', sequence: 9, dependsOn: ['miller_full_milling_run'], displayName: 'Post-Run Mill Clean' },
-  // Sieving
-  // Depends on the milling run (not the miller's post-run clean) so sieving can
-  // start as soon as flour is available, in parallel with mill cleanup.
-  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['miller_full_milling_run'], displayName: 'Sieve Setup' },
+  // Milling — one host task manages many concurrent mills, each its own
+  // pre-clean → setup → trial → running ⇄ cooling → stopped → post-clean.
+  { taskType: 'miller_milling', roleRequired: 'miller', sequence: 4, dependsOn: ['qm_grain_inspection'], displayName: 'Milling' },
+  // Job-level trial PSD — advisory hand-feel, parallel to milling (never gates).
+  { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['qm_grain_inspection'], displayName: 'Trial PSD Check' },
+  // Sieving — depends on the milling host task.
+  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['miller_milling'], displayName: 'Sieve Setup' },
   { taskType: 'siever_confirm_mesh_fitted', roleRequired: 'siever', sequence: 11, dependsOn: ['siever_sieve_setup'], displayName: 'Confirm Mesh Fitted' },
   { taskType: 'siever_clean_sieve_pre_run', roleRequired: 'siever', sequence: 12, dependsOn: ['siever_confirm_mesh_fitted'], displayName: 'Pre-Run Sieve Clean' },
   { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run' },
