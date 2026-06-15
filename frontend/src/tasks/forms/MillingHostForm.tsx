@@ -170,6 +170,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
 
           {r.status === 'running' && (
             <div className="space-y-2">
+              <p className="text-xs font-medium text-gray-600">Load grain into the hopper</p>
               <div className="flex gap-2">
                 <input type="number" placeholder="sacks" value={sacks[r._id] ?? ''}
                   onChange={e => setSacks(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
@@ -178,7 +179,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
                   onChange={e => setKgPerSack(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
                   className="w-1/2 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
               </div>
-              <button disabled={busy} onClick={() => addLoad(r)} className="w-full border border-blue-200 text-blue-700 rounded-lg py-2 text-sm disabled:opacity-50">+ Add hopper load</button>
+              <button disabled={busy} onClick={() => addLoad(r)} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Log this load</button>
               {r.hopperLoads.length > 0 ? (
                 <div className="rounded-lg bg-gray-50 border border-gray-100 p-2 space-y-0.5">
                   {r.hopperLoads.map((l, i) => (
