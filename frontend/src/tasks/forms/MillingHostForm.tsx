@@ -82,6 +82,12 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
       load()
     } catch (e) { console.error(e) } finally { setBusy(false) }
   }
+  // Recovery if a mill is left in post_clean (e.g. the second finishClean PATCH failed).
+  const finishPostClean = async (r: MillRun) => {
+    setBusy(true)
+    try { await apiPatch(`/mill-runs/${r._id}`, { to: 'done', data: { items: POSTCLEAN_ITEMS } }); load() }
+    catch (e) { console.error(e) } finally { setBusy(false) }
+  }
   const addLoad = async (r: MillRun) => {
     const s = sacks[r._id], k = kgPerSack[r._id]
     if (!s || !k) return
@@ -187,6 +193,10 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
 
           {r.status === 'stopped' && (
             <button disabled={busy} onClick={() => finishClean(r)} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Post-clean done → Done</button>
+          )}
+
+          {r.status === 'post_clean' && (
+            <button disabled={busy} onClick={() => finishPostClean(r)} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Finish post-clean → Done</button>
           )}
 
           {r.status === 'done' && <p className="text-xs text-green-700">✓ Done</p>}
