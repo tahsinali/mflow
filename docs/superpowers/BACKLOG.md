@@ -6,6 +6,16 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
 - (none — SP1 built; see section 3 for testing)
 
 ## 2. Not yet designed (need brainstorm → spec → plan)
+- [ ] **Delayed / 3-hr sensory quality log (NEW 2026-06-15).** The 3-hr post-milling sensory check
+  is delayed + occasional, so it was removed from the gating Intermediate Goods Quality Check (it
+  couldn't be captured before the job moved to packing). Re-add it as an **async, non-blocking**
+  QM record against a job/batch, logged when the delayed sample is actually evaluated (not every
+  batch). Pairs with the QM-notification module (reminder to perform/record it). Captures
+  shelf-life/staling sensory for traceability without holding up packing.
+- [ ] **"Group by job" toggle for My Tasks (NEW 2026-06-15).** My Tasks now sorts by urgency
+  (priority → deadline → waiting time) with light per-job cluster headers. Add an optional toggle
+  to switch to an explicit group-by-job view for higher job concurrency (secondary to the default
+  priority sort).
 - [ ] **QC task notifications + SLA escalation (NEW 2026-06-15, needs comms/notification module).**
   When something is ready for the Quality Manager to act on (e.g. Intermediate Goods Quality Check,
   QC gates), she should get an **alert**. If a QM quality task stays **pending > 24 h**, notify the

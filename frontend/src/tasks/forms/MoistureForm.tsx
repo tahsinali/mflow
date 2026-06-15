@@ -19,8 +19,7 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
   const [gluten, setGluten] = useState<number | ''>(priorNum(prior, 'gluten'))
   const [spec, setSpec] = useState<PsdSpec | null>(null)
   const [psdValues, setPsdValues] = useState<PsdValues>(priorPsdValues(prior))
-  const [sensoryImmediate, setSensoryImmediate] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'sensoryImmediate', ['pass', 'fail'] as const))
-  const [sensory3hr, setSensory3hr] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'sensory3hr', ['pass', 'fail'] as const))
+  const [sensory, setSensory] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'sensory', ['pass', 'fail'] as const))
   const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
   const [notes, setNotes] = useState<string>(priorStr(prior, 'notes'))
 
@@ -32,7 +31,7 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
 
   const e = spec ? evaluatePSD(spec, psdValues) : null
   const psdResult = e && e.complete ? e.psdResult : null
-  const anyCheckFailing = sensoryImmediate === 'fail' || sensory3hr === 'fail' || psdResult === 'fail'
+  const anyCheckFailing = sensory === 'fail' || psdResult === 'fail'
   const needsOverrideNote = result === 'pass' && anyCheckFailing
   const num = (x: number | '') => x === '' ? null : Number(x)
   const canSubmit = result !== null && (!needsOverrideNote || notes.trim().length > 0)
@@ -42,7 +41,7 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
     onSubmit({
       moisture: num(moisture), ash: num(ash), gluten: num(gluten),
       psd: e ? { fractions: e.fractions, totalRecovery: e.totalRecovery, psdResult: e.psdResult, complete: e.complete } : null,
-      sensoryImmediate, sensory3hr, result, notes: notes.trim(),
+      sensory, result, notes: notes.trim(),
       overrodeFailingChecks: needsOverrideNote, method: 'moisture_form',
     })
   }
@@ -63,8 +62,7 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
         {psdResult && <p className={`text-xs mt-1 ${psdResult === 'fail' ? 'text-red-600' : 'text-green-700'}`}>PSD result: {psdResult.toUpperCase()}{e && e.recoveryWarning ? ` · ${e.recoveryWarning}` : ''}</p>}
       </div>
 
-      <div><p className="text-xs text-gray-600 mb-1">Sensory — immediate</p><PassFailToggle value={sensoryImmediate} onChange={setSensoryImmediate} passLabel="✓ OK" failLabel="✕ Off" /></div>
-      <div><p className="text-xs text-gray-600 mb-1">Sensory — after 3 hrs</p><PassFailToggle value={sensory3hr} onChange={setSensory3hr} passLabel="✓ OK" failLabel="✕ Off" /></div>
+      <div><p className="text-xs text-gray-600 mb-1">Sensory</p><PassFailToggle value={sensory} onChange={setSensory} passLabel="✓ OK" failLabel="✕ Off" /></div>
 
       <label className="block text-xs text-gray-600">{needsOverrideNote ? 'Reason for passing despite failing checks (required)' : 'Notes (optional)'}
         <textarea value={notes} onChange={ev => setNotes(ev.target.value)} rows={2}

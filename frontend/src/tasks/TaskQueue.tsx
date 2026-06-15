@@ -13,9 +13,29 @@ interface Task {
   roleRequired: string
   status: string
   sequence: number
-  jobId: { _id: string; product: string } | null
+  readyAt?: string
+  jobId: { _id: string; product: string; priority?: string; deliveryDeadline?: string; expiryDate?: string } | null
   completionData: Record<string, unknown>
 }
+
+const PRIORITY_RANK: Record<string, number> = { urgent: 0, normal: 1, low: 2 }
+const ts = (d?: string) => (d ? Date.parse(d) : Infinity)
+
+// Urgency order across jobs: priority → earliest deadline (fallback expiry) → longest waiting → step.
+// Job-level keys tie, so a job's tasks stay contiguous (clustered) within the priority order.
+function byUrgency(a: Task, b: Task): number {
+  const pa = PRIORITY_RANK[a.jobId?.priority ?? 'normal'] ?? 1
+  const pb = PRIORITY_RANK[b.jobId?.priority ?? 'normal'] ?? 1
+  if (pa !== pb) return pa - pb
+  const da = ts(a.jobId?.deliveryDeadline ?? a.jobId?.expiryDate)
+  const db = ts(b.jobId?.deliveryDeadline ?? b.jobId?.expiryDate)
+  if (da !== db) return da - db
+  const ra = ts(a.readyAt), rb = ts(b.readyAt)
+  if (ra !== rb) return ra - rb
+  return a.sequence - b.sequence
+}
+
+const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : ''
 
 interface Waiting {
   jobId: string
@@ -115,9 +135,25 @@ export default function TaskQueue() {
           </div>
         )}
 
-        {tasks.map(task => (
-          <TaskCard key={task._id} task={task} onComplete={fetchTasks} />
-        ))}
+        {[...tasks].sort(byUrgency).map((task, i, sorted) => {
+          const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
+          const showHeader = task.jobId && task.jobId._id !== prevJob
+          const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
+          return (
+            <div key={task._id} className="space-y-3">
+              {showHeader && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}</span>
+                  {task.jobId?.priority === 'urgent' && (
+                    <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
+                  )}
+                  {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
+                </div>
+              )}
+              <TaskCard task={task} onComplete={fetchTasks} />
+            </div>
+          )
+        })}
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-2 pt-1">
