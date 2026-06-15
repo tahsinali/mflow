@@ -15,6 +15,7 @@ const CATALOG: Array<{ productKey: string; shortName: string }> = [
   { productKey: 'jowar', shortName: 'Jowar' },
   { productKey: 'bajra', shortName: 'Bajra' },
   { productKey: 'multigrain', shortName: 'Multigrain' },
+  { productKey: 'khapli', shortName: 'Khapli' },
   { productKey: 'besan', shortName: 'Besan' },
   { productKey: 'maida', shortName: 'Maida' },
   { productKey: 'sooji', shortName: 'Sooji' },
