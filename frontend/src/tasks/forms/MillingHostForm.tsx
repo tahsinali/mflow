@@ -38,7 +38,9 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [jobId])
 
-  const totalKg = runs.reduce((s, r) => s + r.hopperLoads.reduce((a, l) => a + l.kg, 0), 0)
+  const loadKg = (r: MillRun) => r.hopperLoads.reduce((a, l) => a + l.kg, 0)
+  const totalLoadedKg = runs.reduce((s, r) => s + loadKg(r), 0)
+  const milledFlourKg = runs.filter(r => r.status === 'done').reduce((s, r) => s + loadKg(r), 0)
   const allDone = runs.length > 0 && runs.every(r => r.status === 'done')
 
   const pull = async (equipmentId: string) => {
@@ -104,7 +106,10 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
     <div className="space-y-3 mt-2">
       <div className="flex items-center justify-between text-xs text-gray-500">
         <span>Mills ({runs.length})</span>
-        <span>Milled total: <b>{totalKg} kg</b></span>
+        <span>Hopper loaded (all): <b>{totalLoadedKg} kg</b></span>
+      </div>
+      <div className="flex items-center justify-end text-xs text-green-700">
+        <span>Milled Flour (done mills): <b>{milledFlourKg} kg</b></span>
       </div>
 
       {avail.length > 0 && (
@@ -199,7 +204,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
         </div>
       ))}
 
-      <button onClick={() => onSubmit({ millRunCount: runs.length, milledTotalKg: totalKg, method: 'milling_host' })}
+      <button onClick={() => onSubmit({ millRunCount: runs.length, milledTotalKg: milledFlourKg, method: 'milling_host' })}
         disabled={loading || !allDone}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : allDone ? 'Complete Milling' : 'Complete Milling (all mills must be done)'}
