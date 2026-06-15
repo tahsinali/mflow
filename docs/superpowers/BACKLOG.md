@@ -28,6 +28,13 @@ Living list of outstanding work, as of 2026-06-15 (branch `week4-siever-qm`).
   product needs. Decide: per-sub-lot (overlaps Sub-lot QC SP2's per-sub-lot PSD) vs one job-level
   gate; how it relates to the existing `qm_qc_gate_1`; pass/fail → release vs hold. Likely folds
   into SP2's acceptance form. Must be implemented.
+- [ ] **Close expired-incomplete jobs — role-restricted (NEW 2026-06-15).** When a job passes its
+  `expiryDate` without being completed, allow it to be **closed**, but only by **supervisor /
+  ops_manager / plant_manager** roles (not the line operators — miller/siever/packer/dispatcher).
+  Applies to **all job types / stages** (milling, sieving, packing, etc.). Decide: close reason +
+  audit; terminal "closed_expired" status vs reuse of qc_hold/cancelled; where it surfaces (a list
+  of expired-open jobs for those roles); relation to the existing "close held job" valve. Backend
+  must enforce the role check (not just hide the UI).
 - [ ] **Sub-lot QC SP2 — per-sub-lot QC.** QM queue of pending sub-lots, acceptance form
   (PSD + moisture) per sub-lot, release/hold, quarantine. Replaces single `qm_qc_gate_1` and the
   standalone moisture test.
