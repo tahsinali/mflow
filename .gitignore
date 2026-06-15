@@ -3,3 +3,6 @@ node_modules
 .env.local
 dist
 .firebase
+
+# Brainstorming visual companion (transient)
+.superpowers/
