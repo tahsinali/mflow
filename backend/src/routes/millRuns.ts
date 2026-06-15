@@ -11,6 +11,7 @@ const router = Router()
 // A machine is "busy" if it has a mill-run in any non-done state, in any job.
 const BUSY_STATES = ['pre_clean', 'setup', 'trial', 'running', 'cooling', 'stopped', 'post_clean'] as const
 const FINENESS = ['normal', 'fine', 'coarse']
+const COARSENESS = ['fine', 'medium_fine', 'medium', 'coarse']
 
 // Guard against NoSQL operator injection: only accept well-formed ObjectId strings
 // from client input before it reaches a query.
@@ -89,12 +90,12 @@ router.patch('/:id', requireAuth, async (req, res) => {
 
     const set: Record<string, unknown> = { status: to }
     if (to === 'setup') set.preClean = { items: data.items ?? [], grainVerified: !!data.grainVerified, at: new Date() }
-    if (to === 'trial') set.setup = { stoneGapMm: Number(data.stoneGapMm), rpm: Number(data.rpm), at: new Date() }
-    if (to === 'running' && from === 'trial') {
-      const hf = String(data.handFeel)
-      if (!FINENESS.includes(hf)) return res.status(400).json({ error: 'invalid_value' })
-      set.trial = { handFeel: hf, notes: typeof data.notes === 'string' ? data.notes : '', at: new Date() }
+    if (to === 'trial') {
+      const coarseness = String(data.coarseness)
+      if (!COARSENESS.includes(coarseness)) return res.status(400).json({ error: 'invalid_value' })
+      set.setup = { coarseness, rpm: Number(data.rpm), at: new Date() }
     }
+    if (to === 'running' && from === 'trial') set.trial = { at: new Date() }
     if (to === 'done') set.postClean = { items: data.items ?? [], at: new Date() }
 
     const filter = { _id: run._id, orgId: res.locals.orgId, status: from }

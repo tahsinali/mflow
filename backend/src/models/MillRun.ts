@@ -27,7 +27,7 @@ const MillRunSchema = new mongoose.Schema({
     default: 'pre_clean',
   },
   preClean: { items: [String], grainVerified: Boolean, at: Date },
-  setup: { stoneGapMm: Number, rpm: Number, at: Date },
+  setup: { coarseness: { type: String, enum: ['fine', 'medium_fine', 'medium', 'coarse'] }, rpm: Number, at: Date },
   trial: { handFeel: { type: String, enum: ['normal', 'fine', 'coarse'] }, notes: String, at: Date },
   hopperLoads: { type: [HopperLoadSchema], default: [] },
   inRunChecks: { type: [InRunCheckSchema], default: [] },

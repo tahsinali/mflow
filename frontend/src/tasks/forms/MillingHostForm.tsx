@@ -15,7 +15,6 @@ interface Equip { _id: string; machineNumber: number; name: string }
 
 const PRECLEAN_ITEMS = ['Hopper emptied', 'Stones brushed', 'Residue cleared']
 const POSTCLEAN_ITEMS = ['Flour swept', 'Hopper emptied', 'Surfaces wiped']
-const FINENESS: Array<'normal' | 'fine' | 'coarse'> = ['normal', 'fine', 'coarse']
 
 export default function MillingHostForm({ task, onSubmit, loading }: TaskFormProps) {
   const { user } = useAuth()
@@ -26,9 +25,8 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
   const [runs, setRuns] = useState<MillRun[]>([])
   const [avail, setAvail] = useState<Equip[]>([])
   const [busy, setBusy] = useState(false)
-  const [gap, setGap] = useState<Record<string, number | ''>>({})
+  const [coarseness, setCoarseness] = useState<Record<string, string>>({})
   const [rpm, setRpm] = useState<Record<string, number | ''>>({})
-  const [feel, setFeel] = useState<Record<string, 'normal' | 'fine' | 'coarse'>>({})
   const [sacks, setSacks] = useState<Record<string, number | ''>>({})
   const [kgPerSack, setKgPerSack] = useState<Record<string, number | ''>>({})
 
@@ -56,7 +54,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
   const startRunning = async (r: MillRun) => {
     setBusy(true)
     try {
-      await apiPatch(`/mill-runs/${r._id}`, { to: 'running', data: { handFeel: feel[r._id] ?? 'normal' } })
+      await apiPatch(`/mill-runs/${r._id}`, { to: 'running' })
       await startMillTimerNode(orgId, { millRunId: r._id, jobId, millNumber: r.millNumber, millerUid: user?.uid ?? '', millerName: user?.displayName ?? '' })
       load()
     } catch (e) { console.error(e) } finally { setBusy(false) }
@@ -89,7 +87,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
     catch (e) { console.error(e) } finally { setBusy(false) }
   }
   const addLoad = async (r: MillRun) => {
-    const s = sacks[r._id], k = kgPerSack[r._id]
+    const s = sacks[r._id], k = kgPerSack[r._id] ?? 30
     if (!s || !k) return
     setBusy(true)
     try { await apiPost(`/mill-runs/${r._id}/loads`, { sacks: Number(s), kgPerSack: Number(k) }); setSacks(p => ({ ...p, [r._id]: '' })); load() }
@@ -139,32 +137,30 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
 
           {r.status === 'setup' && (
             <div className="space-y-2">
-              <input type="number" step="0.1" placeholder="Stone gap (mm)" value={gap[r._id] ?? ''}
-                onChange={e => setGap(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-              <input type="number" placeholder="RPM" value={rpm[r._id] ?? ''}
-                onChange={e => setRpm(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-              <button disabled={busy || !gap[r._id] || !rpm[r._id]}
-                onClick={() => patch(r._id, 'trial', { stoneGapMm: Number(gap[r._id]), rpm: Number(rpm[r._id]) })}
+              <label className="block text-xs text-gray-600">Coarseness
+                <select value={coarseness[r._id] ?? 'fine'}
+                  onChange={e => setCoarseness(p => ({ ...p, [r._id]: e.target.value }))}
+                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                  <option value="fine">Fine</option>
+                  <option value="medium_fine">Medium-Fine</option>
+                  <option value="medium">Medium</option>
+                  <option value="coarse">Coarse</option>
+                </select>
+              </label>
+              <label className="block text-xs text-gray-600">RPM
+                <input type="number" value={rpm[r._id] ?? 140}
+                  onChange={e => setRpm(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
+                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              </label>
+              <button disabled={busy || rpm[r._id] === ''}
+                onClick={() => patch(r._id, 'trial', { coarseness: coarseness[r._id] ?? 'fine', rpm: Number(rpm[r._id] ?? 140) })}
                 className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Setup done → Trial</button>
             </div>
           )}
 
           {r.status === 'trial' && (
-            <div className="space-y-2">
-              <div className="grid grid-cols-3 gap-2">
-                {FINENESS.map(f => (
-                  <button type="button" key={f} onClick={() => setFeel(p => ({ ...p, [r._id]: f }))}
-                    className={`rounded-lg py-2 text-xs border capitalize ${(feel[r._id] ?? 'normal') === f ? 'bg-green-600 text-white border-green-600' : 'border-gray-200'}`}>{f}</button>
-                ))}
-              </div>
-              {(feel[r._id] ?? 'normal') !== 'normal' && (
-                <p className="text-xs text-amber-700">Grind is {feel[r._id]} — adjust gap & re-trial. (Advisory.)</p>
-              )}
-              <button disabled={busy} onClick={() => startRunning(r)}
-                className="w-full bg-green-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Start running</button>
-            </div>
+            <button disabled={busy} onClick={() => startRunning(r)}
+              className="w-full bg-green-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Start running</button>
           )}
 
           {r.status === 'running' && (
@@ -173,7 +169,7 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
                 <input type="number" placeholder="sacks" value={sacks[r._id] ?? ''}
                   onChange={e => setSacks(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
                   className="w-1/2 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-                <input type="number" placeholder="kg/sack" value={kgPerSack[r._id] ?? ''}
+                <input type="number" placeholder="kg/sack" value={kgPerSack[r._id] ?? 30}
                   onChange={e => setKgPerSack(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
                   className="w-1/2 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
               </div>
