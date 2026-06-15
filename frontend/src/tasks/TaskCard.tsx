@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
+import MillingProgressBar from '../miller/MillingProgressBar'
 import type { Task } from './types'
 
 export const TASK_DISPLAY: Record<string, string> = {
@@ -98,6 +99,10 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
         </div>
         <span className="text-gray-300 text-lg ml-2">{expanded ? '▲' : '▼'}</span>
       </div>
+
+      {task.taskType === 'miller_milling' && task.jobId && (
+        <MillingProgressBar jobId={task.jobId._id} targetQty={task.jobId.qty} />
+      )}
 
       {expanded && (
         <div className="mt-4 space-y-2">
