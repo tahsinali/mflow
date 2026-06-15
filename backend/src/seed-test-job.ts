@@ -14,12 +14,16 @@ async function seed() {
     orgId: 'millstory-bangalore',
     product: 'Ragi Flour',
     productCategory: 'flour',
-    qty: 100,
+    qty: 500,
     unit: 'kg',
     deliveryDeadline: new Date(now + 7 * 24 * 60 * 60 * 1000),
     expiryDate: new Date(now + 180 * 24 * 60 * 60 * 1000),
     clientName: CLIENTS[0],
     grainVariety: 'ragi',
+    // Packing target (unit-based) — from the PO later; seeded for now.
+    packSizeGrams: 500,
+    targetUnits: 1000,
+    packForm: 'pouch',
     createdBy: 'seed-script',
   })
 
