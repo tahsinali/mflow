@@ -3,6 +3,7 @@ import { ref, set, onValue, off, update } from 'firebase/database'
 import { db } from '../firebase'
 
 export interface MillTimerData {
+  millRunId: string
   jobId: string
   millNumber: number
   millerUid: string
@@ -15,26 +16,25 @@ export interface MillTimerData {
   lastTemperature: number | null
 }
 
-export function useMillTimer(orgId: string, taskId: string) {
+export function useMillTimer(orgId: string, millRunId: string) {
   const [timer, setTimer] = useState<MillTimerData | null>(null)
 
   useEffect(() => {
-    if (!taskId || !orgId) return
-    const timerRef = ref(db, `timers/${orgId}/${taskId}`)
-    onValue(timerRef, (snap) => {
-      setTimer(snap.val() as MillTimerData | null)
-    })
+    if (!millRunId || !orgId) return
+    const timerRef = ref(db, `timers/${orgId}/${millRunId}`)
+    onValue(timerRef, (snap) => setTimer(snap.val() as MillTimerData | null))
     return () => off(timerRef)
-  }, [orgId, taskId])
+  }, [orgId, millRunId])
 
   const startTimer = async (data: {
+    millRunId: string
     jobId: string
     millNumber: number
     millerUid: string
     millerName: string
   }) => {
     const now = Date.now()
-    const timerRef = ref(db, `timers/${orgId}/${taskId}`)
+    const timerRef = ref(db, `timers/${orgId}/${data.millRunId}`)
     await set(timerRef, {
       ...data,
       startedAt: now,
@@ -47,7 +47,7 @@ export function useMillTimer(orgId: string, taskId: string) {
   }
 
   const resetTimer = async (temperature: number) => {
-    const timerRef = ref(db, `timers/${orgId}/${taskId}`)
+    const timerRef = ref(db, `timers/${orgId}/${millRunId}`)
     const now = Date.now()
     await update(timerRef, {
       dueAt: now + 45 * 60 * 1000,
@@ -59,7 +59,7 @@ export function useMillTimer(orgId: string, taskId: string) {
   }
 
   const stopTimer = async () => {
-    const timerRef = ref(db, `timers/${orgId}/${taskId}`)
+    const timerRef = ref(db, `timers/${orgId}/${millRunId}`)
     await update(timerRef, { status: 'stopped' })
   }
 
