@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
 import { TASK_DISPLAY } from './TaskCard'
 import MillStatusBar from '../miller/MillStatusBar'
+import MillCheckWatcher from '../miller/MillCheckWatcher'
 import Logo from '../components/Logo'
 
 interface Task {
@@ -101,6 +102,7 @@ export default function TaskQueue() {
         </div>
       </div>
       <MillStatusBar />
+      <MillCheckWatcher />
 
       <div className="p-4 space-y-3">
         <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
