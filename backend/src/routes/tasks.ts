@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
-import { startTask, completeTask, reopenTask, completeMergedRun } from '../services/taskEngine'
+import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 
 const router = Router()
@@ -145,6 +145,17 @@ router.post('/:id/reopen', requireAuth, async (req, res) => {
     res.json({ ok: true })
   } catch (err) {
     console.error('[task reopen]', err)
+    res.status(400).json({ error: 'task_reopen_failed' })
+  }
+})
+
+// Reopen one step of a consolidated per-variety run (miller/siever queues only).
+router.post('/:id/merged-reopen', requireAuth, async (req, res) => {
+  try {
+    await reopenMergedRun(req.params.id as string, res.locals.uid, res.locals.role)
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[task merged-reopen]', err)
     res.status(400).json({ error: 'task_reopen_failed' })
   }
 })

@@ -256,6 +256,37 @@ export async function completeMergedRun(
   }
 }
 
+// Per-task reopen body shared by reopenTask and the merged-run fan-out: re-checks that no
+// dependent has started, atomically transitions the (still-`done`) task back to `in_progress`,
+// re-locks the `ready` dependents this completion had unlocked, and writes the reopen audit.
+// Returns true if the task was reopened, false if it was not actionable (already not `done`,
+// or a dependent has since started) so callers can skip it. Caller owns the role/owner guards.
+async function reopenOneTask(task: TaskDoc, uid: string): Promise<boolean> {
+  const dependents = await Task.find({ jobId: task.jobId, dependsOn: task._id })
+  if (dependents.some(d => d.status === 'in_progress' || d.status === 'done')) {
+    return false
+  }
+
+  const now = new Date()
+  const reopened = await Task.findOneAndUpdate(
+    { _id: task._id, status: 'done', assignedTo: uid },
+    { $set: { status: 'in_progress', startedAt: now }, $unset: { completedAt: '', durationMinutes: '' } }
+  )
+  if (!reopened) return false
+
+  for (const dep of dependents) {
+    if (dep.status === 'ready') {
+      await Task.findByIdAndUpdate(dep._id, { $set: { status: 'locked' }, $unset: { readyAt: '' } })
+    }
+  }
+
+  await ConfigAuditLog.create({
+    orgId: task.orgId, scope: 'task', key: String(task._id), param: 'reopened',
+    oldValue: task.completionData ?? null, newValue: null, changedBy: uid,
+  })
+  return true
+}
+
 // Reopen a completed task so its owner can fix a mistake. Only allowed while no
 // dependent task has started (in_progress/done) — re-locks the ready successors
 // this completion had unlocked, and preserves completionData for form prefill.
@@ -274,21 +305,45 @@ export async function reopenTask(taskId: string, uid: string, role: string) {
     throw new Error('A later step has already started')
   }
 
-  const now = new Date()
-  const reopened = await Task.findOneAndUpdate(
-    { _id: taskId, status: 'done', assignedTo: uid },
-    { $set: { status: 'in_progress', startedAt: now }, $unset: { completedAt: '', durationMinutes: '' } }
-  )
+  const reopened = await reopenOneTask(task, uid)
   if (!reopened) throw new Error('Reopen failed — state changed concurrently')
+}
 
-  for (const dep of dependents) {
-    if (dep.status === 'ready') {
-      await Task.findByIdAndUpdate(dep._id, { $set: { status: 'locked' }, $unset: { readyAt: '' } })
-    }
+// Reopen one step of a consolidated per-variety run: reopen the lead task normally, then
+// fan out — reopen every sibling job's same-typed `done` task that is still actionable.
+// Mirrors completeMergedRun in reverse. A sibling whose matching task isn't `done`, or whose
+// own dependent has since started, is skipped (best-effort, not throwing) so a consolidated
+// run isn't left half-reopened.
+//
+// Fan-out is best-effort / non-atomic but idempotent: each sibling reopen is status-guarded
+// (reopenOneTask), so re-invoking after a partial failure safely resumes — siblings already
+// reopened (not `done`) or with a started dependent are skipped.
+export async function reopenMergedRun(leadTaskId: string, uid: string, role: string) {
+  const lead = await Task.findById(leadTaskId)
+  if (!lead) throw new Error('Lead task not found')
+  if (!CONSOLIDATABLE_TASK_TYPES.has(lead.taskType)) throw new Error('Task type is not consolidatable')
+  if (lead.roleRequired !== role) throw new Error('Role mismatch')
+  if (lead.assignedTo !== uid) throw new Error('Not the owner')
+  if (lead.status !== 'done') throw new Error('Task is not done')
+
+  const leadJob = await ProductionJob.findById(lead.jobId)
+  const variety = leadJob?.get('grainVariety') as string | undefined
+  if (!variety) throw new Error('Lead job has no variety')
+
+  // Reopen the lead through the normal path (runs role/owner/done/job-editable guards,
+  // the dependent-started check, re-lock, and audit).
+  await reopenTask(leadTaskId, uid, role)
+
+  // Siblings: same taskType + same variety, still `done`, excluding the lead's job.
+  const siblingJobs = await ProductionJob.find({
+    orgId: lead.orgId, grainVariety: variety, _id: { $ne: lead.jobId },
+  }).select('_id')
+  for (const sj of siblingJobs) {
+    const t = await Task.findOne({
+      orgId: lead.orgId, jobId: sj._id, taskType: lead.taskType, status: 'done',
+    })
+    if (!t) continue
+    // reopenOneTask skips (returns false) if a dependent has started or state changed.
+    await reopenOneTask(t, uid)
   }
-
-  await ConfigAuditLog.create({
-    orgId: task.orgId, scope: 'task', key: String(task._id), param: 'reopened',
-    oldValue: task.completionData ?? null, newValue: null, changedBy: uid,
-  })
 }
