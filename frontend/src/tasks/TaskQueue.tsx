@@ -14,20 +14,24 @@ import type { Task as BaseTask } from './types'
 // Local view extends the shared Task with queue-only sort fields (priority/readyAt).
 type Task = BaseTask & {
   readyAt?: string
-  jobId: (NonNullable<BaseTask['jobId']> & { priority?: string }) | null
+  jobId: (NonNullable<BaseTask['jobId']> & { priority?: string; rushClamped?: boolean }) | null
 }
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 0, normal: 1, low: 2 }
 const ts = (d?: string) => (d ? Date.parse(d) : Infinity)
 
-// Urgency order across jobs: priority → earliest deadline (fallback expiry) → longest waiting → step.
-// Job-level keys tie, so a job's tasks stay contiguous (clustered) within the priority order.
+// Urgency order across jobs: priority → rush-clamped → stage due date (fallback deadline/expiry) →
+// longest waiting → step. Job-level keys tie, so a job's tasks stay contiguous within the order.
 function byUrgency(a: Task, b: Task): number {
   const pa = PRIORITY_RANK[a.jobId?.priority ?? 'normal'] ?? 1
   const pb = PRIORITY_RANK[b.jobId?.priority ?? 'normal'] ?? 1
   if (pa !== pb) return pa - pb
-  const da = ts(a.jobId?.deliveryDeadline ?? a.jobId?.expiryDate)
-  const db = ts(b.jobId?.deliveryDeadline ?? b.jobId?.expiryDate)
+  // Rush-clamped jobs surface above non-rush at the same priority.
+  const rra = a.jobId?.rushClamped ? 0 : 1
+  const rrb = b.jobId?.rushClamped ? 0 : 1
+  if (rra !== rrb) return rra - rrb
+  const da = ts(a.dueDate ?? a.jobId?.deliveryDeadline ?? a.jobId?.expiryDate)
+  const db = ts(b.dueDate ?? b.jobId?.deliveryDeadline ?? b.jobId?.expiryDate)
   if (da !== db) return da - db
   const ra = ts(a.readyAt), rb = ts(b.readyAt)
   if (ra !== rb) return ra - rb
