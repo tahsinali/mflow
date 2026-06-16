@@ -186,10 +186,36 @@ router.delete('/:id', requireAuth, async (req, res) => {
   }
 })
 
-// Org milling config for the alert (temp threshold)
+// Org milling config for the alert (temp threshold + floor check interval)
 router.get('/config', requireAuth, async (_req, res) => {
   const org = await Organization.findOne({ slug: res.locals.orgId })
-  res.json({ millTempMaxC: (org?.get('settings')?.millTempMaxC as number) ?? 50 })
+  res.json({
+    millTempMaxC: (org?.get('settings')?.millTempMaxC as number) ?? 50,
+    millCheckIntervalMinutes: (org?.get('settings')?.millCheckIntervalMinutes as number) ?? 45,
+  })
+})
+
+// Floor-wide 45-min check result: { allOk: true } or { incidents: [{ millNumber, issue, action, note }] }
+router.post('/check', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const body = req.body as { allOk?: boolean; incidents?: Array<{ millNumber: number; issue: 'temperature' | 'coarseness'; action: string; note?: string }> }
+  const running = await MillRun.find({ orgId, status: { $in: ['running', 'cooling'] } })
+  const now = new Date()
+  for (const inc of body.incidents ?? []) {
+    const run = running.find(r => (r.get('millNumber') as number) === inc.millNumber)
+    if (!run) continue
+    ;(run.get('inRunChecks') as any[]).push({
+      at: now,
+      temperature: 0,
+      fineness: inc.issue === 'coarseness' ? 'coarse' : 'normal',
+      remedied: inc.action !== 'continue',
+      action: inc.action === 'corrected' ? 'corrected' : inc.action === 'cooled' ? 'cooled' : null,
+      notes: `${inc.issue}${inc.note ? ': ' + inc.note : ''}`,
+    })
+    await run.save()
+  }
+  res.json({ ok: true, checkedMills: running.map(r => (r.get('millNumber') as number)) })
 })
 
 export default router
