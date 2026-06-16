@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
 import { TASK_DISPLAY } from './TaskCard'
 import VarietyRunCard from './VarietyRunCard'
+import CompletedRunCard from './CompletedRunCard'
 import { groupByVariety } from './consolidation'
 import MillStatusBar from '../miller/MillStatusBar'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
@@ -43,12 +44,6 @@ interface Waiting {
   waitingForTask: string | null
 }
 
-interface Reopenable {
-  _id: string
-  taskType: string
-  jobId: { _id: string; product: string; clientName?: string } | null
-}
-
 const ROLE_LABELS: Record<string, string> = {
   plant_manager: 'Plant Manager',
   ops_manager: 'Ops Manager',
@@ -65,7 +60,7 @@ export default function TaskQueue() {
   const { user, logout } = useAuth()
   const [tasks, setTasks] = useState<Task[]>([])
   const [waiting, setWaiting] = useState<Waiting[]>([])
-  const [reopenable, setReopenable] = useState<Reopenable[]>([])
+  const [reopenable, setReopenable] = useState<Task[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -74,7 +69,7 @@ export default function TaskQueue() {
       const [data, wait, reop] = await Promise.all([
         apiGet<Task[]>('/tasks/my'),
         apiGet<Waiting[]>('/tasks/waiting'),
-        apiGet<Reopenable[]>('/tasks/reopenable'),
+        apiGet<Task[]>('/tasks/reopenable'),
       ])
       setTasks(data)
       setWaiting(wait)
@@ -90,6 +85,12 @@ export default function TaskQueue() {
 
   const reopen = async (id: string) => {
     try { await apiPost(`/tasks/${id}/reopen`, {}); fetchTasks() }
+    catch (err) { console.error(err) }
+  }
+
+  // Fans the reopen across the consolidated run's lead + same-variety siblings.
+  const reopenMerged = async (leadTaskId: string) => {
+    try { await apiPost(`/tasks/${leadTaskId}/merged-reopen`, {}); fetchTasks() }
     catch (err) { console.error(err) }
   }
 
@@ -159,16 +160,25 @@ export default function TaskQueue() {
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-2 pt-1">
-            <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Recently completed — tap to fix</p>
-            {reopenable.map(t => (
-              <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
-                <div>
-                  <p className="text-xs text-gray-400">{t.jobId?.product}{t.jobId?.clientName ? ` ${t.jobId.clientName}` : ''}</p>
-                  <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
-                </div>
-                <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
-              </div>
-            ))}
+            <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Completed — tap to reopen</p>
+            {user?.role === 'miller' || user?.role === 'siever'
+              ? groupByVariety(reopenable).map(run => (
+                  <CompletedRunCard
+                    key={run.variety}
+                    run={run}
+                    role={user.role}
+                    onReopen={() => reopenMerged(run.leadTask._id)}
+                  />
+                ))
+              : reopenable.map(t => (
+                  <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
+                    <div>
+                      <p className="text-xs text-gray-400">{t.jobId?.product}{t.jobId?.clientName ? ` ${t.jobId.clientName}` : ''}</p>
+                      <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
+                    </div>
+                    <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
+                  </div>
+                ))}
           </div>
         )}
 
