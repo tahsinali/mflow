@@ -49,9 +49,10 @@ function jobQty(task: Task): number {
   return task.jobId?.qty ?? 0
 }
 
-// deadline ms — missing treated as +Infinity for sorting.
+// Bucketing date (ms) for a task — its backward-scheduled stage due date, falling back to the
+// job's delivery deadline for legacy tasks. Missing -> +Infinity for sorting.
 function jobDeadline(task: Task): number {
-  const raw = task.jobId?.deliveryDeadline
+  const raw = task.dueDate ?? task.jobId?.deliveryDeadline
   if (!raw) return Infinity
   const ms = Date.parse(raw)
   return Number.isNaN(ms) ? Infinity : ms
