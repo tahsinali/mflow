@@ -95,7 +95,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
             return (
               <div key={i} className="flex justify-between py-1 border-b border-gray-100 last:border-0">
                 <span className="text-gray-700">
-                  {o.clientName ? `${o.clientName} ` : ''}{o.product}
+                  {o.product}{o.clientName ? ` ${o.clientName}` : ''}
                 </span>
                 <span className="text-gray-400">{o.qty} kg · {od}</span>
               </div>

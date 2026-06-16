@@ -106,7 +106,7 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
     <div className={`border-l-4 ${statusColor} rounded-lg p-4 shadow-sm`}>
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>
-          <p className="text-xs text-gray-400 mb-0.5">{product}</p>
+          <p className="text-xs text-gray-400 mb-0.5">{product}{job?.clientName ? ` ${job.clientName}` : ''}</p>
           {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>
           <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${

@@ -46,7 +46,7 @@ interface Waiting {
 interface Reopenable {
   _id: string
   taskType: string
-  jobId: { _id: string; product: string } | null
+  jobId: { _id: string; product: string; clientName?: string } | null
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -145,7 +145,7 @@ export default function TaskQueue() {
                 <div key={task._id} className="space-y-3">
                   {showHeader && (
                     <div className="flex items-center gap-2 pt-1">
-                      <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}</span>
+                      <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}{task.jobId?.clientName ? ` ${task.jobId.clientName}` : ''}</span>
                       {task.jobId?.priority === 'urgent' && (
                         <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
                       )}
@@ -163,7 +163,7 @@ export default function TaskQueue() {
             {reopenable.map(t => (
               <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
                 <div>
-                  <p className="text-xs text-gray-400">{t.jobId?.product}</p>
+                  <p className="text-xs text-gray-400">{t.jobId?.product}{t.jobId?.clientName ? ` ${t.jobId.clientName}` : ''}</p>
                   <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
                 </div>
                 <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
