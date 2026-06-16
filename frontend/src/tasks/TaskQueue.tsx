@@ -3,19 +3,17 @@ import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
 import { TASK_DISPLAY } from './TaskCard'
+import VarietyRunCard from './VarietyRunCard'
+import { groupByVariety } from './consolidation'
 import MillStatusBar from '../miller/MillStatusBar'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
 import Logo from '../components/Logo'
+import type { Task as BaseTask } from './types'
 
-interface Task {
-  _id: string
-  taskType: string
-  roleRequired: string
-  status: string
-  sequence: number
+// Local view extends the shared Task with queue-only sort fields (priority/readyAt).
+type Task = BaseTask & {
   readyAt?: string
-  jobId: { _id: string; product: string; priority?: string; deliveryDeadline?: string; expiryDate?: string } | null
-  completionData: Record<string, unknown>
+  jobId: (NonNullable<BaseTask['jobId']> & { priority?: string }) | null
 }
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 0, normal: 1, low: 2 }
@@ -135,25 +133,29 @@ export default function TaskQueue() {
           </div>
         )}
 
-        {[...tasks].sort(byUrgency).map((task, i, sorted) => {
-          const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
-          const showHeader = task.jobId && task.jobId._id !== prevJob
-          const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
-          return (
-            <div key={task._id} className="space-y-3">
-              {showHeader && (
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}</span>
-                  {task.jobId?.priority === 'urgent' && (
-                    <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
+        {user?.role === 'miller' || user?.role === 'siever'
+          ? groupByVariety(tasks).map((run) => (
+              <VarietyRunCard key={run.variety} run={run} role={user.role} onComplete={fetchTasks} />
+            ))
+          : [...tasks].sort(byUrgency).map((task, i, sorted) => {
+              const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
+              const showHeader = task.jobId && task.jobId._id !== prevJob
+              const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
+              return (
+                <div key={task._id} className="space-y-3">
+                  {showHeader && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}</span>
+                      {task.jobId?.priority === 'urgent' && (
+                        <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
+                      )}
+                      {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
+                    </div>
                   )}
-                  {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
+                  <TaskCard task={task} onComplete={fetchTasks} />
                 </div>
-              )}
-              <TaskCard task={task} onComplete={fetchTasks} />
-            </div>
-          )
-        })}
+              )
+            })}
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-2 pt-1">

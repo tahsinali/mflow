@@ -30,7 +30,7 @@ function shipBadge(days: number): ShipBadge {
   return { text: `In ${days} days`, badge: 'bg-gray-100 text-gray-600', border: 'border-l-gray-300' }
 }
 
-export default function VarietyRunCard({ run, role }: { run: VarietyRun; role: string }) {
+export default function VarietyRunCard({ run, role, onComplete }: { run: VarietyRun; role: string; onComplete: () => void }) {
   const isSiever = role === 'siever'
   const runLabel = isSiever ? 'sieve run' : 'mill run'
   const nowVerb = isSiever ? 'to sieve now' : 'to mill now'
@@ -114,7 +114,7 @@ export default function VarietyRunCard({ run, role }: { run: VarietyRun; role: s
 
       {/* The actual work — current lead step, completing via merged-complete */}
       <div className="mt-3">
-        <TaskCard task={run.leadTask} merged onComplete={() => { /* queue refetch handled by parent wiring */ }} />
+        <TaskCard task={run.leadTask} merged onComplete={onComplete} />
       </div>
     </div>
   )
