@@ -1,21 +1,9 @@
 import TaskCard from './TaskCard'
-import type { VarietyRun } from './consolidation'
-
-const MS_PER_DAY = 86_400_000
+import { daysFromToday, type VarietyRun } from './consolidation'
 
 // Title-case a variety string ("sharbati atta" → "Sharbati Atta").
 function titleCase(s: string): string {
   return s.replace(/\b\w/g, (c) => c.toUpperCase())
-}
-
-// Whole calendar days from today to the given deadline (mirrors consolidation.ts).
-function startOfDay(ms: number): number {
-  const d = new Date(ms)
-  d.setHours(0, 0, 0, 0)
-  return d.getTime()
-}
-function daysFromToday(deadlineMs: number): number {
-  return Math.round((startOfDay(deadlineMs) - startOfDay(Date.now())) / MS_PER_DAY)
 }
 
 // Per-order / per-run ship label derived from days-from-today.
@@ -47,7 +35,7 @@ export default function VarietyRunCard({ run, role }: { run: VarietyRun; role: s
   const runLabel = isSiever ? 'sieve run' : 'mill run'
   const nowVerb = isSiever ? 'to sieve now' : 'to mill now'
 
-  const days = run.soonestDeadline === Infinity ? Infinity : daysFromToday(run.soonestDeadline)
+  const days = run.soonestDeadline === Infinity ? Infinity : daysFromToday(run.soonestDeadline, Date.now())
   const ship = shipBadge(days === Infinity ? 99 : days)
 
   // Siever supply gate: milled flour ready vs. the near-horizon target.
@@ -103,7 +91,7 @@ export default function VarietyRunCard({ run, role }: { run: VarietyRun; role: s
         </summary>
         <div className="mt-2 text-xs">
           {run.orders.map((o, i) => {
-            const od = o.deadline === Infinity ? 'later' : dayLabel(daysFromToday(o.deadline))
+            const od = o.deadline === Infinity ? 'later' : dayLabel(daysFromToday(o.deadline, Date.now()))
             return (
               <div key={i} className="flex justify-between py-1 border-b border-gray-100 last:border-0">
                 <span className="text-gray-700">
