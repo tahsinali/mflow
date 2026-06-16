@@ -25,7 +25,7 @@ incident-log check**.
 | **SKU** | a finished pack, 1:1 with a client — "Sharbati 400g" = NOICE |
 | **Merged run** | one consolidated milling (or sieving) run for a variety, spanning the SKU jobs that share it |
 | **Lead job** | the anchor `ProductionJob` a merged run's `MillRun`s / `SubLot`s attach to (no schema change) |
-| **Fan-out** | on merged-run completion, marking the matching task done on every sibling SKU job + apportioning output |
+| **Fan-out** | on merged-run completion, marking the matching task done on every sibling SKU job (to unlock its downstream) — the run total stays on the lead job, no apportionment |
 
 ## Scope
 
@@ -41,7 +41,11 @@ model split, intermediate-stock ledger, run-scoped batch traceability, PO upload
 - **Quantity is near-horizon, relative to today, recomputed daily.** Headline "to mill/sieve now" =
   sum of contributing jobs' quantities whose `deliveryDeadline` falls within the near window; a small
   **by-day split** (today / tomorrow / +Nd) sits under it. Far-future jobs show **muted** as "coming
-  up" and never inflate the headline. Cards sort by **soonest deadline** (urgency colour red→amber→grey).
+  up" and never inflate the headline. **Card sort (stake in the ground): `deliveryDeadline` ascending,
+  then to-be-milled weight descending** (soonest first; heavier run first on a tie). Urgency colour
+  red→amber→grey follows the deadline.
+  - *Deferred to packing:* whether the packing cards should **persist this same ordering** is an open
+    question we'll settle when we build the packing queue — not decided here.
   - *Note:* grouping/sorting is by **dispatch deadline** today; when the backlogged backward-scheduling
     engine lands it simply supplies a better per-task due date to sort on — no rework here.
 - **Siever supply gate:** sieving runs parallel to milling, so the siever card shows **"milled & ready
@@ -64,16 +68,21 @@ The shared steps happen **once per variety run**, not per SKU.
 - A merged run is identified by a computed **group key** = `(orgId, role, grainVariety)` over the
   contributing jobs' ready/in-progress tasks. (Near-horizon is **display only** — it decides
   headline-vs-muted within the one card; it does NOT split a variety into multiple cards.)
-- One contributing job is the **lead job** (deterministic — e.g. earliest deadline, then lowest `_id`).
-  `MillRun`s and `SubLot`s are created against the **lead job's** `jobId`, exactly as today.
-- On **completing the merged run's gating step** (milling complete / sieve run complete etc.), a
-  backend **fan-out** marks the matching `taskType` **done on every contributing SKU job**, and
-  **apportions** the run's totals across them **pro-rata by job quantity**:
-  - milling complete → write each job's `milledTotalKg` = round(runTotal × jobQty / Σqty).
-  - sieve run / choker → apportion sieved kg similarly; the lead job holds the actual `SubLot` docs.
-- Fan-out is **atomic per task** (reuse the existing `findOneAndUpdate` guarded transitions in
-  `taskEngine`/`tasks.ts`); role checks unchanged. Downstream per-SKU tasks (packing/dispatch) unlock
-  per job as they do today.
+- The **lead job** is the contributing job that sorts first by **`deliveryDeadline` ascending, then
+  to-be-milled weight descending** (same order as the card sort). `MillRun`s and `SubLot`s are created
+  against the **lead job's** `jobId`, exactly as today.
+- **No apportionment — the lead job carries the full run total.** On completing each step of the merged
+  run, a backend **fan-out** marks the matching `taskType` **done on every contributing SKU job** to
+  unlock its downstream (packing/dispatch). For milling, the run's `milledTotalKg` (sum of the lead
+  job's `MillRun` hopper loads) is written **only to the lead job**; siblings get no kg. Sub-lots and
+  choker likewise live on the lead job only.
+  - *Why no split:* this build does not track per-SKU atta (stock ledger is backlogged), so dividing
+    the total across SKUs is meaningless precision. The consolidated run produced one number; it lives
+    on the run's lead job. Packing quantity per SKU comes from the PO (`targetUnits`/`packSizeGrams`),
+    not from milled kg, so siblings need no weight to proceed.
+- Fan-out **force-transitions** each sibling's matching task (`ready` or `in_progress`) → `done` and
+  runs that job's normal dependency-unlock; it reuses the guarded `findOneAndUpdate` pattern in
+  `taskEngine`. Role checks unchanged. Each sibling's downstream unlocks per job as it does today.
 
 ### 3. Merged mill check (floor-level incident log)
 
