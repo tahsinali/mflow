@@ -6,7 +6,8 @@ MFlow is a role-based production operations app for MillStory flour mill. 9 role
 
 **Owner:** Tahsin Ali (tahsin@millstory.in)
 **Repo:** ~/code/mflow/ (private GitHub repo under tahsin.ali@gmail.com)
-**Plan file:** `docs/superpowers/plans/2026-06-14-mflow-implementation-plan.md` (overall 8-week plan)
+**Live work queue:** `docs/superpowers/BACKLOG.md` — the source of truth for what's next (groom this).
+**Roadmap:** `docs/superpowers/plans/2026-06-14-mflow-implementation-plan.md` — the original pre-project 8-week *forecast*, kept as a coarse milestone/history view only (NOT maintained at task granularity; reality has diverged). Per-feature design → `specs/`, per-feature build plans → `plans/`.
 
 ## Where Design Docs & Plans Go
 

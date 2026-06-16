@@ -1,5 +1,11 @@
 # MFlow Implementation Plan
 
+> ⚠️ **STATUS (updated 2026-06-16): this is the original pre-project FORECAST / roadmap, not the live queue.**
+> Reality has diverged from the week-by-week below (multi-mill, SKU→product rework, gamification, orchestration all emerged after this was written).
+> - **Live source of truth for "what's next" → [`../BACKLOG.md`](../BACKLOG.md).** Groom that, not this.
+> - **Actual progress:** Weeks 1–5 **done & merged** (scaffold/auth, data models + workflow engine, multi-mill milling, siever+QM, packing→dispatch + QC gates). Currently designing **Week 6 (Ops Manager: PO ingestion + job creation/consolidation + scheduling)**.
+> - This doc is kept as a historical record of the early detailed steps + the coarse milestone view; it is **not** maintained at task granularity. Per-feature design lives in `../specs/`, per-feature build plans in this `plans/` folder.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build a working V0 of MFlow — a role-based production operations app for MillStory — deployable to the floor in 8 weeks at 2 hours/day.
