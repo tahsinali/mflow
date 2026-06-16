@@ -3,6 +3,7 @@ import { apiGet, apiPost, apiPatch } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
 interface Job { _id: string; product: string; holdReason?: string; qty?: number; unit?: string; clientName?: string; expiryDate?: string }
+type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number }; weeklyOffDays: number[]; holidays: string[] }
 
 const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
 const jobMetaLine = (j: Job) => [
@@ -22,6 +23,8 @@ export default function SystemAdminPage() {
   const [savedInterval, setSavedInterval] = useState<number | null>(null)
   const [savingInterval, setSavingInterval] = useState(false)
   const [intervalError, setIntervalError] = useState<string | null>(null)
+  const [sched, setSched] = useState<Sched | null>(null)
+  const [newHol, setNewHol] = useState('')
 
   const load = async () => {
     setStats(await apiGet('/admin/test-data-stats'))
@@ -29,8 +32,16 @@ export default function SystemAdminPage() {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
+    setSched(await apiGet<Sched>('/admin/scheduling-config'))
   }
   useEffect(() => { load() }, [])
+
+  const saveSched = async () => {
+    if (!sched) return
+    await apiPatch('/admin/scheduling-config', sched)
+    await load()
+    alert('Scheduling settings saved.')
+  }
 
   const saveInterval = async () => {
     if (interval === '' || Number(interval) < 1) return
@@ -95,6 +106,54 @@ export default function SystemAdminPage() {
         {intervalError && <p className="text-xs text-red-600">{intervalError}</p>}
         {savedInterval !== null && <p className="text-xs text-gray-400">Currently every {savedInterval} min.</p>}
       </div>
+
+      {sched && (
+        <div className="bg-white rounded-lg p-4 shadow-sm">
+          <p className="font-semibold">Scheduling · lead times</p>
+          <p className="text-xs text-gray-600 mt-1 mb-3">Working days before dispatch each stage is due. Drives backward-scheduled task due dates for new jobs.</p>
+
+          <div className="grid grid-cols-4 gap-2 mb-4">
+            {(['milling', 'sieving', 'packing', 'dispatch'] as const).map((k) => (
+              <label key={k} className="text-center border border-gray-200 rounded-lg p-2">
+                <span className="block text-xs font-medium capitalize">{k}</span>
+                <span className="text-gray-400">−</span>
+                <input type="number" min={0} max={30} value={sched.leadTimeOffsetDays[k]}
+                  onChange={(e) => setSched({ ...sched, leadTimeOffsetDays: { ...sched.leadTimeOffsetDays, [k]: Number(e.target.value) } })}
+                  className="w-12 border border-gray-200 rounded text-center" />
+              </label>
+            ))}
+          </div>
+
+          <p className="text-xs font-medium mb-1">Weekly off-days</p>
+          <div className="flex gap-1.5 mb-4 flex-wrap">
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => {
+              const on = sched.weeklyOffDays.includes(i)
+              return (
+                <button key={d} onClick={() => setSched({ ...sched, weeklyOffDays: on ? sched.weeklyOffDays.filter((x) => x !== i) : [...sched.weeklyOffDays, i] })}
+                  className={`px-3 py-1.5 rounded-lg text-xs border ${on ? 'bg-red-50 border-red-200 text-red-600 font-semibold' : 'bg-white border-gray-200 text-gray-500'}`}>{d}</button>
+              )
+            })}
+          </div>
+
+          <p className="text-xs font-medium mb-1">Holidays ({sched.holidays.length})</p>
+          <div className="space-y-1 max-h-48 overflow-y-auto mb-2">
+            {sched.holidays.slice().sort().map((h) => (
+              <div key={h} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-1.5 text-sm">
+                <span className="font-medium tabular-nums">{h}</span>
+                <button onClick={() => setSched({ ...sched, holidays: sched.holidays.filter((x) => x !== h) })} className="ml-auto text-gray-400">✕</button>
+              </div>
+            ))}
+            {sched.holidays.length === 0 && <p className="text-sm text-gray-400">None.</p>}
+          </div>
+          <div className="flex gap-2 mb-4">
+            <input type="date" value={newHol} onChange={(e) => setNewHol(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+            <button onClick={() => { if (newHol && !sched.holidays.includes(newHol)) { setSched({ ...sched, holidays: [...sched.holidays, newHol] }); setNewHol('') } }}
+              className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 text-sm">+ Add</button>
+          </div>
+
+          <button onClick={saveSched} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Save scheduling settings</button>
+        </div>
+      )}
 
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Held jobs ({held.length})</p>
