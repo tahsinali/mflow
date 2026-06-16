@@ -15,6 +15,15 @@ const GATING_TASK_TYPES = new Set([
   'qm_qc_gate_2',
 ])
 
+// Task types that participate in a consolidated per-variety run (miller host + siever sequence).
+// completeMergedRun only operates on these — their side-effects derive from collections
+// (MillRun/SubLot), not from per-task completionData, so a force-completed sibling is safe.
+const CONSOLIDATABLE_TASK_TYPES = new Set([
+  'miller_milling',
+  'siever_sieve_setup', 'siever_confirm_mesh_fitted', 'siever_clean_sieve_pre_run',
+  'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
+])
+
 const workflowMap: Record<string, TaskTemplate[]> = {
   flour: flourWorkflow,
 }
@@ -200,8 +209,14 @@ async function applyCompletionEffects(
 }
 
 // Complete one step of a consolidated per-variety run: finish the lead task normally,
-// then fan out — force every sibling job's same-typed task (ready|in_progress) to done
-// and unlock its successors. The run total stays on the lead job (no apportionment).
+// then fan out — force every sibling job's same-typed task that is currently actionable
+// (ready|in_progress) to done and unlock its successors. A sibling whose matching task is
+// still `locked` (its own predecessors aren't done yet) is skipped, not completed. The run
+// total stays on the lead job (no apportionment).
+//
+// Fan-out is best-effort / non-atomic but idempotent: each sibling transition is
+// status-guarded, so re-invoking after a partial failure safely resumes — already-`done`
+// siblings are skipped and only the remaining actionable ones advance.
 export async function completeMergedRun(
   leadTaskId: string, completionData: Record<string, unknown>, userId: string, userName: string,
 ) {
@@ -209,6 +224,7 @@ export async function completeMergedRun(
   if (!lead) throw new Error('Lead task not found')
   if (lead.assignedTo !== userId) throw new Error('Not assigned to you')
   if (lead.status !== 'in_progress') throw new Error('Lead task is not in progress')
+  if (!CONSOLIDATABLE_TASK_TYPES.has(lead.taskType)) throw new Error('Task type is not consolidatable')
 
   const leadJob = await ProductionJob.findById(lead.jobId)
   const variety = leadJob?.get('grainVariety') as string | undefined
@@ -222,6 +238,9 @@ export async function completeMergedRun(
     orgId: lead.orgId, grainVariety: variety, _id: { $ne: lead.jobId },
   }).select('_id')
   const now = new Date()
+  // Best-effort / non-atomic but idempotent: the status-guarded findOneAndUpdate below means
+  // a re-invocation after a partial failure safely resumes — siblings already `done` (or still
+  // `locked` because their predecessors aren't done) are skipped, only actionable ones advance.
   for (const sj of siblingJobs) {
     const t = await Task.findOne({
       orgId: lead.orgId, jobId: sj._id, taskType: lead.taskType,
