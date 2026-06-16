@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ref, set, onValue, off, update } from 'firebase/database'
+import { ref, set, onValue, update } from 'firebase/database'
 import { db } from '../firebase'
 import { apiGet } from '../api/client'
 
@@ -49,8 +49,12 @@ export function useFloorMillTimer(orgId: string, shouldInit: boolean) {
   useEffect(() => {
     if (!orgId) return
     const timerRef = ref(db, `timers/${orgId}/${FLOOR_NODE}`)
-    onValue(timerRef, (snap) => { setTimer(snap.val() as FloorTimerData | null); setLoaded(true) })
-    return () => off(timerRef)
+    // Unsubscribe via the handle onValue returns — off(ref) would clobber the other
+    // useFloorMillTimer consumer (MillCheckWatcher) listening on the same node.
+    const unsub = onValue(timerRef, (snap) => {
+      setTimer(snap.val() as FloorTimerData | null); setLoaded(true)
+    })
+    return () => unsub()
   }, [orgId])
 
   // Initialize the node when at least one mill is running and it's absent.
