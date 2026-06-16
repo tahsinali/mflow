@@ -1,44 +1,47 @@
+export type Stage = 'milling' | 'sieving' | 'packing' | 'dispatch'
+
 export interface TaskTemplate {
   taskType: string
   roleRequired: string
   sequence: number
   dependsOn: string[]
   displayName: string
+  stage: Stage
 }
 
 export const flourWorkflow: TaskTemplate[] = [
   // Grain inspection (first task — inventory receipt step removed; grain comes from the job target)
-  { taskType: 'qm_grain_inspection', roleRequired: 'quality_manager', sequence: 2, dependsOn: [], displayName: 'Grain Inspection' },
+  { taskType: 'qm_grain_inspection', roleRequired: 'quality_manager', sequence: 2, dependsOn: [], displayName: 'Grain Inspection', stage: 'milling' },
   // Milling — one host task manages many concurrent mills, each its own
   // pre-clean → setup → trial → running ⇄ cooling → stopped → post-clean.
-  { taskType: 'miller_milling', roleRequired: 'miller', sequence: 4, dependsOn: ['qm_grain_inspection'], displayName: 'Milling' },
+  { taskType: 'miller_milling', roleRequired: 'miller', sequence: 4, dependsOn: ['qm_grain_inspection'], displayName: 'Milling', stage: 'milling' },
   // Job-level trial PSD — advisory hand-feel, parallel to milling (never gates).
-  { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['qm_grain_inspection'], displayName: 'Trial PSD Check' },
+  { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['qm_grain_inspection'], displayName: 'Trial PSD Check', stage: 'milling' },
   // Sieving runs in PARALLEL with milling — the siever sieves flour as it becomes available,
   // so this depends only on grain inspection, not on milling completion. Milled-vs-sieved
   // variance is reconciled afterward by the ops manager, not gated here.
-  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['qm_grain_inspection'], displayName: 'Sieve Setup' },
-  { taskType: 'siever_confirm_mesh_fitted', roleRequired: 'siever', sequence: 11, dependsOn: ['siever_sieve_setup'], displayName: 'Confirm Mesh Fitted' },
-  { taskType: 'siever_clean_sieve_pre_run', roleRequired: 'siever', sequence: 12, dependsOn: ['siever_confirm_mesh_fitted'], displayName: 'Pre-Run Sieve Clean' },
-  { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run' },
+  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['qm_grain_inspection'], displayName: 'Sieve Setup', stage: 'sieving' },
+  { taskType: 'siever_confirm_mesh_fitted', roleRequired: 'siever', sequence: 11, dependsOn: ['siever_sieve_setup'], displayName: 'Confirm Mesh Fitted', stage: 'sieving' },
+  { taskType: 'siever_clean_sieve_pre_run', roleRequired: 'siever', sequence: 12, dependsOn: ['siever_confirm_mesh_fitted'], displayName: 'Pre-Run Sieve Clean', stage: 'sieving' },
+  { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run', stage: 'sieving' },
   // Sieved-flour kg comes from the sub-lots logged during the run (Label Flour Drums removed).
-  { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run'], displayName: 'Log Choker Output' },
-  { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Intermediate Goods Quality Check' },
-  { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean' },
+  { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run'], displayName: 'Log Choker Output', stage: 'sieving' },
+  { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Intermediate Goods Quality Check', stage: 'sieving' },
+  { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean', stage: 'sieving' },
   // QM assigns + releases the batch code for this job (not system-generated); the packer
   // batch-coding track depends on it. Gated by the Intermediate Goods Quality Check (QC Gate 1
   // removed; the intermediate check is the sole pre-packing quality gate).
-  { taskType: 'qm_release_batch_code', roleRequired: 'quality_manager', sequence: 18, dependsOn: ['qm_flour_moisture_test'], displayName: 'Release Batch Code' },
+  { taskType: 'qm_release_batch_code', roleRequired: 'quality_manager', sequence: 18, dependsOn: ['qm_flour_moisture_test'], displayName: 'Release Batch Code', stage: 'packing' },
   // Batch coding + packing.
-  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print Sample Pouches' },
-  { taskType: 'packer_upload_sample_photo', roleRequired: 'packer', sequence: 20, dependsOn: ['packer_print_sample_pouches'], displayName: 'Upload Pouch Photo' },
-  { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_upload_sample_photo'], displayName: 'Review Batch Code Photo' },
-  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Batchcode all labels/pouches' },
-  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches'], displayName: 'Fill Pouches/Jars' },
-  { taskType: 'packer_seal_pouches', roleRequired: 'packer', sequence: 24, dependsOn: ['packer_fill_pouches'], displayName: 'Seal Pouches' },
-  { taskType: 'qm_metal_detection', roleRequired: 'quality_manager', sequence: 25, dependsOn: ['packer_seal_pouches'], displayName: 'Metal Detection' },
-  { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['qm_metal_detection'], displayName: 'QC Gate 2' },
-  { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 27, dependsOn: ['qm_qc_gate_2'], displayName: 'Box & Carton' },
+  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print Sample Pouches', stage: 'packing' },
+  { taskType: 'packer_upload_sample_photo', roleRequired: 'packer', sequence: 20, dependsOn: ['packer_print_sample_pouches'], displayName: 'Upload Pouch Photo', stage: 'packing' },
+  { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_upload_sample_photo'], displayName: 'Review Batch Code Photo', stage: 'packing' },
+  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Batchcode all labels/pouches', stage: 'packing' },
+  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
+  { taskType: 'packer_seal_pouches', roleRequired: 'packer', sequence: 24, dependsOn: ['packer_fill_pouches'], displayName: 'Seal Pouches', stage: 'packing' },
+  { taskType: 'qm_metal_detection', roleRequired: 'quality_manager', sequence: 25, dependsOn: ['packer_seal_pouches'], displayName: 'Metal Detection', stage: 'packing' },
+  { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['qm_metal_detection'], displayName: 'QC Gate 2', stage: 'packing' },
+  { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 27, dependsOn: ['qm_qc_gate_2'], displayName: 'Box & Carton', stage: 'packing' },
   // Dispatch
-  { taskType: 'dispatcher_dispatch', roleRequired: 'dispatcher', sequence: 28, dependsOn: ['packer_box_and_carton'], displayName: 'Dispatch' },
+  { taskType: 'dispatcher_dispatch', roleRequired: 'dispatcher', sequence: 28, dependsOn: ['packer_box_and_carton'], displayName: 'Dispatch', stage: 'dispatch' },
 ]
