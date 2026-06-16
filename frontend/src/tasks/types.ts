@@ -4,12 +4,14 @@ export interface Task {
   roleRequired: string
   status: string
   sequence: number
+  dueDate?: string // backward-scheduled stage due date (ISO); absent on legacy tasks
   jobId: {
     _id: string; product: string; grainVariety?: string; qty?: number; unit?: string
     clientName?: string; expiryDate?: string; deliveryDeadline?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
     milledTotalKg?: number
     packedUnits?: number; cartonCount?: number; packedTotalKg?: number
+    rushClamped?: boolean
   } | null
   completionData: Record<string, unknown>
 }
