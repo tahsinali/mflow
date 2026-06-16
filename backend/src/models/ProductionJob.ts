@@ -12,6 +12,7 @@ const ProductionJobSchema = new mongoose.Schema({
     default: 'pending'
   },
   priority: { type: String, enum: ['urgent', 'normal', 'low'], default: 'normal' },
+  rushClamped: { type: Boolean, default: false }, // true if any stage's due date clamped to today
   deliveryDeadline: { type: Date, required: true },
   plannedDate: Date,
   plannedEquipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },
