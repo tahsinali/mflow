@@ -21,6 +21,7 @@ export default function SystemAdminPage() {
   const [interval, setIntervalMin] = useState<number | ''>('')
   const [savedInterval, setSavedInterval] = useState<number | null>(null)
   const [savingInterval, setSavingInterval] = useState(false)
+  const [intervalError, setIntervalError] = useState<string | null>(null)
 
   const load = async () => {
     setStats(await apiGet('/admin/test-data-stats'))
@@ -37,6 +38,9 @@ export default function SystemAdminPage() {
     try {
       await apiPatch('/mill-runs/config', { millCheckIntervalMinutes: Number(interval) })
       setSavedInterval(Number(interval))
+      setIntervalError(null)
+    } catch {
+      setIntervalError("Couldn't save — check your permissions.")
     } finally { setSavingInterval(false) }
   }
 
@@ -88,6 +92,7 @@ export default function SystemAdminPage() {
             className="ml-auto bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40">
             {savingInterval ? 'Saving…' : 'Save'}</button>
         </div>
+        {intervalError && <p className="text-xs text-red-600">{intervalError}</p>}
         {savedInterval !== null && <p className="text-xs text-gray-400">Currently every {savedInterval} min.</p>}
       </div>
 

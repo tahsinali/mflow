@@ -227,6 +227,9 @@ router.post('/check', requireAuth, async (req, res) => {
   const running = await MillRun.find({ orgId, status: { $in: ['running', 'cooling'] } })
   const now = new Date()
   for (const inc of body.incidents ?? []) {
+    if (!inc || !Number.isFinite(inc.millNumber)) continue
+    if (inc.issue !== 'temperature' && inc.issue !== 'coarseness') continue
+    if (!['cooled', 'corrected', 'stopped', 'continue'].includes(inc.action)) continue
     const run = running.find(r => (r.get('millNumber') as number) === inc.millNumber)
     if (!run) continue
     ;(run.get('inRunChecks') as any[]).push({
