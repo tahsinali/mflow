@@ -1,0 +1,133 @@
+import TaskCard from './TaskCard'
+import type { VarietyRun } from './consolidation'
+
+const MS_PER_DAY = 86_400_000
+
+// Title-case a variety string ("sharbati atta" → "Sharbati Atta").
+function titleCase(s: string): string {
+  return s.replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+// Whole calendar days from today to the given deadline (mirrors consolidation.ts).
+function startOfDay(ms: number): number {
+  const d = new Date(ms)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+function daysFromToday(deadlineMs: number): number {
+  return Math.round((startOfDay(deadlineMs) - startOfDay(Date.now())) / MS_PER_DAY)
+}
+
+// Per-order / per-run ship label derived from days-from-today.
+function dayLabel(days: number): string {
+  if (days <= 0) return 'today'
+  if (days === 1) return 'tomorrow'
+  return `+${days} days`
+}
+
+interface ShipBadge {
+  text: string
+  badge: string // pill classes
+  border: string // card left-border tint
+}
+
+// Ship-timing badge + matching left-border tint from days-from-today.
+function shipBadge(days: number): ShipBadge {
+  if (days <= 0) {
+    return { text: 'Ships today', badge: 'bg-red-100 text-red-700', border: 'border-l-red-500' }
+  }
+  if (days === 1) {
+    return { text: 'Ships tomorrow', badge: 'bg-amber-100 text-amber-700', border: 'border-l-amber-500' }
+  }
+  return { text: `In ${days} days`, badge: 'bg-gray-100 text-gray-600', border: 'border-l-gray-300' }
+}
+
+export default function VarietyRunCard({ run, role }: { run: VarietyRun; role: string }) {
+  const isSiever = role === 'siever'
+  const runLabel = isSiever ? 'sieve run' : 'mill run'
+  const nowVerb = isSiever ? 'to sieve now' : 'to mill now'
+
+  const days = run.soonestDeadline === Infinity ? Infinity : daysFromToday(run.soonestDeadline)
+  const ship = shipBadge(days === Infinity ? 99 : days)
+
+  // Siever supply gate: milled flour ready vs. the near-horizon target.
+  const ready = run.leadTask.jobId?.milledTotalKg ?? 0
+  const target = run.toNowKg
+  const supplyPct = target > 0 ? Math.min(100, (ready / target) * 100) : 0
+
+  return (
+    <div className={`border-l-4 ${ship.border} bg-white rounded-lg p-4 shadow-sm`}>
+      {/* Header */}
+      <div className="flex items-start justify-between">
+        <p className="font-semibold text-gray-900">
+          {titleCase(run.variety)}
+          <span className="ml-1.5 text-xs font-normal text-gray-400">· {runLabel}</span>
+        </p>
+        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${ship.badge}`}>{ship.text}</span>
+      </div>
+
+      {/* Headline quantity */}
+      <div className="mt-2 flex items-baseline gap-2">
+        <span className="text-3xl font-bold text-gray-900">{run.toNowKg}</span>
+        <span className="text-xs text-gray-400">kg {nowVerb}</span>
+      </div>
+
+      {/* Day-split chips */}
+      {run.daySplit.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {run.daySplit.map((d) => (
+            <span key={d.label} className="text-xs bg-gray-50 border border-gray-200 rounded-md px-2 py-0.5 text-gray-700">
+              {d.label} · {d.kg}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Siever supply gate */}
+      {isSiever && (
+        <div className="mt-3 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
+          <div className="flex justify-between text-xs text-blue-900">
+            <span>Milled &amp; ready to sieve</span>
+            <span><b>{ready}</b> / {target} kg</span>
+          </div>
+          <div className="mt-1.5 h-1.5 bg-blue-100 rounded-full overflow-hidden">
+            <div className="h-full bg-blue-500" style={{ width: `${supplyPct}%` }} />
+          </div>
+        </div>
+      )}
+
+      {/* Expandable orders */}
+      <details className="mt-3">
+        <summary className="text-xs text-blue-600 cursor-pointer list-none">
+          {run.orders.length} {run.orders.length === 1 ? 'order' : 'orders'} ▾
+        </summary>
+        <div className="mt-2 text-xs">
+          {run.orders.map((o, i) => {
+            const od = o.deadline === Infinity ? 'later' : dayLabel(daysFromToday(o.deadline))
+            return (
+              <div key={i} className="flex justify-between py-1 border-b border-gray-100 last:border-0">
+                <span className="text-gray-700">
+                  {o.clientName ? `${o.clientName} ` : ''}{o.product}
+                </span>
+                <span className="text-gray-400">{o.qty} kg · {od}</span>
+              </div>
+            )
+          })}
+        </div>
+      </details>
+
+      {/* Coming up (muted) */}
+      {run.laterKg > 0 && (
+        <div className="mt-2 pt-2 border-t border-dashed border-gray-200 text-xs text-gray-400 flex justify-between">
+          <span>Coming up</span>
+          <span>{run.laterKg} kg</span>
+        </div>
+      )}
+
+      {/* The actual work — current lead step, completing via merged-complete */}
+      <div className="mt-3">
+        <TaskCard task={run.leadTask} merged onComplete={() => { /* queue refetch handled by parent wiring */ }} />
+      </div>
+    </div>
+  )
+}

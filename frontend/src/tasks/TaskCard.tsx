@@ -49,7 +49,7 @@ const PACK_TASK_TYPES = new Set([
   'dispatcher_dispatch',
 ])
 
-export default function TaskCard({ task, onComplete }: { task: Task; onComplete: () => void }) {
+export default function TaskCard({ task, onComplete, merged = false }: { task: Task; onComplete: () => void; merged?: boolean }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -88,7 +88,8 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
   const handleTapDone = async (completionData: Record<string, unknown> = { method: 'tap_done' }) => {
     setLoading(true)
     try {
-      await apiPost(`/tasks/${task._id}/complete`, { completionData, userName: user?.displayName })
+      const completePath = merged ? `/tasks/${task._id}/merged-complete` : `/tasks/${task._id}/complete`
+      await apiPost(completePath, { completionData, userName: user?.displayName })
       onComplete()
     } catch (err) {
       console.error('Failed to complete task', err)
