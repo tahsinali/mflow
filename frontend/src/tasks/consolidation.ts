@@ -24,8 +24,10 @@ function startOfDay(ms: number): number {
 }
 
 // Whole calendar days from today to the given deadline. Negative = overdue.
+// Assumes host tz == mill tz (single-site app); Math.round (not floor) keeps the
+// day count DST-safe, since a 23h/25h transition day skews the raw quotient by ±1h.
 function daysFromToday(deadlineMs: number, nowMs: number): number {
-  return Math.floor((startOfDay(deadlineMs) - startOfDay(nowMs)) / MS_PER_DAY)
+  return Math.round((startOfDay(deadlineMs) - startOfDay(nowMs)) / MS_PER_DAY)
 }
 
 function bucketLabel(days: number): string {
