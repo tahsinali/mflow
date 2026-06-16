@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, apiPatch } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
 interface Job { _id: string; product: string; holdReason?: string; qty?: number; unit?: string; clientName?: string; expiryDate?: string }
@@ -18,12 +18,27 @@ export default function SystemAdminPage() {
   const [confirm, setConfirm] = useState<'purge' | 'golive' | null>(null)
   const [closing, setClosing] = useState<string | null>(null)
   const [reason, setReason] = useState('')
+  const [interval, setIntervalMin] = useState<number | ''>('')
+  const [savedInterval, setSavedInterval] = useState<number | null>(null)
+  const [savingInterval, setSavingInterval] = useState(false)
 
   const load = async () => {
     setStats(await apiGet('/admin/test-data-stats'))
     setHeld(await apiGet<Job[]>('/jobs?status=qc_hold'))
+    const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
+    setSavedInterval(cfg.millCheckIntervalMinutes)
+    setIntervalMin(cfg.millCheckIntervalMinutes)
   }
   useEffect(() => { load() }, [])
+
+  const saveInterval = async () => {
+    if (interval === '' || Number(interval) < 1) return
+    setSavingInterval(true)
+    try {
+      await apiPatch('/mill-runs/config', { millCheckIntervalMinutes: Number(interval) })
+      setSavedInterval(Number(interval))
+    } finally { setSavingInterval(false) }
+  }
 
   const purge = async () => { await apiPost('/admin/purge-test-data'); setConfirm(null); load() }
   const goLive = async () => { await apiPost('/admin/go-live'); setConfirm(null); alert('Now LIVE — new jobs are real data.') }
@@ -59,6 +74,22 @@ export default function SystemAdminPage() {
           </div>
         </div>
       )}
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="font-semibold">Mill check interval</p>
+        <p className="text-xs text-gray-600">How often the floor-wide mill check fires (minutes). One alert covers all running mills.</p>
+        <div className="flex gap-2 items-center">
+          <input type="number" min={1} max={480} value={interval}
+            onChange={e => setIntervalMin(e.target.value === '' ? '' : Number(e.target.value))}
+            className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <span className="text-sm text-gray-500">minutes</span>
+          <button onClick={saveInterval}
+            disabled={savingInterval || interval === '' || Number(interval) < 1 || Number(interval) === savedInterval}
+            className="ml-auto bg-blue-600 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40">
+            {savingInterval ? 'Saving…' : 'Save'}</button>
+        </div>
+        {savedInterval !== null && <p className="text-xs text-gray-400">Currently every {savedInterval} min.</p>}
+      </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Held jobs ({held.length})</p>

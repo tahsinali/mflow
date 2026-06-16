@@ -2,101 +2,182 @@ import { useState } from 'react'
 // Audio alarm suppressed for now — with many mills logging temperature it's noise.
 // Re-introduce as a phone vibration/notification once there's a native app. (audioAlert.ts kept.)
 
-export type CheckAction = 'continue' | 'corrected' | 'cooled' | 'stopped'
+export type IncidentIssue = 'temperature' | 'coarseness'
+export type IncidentAction = 'cooled' | 'corrected' | 'stopped'
 
-export interface CheckResult {
-  temperature: number
-  fineness: 'normal' | 'fine' | 'coarse'
-  action: CheckAction
-  notes: string
+export interface Incident {
+  millNumber: number
+  issue: IncidentIssue
+  action: IncidentAction
+  note?: string
 }
+
+// Payload posted to /mill-runs/check: either all-clear or a list of incidents.
+export type CheckPayload = { allOk: true } | { incidents: Incident[] }
 
 interface Props {
-  millNumber: number
-  checkCount: number
+  /** Mill numbers currently running/cooling on the floor. */
+  runningMills: number[]
+  /** Temperature threshold (kept for context in the heading hint). */
   tempMaxC: number
-  onResolve: (result: CheckResult) => Promise<void>
+  onResolve: (payload: CheckPayload) => Promise<void>
 }
 
-const FINENESS: Array<'normal' | 'fine' | 'coarse'> = ['normal', 'fine', 'coarse']
+const ISSUES: IncidentIssue[] = ['temperature', 'coarseness']
+const ACTIONS: IncidentAction[] = ['cooled', 'corrected', 'stopped']
+const ACTION_LABEL: Record<IncidentAction, string> = { cooled: 'Cooled', corrected: 'Corrected', stopped: 'Stopped' }
 
-export default function MillCheckAlert({ millNumber, checkCount, tempMaxC, onResolve }: Props) {
-  const [temperature, setTemperature] = useState<number | ''>('')
-  const [fineness, setFineness] = useState<'normal' | 'fine' | 'coarse'>('normal')
-  const [notes, setNotes] = useState('')
+export default function MillCheckAlert({ runningMills, tempMaxC, onResolve }: Props) {
+  const [incidents, setIncidents] = useState<Incident[]>([])
+  const [reporting, setReporting] = useState(false)
+  const [machine, setMachine] = useState<number | ''>(runningMills[0] ?? '')
+  const [issue, setIssue] = useState<IncidentIssue>('temperature')
+  const [action, setAction] = useState<IncidentAction>('cooled')
+  const [note, setNote] = useState('')
   const [loading, setLoading] = useState(false)
 
-  const tempHigh = temperature !== '' && Number(temperature) > tempMaxC
-  const needsRemedy = tempHigh || fineness !== 'normal'
+  const addIncident = () => {
+    if (machine === '') return
+    setIncidents(prev => [...prev, { millNumber: Number(machine), issue, action, note: note.trim() || undefined }])
+    // Reset the draft form for the next incident.
+    setIssue('temperature'); setAction('cooled'); setNote('')
+    setReporting(false)
+  }
 
-  const resolve = async (action: CheckAction) => {
-    if (temperature === '') return
+  const removeIncident = (idx: number) => setIncidents(prev => prev.filter((_, i) => i !== idx))
+
+  const logCheck = async () => {
     setLoading(true)
     try {
-      await onResolve({ temperature: Number(temperature), fineness, action, notes })
+      await onResolve(incidents.length === 0 ? { allOk: true } : { incidents })
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-red-600 flex flex-col items-center justify-center p-6">
-      <div className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-2xl">
-        <div className="text-center mb-6">
-          <div className="text-5xl mb-3">⚠️</div>
-          <h1 className="text-2xl font-bold text-gray-900">Mill Check Required</h1>
-          <p className="text-gray-500 mt-1">Mill {millNumber} · Check #{checkCount + 1}</p>
+    <div className="fixed inset-0 z-50 bg-gray-900/60 flex items-center justify-center p-4">
+      <div className="w-full max-w-sm bg-white rounded-2xl p-5 shadow-2xl max-h-[92vh] overflow-y-auto">
+        <div className="flex justify-between items-baseline">
+          <h2 className="text-lg font-bold text-gray-900">🌡️ Mill Check</h2>
+          <span className="text-xs text-gray-500">
+            {runningMills.length} mill{runningMills.length === 1 ? '' : 's'} running
+          </span>
         </div>
 
-        <div className="space-y-4">
-          <div>
-            <label className="text-sm font-medium text-gray-700 block mb-1">
-              Mill Temperature (°C) <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="number" value={temperature} autoFocus
-              onChange={e => setTemperature(e.target.value === '' ? '' : Number(e.target.value))}
-              placeholder={`max ${tempMaxC}`}
-              className="w-full border-2 border-gray-300 rounded-lg px-3 py-3 text-lg text-center focus:outline-none focus:border-blue-500"
-            />
-          </div>
-
-          <div>
-            <p className="text-sm font-medium text-gray-700 mb-1">Fineness</p>
-            <div className="grid grid-cols-3 gap-2">
-              {FINENESS.map(f => (
-                <button type="button" key={f} onClick={() => setFineness(f)}
-                  className={`rounded-lg py-2 text-sm border capitalize ${fineness === f ? (f === 'normal' ? 'bg-green-600 text-white border-green-600' : 'bg-amber-600 text-white border-amber-600') : 'border-gray-200'}`}>{f}</button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="text-sm font-medium text-gray-700 block mb-1">Notes (optional)</label>
-            <input type="text" value={notes} onChange={e => setNotes(e.target.value)}
-              placeholder="Any observations…"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          </div>
-
-          {needsRemedy ? (
-            <div className="space-y-2">
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                {tempHigh ? `Temperature over ${tempMaxC}°C. ` : ''}{fineness !== 'normal' ? `Grind is ${fineness}. ` : ''}Choose an action.
-              </p>
-              <button onClick={() => resolve('corrected')} disabled={loading || temperature === ''}
-                className="w-full bg-blue-600 text-white rounded-lg py-3 font-bold disabled:opacity-50">Mark corrected (keep running)</button>
-              <button onClick={() => resolve('cooled')} disabled={loading || temperature === ''}
-                className="w-full bg-orange-600 text-white rounded-lg py-3 font-bold disabled:opacity-50">Halt to cool</button>
-              <button onClick={() => resolve('stopped')} disabled={loading || temperature === ''}
-                className="w-full bg-gray-700 text-white rounded-lg py-3 font-bold disabled:opacity-50">Stop milling</button>
-            </div>
-          ) : (
-            <button onClick={() => resolve('continue')} disabled={loading || temperature === ''}
-              className="w-full bg-blue-600 text-white rounded-lg py-3 text-lg font-bold disabled:opacity-50">
-              {loading ? 'Logging…' : 'Log Check & Continue'}
-            </button>
-          )}
+        {/* Running mills */}
+        <div className="flex flex-wrap gap-1.5 my-3">
+          {runningMills.map(n => (
+            <span key={n} className="flex items-center gap-1.5 text-xs rounded-lg px-2 py-1 text-green-800 bg-green-50 border border-green-200">
+              <i className="w-1.5 h-1.5 rounded-full bg-green-600 inline-block" />Mill {n}
+            </span>
+          ))}
+          {runningMills.length === 0 && <span className="text-xs text-gray-400">No mills currently running.</span>}
         </div>
+
+        {/* Common case: one tap */}
+        <button
+          onClick={logCheck}
+          disabled={loading || incidents.length > 0}
+          className="w-full bg-green-600 text-white rounded-2xl py-4 text-lg font-bold disabled:opacity-40"
+        >
+          ✓ All OK
+        </button>
+
+        <div className="relative text-center text-xs text-gray-400 my-3">
+          <span className="bg-white px-2 relative z-10">or report an issue</span>
+          <span className="absolute left-0 top-1/2 w-full h-px bg-gray-200" />
+        </div>
+
+        {/* Already-added incidents */}
+        {incidents.length > 0 && (
+          <div className="space-y-1.5 mb-2">
+            {incidents.map((inc, i) => (
+              <div key={i} className="flex items-center gap-2 text-sm bg-red-50 border border-red-200 text-red-800 rounded-lg px-2.5 py-2">
+                Mill {inc.millNumber} · {inc.issue} · {ACTION_LABEL[inc.action].toLowerCase()}
+                {inc.note ? ` (${inc.note})` : ''}
+                <button onClick={() => removeIncident(i)} className="ml-auto text-red-600">✕</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Report-issue form */}
+        {reporting ? (
+          <div className="space-y-2.5">
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Machine</label>
+              <select
+                value={machine}
+                onChange={e => setMachine(e.target.value === '' ? '' : Number(e.target.value))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm"
+              >
+                {runningMills.map(n => <option key={n} value={n}>Mill {n}</option>)}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Issue</label>
+              <div className="flex gap-2">
+                {ISSUES.map(iss => (
+                  <button
+                    key={iss} type="button" onClick={() => setIssue(iss)}
+                    className={`flex-1 rounded-lg py-2 text-sm border capitalize ${issue === iss ? 'bg-red-50 border-red-200 text-red-600 font-semibold' : 'border-gray-200 text-gray-700'}`}
+                  >{iss}</button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Action taken</label>
+              <div className="flex gap-2">
+                {ACTIONS.map(a => (
+                  <button
+                    key={a} type="button" onClick={() => setAction(a)}
+                    className={`flex-1 rounded-lg py-2 text-sm border ${action === a ? 'bg-gray-800 text-white border-gray-800' : 'border-gray-200 text-gray-700'}`}
+                  >{ACTION_LABEL[a]}</button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Note (optional)</label>
+              <input
+                value={note} onChange={e => setNote(e.target.value)}
+                placeholder="e.g. reduced feed rate"
+                className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={addIncident} disabled={machine === ''}
+                className="flex-1 bg-red-600 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40"
+              >+ Add incident</button>
+              <button onClick={() => setReporting(false)} className="border border-gray-200 text-gray-600 rounded-lg py-2 px-3 text-sm">Cancel</button>
+            </div>
+          </div>
+        ) : (
+          <button
+            onClick={() => { setMachine(runningMills[0] ?? ''); setReporting(true) }}
+            disabled={runningMills.length === 0}
+            className="text-sm text-blue-600 py-1 disabled:opacity-40"
+          >+ Report an issue{tempMaxC ? ` (temp max ${tempMaxC}°C)` : ''}</button>
+        )}
+
+        <div className="mt-4">
+          <button
+            onClick={logCheck} disabled={loading}
+            className="w-full bg-gray-900 text-white rounded-xl py-3 font-semibold disabled:opacity-50"
+          >
+            {loading ? 'Logging…' : 'Log check & reset timer'}
+          </button>
+        </div>
+
+        <p className="text-[11px] text-gray-400 text-center mt-4">
+          One alert for all mills. Default is “All OK”.<br />
+          Only off-normal machines get logged as incidents.
+        </p>
       </div>
     </div>
   )

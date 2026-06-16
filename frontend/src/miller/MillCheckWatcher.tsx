@@ -1,64 +1,45 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { useAllMillTimers } from './useAllMillTimers'
-import { useMillTimer } from './useMillTimer'
-import { apiGet, apiPost, apiPatch } from '../api/client'
-import MillCheckAlert, { type CheckResult } from './MillCheckAlert'
-
-// One mounted at a time (keyed by millRunId) so the per-mill-run hook is stable.
-function MillCheckHandler({ orgId, millRunId, millNumber, checkCount, tempMaxC, onDone }: {
-  orgId: string; millRunId: string; millNumber: number; checkCount: number; tempMaxC: number; onDone: () => void
-}) {
-  const { resetTimer, stopTimer } = useMillTimer(orgId, millRunId)
-
-  const resolve = async (r: CheckResult) => {
-    const action = r.action === 'corrected' ? 'corrected' : r.action === 'cooled' ? 'cooled' : null
-    await apiPost(`/mill-runs/${millRunId}/checks`, {
-      temperature: r.temperature, fineness: r.fineness, action, notes: r.notes,
-    })
-    if (r.action === 'cooled') {
-      await apiPatch(`/mill-runs/${millRunId}`, { to: 'cooling' }); await stopTimer()
-    } else if (r.action === 'stopped') {
-      await apiPatch(`/mill-runs/${millRunId}`, { to: 'stopped' }); await stopTimer()
-    } else {
-      await resetTimer(r.temperature) // 'continue' or 'corrected' — keep running
-    }
-    onDone()
-  }
-
-  return <MillCheckAlert millNumber={millNumber} checkCount={checkCount} tempMaxC={tempMaxC} onResolve={resolve} />
-}
+import { useFloorMillTimer } from './useFloorMillTimer'
+import { apiGet, apiPost } from '../api/client'
+import MillCheckAlert, { type CheckPayload } from './MillCheckAlert'
 
 export default function MillCheckWatcher() {
   const { user } = useAuth()
   const orgId = user?.role === 'miller' ? (user?.orgId ?? '') : ''
+
+  // Active per-mill timer nodes are the floor's "which mills are running" source —
+  // the same source MillStatusBar uses. startMillTimerNode/stopMillTimerNode keep
+  // these in sync with running/cooling state.
   const timers = useAllMillTimers(orgId)
-  const [now, setNow] = useState(Date.now())
+  const runningMills = Array.from(
+    new Set(timers.filter(t => t.millerUid === user?.uid).map(t => t.millNumber)),
+  ).sort((a, b) => a - b)
+
+  // ONE floor-wide check timer; only initialized once at least one mill is running.
+  const { isDue, reset } = useFloorMillTimer(orgId, runningMills.length > 0)
+
   const [tempMaxC, setTempMaxC] = useState(50)
-
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [])
-
   useEffect(() => {
     if (orgId) apiGet<{ millTempMaxC: number }>('/mill-runs/config')
       .then(c => setTempMaxC(c.millTempMaxC)).catch(() => {})
   }, [orgId])
 
   if (!orgId) return null
-  const overdue = timers.filter(t => t.millerUid === user?.uid).find(t => t.dueAt <= now)
-  if (!overdue) return null
+  // Only alert when the floor timer is due AND there are mills to check.
+  if (!isDue || runningMills.length === 0) return null
+
+  const resolve = async (payload: CheckPayload) => {
+    await apiPost('/mill-runs/check', payload)
+    await reset()
+  }
 
   return (
-    <MillCheckHandler
-      key={overdue.millRunId}
-      orgId={orgId}
-      millRunId={overdue.millRunId}
-      millNumber={overdue.millNumber}
-      checkCount={overdue.checkCount}
+    <MillCheckAlert
+      runningMills={runningMills}
       tempMaxC={tempMaxC}
-      onDone={() => setNow(Date.now())}
+      onResolve={resolve}
     />
   )
 }
