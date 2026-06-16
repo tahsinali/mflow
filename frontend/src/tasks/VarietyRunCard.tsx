@@ -43,6 +43,9 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
   const target = run.toNowKg
   const supplyPct = target > 0 ? Math.min(100, (ready / target) * 100) : 0
 
+  // Rush if any contributing job had its stage due date clamped to today.
+  const isRush = run.tasks.some((t) => t.jobId?.rushClamped)
+
   return (
     <div className={`border-l-4 ${ship.border} bg-white rounded-lg p-4 shadow-sm`}>
       {/* Header */}
@@ -51,7 +54,12 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
           {titleCase(run.variety)}
           <span className="ml-1.5 text-xs font-normal text-gray-400">· {runLabel}</span>
         </p>
-        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${ship.badge}`}>{ship.text}</span>
+        <div className="flex items-center gap-1.5">
+          {isRush && (
+            <span className="text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-red-600 text-white">RUSH</span>
+          )}
+          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${ship.badge}`}>{ship.text}</span>
+        </div>
       </div>
 
       {/* Headline quantity */}
