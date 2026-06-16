@@ -1,26 +1,23 @@
-import { useEffect, useState } from 'react'
 import { useAllMillTimers } from './useAllMillTimers'
+import { useFloorMillTimer } from './useFloorMillTimer'
 import { useAuth } from '../auth/AuthContext'
 
-function LiveRemaining({ dueAt }: { dueAt: number }) {
-  const [remaining, setRemaining] = useState(() => dueAt - Date.now())
-
-  useEffect(() => {
-    const interval = setInterval(() => setRemaining(dueAt - Date.now()), 1000)
-    return () => clearInterval(interval)
-  }, [dueAt])
-
-  const mins = Math.max(0, Math.floor(remaining / 60000))
-  const secs = Math.max(0, Math.floor((remaining % 60000) / 1000))
+// One floor-wide "next mill check" countdown (replaces the old per-mill countdowns).
+function FloorCountdown({ orgId, hasRunning }: { orgId: string; hasRunning: boolean }) {
+  const { secondsLeft } = useFloorMillTimer(orgId, hasRunning)
+  if (secondsLeft === null) return null
+  const mins = Math.floor(secondsLeft / 60)
+  const secs = secondsLeft % 60
   const label = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-  const color = remaining <= 0
+  const color = secondsLeft <= 0
     ? 'bg-red-100 text-red-700 border-red-300'
-    : remaining < 5 * 60 * 1000
+    : secondsLeft < 5 * 60
       ? 'bg-orange-100 text-orange-700 border-orange-300'
       : 'bg-green-100 text-green-700 border-green-300'
-
   return (
-    <span className={`text-xs font-mono font-bold ${color}`}>{label}</span>
+    <span className={`text-xs font-mono font-bold rounded-lg px-2 py-1 border self-center shrink-0 ${color}`}>
+      check {label}
+    </span>
   )
 }
 
@@ -30,23 +27,25 @@ export default function MillStatusBar() {
   const { user } = useAuth()
   const showsMills = !!user && MILL_ROLES.includes(user.role)
   // Only subscribe to RTDB for roles that see the bar (empty orgId = no subscription).
-  const timers = useAllMillTimers(showsMills ? (user?.orgId ?? '') : '')
+  const orgId = showsMills ? (user?.orgId ?? '') : ''
+  const timers = useAllMillTimers(orgId)
 
   if (!showsMills || timers.length === 0) return null
+
+  // Active per-mill timer nodes are the running-mill source; the per-mill dueAt is no
+  // longer a check deadline (the floor timer owns the check cadence), so we no longer
+  // render a per-mill countdown — just the machine + the single floor countdown.
+  const mills = Array.from(new Set(timers.map(t => t.millNumber))).sort((a, b) => a - b)
 
   return (
     <div className="bg-gray-800 px-4 py-2 flex gap-3 overflow-x-auto">
       <span className="text-xs text-gray-400 shrink-0 self-center">Mills:</span>
-      {timers.map(t => (
-        <div
-          key={t.millRunId}
-          className="flex items-center gap-1.5 bg-gray-700 rounded-lg px-3 py-1.5 shrink-0"
-        >
-          <span className="text-xs text-white font-medium">Mill {t.millNumber}</span>
-          <span className="text-gray-500">·</span>
-          <LiveRemaining dueAt={t.dueAt} />
+      {mills.map(n => (
+        <div key={n} className="flex items-center gap-1.5 bg-gray-700 rounded-lg px-3 py-1.5 shrink-0">
+          <span className="text-xs text-white font-medium">Mill {n}</span>
         </div>
       ))}
+      {user?.role === 'miller' && <FloorCountdown orgId={orgId} hasRunning={timers.length > 0} />}
     </div>
   )
 }

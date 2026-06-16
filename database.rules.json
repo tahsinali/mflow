@@ -3,6 +3,14 @@
     "timers": {
       "$orgId": {
         ".read": "auth != null && auth.token.orgId === $orgId",
+        "floor-mill-check": {
+          ".write": "auth != null && auth.token.orgId === $orgId",
+          ".validate": "newData.hasChildren(['dueAt', 'intervalMinutes'])",
+          "dueAt": { ".validate": "newData.isNumber()" },
+          "intervalMinutes": { ".validate": "newData.isNumber()" },
+          "lastCheckAt": { ".validate": "newData.isNumber() || newData.val() === null" },
+          "$other": { ".validate": false }
+        },
         "$millRunId": {
           ".write": "auth != null && auth.token.orgId === $orgId && newData.child('millerUid').val() === auth.uid",
           ".validate": "newData.hasChildren(['jobId', 'millNumber', 'millerUid', 'millerName', 'startedAt', 'dueAt', 'checkCount', 'status'])",

@@ -4,6 +4,7 @@ import MillRun from '../models/MillRun'
 import Equipment from '../models/Equipment'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
+import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth } from '../middleware/auth'
 
 const router = Router()
@@ -186,10 +187,62 @@ router.delete('/:id', requireAuth, async (req, res) => {
   }
 })
 
-// Org milling config for the alert (temp threshold)
+// Org milling config for the alert (temp threshold + floor check interval)
 router.get('/config', requireAuth, async (_req, res) => {
   const org = await Organization.findOne({ slug: res.locals.orgId })
-  res.json({ millTempMaxC: (org?.get('settings')?.millTempMaxC as number) ?? 50 })
+  res.json({
+    millTempMaxC: (org?.get('settings')?.millTempMaxC as number) ?? 50,
+    millCheckIntervalMinutes: (org?.get('settings')?.millCheckIntervalMinutes as number) ?? 45,
+  })
+})
+
+// Update org milling config (plant_manager only). Currently: millCheckIntervalMinutes.
+router.patch('/config', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'plant_manager') return res.status(403).json({ error: 'forbidden' })
+  const minutes = Number(req.body?.millCheckIntervalMinutes)
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 480) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const org = await Organization.findOne({ slug: res.locals.orgId })
+    const old = (org?.get('settings')?.millCheckIntervalMinutes as number) ?? 45
+    await Organization.findOneAndUpdate(
+      { slug: res.locals.orgId },
+      { $set: { 'settings.millCheckIntervalMinutes': minutes } },
+    )
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId, scope: 'org_settings', param: 'millCheckIntervalMinutes',
+      oldValue: old, newValue: minutes, changedBy: res.locals.displayName || res.locals.uid,
+    })
+    res.json({ ok: true, millCheckIntervalMinutes: minutes })
+  } catch (err) {
+    console.error('[millrun config update]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
+// Floor-wide 45-min check result: { allOk: true } or { incidents: [{ millNumber, issue, action, note }] }
+router.post('/check', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const body = req.body as { allOk?: boolean; incidents?: Array<{ millNumber: number; issue: 'temperature' | 'coarseness'; action: string; note?: string }> }
+  const running = await MillRun.find({ orgId, status: { $in: ['running', 'cooling'] } })
+  const now = new Date()
+  for (const inc of body.incidents ?? []) {
+    if (!inc || !Number.isFinite(inc.millNumber)) continue
+    if (inc.issue !== 'temperature' && inc.issue !== 'coarseness') continue
+    if (!['cooled', 'corrected', 'stopped', 'continue'].includes(inc.action)) continue
+    const run = running.find(r => (r.get('millNumber') as number) === inc.millNumber)
+    if (!run) continue
+    ;(run.get('inRunChecks') as any[]).push({
+      at: now,
+      temperature: 0,
+      fineness: inc.issue === 'coarseness' ? 'coarse' : 'normal',
+      remedied: inc.action !== 'continue',
+      action: inc.action === 'corrected' ? 'corrected' : inc.action === 'cooled' ? 'cooled' : null,
+      notes: `${inc.issue}${inc.note ? ': ' + inc.note : ''}`,
+    })
+    await run.save()
+  }
+  res.json({ ok: true, checkedMills: running.map(r => (r.get('millNumber') as number)) })
 })
 
 export default router

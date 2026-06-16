@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
-import { ref, set, onValue, off, update } from 'firebase/database'
+import { ref, set, update } from 'firebase/database'
 import { db } from '../firebase'
 
+// Per-mill RTDB timer nodes. These are now purely a "which mills are running" source
+// (consumed by useAllMillTimers → MillStatusBar / MillCheckWatcher). The floor-level
+// check cadence lives in useFloorMillTimer.ts; `dueAt` here is NO LONGER a check
+// deadline — it is retained only for schema/back-compat and is not read for alerting.
 export interface MillTimerData {
   millRunId: string
   jobId: string
@@ -16,57 +19,8 @@ export interface MillTimerData {
   lastTemperature: number | null
 }
 
-export function useMillTimer(orgId: string, millRunId: string) {
-  const [timer, setTimer] = useState<MillTimerData | null>(null)
-
-  useEffect(() => {
-    if (!millRunId || !orgId) return
-    const timerRef = ref(db, `timers/${orgId}/${millRunId}`)
-    onValue(timerRef, (snap) => setTimer(snap.val() as MillTimerData | null))
-    return () => off(timerRef)
-  }, [orgId, millRunId])
-
-  const startTimer = async (data: {
-    millRunId: string
-    jobId: string
-    millNumber: number
-    millerUid: string
-    millerName: string
-  }) => {
-    const now = Date.now()
-    const timerRef = ref(db, `timers/${orgId}/${data.millRunId}`)
-    await set(timerRef, {
-      ...data,
-      startedAt: now,
-      dueAt: now + 45 * 60 * 1000,
-      checkCount: 0,
-      status: 'active',
-      lastCheckAt: null,
-      lastTemperature: null,
-    } satisfies MillTimerData)
-  }
-
-  const resetTimer = async (temperature: number) => {
-    const timerRef = ref(db, `timers/${orgId}/${millRunId}`)
-    const now = Date.now()
-    await update(timerRef, {
-      dueAt: now + 45 * 60 * 1000,
-      checkCount: (timer?.checkCount ?? 0) + 1,
-      status: 'active',
-      lastCheckAt: now,
-      lastTemperature: temperature,
-    })
-  }
-
-  const stopTimer = async () => {
-    const timerRef = ref(db, `timers/${orgId}/${millRunId}`)
-    await update(timerRef, { status: 'stopped' })
-  }
-
-  return { timer, startTimer, resetTimer, stopTimer }
-}
-
 // Standalone RTDB writes for callers that aren't a single-timer hook (e.g. the host form).
+// Marks a mill as running so the floor timer + status bar can see it.
 export async function startMillTimerNode(orgId: string, data: {
   millRunId: string; jobId: string; millNumber: number; millerUid: string; millerName: string
 }) {

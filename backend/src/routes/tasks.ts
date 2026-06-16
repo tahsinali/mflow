@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
-import { startTask, completeTask, reopenTask } from '../services/taskEngine'
+import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 
 const router = Router()
@@ -124,6 +124,20 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   }
 })
 
+// Complete one step of a consolidated per-variety run (miller/siever queues only).
+router.post('/:id/merged-complete', requireAuth, async (req, res) => {
+  try {
+    const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!task) return res.status(404).json({ error: 'Task not found' })
+    if (!canDoTask(res.locals.role, task)) return res.status(403).json({ error: 'Role mismatch' })
+    await completeMergedRun(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
+    res.json({ ok: true })
+  } catch (err: any) {
+    console.error('[task merged-complete]', err)
+    res.status(400).json({ error: 'task_complete_failed' })
+  }
+})
+
 // Reopen a completed task to correct a mistake
 router.post('/:id/reopen', requireAuth, async (req, res) => {
   try {
@@ -131,6 +145,17 @@ router.post('/:id/reopen', requireAuth, async (req, res) => {
     res.json({ ok: true })
   } catch (err) {
     console.error('[task reopen]', err)
+    res.status(400).json({ error: 'task_reopen_failed' })
+  }
+})
+
+// Reopen one step of a consolidated per-variety run (miller/siever queues only).
+router.post('/:id/merged-reopen', requireAuth, async (req, res) => {
+  try {
+    await reopenMergedRun(req.params.id as string, res.locals.uid, res.locals.role)
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[task merged-reopen]', err)
     res.status(400).json({ error: 'task_reopen_failed' })
   }
 })

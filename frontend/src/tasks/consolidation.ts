@@ -1,0 +1,142 @@
+import type { Task } from './types'
+
+// Jobs whose deadline is within this many days of today count toward "to do now".
+const NEAR_DAYS = 3
+
+const MS_PER_DAY = 86_400_000
+
+export interface VarietyRun {
+  variety: string // grainVariety
+  leadTask: Task // deterministic lead (see sort below)
+  tasks: Task[] // all contributing tasks for this variety (one per SKU job)
+  toNowKg: number // sum of qty for contributing jobs with deadline within NEAR_DAYS of today
+  laterKg: number // sum of qty for contributing jobs with deadline beyond NEAR_DAYS
+  daySplit: { label: string; kg: number }[] // e.g. [{label:'today',kg:80},{label:'tomorrow',kg:50},{label:'+2 days',kg:70}]
+  soonestDeadline: number // ms timestamp of the earliest contributing deadline
+  orders: { product: string; clientName?: string; qty: number; deadline: number }[] // for the expandable "N orders" list
+}
+
+// Midnight (local) of the day containing `ms`.
+function startOfDay(ms: number): number {
+  const d = new Date(ms)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+// Whole calendar days from today to the given deadline. Negative = overdue.
+// Assumes host tz == mill tz (single-site app); Math.round (not floor) keeps the
+// day count DST-safe, since a 23h/25h transition day skews the raw quotient by ±1h.
+export function daysFromToday(deadlineMs: number, nowMs: number): number {
+  return Math.round((startOfDay(deadlineMs) - startOfDay(nowMs)) / MS_PER_DAY)
+}
+
+// Whole calendar days from today to an ISO deadline string; +Infinity if missing/invalid.
+export function daysUntil(deadline?: string): number {
+  if (!deadline) return Infinity
+  const ms = Date.parse(deadline)
+  if (Number.isNaN(ms)) return Infinity
+  return daysFromToday(ms, Date.now())
+}
+
+function bucketLabel(days: number): string {
+  if (days <= 0) return 'today' // overdue collapses into "today"
+  if (days === 1) return 'tomorrow'
+  return `+${days} days`
+}
+
+// qty (kg) — missing treated as 0 for sums.
+function jobQty(task: Task): number {
+  return task.jobId?.qty ?? 0
+}
+
+// deadline ms — missing treated as +Infinity for sorting.
+function jobDeadline(task: Task): number {
+  const raw = task.jobId?.deliveryDeadline
+  if (!raw) return Infinity
+  const ms = Date.parse(raw)
+  return Number.isNaN(ms) ? Infinity : ms
+}
+
+// Group the role's populated /my tasks into one run per variety.
+export function groupByVariety(tasks: Task[]): VarietyRun[] {
+  const now = Date.now()
+
+  // 1. Group by variety, skipping tasks with no populated job or no variety.
+  const groups = new Map<string, Task[]>()
+  for (const task of tasks) {
+    const variety = task.jobId?.grainVariety
+    if (!task.jobId || !variety) continue
+    const group = groups.get(variety)
+    if (group) group.push(task)
+    else groups.set(variety, [task])
+  }
+
+  const runs: VarietyRun[] = []
+
+  for (const [variety, group] of groups) {
+    // 2. Deterministic lead: deadline asc, then qty desc, then job _id asc (stable tiebreak).
+    const sorted = [...group].sort((a, b) => {
+      const da = jobDeadline(a)
+      const db = jobDeadline(b)
+      if (da !== db) return da - db
+      const qa = jobQty(a)
+      const qb = jobQty(b)
+      if (qa !== qb) return qb - qa
+      return (a.jobId?._id ?? '').localeCompare(b.jobId?._id ?? '')
+    })
+    const leadTask = sorted[0]
+
+    // 3. Near-horizon split + day buckets.
+    let toNowKg = 0
+    let laterKg = 0
+    const buckets = new Map<number, number>() // daysFromToday -> kg (near jobs only)
+
+    for (const task of group) {
+      const qty = jobQty(task)
+      const deadline = jobDeadline(task)
+      // Jobs with no usable deadline sort as "later" (defensive; real data has deadlines).
+      const days = deadline === Infinity ? NEAR_DAYS + 1 : daysFromToday(deadline, now)
+      if (days <= NEAR_DAYS) {
+        toNowKg += qty
+        const bucketKey = Math.max(days, 0) // overdue collapses into "today" (0)
+        buckets.set(bucketKey, (buckets.get(bucketKey) ?? 0) + qty)
+      } else {
+        laterKg += qty
+      }
+    }
+
+    const daySplit = [...buckets.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([days, kg]) => ({ label: bucketLabel(days), kg }))
+
+    // 4. Soonest deadline across contributing jobs.
+    const soonestDeadline = Math.min(...sorted.map(jobDeadline))
+
+    // 5. One order entry per contributing job.
+    const orders = sorted.map((task) => ({
+      product: task.jobId?.product ?? '',
+      clientName: task.jobId?.clientName,
+      qty: jobQty(task),
+      deadline: jobDeadline(task),
+    }))
+
+    runs.push({
+      variety,
+      leadTask,
+      tasks: sorted,
+      toNowKg,
+      laterKg,
+      daySplit,
+      soonestDeadline,
+      orders,
+    })
+  }
+
+  // 6. Card sort: soonest deadline asc, then toNowKg desc.
+  runs.sort((a, b) => {
+    if (a.soonestDeadline !== b.soonestDeadline) return a.soonestDeadline - b.soonestDeadline
+    return b.toNowKg - a.toNowKg
+  })
+
+  return runs
+}

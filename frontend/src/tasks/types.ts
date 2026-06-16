@@ -6,8 +6,9 @@ export interface Task {
   sequence: number
   jobId: {
     _id: string; product: string; grainVariety?: string; qty?: number; unit?: string
-    clientName?: string; expiryDate?: string
+    clientName?: string; expiryDate?: string; deliveryDeadline?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
+    milledTotalKg?: number
     packedUnits?: number; cartonCount?: number; packedTotalKg?: number
   } | null
   completionData: Record<string, unknown>

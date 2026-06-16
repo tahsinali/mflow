@@ -49,7 +49,7 @@ const PACK_TASK_TYPES = new Set([
   'dispatcher_dispatch',
 ])
 
-export default function TaskCard({ task, onComplete }: { task: Task; onComplete: () => void }) {
+export default function TaskCard({ task, onComplete, merged = false }: { task: Task; onComplete: () => void; merged?: boolean }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -88,7 +88,8 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
   const handleTapDone = async (completionData: Record<string, unknown> = { method: 'tap_done' }) => {
     setLoading(true)
     try {
-      await apiPost(`/tasks/${task._id}/complete`, { completionData, userName: user?.displayName })
+      const completePath = merged ? `/tasks/${task._id}/merged-complete` : `/tasks/${task._id}/complete`
+      await apiPost(completePath, { completionData, userName: user?.displayName })
       onComplete()
     } catch (err) {
       console.error('Failed to complete task', err)
@@ -105,7 +106,7 @@ export default function TaskCard({ task, onComplete }: { task: Task; onComplete:
     <div className={`border-l-4 ${statusColor} rounded-lg p-4 shadow-sm`}>
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>
-          <p className="text-xs text-gray-400 mb-0.5">{product}</p>
+          <p className="text-xs text-gray-400 mb-0.5">{product}{job?.clientName ? ` ${job.clientName}` : ''}</p>
           {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>
           <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${

@@ -3,19 +3,18 @@ import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
 import { TASK_DISPLAY } from './TaskCard'
+import VarietyRunCard from './VarietyRunCard'
+import CompletedRunCard from './CompletedRunCard'
+import { groupByVariety } from './consolidation'
 import MillStatusBar from '../miller/MillStatusBar'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
 import Logo from '../components/Logo'
+import type { Task as BaseTask } from './types'
 
-interface Task {
-  _id: string
-  taskType: string
-  roleRequired: string
-  status: string
-  sequence: number
+// Local view extends the shared Task with queue-only sort fields (priority/readyAt).
+type Task = BaseTask & {
   readyAt?: string
-  jobId: { _id: string; product: string; priority?: string; deliveryDeadline?: string; expiryDate?: string } | null
-  completionData: Record<string, unknown>
+  jobId: (NonNullable<BaseTask['jobId']> & { priority?: string }) | null
 }
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 0, normal: 1, low: 2 }
@@ -45,12 +44,6 @@ interface Waiting {
   waitingForTask: string | null
 }
 
-interface Reopenable {
-  _id: string
-  taskType: string
-  jobId: { _id: string; product: string } | null
-}
-
 const ROLE_LABELS: Record<string, string> = {
   plant_manager: 'Plant Manager',
   ops_manager: 'Ops Manager',
@@ -67,7 +60,7 @@ export default function TaskQueue() {
   const { user, logout } = useAuth()
   const [tasks, setTasks] = useState<Task[]>([])
   const [waiting, setWaiting] = useState<Waiting[]>([])
-  const [reopenable, setReopenable] = useState<Reopenable[]>([])
+  const [reopenable, setReopenable] = useState<Task[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -76,7 +69,7 @@ export default function TaskQueue() {
       const [data, wait, reop] = await Promise.all([
         apiGet<Task[]>('/tasks/my'),
         apiGet<Waiting[]>('/tasks/waiting'),
-        apiGet<Reopenable[]>('/tasks/reopenable'),
+        apiGet<Task[]>('/tasks/reopenable'),
       ])
       setTasks(data)
       setWaiting(wait)
@@ -92,6 +85,12 @@ export default function TaskQueue() {
 
   const reopen = async (id: string) => {
     try { await apiPost(`/tasks/${id}/reopen`, {}); fetchTasks() }
+    catch (err) { console.error(err) }
+  }
+
+  // Fans the reopen across the consolidated run's lead + same-variety siblings.
+  const reopenMerged = async (leadTaskId: string) => {
+    try { await apiPost(`/tasks/${leadTaskId}/merged-reopen`, {}); fetchTasks() }
     catch (err) { console.error(err) }
   }
 
@@ -135,38 +134,51 @@ export default function TaskQueue() {
           </div>
         )}
 
-        {[...tasks].sort(byUrgency).map((task, i, sorted) => {
-          const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
-          const showHeader = task.jobId && task.jobId._id !== prevJob
-          const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
-          return (
-            <div key={task._id} className="space-y-3">
-              {showHeader && (
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}</span>
-                  {task.jobId?.priority === 'urgent' && (
-                    <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
+        {user?.role === 'miller' || user?.role === 'siever'
+          ? groupByVariety(tasks).map((run) => (
+              <VarietyRunCard key={run.variety} run={run} role={user.role} onComplete={fetchTasks} />
+            ))
+          : [...tasks].sort(byUrgency).map((task, i, sorted) => {
+              const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
+              const showHeader = task.jobId && task.jobId._id !== prevJob
+              const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
+              return (
+                <div key={task._id} className="space-y-3">
+                  {showHeader && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}{task.jobId?.clientName ? ` ${task.jobId.clientName}` : ''}</span>
+                      {task.jobId?.priority === 'urgent' && (
+                        <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
+                      )}
+                      {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
+                    </div>
                   )}
-                  {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
+                  <TaskCard task={task} onComplete={fetchTasks} />
                 </div>
-              )}
-              <TaskCard task={task} onComplete={fetchTasks} />
-            </div>
-          )
-        })}
+              )
+            })}
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-2 pt-1">
-            <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Recently completed — tap to fix</p>
-            {reopenable.map(t => (
-              <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
-                <div>
-                  <p className="text-xs text-gray-400">{t.jobId?.product}</p>
-                  <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
-                </div>
-                <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
-              </div>
-            ))}
+            <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Completed — tap to reopen</p>
+            {user?.role === 'miller' || user?.role === 'siever'
+              ? groupByVariety(reopenable).map(run => (
+                  <CompletedRunCard
+                    key={run.variety}
+                    run={run}
+                    role={user.role}
+                    onReopen={() => reopenMerged(run.leadTask._id)}
+                  />
+                ))
+              : reopenable.map(t => (
+                  <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
+                    <div>
+                      <p className="text-xs text-gray-400">{t.jobId?.product}{t.jobId?.clientName ? ` ${t.jobId.clientName}` : ''}</p>
+                      <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
+                    </div>
+                    <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
+                  </div>
+                ))}
           </div>
         )}
 
