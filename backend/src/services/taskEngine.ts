@@ -106,6 +106,19 @@ export async function completeTask(taskId: string, completionData: Record<string
   )
   if (!updated) throw new Error('Task completion failed — state changed concurrently')
 
+  await applyCompletionEffects(task, completionData, userId, now)
+}
+
+// Mongoose document type for a Task (inferred from the model's query results).
+type TaskDoc = Awaited<ReturnType<typeof Task.find>>[number]
+
+// Post-completion side-effects for a single job's task: the milledTotalKg rollup,
+// box/carton FG rollup, dispatch, batch-code, the gating qc_hold early-return, and the
+// dependency-unlock loop. Extracted from completeTask so merged-run fan-out can reuse it.
+// A gating fail returns early (after setting qc_hold) so the unlock loop does not run.
+async function applyCompletionEffects(
+  task: TaskDoc, completionData: Record<string, unknown>, userId: string, now: Date,
+): Promise<void> {
   // Milling host task: milled total = sum of all hopper loads across this job's mill-runs.
   if (task.taskType === 'miller_milling') {
     const runs = await MillRun.find({ orgId: task.orgId, jobId: task.jobId })
@@ -175,7 +188,7 @@ export async function completeTask(taskId: string, completionData: Record<string
   // Unlock tasks whose all dependencies are now done
   const allJobTasks = await Task.find({ jobId: task.jobId })
   const doneTasks = new Set(allJobTasks.filter(t => t.status === 'done').map(t => t._id.toString()))
-  doneTasks.add(taskId)
+  doneTasks.add(task._id.toString())
 
   for (const jobTask of allJobTasks) {
     if (jobTask.status !== 'locked') continue
@@ -183,6 +196,44 @@ export async function completeTask(taskId: string, completionData: Record<string
     if (allDepsDone) {
       await Task.findByIdAndUpdate(jobTask._id, { status: 'ready', readyAt: new Date() })
     }
+  }
+}
+
+// Complete one step of a consolidated per-variety run: finish the lead task normally,
+// then fan out — force every sibling job's same-typed task (ready|in_progress) to done
+// and unlock its successors. The run total stays on the lead job (no apportionment).
+export async function completeMergedRun(
+  leadTaskId: string, completionData: Record<string, unknown>, userId: string, userName: string,
+) {
+  const lead = await Task.findById(leadTaskId)
+  if (!lead) throw new Error('Lead task not found')
+  if (lead.assignedTo !== userId) throw new Error('Not assigned to you')
+  if (lead.status !== 'in_progress') throw new Error('Lead task is not in progress')
+
+  const leadJob = await ProductionJob.findById(lead.jobId)
+  const variety = leadJob?.get('grainVariety') as string | undefined
+  if (!variety) throw new Error('Lead job has no variety')
+
+  // Complete the lead through the normal path (runs MillRun guard + side-effects + unlock).
+  await completeTask(leadTaskId, completionData, userId, userName)
+
+  // Siblings: same taskType + same variety, still actionable, excluding the lead's job.
+  const siblingJobs = await ProductionJob.find({
+    orgId: lead.orgId, grainVariety: variety, _id: { $ne: lead.jobId },
+  }).select('_id')
+  const now = new Date()
+  for (const sj of siblingJobs) {
+    const t = await Task.findOne({
+      orgId: lead.orgId, jobId: sj._id, taskType: lead.taskType,
+      status: { $in: ['ready', 'in_progress'] },
+    })
+    if (!t) continue
+    const done = await Task.findOneAndUpdate(
+      { _id: t._id, status: { $in: ['ready', 'in_progress'] } } as any,
+      { $set: { status: 'done', completedAt: now, durationMinutes: 0,
+                completionData: { merged: true, leadJobId: String(lead.jobId) }, assignedTo: userId, assignedToName: userName } },
+    )
+    if (done) await applyCompletionEffects(t, { merged: true }, userId, now)
   }
 }
 
