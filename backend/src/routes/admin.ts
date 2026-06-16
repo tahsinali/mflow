@@ -49,4 +49,63 @@ router.post('/purge-test-data', requireAuth, async (_req, res) => {
   }
 })
 
+const DEFAULT_OFFSETS = { milling: 2, sieving: 2, packing: 1, dispatch: 0 }
+
+router.get('/scheduling-config', requireAuth, async (_req, res) => {
+  if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
+  const org = await Organization.findOne({ slug: res.locals.orgId })
+  const s = org?.get('settings') as any
+  res.json({
+    leadTimeOffsetDays: s?.leadTimeOffsetDays ?? DEFAULT_OFFSETS,
+    weeklyOffDays: s?.weeklyOffDays ?? [0],
+    holidays: s?.holidays ?? [],
+  })
+})
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+router.patch('/scheduling-config', requireAuth, async (req, res) => {
+  if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
+  const body = req.body ?? {}
+  const set: Record<string, unknown> = {}
+
+  if (body.leadTimeOffsetDays) {
+    const o = body.leadTimeOffsetDays
+    for (const k of ['milling', 'sieving', 'packing', 'dispatch']) {
+      const v = Number(o[k])
+      if (!Number.isInteger(v) || v < 0 || v > 30) return res.status(400).json({ error: 'invalid_offset' })
+    }
+    set['settings.leadTimeOffsetDays'] = {
+      milling: Number(o.milling), sieving: Number(o.sieving),
+      packing: Number(o.packing), dispatch: Number(o.dispatch),
+    }
+  }
+  if (body.weeklyOffDays) {
+    if (!Array.isArray(body.weeklyOffDays) ||
+        !body.weeklyOffDays.every((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6)) {
+      return res.status(400).json({ error: 'invalid_off_days' })
+    }
+    set['settings.weeklyOffDays'] = body.weeklyOffDays
+  }
+  if (body.holidays) {
+    if (!Array.isArray(body.holidays) || !body.holidays.every((h: unknown) => typeof h === 'string' && ISO_DATE.test(h))) {
+      return res.status(400).json({ error: 'invalid_holidays' })
+    }
+    set['settings.holidays'] = body.holidays
+  }
+  if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
+
+  try {
+    await Organization.findOneAndUpdate({ slug: res.locals.orgId }, { $set: set })
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId, scope: 'org_settings', param: 'scheduling_config',
+      oldValue: '', newValue: JSON.stringify(set), changedBy: res.locals.displayName || res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[scheduling-config update]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
 export default router
