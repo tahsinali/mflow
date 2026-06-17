@@ -1,0 +1,168 @@
+import ProductionJob from '../models/ProductionJob'
+import SubLot from '../models/SubLot'
+import PackTally from '../models/PackTally'
+import ProductConfig from '../models/ProductConfig'
+import StockAdjustment from '../models/StockAdjustment'
+import Task from '../models/Task'
+
+export interface VarietyStock {
+  produced: number
+  consumed: number
+  adjustments: number
+  onHand: number
+}
+
+// on-hand per variety = produced - consumed + adjustments.
+export function combineStock(
+  produced: Record<string, number>,
+  consumed: Record<string, number>,
+  adjustments: Record<string, number>,
+): Record<string, VarietyStock> {
+  const varieties = new Set<string>([
+    ...Object.keys(produced), ...Object.keys(consumed), ...Object.keys(adjustments),
+  ])
+  const out: Record<string, VarietyStock> = {}
+  for (const v of varieties) {
+    const p = produced[v] ?? 0
+    const c = consumed[v] ?? 0
+    const a = adjustments[v] ?? 0
+    out[v] = { produced: p, consumed: c, adjustments: a, onHand: p - c + a }
+  }
+  return out
+}
+
+export interface DayPoint { day: string; supply: number; demand: number }
+export interface Projection {
+  shortfallDay: string | null
+  points: { day: string; balance: number }[]
+}
+
+// Walk days forward; balance carries over. shortfallDay = first day balance goes negative.
+export function walkProjection(onHand: number, days: DayPoint[]): Projection {
+  let balance = onHand
+  let shortfallDay: string | null = null
+  const points: { day: string; balance: number }[] = []
+  for (const d of days) {
+    balance += d.supply - d.demand
+    points.push({ day: d.day, balance })
+    if (balance < 0 && shortfallDay === null) shortfallDay = d.day
+  }
+  return { shortfallDay, points }
+}
+
+// Derive current on-hand stock per grainVariety for an org, from existing primitives.
+export async function computeStock(orgId: string): Promise<Record<string, VarietyStock>> {
+  const [jobs, subs, kgConfigs, adjustments, fills] = await Promise.all([
+    ProductionJob.find({ orgId }).select('_id grainVariety packSizeGrams packedTotalKg qty'),
+    SubLot.find({ orgId }).select('jobId drumCount'),
+    ProductConfig.find({ orgId }).select('productKey kgPerDrum'),
+    StockAdjustment.find({ orgId }).select('grainVariety deltaKg'),
+    PackTally.find({ orgId, taskType: 'packer_fill_pouches' }).select('jobId count'),
+  ])
+
+  const jobById = new Map(jobs.map(j => [String(j._id), j]))
+  const kgPerDrum = new Map(kgConfigs.map(c => [c.get('productKey') as string, c.get('kgPerDrum') as number]))
+
+  const produced: Record<string, number> = {}
+  const consumed: Record<string, number> = {}
+  const adj: Record<string, number> = {}
+
+  // Produced: each sub-lot's drums × kgPerDrum(variety), attributed to its job's variety.
+  for (const sl of subs) {
+    const job = jobById.get(String(sl.get('jobId')))
+    const variety = job?.get('grainVariety') as string | undefined
+    if (!variety) continue
+    const perDrum = kgPerDrum.get(variety) ?? 0
+    produced[variety] = (produced[variety] ?? 0) + (sl.get('drumCount') as number) * perDrum
+  }
+
+  // In-progress fill units per job (used when packing not yet finalized).
+  const fillUnitsByJob = new Map<string, number>()
+  for (const f of fills) {
+    const k = String(f.get('jobId'))
+    fillUnitsByJob.set(k, (fillUnitsByJob.get(k) ?? 0) + (f.get('count') as number))
+  }
+
+  // Consumed: completed packing uses packedTotalKg; in-progress packing uses fill PackTally.
+  for (const job of jobs) {
+    const variety = job.get('grainVariety') as string | undefined
+    if (!variety) continue
+    const packedTotalKg = job.get('packedTotalKg') as number | undefined
+    let kg = 0
+    if (packedTotalKg != null && packedTotalKg > 0) {
+      kg = packedTotalKg
+    } else {
+      const units = fillUnitsByJob.get(String(job._id)) ?? 0
+      const packSize = (job.get('packSizeGrams') as number) ?? 0
+      kg = (units * packSize) / 1000
+    }
+    if (kg > 0) consumed[variety] = (consumed[variety] ?? 0) + kg
+  }
+
+  // Adjustments: signed deltas per variety.
+  for (const a of adjustments) {
+    const v = a.get('grainVariety') as string
+    adj[v] = (adj[v] ?? 0) + (a.get('deltaKg') as number)
+  }
+
+  return combineStock(produced, consumed, adj)
+}
+
+export interface VarietyProjection {
+  onHand: number
+  shortfallDay: string | null
+  points: { day: string; balance: number }[]
+}
+
+const isoDay = (d: Date) => new Date(d).toISOString().slice(0, 10)
+
+// Walk the next `horizonDays` for each variety: + sieving supply, - packing demand, from due dates.
+export async function projectShortfall(
+  orgId: string,
+  stock: Record<string, VarietyStock>,
+  horizonDays: number,
+): Promise<Record<string, VarietyProjection>> {
+  const today = new Date(); today.setUTCHours(0, 0, 0, 0)
+  const end = new Date(today); end.setUTCDate(end.getUTCDate() + horizonDays)
+  const startIso = isoDay(today), endIso = isoDay(end)
+
+  const tasks = await Task.find({
+    orgId,
+    taskType: { $in: ['packer_fill_pouches', 'siever_sieve_run'] },
+    status: { $ne: 'done' },
+    dueDate: { $ne: null },
+  }).select('jobId taskType dueDate')
+
+  const jobs = await ProductionJob.find({ orgId }).select('_id grainVariety qty')
+  const jobById = new Map(jobs.map(j => [String(j._id), j]))
+
+  // variety -> day -> { supply, demand }
+  const byVarDay = new Map<string, Map<string, { supply: number; demand: number }>>()
+  for (const t of tasks) {
+    const due = t.get('dueDate') as Date | undefined
+    if (!due) continue
+    const day = isoDay(due)
+    if (day < startIso || day > endIso) continue
+    const job = jobById.get(String(t.get('jobId')))
+    const variety = job?.get('grainVariety') as string | undefined
+    if (!variety) continue
+    const qty = (job?.get('qty') as number) ?? 0
+    if (!byVarDay.has(variety)) byVarDay.set(variety, new Map())
+    const dayMap = byVarDay.get(variety)!
+    if (!dayMap.has(day)) dayMap.set(day, { supply: 0, demand: 0 })
+    const cell = dayMap.get(day)!
+    if (t.get('taskType') === 'packer_fill_pouches') cell.demand += qty
+    else cell.supply += qty
+  }
+
+  const out: Record<string, VarietyProjection> = {}
+  const varieties = new Set<string>([...Object.keys(stock), ...byVarDay.keys()])
+  for (const variety of varieties) {
+    const dayMap = byVarDay.get(variety) ?? new Map<string, { supply: number; demand: number }>()
+    const days: DayPoint[] = [...dayMap.keys()].sort().map(day => ({ day, ...dayMap.get(day)! }))
+    const onHand = stock[variety]?.onHand ?? 0
+    const proj = walkProjection(onHand, days)
+    out[variety] = { onHand, shortfallDay: proj.shortfallDay, points: proj.points }
+  }
+  return out
+}
