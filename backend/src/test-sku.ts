@@ -1,5 +1,6 @@
 import assert from 'assert'
 import { parsePackSize } from './services/skuDetermination'
+import { modeForDescription } from './config/productionModes'
 
 const grams = (d: string) => parsePackSize(d).grams
 
@@ -20,4 +21,18 @@ assert.equal(grams('NOICE Freshly G round Sharbati Atta (Whole Whe at Flour) 400
 assert.equal(parsePackSize('Mill Story Pickle in a glass jar 250 g').form, 'jar')
 assert.equal(parsePackSize('Mill Story Stone Grounded Sattu').grams, null)
 
-console.log('✓ sku parsePackSize assertions passed')
+// Production-mode config (against the real PO descriptions)
+assert.equal(modeForDescription('Mill Story Handpicked Makhana 100g'), 'repack')
+assert.equal(modeForDescription('Mill Story Stone Grounded Haldi 100g'), 'outsourced')
+assert.equal(modeForDescription('Mill Story Stone Grounded Guntur Chili 100g'), 'outsourced')
+assert.equal(modeForDescription('Mill Story Stone Grounded Coriander (Dhaniya) powder 100g'), 'outsourced')
+assert.equal(modeForDescription('Mill Story Stone Grounded Garam Masala 100g'), 'outsourced')
+assert.equal(modeForDescription('Mill Story Sabudana 500g'), 'outsourced')
+// in-house items (incl. mixes/sattu) fall through to null → in_house
+assert.equal(modeForDescription('NOICE Freshly G round Sharbati Atta (Whole Whe at Flour) 1.0 k g'), null)
+assert.equal(modeForDescription('Mill Story Stone Grounded Chilla Mix'), null)
+assert.equal(modeForDescription('Mill Story Vanilla Multigrain Pancake Mix'), null)
+assert.equal(modeForDescription('Mill Story Stoneground Pure Besan 500 g'), null)
+assert.equal(modeForDescription('Mill Story Stone Grounded Sattu'), null)
+
+console.log('✓ sku parsePackSize + mode-config assertions passed')

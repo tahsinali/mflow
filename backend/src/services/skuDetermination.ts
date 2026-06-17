@@ -3,6 +3,7 @@ import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductConfig from '../models/ProductConfig'
 import { emitFlag } from './flags'
 import type { ProductionMode } from '../workflows/flour'
+import { modeForDescription } from '../config/productionModes'
 
 export type PackForm = 'pouch' | 'jar' | 'carton'
 
@@ -33,9 +34,10 @@ export interface ProposedMapping {
 // pure parser; grain variety + mode come from Claude (degrades to a safe heuristic with no key).
 export async function proposeMapping(description: string): Promise<ProposedMapping> {
   const { grams, form } = parsePackSize(description)
+  const configMode = modeForDescription(description) // config wins over the LLM when it matches
   const fallback: ProposedMapping = {
     grainVariety: null, productLabel: description.trim().replace(/\s+/g, ' ').slice(0, 80),
-    packSizeGrams: grams, packForm: form, productionMode: 'in_house',
+    packSizeGrams: grams, packForm: form, productionMode: configMode ?? 'in_house',
   }
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) return fallback
@@ -56,11 +58,12 @@ PO line description (may be garbled): "${description.replace(/"/g, "'")}"`
     })
     const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')
     const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
-    const mode: ProductionMode = ['in_house', 'outsourced', 'repack'].includes(json.productionMode) ? json.productionMode : 'in_house'
+    const llmMode: ProductionMode = ['in_house', 'outsourced', 'repack'].includes(json.productionMode) ? json.productionMode : 'in_house'
     return {
       grainVariety: json.grainVariety ?? null,
       productLabel: (json.productLabel as string)?.trim() || fallback.productLabel,
-      packSizeGrams: grams, packForm: form, productionMode: mode,
+      packSizeGrams: grams, packForm: form,
+      productionMode: configMode ?? llmMode, // config rule wins; else Claude's guess
     }
   } catch (e) {
     console.error('[sku propose] LLM failed, using heuristic', e)
