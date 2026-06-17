@@ -14,7 +14,7 @@ const PoLineSchema = new mongoose.Schema({
   packForm: { type: String, enum: ['pouch', 'jar', 'carton'], default: 'pouch' },
   productionMode: { type: String, enum: ['in_house', 'outsourced', 'repack'], default: 'in_house' },
   mappingId: { type: mongoose.Schema.Types.ObjectId, ref: 'ClientSkuMapping' },
-  isNew: { type: Boolean, default: false },     // SKU was new (needs confirmation)
+  isNewSku: { type: Boolean, default: false },  // SKU was new (needs confirmation)
   jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
 }, { _id: false })
 

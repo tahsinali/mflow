@@ -6,7 +6,7 @@ interface Line {
   clientSku: string; description?: string; qty: number
   grainVariety: string | null; productLabel?: string; packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'; productionMode: 'in_house' | 'outsourced' | 'repack'
-  isNew?: boolean
+  isNewSku?: boolean
 }
 interface Draft {
   _id: string; poNumber?: string; clientName?: string; deliveryDate?: string; poExpiryDate?: string
@@ -71,10 +71,10 @@ export default function PoReviewPage() {
       </div>
 
       {d.lines.map((l, i) => (
-        <div key={i} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${l.isNew ? 'border-l-amber-400' : 'border-l-gray-200'}`}>
+        <div key={i} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${l.isNewSku ? 'border-l-amber-400' : 'border-l-gray-200'}`}>
           <div className="flex justify-between items-baseline">
             <p className="text-[11px] text-gray-400 font-mono">{l.clientSku} · {l.qty} units</p>
-            {l.isNew && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW</span>}
+            {l.isNewSku && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW</span>}
           </div>
           <p className="text-[10px] text-gray-400 truncate">{l.description}</p>
           <input className={`${inp} w-full mt-1`} value={l.productLabel ?? ''} disabled={created}

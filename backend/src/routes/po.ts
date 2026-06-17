@@ -43,7 +43,7 @@ router.post('/upload', requireAuth, async (req, res) => {
         packForm: mapping.get('packForm'),
         productionMode: mapping.get('productionMode'),
         mappingId: mapping._id,
-        isNew,
+        isNewSku: isNew,
       })
     }
 
