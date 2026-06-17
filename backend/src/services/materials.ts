@@ -22,3 +22,16 @@ export function severityForStatus(s: StockStatus): 'info' | 'warning' | 'critica
   if (s === 'out') return 'critical'
   return null
 }
+
+export type BomLine = { materialId: string; qty: number; isDefault: boolean }
+
+export function defaultLines(lines: BomLine[]): BomLine[] {
+  return lines.filter(l => l.isDefault)
+}
+
+// Negative ledger deltas for what the packer actually used on `units` packed.
+export function consumptionDeltas(
+  picked: { materialId: string; qtyPerUnit: number }[], units: number,
+): LedgerDelta[] {
+  return picked.map(p => ({ materialId: p.materialId, delta: -Math.round(p.qtyPerUnit * units) }))
+}

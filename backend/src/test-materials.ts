@@ -1,5 +1,5 @@
 import assert from 'assert'
-import { computeOnHand, evaluateStatus, severityForStatus } from './services/materials'
+import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas } from './services/materials'
 
 // computeOnHand: sum signed deltas per material.
 const oh = computeOnHand([
@@ -23,5 +23,23 @@ assert.equal(severityForStatus('amber'), 'info')
 assert.equal(severityForStatus('red'), 'warning')
 assert.equal(severityForStatus('out'), 'critical')
 assert.equal(severityForStatus('ok'), null)
+
+// defaultLines: filter isDefault.
+const dl = defaultLines([
+  { materialId: 'printed', qty: 1, isDefault: true },
+  { materialId: 'blank', qty: 1, isDefault: false },
+])
+assert.equal(dl.length, 1)
+assert.equal(dl[0].materialId, 'printed')
+
+// consumptionDeltas: negative deltas = qtyPerUnit * units, rounded.
+const cd = consumptionDeltas([
+  { materialId: 'pouch', qtyPerUnit: 1 },
+  { materialId: 'frontlabel', qtyPerUnit: 1 },
+], 200)
+assert.deepEqual(cd, [
+  { materialId: 'pouch', delta: -200 },
+  { materialId: 'frontlabel', delta: -200 },
+])
 
 console.log('✓ materials pure-function assertions passed')
