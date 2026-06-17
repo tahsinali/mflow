@@ -109,6 +109,9 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
           <p className="text-xs text-gray-400 mb-0.5">{product}{job?.clientName ? ` ${job.clientName}` : ''}</p>
           {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>
+          {job?.rushClamped && (
+            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-red-600 text-white">RUSH</span>
+          )}
           <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
             task.status === 'in_progress' ? 'bg-orange-100 text-orange-700' : 'bg-blue-100 text-blue-700'
           }`}>

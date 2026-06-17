@@ -18,6 +18,7 @@ const TaskSchema = new mongoose.Schema({
     enum: ['locked', 'ready', 'in_progress', 'done', 'blocked'],
     default: 'locked'
   },
+  dueDate: Date, // backward-scheduled stage due date; absent on legacy tasks
   readyAt: Date,
   startedAt: Date,
   completedAt: Date,

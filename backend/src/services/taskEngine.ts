@@ -5,6 +5,8 @@ import PackTally from '../models/PackTally'
 import Dispatch from '../models/Dispatch'
 import { flourWorkflow, TaskTemplate } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
+import Organization from '../models/Organization'
+import { computeStageDueDates, SchedulingSettings } from './scheduling'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
@@ -32,6 +34,23 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   const template = workflowMap[productCategory]
   if (!template) throw new Error(`No workflow for category: ${productCategory}`)
 
+  // Backward-schedule per-stage due dates from the job's dispatch date (deliveryDeadline).
+  const job = await ProductionJob.findById(jobId)
+  const org = await Organization.findOne({ slug: orgId })
+  const s = org?.get('settings') as any
+  let dueByStage: Record<string, Date> | null = null
+  let rushClamped = false
+  if (job?.deliveryDeadline && s) {
+    const sched: SchedulingSettings = {
+      leadTimeOffsetDays: s.leadTimeOffsetDays ?? { milling: 2, sieving: 2, packing: 1, dispatch: 0 },
+      weeklyOffDays: s.weeklyOffDays ?? [0],
+      holidays: s.holidays ?? [],
+    }
+    const result = computeStageDueDates(job.deliveryDeadline, sched, new Date())
+    dueByStage = result.dueByStage
+    rushClamped = result.rushClamped
+  }
+
   const createdTasks = await Task.insertMany(
     template.map(t => ({
       orgId,
@@ -42,6 +61,7 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
       status: 'locked',
       dependsOn: [],
       completionData: {},
+      dueDate: dueByStage ? dueByStage[t.stage] : undefined,
     }))
   )
 
@@ -61,6 +81,10 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   const rootTasks = createdTasks.filter((_, i) => template[i].dependsOn.length === 0)
   for (const task of rootTasks) {
     await Task.findByIdAndUpdate(task._id, { status: 'ready', readyAt: new Date() })
+  }
+
+  if (rushClamped) {
+    await ProductionJob.findByIdAndUpdate(jobId, { rushClamped: true })
   }
 
   return createdTasks

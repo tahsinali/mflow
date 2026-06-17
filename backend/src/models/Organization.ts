@@ -17,6 +17,14 @@ const OrgSchema = new mongoose.Schema({
     drumVolumeLitres: Number,
     weeklyMaintenanceDay: String,
     millCheckIntervalMinutes: { type: Number, default: 45 },
+    leadTimeOffsetDays: {
+      milling:  { type: Number, default: 2 },
+      sieving:  { type: Number, default: 2 },
+      packing:  { type: Number, default: 1 },
+      dispatch: { type: Number, default: 0 },
+    },
+    weeklyOffDays: { type: [Number], default: [0] }, // JS getDay(): 0=Sun … 6=Sat
+    holidays: { type: [String], default: [] },       // ISO 'yyyy-mm-dd'
     psdCheckIntervalHours: { type: Number, default: 2 },
     hygieneCheckIntervalMinutes: { type: Number, default: 90 },
     hygieneEscalationMinutes: { type: Number, default: 30 },
