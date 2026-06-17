@@ -56,8 +56,9 @@ router.patch('/:id', requireAuth, async (req, res) => {
     for (const k of ['name', 'preferredVendorId', 'parLevel', 'amberThreshold',
       'redThreshold', 'orderMultiple', 'active', 'unit'])
       if (k in b) allow[k] = b[k]
-    await PackingMaterial.findOneAndUpdate(
+    const updated = await PackingMaterial.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId }, allow)
+    if (updated === null) return res.status(404).json({ error: 'materials_not_found' })
     res.json({ ok: true })
   } catch (err) {
     console.error('[materials patch]', err)
@@ -67,8 +68,13 @@ router.patch('/:id', requireAuth, async (req, res) => {
 
 router.get('/vendors', requireAuth, async (_req, res) => {
   if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
-  const vendors = await Vendor.find({ orgId: res.locals.orgId, active: true }).lean()
-  res.json({ vendors })
+  try {
+    const vendors = await Vendor.find({ orgId: res.locals.orgId, active: true }).lean()
+    res.json({ vendors })
+  } catch (err) {
+    console.error('[vendors list]', err)
+    res.status(400).json({ error: 'vendors_list_failed' })
+  }
 })
 
 router.post('/vendors', requireAuth, async (req, res) => {
