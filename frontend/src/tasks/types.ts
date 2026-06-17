@@ -13,6 +13,7 @@ export interface Task {
     packedUnits?: number; cartonCount?: number; packedTotalKg?: number
     rushClamped?: boolean
     outsourced?: boolean
+    productionMode?: 'in_house' | 'outsourced' | 'repack'
   } | null
   completionData: Record<string, unknown>
 }

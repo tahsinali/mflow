@@ -19,15 +19,15 @@ export default function CreateJobPage() {
   const [packForm, setPackForm] = useState<'pouch' | 'jar'>('pouch')
   const [packSizeGrams, setPackSize] = useState('')
   const [targetUnits, setUnits] = useState('')
-  const [outsourced, setOutsourced] = useState(false)
-  const [outsourcedTouched, setTouched] = useState(false)
+  const [productionMode, setProdMode] = useState<'in_house' | 'outsourced' | 'repack'>('in_house')
+  const [modeTouched, setModeTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => { apiGet<ProductConfig[]>('/product-config').then(setConfigs).catch(() => {}) }, [])
 
-  // Outsourced follows the category default (spice → on) until the user toggles it.
-  useEffect(() => { if (!outsourcedTouched) setOutsourced(productCategory === 'spice') }, [productCategory, outsourcedTouched])
+  // Production mode follows the category default (spice → outsourced) until the user changes it.
+  useEffect(() => { if (!modeTouched) setProdMode(productCategory === 'spice' ? 'outsourced' : 'in_house') }, [productCategory, modeTouched])
 
   const qty = useMemo(() => {
     const u = Number(targetUnits), g = Number(packSizeGrams)
@@ -46,7 +46,7 @@ export default function CreateJobPage() {
         clientName: clientName.trim(), poNumber: poNumber.trim(),
         deliveryDeadline, priority,
         packForm, packSizeGrams: Number(packSizeGrams), targetUnits: Number(targetUnits),
-        qty, unit: 'kg', outsourced,
+        qty, unit: 'kg', productionMode,
       })
       nav('/admin')
     } catch { setErr("Couldn't create the job — check your permissions and inputs.") }
@@ -111,16 +111,28 @@ export default function CreateJobPage() {
         <p className="text-xs text-gray-400">Flour needed: <span className="font-semibold text-gray-700">{qty || '—'} kg</span> (units × size)</p>
       </div>
 
-      <div className={`rounded-lg p-4 shadow-sm border ${outsourced ? 'bg-purple-50 border-purple-200' : 'bg-white border-transparent'}`}>
-        <label className="flex items-center gap-3 cursor-pointer">
-          <input type="checkbox" checked={outsourced} onChange={e => { setTouched(true); setOutsourced(e.target.checked) }} className="h-4 w-4" />
-          <span className="text-sm font-medium text-gray-900">Outsourced</span>
-        </label>
-        <p className="text-xs text-gray-500 mt-1">
-          {outsourced
-            ? 'Vendor delivers ready-to-pack flour — milling & sieving are skipped; floor starts at receive → incoming check.'
-            : 'In-house: full milling → sieving → packing flow.'}
-          {productCategory === 'spice' && !outsourcedTouched && ' (default for spice)'}
+      <div className="rounded-lg p-4 shadow-sm bg-white space-y-2">
+        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Production mode</p>
+        <div className="grid grid-cols-3 gap-2">
+          {([
+            ['in_house', 'In-house', 'mill → sieve → pack'],
+            ['outsourced', 'Outsourced', 'receive → QC → pack'],
+            ['repack', 'Repack', 'receive → QC → carton'],
+          ] as const).map(([m, label, sub]) => (
+            <button key={m} type="button" onClick={() => { setModeTouched(true); setProdMode(m) }}
+              className={`rounded-lg border p-2 text-center ${productionMode === m
+                ? (m === 'in_house' ? 'bg-green-50 border-green-300' : m === 'outsourced' ? 'bg-purple-50 border-purple-300' : 'bg-indigo-50 border-indigo-300')
+                : 'bg-white border-gray-200'}`}>
+              <span className="block text-sm font-medium text-gray-900">{label}</span>
+              <span className="block text-[10px] text-gray-500">{sub}</span>
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-gray-500">
+          {productionMode === 'in_house' && 'Full in-house milling → sieving → packing → dispatch.'}
+          {productionMode === 'outsourced' && 'Vendor mills + sieves; floor does receive → incoming QC → pack → dispatch.'}
+          {productionMode === 'repack' && 'Vendor delivers sealed pouches; floor only does light receive + QC → carton → dispatch.'}
+          {productCategory === 'spice' && !modeTouched && ' (spice defaults to outsourced)'}
         </p>
       </div>
 

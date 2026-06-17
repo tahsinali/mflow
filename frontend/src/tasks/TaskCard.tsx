@@ -115,8 +115,11 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
           {job?.rushClamped && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-red-600 text-white">RUSH</span>
           )}
-          {job?.outsourced && (
+          {(job?.productionMode === 'outsourced' || (!job?.productionMode && job?.outsourced)) && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">OUTSOURCED</span>
+          )}
+          {job?.productionMode === 'repack' && (
+            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">REPACK</span>
           )}
           <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
             task.status === 'in_progress' ? 'bg-orange-100 text-orange-700' : 'bg-blue-100 text-blue-700'
