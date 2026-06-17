@@ -99,6 +99,22 @@ router.post('/vendors', requireAuth, async (req, res) => {
   }
 })
 
+// GET /materials/needs-bom — list clientSkus with an open needs_bom flag; INV_ROLES only.
+router.get('/needs-bom', requireAuth, async (_req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const flags = await SystemFlag.find({ orgId: res.locals.orgId, type: 'needs_bom', status: 'open' }).lean()
+    const items = flags.map(f => ({
+      clientSku: (f.payload as any)?.clientSku as string,
+      message: f.message,
+    }))
+    res.json({ items })
+  } catch (err) {
+    console.error('[materials needs-bom]', err)
+    res.status(400).json({ error: 'materials_needs_bom_failed' })
+  }
+})
+
 router.get('/bom/:sku', requireAuth, async (req, res) => {
   if (!READ_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
@@ -106,6 +122,29 @@ router.get('/bom/:sku', requireAuth, async (req, res) => {
     res.json({ lines: bom?.lines ?? [] })
   } catch (err) {
     console.error('[materials bom]', err)
+    res.status(400).json({ error: 'materials_bom_failed' })
+  }
+})
+
+// PUT /materials/bom/:sku — upsert MaterialBom for clientSku; INV_ROLES only.
+// Also resolves any open needs_bom flag for this sku.
+router.put('/bom/:sku', requireAuth, async (req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const lines = (req.body.lines ?? []).map((l: any) =>
+      ({ materialId: l.materialId, qty: Number(l.qty) || 0, isDefault: l.isDefault !== false }))
+    await MaterialBom.findOneAndUpdate(
+      { orgId: res.locals.orgId, productSku: req.params.sku },
+      { lines, updatedBy: res.locals.uid },
+      { upsert: true },
+    )
+    await SystemFlag.updateMany(
+      { orgId: res.locals.orgId, type: 'needs_bom', status: 'open', 'payload.clientSku': req.params.sku },
+      { status: 'resolved', resolvedAt: new Date() },
+    )
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[material bom put]', err)
     res.status(400).json({ error: 'materials_bom_failed' })
   }
 })

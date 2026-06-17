@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiPatch } from '../api/client'
+import { apiGet, apiPost, apiPatch, apiPut } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
 interface Material {
@@ -22,6 +22,17 @@ interface Material {
 interface Vendor {
   _id: string
   name: string
+}
+
+interface NeedsBomItem {
+  clientSku: string
+  message: string
+}
+
+interface BomLine {
+  materialId: string
+  qty: number
+  isDefault: boolean
 }
 
 const CATEGORIES = ['pouch', 'carton', 'label', 'liner', 'seal', 'other'] as const
@@ -69,13 +80,52 @@ export default function MaterialsConfigPage() {
   const [vendorErr, setVendorErr] = useState<string | null>(null)
   const [vendorSaving, setVendorSaving] = useState(false)
 
+  // BOM editor
+  const [needsBom, setNeedsBom] = useState<NeedsBomItem[]>([])
+  const [openBomSku, setOpenBomSku] = useState<string | null>(null)
+  const [bomLines, setBomLines] = useState<BomLine[]>([])
+  const [bomErr, setBomErr] = useState<string | null>(null)
+  const [bomSaving, setBomSaving] = useState(false)
+
   const load = async () => {
-    const [matRes, venRes] = await Promise.all([
+    const [matRes, venRes, bomRes] = await Promise.all([
       apiGet<{ items: Material[] }>('/materials'),
       apiGet<{ vendors: Vendor[] }>('/materials/vendors'),
+      apiGet<{ items: NeedsBomItem[] }>('/materials/needs-bom'),
     ])
     setMaterials(matRes.items)
     setVendors(venRes.vendors)
+    setNeedsBom(bomRes.items)
+  }
+
+  const openBomEditor = async (sku: string) => {
+    setOpenBomSku(sku)
+    setBomErr(null)
+    try {
+      const res = await apiGet<{ lines: BomLine[] }>(`/materials/bom/${encodeURIComponent(sku)}`)
+      setBomLines(res.lines.map(l => ({ materialId: String(l.materialId), qty: l.qty, isDefault: l.isDefault })))
+    } catch {
+      setBomLines([])
+    }
+  }
+
+  const addBomLine = () => setBomLines(ls => [...ls, { materialId: '', qty: 1, isDefault: true }])
+
+  const removeBomLine = (i: number) => setBomLines(ls => ls.filter((_, idx) => idx !== i))
+
+  const saveBom = async (sku: string) => {
+    setBomErr(null)
+    setBomSaving(true)
+    try {
+      await apiPut(`/materials/bom/${encodeURIComponent(sku)}`, { lines: bomLines })
+      setOpenBomSku(null)
+      setBomLines([])
+      await load()
+    } catch (e: unknown) {
+      setBomErr(e instanceof Error ? e.message : 'Failed to save BOM.')
+    } finally {
+      setBomSaving(false)
+    }
   }
 
   useEffect(() => { load() }, [])
@@ -431,6 +481,94 @@ export default function MaterialsConfigPage() {
           <p className="text-xs font-medium text-gray-500 mb-2">Vendors ({vendors.length})</p>
           {vendors.map(v => (
             <div key={v._id} className="py-1.5 border-t first:border-t-0 text-sm text-gray-700">{v.name}</div>
+          ))}
+        </div>
+      )}
+
+      {/* ── SKUs needing a BOM ── */}
+      {needsBom.length > 0 && (
+        <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+          <p className="font-semibold text-sm text-amber-700">SKUs needing a BOM ({needsBom.length})</p>
+          {needsBom.map(item => (
+            <div key={item.clientSku} className="py-2 border-t first:border-t-0">
+              {openBomSku === item.clientSku ? (
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-gray-800">{item.clientSku}</p>
+                  <p className="text-xs text-gray-500">{item.message}</p>
+                  {bomLines.map((line, i) => (
+                    <div key={i} className="grid grid-cols-[1fr_80px_80px_32px] gap-2 items-center">
+                      <select
+                        value={line.materialId}
+                        onChange={e => setBomLines(ls => ls.map((l, idx) => idx === i ? { ...l, materialId: e.target.value } : l))}
+                        className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                      >
+                        <option value="">Select material</option>
+                        {materials.map(m => (
+                          <option key={m._id} value={m._id}>{m.name}{m.size ? ` (${m.size})` : ''}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="number" min={0} step={1}
+                        value={line.qty}
+                        onChange={e => setBomLines(ls => ls.map((l, idx) => idx === i ? { ...l, qty: Number(e.target.value) } : l))}
+                        className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                        placeholder="Qty"
+                      />
+                      <label className="flex items-center gap-1 text-xs text-gray-500 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={line.isDefault}
+                          onChange={e => setBomLines(ls => ls.map((l, idx) => idx === i ? { ...l, isDefault: e.target.checked } : l))}
+                        />
+                        Default
+                      </label>
+                      <button
+                        onClick={() => removeBomLine(i)}
+                        className="text-red-500 text-xs font-bold"
+                        aria-label="Remove line"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    onClick={addBomLine}
+                    className="text-sm text-blue-600"
+                  >
+                    + Add line
+                  </button>
+                  {bomErr && <p className="text-xs text-red-600">{bomErr}</p>}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() => saveBom(item.clientSku)}
+                      disabled={bomSaving}
+                      className="bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-40"
+                    >
+                      {bomSaving ? 'Saving…' : 'Save BOM'}
+                    </button>
+                    <button
+                      onClick={() => { setOpenBomSku(null); setBomLines([]); setBomErr(null) }}
+                      className="border rounded-lg py-2 text-sm"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="text-sm font-medium text-gray-900">{item.clientSku}</p>
+                    <p className="text-xs text-gray-500">{item.message}</p>
+                  </div>
+                  <button
+                    onClick={() => openBomEditor(item.clientSku)}
+                    className="text-xs text-amber-700 font-medium shrink-0 ml-2"
+                  >
+                    Enter BOM
+                  </button>
+                </div>
+              )}
+            </div>
           ))}
         </div>
       )}

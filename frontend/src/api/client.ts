@@ -39,6 +39,17 @@ export async function apiPatch<T>(path: string, body?: unknown): Promise<T> {
   return res.json()
 }
 
+export async function apiPut<T>(path: string, body?: unknown): Promise<T> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
 export async function apiDelete<T>(path: string): Promise<T> {
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {

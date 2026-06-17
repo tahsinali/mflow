@@ -1,6 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductConfig from '../models/ProductConfig'
+import MaterialBom from '../models/MaterialBom'
+import SystemFlag from '../models/SystemFlag'
 import { emitFlag } from './flags'
 import type { ProductionMode } from '../workflows/flour'
 import { modeForDescription } from '../config/productionModes'
@@ -102,6 +104,19 @@ export async function determineLine(
     message: `New SKU needs confirmation: ${clientName} ${clientSku} → ${proposed.productLabel}`,
     payload: { clientGstin, clientSku },
   })
+  // Emit needs_bom flag if no BOM exists yet and no open flag already present.
+  const [openBomFlag, existingBom] = await Promise.all([
+    SystemFlag.findOne({ orgId, type: 'needs_bom', status: 'open', 'payload.clientSku': clientSku }),
+    MaterialBom.findOne({ orgId, productSku: clientSku }),
+  ])
+  if (!openBomFlag && !existingBom) {
+    await emitFlag({
+      orgId, type: 'needs_bom', severity: 'warning', source: 'packing_materials',
+      audience: ['inventory_manager', 'plant_manager'],
+      message: `Enter packing BOM for new SKU ${clientName} ${clientSku}`,
+      payload: { clientSku, clientGstin },
+    })
+  }
   if (await needsProductConfig(orgId, proposed.grainVariety, proposed.productionMode)) {
     await emitFlag({
       orgId, type: 'needs_product_config', severity: 'warning', source: 'po_ingestion',
