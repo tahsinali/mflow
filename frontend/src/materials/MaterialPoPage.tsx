@@ -29,6 +29,16 @@ interface PoListResponse {
   pos: MaterialPo[]
 }
 
+interface MaterialItem {
+  _id: string
+  name: string
+  unit: string
+}
+
+interface MaterialsResponse {
+  items: MaterialItem[]
+}
+
 // Authed blob download — client.ts has no file download helper, so we
 // replicate the same getIdToken() pattern directly.
 async function downloadPdf(poId: string, poNumber: string) {
@@ -53,6 +63,7 @@ async function downloadPdf(poId: string, poNumber: string) {
 export default function MaterialPoPage() {
   const { user, logout } = useAuth()
   const [pos, setPos] = useState<MaterialPo[]>([])
+  const [nameMap, setNameMap] = useState<Map<string, string>>(new Map())
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
@@ -70,9 +81,18 @@ export default function MaterialPoPage() {
   const load = async () => {
     setErr(null)
     try {
-      const res = await apiGet<PoListResponse>('/materials/po')
-      const loaded = res.pos ?? []
+      const [poRes, matRes] = await Promise.all([
+        apiGet<PoListResponse>('/materials/po'),
+        apiGet<MaterialsResponse>('/materials'),
+      ])
+      const loaded = poRes.pos ?? []
       setPos(loaded)
+      // Build id → name lookup for PO line display
+      const map = new Map<string, string>()
+      for (const m of matRes.items ?? []) {
+        map.set(m._id, m.name)
+      }
+      setNameMap(map)
       // Initialise editable draft lines from server state
       const init: Record<string, PoLine[]> = {}
       for (const po of loaded) {
@@ -217,7 +237,7 @@ export default function MaterialPoPage() {
                 <tbody>
                   {(po.status === 'draft' ? (draftLines[po._id] ?? po.lines) : (po.lines ?? [])).map((line, idx) => (
                     <tr key={idx} className="border-t border-gray-50">
-                      <td className="px-3 py-2 text-gray-700 font-mono text-xs">{line.materialId}</td>
+                      <td className="px-3 py-2 text-gray-700 text-xs">{nameMap.get(line.materialId) ?? line.materialId}</td>
                       <td className="px-3 py-2 text-right">
                         {po.status === 'draft' ? (
                           <input
