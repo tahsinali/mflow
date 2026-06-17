@@ -2,7 +2,9 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import PackTally from '../models/PackTally'
 import ProductionJob from '../models/ProductionJob'
+import MaterialLedger from '../models/MaterialLedger'
 import { requireAuth } from '../middleware/auth'
+import { consumptionDeltas } from '../services/materials'
 
 const router = Router()
 
@@ -67,6 +69,15 @@ router.post('/', requireAuth, async (req, res) => {
       loggedByName: fields.loggedByName,
       addedBy: res.locals.uid,
     })
+    const used = Array.isArray(req.body.materialsUsed) ? req.body.materialsUsed : []
+    if (fields.taskType === 'packer_fill_pouches' && used.length && tally.count > 0) {
+      const deltas = consumptionDeltas(used.map((u: any) =>
+        ({ materialId: String(u.materialId), qtyPerUnit: Number(u.qtyPerUnit) })), tally.count)
+      await MaterialLedger.insertMany(deltas.map(d => ({
+        orgId: res.locals.orgId, materialId: d.materialId, delta: d.delta,
+        reason: 'consumption', jobId: tally.jobId, createdBy: res.locals.uid,
+      })))
+    }
     res.json(tally)
   } catch (err) {
     console.error('[packtally create]', err)

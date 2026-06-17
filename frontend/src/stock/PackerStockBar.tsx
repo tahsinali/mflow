@@ -33,7 +33,9 @@ export default function PackerStockBar({ grainVariety }: { grainVariety: string 
         </span>
       </div>
       <button onClick={markOut} disabled={busy}
-        className="mt-1.5 text-xs text-red-600 disabled:opacity-50">Mark variety out of stock</button>
+        className="mt-2 w-full flex items-center justify-center gap-1.5 text-xs font-medium border border-red-300 bg-red-50 text-red-700 rounded-lg px-3 py-2 active:bg-red-100 disabled:opacity-50">
+        <span aria-hidden>⚠</span> Give low stock alert to supervisor
+      </button>
       {msg && <p className="text-[11px] text-gray-500 mt-1">{msg}</p>}
     </div>
   )

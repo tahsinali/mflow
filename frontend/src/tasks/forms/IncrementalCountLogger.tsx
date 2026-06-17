@@ -3,11 +3,16 @@ import { apiGet, apiPost, apiDelete } from '../../api/client'
 
 interface Tally { _id: string; count: number; loggedByName?: string; createdAt: string }
 
+interface BomLine { materialId: string; qty: number; isDefault: boolean }
+interface Material { _id: string; name: string; category: string; unit: string }
+interface MaterialUsed { materialId: string; qtyPerUnit: number }
+
 interface Props {
   jobId: string
   taskType: string
   target: number | null
   onTotalChange?: (total: number) => void
+  productSku?: string
 }
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -15,31 +20,78 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hou
 // Poolable count logger: many workers add increments toward one shared target, each
 // entry self-stamped by tapping their name (per-entry attribution). Entries persist to
 // PackTally so progress survives reloads and the intermittent (hourly) logging cadence.
-export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange }: Props) {
+// When productSku is provided, pre-fills materialsUsed from the BOM default and lets the
+// packer swap a picked item. Also exposes a "Waste labels" control (records misprint waste).
+export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange, productSku }: Props) {
   const [tallies, setTallies] = useState<Tally[]>([])
   const [roster, setRoster] = useState<string[]>([])
   const [count, setCount] = useState<number | ''>('')
   const [busy, setBusy] = useState(false)
 
+  // Material tracking state (only used when productSku is provided)
+  const [materialsUsed, setMaterialsUsed] = useState<MaterialUsed[]>([])
+  const [materialCatalog, setMaterialCatalog] = useState<Material[]>([])
+  const [subbing, setSubbing] = useState<Set<number>>(new Set()) // BOM rows currently being substituted
+  const [scrapMaterialId, setScrapMaterialId] = useState('')
+  const [scrapQty, setScrapQty] = useState<number | ''>('')
+  const [scrapBusy, setScrapBusy] = useState(false)
+  const [wasteChanging, setWasteChanging] = useState(false) // waste material picker revealed
+
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=${taskType}`).then(setTallies).catch(() => {})
   useEffect(() => {
     load()
     apiGet<string[]>('/users/roster').then(setRoster).catch(() => setRoster([]))
+    if (productSku) {
+      apiGet<{ lines: BomLine[] }>(`/materials/bom/${encodeURIComponent(productSku)}`)
+        .then(({ lines }) => {
+          const defaults = lines.filter(l => l.isDefault)
+          setMaterialsUsed(defaults.map(l => ({ materialId: String(l.materialId), qtyPerUnit: l.qty })))
+        })
+        .catch(() => {})
+      apiGet<{ items: Material[] }>('/materials')
+        .then(({ items }) => setMaterialCatalog(items))
+        .catch(() => {})
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId, taskType])
+  }, [jobId, taskType, productSku])
 
   const total = tallies.reduce((s, t) => s + t.count, 0)
   useEffect(() => { onTotalChange?.(total) }, [total]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Default the waste target to this SKU's back label (then front label, then first BOM item).
+  useEffect(() => {
+    if (scrapMaterialId || materialsUsed.length === 0 || materialCatalog.length === 0) return
+    const catOf = (id: string) => materialCatalog.find(m => m._id === id)?.category
+    const pick = materialsUsed.find(mu => catOf(mu.materialId) === 'back_label')
+      ?? materialsUsed.find(mu => catOf(mu.materialId) === 'front_label')
+      ?? materialsUsed[0]
+    if (pick) setScrapMaterialId(pick.materialId)
+  }, [materialsUsed, materialCatalog]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const add = async (name: string) => {
     if (count === '' || Number(count) <= 0) return
     setBusy(true)
-    try { await apiPost('/pack-tally', { jobId, taskType, count: Number(count), loggedByName: name }); setCount(''); await load() }
+    try {
+      const body: Record<string, unknown> = { jobId, taskType, count: Number(count), loggedByName: name }
+      if (productSku && materialsUsed.length > 0) body.materialsUsed = materialsUsed
+      await apiPost('/pack-tally', body)
+      setCount('')
+      await load()
+    }
     catch (e) { console.error(e) } finally { setBusy(false) }
   }
   const del = async (id: string) => {
     setBusy(true)
     try { await apiDelete(`/pack-tally/${id}`); await load() } catch (e) { console.error(e) } finally { setBusy(false) }
+  }
+
+  const scrap = async () => {
+    if (!scrapMaterialId || scrapQty === '' || Number(scrapQty) <= 0) return
+    setScrapBusy(true)
+    try {
+      await apiPost('/materials/scrap', { materialId: scrapMaterialId, qty: Number(scrapQty), jobId })
+      setScrapQty('')
+    } catch (e) { console.error(e) } finally { setScrapBusy(false) }
   }
 
   const over = target != null && total > target
@@ -80,6 +132,48 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
             onChange={e => setCount(e.target.value === '' ? '' : Number(e.target.value))}
             className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         </label>
+
+        {productSku && materialsUsed.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-medium text-gray-500">Packaging used per unit</p>
+            {materialsUsed.map((mu, i) => {
+              const mat = materialCatalog.find(m => m._id === mu.materialId)
+              const isSub = subbing.has(i)
+              return (
+                <div key={i} className="flex items-center gap-2">
+                  {isSub ? (
+                    <>
+                      <select
+                        value={mu.materialId}
+                        onChange={e => setMaterialsUsed(prev => prev.map((m, j) => j === i ? { ...m, materialId: e.target.value } : m))}
+                        className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
+                      >
+                        {mat && <option value={mat._id}>{mat.name}</option>}
+                        {materialCatalog.filter(m => m._id !== mu.materialId).map(m => (
+                          <option key={m._id} value={m._id}>{m.name}</option>
+                        ))}
+                      </select>
+                      <button type="button"
+                        onClick={() => setSubbing(prev => { const n = new Set(prev); n.delete(i); return n })}
+                        className="text-[11px] text-gray-500 underline whitespace-nowrap">Done</button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex-1 text-xs text-gray-700">
+                        <b className="text-gray-900">{mu.qtyPerUnit}×</b> {mat?.name ?? 'Unknown material'}
+                      </span>
+                      <button type="button"
+                        onClick={() => setSubbing(prev => new Set(prev).add(i))}
+                        className="text-[11px] text-blue-600 underline whitespace-nowrap">Substitute</button>
+                    </>
+                  )}
+                </div>
+              )
+            })}
+            <p className="text-[11px] text-gray-400">From this SKU's bill of materials. Tap Substitute only if you used something else.</p>
+          </div>
+        )}
+
         <p className="text-[11px] text-gray-500">Who logged this? Tap your name:</p>
         <div className="flex flex-wrap gap-2">
           {(roster.length ? roster : ['Me']).map(n => (
@@ -88,6 +182,51 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           ))}
         </div>
       </div>
+
+      {productSku && materialCatalog.length > 0 && (
+        <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+          <p className="text-xs font-medium text-gray-600">Waste labels</p>
+          <div className="flex items-end gap-2">
+            <div className="flex-1 space-y-1">
+              <label className="text-[11px] text-gray-500">Material</label>
+              {wasteChanging ? (
+                <select
+                  value={scrapMaterialId}
+                  onChange={e => { setScrapMaterialId(e.target.value); setWasteChanging(false) }}
+                  className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
+                >
+                  {materialCatalog.map(m => (
+                    <option key={m._id} value={m._id}>{m.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <div className="flex items-center gap-2 py-1.5">
+                  <span className="text-xs text-gray-700">
+                    {materialCatalog.find(m => m._id === scrapMaterialId)?.name ?? 'Select material'}
+                  </span>
+                  <button type="button" onClick={() => setWasteChanging(true)}
+                    className="text-[11px] text-blue-600 underline whitespace-nowrap">change</button>
+                </div>
+              )}
+            </div>
+            <div className="w-20 space-y-1">
+              <label className="text-[11px] text-gray-500">Qty</label>
+              <input
+                type="number" min="1" value={scrapQty}
+                onChange={e => setScrapQty(e.target.value === '' ? '' : Number(e.target.value))}
+                className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs"
+              />
+            </div>
+            <button
+              type="button" onClick={scrap}
+              disabled={scrapBusy || !scrapMaterialId || scrapQty === '' || Number(scrapQty) <= 0}
+              className="px-3 py-1.5 text-xs border border-red-200 text-red-600 rounded-lg disabled:opacity-40"
+            >
+              {scrapBusy ? '…' : 'Waste'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

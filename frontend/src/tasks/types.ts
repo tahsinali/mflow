@@ -9,6 +9,7 @@ export interface Task {
     _id: string; product: string; grainVariety?: string; qty?: number; unit?: string
     clientName?: string; expiryDate?: string; deliveryDeadline?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
+    clientSku?: string
     milledTotalKg?: number
     packedUnits?: number; cartonCount?: number; packedTotalKg?: number
     rushClamped?: boolean

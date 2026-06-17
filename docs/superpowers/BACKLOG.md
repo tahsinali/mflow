@@ -36,6 +36,21 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
 - **Reliability / dev** — purge RTDB-hang **fixed** (Mongo-first delete + bounded fire-and-forget
   timer cleanup); **ADC + Anthropic preflights** (folded into `dev.sh`); real `npm test`
   (7 assertion suites); stock/scheduling/PO **seed + refresh scripts**.
+- **Packing-materials inventory & procurement** (branch `packing-materials`, **pending Tahsin's
+  in-browser test before merge**) — PM catalog + `Vendor` + append-only `MaterialLedger`
+  (on-hand = Σdelta) + `MaterialBom` (keyed on **`clientSku`**; `ProductionJob.clientSku` now
+  populated from PO lines) + `MaterialPO` (draft → plant-manager approve → **pdfkit** PO PDF →
+  partial receiving). Consumption derived from **fill-stage** `PackTally` picks (packer
+  substitution + back-label misprint scrap); reactive threshold + projected-demand alerts via
+  `SystemFlag`; manual stock-in / write-off; new-SKU `needs_bom` hook into PO ingestion. New
+  surfaces `/materials`, `/materials/config`, `/materials/po`. tsc both ends + 8 assertion
+  suites green. Spec/plan: `…-packing-materials-inventory*`. A cross-tenant IDOR (scrap/stock-in/
+  write-off) and a double-consumption bug (fill+seal) were caught in review and fixed.
+  - **Follow-ups (tracked, non-blocking for pilot):** `MaterialLedger.find({orgId})` full-scan
+    on every on-hand/alerts read (snapshot/rollup at scale); `poNumber` lacks a unique index;
+    PO PDF `catch`-after-stream guard (`res.headersSent`); spec's "substitution auto-raises the
+    primary's low flag" not yet implemented; cap/trim `note` on stock-in/write-off; minor
+    frontend loader error-handling + lint nits.
 
 ## 1. Designed, plan ready — not yet built
 - (none)
@@ -119,9 +134,8 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
   hard-stop gates** (currently tap-done). (d) Sample-pouch **photo upload**.
 
 ## 3. Built — still needs browser testing
-- [ ] **PO ingestion end-to-end (2026-06-17).** Upload a real PO → review/correct → create jobs →
-  verify they hit the queues with the right per-mode workflow + scheduling. tsc + 7 assertion suites
-  pass, but the full upload→create flow hasn't been browser-exercised yet.
+- [x] **PO ingestion end-to-end (2026-06-17).** Upload a real PO → review/correct → create jobs →
+  verify they hit the queues with the right per-mode workflow + scheduling. **Live-tested 2026-06-17.**
 - [ ] **Production modes / job-creation UI / outsourcing / stock L1b+L2 (2026-06-17)** — exercise the
   new floor surfaces (repack flow, `/jobs/new` mode picker, declared-empty, low-stock banner).
 - [ ] **Sub-lot QC SP1** end-to-end (lot size config + audit; log/edit/delete sub-lots; role-guard).

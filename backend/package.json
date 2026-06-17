@@ -9,7 +9,7 @@
     "start": "node dist/index.js",
     "check:adc": "ts-node src/check-adc.ts",
     "check:anthropic": "ts-node src/check-anthropic.ts",
-    "test": "ts-node src/test-scheduling.ts && ts-node src/test-purge-cleanup.ts && ts-node src/test-stock.ts && ts-node src/test-flags.ts && ts-node src/test-workflow.ts && ts-node src/test-sku.ts && ts-node src/test-po-dedup.ts",
+    "test": "ts-node src/test-scheduling.ts && ts-node src/test-purge-cleanup.ts && ts-node src/test-stock.ts && ts-node src/test-flags.ts && ts-node src/test-workflow.ts && ts-node src/test-sku.ts && ts-node src/test-po-dedup.ts && ts-node src/test-materials.ts",
     "preflight": "npm run check:adc && npm test"
   },
   "keywords": [],
@@ -21,12 +21,14 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "firebase-admin": "^14.0.0",
-    "mongoose": "^9.7.0"
+    "mongoose": "^9.7.0",
+    "pdfkit": "^0.19.1"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^25.9.3",
+    "@types/pdfkit": "^0.17.6",
     "ts-node": "^10.9.2",
     "typescript": "^6.0.3"
   }
