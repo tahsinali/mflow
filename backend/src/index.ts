@@ -13,6 +13,9 @@ import packTallyRouter from './routes/packTally'
 import driversRouter from './routes/drivers'
 import trucksRouter from './routes/trucks'
 import stockRouter from './routes/stock'
+import flagsRouter from './routes/flags'
+import skuCatalogRouter from './routes/skuCatalog'
+import poRouter from './routes/po'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
@@ -31,7 +34,7 @@ app.use(cors({
   methods: ['GET', 'POST', 'PATCH', 'DELETE'],
   allowedHeaders: ['Authorization', 'Content-Type'],
 }))
-app.use(express.json())
+app.use(express.json({ limit: '20mb' })) // base64 PO PDFs can be ~1–2 MB
 
 app.get('/health', (_, res) => res.json({ ok: true }))
 app.use('/api/users', usersRouter)
@@ -40,6 +43,9 @@ app.use('/api/tasks', tasksRouter)
 app.use('/api/product-config', productConfigRouter)
 app.use('/api/admin', adminRouter)
 app.use('/api/stock', stockRouter)
+app.use('/api/flags', flagsRouter)
+app.use('/api/sku-catalog', skuCatalogRouter)
+app.use('/api/po', poRouter)
 app.use('/api/sublots', subLotsRouter)
 app.use('/api/mill-runs', millRunsRouter)
 app.use('/api/pack-tally', packTallyRouter)

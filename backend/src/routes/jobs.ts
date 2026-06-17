@@ -27,6 +27,7 @@ router.post('/', requireAuth, async (req, res) => {
       poNumber?: string
       grainVariety?: string
       outsourced?: boolean
+      productionMode?: 'in_house' | 'outsourced' | 'repack'
       packSizeGrams?: number
       targetUnits?: number
       packForm?: 'pouch' | 'jar'
@@ -45,6 +46,7 @@ router.post('/', requireAuth, async (req, res) => {
       poNumber,
       grainVariety,
       outsourced,
+      productionMode,
       packSizeGrams,
       targetUnits,
       packForm,
@@ -62,6 +64,13 @@ router.post('/', requireAuth, async (req, res) => {
     const org = await Organization.findOne({ slug: res.locals.orgId })
     const isTest = (org?.settings?.mode ?? 'pilot') === 'pilot'
 
+    // Resolve production mode: explicit productionMode wins; else the legacy outsourced boolean;
+    // else default by category (spice → outsourced, flour/mix → in-house).
+    const resolvedMode: 'in_house' | 'outsourced' | 'repack' =
+      productionMode
+      ?? (outsourced === true ? 'outsourced' : outsourced === false ? 'in_house'
+          : productCategory === 'spice' ? 'outsourced' : 'in_house')
+
     const job = await ProductionJob.create({
       product,
       productCategory,
@@ -77,8 +86,8 @@ router.post('/', requireAuth, async (req, res) => {
       packSizeGrams,
       targetUnits,
       packForm,
-      // Default: spice is outsourced (vendor mills/sieves); flour/mix in-house. Explicit value wins.
-      outsourced: outsourced ?? (productCategory === 'spice'),
+      productionMode: resolvedMode,
+      outsourced: resolvedMode === 'outsourced', // back-compat mirror
       orgId: res.locals.orgId,
       createdBy: res.locals.uid,
       isTest,

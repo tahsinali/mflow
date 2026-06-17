@@ -57,3 +57,25 @@ export const outsourcedWorkflow: TaskTemplate[] = [
   ...PACKING_AND_DISPATCH.map(t =>
     t.taskType === 'qm_release_batch_code' ? { ...t, dependsOn: ['qm_incoming_goods_check'] } : t),
 ]
+
+// Repack: vendor delivers already-packed pouches; the floor does only a light receive + incoming
+// QC, then carton + dispatch. Reuses the inbound steps + the box/dispatch tail.
+const INBOUND_STEPS = outsourcedWorkflow.filter(t => t.stage === 'inbound')
+const BOX_CARTON = flourWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
+const DISPATCH_TASK = flourWorkflow.find(t => t.taskType === 'dispatcher_dispatch')!
+
+export const repackWorkflow: TaskTemplate[] = [
+  ...INBOUND_STEPS,
+  { ...BOX_CARTON, dependsOn: ['qm_incoming_goods_check'] }, // carton follows the incoming check
+  { ...DISPATCH_TASK }, // already depends on packer_box_and_carton
+]
+
+export type ProductionMode = 'in_house' | 'outsourced' | 'repack'
+
+// Pick the task-graph template for a job's production mode. In-house milling is the same workflow
+// across product categories (spice/mix mill like flour); product specifics live in ProductConfig.
+export function workflowFor(mode: ProductionMode): TaskTemplate[] {
+  if (mode === 'outsourced') return outsourcedWorkflow
+  if (mode === 'repack') return repackWorkflow
+  return flourWorkflow
+}

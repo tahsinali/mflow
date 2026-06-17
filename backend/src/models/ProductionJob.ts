@@ -13,7 +13,8 @@ const ProductionJobSchema = new mongoose.Schema({
   },
   priority: { type: String, enum: ['urgent', 'normal', 'low'], default: 'normal' },
   rushClamped: { type: Boolean, default: false }, // true if any stage's due date clamped to today
-  outsourced: { type: Boolean, default: false },  // vendor delivers ready-to-pack flour; bypass mill/sieve
+  outsourced: { type: Boolean, default: false },  // back-compat mirror of productionMode === 'outsourced'
+  productionMode: { type: String, enum: ['in_house', 'outsourced', 'repack'], default: 'in_house' },
   deliveryDeadline: { type: Date, required: true },
   plannedDate: Date,
   plannedEquipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },

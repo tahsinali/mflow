@@ -1,0 +1,114 @@
+import Anthropic from '@anthropic-ai/sdk'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import ProductConfig from '../models/ProductConfig'
+import { emitFlag } from './flags'
+import type { ProductionMode } from '../workflows/flour'
+import { modeForDescription } from '../config/productionModes'
+
+export type PackForm = 'pouch' | 'jar' | 'carton'
+
+// Pure: pull pack size (grams) + form from a (often mangled) PO line description.
+// Handles "1 kg", "1kg", "5kg", "100g", "400.0 g", and the broken NOICE form "5.0 k g".
+export function parsePackSize(description: string): { grams: number | null; form: PackForm } {
+  const s = description.toLowerCase()
+  const form: PackForm = /\bjar\b/.test(s) ? 'jar' : 'pouch'
+  // Repair the broken "<num> k g" → "<num>kg" so the kg matcher catches it.
+  const norm = s.replace(/(\d[\d.]*)\s*k\s*g\b/g, '$1kg')
+  const kg = [...norm.matchAll(/(\d+(?:\.\d+)?)\s*kg\b/g)]
+  const g = [...norm.matchAll(/(\d+(?:\.\d+)?)\s*g\b/g)]
+  let grams: number | null = null
+  if (kg.length) grams = Math.round(parseFloat(kg[kg.length - 1][1]) * 1000)
+  else if (g.length) grams = Math.round(parseFloat(g[g.length - 1][1]))
+  return { grams, form }
+}
+
+export interface ProposedMapping {
+  grainVariety: string | null
+  productLabel: string
+  packSizeGrams: number | null
+  packForm: PackForm
+  productionMode: ProductionMode
+}
+
+// Propose internal fields for an unknown SKU from its description. Pack size/form come from the
+// pure parser; grain variety + mode come from Claude (degrades to a safe heuristic with no key).
+export async function proposeMapping(description: string): Promise<ProposedMapping> {
+  const { grams, form } = parsePackSize(description)
+  const configMode = modeForDescription(description) // config wins over the LLM when it matches
+  const fallback: ProposedMapping = {
+    grainVariety: null, productLabel: description.trim().replace(/\s+/g, ' ').slice(0, 80),
+    packSizeGrams: grams, packForm: form, productionMode: configMode ?? 'in_house',
+  }
+  const apiKey = process.env.ANTHROPIC_API_KEY
+  if (!apiKey) return fallback
+
+  const prompt = `You map a flour-mill purchase-order line to internal production fields.
+Return ONLY a JSON object: {"grainVariety": string|null, "productLabel": string, "productionMode": "in_house"|"outsourced"|"repack"}.
+Rules:
+- grainVariety = the milled grain, lowercase hyphenated (e.g. "sharbati","ragi","khapli","wheat","bajra","jowar","multigrain","besan","maida","sooji"); null for non-milled items.
+- productionMode: "in_house" for milled atta/flour we grind; "outsourced" for ground spices (haldi/turmeric, chili, coriander/dhaniya, garam masala) a vendor grinds; "repack" for bought-and-repacked items we only carton (makhana, sattu, chilla/pancake mixes).
+- productLabel = a short clean name, e.g. "Sharbati Atta".
+PO line description (may be garbled): "${description.replace(/"/g, "'")}"`
+
+  try {
+    const client = new Anthropic({ apiKey })
+    const resp = await client.messages.create({
+      model: 'claude-opus-4-8', max_tokens: 200,
+      messages: [{ role: 'user', content: prompt }],
+    })
+    const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')
+    const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
+    const llmMode: ProductionMode = ['in_house', 'outsourced', 'repack'].includes(json.productionMode) ? json.productionMode : 'in_house'
+    return {
+      grainVariety: json.grainVariety ?? null,
+      productLabel: (json.productLabel as string)?.trim() || fallback.productLabel,
+      packSizeGrams: grams, packForm: form,
+      productionMode: configMode ?? llmMode, // config rule wins; else Claude's guess
+    }
+  } catch (e) {
+    console.error('[sku propose] LLM failed, using heuristic', e)
+    return fallback
+  }
+}
+
+export async function lookupMapping(orgId: string, clientGstin: string, clientSku: string) {
+  return ClientSkuMapping.findOne({ orgId, clientGstin, clientSku })
+}
+
+// In-house jobs need a ProductConfig (kg/drum, PSD) for the variety; outsourced/repack don't.
+export async function needsProductConfig(orgId: string, grainVariety: string | null, mode: ProductionMode): Promise<boolean> {
+  if (mode !== 'in_house' || !grainVariety) return false
+  const cfg = await ProductConfig.findOne({ orgId, productKey: grainVariety })
+  return !cfg
+}
+
+// Resolve one PO line: confirmed mapping → return it; otherwise propose, upsert a pending mapping,
+// and emit new_sku (+ needs_product_config when a new in-house variety has no ProductConfig).
+export async function determineLine(
+  orgId: string, clientGstin: string, clientName: string, clientSku: string, description: string,
+): Promise<{ mapping: any; isNew: boolean }> {
+  const existing = await lookupMapping(orgId, clientGstin, clientSku)
+  if (existing && existing.get('status') === 'confirmed') return { mapping: existing, isNew: false }
+
+  const proposed = await proposeMapping(description)
+  const mapping = await ClientSkuMapping.findOneAndUpdate(
+    { orgId, clientGstin, clientSku },
+    { $set: { clientName, ...proposed, status: 'pending' } },
+    { upsert: true, new: true },
+  )
+  await emitFlag({
+    orgId, type: 'new_sku', severity: 'warning', source: 'po_ingestion',
+    audience: ['ops_manager', 'plant_manager'],
+    message: `New SKU needs confirmation: ${clientName} ${clientSku} → ${proposed.productLabel}`,
+    payload: { clientGstin, clientSku },
+  })
+  if (await needsProductConfig(orgId, proposed.grainVariety, proposed.productionMode)) {
+    await emitFlag({
+      orgId, type: 'needs_product_config', severity: 'warning', source: 'po_ingestion',
+      audience: ['quality_manager', 'plant_manager'],
+      message: `New variety needs product config (kg/drum, PSD): ${proposed.grainVariety}`,
+      payload: { grainVariety: proposed.grainVariety },
+    })
+  }
+  return { mapping, isNew: true }
+}

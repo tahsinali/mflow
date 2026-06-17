@@ -8,13 +8,15 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "check:adc": "ts-node src/check-adc.ts",
-    "test": "ts-node src/test-scheduling.ts && ts-node src/test-purge-cleanup.ts && ts-node src/test-stock.ts",
+    "check:anthropic": "ts-node src/check-anthropic.ts",
+    "test": "ts-node src/test-scheduling.ts && ts-node src/test-purge-cleanup.ts && ts-node src/test-stock.ts && ts-node src/test-flags.ts && ts-node src/test-workflow.ts && ts-node src/test-sku.ts && ts-node src/test-po-dedup.ts",
     "preflight": "npm run check:adc && npm test"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.104.2",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
