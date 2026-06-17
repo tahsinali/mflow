@@ -62,6 +62,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     leadTimeOffsetDays: s?.leadTimeOffsetDays ?? DEFAULT_OFFSETS,
     weeklyOffDays: s?.weeklyOffDays ?? [0],
     holidays: s?.holidays ?? [],
+    stockHorizonDays: s?.stockHorizonDays ?? 3,
   })
 })
 
@@ -95,6 +96,11 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'invalid_holidays' })
     }
     set['settings.holidays'] = body.holidays
+  }
+  if (body.stockHorizonDays !== undefined) {
+    const h = Number(body.stockHorizonDays)
+    if (!Number.isInteger(h) || h < 1 || h > 30) return res.status(400).json({ error: 'invalid_horizon' })
+    set['settings.stockHorizonDays'] = h
   }
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
 

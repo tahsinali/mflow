@@ -5,6 +5,7 @@ import ProtectedRoute from './auth/ProtectedRoute'
 import TaskQueue from './tasks/TaskQueue'
 import ProductConfigPage from './config/ProductConfigPage'
 import SystemAdminPage from './admin/SystemAdminPage'
+import StockView from './stock/StockView'
 
 function RoleRouter() {
   const { user } = useAuth()
@@ -51,6 +52,7 @@ export default function App() {
           <Route path="/dashboard" element={<ProtectedRoute><PlaceholderPage title="Plant Manager Dashboard" /></ProtectedRoute>} />
           <Route path="/config" element={<ProtectedRoute><ProductConfigPage /></ProtectedRoute>} />
           <Route path="/admin" element={<ProtectedRoute><SystemAdminPage /></ProtectedRoute>} />
+          <Route path="/stock" element={<ProtectedRoute><StockView /></ProtectedRoute>} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

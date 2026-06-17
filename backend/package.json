@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "check:adc": "ts-node src/check-adc.ts",
-    "test": "ts-node src/test-scheduling.ts && ts-node src/test-purge-cleanup.ts",
+    "test": "ts-node src/test-scheduling.ts && ts-node src/test-purge-cleanup.ts && ts-node src/test-stock.ts",
     "preflight": "npm run check:adc && npm test"
   },
   "keywords": [],
