@@ -20,6 +20,7 @@ const PoLineSchema = new mongoose.Schema({
 
 const PoDraftSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
+  contentHash: { type: String, index: true }, // sha256 of the uploaded file — duplicate guard
   poNumber: { type: String },
   clientName: { type: String },
   clientGstin: { type: String },

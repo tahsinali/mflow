@@ -2,25 +2,38 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiPost } from '../api/client'
 
+interface Blocked { poNumber?: string; jobCount?: number }
+
 export default function PoUploadPage() {
   const nav = useNavigate()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [blocked, setBlocked] = useState<Blocked | null>(null)
+  const [pending, setPending] = useState<string | null>(null) // base64 held for a force re-upload
 
-  const onFile = async (file: File) => {
-    setBusy(true); setErr(null)
+  const upload = async (dataBase64: string, force: boolean) => {
+    setBusy(true); setErr(null); setBlocked(null)
     try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader()
-        r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
-        r.onerror = reject
-        r.readAsDataURL(file)
-      })
-      const draft = await apiPost<{ _id: string }>('/po/upload', { dataBase64 })
+      const draft = await apiPost<{ _id: string }>('/po/upload', { dataBase64, force })
       nav(`/po/review/${draft._id}`)
-    } catch {
+    } catch (e: any) {
+      try {
+        const body = JSON.parse(e?.message ?? '{}')
+        if (body.error === 'po_already_created') { setBlocked({ poNumber: body.poNumber, jobCount: body.jobCount }); return }
+      } catch { /* not JSON */ }
       setErr("Couldn't parse the PO. Check it's a text PDF, the Anthropic key is set, and the backend is connected.")
     } finally { setBusy(false) }
+  }
+
+  const onFile = async (file: File) => {
+    const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const r = new FileReader()
+      r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
+      r.onerror = reject
+      r.readAsDataURL(file)
+    })
+    setPending(dataBase64)
+    upload(dataBase64, false)
   }
 
   return (
@@ -38,6 +51,19 @@ export default function PoUploadPage() {
         </label>
         {err && <p className="text-xs text-red-600 mt-3">{err}</p>}
       </div>
+
+      {blocked && (
+        <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 text-sm">
+          <p className="text-amber-900 font-semibold">Already ingested</p>
+          <p className="text-xs text-amber-800 mt-1">
+            <b>{blocked.poNumber}</b> was already ingested and {blocked.jobCount} job{blocked.jobCount === 1 ? '' : 's'} created.
+            Re-ingesting will create them <b>again</b> — only do this for a revised PO.
+          </p>
+          <button onClick={() => pending && upload(pending, true)} disabled={busy}
+            className="mt-2 text-xs font-semibold text-white bg-amber-600 rounded px-3 py-1.5 disabled:opacity-50">
+            Re-ingest anyway (revised PO)</button>
+        </div>
+      )}
     </div>
   )
 }

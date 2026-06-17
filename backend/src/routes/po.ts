@@ -5,6 +5,7 @@ import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import { requireAuth } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
+import { pdfHash, dedupAction } from '../services/poDedup'
 import { determineLine } from '../services/skuDetermination'
 import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
@@ -28,9 +29,36 @@ router.post('/upload', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   const dataBase64 = String(req.body?.dataBase64 ?? '')
   if (!dataBase64) return res.status(400).json({ error: 'pdf_required' })
+  const force = req.body?.force === true
   const orgId = res.locals.orgId
+
+  const blocked = (d: any) => res.status(409).json({
+    error: 'po_already_created', poNumber: d.get('poNumber'),
+    jobCount: (d.get('createdJobIds') as any[])?.length ?? 0,
+    createdAt: d.get('updatedAt'), draftId: String(d._id),
+  })
+
   try {
+    // 1) Identical-file guard (pre-parse, avoids a needless Claude call).
+    const contentHash = pdfHash(dataBase64)
+    const byHash = await PoDraft.findOne({ orgId, contentHash }).sort({ createdAt: -1 })
+    if (byHash) {
+      const act = dedupAction(byHash.get('status'), force)
+      if (act === 'block') return blocked(byHash)
+      if (act === 'use_existing') return res.json(byHash)
+    }
+
     const parsed = await parsePoPdf(dataBase64)
+
+    // 2) Same PO-number guard (post-parse — catches the same PO re-exported as a different file).
+    if (parsed.poNumber && !force) {
+      const byPo = await PoDraft.findOne({ orgId, poNumber: parsed.poNumber }).sort({ createdAt: -1 })
+      if (byPo) {
+        const act = dedupAction(byPo.get('status'), false)
+        if (act === 'block') return blocked(byPo)
+        if (act === 'use_existing') return res.json(byPo)
+      }
+    }
 
     const lines = []
     for (const l of parsed.lines) {
@@ -54,7 +82,7 @@ router.post('/upload', requireAuth, async (req, res) => {
     const dispatch = poExpiryDate ?? deliveryDate
     const rush = isRush(dispatch)
     const draft = await PoDraft.create({
-      orgId, poNumber: parsed.poNumber, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
+      orgId, contentHash, poNumber: parsed.poNumber, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
       deliveryDate, poExpiryDate, rush, lines, createdBy: res.locals.uid,
     })
 
