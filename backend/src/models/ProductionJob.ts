@@ -27,6 +27,7 @@ const ProductionJobSchema = new mongoose.Schema({
   batchCodePhotoUrl: String,
   clientName: String,
   poNumber: String,
+  clientSku: String,
   grainVariety: String,
   materialLots: [{
     materialLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialLot' },

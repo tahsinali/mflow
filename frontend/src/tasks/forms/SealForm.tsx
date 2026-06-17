@@ -10,7 +10,7 @@ const CHECKS = ['Seal intact across pouches', 'No leaks / open seams', 'Seal str
 export default function SealForm({ task, onSubmit, loading }: TaskFormProps) {
   const jobId = task.jobId?._id ?? ''
   const target = task.jobId?.targetUnits ?? null
-  const productSku = task.jobId?.product ?? undefined
+  const productSku = task.jobId?.clientSku ?? undefined
   const [checks, setChecks] = useState<Record<string, boolean>>(priorChecks(priorBag(task)))
   const [total, setTotal] = useState(0)
   const complete = () => { if (!confirmOnTargetMismatch(total, target)) return; onSubmit({ checks, total, method: 'seal_logger' }) }

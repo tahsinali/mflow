@@ -196,6 +196,7 @@ router.post('/:id/create', requireAuth, async (req, res) => {
         deliveryDeadline: (draft.get('poExpiryDate') ?? draft.get('deliveryDate')) as Date,
         clientName: draft.get('clientName'),
         poNumber: draft.get('poNumber'),
+        clientSku: line.clientSku,
         grainVariety: line.grainVariety,
         packSizeGrams: packG, targetUnits: Number(line.qty), packForm: line.packForm,
         productionMode: line.productionMode,

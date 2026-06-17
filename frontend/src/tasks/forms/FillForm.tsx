@@ -6,7 +6,7 @@ import { confirmOnTargetMismatch } from './targetWarn'
 export default function FillForm({ task, onSubmit, loading }: TaskFormProps) {
   const jobId = task.jobId?._id ?? ''
   const target = task.jobId?.targetUnits ?? null
-  const productSku = task.jobId?.product ?? undefined
+  const productSku = task.jobId?.clientSku ?? undefined
   const [total, setTotal] = useState(0)
   const complete = () => { if (!confirmOnTargetMismatch(total, target)) return; onSubmit({ total, method: 'fill_logger' }) }
 
