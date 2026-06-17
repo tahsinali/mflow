@@ -3,7 +3,7 @@ import { apiGet, apiPost, apiPatch } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
 interface Job { _id: string; product: string; holdReason?: string; qty?: number; unit?: string; clientName?: string; expiryDate?: string }
-type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number }; weeklyOffDays: number[]; holidays: string[] }
+type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[] }
 
 const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
 const jobMetaLine = (j: Job) => [
@@ -113,8 +113,8 @@ export default function SystemAdminPage() {
           <p className="font-semibold">Scheduling · lead times</p>
           <p className="text-xs text-gray-600 mt-1 mb-3">Working days before dispatch each stage is due. Drives backward-scheduled task due dates for new jobs.</p>
 
-          <div className="grid grid-cols-4 gap-2 mb-4">
-            {(['milling', 'sieving', 'packing', 'dispatch'] as const).map((k) => (
+          <div className="grid grid-cols-5 gap-2 mb-4">
+            {(['milling', 'sieving', 'packing', 'dispatch', 'inbound'] as const).map((k) => (
               <label key={k} className="text-center border border-gray-200 rounded-lg p-2">
                 <span className="block text-xs font-medium capitalize">{k}</span>
                 <span className="text-gray-400">−</span>

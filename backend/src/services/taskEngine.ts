@@ -3,15 +3,18 @@ import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
 import PackTally from '../models/PackTally'
 import Dispatch from '../models/Dispatch'
-import { flourWorkflow, TaskTemplate } from '../workflows/flour'
+import { flourWorkflow, outsourcedWorkflow, TaskTemplate } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
+import StockAdjustment from '../models/StockAdjustment'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
   // Intermediate Goods Quality Check — the sole pre-packing quality gate (QC Gate 1 removed).
   'qm_flour_moisture_test',
+  // Outsourced flow: incoming-goods inspection is the pre-packing gate (replaces the above).
+  'qm_incoming_goods_check',
   // Packing-line quality gates: a fail quarantines the job (qc_hold).
   'qm_metal_detection',
   'qm_qc_gate_2',
@@ -26,17 +29,21 @@ const CONSOLIDATABLE_TASK_TYPES = new Set([
   'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
 ])
 
+// In-house milling is identical across categories — spice/mix run the same flour workflow.
 const workflowMap: Record<string, TaskTemplate[]> = {
   flour: flourWorkflow,
+  spice: flourWorkflow,
+  mix: flourWorkflow,
 }
 
 export async function createTasksForJob(jobId: string, orgId: string, productCategory: string) {
-  const template = workflowMap[productCategory]
-  if (!template) throw new Error(`No workflow for category: ${productCategory}`)
-
   // Backward-schedule per-stage due dates from the job's dispatch date (deliveryDeadline).
   const job = await ProductionJob.findById(jobId)
   const org = await Organization.findOne({ slug: orgId })
+
+  // Outsourced jobs bypass milling/sieving; everyone else runs the in-house workflow for the category.
+  const template = job?.get('outsourced') ? outsourcedWorkflow : workflowMap[productCategory]
+  if (!template) throw new Error(`No workflow for category: ${productCategory}`)
   const s = org?.get('settings') as any
   let dueByStage: Record<string, Date> | null = null
   let rushClamped = false
@@ -205,6 +212,20 @@ async function applyCompletionEffects(
       batchCodeReleasedAt: now,
       batchCodeApproved: true,
     })
+  }
+
+  // Outsourced receipt: the received flour enters the shared intermediate-goods stock for the
+  // variety, tagged as outsourced (a +adjustment, since there is no in-house sieving for it).
+  if (task.taskType === 'inventory_receive_goods') {
+    const receivedKg = Number((completionData as Record<string, unknown>).receivedKg)
+    const job = await ProductionJob.findById(task.jobId).select('grainVariety orgId')
+    const variety = job?.get('grainVariety') as string | undefined
+    if (variety && Number.isFinite(receivedKg) && receivedKg > 0) {
+      await StockAdjustment.create({
+        orgId: task.orgId, grainVariety: variety, deltaKg: receivedKg,
+        reason: 'outsourced_receipt', source: 'outsourced', createdBy: userId,
+      })
+    }
   }
 
   // Quality gate: a failing gating task quarantines the job and halts the chain.

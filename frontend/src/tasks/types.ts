@@ -12,6 +12,7 @@ export interface Task {
     milledTotalKg?: number
     packedUnits?: number; cartonCount?: number; packedTotalKg?: number
     rushClamped?: boolean
+    outsourced?: boolean
   } | null
   completionData: Record<string, unknown>
 }

@@ -1,4 +1,4 @@
-export type Stage = 'milling' | 'sieving' | 'packing' | 'dispatch'
+export type Stage = 'milling' | 'sieving' | 'packing' | 'dispatch' | 'inbound'
 
 export interface TaskTemplate {
   taskType: string
@@ -44,4 +44,16 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 27, dependsOn: ['qm_qc_gate_2'], displayName: 'Box & Carton', stage: 'packing' },
   // Dispatch
   { taskType: 'dispatcher_dispatch', roleRequired: 'dispatcher', sequence: 28, dependsOn: ['packer_box_and_carton'], displayName: 'Dispatch', stage: 'dispatch' },
+]
+
+// Outsourced flow: vendor delivers ready-to-pack flour, so milling/sieving/grain-inspection are
+// bypassed. Reuses the packing+dispatch slice (DRY) behind two inbound steps; the only rewire is
+// batch code now following the incoming-goods check instead of the (absent) intermediate check.
+const PACKING_AND_DISPATCH = flourWorkflow.filter(t => t.stage === 'packing' || t.stage === 'dispatch')
+
+export const outsourcedWorkflow: TaskTemplate[] = [
+  { taskType: 'inventory_receive_goods', roleRequired: 'inventory_manager', sequence: 1, dependsOn: [], displayName: 'Receive Outsourced Goods', stage: 'inbound' },
+  { taskType: 'qm_incoming_goods_check', roleRequired: 'quality_manager', sequence: 2, dependsOn: ['inventory_receive_goods'], displayName: 'Incoming Goods Inspection', stage: 'inbound' },
+  ...PACKING_AND_DISPATCH.map(t =>
+    t.taskType === 'qm_release_batch_code' ? { ...t, dependsOn: ['qm_incoming_goods_check'] } : t),
 ]

@@ -35,7 +35,7 @@ export function subtractWorkingDays(dispatch: Date | string, n: number, cfg: Wor
 }
 
 export interface SchedulingSettings {
-  leadTimeOffsetDays: Record<Stage, number>
+  leadTimeOffsetDays: Partial<Record<Stage, number>>
   weeklyOffDays: number[]
   holidays: string[]
 }
@@ -48,7 +48,7 @@ export function computeStageDueDates(
 ): { dueByStage: Record<Stage, Date>; rushClamped: boolean } {
   const cfg: WorkingDayConfig = { weeklyOffDays: settings.weeklyOffDays, holidays: settings.holidays }
   const todayNoon = toUtcNoon(today)
-  const stages: Stage[] = ['milling', 'sieving', 'packing', 'dispatch']
+  const stages: Stage[] = ['milling', 'sieving', 'packing', 'dispatch', 'inbound']
   const dueByStage = {} as Record<Stage, Date>
   let rushClamped = false
   for (const stage of stages) {

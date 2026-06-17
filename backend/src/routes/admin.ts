@@ -52,7 +52,7 @@ router.post('/purge-test-data', requireAuth, async (_req, res) => {
   }
 })
 
-const DEFAULT_OFFSETS = { milling: 2, sieving: 2, packing: 1, dispatch: 0 }
+const DEFAULT_OFFSETS = { milling: 2, sieving: 2, packing: 1, dispatch: 0, inbound: 2 }
 
 router.get('/scheduling-config', requireAuth, async (_req, res) => {
   if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
@@ -75,13 +75,13 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
 
   if (body.leadTimeOffsetDays) {
     const o = body.leadTimeOffsetDays
-    for (const k of ['milling', 'sieving', 'packing', 'dispatch']) {
+    for (const k of ['milling', 'sieving', 'packing', 'dispatch', 'inbound']) {
       const v = Number(o[k])
       if (!Number.isInteger(v) || v < 0 || v > 30) return res.status(400).json({ error: 'invalid_offset' })
     }
     set['settings.leadTimeOffsetDays'] = {
       milling: Number(o.milling), sieving: Number(o.sieving),
-      packing: Number(o.packing), dispatch: Number(o.dispatch),
+      packing: Number(o.packing), dispatch: Number(o.dispatch), inbound: Number(o.inbound),
     }
   }
   if (body.weeklyOffDays) {
