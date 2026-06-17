@@ -27,6 +27,9 @@ router.post('/', requireAuth, async (req, res) => {
       poNumber?: string
       grainVariety?: string
       outsourced?: boolean
+      packSizeGrams?: number
+      targetUnits?: number
+      packForm?: 'pouch' | 'jar'
     }
 
     const {
@@ -42,6 +45,9 @@ router.post('/', requireAuth, async (req, res) => {
       poNumber,
       grainVariety,
       outsourced,
+      packSizeGrams,
+      targetUnits,
+      packForm,
     } = req.body as JobCreateBody
 
     // Validate plannedEquipmentId belongs to this org if provided
@@ -68,6 +74,9 @@ router.post('/', requireAuth, async (req, res) => {
       clientName,
       poNumber,
       grainVariety,
+      packSizeGrams,
+      targetUnits,
+      packForm,
       // Default: spice is outsourced (vendor mills/sieves); flour/mix in-house. Explicit value wins.
       outsourced: outsourced ?? (productCategory === 'spice'),
       orgId: res.locals.orgId,
