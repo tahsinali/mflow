@@ -107,7 +107,7 @@ router.get('/needs-bom', requireAuth, async (_req, res) => {
     const items = flags.map(f => ({
       clientSku: (f.payload as any)?.clientSku as string,
       message: f.message,
-    }))
+    })).filter(i => i.clientSku)
     res.json({ items })
   } catch (err) {
     console.error('[materials needs-bom]', err)
@@ -135,7 +135,7 @@ router.put('/bom/:sku', requireAuth, async (req, res) => {
       ({ materialId: l.materialId, qty: Number(l.qty) || 0, isDefault: l.isDefault !== false }))
     await MaterialBom.findOneAndUpdate(
       { orgId: res.locals.orgId, productSku: req.params.sku },
-      { lines, updatedBy: res.locals.uid },
+      { $set: { lines, updatedBy: res.locals.uid } },
       { upsert: true },
     )
     await SystemFlag.updateMany(
