@@ -3,7 +3,7 @@ import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
 import PackTally from '../models/PackTally'
 import Dispatch from '../models/Dispatch'
-import { flourWorkflow, outsourcedWorkflow, TaskTemplate } from '../workflows/flour'
+import { workflowFor, ProductionMode } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import StockAdjustment from '../models/StockAdjustment'
@@ -29,21 +29,16 @@ const CONSOLIDATABLE_TASK_TYPES = new Set([
   'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
 ])
 
-// In-house milling is identical across categories — spice/mix run the same flour workflow.
-const workflowMap: Record<string, TaskTemplate[]> = {
-  flour: flourWorkflow,
-  spice: flourWorkflow,
-  mix: flourWorkflow,
-}
-
 export async function createTasksForJob(jobId: string, orgId: string, productCategory: string) {
   // Backward-schedule per-stage due dates from the job's dispatch date (deliveryDeadline).
   const job = await ProductionJob.findById(jobId)
   const org = await Organization.findOne({ slug: orgId })
 
-  // Outsourced jobs bypass milling/sieving; everyone else runs the in-house workflow for the category.
-  const template = job?.get('outsourced') ? outsourcedWorkflow : workflowMap[productCategory]
-  if (!template) throw new Error(`No workflow for category: ${productCategory}`)
+  // Production mode selects the task graph (in-house mill / outsourced / repack). Fall back to the
+  // legacy `outsourced` boolean for any job created before productionMode existed.
+  const mode: ProductionMode =
+    (job?.get('productionMode') as ProductionMode) ?? (job?.get('outsourced') ? 'outsourced' : 'in_house')
+  const template = workflowFor(mode)
   const s = org?.get('settings') as any
   let dueByStage: Record<string, Date> | null = null
   let rushClamped = false
