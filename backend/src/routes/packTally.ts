@@ -70,7 +70,7 @@ router.post('/', requireAuth, async (req, res) => {
       addedBy: res.locals.uid,
     })
     const used = Array.isArray(req.body.materialsUsed) ? req.body.materialsUsed : []
-    if (used.length && tally.count > 0) {
+    if (fields.taskType === 'packer_fill_pouches' && used.length && tally.count > 0) {
       const deltas = consumptionDeltas(used.map((u: any) =>
         ({ materialId: String(u.materialId), qtyPerUnit: Number(u.qtyPerUnit) })), tally.count)
       await MaterialLedger.insertMany(deltas.map(d => ({

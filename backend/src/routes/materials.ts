@@ -168,31 +168,22 @@ router.post('/scrap', requireAuth, async (req, res) => {
   }
 })
 
-// POST /materials/flag-low — body-based variant (materialId in req.body); any authenticated staff.
-// Registered before /:id/flag-low so the literal path wins over the param route.
-router.post('/flag-low', requireAuth, async (req, res) => {
-  try {
-    const m = await PackingMaterial.findOne({ _id: req.body.materialId, orgId: res.locals.orgId }).lean()
-    if (!m) return res.status(404).json({ error: 'materials_not_found' })
-    await SystemFlag.create({
-      orgId: res.locals.orgId, type: 'low_stock', severity: 'warning',
-      audience: ['inventory_manager', 'plant_manager'],
-      message: `Low stock flagged: ${m.name}`, source: 'packing_materials',
-      payload: { materialId: String(m._id) }, createdBy: res.locals.uid,
-    })
-    res.json({ ok: true })
-  } catch (err) {
-    console.error('[materials flag-low]', err)
-    res.status(400).json({ error: 'materials_flag_failed' })
-  }
-})
-
-// POST /materials/:id/flag-low — frontend sends materialId in URL; any authenticated staff.
+// POST /materials/:id/flag-low — any authenticated staff can flag a material as low.
+const ALL_STAFF_ROLES = [
+  'plant_manager', 'ops_manager', 'quality_manager', 'supervisor',
+  'miller', 'inventory_manager', 'siever', 'packer', 'dispatcher',
+]
 router.post('/:id/flag-low', requireAuth, async (req, res) => {
+  if (!ALL_STAFF_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const materialId = req.params.id
     const m = await PackingMaterial.findOne({ _id: materialId, orgId: res.locals.orgId }).lean()
     if (!m) return res.status(404).json({ error: 'materials_not_found' })
+    const existing = await SystemFlag.findOne({
+      orgId: res.locals.orgId, type: 'low_stock', status: 'open',
+      'payload.materialId': String(m._id),
+    })
+    if (existing) return res.json({ ok: true, deduped: true })
     await SystemFlag.create({
       orgId: res.locals.orgId, type: 'low_stock', severity: 'warning',
       audience: ['inventory_manager', 'plant_manager'],
