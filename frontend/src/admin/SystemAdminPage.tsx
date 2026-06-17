@@ -69,6 +69,7 @@ export default function SystemAdminPage() {
       <a href="/jobs/new" className="text-sm text-blue-600">+ Create Job</a>
       <a href="/config" className="text-sm text-blue-600 ml-3">→ Product Config</a>
       <a href="/stock" className="text-sm text-blue-600 ml-3">→ Stock</a>
+      <a href="/sku-catalog" className="text-sm text-blue-600 ml-3">→ SKU Catalog</a>
 
       <div className="bg-amber-50 border-l-4 border-l-amber-400 rounded-lg p-4">
         <p className="font-semibold text-amber-800">Mode: PILOT</p>
