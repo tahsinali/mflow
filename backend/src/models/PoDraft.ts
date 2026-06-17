@@ -1,0 +1,35 @@
+import mongoose from 'mongoose'
+
+// A parsed PO held for human review before jobs are created. Each line carries the determined
+// mapping (editable) and, after creation, the resulting jobId.
+const PoLineSchema = new mongoose.Schema({
+  clientSku: { type: String, required: true },
+  description: { type: String },
+  qty: { type: Number, required: true },        // units ordered
+  hsn: { type: String },
+  // determined / editable mapping fields:
+  grainVariety: { type: String, default: null },
+  productLabel: { type: String },
+  packSizeGrams: { type: Number },
+  packForm: { type: String, enum: ['pouch', 'jar', 'carton'], default: 'pouch' },
+  productionMode: { type: String, enum: ['in_house', 'outsourced', 'repack'], default: 'in_house' },
+  mappingId: { type: mongoose.Schema.Types.ObjectId, ref: 'ClientSkuMapping' },
+  isNew: { type: Boolean, default: false },     // SKU was new (needs confirmation)
+  jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
+}, { _id: false })
+
+const PoDraftSchema = new mongoose.Schema({
+  orgId: { type: String, required: true, index: true },
+  poNumber: { type: String },
+  clientName: { type: String },
+  clientGstin: { type: String },
+  deliveryDate: { type: Date },   // dispatch date — editable, drives scheduling
+  poExpiryDate: { type: Date },   // editable
+  rush: { type: Boolean, default: false },
+  status: { type: String, enum: ['review', 'created', 'discarded'], default: 'review' },
+  lines: { type: [PoLineSchema], default: [] },
+  createdJobIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' }],
+  createdBy: { type: String, required: true },
+}, { timestamps: true })
+
+export default mongoose.model('PoDraft', PoDraftSchema)

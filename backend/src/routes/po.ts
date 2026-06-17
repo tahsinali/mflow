@@ -1,0 +1,186 @@
+import { Router } from 'express'
+import PoDraft from '../models/PoDraft'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import ProductionJob from '../models/ProductionJob'
+import Organization from '../models/Organization'
+import { requireAuth } from '../middleware/auth'
+import { parsePoPdf } from '../services/poParse'
+import { determineLine } from '../services/skuDetermination'
+import { createTasksForJob } from '../services/taskEngine'
+import { emitFlag } from '../services/flags'
+
+const router = Router()
+const MANAGER_ROLES = ['plant_manager', 'ops_manager']
+const MODES = ['in_house', 'outsourced', 'repack']
+const FORMS = ['pouch', 'jar', 'carton']
+
+// Delivery today or tomorrow → rush (upstream stages will clamp via backward-scheduling).
+function isRush(d: Date | null): boolean {
+  if (!d) return false
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1)
+  const day = new Date(d); day.setHours(0, 0, 0, 0)
+  return day.getTime() <= tomorrow.getTime()
+}
+
+// Upload + parse a PO PDF (base64), determine each line, and hold a review draft.
+router.post('/upload', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const dataBase64 = String(req.body?.dataBase64 ?? '')
+  if (!dataBase64) return res.status(400).json({ error: 'pdf_required' })
+  const orgId = res.locals.orgId
+  try {
+    const parsed = await parsePoPdf(dataBase64)
+
+    const lines = []
+    for (const l of parsed.lines) {
+      const { mapping, isNew } = await determineLine(orgId, parsed.clientGstin, parsed.clientName, l.clientSku, l.description)
+      lines.push({
+        clientSku: l.clientSku, description: l.description, qty: l.qty, hsn: l.hsn ?? undefined,
+        grainVariety: mapping.get('grainVariety'),
+        productLabel: mapping.get('productLabel'),
+        packSizeGrams: mapping.get('packSizeGrams'),
+        packForm: mapping.get('packForm'),
+        productionMode: mapping.get('productionMode'),
+        mappingId: mapping._id,
+        isNew,
+      })
+    }
+
+    const deliveryDate = parsed.deliveryDate ? new Date(parsed.deliveryDate) : null
+    const rush = isRush(deliveryDate)
+    const draft = await PoDraft.create({
+      orgId, poNumber: parsed.poNumber, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
+      deliveryDate, poExpiryDate: parsed.poExpiryDate ? new Date(parsed.poExpiryDate) : null,
+      rush, lines, createdBy: res.locals.uid,
+    })
+
+    if (rush) {
+      await emitFlag({
+        orgId, type: 'rush_po', severity: 'critical', source: 'po_ingestion',
+        audience: ['ops_manager', 'plant_manager'],
+        message: `Rush PO ${parsed.poNumber} (${parsed.clientName}) — delivery ${parsed.deliveryDate}`,
+        payload: { poDraftId: String(draft._id) },
+      })
+    }
+    await emitFlag({
+      orgId, type: 'untrusted_po_date', severity: 'info', source: 'po_ingestion',
+      audience: ['ops_manager', 'plant_manager'],
+      message: `Review dates before creating jobs for PO ${parsed.poNumber}`,
+      payload: { poDraftId: String(draft._id) },
+    })
+
+    res.json(draft)
+  } catch (err) {
+    console.error('[po upload]', err)
+    res.status(400).json({ error: 'po_parse_failed' })
+  }
+})
+
+router.get('/', requireAuth, async (_req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const drafts = await PoDraft.find({ orgId: res.locals.orgId, status: 'review' }).sort({ createdAt: -1 }).limit(50)
+  res.json(drafts)
+})
+
+router.get('/:id', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!draft) return res.status(404).json({ error: 'not_found' })
+  res.json(draft)
+})
+
+// Edit the (untrusted) PO dates.
+router.patch('/:id', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const set: Record<string, unknown> = {}
+  if (req.body?.deliveryDate) { const d = new Date(req.body.deliveryDate); set.deliveryDate = d; set.rush = isRush(d) }
+  if (req.body?.poExpiryDate) set.poExpiryDate = new Date(req.body.poExpiryDate)
+  if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
+  const draft = await PoDraft.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' }, { $set: set }, { new: true })
+  if (!draft) return res.status(404).json({ error: 'not_found' })
+  res.json(draft)
+})
+
+// Edit one line's mapping AND write it back to the catalog as a confirmed mapping (learning).
+router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
+    if (!draft) return res.status(404).json({ error: 'not_found' })
+    const lines = draft.get('lines') as any[]
+    const idx = Number(req.params.idx)
+    const line = lines[idx]
+    if (!line) return res.status(404).json({ error: 'line_not_found' })
+
+    const b = req.body ?? {}
+    if (typeof b.grainVariety === 'string' || b.grainVariety === null) line.grainVariety = b.grainVariety
+    if (typeof b.productLabel === 'string' && b.productLabel.trim()) line.productLabel = b.productLabel.trim()
+    if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) line.packSizeGrams = n }
+    if (FORMS.includes(b.packForm)) line.packForm = b.packForm
+    if (MODES.includes(b.productionMode)) line.productionMode = b.productionMode
+    draft.markModified('lines')
+    await draft.save()
+
+    // Confirm/correct the underlying catalog mapping so future POs auto-map.
+    if (line.mappingId) {
+      await ClientSkuMapping.findOneAndUpdate(
+        { _id: line.mappingId, orgId: res.locals.orgId },
+        { $set: {
+            grainVariety: line.grainVariety, productLabel: line.productLabel, packSizeGrams: line.packSizeGrams,
+            packForm: line.packForm, productionMode: line.productionMode,
+            status: 'confirmed', confirmedBy: res.locals.uid, confirmedAt: new Date(),
+          } },
+      )
+    }
+    res.json(draft)
+  } catch (err) {
+    console.error('[po line patch]', err)
+    res.status(400).json({ error: 'po_line_update_failed' })
+  }
+})
+
+// Create one production job per line via the existing job substrate.
+router.post('/:id/create', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
+    if (!draft) return res.status(404).json({ error: 'not_found' })
+    const org = await Organization.findOne({ slug: res.locals.orgId })
+    const isTest = (org?.get('settings')?.mode ?? 'pilot') === 'pilot'
+
+    const lines = draft.get('lines') as any[]
+    const jobIds: any[] = []
+    for (const line of lines) {
+      const packG = Number(line.packSizeGrams) || 0
+      const qtyKg = (Number(line.qty) * packG) / 1000
+      const job = await ProductionJob.create({
+        orgId: res.locals.orgId,
+        product: line.productLabel || line.description?.slice(0, 60) || line.clientSku,
+        productCategory: 'flour',
+        qty: qtyKg, unit: 'kg',
+        priority: draft.get('rush') ? 'urgent' : 'normal',
+        deliveryDeadline: draft.get('deliveryDate') as Date,
+        clientName: draft.get('clientName'),
+        poNumber: draft.get('poNumber'),
+        grainVariety: line.grainVariety,
+        packSizeGrams: packG, targetUnits: Number(line.qty), packForm: line.packForm,
+        productionMode: line.productionMode,
+        outsourced: line.productionMode === 'outsourced',
+        createdBy: res.locals.uid, isTest,
+      })
+      await createTasksForJob(job._id.toString(), res.locals.orgId, 'flour')
+      line.jobId = job._id
+      jobIds.push(job._id)
+    }
+    draft.set({ status: 'created', createdJobIds: jobIds })
+    draft.markModified('lines')
+    await draft.save()
+    res.json({ ok: true, created: jobIds.length })
+  } catch (err) {
+    console.error('[po create]', err)
+    res.status(400).json({ error: 'po_create_failed' })
+  }
+})
+
+export default router
