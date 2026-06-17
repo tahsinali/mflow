@@ -35,6 +35,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const [scrapMaterialId, setScrapMaterialId] = useState('')
   const [scrapQty, setScrapQty] = useState<number | ''>('')
   const [scrapBusy, setScrapBusy] = useState(false)
+  const [wasteChanging, setWasteChanging] = useState(false) // waste material picker revealed
 
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=${taskType}`).then(setTallies).catch(() => {})
   useEffect(() => {
@@ -45,9 +46,6 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         .then(({ lines }) => {
           const defaults = lines.filter(l => l.isDefault)
           setMaterialsUsed(defaults.map(l => ({ materialId: String(l.materialId), qtyPerUnit: l.qty })))
-          if (defaults.length > 0 && !scrapMaterialId) {
-            setScrapMaterialId(String(defaults[0].materialId))
-          }
         })
         .catch(() => {})
       apiGet<{ items: Material[] }>('/materials')
@@ -59,6 +57,16 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
 
   const total = tallies.reduce((s, t) => s + t.count, 0)
   useEffect(() => { onTotalChange?.(total) }, [total]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Default the waste target to this SKU's back label (then front label, then first BOM item).
+  useEffect(() => {
+    if (scrapMaterialId || materialsUsed.length === 0 || materialCatalog.length === 0) return
+    const catOf = (id: string) => materialCatalog.find(m => m._id === id)?.category
+    const pick = materialsUsed.find(mu => catOf(mu.materialId) === 'back_label')
+      ?? materialsUsed.find(mu => catOf(mu.materialId) === 'front_label')
+      ?? materialsUsed[0]
+    if (pick) setScrapMaterialId(pick.materialId)
+  }, [materialsUsed, materialCatalog]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const add = async (name: string) => {
     if (count === '' || Number(count) <= 0) return
@@ -181,15 +189,25 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           <div className="flex items-end gap-2">
             <div className="flex-1 space-y-1">
               <label className="text-[11px] text-gray-500">Material</label>
-              <select
-                value={scrapMaterialId}
-                onChange={e => setScrapMaterialId(e.target.value)}
-                className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
-              >
-                {materialCatalog.map(m => (
-                  <option key={m._id} value={m._id}>{m.name}</option>
-                ))}
-              </select>
+              {wasteChanging ? (
+                <select
+                  value={scrapMaterialId}
+                  onChange={e => { setScrapMaterialId(e.target.value); setWasteChanging(false) }}
+                  className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
+                >
+                  {materialCatalog.map(m => (
+                    <option key={m._id} value={m._id}>{m.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <div className="flex items-center gap-2 py-1.5">
+                  <span className="text-xs text-gray-700">
+                    {materialCatalog.find(m => m._id === scrapMaterialId)?.name ?? 'Select material'}
+                  </span>
+                  <button type="button" onClick={() => setWasteChanging(true)}
+                    className="text-[11px] text-blue-600 underline whitespace-nowrap">change</button>
+                </div>
+              )}
             </div>
             <div className="w-20 space-y-1">
               <label className="text-[11px] text-gray-500">Qty</label>
