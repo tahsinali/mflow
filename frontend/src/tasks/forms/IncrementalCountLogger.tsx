@@ -3,11 +3,16 @@ import { apiGet, apiPost, apiDelete } from '../../api/client'
 
 interface Tally { _id: string; count: number; loggedByName?: string; createdAt: string }
 
+interface BomLine { materialId: string; qty: number; isDefault: boolean }
+interface Material { _id: string; name: string; category: string; unit: string }
+interface MaterialUsed { materialId: string; qtyPerUnit: number }
+
 interface Props {
   jobId: string
   taskType: string
   target: number | null
   onTotalChange?: (total: number) => void
+  productSku?: string
 }
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -15,18 +20,41 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hou
 // Poolable count logger: many workers add increments toward one shared target, each
 // entry self-stamped by tapping their name (per-entry attribution). Entries persist to
 // PackTally so progress survives reloads and the intermittent (hourly) logging cadence.
-export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange }: Props) {
+// When productSku is provided, pre-fills materialsUsed from the BOM default and lets the
+// packer swap a picked item. Also exposes a "Scrap back labels" control.
+export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange, productSku }: Props) {
   const [tallies, setTallies] = useState<Tally[]>([])
   const [roster, setRoster] = useState<string[]>([])
   const [count, setCount] = useState<number | ''>('')
   const [busy, setBusy] = useState(false)
 
+  // Material tracking state (only used when productSku is provided)
+  const [materialsUsed, setMaterialsUsed] = useState<MaterialUsed[]>([])
+  const [materialCatalog, setMaterialCatalog] = useState<Material[]>([])
+  const [scrapMaterialId, setScrapMaterialId] = useState('')
+  const [scrapQty, setScrapQty] = useState<number | ''>('')
+  const [scrapBusy, setScrapBusy] = useState(false)
+
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=${taskType}`).then(setTallies).catch(() => {})
   useEffect(() => {
     load()
     apiGet<string[]>('/users/roster').then(setRoster).catch(() => setRoster([]))
+    if (productSku) {
+      apiGet<{ lines: BomLine[] }>(`/materials/bom/${encodeURIComponent(productSku)}`)
+        .then(({ lines }) => {
+          const defaults = lines.filter(l => l.isDefault)
+          setMaterialsUsed(defaults.map(l => ({ materialId: String(l.materialId), qtyPerUnit: l.qty })))
+          if (defaults.length > 0 && !scrapMaterialId) {
+            setScrapMaterialId(String(defaults[0].materialId))
+          }
+        })
+        .catch(() => {})
+      apiGet<{ items: Material[] }>('/materials')
+        .then(({ items }) => setMaterialCatalog(items))
+        .catch(() => {})
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId, taskType])
+  }, [jobId, taskType, productSku])
 
   const total = tallies.reduce((s, t) => s + t.count, 0)
   useEffect(() => { onTotalChange?.(total) }, [total]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -34,12 +62,27 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const add = async (name: string) => {
     if (count === '' || Number(count) <= 0) return
     setBusy(true)
-    try { await apiPost('/pack-tally', { jobId, taskType, count: Number(count), loggedByName: name }); setCount(''); await load() }
+    try {
+      const body: Record<string, unknown> = { jobId, taskType, count: Number(count), loggedByName: name }
+      if (productSku && materialsUsed.length > 0) body.materialsUsed = materialsUsed
+      await apiPost('/pack-tally', body)
+      setCount('')
+      await load()
+    }
     catch (e) { console.error(e) } finally { setBusy(false) }
   }
   const del = async (id: string) => {
     setBusy(true)
     try { await apiDelete(`/pack-tally/${id}`); await load() } catch (e) { console.error(e) } finally { setBusy(false) }
+  }
+
+  const scrap = async () => {
+    if (!scrapMaterialId || scrapQty === '' || Number(scrapQty) <= 0) return
+    setScrapBusy(true)
+    try {
+      await apiPost('/materials/scrap', { materialId: scrapMaterialId, qty: Number(scrapQty), jobId })
+      setScrapQty('')
+    } catch (e) { console.error(e) } finally { setScrapBusy(false) }
   }
 
   const over = target != null && total > target
@@ -80,6 +123,31 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
             onChange={e => setCount(e.target.value === '' ? '' : Number(e.target.value))}
             className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         </label>
+
+        {productSku && materialsUsed.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-medium text-gray-500">Materials used per unit</p>
+            {materialsUsed.map((mu, i) => {
+              const mat = materialCatalog.find(m => m._id === mu.materialId)
+              return (
+                <div key={mu.materialId} className="flex items-center gap-2">
+                  <select
+                    value={mu.materialId}
+                    onChange={e => setMaterialsUsed(prev => prev.map((m, j) => j === i ? { ...m, materialId: e.target.value } : m))}
+                    className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
+                  >
+                    {mat && <option value={mat._id}>{mat.name}</option>}
+                    {materialCatalog.filter(m => m._id !== mu.materialId).map(m => (
+                      <option key={m._id} value={m._id}>{m.name}</option>
+                    ))}
+                  </select>
+                  <span className="text-[11px] text-gray-400 whitespace-nowrap">{mu.qtyPerUnit} / unit</span>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
         <p className="text-[11px] text-gray-500">Who logged this? Tap your name:</p>
         <div className="flex flex-wrap gap-2">
           {(roster.length ? roster : ['Me']).map(n => (
@@ -88,6 +156,41 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           ))}
         </div>
       </div>
+
+      {productSku && materialCatalog.length > 0 && (
+        <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+          <p className="text-xs font-medium text-gray-600">Scrap back labels</p>
+          <div className="flex items-end gap-2">
+            <div className="flex-1 space-y-1">
+              <label className="text-[11px] text-gray-500">Material</label>
+              <select
+                value={scrapMaterialId}
+                onChange={e => setScrapMaterialId(e.target.value)}
+                className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
+              >
+                {materialCatalog.map(m => (
+                  <option key={m._id} value={m._id}>{m.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="w-20 space-y-1">
+              <label className="text-[11px] text-gray-500">Qty</label>
+              <input
+                type="number" min="1" value={scrapQty}
+                onChange={e => setScrapQty(e.target.value === '' ? '' : Number(e.target.value))}
+                className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs"
+              />
+            </div>
+            <button
+              type="button" onClick={scrap}
+              disabled={scrapBusy || !scrapMaterialId || scrapQty === '' || Number(scrapQty) <= 0}
+              className="px-3 py-1.5 text-xs border border-red-200 text-red-600 rounded-lg disabled:opacity-40"
+            >
+              {scrapBusy ? '…' : 'Scrap'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

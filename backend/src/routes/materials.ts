@@ -2,6 +2,7 @@ import { Router } from 'express'
 import PackingMaterial from '../models/PackingMaterial'
 import Vendor from '../models/Vendor'
 import MaterialLedger from '../models/MaterialLedger'
+import MaterialBom from '../models/MaterialBom'
 import { requireAuth } from '../middleware/auth'
 import { computeOnHand, evaluateStatus } from '../services/materials'
 
@@ -89,6 +90,17 @@ router.post('/vendors', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[vendor create]', err)
     res.status(400).json({ error: 'vendor_create_failed' })
+  }
+})
+
+router.get('/bom/:sku', requireAuth, async (req, res) => {
+  if (!READ_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const bom = await MaterialBom.findOne({ orgId: res.locals.orgId, productSku: req.params.sku }).lean()
+    res.json({ lines: bom?.lines ?? [] })
+  } catch (err) {
+    console.error('[materials bom]', err)
+    res.status(400).json({ error: 'materials_bom_failed' })
   }
 })
 
