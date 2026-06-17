@@ -67,6 +67,7 @@ export default function SystemAdminPage() {
       </div>
       <p className="text-xs text-gray-400 -mt-2">{user?.email}</p>
       <a href="/config" className="text-sm text-blue-600">→ Product Config</a>
+      <a href="/stock" className="text-sm text-blue-600 ml-3">→ Stock</a>
 
       <div className="bg-amber-50 border-l-4 border-l-amber-400 rounded-lg p-4">
         <p className="font-semibold text-amber-800">Mode: PILOT</p>
