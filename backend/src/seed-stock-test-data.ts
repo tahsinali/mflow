@@ -28,6 +28,7 @@ interface JobSpec {
   sievedDrums: number    // > 0 → log sub-lots (produced into the pool)
   sieveDone: boolean     // mark sieve run done (so it isn't counted as future supply)
   packedKg: number       // > 0 → set packedTotalKg + mark fill done (consumed)
+  outsourced?: boolean   // vendor delivers ready-to-pack flour → inbound flow, no mill/sieve
 }
 
 // Scenario: Sharbati ends up SHORT within the horizon (demand outruns on-hand);
@@ -45,6 +46,10 @@ const SPECS: JobSpec[] = [
   // Ragi — sieved pool (+120), modest demand within horizon → covered
   { variety: 'ragi', product: 'Ragi Atta 1kg', packG: 1000, units: 100, client: 'Stock Build', dispatch: 6, sievedDrums: 2, sieveDone: true, packedKg: 0 },
   { variety: 'ragi', product: 'Ragi Atta 1kg', packG: 1000, units: 40, client: 'FirstClub', dispatch: 3, sievedDrums: 0, sieveDone: true, packedKg: 0 },
+
+  // Outsourced Sharbati — vendor delivers ready-to-pack flour; inbound tasks left pending so you
+  // can walk receive → incoming check → pack in the browser (OUTSOURCED badge, inbound scheduling).
+  { variety: 'sharbati', product: 'Sharbati Atta 1kg', packG: 1000, units: 80, client: 'Outsourced PO', dispatch: 4, sievedDrums: 0, sieveDone: false, packedKg: 0, outsourced: true },
 ]
 
 async function setTaskDone(jobId: mongoose.Types.ObjectId, taskType: string) {
@@ -89,6 +94,7 @@ async function main() {
       packSizeGrams: spec.packG,
       targetUnits: spec.units,
       packForm: 'pouch',
+      outsourced: spec.outsourced ?? false,
       createdBy: 'seed-stock',
       isTest: true,
     })
@@ -112,6 +118,12 @@ async function main() {
       await setTaskDone(job._id, 'packer_fill_pouches')
     }
   }
+
+  // Simulate one prior outsourced receipt already in the Sharbati pool (tagged outsourced).
+  await StockAdjustment.create({
+    orgId: ORG, grainVariety: 'sharbati', deltaKg: 60,
+    reason: 'outsourced_receipt', source: 'outsourced', createdBy: 'seed-stock',
+  })
 
   // Report the resulting stock + projection.
   const stock = await computeStock(ORG)
