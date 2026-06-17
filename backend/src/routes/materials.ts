@@ -247,9 +247,14 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
 
 router.get('/po', requireAuth, async (_req, res) => {
   if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
-  const pos = await MaterialPO.find({ orgId: res.locals.orgId })
-    .sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
-  res.json({ pos })
+  try {
+    const pos = await MaterialPO.find({ orgId: res.locals.orgId })
+      .sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
+    res.json({ pos })
+  } catch (err) {
+    console.error('[material po list]', err)
+    res.status(400).json({ error: 'materials_po_list_failed' })
+  }
 })
 
 router.patch('/po/:id', requireAuth, async (req, res) => {
