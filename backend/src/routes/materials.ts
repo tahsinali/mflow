@@ -3,8 +3,12 @@ import PackingMaterial from '../models/PackingMaterial'
 import Vendor from '../models/Vendor'
 import MaterialLedger from '../models/MaterialLedger'
 import MaterialBom from '../models/MaterialBom'
+import SystemFlag from '../models/SystemFlag'
+import ProductionJob from '../models/ProductionJob'
+import Organization from '../models/Organization'
 import { requireAuth } from '../middleware/auth'
-import { computeOnHand, evaluateStatus } from '../services/materials'
+import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand } from '../services/materials'
+import { walkProjection } from '../services/stock'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -118,6 +122,94 @@ router.post('/scrap', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[materials scrap]', err)
     res.status(400).json({ error: 'materials_scrap_failed' })
+  }
+})
+
+// POST /materials/flag-low — body-based variant (materialId in req.body); any authenticated staff.
+// Registered before /:id/flag-low so the literal path wins over the param route.
+router.post('/flag-low', requireAuth, async (req, res) => {
+  try {
+    const m = await PackingMaterial.findOne({ _id: req.body.materialId, orgId: res.locals.orgId }).lean()
+    if (!m) return res.status(404).json({ error: 'materials_not_found' })
+    await SystemFlag.create({
+      orgId: res.locals.orgId, type: 'low_stock', severity: 'warning',
+      audience: ['inventory_manager', 'plant_manager'],
+      message: `Low stock flagged: ${m.name}`, source: 'packing_materials',
+      payload: { materialId: String(m._id) }, createdBy: res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[materials flag-low]', err)
+    res.status(400).json({ error: 'materials_flag_failed' })
+  }
+})
+
+// POST /materials/:id/flag-low — frontend sends materialId in URL; any authenticated staff.
+router.post('/:id/flag-low', requireAuth, async (req, res) => {
+  try {
+    const materialId = req.params.id
+    const m = await PackingMaterial.findOne({ _id: materialId, orgId: res.locals.orgId }).lean()
+    if (!m) return res.status(404).json({ error: 'materials_not_found' })
+    await SystemFlag.create({
+      orgId: res.locals.orgId, type: 'low_stock', severity: 'warning',
+      audience: ['inventory_manager', 'plant_manager'],
+      message: `Low stock flagged: ${m.name}`, source: 'packing_materials',
+      payload: { materialId: String(m._id) }, createdBy: res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[materials flag-low]', err)
+    res.status(400).json({ error: 'materials_flag_failed' })
+  }
+})
+
+// GET /materials/alerts — reactive threshold flags + projected shortfall; INV_ROLES only.
+router.get('/alerts', requireAuth, async (_req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const org = await Organization.findOne({ slug: orgId })
+    const horizonDays = (org?.get('settings')?.stockHorizonDays as number) ?? 3
+    const [materials, deltas, boms] = await Promise.all([
+      PackingMaterial.find({ orgId, active: true }).lean(),
+      MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+      MaterialBom.find({ orgId }).lean(),
+    ])
+    const onHand = computeOnHand(deltas.map(d => ({ materialId: String(d.materialId), delta: d.delta })))
+    const reactive = flagsForOnHand(materials.map(m => ({
+      id: String(m._id), onHand: onHand[String(m._id)] ?? 0,
+      amber: m.amberThreshold, red: m.redThreshold,
+    })))
+    // Projected: jobs with a deliveryDeadline inside the horizon, grouped by SKU.
+    const until = new Date(); until.setDate(until.getDate() + horizonDays)
+    const jobs = await ProductionJob.find({
+      orgId, clientSku: { $ne: null },
+      deliveryDeadline: { $lte: until },
+      status: { $nin: ['completed', 'dispatched', 'cancelled'] },
+    }).select('clientSku targetUnits deliveryDeadline').lean()
+    const demand = expandBomDemand(
+      boms.map(b => ({
+        sku: b.productSku,
+        lines: (b.lines as Array<{ materialId: unknown; qty: number; isDefault: boolean }>).map(l => ({
+          materialId: String(l.materialId),
+          qty: l.qty,
+          isDefault: l.isDefault,
+        })),
+      })),
+      jobs
+        .filter(j => j.clientSku)
+        .map(j => ({ sku: String(j.clientSku), units: Number(j.targetUnits) || 0 })),
+    )
+    const projected = Object.entries(demand)
+      .map(([materialId, d]) => {
+        const p = walkProjection(onHand[materialId] ?? 0, [{ day: until.toISOString().slice(0, 10), supply: 0, demand: d }])
+        return { materialId, demand: d, shortfall: p.shortfallDay !== null }
+      })
+      .filter(x => x.shortfall)
+    res.json({ horizonDays, reactive, projected })
+  } catch (err) {
+    console.error('[materials alerts]', err)
+    res.status(400).json({ error: 'materials_alerts_failed' })
   }
 })
 
