@@ -24,6 +24,13 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
 ## 1. Designed, plan ready — not yet built
 - (none)
 
+> **Roadmap milestones still open** (vs the original 8-week forecast — production engine is now
+> *ahead* of plan, but the "usable by the floor" pieces remain): **Week 6** — PO ingestion,
+> job-creation UI, Ops Manager job board (scheduling + consolidation done). **Week 7** — grain
+> inwarding + dedicated Inventory Manager screen, FCM notifications. **Week 8** — **deploy to
+> Firebase Hosting + real-team pilot (never deployed; runs local-only)**. Rough priority for "real
+> team using it": job-creation UI → deploy → notifications → PO ingestion.
+
 ## 2. Not yet designed (need brainstorm → spec → plan)
 
 ### Ops Manager / Week 6 — the remaining vision
@@ -68,8 +75,17 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
 - [ ] **Job-creation UI (with the outsourced toggle).** Today jobs are created via API/seed only;
   the `outsourced` flag rides the API (spice-default) but there's no form. Needs a create-job screen
   with the Outsourced toggle (pre-set by category) + the scheduling/SKU fields.
-- [ ] **User management screen (plant manager).** Create users (email/name/role), assign/change/
-  remove roles, deactivate — replacing seed-script-only creation. Firebase Admin + Mongo `User`.
+- [ ] **User accounts for real individuals + role-assignment UI (plant manager).** Today users are
+  generic role-alias mailboxes (`siever@millstory.in`, `packer@millstory.in`, …) created only by seed
+  scripts. Move to **named individual accounts** (real person name + email), each **assigned a role**
+  (a person can have one role; multiple people can share a role). Build a plant-manager screen to:
+  create a user (name, email, role), assign / change / remove a role, and deactivate. Backend:
+  Firebase Admin (`createUser` + `setCustomUserClaims` for role/orgId) + the Mongo `User` doc;
+  manager-only, role-change propagation (custom-claim / token refresh), deactivate vs delete, audit
+  of role changes. **Migration:** map existing role-alias logins to individuals (or run both during
+  transition). Ties into per-entry **name attribution** already present on shared-tablet packing
+  (`PackTally.loggedByName`) — individual accounts make that attribution real rather than a free-text
+  name pick.
 - [ ] **Progress indicators across all worker task forms.** Consistent "done / left" bar everywhere
   (milling/sieving have it) — packing (pouches vs target), dispatch (boxes vs total), checklists.
 - [ ] **"Group by job" toggle for My Tasks.** Optional explicit group-by-job view (secondary to the
