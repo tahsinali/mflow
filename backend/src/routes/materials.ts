@@ -6,8 +6,9 @@ import MaterialBom from '../models/MaterialBom'
 import SystemFlag from '../models/SystemFlag'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
+import MaterialPO from '../models/MaterialPO'
 import { requireAuth } from '../middleware/auth'
-import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand } from '../services/materials'
+import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { walkProjection } from '../services/stock'
 
 const router = Router()
@@ -210,6 +211,73 @@ router.get('/alerts', requireAuth, async (_req, res) => {
   } catch (err) {
     console.error('[materials alerts]', err)
     res.status(400).json({ error: 'materials_alerts_failed' })
+  }
+})
+
+router.post('/po/draft', requireAuth, async (_req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const [materials, deltas] = await Promise.all([
+      PackingMaterial.find({ orgId, active: true, preferredVendorId: { $ne: null } }).lean(),
+      MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+    ])
+    const onHand = computeOnHand(deltas.map(d => ({ materialId: String(d.materialId), delta: d.delta })))
+    const low = materials.map(m => ({
+      materialId: String(m._id), vendorId: String(m.preferredVendorId),
+      qty: suggestOrderQty(m.parLevel, onHand[String(m._id)] ?? 0, m.orderMultiple),
+    })).filter(x => x.qty > 0)
+    const grouped = groupLowByVendor(low)
+    const created: string[] = []
+    let seq = 0
+    for (const [vendorId, lines] of Object.entries(grouped)) {
+      const po = await MaterialPO.create({
+        orgId, vendorId, createdBy: res.locals.uid, status: 'draft',
+        poNumber: `PM-${Date.now()}-${++seq}`,
+        lines: lines.map(l => ({ materialId: l.materialId, qtyOrdered: l.qty })),
+      })
+      created.push(String(po._id))
+    }
+    res.json({ created })
+  } catch (err) {
+    console.error('[material po draft]', err)
+    res.status(400).json({ error: 'materials_po_draft_failed' })
+  }
+})
+
+router.get('/po', requireAuth, async (_req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const pos = await MaterialPO.find({ orgId: res.locals.orgId })
+    .sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
+  res.json({ pos })
+})
+
+router.patch('/po/:id', requireAuth, async (req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!po || po.get('status') !== 'draft') return res.status(409).json({ error: 'materials_po_locked' })
+    if (Array.isArray(req.body.lines)) po.set('lines', req.body.lines.map((l: any) =>
+      ({ materialId: l.materialId, qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) })))
+    await po.save()
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[material po patch]', err)
+    res.status(400).json({ error: 'materials_po_update_failed' })
+  }
+})
+
+router.post('/po/:id/approve', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'plant_manager') return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await MaterialPO.findOneAndUpdate(
+      { _id: req.params.id, orgId: res.locals.orgId, status: 'draft' },
+      { status: 'approved', approvedBy: res.locals.uid, approvedAt: new Date() })
+    if (!r) return res.status(409).json({ error: 'materials_po_not_draft' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[material po approve]', err)
+    res.status(400).json({ error: 'materials_po_approve_failed' })
   }
 })
 
