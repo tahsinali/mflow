@@ -22,6 +22,7 @@ const OrgSchema = new mongoose.Schema({
       sieving:  { type: Number, default: 2 },
       packing:  { type: Number, default: 1 },
       dispatch: { type: Number, default: 0 },
+      inbound:  { type: Number, default: 2 },  // outsourced receive/inspect lead time
     },
     weeklyOffDays: { type: [Number], default: [0] }, // JS getDay(): 0=Sun … 6=Sat
     holidays: { type: [String], default: [] },       // ISO 'yyyy-mm-dd'

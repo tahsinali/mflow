@@ -11,3 +11,15 @@ export interface StockResponse {
 export const getStock = () => apiGet<StockResponse>('/stock')
 export const addAdjustment = (grainVariety: string, deltaKg: number, reason: string) =>
   apiPost('/stock/adjustments', { grainVariety, deltaKg, reason })
+
+// Floor: per-variety on-hand + low-stock alerts.
+export const getOnHand = () => apiGet<Record<string, number>>('/stock/on-hand')
+export interface StockAlert { grainVariety: string; shortfallDay: string | null; onHand: number }
+export const getAlerts = () => apiGet<StockAlert[]>('/stock/alerts')
+
+// Declared-empty cross-check (packer) + supervisor flag resolution.
+export const declareEmpty = (grainVariety: string) =>
+  apiPost<{ flagged: boolean; onHand: number }>('/stock/declared-empty', { grainVariety })
+export interface StockFlag { _id: string; grainVariety: string; declaredByName?: string; systemOnHandKg: number; createdAt: string }
+export const getFlags = () => apiGet<StockFlag[]>('/stock/flags')
+export const resolveFlag = (id: string) => apiPost(`/stock/flags/${id}/resolve`)

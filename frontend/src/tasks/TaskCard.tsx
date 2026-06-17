@@ -3,10 +3,13 @@ import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
 import MillingProgressBar from '../miller/MillingProgressBar'
+import PackerStockBar from '../stock/PackerStockBar'
 import type { Task } from './types'
 
 export const TASK_DISPLAY: Record<string, string> = {
   qm_grain_inspection: 'Grain Inspection',
+  inventory_receive_goods: 'Receive Outsourced Goods',
+  qm_incoming_goods_check: 'Incoming Goods Inspection',
   miller_milling: 'Milling',
   miller_mill_setup: 'Mill Setup',
   miller_clean_mill_pre_run: 'Pre-Run Mill Clean',
@@ -112,6 +115,9 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
           {job?.rushClamped && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-red-600 text-white">RUSH</span>
           )}
+          {job?.outsourced && (
+            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">OUTSOURCED</span>
+          )}
           <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
             task.status === 'in_progress' ? 'bg-orange-100 text-orange-700' : 'bg-blue-100 text-blue-700'
           }`}>
@@ -123,6 +129,10 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
 
       {task.taskType === 'miller_milling' && task.jobId && (
         <MillingProgressBar jobId={task.jobId._id} targetQty={task.jobId.qty} />
+      )}
+
+      {task.taskType === 'packer_fill_pouches' && job?.grainVariety && (
+        <PackerStockBar grainVariety={job.grainVariety} />
       )}
 
       {expanded && (

@@ -7,6 +7,7 @@ import VarietyRunCard from './VarietyRunCard'
 import CompletedRunCard from './CompletedRunCard'
 import { groupByVariety } from './consolidation'
 import MillStatusBar from '../miller/MillStatusBar'
+import LowStockBanner from '../stock/LowStockBanner'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
 import Logo from '../components/Logo'
 import type { Task as BaseTask } from './types'
@@ -126,6 +127,7 @@ export default function TaskQueue() {
       </div>
       <MillStatusBar />
       <MillCheckWatcher />
+      {(user?.role === 'miller' || user?.role === 'siever') && <LowStockBanner />}
 
       <div className="p-4 space-y-3">
         <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">

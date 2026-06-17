@@ -21,6 +21,8 @@ import BoxCartonForm from './forms/BoxCartonForm'
 import DispatchForm from './forms/DispatchForm'
 import MetalDetectionForm from './forms/MetalDetectionForm'
 import QCGate2Form from './forms/QCGate2Form'
+import ReceiveGoodsForm from './forms/ReceiveGoodsForm'
+import IncomingGoodsCheckForm from './forms/IncomingGoodsCheckForm'
 
 // taskType → in-progress form component. Tasks not listed fall back to a plain
 // "Mark Done" button in TaskCard. The milling run is handled bespoke in TaskCard.
@@ -39,6 +41,8 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   siever_clean_sieve_post_run: CleaningChecklistForm,
   siever_log_choker: LogChokerForm,
   siever_sieve_run: SieveRunForm,
+  inventory_receive_goods: ReceiveGoodsForm,
+  qm_incoming_goods_check: IncomingGoodsCheckForm,
   qm_release_batch_code: ReleaseBatchCodeForm,
   packer_code_all_pouches: BatchcodeForm,
   packer_fill_pouches: FillForm,
