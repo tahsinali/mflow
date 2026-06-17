@@ -73,9 +73,11 @@ needed). The miller/siever consolidation operates only on tasks that exist.
 ```ts
 const template = job?.outsourced ? outsourcedWorkflow : workflowMap[productCategory]
 ```
-Edge case: a **non-outsourced spice** job has no `workflowMap['spice']` (in-house spice milling
-isn't built) → keep the existing `throw new Error('No workflow for category…')` but surface it as a
-clean 400 on the create route. In-house spice is out of scope (see below).
+**In-house milling is identical across categories** — spice (and mix) milling runs the same
+process as flour. So `workflowMap` maps **all** categories (`flour`, `spice`, `mix`) to the same
+in-house template (`flourWorkflow`); no category is unsupported. A non-outsourced spice job simply
+gets the standard milling→sieving→packing→dispatch flow. (Product-specific differences live in
+`ProductConfig` — PSD spec, kg/drum — not in the task graph.)
 
 ### Gating
 Add `qm_incoming_goods_check` to `GATING_TASK_TYPES` so a failed incoming inspection moves the job
@@ -122,12 +124,24 @@ seed scripts); the **default-by-category in the create route** means correct beh
 toggle exists. The implementation plan will locate or add the create-job form and wire the toggle;
 if none exists yet, the backend default + an explicit `outsourced` field on the API suffice for SP1.
 
+## Relationship to the intermediate-goods stock ledger (next foundation piece)
+
+The stock ledger is the next production-model-foundation piece after this. It tracks the shared
+per-product flour stock: **produced** by in-house sieving **or** outsourced receipt, **consumed**
+by SKU packing. This feature is forward-compatible with it:
+- The `inventory_receive_goods` task's received-kg becomes a ledger **"received (outsourced)"**
+  entry — i.e. outsourced receipts are a second *producer* into the same flour stock, **marked as
+  outsourced source** (distinct from sieved-in-house entries) for traceability/reconciliation.
+- The soft received-vs-target warning here is the precursor to the ledger's produced-vs-consumed
+  reconciliation.
+
+Building the ledger is its **own spec**; this feature only needs to capture the received quantity
+on the task so the ledger can later ingest it. No ledger code is built here.
+
 ## Out of scope (own later specs / flagged)
 
-- **In-house spice milling** workflow — not built; a non-outsourced spice job has no template
-  (guarded with a clean error). Building a spice milling workflow is separate.
-- **Intermediate-goods stock ledger** (future) — outsourced receipts will feed it later; for now
-  received flour flows straight into packing.
+- **Intermediate-goods stock ledger** — its own spec (see relationship above); for now received
+  flour flows straight into packing and the received qty is captured on the receive task.
 - **Vendor master / procurement ordering** — vendor is free-text on the receive form.
 
 ## Testing
@@ -136,7 +150,9 @@ No automated suite — `tsc` (both ends) + `vite build` + manual (servers via `d
 1. **Types/build:** backend `npx tsc --noEmit`; frontend `npx tsc -b`.
 2. **Create an outsourced flour job** → tasks created are receive → incoming check → packing →
    dispatch (no milling/sieving/grain-inspection); it does **not** appear in miller/siever queues.
-3. **Create a spice job** with no explicit flag → defaults to outsourced → same shape.
+3. **Create a spice job** with no explicit flag → defaults to outsourced → same inbound shape.
+   Then create a spice job with `outsourced: false` → it runs the **full in-house milling flow**
+   (workflowMap maps spice → flourWorkflow).
 4. **Scheduling:** inbound tasks due ~2 working days before dispatch; a same-day dispatch clamps
    inbound to today + RUSH badge.
 5. **Gating:** fail the incoming-goods check → job → `qc_hold`.
