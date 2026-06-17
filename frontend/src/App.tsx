@@ -10,6 +10,8 @@ import CreateJobPage from './jobs/CreateJobPage'
 import SkuCatalogPage from './catalog/SkuCatalogPage'
 import PoUploadPage from './po/PoUploadPage'
 import PoReviewPage from './po/PoReviewPage'
+import MaterialsView from './materials/MaterialsView'
+import MaterialsConfigPage from './materials/MaterialsConfigPage'
 
 function RoleRouter() {
   const { user } = useAuth()
@@ -61,6 +63,8 @@ export default function App() {
           <Route path="/sku-catalog" element={<ProtectedRoute><SkuCatalogPage /></ProtectedRoute>} />
           <Route path="/po" element={<ProtectedRoute><PoUploadPage /></ProtectedRoute>} />
           <Route path="/po/review/:id" element={<ProtectedRoute><PoReviewPage /></ProtectedRoute>} />
+          <Route path="/materials" element={<ProtectedRoute><MaterialsView /></ProtectedRoute>} />
+          <Route path="/materials/config" element={<ProtectedRoute><MaterialsConfigPage /></ProtectedRoute>} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>
