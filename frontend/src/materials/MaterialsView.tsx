@@ -7,7 +7,7 @@ interface Material {
   name: string
   size?: string
   productSku?: string
-  tracking: 'auto' | 'manual'
+  tracking: 'derived' | 'manual'
   unit: string
   onHand: number
   status: 'ok' | 'amber' | 'red' | 'out'

@@ -8,7 +8,7 @@ interface Material {
   name: string
   size?: string
   productSku?: string
-  tracking: 'auto' | 'manual'
+  tracking: 'derived' | 'manual'
   unit: string
   onHand: number
   status: 'ok' | 'amber' | 'red' | 'out'
@@ -35,15 +35,23 @@ interface BomLine {
   isDefault: boolean
 }
 
-const CATEGORIES = ['pouch', 'carton', 'label', 'liner', 'seal', 'other'] as const
-const TRACKING_OPTS = ['auto', 'manual'] as const
+const CATEGORIES = ['printed_pouch', 'blank_pouch', 'front_label', 'back_label', 'consumable'] as const
+const TRACKING_OPTS = ['derived', 'manual'] as const
+
+const CATEGORY_LABELS: Record<typeof CATEGORIES[number], string> = {
+  printed_pouch: 'Printed pouch', blank_pouch: 'Blank pouch',
+  front_label: 'Front label', back_label: 'Back label', consumable: 'Consumable',
+}
+const TRACKING_LABELS: Record<typeof TRACKING_OPTS[number], string> = {
+  derived: 'Derived (from packing)', manual: 'Manual (staff-flagged)',
+}
 
 const EMPTY_MATERIAL = {
-  category: 'pouch' as typeof CATEGORIES[number],
+  category: 'printed_pouch' as typeof CATEGORIES[number],
   name: '',
   size: '',
   productSku: '',
-  tracking: 'manual' as typeof TRACKING_OPTS[number],
+  tracking: 'derived' as typeof TRACKING_OPTS[number],
   unit: 'pcs',
   preferredVendorId: '',
   parLevel: 0,
@@ -238,7 +246,7 @@ export default function MaterialsConfigPage() {
               onChange={e => setMatForm(f => ({ ...f, category: e.target.value as typeof CATEGORIES[number] }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
             >
-              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+              {CATEGORIES.map(c => <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>)}
             </select>
           </label>
           <label className="text-xs text-gray-500">
@@ -248,7 +256,7 @@ export default function MaterialsConfigPage() {
               onChange={e => setMatForm(f => ({ ...f, tracking: e.target.value as typeof TRACKING_OPTS[number] }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
             >
-              {TRACKING_OPTS.map(t => <option key={t} value={t}>{t}</option>)}
+              {TRACKING_OPTS.map(t => <option key={t} value={t}>{TRACKING_LABELS[t]}</option>)}
             </select>
           </label>
         </div>
@@ -419,7 +427,7 @@ export default function MaterialsConfigPage() {
                       {m.name}
                       {m.size && <span className="ml-1 text-xs text-gray-400">{m.size}</span>}
                     </p>
-                    <p className="text-xs text-gray-500 capitalize">{m.category} · {m.tracking} · {m.unit}</p>
+                    <p className="text-xs text-gray-500">{CATEGORY_LABELS[m.category as typeof CATEGORIES[number]] ?? m.category} · {m.tracking} · {m.unit}</p>
                     <p className="text-xs text-gray-400">
                       par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple}
                       {m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}
