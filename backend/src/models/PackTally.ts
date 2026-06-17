@@ -12,6 +12,10 @@ const PackTallySchema = new mongoose.Schema({
   unitsPerCarton: Number,                      // carton step only
   loggedByName: String,                        // per-entry name pick (attribution)
   addedBy: { type: String, required: true },   // auth uid (tablet session)
+  materialsUsed: [{
+    materialId: { type: mongoose.Schema.Types.ObjectId, ref: 'PackingMaterial', required: true },
+    qtyPerUnit: { type: Number, required: true },
+  }],
 }, { timestamps: true })
 
 export default mongoose.model('PackTally', PackTallySchema)

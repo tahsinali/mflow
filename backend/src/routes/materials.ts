@@ -92,4 +92,21 @@ router.post('/vendors', requireAuth, async (req, res) => {
   }
 })
 
+router.post('/scrap', requireAuth, async (req, res) => {
+  if (!['packer', 'supervisor', 'plant_manager', 'inventory_manager'].includes(res.locals.role))
+    return res.status(403).json({ error: 'forbidden' })
+  try {
+    const qty = Math.abs(Number(req.body.qty)) || 0
+    if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_scrap_invalid' })
+    await MaterialLedger.create({
+      orgId: res.locals.orgId, materialId: req.body.materialId, delta: -qty,
+      reason: 'misprint', jobId: req.body.jobId || undefined, createdBy: res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[materials scrap]', err)
+    res.status(400).json({ error: 'materials_scrap_failed' })
+  }
+})
+
 export default router
