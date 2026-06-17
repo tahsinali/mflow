@@ -22,6 +22,18 @@ interface MaterialsResponse {
   items: Material[]
 }
 
+interface ProjectedShortfall {
+  materialId: string
+  demand: number
+  shortfall: number
+}
+
+interface AlertsResponse {
+  horizonDays: number
+  reactive: unknown[]
+  projected: ProjectedShortfall[]
+}
+
 function StatusPill({ status }: { status: Material['status'] }) {
   if (status === 'ok') return (
     <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">ok</span>
@@ -51,6 +63,7 @@ export default function MaterialsView() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [flagging, setFlagging] = useState<string | null>(null)
+  const [alerts, setAlerts] = useState<AlertsResponse | null>(null)
 
   // Stock-in / write-off form state
   const [stockInForm, setStockInForm] = useState<AdjustForm>(EMPTY_FORM)
@@ -71,7 +84,19 @@ export default function MaterialsView() {
     }
   }
 
-  useEffect(() => { load() }, [])
+  const loadAlerts = async () => {
+    try {
+      const res = await apiGet<AlertsResponse>('/materials/alerts')
+      setAlerts(res)
+    } catch {
+      // Non-INV roles will 403; any failure is silent — per-row pills cover reactive stock.
+    }
+  }
+
+  useEffect(() => {
+    load()
+    loadAlerts()
+  }, [])
 
   const flagLow = async (id: string) => {
     // Task 9 wires this endpoint — placeholder for now
@@ -143,6 +168,24 @@ export default function MaterialsView() {
         <a href="/materials/config" className="text-sm text-blue-600">+ Config</a>
       </div>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
+
+      {alerts && alerts.projected.length > 0 && (() => {
+        const nameById = new Map(items.map(m => [m._id, m.name]))
+        return (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 space-y-1">
+            <p className="text-sm font-semibold text-amber-800">
+              ⚠️ {alerts.projected.length} material{alerts.projected.length !== 1 ? 's' : ''} projected short for the next {alerts.horizonDays} days' plan
+            </p>
+            <ul className="list-disc list-inside space-y-0.5">
+              {alerts.projected.map(p => (
+                <li key={p.materialId} className="text-sm text-amber-700">
+                  {nameById.get(p.materialId) ?? p.materialId}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })()}
 
       {err && <p className="text-sm text-red-600">{err}</p>}
 
