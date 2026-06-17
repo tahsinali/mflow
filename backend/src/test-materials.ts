@@ -1,5 +1,5 @@
 import assert from 'assert'
-import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas, flagsForOnHand, expandBomDemand } from './services/materials'
+import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor } from './services/materials'
 
 // computeOnHand: sum signed deltas per material.
 const oh = computeOnHand([
@@ -64,5 +64,20 @@ const demand = expandBomDemand(
 assert.equal(demand.pouch, 500)
 assert.equal(demand.fl, 500)
 assert.equal(demand.blank, undefined)  // non-default ignored
+
+// suggestOrderQty: 0 if onHand >= par, else ceil((par-onHand)/mult)*mult.
+assert.equal(suggestOrderQty(1000, 300, 1), 700)
+assert.equal(suggestOrderQty(1000, 300, 500), 1000)  // ceil(700/500)=2 -> 1000
+assert.equal(suggestOrderQty(1000, 1200, 100), 0)    // above par
+assert.equal(suggestOrderQty(1000, 1000, 100), 0)
+
+// groupLowByVendor: group items by vendorId.
+const g = groupLowByVendor([
+  { materialId: 'a', vendorId: 'v1', qty: 700 },
+  { materialId: 'b', vendorId: 'v1', qty: 200 },
+  { materialId: 'c', vendorId: 'v2', qty: 50 },
+])
+assert.equal(g.v1.length, 2)
+assert.equal(g.v2.length, 1)
 
 console.log('✓ materials pure-function assertions passed')

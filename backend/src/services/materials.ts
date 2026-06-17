@@ -63,3 +63,20 @@ export function expandBomDemand(
   }
   return out
 }
+
+export function suggestOrderQty(par: number, onHand: number, orderMultiple: number): number {
+  const need = par - onHand
+  if (need <= 0) return 0
+  const mult = orderMultiple > 0 ? orderMultiple : 1
+  return Math.ceil(need / mult) * mult
+}
+
+export function groupLowByVendor(
+  items: { materialId: string; vendorId: string; qty: number }[],
+): Record<string, { materialId: string; qty: number }[]> {
+  const out: Record<string, { materialId: string; qty: number }[]> = {}
+  for (const it of items) {
+    (out[it.vendorId] ??= []).push({ materialId: it.materialId, qty: it.qty })
+  }
+  return out
+}
