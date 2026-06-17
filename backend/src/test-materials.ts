@@ -1,5 +1,5 @@
 import assert from 'assert'
-import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor } from './services/materials'
+import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt } from './services/materials'
 
 // computeOnHand: sum signed deltas per material.
 const oh = computeOnHand([
@@ -79,5 +79,18 @@ const g = groupLowByVendor([
 ])
 assert.equal(g.v1.length, 2)
 assert.equal(g.v2.length, 1)
+
+// applyReceipt: add received qty per line index; status = all lines fully received ? 'received' : 'partially_received'.
+const partial = applyReceipt(
+  [{ qtyOrdered: 1000, qtyReceived: 0 }, { qtyOrdered: 500, qtyReceived: 0 }],
+  { 0: 1000, 1: 200 })
+assert.equal(partial.status, 'partially_received')
+assert.equal(partial.lines[0].qtyReceived, 1000)
+assert.equal(partial.lines[1].qtyReceived, 200)
+
+const full = applyReceipt(
+  [{ qtyOrdered: 1000, qtyReceived: 800 }], { 0: 200 })
+assert.equal(full.status, 'received')
+assert.equal(full.lines[0].qtyReceived, 1000)
 
 console.log('✓ materials pure-function assertions passed')

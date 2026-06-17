@@ -80,3 +80,15 @@ export function groupLowByVendor(
   }
   return out
 }
+
+export function applyReceipt(
+  lines: { qtyOrdered: number; qtyReceived: number }[],
+  received: Record<number, number>,
+): { lines: { qtyOrdered: number; qtyReceived: number }[]; status: 'partially_received' | 'received' } {
+  const next = lines.map((l, i) => ({
+    qtyOrdered: l.qtyOrdered,
+    qtyReceived: l.qtyReceived + (received[i] ?? 0),
+  }))
+  const status = next.every(l => l.qtyReceived >= l.qtyOrdered) ? 'received' : 'partially_received'
+  return { lines: next, status }
+}
