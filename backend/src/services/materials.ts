@@ -35,3 +35,31 @@ export function consumptionDeltas(
 ): LedgerDelta[] {
   return picked.map(p => ({ materialId: p.materialId, delta: -Math.round(p.qtyPerUnit * units) }))
 }
+
+export type MaterialFlag = { materialId: string; status: StockStatus; severity: 'info'|'warning'|'critical' }
+
+export function flagsForOnHand(
+  items: { id: string; onHand: number; amber: number; red: number }[],
+): MaterialFlag[] {
+  const out: MaterialFlag[] = []
+  for (const it of items) {
+    const status = evaluateStatus(it.onHand, it.amber, it.red)
+    const severity = severityForStatus(status)
+    if (severity) out.push({ materialId: it.id, status, severity })
+  }
+  return out
+}
+
+// Total demanded qty per material across scheduled jobs (default BOM lines only).
+export function expandBomDemand(
+  boms: { sku: string; lines: BomLine[] }[],
+  jobs: { sku: string; units: number }[],
+): Record<string, number> {
+  const bySku = new Map(boms.map(b => [b.sku, defaultLines(b.lines)]))
+  const out: Record<string, number> = {}
+  for (const job of jobs) {
+    for (const line of bySku.get(job.sku) ?? [])
+      out[line.materialId] = (out[line.materialId] ?? 0) + line.qty * job.units
+  }
+  return out
+}

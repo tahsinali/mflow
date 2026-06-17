@@ -1,5 +1,5 @@
 import assert from 'assert'
-import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas } from './services/materials'
+import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas, flagsForOnHand, expandBomDemand } from './services/materials'
 
 // computeOnHand: sum signed deltas per material.
 const oh = computeOnHand([
@@ -41,5 +41,28 @@ assert.deepEqual(cd, [
   { materialId: 'pouch', delta: -200 },
   { materialId: 'frontlabel', delta: -200 },
 ])
+
+// flagsForOnHand: one flag per item whose status is not ok.
+const flags = flagsForOnHand([
+  { id: 'x', onHand: 0, amber: 100, red: 30 },   // out -> critical
+  { id: 'y', onHand: 25, amber: 100, red: 30 },  // red -> warning
+  { id: 'z', onHand: 500, amber: 100, red: 30 }, // ok -> no flag
+])
+assert.equal(flags.length, 2)
+assert.deepEqual(flags.find((f: any) => f.hasOwnProperty('id')), undefined)
+assert.equal(flags.find(f => f.materialId === 'x')!.severity, 'critical')
+assert.equal(flags.find(f => f.materialId === 'y')!.severity, 'warning')
+
+// expandBomDemand: total material qty demanded across scheduled jobs (default lines only).
+const demand = expandBomDemand(
+  [{ sku: 'ragi-1kg', lines: [
+      { materialId: 'pouch', qty: 1, isDefault: true },
+      { materialId: 'fl', qty: 1, isDefault: true },
+      { materialId: 'blank', qty: 1, isDefault: false }] }],
+  [{ sku: 'ragi-1kg', units: 300 }, { sku: 'ragi-1kg', units: 200 }],
+)
+assert.equal(demand.pouch, 500)
+assert.equal(demand.fl, 500)
+assert.equal(demand.blank, undefined)  // non-default ignored
 
 console.log('✓ materials pure-function assertions passed')
