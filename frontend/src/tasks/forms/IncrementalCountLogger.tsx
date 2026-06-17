@@ -31,6 +31,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   // Material tracking state (only used when productSku is provided)
   const [materialsUsed, setMaterialsUsed] = useState<MaterialUsed[]>([])
   const [materialCatalog, setMaterialCatalog] = useState<Material[]>([])
+  const [subbing, setSubbing] = useState<Set<number>>(new Set()) // BOM rows currently being substituted
   const [scrapMaterialId, setScrapMaterialId] = useState('')
   const [scrapQty, setScrapQty] = useState<number | ''>('')
   const [scrapBusy, setScrapBusy] = useState(false)
@@ -126,25 +127,42 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
 
         {productSku && materialsUsed.length > 0 && (
           <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-gray-500">Materials used per unit</p>
+            <p className="text-[11px] font-medium text-gray-500">Packaging used per unit</p>
             {materialsUsed.map((mu, i) => {
               const mat = materialCatalog.find(m => m._id === mu.materialId)
+              const isSub = subbing.has(i)
               return (
-                <div key={mu.materialId} className="flex items-center gap-2">
-                  <select
-                    value={mu.materialId}
-                    onChange={e => setMaterialsUsed(prev => prev.map((m, j) => j === i ? { ...m, materialId: e.target.value } : m))}
-                    className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
-                  >
-                    {mat && <option value={mat._id}>{mat.name}</option>}
-                    {materialCatalog.filter(m => m._id !== mu.materialId).map(m => (
-                      <option key={m._id} value={m._id}>{m.name}</option>
-                    ))}
-                  </select>
-                  <span className="text-[11px] text-gray-400 whitespace-nowrap">{mu.qtyPerUnit} / unit</span>
+                <div key={i} className="flex items-center gap-2">
+                  {isSub ? (
+                    <>
+                      <select
+                        value={mu.materialId}
+                        onChange={e => setMaterialsUsed(prev => prev.map((m, j) => j === i ? { ...m, materialId: e.target.value } : m))}
+                        className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
+                      >
+                        {mat && <option value={mat._id}>{mat.name}</option>}
+                        {materialCatalog.filter(m => m._id !== mu.materialId).map(m => (
+                          <option key={m._id} value={m._id}>{m.name}</option>
+                        ))}
+                      </select>
+                      <button type="button"
+                        onClick={() => setSubbing(prev => { const n = new Set(prev); n.delete(i); return n })}
+                        className="text-[11px] text-gray-500 underline whitespace-nowrap">Done</button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex-1 text-xs text-gray-700">
+                        <b className="text-gray-900">{mu.qtyPerUnit}×</b> {mat?.name ?? 'Unknown material'}
+                      </span>
+                      <button type="button"
+                        onClick={() => setSubbing(prev => new Set(prev).add(i))}
+                        className="text-[11px] text-blue-600 underline whitespace-nowrap">Substitute</button>
+                    </>
+                  )}
                 </div>
               )
             })}
+            <p className="text-[11px] text-gray-400">From this SKU's bill of materials. Tap Substitute only if you used something else.</p>
           </div>
         )}
 
