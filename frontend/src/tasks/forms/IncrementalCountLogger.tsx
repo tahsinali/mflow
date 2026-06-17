@@ -21,7 +21,7 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hou
 // entry self-stamped by tapping their name (per-entry attribution). Entries persist to
 // PackTally so progress survives reloads and the intermittent (hourly) logging cadence.
 // When productSku is provided, pre-fills materialsUsed from the BOM default and lets the
-// packer swap a picked item. Also exposes a "Scrap back labels" control.
+// packer swap a picked item. Also exposes a "Waste labels" control (records misprint waste).
 export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange, productSku }: Props) {
   const [tallies, setTallies] = useState<Tally[]>([])
   const [roster, setRoster] = useState<string[]>([])
@@ -159,7 +159,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
 
       {productSku && materialCatalog.length > 0 && (
         <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-600">Scrap back labels</p>
+          <p className="text-xs font-medium text-gray-600">Waste labels</p>
           <div className="flex items-end gap-2">
             <div className="flex-1 space-y-1">
               <label className="text-[11px] text-gray-500">Material</label>
@@ -186,7 +186,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
               disabled={scrapBusy || !scrapMaterialId || scrapQty === '' || Number(scrapQty) <= 0}
               className="px-3 py-1.5 text-xs border border-red-200 text-red-600 rounded-lg disabled:opacity-40"
             >
-              {scrapBusy ? '…' : 'Scrap'}
+              {scrapBusy ? '…' : 'Waste'}
             </button>
           </div>
         </div>
