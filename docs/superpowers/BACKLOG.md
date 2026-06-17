@@ -119,9 +119,8 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
   hard-stop gates** (currently tap-done). (d) Sample-pouch **photo upload**.
 
 ## 3. Built — still needs browser testing
-- [ ] **PO ingestion end-to-end (2026-06-17).** Upload a real PO → review/correct → create jobs →
-  verify they hit the queues with the right per-mode workflow + scheduling. tsc + 7 assertion suites
-  pass, but the full upload→create flow hasn't been browser-exercised yet.
+- [x] **PO ingestion end-to-end (2026-06-17).** Upload a real PO → review/correct → create jobs →
+  verify they hit the queues with the right per-mode workflow + scheduling. **Live-tested 2026-06-17.**
 - [ ] **Production modes / job-creation UI / outsourcing / stock L1b+L2 (2026-06-17)** — exercise the
   new floor surfaces (repack flow, `/jobs/new` mode picker, declared-empty, low-stock banner).
 - [ ] **Sub-lot QC SP1** end-to-end (lot size config + audit; log/edit/delete sub-lots; role-guard).
