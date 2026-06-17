@@ -38,11 +38,27 @@ function StatusPill({ status }: { status: Material['status'] }) {
   )
 }
 
+interface AdjustForm {
+  materialId: string
+  qty: string
+  note: string
+}
+
+const EMPTY_FORM: AdjustForm = { materialId: '', qty: '', note: '' }
+
 export default function MaterialsView() {
   const [items, setItems] = useState<Material[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [flagging, setFlagging] = useState<string | null>(null)
+
+  // Stock-in / write-off form state
+  const [stockInForm, setStockInForm] = useState<AdjustForm>(EMPTY_FORM)
+  const [writeOffForm, setWriteOffForm] = useState<AdjustForm>(EMPTY_FORM)
+  const [stockInBusy, setStockInBusy] = useState(false)
+  const [writeOffBusy, setWriteOffBusy] = useState(false)
+  const [stockInErr, setStockInErr] = useState<string | null>(null)
+  const [writeOffErr, setWriteOffErr] = useState<string | null>(null)
 
   const load = async () => {
     try {
@@ -67,6 +83,54 @@ export default function MaterialsView() {
       // no-op until Task 9
     } finally {
       setFlagging(null)
+    }
+  }
+
+  const submitStockIn = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setStockInErr(null)
+    const qty = Number(stockInForm.qty)
+    if (!stockInForm.materialId || !(qty > 0)) {
+      setStockInErr('Select a material and enter qty > 0.')
+      return
+    }
+    setStockInBusy(true)
+    try {
+      await apiPost('/materials/stock-in', {
+        materialId: stockInForm.materialId,
+        qty,
+        note: stockInForm.note || undefined,
+      })
+      setStockInForm(EMPTY_FORM)
+      await load()
+    } catch (e: unknown) {
+      setStockInErr(e instanceof Error ? e.message : 'Stock-in failed.')
+    } finally {
+      setStockInBusy(false)
+    }
+  }
+
+  const submitWriteOff = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setWriteOffErr(null)
+    const qty = Number(writeOffForm.qty)
+    if (!writeOffForm.materialId || !(qty > 0)) {
+      setWriteOffErr('Select a material and enter qty > 0.')
+      return
+    }
+    setWriteOffBusy(true)
+    try {
+      await apiPost('/materials/write-off', {
+        materialId: writeOffForm.materialId,
+        qty,
+        note: writeOffForm.note || undefined,
+      })
+      setWriteOffForm(EMPTY_FORM)
+      await load()
+    } catch (e: unknown) {
+      setWriteOffErr(e instanceof Error ? e.message : 'Write-off failed.')
+    } finally {
+      setWriteOffBusy(false)
     }
   }
 
@@ -129,6 +193,90 @@ export default function MaterialsView() {
           </table>
         </div>
       )}
+
+      {/* Stock-in form */}
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <p className="text-sm font-semibold text-gray-700">Stock in</p>
+        <form onSubmit={submitStockIn} className="space-y-2">
+          <select
+            value={stockInForm.materialId}
+            onChange={e => setStockInForm(f => ({ ...f, materialId: e.target.value }))}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
+          >
+            <option value="">— select material —</option>
+            {items.map(m => (
+              <option key={m._id} value={m._id}>{m.name}{m.size ? ` ${m.size}` : ''}</option>
+            ))}
+          </select>
+          <div className="flex gap-2">
+            <input
+              type="number"
+              min={1}
+              placeholder="Qty"
+              value={stockInForm.qty}
+              onChange={e => setStockInForm(f => ({ ...f, qty: e.target.value }))}
+              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums"
+            />
+            <input
+              type="text"
+              placeholder="Note (optional)"
+              value={stockInForm.note}
+              onChange={e => setStockInForm(f => ({ ...f, note: e.target.value }))}
+              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm"
+            />
+          </div>
+          {stockInErr && <p className="text-xs text-red-600">{stockInErr}</p>}
+          <button
+            type="submit"
+            disabled={stockInBusy}
+            className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
+          >
+            {stockInBusy ? 'Saving…' : 'Stock in'}
+          </button>
+        </form>
+      </div>
+
+      {/* Write-off form */}
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <p className="text-sm font-semibold text-gray-700">Write off</p>
+        <form onSubmit={submitWriteOff} className="space-y-2">
+          <select
+            value={writeOffForm.materialId}
+            onChange={e => setWriteOffForm(f => ({ ...f, materialId: e.target.value }))}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
+          >
+            <option value="">— select material —</option>
+            {items.map(m => (
+              <option key={m._id} value={m._id}>{m.name}{m.size ? ` ${m.size}` : ''}</option>
+            ))}
+          </select>
+          <div className="flex gap-2">
+            <input
+              type="number"
+              min={1}
+              placeholder="Qty"
+              value={writeOffForm.qty}
+              onChange={e => setWriteOffForm(f => ({ ...f, qty: e.target.value }))}
+              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums"
+            />
+            <input
+              type="text"
+              placeholder="Note (optional)"
+              value={writeOffForm.note}
+              onChange={e => setWriteOffForm(f => ({ ...f, note: e.target.value }))}
+              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm"
+            />
+          </div>
+          {writeOffErr && <p className="text-xs text-red-600">{writeOffErr}</p>}
+          <button
+            type="submit"
+            disabled={writeOffBusy}
+            className="w-full bg-red-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
+          >
+            {writeOffBusy ? 'Saving…' : 'Write off'}
+          </button>
+        </form>
+      </div>
     </div>
   )
 }

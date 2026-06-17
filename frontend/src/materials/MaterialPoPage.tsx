@@ -20,7 +20,7 @@ interface MaterialPo {
   _id: string
   poNumber: string
   vendorId: Vendor | null
-  status: 'draft' | 'approved' | 'sent'
+  status: 'draft' | 'approved' | 'sent' | 'partially_received' | 'received'
   lines: PoLine[]
   createdAt: string
 }
@@ -77,6 +77,11 @@ export default function MaterialPoPage() {
   const [approveErr, setApproveErr] = useState<Record<string, string>>({})
   const [downloading, setDownloading] = useState<string | null>(null)
   const [downloadErr, setDownloadErr] = useState<Record<string, string>>({})
+
+  // Per-PO receive qty inputs (keyed by poId, then line index)
+  const [receiveQtys, setReceiveQtys] = useState<Record<string, Record<number, number>>>({})
+  const [receiving, setReceiving] = useState<string | null>(null)
+  const [receiveErr, setReceiveErr] = useState<Record<string, string>>({})
 
   const load = async () => {
     setErr(null)
@@ -168,10 +173,42 @@ export default function MaterialPoPage() {
     }
   }
 
+  const updateReceiveQty = (poId: string, idx: number, qty: number) => {
+    setReceiveQtys(prev => ({
+      ...prev,
+      [poId]: { ...(prev[poId] ?? {}), [idx]: qty },
+    }))
+  }
+
+  const receivePo = async (poId: string, lines: PoLine[]) => {
+    setReceiveErr(prev => ({ ...prev, [poId]: '' }))
+    const qtys = receiveQtys[poId] ?? {}
+    const received = lines
+      .map((_, idx) => ({ index: idx, qty: qtys[idx] ?? 0 }))
+      .filter(l => l.qty > 0)
+    if (received.length === 0) {
+      setReceiveErr(prev => ({ ...prev, [poId]: 'Enter at least one received qty.' }))
+      return
+    }
+    setReceiving(poId)
+    try {
+      await apiPost(`/materials/po/${poId}/receive`, { received })
+      // Clear inputs for this PO then reload
+      setReceiveQtys(prev => { const next = { ...prev }; delete next[poId]; return next })
+      await load()
+    } catch (e: unknown) {
+      setReceiveErr(prev => ({ ...prev, [poId]: e instanceof Error ? e.message : 'Failed to receive.' }))
+    } finally {
+      setReceiving(null)
+    }
+  }
+
   const statusPill = (status: MaterialPo['status']) => {
     if (status === 'draft') return <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">draft</span>
     if (status === 'approved') return <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">approved</span>
-    return <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-green-100 text-green-700">sent</span>
+    if (status === 'sent') return <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-green-100 text-green-700">sent</span>
+    if (status === 'partially_received') return <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">partial</span>
+    return <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-teal-100 text-teal-700">received</span>
   }
 
   if (loading) return <div className="p-4 text-sm text-gray-500">Loading POs…</div>
@@ -299,6 +336,41 @@ export default function MaterialPoPage() {
                 className="w-full border border-blue-200 text-blue-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40"
               >
                 {downloading === po._id ? 'Downloading…' : 'Download PDF'}
+              </button>
+            </div>
+          )}
+
+          {/* Receive panel — shown for approved, sent, partially_received */}
+          {(po.status === 'approved' || po.status === 'sent' || po.status === 'partially_received') && (
+            <div className="border border-gray-100 rounded-lg p-3 space-y-3">
+              <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Record receipt</p>
+              <div className="space-y-2">
+                {(po.lines ?? []).map((line, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <span className="flex-1 text-xs text-gray-700 truncate">
+                      {nameMap.get(line.materialId) ?? line.materialId}
+                    </span>
+                    <span className="text-xs text-gray-400 tabular-nums whitespace-nowrap">
+                      {line.qtyReceived}/{line.qtyOrdered}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="0"
+                      value={receiveQtys[po._id]?.[idx] ?? ''}
+                      onChange={e => updateReceiveQty(po._id, idx, Number(e.target.value))}
+                      className="w-20 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums"
+                    />
+                  </div>
+                ))}
+              </div>
+              {receiveErr[po._id] && <p className="text-xs text-red-600">{receiveErr[po._id]}</p>}
+              <button
+                onClick={() => receivePo(po._id, po.lines ?? [])}
+                disabled={receiving === po._id}
+                className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
+              >
+                {receiving === po._id ? 'Recording…' : 'Record receipt'}
               </button>
             </div>
           )}
