@@ -13,43 +13,60 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
   `StockView` (`/stock`). **L1b:** packer declared-empty cross-check + remaining-stock bar +
   supervisor flag (`StockFlag`) resolution. **L2:** in-app low-stock alert banner for miller/siever.
   (Spec: `…-intermediate-goods-stock-design.md`; plan: `…-stock-ledger-l1a.md`.)
-- **Outsourced jobs** — per-job `outsourced` flag (spice default); `receive → incoming-goods check
-  → pack → dispatch` (bypasses mill/sieve/grain-inspection); new `inbound` scheduling stage + offset;
-  incoming check is a gating QC; receipts feed the stock ledger tagged `outsourced`. In-house milling
-  now shared across flour/spice/mix. (Spec: `…-outsourced-jobs-design.md`.)
+- **Production modes (in_house / outsourced / repack)** — generalised the `outsourced` boolean into a
+  3-way `productionMode`. Outsourced = `receive → incoming QC → pack → dispatch`; **repack** = light
+  `receive → incoming QC → carton → dispatch` (vendor delivers sealed pouches); both bypass
+  mill/sieve. New `inbound` scheduling stage + offset; incoming check is a gating QC; receipts feed
+  the stock ledger tagged `outsourced`. In-house milling shared across flour/spice/mix. Editable
+  **`productionModes.ts` config** (keyword→mode, deploys with code) + `refresh-sku-modes` script.
+  (Spec: `…-outsourced-jobs-design.md`.)
+- **Manual job-creation UI** (`/jobs/new`) — product/variety/client/dispatch/packing + 3-way mode
+  picker; the *exceptions / ad-hoc* path (PO ingestion automates the bulk). Adds packing fields to
+  `POST /jobs`.
+- **PO ingestion (SP-A → SP-D)** (Spec: `…-po-ingestion-design.md`):
+  - **SP-A `SystemFlag`** — bus-ready event primitive (`/api/flags`); producers already firing
+    (RUSH, low-stock, declared-empty, new-SKU, rush-PO, needs-config).
+  - **SP-C client SKU catalog + determination** — `(clientGstin, clientSku) → product/variety/pack/
+    mode`, learning on first sight; Claude proposes unknowns, human confirms (`/sku-catalog`);
+    layered onto `ProductConfig` via `grainVariety` (no duplication).
+  - **SP-D upload + parse + review** — PDF → Claude (native, both PO formats) → review/correct UI
+    (`/po`); **plan dispatch on the PO-expiry date**; **duplicate-PO guard** (file hash + PO number,
+    with force override) → create one job per line via the existing substrate.
+  - Anthropic SDK + **`npm run check:anthropic`** preflight.
 - **Reliability / dev** — purge RTDB-hang **fixed** (Mongo-first delete + bounded fire-and-forget
-  timer cleanup); **ADC preflight** (`npm run check:adc`, folded into `dev.sh`); real `npm test`
-  (3 assertion suites: scheduling, purge-cleanup, stock); stock/scheduling **seed script**.
+  timer cleanup); **ADC + Anthropic preflights** (folded into `dev.sh`); real `npm test`
+  (7 assertion suites); stock/scheduling/PO **seed + refresh scripts**.
 
 ## 1. Designed, plan ready — not yet built
 - (none)
 
-> **Roadmap milestones still open** (vs the original 8-week forecast — production engine is now
-> *ahead* of plan, but the "usable by the floor" pieces remain): **Week 6** — PO ingestion,
-> job-creation UI, Ops Manager job board (scheduling + consolidation done). **Week 7** — grain
-> inwarding + dedicated Inventory Manager screen, FCM notifications. **Week 8** — **deploy to
-> Firebase Hosting + real-team pilot (never deployed; runs local-only)**. Rough priority for "real
-> team using it": job-creation UI → deploy → notifications → PO ingestion.
+> **Roadmap milestones still open** (vs the original 8-week forecast — the production engine is now
+> well *ahead* of plan; what remains is the "usable by the floor" layer): **Week 6** — Ops Manager
+> job board (PO ingestion ✅, job-creation UI ✅, scheduling/consolidation ✅ done). **Week 7** —
+> **notification bus + PA/TTS** (the `SystemFlag` producers are built; the consumer/routing side is
+> what's left), grain inwarding + dedicated Inventory Manager screen. **Week 8** — **individual user
+> accounts + deploy to Firebase Hosting + real-team pilot (never deployed; runs local-only)**.
+> Rough priority for "real team using it": live-test PO flow → user accounts → deploy → notification
+> bus + PA.
 
 ## 2. Not yet designed (need brainstorm → spec → plan)
 
 ### Ops Manager / Week 6 — the remaining vision
-- [ ] **PO ingestion.** PDF/email upload → Claude parse → auto-create jobs. **This is where the
-  SKU→product catalog/mapping belongs** — a first-class catalog (client SKU string, e.g. "Noice
-  Sharbati 400g" → internal product + grain variety + pack size). NB: we **deliberately skipped a
-  standalone SKU→product model split** — `grainVariety` already serves as "product" for
-  milling/sieving consolidation and the stock ledger, so the catalog is only needed once PO
-  ingestion has to map incoming SKU strings.
 - [ ] **Ops Manager UI.** Unified job board across stages (the ops_manager currently lands on
-  `/tasks`).
+  `/tasks`). PO ingestion now feeds jobs; this is the consolidated view across them.
+- [ ] **Notification bus + PA/TTS (consumer side).** The **`SystemFlag` producer primitive is built**
+  (SP-A; RUSH, low-stock, declared-empty, new-SKU, rush-PO, needs-config all emit). What remains is
+  the **consumer**: route flags to an in-app feed, FCM/WhatsApp push, and **warehouse PA / speaker
+  announcements** (text-to-speech, audience routing). Upgrades **stock L2** to real push and enables
+  **QC SLA escalation**. Needs a server-side deadline watcher (Cloud Function/cron) for SLA timers.
 - [ ] **Floor orchestration & planning model (MAJOR — DESIGN DONE in vault, no impl plan).** Full
   operating model: pull-queue routing, mixed station gating, single-claim vs poolable modes,
   skill-aware queue, capacity/at-risk projection, gaming-resistant idle measurement, role→menu
   registry. See `~/mill-story/ops-design/2026-06-15-orchestration-planning-model-design.md`.
   Decompose into separate specs.
-- [ ] **Notification / comms module (FCM/WhatsApp).** Unblocks several items below; also upgrades
-  **stock L2** from in-app banner → real push, and enables **QC SLA escalation**. Needs a
-  server-side deadline watcher (Cloud Function/cron) + per-task SLA config.
+- [ ] **PO ingestion — remaining tails.** Email auto-forward ingestion (Gmail → parse, removes the
+  manual upload step); OCR for scanned/image PDFs (v1 assumes text PDFs); per-line capacity check
+  on rush POs. (Core upload → parse → review → create is **shipped** — see §0.)
 
 ### Production / quality
 - [ ] **Sub-lot QC SP2 — per-sub-lot QC.** QM queue of pending sub-lots, acceptance form
@@ -72,9 +89,6 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
   to plant manager. Depends on the notification module.
 
 ### UI / UX gaps
-- [ ] **Job-creation UI (with the outsourced toggle).** Today jobs are created via API/seed only;
-  the `outsourced` flag rides the API (spice-default) but there's no form. Needs a create-job screen
-  with the Outsourced toggle (pre-set by category) + the scheduling/SKU fields.
 - [ ] **User accounts for real individuals + role-assignment UI (plant manager).** Today users are
   generic role-alias mailboxes (`siever@millstory.in`, `packer@millstory.in`, …) created only by seed
   scripts. Move to **named individual accounts** (real person name + email), each **assigned a role**
@@ -104,7 +118,12 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
   (client-email GRN parse → invoice-vs-GRN match). (c) Metal Detection + QC Gate 2 as **real
   hard-stop gates** (currently tap-done). (d) Sample-pouch **photo upload**.
 
-## 3. Older built work — still needs browser testing (pre-2026-06-17)
+## 3. Built — still needs browser testing
+- [ ] **PO ingestion end-to-end (2026-06-17).** Upload a real PO → review/correct → create jobs →
+  verify they hit the queues with the right per-mode workflow + scheduling. tsc + 7 assertion suites
+  pass, but the full upload→create flow hasn't been browser-exercised yet.
+- [ ] **Production modes / job-creation UI / outsourcing / stock L1b+L2 (2026-06-17)** — exercise the
+  new floor surfaces (repack flow, `/jobs/new` mode picker, declared-empty, low-stock banner).
 - [ ] **Sub-lot QC SP1** end-to-end (lot size config + audit; log/edit/delete sub-lots; role-guard).
 - [ ] **Edit-last-submission** end-to-end (reopen + prefill, successor re-lock, owner-only, audit).
 - [ ] **QM bookend PSD** end-to-end (Trial PSD, QC Gate 1 PSD fold, range editor + audit).
