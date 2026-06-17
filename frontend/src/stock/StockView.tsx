@@ -1,17 +1,23 @@
 import { useEffect, useState } from 'react'
-import { getStock, addAdjustment, type StockResponse } from './api'
+import { getStock, addAdjustment, getFlags, resolveFlag, type StockResponse, type StockFlag } from './api'
 
 const REASONS = ['found_stock', 'spillage', 'write_off', 'correction'] as const
 
 export default function StockView() {
   const [data, setData] = useState<StockResponse | null>(null)
+  const [flags, setFlags] = useState<StockFlag[]>([])
   const [variety, setVariety] = useState('')
   const [delta, setDelta] = useState('')
   const [reason, setReason] = useState<string>('found_stock')
   const [err, setErr] = useState<string | null>(null)
 
-  const load = async () => setData(await getStock())
+  const load = async () => {
+    setData(await getStock())
+    try { setFlags(await getFlags()) } catch { /* ignore */ }
+  }
   useEffect(() => { load() }, [])
+
+  const resolve = async (id: string) => { await resolveFlag(id); await load() }
 
   const submit = async () => {
     setErr(null)
@@ -30,6 +36,20 @@ export default function StockView() {
         <h1 className="font-semibold text-gray-900">Intermediate-Goods Stock</h1>
         <span className="text-xs text-gray-400">horizon {data.horizonDays}d</span>
       </div>
+
+      {flags.length > 0 && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-3 space-y-2">
+          <p className="text-sm font-semibold text-red-800">Declared-empty flags ({flags.length})</p>
+          {flags.map(f => (
+            <div key={f._id} className="flex items-center gap-2 text-sm">
+              <span className="capitalize">{f.grainVariety}</span>
+              <span className="text-xs text-gray-500">{f.declaredByName || 'packer'} declared empty · ledger ~{Math.round(f.systemOnHandKg)} kg</span>
+              <button onClick={() => resolve(f._id)} className="ml-auto text-xs text-blue-600">Resolve</button>
+            </div>
+          ))}
+          <p className="text-[11px] text-red-700">Verify on the floor, then record an adjustment below (found → +kg, gone → write-off).</p>
+        </div>
+      )}
 
       {varieties.length === 0 && <p className="text-sm text-gray-400">No stock yet.</p>}
 

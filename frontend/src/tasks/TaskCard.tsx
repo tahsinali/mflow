@@ -3,6 +3,7 @@ import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
 import MillingProgressBar from '../miller/MillingProgressBar'
+import PackerStockBar from '../stock/PackerStockBar'
 import type { Task } from './types'
 
 export const TASK_DISPLAY: Record<string, string> = {
@@ -123,6 +124,10 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
 
       {task.taskType === 'miller_milling' && task.jobId && (
         <MillingProgressBar jobId={task.jobId._id} targetQty={task.jobId.qty} />
+      )}
+
+      {task.taskType === 'packer_fill_pouches' && job?.grainVariety && (
+        <PackerStockBar grainVariety={job.grainVariety} />
       )}
 
       {expanded && (

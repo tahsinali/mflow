@@ -1,11 +1,14 @@
 import { Router } from 'express'
 import Organization from '../models/Organization'
 import StockAdjustment from '../models/StockAdjustment'
+import StockFlag from '../models/StockFlag'
 import { requireAuth } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
 
 const router = Router()
 const STOCK_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
+// Floor roles that read on-hand / raise shortfall + declared-empty signals.
+const FLOOR_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'miller', 'siever', 'packer']
 const REASONS = new Set(['found_stock', 'spillage', 'write_off', 'correction'])
 
 // Per-variety on-hand + shortfall projection.
@@ -21,6 +24,77 @@ router.get('/', requireAuth, async (_req, res) => {
     console.error('[stock get]', err)
     res.status(400).json({ error: 'stock_failed' })
   }
+})
+
+// Lightweight per-variety on-hand for floor cards (packer/miller/siever + managers).
+router.get('/on-hand', requireAuth, async (_req, res) => {
+  if (!FLOOR_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const stock = await computeStock(res.locals.orgId)
+    const onHand: Record<string, number> = {}
+    for (const v of Object.keys(stock)) onHand[v] = stock[v].onHand
+    res.json(onHand)
+  } catch (err) {
+    console.error('[stock on-hand]', err)
+    res.status(400).json({ error: 'stock_failed' })
+  }
+})
+
+// Varieties currently projected short within the horizon (for floor low-stock banners). L2.
+router.get('/alerts', requireAuth, async (_req, res) => {
+  if (!FLOOR_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const org = await Organization.findOne({ slug: res.locals.orgId })
+    const horizonDays = (org?.get('settings')?.stockHorizonDays as number) ?? 3
+    const stock = await computeStock(res.locals.orgId)
+    const projection = await projectShortfall(res.locals.orgId, stock, horizonDays)
+    const alerts = Object.keys(projection)
+      .filter(v => projection[v].shortfallDay)
+      .map(v => ({ grainVariety: v, shortfallDay: projection[v].shortfallDay, onHand: projection[v].onHand }))
+    res.json(alerts)
+  } catch (err) {
+    console.error('[stock alerts]', err)
+    res.status(400).json({ error: 'stock_failed' })
+  }
+})
+
+// Packer declares a variety out-of-stock → cross-check vs the ledger; flag if it disagrees. L1b.
+router.post('/declared-empty', requireAuth, async (req, res) => {
+  if (res.locals.role !== 'packer') return res.status(403).json({ error: 'forbidden' })
+  const grainVariety = String(req.body?.grainVariety ?? '').trim()
+  if (!grainVariety) return res.status(400).json({ error: 'variety_required' })
+  try {
+    const stock = await computeStock(res.locals.orgId)
+    const onHand = stock[grainVariety]?.onHand ?? 0
+    if (onHand > 0.5) {
+      await StockFlag.create({
+        orgId: res.locals.orgId, grainVariety,
+        declaredBy: res.locals.uid, declaredByName: res.locals.displayName,
+        systemOnHandKg: onHand, status: 'open',
+      })
+      return res.json({ flagged: true, onHand })
+    }
+    res.json({ flagged: false, onHand })
+  } catch (err) {
+    console.error('[stock declared-empty]', err)
+    res.status(400).json({ error: 'stock_failed' })
+  }
+})
+
+router.get('/flags', requireAuth, async (_req, res) => {
+  if (!STOCK_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const flags = await StockFlag.find({ orgId: res.locals.orgId, status: 'open' }).sort({ createdAt: -1 })
+  res.json(flags)
+})
+
+router.post('/flags/:id/resolve', requireAuth, async (req, res) => {
+  if (!STOCK_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const flag = await StockFlag.findOneAndUpdate(
+    { _id: req.params.id, orgId: res.locals.orgId, status: 'open' },
+    { $set: { status: 'resolved', resolvedBy: res.locals.uid, resolvedAt: new Date() } },
+  )
+  if (!flag) return res.status(404).json({ error: 'flag_not_open' })
+  res.json({ ok: true })
 })
 
 router.get('/adjustments', requireAuth, async (req, res) => {
