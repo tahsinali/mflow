@@ -13,6 +13,7 @@ import packTallyRouter from './routes/packTally'
 import driversRouter from './routes/drivers'
 import trucksRouter from './routes/trucks'
 import stockRouter from './routes/stock'
+import flagsRouter from './routes/flags'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
@@ -40,6 +41,7 @@ app.use('/api/tasks', tasksRouter)
 app.use('/api/product-config', productConfigRouter)
 app.use('/api/admin', adminRouter)
 app.use('/api/stock', stockRouter)
+app.use('/api/flags', flagsRouter)
 app.use('/api/sublots', subLotsRouter)
 app.use('/api/mill-runs', millRunsRouter)
 app.use('/api/pack-tally', packTallyRouter)
