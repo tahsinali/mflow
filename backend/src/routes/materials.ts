@@ -8,7 +8,7 @@ import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import MaterialPO from '../models/MaterialPO'
 import { requireAuth } from '../middleware/auth'
-import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor } from '../services/materials'
+import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt } from '../services/materials'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
 
@@ -311,6 +311,61 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[material po pdf]', err)
     res.status(400).json({ error: 'materials_po_pdf_failed' })
+  }
+})
+
+router.post('/po/:id/receive', requireAuth, async (req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId })
+    if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
+      return res.status(409).json({ error: 'materials_po_not_receivable' })
+    const received: Record<number, number> = {}
+    for (const r of (req.body.received ?? [])) received[Number(r.index)] = Math.max(0, Number(r.qty) || 0)
+    const lines = (po.get('lines') as any[]).map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived }))
+    const result = applyReceipt(lines, received)
+    // Ledger: one receipt row per received line.
+    const rows = (po.get('lines') as any[]).map((l, i) => ({ materialId: l.materialId, delta: received[i] ?? 0 }))
+      .filter(r => r.delta > 0)
+      .map(r => ({ orgId, materialId: r.materialId, delta: r.delta, reason: 'receipt',
+        poId: po._id, createdBy: res.locals.uid }))
+    if (rows.length) await MaterialLedger.insertMany(rows)
+    ;(po.get('lines') as any[]).forEach((l, i) => { l.qtyReceived = result.lines[i].qtyReceived })
+    po.set('status', result.status)
+    await po.save()
+    res.json({ status: result.status })
+  } catch (err) {
+    console.error('[material po receive]', err)
+    res.status(400).json({ error: 'materials_po_receive_failed' })
+  }
+})
+
+router.post('/stock-in', requireAuth, async (req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const qty = Math.abs(Number(req.body.qty)) || 0
+    if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_stockin_invalid' })
+    await MaterialLedger.create({ orgId: res.locals.orgId, materialId: req.body.materialId,
+      delta: qty, reason: 'stock_in', note: req.body.note, createdBy: res.locals.uid })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[material stock-in]', err)
+    res.status(400).json({ error: 'materials_stockin_failed' })
+  }
+})
+
+router.post('/write-off', requireAuth, async (req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const qty = Math.abs(Number(req.body.qty)) || 0
+    if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_writeoff_invalid' })
+    await MaterialLedger.create({ orgId: res.locals.orgId, materialId: req.body.materialId,
+      delta: -qty, reason: 'write_off', note: req.body.note, createdBy: res.locals.uid })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[material write-off]', err)
+    res.status(400).json({ error: 'materials_writeoff_failed' })
   }
 })
 
