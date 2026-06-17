@@ -116,6 +116,8 @@ router.post('/scrap', requireAuth, async (req, res) => {
   try {
     const qty = Math.abs(Number(req.body.qty)) || 0
     if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_scrap_invalid' })
+    const mat = await PackingMaterial.findOne({ _id: req.body.materialId, orgId: res.locals.orgId }).lean()
+    if (!mat) return res.status(404).json({ error: 'materials_not_found' })
     await MaterialLedger.create({
       orgId: res.locals.orgId, materialId: req.body.materialId, delta: -qty,
       reason: 'misprint', jobId: req.body.jobId || undefined, createdBy: res.locals.uid,
@@ -346,6 +348,8 @@ router.post('/stock-in', requireAuth, async (req, res) => {
   try {
     const qty = Math.abs(Number(req.body.qty)) || 0
     if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_stockin_invalid' })
+    const mat = await PackingMaterial.findOne({ _id: req.body.materialId, orgId: res.locals.orgId }).lean()
+    if (!mat) return res.status(404).json({ error: 'materials_not_found' })
     await MaterialLedger.create({ orgId: res.locals.orgId, materialId: req.body.materialId,
       delta: qty, reason: 'stock_in', note: req.body.note, createdBy: res.locals.uid })
     res.json({ ok: true })
@@ -360,6 +364,8 @@ router.post('/write-off', requireAuth, async (req, res) => {
   try {
     const qty = Math.abs(Number(req.body.qty)) || 0
     if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_writeoff_invalid' })
+    const mat = await PackingMaterial.findOne({ _id: req.body.materialId, orgId: res.locals.orgId }).lean()
+    if (!mat) return res.status(404).json({ error: 'materials_not_found' })
     await MaterialLedger.create({ orgId: res.locals.orgId, materialId: req.body.materialId,
       delta: -qty, reason: 'write_off', note: req.body.note, createdBy: res.locals.uid })
     res.json({ ok: true })
