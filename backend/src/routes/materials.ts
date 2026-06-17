@@ -10,6 +10,7 @@ import MaterialPO from '../models/MaterialPO'
 import { requireAuth } from '../middleware/auth'
 import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { walkProjection } from '../services/stock'
+import { streamPoPdf } from '../services/poPdf'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -283,6 +284,33 @@ router.post('/po/:id/approve', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[material po approve]', err)
     res.status(400).json({ error: 'materials_po_approve_failed' })
+  }
+})
+
+router.get('/po/:id/pdf', requireAuth, async (req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId }).populate('vendorId').lean()
+    if (!po || po.status === 'draft') return res.status(409).json({ error: 'materials_po_not_approved' })
+    const org = await Organization.findOne({ slug: orgId }).lean()
+    const mats = await PackingMaterial.find({ _id: { $in: po.lines.map((l: any) => l.materialId) } })
+      .select('name unit').lean()
+    const nameOf = new Map(mats.map(m => [String(m._id), m]))
+    await MaterialPO.updateOne({ _id: po._id },
+      { pdfGeneratedAt: new Date(), ...(po.status === 'approved' ? { status: 'sent' } : {}) })
+    streamPoPdf(res, {
+      poNumber: po.poNumber, date: new Date().toISOString().slice(0, 10),
+      orgName: (org as any)?.name ?? 'MillStory',
+      vendor: po.vendorId as any,
+      lines: po.lines.map((l: any) => ({
+        name: nameOf.get(String(l.materialId))?.name ?? 'Item',
+        qtyOrdered: l.qtyOrdered, unit: nameOf.get(String(l.materialId))?.unit ?? 'pieces',
+      })),
+    })
+  } catch (err) {
+    console.error('[material po pdf]', err)
+    res.status(400).json({ error: 'materials_po_pdf_failed' })
   }
 })
 
