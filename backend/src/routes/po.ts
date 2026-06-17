@@ -48,11 +48,14 @@ router.post('/upload', requireAuth, async (req, res) => {
     }
 
     const deliveryDate = parsed.deliveryDate ? new Date(parsed.deliveryDate) : null
-    const rush = isRush(deliveryDate)
+    const poExpiryDate = parsed.poExpiryDate ? new Date(parsed.poExpiryDate) : null
+    // We plan to dispatch on the PO expiry date (latest allowable → max lead time), falling back to
+    // the expected-delivery date if the PO has no expiry. Rush keys off that planned dispatch.
+    const dispatch = poExpiryDate ?? deliveryDate
+    const rush = isRush(dispatch)
     const draft = await PoDraft.create({
       orgId, poNumber: parsed.poNumber, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
-      deliveryDate, poExpiryDate: parsed.poExpiryDate ? new Date(parsed.poExpiryDate) : null,
-      rush, lines, createdBy: res.locals.uid,
+      deliveryDate, poExpiryDate, rush, lines, createdBy: res.locals.uid,
     })
 
     if (rush) {
@@ -90,15 +93,16 @@ router.get('/:id', requireAuth, async (req, res) => {
   res.json(draft)
 })
 
-// Edit the (untrusted) PO dates.
+// Edit the (untrusted) PO dates. Planned dispatch = PO expiry (fallback delivery); rush recomputed.
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
-  const set: Record<string, unknown> = {}
-  if (req.body?.deliveryDate) { const d = new Date(req.body.deliveryDate); set.deliveryDate = d; set.rush = isRush(d) }
-  if (req.body?.poExpiryDate) set.poExpiryDate = new Date(req.body.poExpiryDate)
-  if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
-  const draft = await PoDraft.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' }, { $set: set }, { new: true })
+  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
   if (!draft) return res.status(404).json({ error: 'not_found' })
+  if (req.body?.deliveryDate) draft.set('deliveryDate', new Date(req.body.deliveryDate))
+  if (req.body?.poExpiryDate) draft.set('poExpiryDate', new Date(req.body.poExpiryDate))
+  const dispatch = (draft.get('poExpiryDate') as Date) ?? (draft.get('deliveryDate') as Date)
+  draft.set('rush', isRush(dispatch))
+  await draft.save()
   res.json(draft)
 })
 
@@ -160,7 +164,8 @@ router.post('/:id/create', requireAuth, async (req, res) => {
         productCategory: 'flour',
         qty: qtyKg, unit: 'kg',
         priority: draft.get('rush') ? 'urgent' : 'normal',
-        deliveryDeadline: draft.get('deliveryDate') as Date,
+        // Plan to dispatch on the PO expiry date (fallback to expected delivery).
+        deliveryDeadline: (draft.get('poExpiryDate') ?? draft.get('deliveryDate')) as Date,
         clientName: draft.get('clientName'),
         poNumber: draft.get('poNumber'),
         grainVariety: line.grainVariety,

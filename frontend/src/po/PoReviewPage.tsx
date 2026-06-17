@@ -60,13 +60,14 @@ export default function PoReviewPage() {
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
         <p className="text-xs font-medium text-gray-500">Dates (verify — POs aren't trusted)</p>
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">Dispatch
-            <input type="date" className={`${inp} w-full`} value={dateVal(d.deliveryDate)} disabled={created}
-              onChange={e => saveDates({ deliveryDate: e.target.value })} /></label>
-          <label className="text-xs text-gray-500">PO expiry
+          <label className="text-xs font-medium text-gray-700">Plan dispatch (PO expiry)
             <input type="date" className={`${inp} w-full`} value={dateVal(d.poExpiryDate)} disabled={created}
               onChange={e => saveDates({ poExpiryDate: e.target.value })} /></label>
+          <label className="text-xs text-gray-400">Expected delivery (ref)
+            <input type="date" className={`${inp} w-full`} value={dateVal(d.deliveryDate)} disabled={created}
+              onChange={e => saveDates({ deliveryDate: e.target.value })} /></label>
         </div>
+        <p className="text-[10px] text-gray-400">Scheduling works backward from the PO-expiry dispatch date; expected delivery is reference only.</p>
       </div>
 
       {d.lines.map((l, i) => (
