@@ -49,6 +49,12 @@ start() {
   echo "Status:"
   status
   echo
+  echo "Preflight — Firebase ADC (needed for backend RTDB / purge):"
+  if ( cd "$ROOT/backend" && npx --no-install ts-node src/check-adc.ts 2>/dev/null ); then :; else
+    echo "  ⚠  Backend RTDB ops will hang until you re-auth:"
+    echo "       gcloud auth application-default login   (then ./dev.sh to restart)"
+  fi
+  echo
   echo "  logs:  tail -f $BACK_LOG   (and $FRONT_LOG)"
   echo "  stop:  $ROOT/dev.sh stop"
 }
