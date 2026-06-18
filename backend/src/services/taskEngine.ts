@@ -197,7 +197,11 @@ async function applyCompletionEffects(
       dispatchedAt: now,
     })
     await ProductionJob.findByIdAndUpdate(task.jobId, { status: 'dispatched' })
-    await maybeCompletePo(task.orgId, String(task.jobId))
+    try {
+      await maybeCompletePo(task.orgId, String(task.jobId))
+    } catch (err) {
+      console.error('[maybeCompletePo] non-fatal:', err)
+    }
   }
 
   // QM releases the manually-assigned batch code; record it on the job so the packer
