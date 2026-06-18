@@ -27,7 +27,15 @@ const PoDraftSchema = new mongoose.Schema({
   deliveryDate: { type: Date },   // dispatch date — editable, drives scheduling
   poExpiryDate: { type: Date },   // editable
   rush: { type: Boolean, default: false },
-  status: { type: String, enum: ['review', 'created', 'discarded'], default: 'review' },
+  status: { type: String, enum: ['review', 'created', 'discarded', 'expired', 'completed'], default: 'review' },
+  expiredAt: { type: Date },   // set on expiry, cleared on reopen
+  recommendation: {            // cached LLM advice (Task 7); stale when stateSignature drifts
+    generatedAt: Date,
+    stateSignature: String,
+    riskLevel: String,
+    summary: String,
+    actions: [{ text: String, urgency: String }],
+  },
   lines: { type: [PoLineSchema], default: [] },
   createdJobIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' }],
   createdBy: { type: String, required: true },

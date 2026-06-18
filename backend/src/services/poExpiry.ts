@@ -1,0 +1,76 @@
+import PoDraft from '../models/PoDraft'
+import ProductionJob from '../models/ProductionJob'
+import Task from '../models/Task'
+
+const HALTABLE_JOB = ['pending', 'in_progress', 'qc_hold']
+const HALTABLE_TASK = ['locked', 'ready', 'in_progress', 'blocked']
+const UNFINISHED_JOB = ['pending', 'in_progress', 'qc_hold']
+
+// 00:00 IST (UTC+5:30) for the IST day containing `now`, as a UTC Date.
+export function startOfTodayIST(now: Date = new Date()): Date {
+  const OFF = 5.5 * 60 * 60 * 1000
+  const ist = new Date(now.getTime() + OFF)
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - OFF)
+}
+
+export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): Promise<{ expiredPoIds: string[] }> {
+  const filter: Record<string, unknown> = {
+    status: { $in: ['review', 'created'] },
+    poExpiryDate: { $lt: startOfTodayIST(now) },
+  }
+  if (orgId) filter.orgId = orgId
+  const candidates = await PoDraft.find(filter)
+
+  const expiredPoIds: string[] = []
+  for (const po of candidates) {
+    const jobIds = (po.get('createdJobIds') as any[]) ?? []
+    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }) : []
+    if (jobs.length > 0 && !jobs.some(j => UNFINISHED_JOB.includes(j.get('status') as string))) continue
+
+    for (const job of jobs) {
+      if (HALTABLE_JOB.includes(job.get('status') as string)) {
+        job.set('statusBeforeExpiry', job.get('status'))
+        job.set('status', 'expired')
+        await job.save()
+        await Task.updateMany(
+          { jobId: job._id, status: { $in: HALTABLE_TASK as any[] } },
+          [{ $set: { statusBeforeExpiry: '$status', status: 'expired' } }],
+          { updatePipeline: true } as any,
+        )
+      }
+    }
+    po.set('expiredAt', now)
+    po.set('status', 'expired')
+    await po.save()
+    expiredPoIds.push(String(po._id))
+  }
+  return { expiredPoIds }
+}
+
+export async function reopenPo(
+  orgId: string, poId: string, newExpiryDate: Date, byUid: string, now: Date = new Date(),
+): Promise<any> {
+  const po = await PoDraft.findOne({ _id: poId, orgId })
+  if (!po) throw new Error('not_found')
+  if (!['expired', 'completed'].includes(po.get('status') as string)) throw new Error('not_expired')
+  if (!(newExpiryDate instanceof Date) || isNaN(newExpiryDate.getTime()) || newExpiryDate < startOfTodayIST(now)) {
+    throw new Error('invalid_expiry_date')
+  }
+
+  const jobIds = (po.get('createdJobIds') as any[]) ?? []
+  const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds }, status: 'expired' }) : []
+  for (const job of jobs) {
+    const prior = job.get('statusBeforeExpiry') as string | undefined
+    if (prior) { job.set('status', prior); job.set('statusBeforeExpiry', undefined); await job.save() }
+    const tasks = await Task.find({ jobId: job._id, status: 'expired' })
+    for (const t of tasks) {
+      const tp = t.get('statusBeforeExpiry') as string | undefined
+      if (tp) { t.set('status', tp); t.set('statusBeforeExpiry', undefined); await t.save() }
+    }
+  }
+  po.set('poExpiryDate', newExpiryDate)
+  po.set('expiredAt', undefined)
+  po.set('status', jobIds.length ? 'created' : 'review')
+  await po.save()
+  return po
+}
