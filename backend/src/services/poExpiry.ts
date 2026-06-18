@@ -43,10 +43,11 @@ export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): P
         )
       }
     }
-    po.set('expiredAt', now)
-    po.set('status', 'expired')
-    await po.save()
-    expiredPoIds.push(String(po._id))
+    const upd = await PoDraft.updateOne(
+      { _id: po._id, status: { $in: ['review', 'created'] } },
+      { $set: { status: 'expired', expiredAt: now } },
+    )
+    if (upd.modifiedCount) expiredPoIds.push(String(po._id))
   }
   return { expiredPoIds }
 }
