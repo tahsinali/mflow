@@ -9,9 +9,11 @@ import { pdfHash, dedupAction } from '../services/poDedup'
 import { determineLine, ensureProductConfig } from '../services/skuDetermination'
 import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
+import { sweepExpiredPos, reopenPo, summarizeLeftBehind } from '../services/poExpiry'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
+const VIEW_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
 const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
 
@@ -112,6 +114,23 @@ router.get('/', requireAuth, async (_req, res) => {
   if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   const drafts = await PoDraft.find({ orgId: res.locals.orgId, status: 'review' }).sort({ createdAt: -1 }).limit(50)
   res.json(drafts)
+})
+
+router.post('/sweep-expired', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const { expiredPoIds } = await sweepExpiredPos(res.locals.orgId)
+  res.json({ expired: expiredPoIds.length, expiredPoIds })
+})
+
+router.get('/expired', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const pos = await PoDraft.find({ orgId: res.locals.orgId, status: 'expired' }).sort({ expiredAt: -1 })
+  const out = await Promise.all(pos.map(async po => ({
+    _id: String(po._id), poNumber: po.get('poNumber'), clientName: po.get('clientName'),
+    poExpiryDate: po.get('poExpiryDate'), expiredAt: po.get('expiredAt'),
+    ...(await summarizeLeftBehind(res.locals.orgId, po)),
+  })))
+  res.json(out)
 })
 
 router.get('/:id', requireAuth, async (req, res) => {
@@ -215,6 +234,20 @@ router.post('/:id/create', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[po create]', err)
     res.status(400).json({ error: 'po_create_failed' })
+  }
+})
+
+router.post('/:id/reopen', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const raw = req.body?.poExpiryDate
+  try {
+    const po = await reopenPo(res.locals.orgId, String(req.params.id), raw ? new Date(String(raw)) : new Date(NaN), res.locals.uid)
+    res.json(po)
+  } catch (err) {
+    const code = err instanceof Error ? err.message : 'reopen_failed'
+    const httpStatus = code === 'not_found' ? 404 : code === 'not_expired' ? 409 : 400
+    if (httpStatus === 400 && code !== 'invalid_expiry_date') console.error('[po reopen]', err)
+    res.status(httpStatus).json({ error: code })
   }
 })
 

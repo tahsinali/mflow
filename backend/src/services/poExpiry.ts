@@ -1,6 +1,9 @@
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
+import SubLot from '../models/SubLot'
+import PackTally from '../models/PackTally'
+import ProductConfig from '../models/ProductConfig'
 
 const HALTABLE_JOB = ['pending', 'in_progress', 'qc_hold']
 const HALTABLE_TASK = ['locked', 'ready', 'in_progress', 'blocked']
@@ -74,4 +77,36 @@ export async function reopenPo(
   po.set('status', jobIds.length ? 'created' : 'review')
   await po.save()
   return po
+}
+
+// Read-only: reusable produced kg (now in the variety pool) + stranded packed units + per-job halt summary.
+export async function summarizeLeftBehind(orgId: string, po: any): Promise<{
+  producedKg: number; strandedPackedUnits: number;
+  jobs: Array<{ jobId: string; variety: string | null; statusBeforeExpiry: string | null; haltedTaskCount: number }>
+}> {
+  const jobIds = (po.get('createdJobIds') as any[]) ?? []
+  const [jobs, kgConfigs] = await Promise.all([
+    ProductionJob.find({ _id: { $in: jobIds } }),
+    ProductConfig.find({ orgId }).select('productKey kgPerDrum'),
+  ])
+  const kgPerDrum = new Map(kgConfigs.map(c => [c.get('productKey') as string, c.get('kgPerDrum') as number]))
+  let producedKg = 0, strandedPackedUnits = 0
+  const jobSummaries = []
+  for (const job of jobs) {
+    const variety = (job.get('grainVariety') as string | null) ?? null
+    const [subs, fills, haltedTaskCount] = await Promise.all([
+      SubLot.find({ jobId: job._id }).select('drumCount'),
+      PackTally.find({ jobId: job._id, taskType: 'packer_fill_pouches' }).select('count'),
+      Task.countDocuments({ jobId: job._id, status: 'expired' }),
+    ])
+    const drums = subs.reduce((s, sl) => s + (sl.get('drumCount') as number), 0)
+    producedKg += drums * (variety ? (kgPerDrum.get(variety) ?? 0) : 0)
+    strandedPackedUnits += fills.reduce((s, f) => s + (f.get('count') as number), 0)
+    jobSummaries.push({
+      jobId: String(job._id), variety,
+      statusBeforeExpiry: (job.get('statusBeforeExpiry') as string | null) ?? null,
+      haltedTaskCount,
+    })
+  }
+  return { producedKg: Math.round(producedKg), strandedPackedUnits, jobs: jobSummaries }
 }
