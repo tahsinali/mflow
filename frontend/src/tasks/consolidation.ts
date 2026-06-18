@@ -13,7 +13,7 @@ export interface VarietyRun {
   laterKg: number // sum of qty for contributing jobs with deadline beyond NEAR_DAYS
   daySplit: { label: string; kg: number }[] // e.g. [{label:'today',kg:80},{label:'tomorrow',kg:50},{label:'+2 days',kg:70}]
   soonestDeadline: number // ms timestamp of the earliest contributing deadline
-  orders: { product: string; clientName?: string; qty: number; deadline: number }[] // for the expandable "N orders" list
+  orders: { product: string; clientName?: string; qty: number; deadline: number; shortId?: string }[] // for the expandable "N orders" list
 }
 
 // Midnight (local) of the day containing `ms`.
@@ -36,6 +36,11 @@ export function daysUntil(deadline?: string): number {
   const ms = Date.parse(deadline)
   if (Number.isNaN(ms)) return Infinity
   return daysFromToday(ms, Date.now())
+}
+
+// Due-date bucket for the queue divider: today-or-overdue = "now", else "later".
+export function bucketOf(dueMs: number, nowMs: number): 'now' | 'later' {
+  return daysFromToday(dueMs, nowMs) <= 0 ? 'now' : 'later'
 }
 
 function bucketLabel(days: number): string {
@@ -119,6 +124,7 @@ export function groupByVariety(tasks: Task[]): VarietyRun[] {
       clientName: task.jobId?.clientName,
       qty: jobQty(task),
       deadline: jobDeadline(task),
+      shortId: task.jobId?.shortId,
     }))
 
     runs.push({

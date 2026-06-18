@@ -6,7 +6,7 @@ export interface Task {
   sequence: number
   dueDate?: string // backward-scheduled stage due date (ISO); absent on legacy tasks
   jobId: {
-    _id: string; product: string; grainVariety?: string; qty?: number; unit?: string
+    _id: string; product: string; shortId?: string; grainVariety?: string; qty?: number; unit?: string
     clientName?: string; expiryDate?: string; deliveryDeadline?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
     clientSku?: string

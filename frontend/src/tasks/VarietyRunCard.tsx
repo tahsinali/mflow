@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import TaskCard from './TaskCard'
 import { daysFromToday, type VarietyRun } from './consolidation'
+import { varietyStyle } from './varietyStyle'
 
 // Title-case a variety string ("sharbati atta" → "Sharbati Atta").
 function titleCase(s: string): string {
@@ -46,13 +48,33 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
   // Rush if any contributing job had its stage due date clamped to today.
   const isRush = run.tasks.some((t) => t.jobId?.rushClamped)
 
+  const vs = varietyStyle(run.variety)
+  // Variety code from a member job's shortId ("SH-7" -> "SH"); fallback to first 2 letters.
+  const code = run.leadTask.jobId?.shortId?.split('-')[0] ?? run.variety.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase()
+
+  const [phase, setPhase] = useState<'idle' | 'done' | 'removing'>('idle')
+  const handleRunComplete = () => {
+    setPhase('done')
+    setTimeout(() => setPhase('removing'), 900)
+    setTimeout(() => onComplete(), 1380)
+  }
+
   return (
-    <div className={`border-l-4 ${ship.border} bg-white rounded-lg p-4 shadow-sm`}>
+    <div className="border-l-4 rounded-lg p-4 shadow-sm" style={{
+      borderLeftColor: vs.bar,
+      overflow: 'hidden',
+      transition: 'max-height .45s ease, opacity .35s ease, margin .45s ease, padding .45s ease, background-color .3s ease',
+      maxHeight: phase === 'removing' ? 0 : 2000,
+      opacity: phase === 'removing' ? 0 : 1,
+      backgroundColor: phase === 'idle' ? '#fff' : '#ecfdf5',
+    }}>
+      {phase !== 'idle' && <p className="text-sm font-extrabold text-emerald-700 mb-1">Done ✓</p>}
       {/* Header */}
       <div className="flex items-start justify-between">
-        <p className="font-semibold text-gray-900">
+        <p className="font-semibold text-gray-900 flex items-center gap-2">
+          <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{code}</span>
           {titleCase(run.variety)}
-          <span className="ml-1.5 text-xs font-normal text-gray-400">· {runLabel}</span>
+          <span className="text-xs font-normal text-gray-400">· {runLabel}</span>
         </p>
         <div className="flex items-center gap-1.5">
           {isRush && (
@@ -103,6 +125,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
             return (
               <div key={i} className="flex justify-between py-1 border-b border-gray-100 last:border-0">
                 <span className="text-gray-700">
+                  {o.shortId && <span className="font-mono font-bold mr-1" style={{ color: vs.idText }}>{o.shortId}</span>}
                   {o.product}{o.clientName ? ` ${o.clientName}` : ''}
                 </span>
                 <span className="text-gray-400">{o.qty} kg · {od}</span>
@@ -122,7 +145,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
 
       {/* The actual work — current lead step, completing via merged-complete */}
       <div className="mt-3">
-        <TaskCard task={run.leadTask} merged onComplete={onComplete} />
+        <TaskCard task={run.leadTask} merged onComplete={handleRunComplete} />
       </div>
     </div>
   )

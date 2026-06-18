@@ -5,6 +5,7 @@ import Organization from '../models/Organization'
 import Equipment from '../models/Equipment'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { createTasksForJob } from '../services/taskEngine'
+import { assignShortId } from '../services/shortId'
 import { requireAuth } from '../middleware/auth'
 
 const router = Router()
@@ -71,7 +72,9 @@ router.post('/', requireAuth, async (req, res) => {
       ?? (outsourced === true ? 'outsourced' : outsourced === false ? 'in_house'
           : productCategory === 'spice' ? 'outsourced' : 'in_house')
 
+    const shortId = await assignShortId(res.locals.orgId, grainVariety)
     const job = await ProductionJob.create({
+      shortId,
       product,
       productCategory,
       qty,

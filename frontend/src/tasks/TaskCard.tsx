@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
 import MillingProgressBar from '../miller/MillingProgressBar'
 import PackerStockBar from '../stock/PackerStockBar'
+import { varietyStyle } from './varietyStyle'
 import type { Task } from './types'
 
 export const TASK_DISPLAY: Record<string, string> = {
@@ -56,11 +57,13 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [phase, setPhase] = useState<'idle' | 'done' | 'removing'>('idle')
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
 
   const job = task.jobId
+  const vs = varietyStyle(job?.grainVariety)
   const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
   // Packing/dispatch tasks are unit-based (pouches/jars), not kg — show "N units of <product> · <size> g".
   const isPackTask = PACK_TASK_TYPES.has(task.taskType)
@@ -93,7 +96,10 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
     try {
       const completePath = merged ? `/tasks/${task._id}/merged-complete` : `/tasks/${task._id}/complete`
       await apiPost(completePath, { completionData, userName: user?.displayName })
-      onComplete()
+      if (merged) { onComplete(); return }
+      setPhase('done')
+      setTimeout(() => setPhase('removing'), 900)
+      setTimeout(() => onComplete(), 1380)
     } catch (err) {
       console.error('Failed to complete task', err)
     } finally {
@@ -101,15 +107,24 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
     }
   }
 
-  const statusColor = task.status === 'in_progress'
-    ? 'border-l-orange-400 bg-orange-50'
-    : 'border-l-blue-400 bg-white'
-
   return (
-    <div className={`border-l-4 ${statusColor} rounded-lg p-4 shadow-sm`}>
+    <div className="border-l-4 rounded-lg p-4 shadow-sm" style={{
+      borderLeftColor: vs.bar,
+      overflow: 'hidden',
+      transition: 'max-height .45s ease, opacity .35s ease, margin .45s ease, padding .45s ease, background-color .3s ease',
+      maxHeight: phase === 'removing' ? 0 : 1000,
+      opacity: phase === 'removing' ? 0 : 1,
+      backgroundColor: phase === 'idle' ? '#fff' : '#ecfdf5',
+    }}>
+      {phase !== 'idle' && <p className="text-sm font-extrabold text-emerald-700 mb-1">Done ✓</p>}
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>
-          <p className="text-xs text-gray-400 mb-0.5">{product}{job?.clientName ? ` ${job.clientName}` : ''}</p>
+          <div className="flex items-center gap-2 mb-0.5">
+            {job?.shortId && (
+              <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{job.shortId}</span>
+            )}
+            <span className="text-xs text-gray-400">{product}{job?.clientName ? ` ${job.clientName}` : ''}</span>
+          </div>
           {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>
           {job?.rushClamped && (
