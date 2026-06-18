@@ -1,48 +1,45 @@
-# PO Expiry + Lifecycle Implementation Plan
+# PO Lifecycle: Expiry, Completion, Monitoring & Recommendations — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Auto-expire past-due POs (and cascade-halt their unfinished jobs/tasks), let managers see expired POs with a "left behind" summary and reopen them with a new expiry date.
+**Goal:** Complete the PO lifecycle — auto-expire past-due POs (cascade-halt unfinished jobs/tasks, reversible), auto-complete fully-dispatched POs, give managers a per-PO progress monitor with deterministic behind-schedule detection, and on-demand LLM recommendations for at-risk POs.
 
-**Architecture:** A `poExpiry` service holds the state machine — an idempotent `sweepExpiredPos` (eligibility + cascade with status snapshots) and `reopenPo` (the exact inverse). The sweep runs on backend startup + a daily interval and is also exposed as an endpoint. A read-only `summarizeLeftBehind` derives reusable produced-kg / stranded packed units from existing primitives. A manager-only frontend page lists expired POs and offers reopen.
+**Architecture:** A `poExpiry` service holds the state machine (sweep + reopen + `maybeCompletePo` + left-behind summary). A `poMonitor` service holds the read/advisory layer (pure risk classifier, state signature, monitor rows, and the LLM recommendation with caching + graceful degradation). Routes expose both; the task engine calls completion on dispatch; a daily interval runs the sweep. Two manager frontend pages (Expired POs, PO Monitor).
 
-**Tech Stack:** TypeScript, Express, Mongoose (backend); React + Tailwind v4 (frontend). Tests are standalone `ts-node` scripts chained in `backend/package.json`'s `test` script.
+**Tech Stack:** TypeScript, Express, Mongoose (backend); React + Tailwind v4 (frontend); Anthropic SDK (`claude-opus-4-8`, reusing the `skuDetermination.ts` pattern). Tests are standalone `ts-node` scripts chained in `backend/package.json`'s `test` script.
 
 ## Global Constraints
 
-- New status value is the string `expired`, added to `PoDraft.status`, `ProductionJob.status`, and `Task.status` (no renames of existing values).
-- Snapshot fields: `ProductionJob.statusBeforeExpiry` (String), `Task.statusBeforeExpiry` (String), `PoDraft.expiredAt` (Date). Set on expiry, cleared on reopen.
-- Expiry eligibility (ALL must hold): PO `status ∈ {review, created}`; `poExpiryDate` strictly before start-of-today in **IST**; AND it still has unfinished work — a `review` PO with no jobs, OR a `created` PO with ≥1 job not in `{completed, dispatched, cancelled}`.
-- Cascade: jobs in `{pending, in_progress, qc_hold}` → `expired`; tasks in `{locked, ready, in_progress, blocked}` → `expired`. `completed`/`dispatched`/`cancelled` jobs and `done` tasks are untouched. PO→jobs link is `PoDraft.createdJobIds`.
-- Produced flour/sub-lots are NEVER modified by expiry (pool reuse is automatic via existing `computeStock`).
-- Reopen requires a new `poExpiryDate` that is today (IST) or later; reject a past date with `400`.
-- View roles (GET expired): `plant_manager`, `ops_manager`, `supervisor`. Mutating roles (sweep, reopen): `plant_manager`, `ops_manager` only.
-- The sweep + reopen are idempotent / exact-inverse; the sweep must be safe to run repeatedly.
-- Backend verify: `cd backend && npx tsc --noEmit`. Frontend verify: `cd frontend && npx tsc -b` (NOT `--noEmit`). Test suite: `cd backend && npm test`. All backend commands run from `backend/` (the `.env` with `MONGODB_URI` lives there).
-- ts-node backend is not hot-reloaded; verification for backend tasks is via the test script + tsc, not a running server.
+- New status values (no renames): `PoDraft.status` adds `expired` + `completed`; `ProductionJob.status` adds `expired`; `Task.status` adds `expired`.
+- Snapshot/support fields: `ProductionJob.statusBeforeExpiry` (String), `Task.statusBeforeExpiry` (String), `PoDraft.expiredAt` (Date), `PoDraft.recommendation` subdoc `{ generatedAt: Date, stateSignature: String, riskLevel: String, summary: String, actions: [{ text: String, urgency: String }] }`.
+- Expiry eligibility (ALL): PO `status ∈ {review, created}`; `poExpiryDate < startOfTodayIST`; AND unfinished work — `review` PO with no jobs OR `created` PO with ≥1 job not in `{completed, dispatched, cancelled}`.
+- Cascade: jobs in `{pending, in_progress, qc_hold}` → `expired`; their tasks in `{locked, ready, in_progress, blocked}` → `expired`. `completed`/`dispatched`/`cancelled` jobs and `done` tasks untouched. PO→jobs via `PoDraft.createdJobIds`. Sub-lots never modified.
+- Completion: PO → `completed` when every non-cancelled job is `dispatched`, triggered from the task-engine dispatch path.
+- Reopen requires `poExpiryDate` today (IST) or later; accepts PO status `expired` OR `completed`; restores snapshots.
+- Risk levels are the strings `on_track | at_risk | behind` everywhere (classifier, LLM contract, UI). at-risk window = **2 days**.
+- LLM recommendation degrades to deterministic risk + empty actions when no `ANTHROPIC_API_KEY` or on any LLM/parse error — never throws to the client. One LLM call per explicit `POST /:id/recommend`, never per render.
+- View roles (GET expired, GET monitor, POST recommend): `plant_manager`, `ops_manager`, `supervisor`. Mutating roles (sweep, reopen): `plant_manager`, `ops_manager`.
+- Backend verify: `cd backend && npx tsc --noEmit`. Frontend verify: `cd frontend && npx tsc -b` (NOT `--noEmit`). Suite: `cd backend && npm test`. All backend commands run from `backend/` (the `.env` lives there). ts-node backend is not hot-reloaded.
 
 ---
 
-### Task 1: Models + `poExpiry` service (sweep, reopen, IST helper) + tests
+### Task 1: Models + `poExpiry` service (sweep, reopen, IST) + tests
 
 **Files:**
-- Modify: `backend/src/models/ProductionJob.ts`
-- Modify: `backend/src/models/Task.ts`
-- Modify: `backend/src/models/PoDraft.ts`
-- Create: `backend/src/services/poExpiry.ts`
-- Create: `backend/src/test-po-expiry.ts`
-- Modify: `backend/package.json` (append the new test to the `test` script)
+- Modify: `backend/src/models/ProductionJob.ts`, `backend/src/models/Task.ts`, `backend/src/models/PoDraft.ts`
+- Create: `backend/src/services/poExpiry.ts`, `backend/src/test-po-expiry.ts`
+- Modify: `backend/package.json`
 
 **Interfaces:**
-- Consumes: `PoDraft`, `ProductionJob`, `Task` models; `connectDB` from `./db`.
+- Consumes: `PoDraft`, `ProductionJob`, `Task` models; `connectDB`.
 - Produces:
-  - `startOfTodayIST(now?: Date): Date` — the UTC instant of 00:00 IST for the IST calendar day containing `now`.
-  - `sweepExpiredPos(orgId?: string, now?: Date): Promise<{ expiredPoIds: string[] }>` — expires all eligible POs (all orgs if `orgId` omitted); returns the PO ids expired *this run*. Idempotent.
-  - `reopenPo(orgId: string, poId: string, newExpiryDate: Date, byUid: string, now?: Date): Promise<any>` — restores an expired PO + its snapshotted jobs/tasks; sets the new expiry date. Throws `Error('not_found')`, `Error('not_expired')`, or `Error('invalid_expiry_date')`.
+  - `startOfTodayIST(now?: Date): Date`
+  - `sweepExpiredPos(orgId?: string, now?: Date): Promise<{ expiredPoIds: string[] }>`
+  - `reopenPo(orgId: string, poId: string, newExpiryDate: Date, byUid: string, now?: Date): Promise<any>` — throws `Error('not_found' | 'not_expired' | 'invalid_expiry_date')`.
 
 - [ ] **Step 1: Add `expired` + snapshot to ProductionJob**
 
-In `backend/src/models/ProductionJob.ts`, edit the `status` enum and add the snapshot field right after the status block:
+In `backend/src/models/ProductionJob.ts`:
 
 ```typescript
   status: {
@@ -53,11 +50,9 @@ In `backend/src/models/ProductionJob.ts`, edit the `status` enum and add the sna
   statusBeforeExpiry: { type: String },   // set on PO expiry, cleared on reopen
 ```
 
-(Keep the existing `default` and surrounding lines; only add `'expired'` to the enum array and insert the `statusBeforeExpiry` line after the status block's closing `},`.)
-
 - [ ] **Step 2: Add `expired` + snapshot to Task**
 
-In `backend/src/models/Task.ts`, edit the `status` enum and add the snapshot field after the status block:
+In `backend/src/models/Task.ts`:
 
 ```typescript
   status: {
@@ -68,13 +63,20 @@ In `backend/src/models/Task.ts`, edit the `status` enum and add the snapshot fie
   statusBeforeExpiry: { type: String },   // set on PO expiry, cleared on reopen
 ```
 
-- [ ] **Step 3: Add `expired` + `expiredAt` to PoDraft**
+- [ ] **Step 3: Add `expired`/`completed` + fields to PoDraft**
 
-In `backend/src/models/PoDraft.ts`, edit the `status` enum and add `expiredAt` right after it:
+In `backend/src/models/PoDraft.ts`, change the status line and add the new fields right after it:
 
 ```typescript
-  status: { type: String, enum: ['review', 'created', 'discarded', 'expired'], default: 'review' },
+  status: { type: String, enum: ['review', 'created', 'discarded', 'expired', 'completed'], default: 'review' },
   expiredAt: { type: Date },   // set on expiry, cleared on reopen
+  recommendation: {            // cached LLM advice (Task 7); stale when stateSignature drifts
+    generatedAt: Date,
+    stateSignature: String,
+    riskLevel: String,
+    summary: String,
+    actions: [{ text: String, urgency: String }],
+  },
 ```
 
 - [ ] **Step 4: Write the failing test**
@@ -90,7 +92,7 @@ import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
 import { startOfTodayIST, sweepExpiredPos, reopenPo } from './services/poExpiry'
 
-const ORG = 'qa-po-expiry'   // synthetic org; cleaned up below
+const ORG = 'qa-po-expiry'
 
 async function reset() {
   await Promise.all([
@@ -100,7 +102,6 @@ async function reset() {
   ])
 }
 
-// Build a PO with one job + one open task + one done task. Returns ids.
 async function makePo(opts: { expiryDaysFromNow: number; jobStatus: string; poStatus?: string }) {
   const expiry = new Date(startOfTodayIST().getTime() + opts.expiryDaysFromNow * 864e5)
   const job = await ProductionJob.create({
@@ -120,51 +121,38 @@ async function main() {
   await connectDB()
   await reset()
 
-  // IST helper: start-of-today is at or before now, and "today" expiry is NOT past.
-  const sot = startOfTodayIST()
-  assert.ok(sot.getTime() <= Date.now(), 'start-of-today IST should be <= now')
+  assert.ok(startOfTodayIST().getTime() <= Date.now(), 'start-of-today IST should be <= now')
 
-  // A) past-due (expiry yesterday) + unfinished in_progress job → expired + cascade
   const a = await makePo({ expiryDaysFromNow: -1, jobStatus: 'in_progress' })
-  // B) past-due but all jobs completed → NOT expired
   const b = await makePo({ expiryDaysFromNow: -1, jobStatus: 'completed' })
-  // C) due today (IST) → NOT yet expired
   const c = await makePo({ expiryDaysFromNow: 0, jobStatus: 'in_progress' })
 
   const r1 = await sweepExpiredPos(ORG)
-  assert.deepEqual(r1.expiredPoIds.sort(), [a.poId].sort(), 'only the past-due unfinished PO expires')
+  assert.deepEqual(r1.expiredPoIds, [a.poId], 'only past-due unfinished PO expires')
 
   const poA = await PoDraft.findById(a.poId)
   assert.equal(poA!.get('status'), 'expired')
   assert.ok(poA!.get('expiredAt'))
-  const jobA = await ProductionJob.findById(a.jobId)
-  assert.equal(jobA!.get('status'), 'expired')
-  assert.equal(jobA!.get('statusBeforeExpiry'), 'in_progress')
-  const openA = await Task.findById(a.openTaskId)
-  assert.equal(openA!.get('status'), 'expired')
-  assert.equal(openA!.get('statusBeforeExpiry'), 'ready')
-  const doneA = await Task.findById(a.doneTaskId)
-  assert.equal(doneA!.get('status'), 'done', 'done task untouched')
+  assert.equal((await ProductionJob.findById(a.jobId))!.get('status'), 'expired')
+  assert.equal((await ProductionJob.findById(a.jobId))!.get('statusBeforeExpiry'), 'in_progress')
+  assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'expired')
+  assert.equal((await Task.findById(a.openTaskId))!.get('statusBeforeExpiry'), 'ready')
+  assert.equal((await Task.findById(a.doneTaskId))!.get('status'), 'done', 'done task untouched')
 
   assert.equal((await PoDraft.findById(b.poId))!.get('status'), 'created', 'all-completed PO not expired')
   assert.equal((await PoDraft.findById(c.poId))!.get('status'), 'created', 'due-today PO not expired')
 
-  // Idempotency: second sweep expires nothing new.
-  const r2 = await sweepExpiredPos(ORG)
-  assert.deepEqual(r2.expiredPoIds, [], 'second sweep is a no-op')
+  assert.deepEqual((await sweepExpiredPos(ORG)).expiredPoIds, [], 'second sweep is a no-op')
 
-  // Reopen restores exact prior state and requires a future date.
   await assert.rejects(reopenPo(ORG, a.poId, new Date(startOfTodayIST().getTime() - 864e5), 'qa'), /invalid_expiry_date/)
   const newDate = new Date(startOfTodayIST().getTime() + 7 * 864e5)
   await reopenPo(ORG, a.poId, newDate, 'qa')
-  const poA2 = await PoDraft.findById(a.poId)
-  assert.equal(poA2!.get('status'), 'created')
-  assert.equal(poA2!.get('expiredAt'), null)
+  assert.equal((await PoDraft.findById(a.poId))!.get('status'), 'created')
+  assert.equal((await PoDraft.findById(a.poId))!.get('expiredAt'), null)
   assert.equal((await ProductionJob.findById(a.jobId))!.get('status'), 'in_progress')
   assert.equal((await ProductionJob.findById(a.jobId))!.get('statusBeforeExpiry'), null)
   assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'ready')
 
-  // Reopen on a non-expired PO throws.
   await assert.rejects(reopenPo(ORG, b.poId, newDate, 'qa'), /not_expired/)
 
   await reset()
@@ -174,10 +162,10 @@ async function main() {
 main().catch(e => { console.error(e); process.exit(1) })
 ```
 
-- [ ] **Step 5: Run the test to verify it fails**
+- [ ] **Step 5: Run the test — verify it fails**
 
 Run: `cd /Users/tahsinali/code/mflow/backend && npx ts-node src/test-po-expiry.ts`
-Expected: FAIL — `./services/poExpiry` has no exported members (TS compile error: "Cannot find module './services/poExpiry'").
+Expected: FAIL — `Cannot find module './services/poExpiry'`.
 
 - [ ] **Step 6: Implement `poExpiry.ts`**
 
@@ -190,22 +178,19 @@ import Task from '../models/Task'
 
 const HALTABLE_JOB = ['pending', 'in_progress', 'qc_hold']
 const HALTABLE_TASK = ['locked', 'ready', 'in_progress', 'blocked']
-const UNFINISHED_JOB = ['pending', 'in_progress', 'qc_hold']   // not completed/dispatched/cancelled
+const UNFINISHED_JOB = ['pending', 'in_progress', 'qc_hold']
 
-// 00:00 IST (UTC+5:30) for the IST calendar day containing `now`, returned as a UTC Date.
+// 00:00 IST (UTC+5:30) for the IST day containing `now`, as a UTC Date.
 export function startOfTodayIST(now: Date = new Date()): Date {
-  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
-  const ist = new Date(now.getTime() + IST_OFFSET_MS)
-  const istMidnight = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate())
-  return new Date(istMidnight - IST_OFFSET_MS)
+  const OFF = 5.5 * 60 * 60 * 1000
+  const ist = new Date(now.getTime() + OFF)
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - OFF)
 }
 
-// Expire every eligible PO for the org (all orgs if omitted). Idempotent.
 export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): Promise<{ expiredPoIds: string[] }> {
-  const threshold = startOfTodayIST(now)
   const filter: Record<string, unknown> = {
     status: { $in: ['review', 'created'] },
-    poExpiryDate: { $lt: threshold },
+    poExpiryDate: { $lt: startOfTodayIST(now) },
   }
   if (orgId) filter.orgId = orgId
   const candidates = await PoDraft.find(filter)
@@ -214,9 +199,7 @@ export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): P
   for (const po of candidates) {
     const jobIds = (po.get('createdJobIds') as any[]) ?? []
     const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }) : []
-    // Eligibility rule 3: must still have unfinished work (or be a review PO with no jobs).
-    const hasUnfinished = jobs.some(j => UNFINISHED_JOB.includes(j.get('status') as string))
-    if (jobs.length > 0 && !hasUnfinished) continue
+    if (jobs.length > 0 && !jobs.some(j => UNFINISHED_JOB.includes(j.get('status') as string))) continue
 
     for (const job of jobs) {
       if (HALTABLE_JOB.includes(job.get('status') as string)) {
@@ -237,13 +220,12 @@ export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): P
   return { expiredPoIds }
 }
 
-// Exact inverse of the expiry cascade. Requires a new expiry date today (IST) or later.
 export async function reopenPo(
   orgId: string, poId: string, newExpiryDate: Date, byUid: string, now: Date = new Date(),
 ): Promise<any> {
   const po = await PoDraft.findOne({ _id: poId, orgId })
   if (!po) throw new Error('not_found')
-  if (po.get('status') !== 'expired') throw new Error('not_expired')
+  if (!['expired', 'completed'].includes(po.get('status') as string)) throw new Error('not_expired')
   if (!(newExpiryDate instanceof Date) || isNaN(newExpiryDate.getTime()) || newExpiryDate < startOfTodayIST(now)) {
     throw new Error('invalid_expiry_date')
   }
@@ -262,59 +244,50 @@ export async function reopenPo(
   po.set('poExpiryDate', newExpiryDate)
   po.set('expiredAt', undefined)
   po.set('status', jobIds.length ? 'created' : 'review')
-  po.set('updatedBy', byUid)   // best-effort attribution; ignored if schema lacks the field
   await po.save()
   return po
 }
 ```
 
-Note: the `Task.updateMany([{ $set: { statusBeforeExpiry: '$status', ... } }])` form uses an aggregation-pipeline update so each task captures its own prior status in one query.
+Note: the aggregation-pipeline form of `Task.updateMany` (the `[{ $set: ... }]` array) lets each task capture its own `$status` into `statusBeforeExpiry` in one query; in an aggregation `$set` all fields read the input doc, so `status` becoming `expired` does not clobber the captured prior value.
 
-- [ ] **Step 7: Run the test to verify it passes**
+- [ ] **Step 7: Run the test — verify it passes**
 
 Run: `cd /Users/tahsinali/code/mflow/backend && npx ts-node src/test-po-expiry.ts`
-Expected: PASS — prints `test-po-expiry: PASS`.
+Expected: PASS — `test-po-expiry: PASS`.
 
 - [ ] **Step 8: Wire the test into `npm test`**
 
-In `backend/package.json`, append to the end of the `test` script value:
+In `backend/package.json`, append to the `test` script value: ` && ts-node src/test-po-expiry.ts`
 
-```
- && ts-node src/test-po-expiry.ts
-```
-
-- [ ] **Step 9: Typecheck + full suite**
+- [ ] **Step 9: Typecheck + suite**
 
 Run: `cd /Users/tahsinali/code/mflow/backend && npx tsc --noEmit && npm test`
-Expected: tsc clean; all test scripts pass (existing + the new one).
+Expected: tsc clean; all scripts pass.
 
 - [ ] **Step 10: Commit**
 
 ```bash
 git add backend/src/models/ProductionJob.ts backend/src/models/Task.ts backend/src/models/PoDraft.ts backend/src/services/poExpiry.ts backend/src/test-po-expiry.ts backend/package.json
-git commit -m "feat(po-expiry): sweep + reopen service, expired status + snapshots
+git commit -m "feat(po-lifecycle): expiry sweep + reopen service, expired/completed status + snapshots
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ```
 
 ---
 
-### Task 2: Routes (sweep / expired-list / reopen) + startup interval + left-behind summary
+### Task 2: Routes (sweep / expired / reopen) + startup interval + left-behind summary
 
 **Files:**
-- Modify: `backend/src/routes/po.ts`
-- Modify: `backend/src/index.ts`
-- Modify: `backend/src/services/poExpiry.ts` (add `summarizeLeftBehind`)
+- Modify: `backend/src/routes/po.ts`, `backend/src/index.ts`, `backend/src/services/poExpiry.ts`
 
 **Interfaces:**
-- Consumes: `sweepExpiredPos`, `reopenPo` from Task 1.
-- Produces:
-  - `summarizeLeftBehind(orgId: string, po: any): Promise<{ producedKg: number; strandedPackedUnits: number; jobs: Array<{ jobId: string; variety: string | null; statusBeforeExpiry: string | null; haltedTaskCount: number }> }>` — read-only, derived from `SubLot` (produced) + `PackTally` (packed) + `ProductConfig` (kgPerDrum).
-  - Routes: `POST /api/po/sweep-expired`, `GET /api/po/expired`, `POST /api/po/:id/reopen`.
+- Consumes: `sweepExpiredPos`, `reopenPo` (Task 1).
+- Produces: `summarizeLeftBehind(orgId: string, po: any): Promise<{ producedKg: number; strandedPackedUnits: number; jobs: Array<{ jobId: string; variety: string | null; statusBeforeExpiry: string | null; haltedTaskCount: number }> }>`; routes `POST /api/po/sweep-expired`, `GET /api/po/expired`, `POST /api/po/:id/reopen`.
 
 - [ ] **Step 1: Add `summarizeLeftBehind` to `poExpiry.ts`**
 
-At the top of `backend/src/services/poExpiry.ts`, add imports next to the existing ones:
+Add imports at the top of `backend/src/services/poExpiry.ts`:
 
 ```typescript
 import SubLot from '../models/SubLot'
@@ -322,11 +295,10 @@ import PackTally from '../models/PackTally'
 import ProductConfig from '../models/ProductConfig'
 ```
 
-Then append the function at the end of the file:
+Append:
 
 ```typescript
-// Read-only: what an expired PO left behind that is reusable — produced kg (now in the
-// variety pool) and stranded packed units — plus a per-job halted summary.
+// Read-only: reusable produced kg (now in the variety pool) + stranded packed units + per-job halt summary.
 export async function summarizeLeftBehind(orgId: string, po: any): Promise<{
   producedKg: number; strandedPackedUnits: number;
   jobs: Array<{ jobId: string; variety: string | null; statusBeforeExpiry: string | null; haltedTaskCount: number }>
@@ -337,9 +309,7 @@ export async function summarizeLeftBehind(orgId: string, po: any): Promise<{
     ProductConfig.find({ orgId }).select('productKey kgPerDrum'),
   ])
   const kgPerDrum = new Map(kgConfigs.map(c => [c.get('productKey') as string, c.get('kgPerDrum') as number]))
-
-  let producedKg = 0
-  let strandedPackedUnits = 0
+  let producedKg = 0, strandedPackedUnits = 0
   const jobSummaries = []
   for (const job of jobs) {
     const variety = (job.get('grainVariety') as string | null) ?? null
@@ -361,31 +331,26 @@ export async function summarizeLeftBehind(orgId: string, po: any): Promise<{
 }
 ```
 
-- [ ] **Step 2: Add the three routes to `po.ts`**
+- [ ] **Step 2: Add the routes to `po.ts`**
 
-In `backend/src/routes/po.ts`, extend the service import and add a view-roles constant near the existing `MANAGER_ROLES`:
+Extend the service import and add a view-roles const near `MANAGER_ROLES`:
 
 ```typescript
-import { determineLine, ensureProductConfig } from '../services/skuDetermination'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind } from '../services/poExpiry'
 ```
-
 ```typescript
-const MANAGER_ROLES = ['plant_manager', 'ops_manager']
 const VIEW_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
 ```
 
-Then add these three handlers. **Placement matters — Express matches in definition order:** `GET /expired` MUST be registered **before** the existing `GET /:id` handler (`po.ts:117`), otherwise `/:id` captures `"expired"` as an id and the list route is unreachable. Put `POST /sweep-expired` and `GET /expired` immediately before `GET /:id`; `POST /:id/reopen` can sit with the other `/:id/...` handlers (no bare `POST /:id` route exists to shadow `/sweep-expired`, but keeping the literal routes up top is the safe convention):
+**Placement — Express matches in definition order:** register `POST /sweep-expired` and `GET /expired` **immediately before** the existing `GET /:id` handler (`po.ts:117`), else `/:id` captures `"expired"`. `POST /:id/reopen` goes with the other `/:id/...` handlers.
 
 ```typescript
-// Run the expiry sweep for this org (idempotent). Future Cloud Scheduler can call this too.
 router.post('/sweep-expired', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   const { expiredPoIds } = await sweepExpiredPos(res.locals.orgId)
   res.json({ expired: expiredPoIds.length, expiredPoIds })
 })
 
-// Expired POs for the manager view, each with a "left behind" reuse summary.
 router.get('/expired', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   const pos = await PoDraft.find({ orgId: res.locals.orgId, status: 'expired' }).sort({ expiredAt: -1 })
@@ -397,13 +362,11 @@ router.get('/expired', requireAuth, async (req, res) => {
   res.json(out)
 })
 
-// Reopen an expired PO with a new (today-or-later) expiry date; restores halted jobs/tasks.
 router.post('/:id/reopen', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   const raw = req.body?.poExpiryDate
-  const newDate = raw ? new Date(raw) : new Date(NaN)
   try {
-    const po = await reopenPo(res.locals.orgId, req.params.id, newDate, res.locals.uid)
+    const po = await reopenPo(res.locals.orgId, req.params.id, raw ? new Date(raw) : new Date(NaN), res.locals.uid)
     res.json(po)
   } catch (err) {
     const code = err instanceof Error ? err.message : 'reopen_failed'
@@ -414,22 +377,14 @@ router.post('/:id/reopen', requireAuth, async (req, res) => {
 })
 ```
 
-- [ ] **Step 3: Run the sweep on startup + daily interval**
+- [ ] **Step 3: Startup + daily sweep in `index.ts`**
 
-In `backend/src/index.ts`, add the import near the other imports:
-
-```typescript
-import { sweepExpiredPos } from './services/poExpiry'
-```
-
-Replace the `connectDB().then(...)` block at the bottom with:
+Add import: `import { sweepExpiredPos } from './services/poExpiry'`. Replace the `connectDB().then(...)` block:
 
 ```typescript
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {
   app.listen(PORT, () => console.log(`Server running on port ${PORT}`))
-  // Expire past-due POs on boot, then once a day. (Serverless backend later: replace with
-  // a scheduled function calling POST /api/po/sweep-expired.)
   const runSweep = () => sweepExpiredPos().catch(e => console.error('[po sweep]', e))
   runSweep()
   setInterval(runSweep, 24 * 60 * 60 * 1000)
@@ -439,13 +394,13 @@ connectDB().then(() => {
 - [ ] **Step 4: Typecheck + suite**
 
 Run: `cd /Users/tahsinali/code/mflow/backend && npx tsc --noEmit && npm test`
-Expected: tsc clean; all test scripts pass. (Route + startup wiring is glue verified by tsc + the existing suite; the service logic is covered by Task 1's test. `SubLot`/`PackTally`/`ProductConfig` are existing models — confirm the import paths compile.)
+Expected: tsc clean; all scripts pass. (Route + startup glue; logic covered by Task 1.)
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add backend/src/routes/po.ts backend/src/index.ts backend/src/services/poExpiry.ts
-git commit -m "feat(po-expiry): sweep/expired/reopen routes, startup sweep, left-behind summary
+git commit -m "feat(po-lifecycle): sweep/expired/reopen routes, startup sweep, left-behind summary
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ```
@@ -456,12 +411,11 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 **Files:**
 - Create: `frontend/src/po/ExpiredPosPage.tsx`
-- Modify: `frontend/src/App.tsx`
-- Modify: `frontend/src/admin/SystemAdminPage.tsx`
+- Modify: `frontend/src/App.tsx`, `frontend/src/admin/SystemAdminPage.tsx`
 
 **Interfaces:**
-- Consumes: `GET /api/po/expired` (array shape from Task 2) and `POST /api/po/:id/reopen` (`{ poExpiryDate }`).
-- Produces: route `/po/expired`; an admin nav link.
+- Consumes: `GET /api/po/expired`, `POST /api/po/:id/reopen` (`{ poExpiryDate }`).
+- Produces: route `/po/expired`; admin nav link.
 
 - [ ] **Step 1: Create the page**
 
@@ -499,11 +453,9 @@ export default function ExpiredPosPage() {
     const d = newDate[id]
     if (!d || d < todayStr()) { setErr('Pick a new expiry date today or later.'); return }
     setBusy(id); setErr(null)
-    try {
-      await apiPost(`/po/${id}/reopen`, { poExpiryDate: d }); setReopening(null); await load()
-    } catch {
-      setErr("Couldn't reopen — pick a future date and check the backend connection.")
-    } finally { setBusy(null) }
+    try { await apiPost(`/po/${id}/reopen`, { poExpiryDate: d }); setReopening(null); await load() }
+    catch { setErr("Couldn't reopen — pick a future date and check the backend connection.") }
+    finally { setBusy(null) }
   }
 
   return (
@@ -514,7 +466,6 @@ export default function ExpiredPosPage() {
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
       {items.length === 0 && <p className="text-sm text-gray-400">No expired POs.</p>}
-
       {items.map(po => (
         <div key={po._id} className="bg-white rounded-lg p-3 shadow-sm border-l-4 border-l-red-400 space-y-1">
           <div className="flex justify-between items-baseline">
@@ -528,21 +479,19 @@ export default function ExpiredPosPage() {
               <li key={j.jobId}>{j.variety ?? '—'} · was {j.statusBeforeExpiry ?? 'n/a'} · {j.haltedTaskCount} tasks halted</li>
             ))}
           </ul>
-          {canReopen && (
-            reopening === po._id ? (
-              <div className="flex items-center gap-2 pt-1">
-                <input type="date" min={todayStr()} value={newDate[po._id] ?? ''}
-                  onChange={e => setNewDate(s => ({ ...s, [po._id]: e.target.value }))}
-                  className="border border-gray-200 rounded px-2 py-1 text-sm" />
-                <button onClick={() => reopen(po._id)} disabled={busy === po._id}
-                  className="text-xs font-semibold text-white bg-green-600 rounded px-3 py-1 disabled:opacity-50">
-                  {busy === po._id ? 'Reopening…' : 'Confirm reopen'}</button>
-                <button onClick={() => setReopening(null)} className="text-xs text-gray-500">Cancel</button>
-              </div>
-            ) : (
-              <button onClick={() => setReopening(po._id)} className="text-xs text-blue-600 pt-1">Reopen with new expiry date</button>
-            )
-          )}
+          {canReopen && (reopening === po._id ? (
+            <div className="flex items-center gap-2 pt-1">
+              <input type="date" min={todayStr()} value={newDate[po._id] ?? ''}
+                onChange={e => setNewDate(s => ({ ...s, [po._id]: e.target.value }))}
+                className="border border-gray-200 rounded px-2 py-1 text-sm" />
+              <button onClick={() => reopen(po._id)} disabled={busy === po._id}
+                className="text-xs font-semibold text-white bg-green-600 rounded px-3 py-1 disabled:opacity-50">
+                {busy === po._id ? 'Reopening…' : 'Confirm reopen'}</button>
+              <button onClick={() => setReopening(null)} className="text-xs text-gray-500">Cancel</button>
+            </div>
+          ) : (
+            <button onClick={() => setReopening(po._id)} className="text-xs text-blue-600 pt-1">Reopen with new expiry date</button>
+          ))}
         </div>
       ))}
     </div>
@@ -550,39 +499,683 @@ export default function ExpiredPosPage() {
 }
 ```
 
-- [ ] **Step 2: Register the route in App.tsx**
+- [ ] **Step 2: Register route in `App.tsx`**
 
-In `frontend/src/App.tsx`, add the import with the other page imports:
-
-```typescript
-import ExpiredPosPage from './po/ExpiredPosPage'
-```
-
-And add the route alongside the other `/po` routes (next to `/po/review/:id`):
+Add import `import ExpiredPosPage from './po/ExpiredPosPage'` and the route near `/po/review/:id`:
 
 ```tsx
           <Route path="/po/expired" element={<ProtectedRoute><ExpiredPosPage /></ProtectedRoute>} />
 ```
 
-- [ ] **Step 3: Add the admin nav link**
-
-In `frontend/src/admin/SystemAdminPage.tsx`, add a link after the existing SKU Catalog link:
+- [ ] **Step 3: Admin link in `SystemAdminPage.tsx`** (after the SKU Catalog link)
 
 ```tsx
-      <a href="/sku-catalog" className="text-sm text-blue-600 ml-3">→ SKU Catalog</a>
       <a href="/po/expired" className="text-sm text-blue-600 ml-3">→ Expired POs</a>
 ```
 
-- [ ] **Step 4: Typecheck the frontend**
+- [ ] **Step 4: Typecheck frontend**
 
 Run: `cd /Users/tahsinali/code/mflow/frontend && npx tsc -b`
-Expected: clean build, no errors.
+Expected: clean build.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add frontend/src/po/ExpiredPosPage.tsx frontend/src/App.tsx frontend/src/admin/SystemAdminPage.tsx
-git commit -m "feat(po-expiry): Expired POs manager page + admin link
+git commit -m "feat(po-lifecycle): Expired POs manager page + admin link
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 4: PO completion (`maybeCompletePo` + dispatch hook)
+
+**Files:**
+- Modify: `backend/src/services/poExpiry.ts`, `backend/src/services/taskEngine.ts`
+- Create: `backend/src/test-po-completion.ts`
+- Modify: `backend/package.json`
+
+**Interfaces:**
+- Consumes: `reopenPo`, `startOfTodayIST` (Task 1).
+- Produces: `maybeCompletePo(orgId: string, jobId: string): Promise<void>` — flips a `created` PO to `completed` when all its non-cancelled jobs are `dispatched`.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `backend/src/test-po-completion.ts`:
+
+```typescript
+import 'dotenv/config'
+import assert from 'assert'
+import { connectDB } from './db'
+import PoDraft from './models/PoDraft'
+import ProductionJob from './models/ProductionJob'
+import { maybeCompletePo, reopenPo, startOfTodayIST } from './services/poExpiry'
+
+const ORG = 'qa-po-completion'
+async function main() {
+  await connectDB()
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  const future = new Date(startOfTodayIST().getTime() + 5 * 864e5)
+  const mk = (status: string) => ProductionJob.create({
+    orgId: ORG, product: 'P', productCategory: 'flour', qty: 1, unit: 'kg',
+    deliveryDeadline: future, grainVariety: 'ragi', status, createdBy: 'qa',
+  })
+  const j1 = await mk('dispatched')
+  const j2 = await mk('in_progress')
+  const po = await PoDraft.create({ orgId: ORG, poNumber: 'QA', poExpiryDate: future, status: 'created', createdJobIds: [j1._id, j2._id], createdBy: 'qa' })
+
+  await maybeCompletePo(ORG, String(j1._id))
+  assert.equal((await PoDraft.findById(po._id))!.get('status'), 'created', 'one in-progress -> not completed')
+
+  await ProductionJob.findByIdAndUpdate(j2._id, { status: 'dispatched' })
+  await maybeCompletePo(ORG, String(j2._id))
+  assert.equal((await PoDraft.findById(po._id))!.get('status'), 'completed', 'all dispatched -> completed')
+
+  await reopenPo(ORG, String(po._id), future, 'qa')
+  assert.equal((await PoDraft.findById(po._id))!.get('status'), 'created', 'reopen completed -> created')
+
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  console.log('test-po-completion: PASS')
+  process.exit(0)
+}
+main().catch(e => { console.error(e); process.exit(1) })
+```
+
+- [ ] **Step 2: Run the test — verify it fails**
+
+Run: `cd /Users/tahsinali/code/mflow/backend && npx ts-node src/test-po-completion.ts`
+Expected: FAIL — `maybeCompletePo` not exported.
+
+- [ ] **Step 3: Implement `maybeCompletePo`**
+
+Append to `backend/src/services/poExpiry.ts`:
+
+```typescript
+// When all non-cancelled jobs of a (created) PO are dispatched, flip it to completed.
+export async function maybeCompletePo(orgId: string, jobId: string): Promise<void> {
+  const po = await PoDraft.findOne({ orgId, createdJobIds: jobId, status: 'created' })
+  if (!po) return
+  const jobs = await ProductionJob.find({ _id: { $in: po.get('createdJobIds') as any[] } }).select('status')
+  const active = jobs.filter(j => j.get('status') !== 'cancelled')
+  if (active.length > 0 && active.every(j => j.get('status') === 'dispatched')) {
+    po.set('status', 'completed')
+    await po.save()
+  }
+}
+```
+
+- [ ] **Step 4: Call it from the dispatch path**
+
+In `backend/src/services/taskEngine.ts`, add the import near the other service/model imports:
+
+```typescript
+import { maybeCompletePo } from './poExpiry'
+```
+
+In the `dispatcher_dispatch` block, right after `await ProductionJob.findByIdAndUpdate(task.jobId, { status: 'dispatched' })` (`taskEngine.ts:198`):
+
+```typescript
+    await ProductionJob.findByIdAndUpdate(task.jobId, { status: 'dispatched' })
+    await maybeCompletePo(task.orgId, String(task.jobId))
+```
+
+- [ ] **Step 5: Run the test — verify it passes**
+
+Run: `cd /Users/tahsinali/code/mflow/backend && npx ts-node src/test-po-completion.ts`
+Expected: PASS — `test-po-completion: PASS`.
+
+- [ ] **Step 6: Wire into `npm test`**
+
+Append to the `test` script: ` && ts-node src/test-po-completion.ts`
+
+- [ ] **Step 7: Typecheck + suite**
+
+Run: `cd /Users/tahsinali/code/mflow/backend && npx tsc --noEmit && npm test`
+Expected: tsc clean; all scripts pass.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add backend/src/services/poExpiry.ts backend/src/services/taskEngine.ts backend/src/test-po-completion.ts backend/package.json
+git commit -m "feat(po-lifecycle): auto-complete PO when all jobs dispatched
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 5: Monitoring service (risk classifier, signature, rows) + `GET /monitor`
+
+**Files:**
+- Create: `backend/src/services/poMonitor.ts`, `backend/src/test-po-monitor.ts`
+- Modify: `backend/src/routes/po.ts`, `backend/package.json`
+
+**Interfaces:**
+- Consumes: `startOfTodayIST` (Task 1); `PoDraft`, `ProductionJob`, `Task`.
+- Produces:
+  - `classifyTask(t: TaskLite, now?: Date): 'overdue' | 'at_risk' | 'on_track'`
+  - `classifyPoRisk(tasks: TaskLite[], now?: Date): RiskLevel` (`'on_track' | 'at_risk' | 'behind'`)
+  - `stateSignature(tasks: TaskLite[]): string`
+  - `buildMonitorRows(orgId: string, now?: Date): Promise<MonitorRow[]>`
+  - `GET /api/po/monitor`
+  - exported types `RiskLevel`, `TaskLite { status: string; dueDate?: Date | null }`, `MonitorRow`.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `backend/src/test-po-monitor.ts`:
+
+```typescript
+import assert from 'assert'
+import { classifyTask, classifyPoRisk, stateSignature } from './services/poMonitor'
+import { startOfTodayIST } from './services/poExpiry'
+
+const now = new Date('2026-06-18T12:00:00+05:30')
+const sot = startOfTodayIST(now).getTime()
+const day = 864e5
+
+assert.equal(classifyTask({ status: 'ready', dueDate: new Date(sot - day) }, now), 'overdue')
+assert.equal(classifyTask({ status: 'done', dueDate: new Date(sot - day) }, now), 'on_track', 'done is never overdue')
+assert.equal(classifyTask({ status: 'locked', dueDate: new Date(sot + day) }, now), 'at_risk')
+assert.equal(classifyTask({ status: 'locked', dueDate: new Date(sot + 10 * day) }, now), 'on_track')
+assert.equal(classifyTask({ status: 'ready', dueDate: null }, now), 'on_track')
+
+assert.equal(classifyPoRisk([{ status: 'ready', dueDate: new Date(sot - day) }], now), 'behind')
+assert.equal(classifyPoRisk([{ status: 'locked', dueDate: new Date(sot + day) }], now), 'at_risk')
+assert.equal(classifyPoRisk([{ status: 'done', dueDate: new Date(sot - day) }], now), 'on_track')
+
+const t = [{ status: 'ready', dueDate: new Date(sot) }, { status: 'locked', dueDate: new Date(sot + day) }]
+assert.equal(stateSignature(t), stateSignature([...t].reverse()), 'signature order-independent')
+assert.notEqual(
+  stateSignature(t),
+  stateSignature([{ status: 'done', dueDate: new Date(sot) }, { status: 'locked', dueDate: new Date(sot + day) }]),
+  'signature changes when a status changes',
+)
+console.log('test-po-monitor: PASS')
+process.exit(0)
+```
+
+- [ ] **Step 2: Run the test — verify it fails**
+
+Run: `cd /Users/tahsinali/code/mflow/backend && npx ts-node src/test-po-monitor.ts`
+Expected: FAIL — `Cannot find module './services/poMonitor'`.
+
+- [ ] **Step 3: Implement `poMonitor.ts`**
+
+Create `backend/src/services/poMonitor.ts`:
+
+```typescript
+import crypto from 'crypto'
+import PoDraft from '../models/PoDraft'
+import ProductionJob from '../models/ProductionJob'
+import Task from '../models/Task'
+import { startOfTodayIST } from './poExpiry'
+
+export type RiskLevel = 'on_track' | 'at_risk' | 'behind'
+export interface TaskLite { status: string; dueDate?: Date | null }
+
+const AT_RISK_DAYS = 2
+const NOT_STARTED = ['locked', 'blocked', 'ready']
+
+export function classifyTask(t: TaskLite, now: Date = new Date()): 'overdue' | 'at_risk' | 'on_track' {
+  if (!t.dueDate) return 'on_track'
+  const due = new Date(t.dueDate).getTime()
+  const sot = startOfTodayIST(now).getTime()
+  if (t.status !== 'done' && due < sot) return 'overdue'
+  if (NOT_STARTED.includes(t.status) && due < sot + AT_RISK_DAYS * 864e5) return 'at_risk'
+  return 'on_track'
+}
+
+export function classifyPoRisk(tasks: TaskLite[], now: Date = new Date()): RiskLevel {
+  let atRisk = false
+  for (const t of tasks) {
+    const f = classifyTask(t, now)
+    if (f === 'overdue') return 'behind'
+    if (f === 'at_risk') atRisk = true
+  }
+  return atRisk ? 'at_risk' : 'on_track'
+}
+
+export function stateSignature(tasks: TaskLite[]): string {
+  const norm = tasks.map(t => `${t.status}:${t.dueDate ? new Date(t.dueDate).getTime() : 0}`).sort().join('|')
+  return crypto.createHash('sha1').update(norm).digest('hex')
+}
+
+export interface MonitorRow {
+  _id: string; poNumber?: string; clientName?: string; poExpiryDate?: Date; riskLevel: RiskLevel
+  jobs: Array<{ jobId: string; variety: string | null; status: string;
+    tasks: Array<{ taskType: string; dueDate: Date | null; status: string; flag: string }> }>
+  recommendation: any | null; recommendationStale: boolean
+}
+
+export async function buildMonitorRows(orgId: string, now: Date = new Date()): Promise<MonitorRow[]> {
+  const pos = await PoDraft.find({ orgId, status: 'created' })
+  const rows: MonitorRow[] = []
+  for (const po of pos) {
+    const jobIds = (po.get('createdJobIds') as any[]) ?? []
+    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status') : []
+    const tasksByJob = new Map<string, any[]>()
+    const allTasks: TaskLite[] = []
+    for (const job of jobs) {
+      const ts = await Task.find({ jobId: job._id }).select('taskType dueDate status')
+      tasksByJob.set(String(job._id), ts)
+      for (const t of ts) allTasks.push({ status: t.get('status'), dueDate: t.get('dueDate') })
+    }
+    const sig = stateSignature(allTasks)
+    const rec = po.get('recommendation')
+    const hasRec = !!(rec && rec.generatedAt)
+    rows.push({
+      _id: String(po._id), poNumber: po.get('poNumber'), clientName: po.get('clientName'),
+      poExpiryDate: po.get('poExpiryDate'), riskLevel: classifyPoRisk(allTasks, now),
+      jobs: jobs.map(job => ({
+        jobId: String(job._id), variety: (job.get('grainVariety') as string | null) ?? null, status: job.get('status'),
+        tasks: (tasksByJob.get(String(job._id)) ?? []).map(t => ({
+          taskType: t.get('taskType'), dueDate: (t.get('dueDate') as Date) ?? null, status: t.get('status'),
+          flag: classifyTask({ status: t.get('status'), dueDate: t.get('dueDate') }, now),
+        })),
+      })),
+      recommendation: hasRec ? rec : null,
+      recommendationStale: hasRec && rec.stateSignature !== sig,
+    })
+  }
+  const order: Record<RiskLevel, number> = { behind: 0, at_risk: 1, on_track: 2 }
+  return rows.sort((x, y) => order[x.riskLevel] - order[y.riskLevel])
+}
+```
+
+- [ ] **Step 4: Run the test — verify it passes**
+
+Run: `cd /Users/tahsinali/code/mflow/backend && npx ts-node src/test-po-monitor.ts`
+Expected: PASS — `test-po-monitor: PASS`.
+
+- [ ] **Step 5: Add `GET /monitor` to `po.ts`**
+
+Add import `import { buildMonitorRows } from '../services/poMonitor'`. Register **before `GET /:id`** (alongside `GET /expired`):
+
+```typescript
+router.get('/monitor', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  res.json(await buildMonitorRows(res.locals.orgId))
+})
+```
+
+- [ ] **Step 6: Wire test + typecheck + suite**
+
+Append to the `test` script: ` && ts-node src/test-po-monitor.ts`
+Run: `cd /Users/tahsinali/code/mflow/backend && npx tsc --noEmit && npm test`
+Expected: tsc clean; all scripts pass.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add backend/src/services/poMonitor.ts backend/src/test-po-monitor.ts backend/src/routes/po.ts backend/package.json
+git commit -m "feat(po-monitor): risk classifier + state signature + monitor rows + GET /monitor
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 6: PO Monitor manager page + admin link
+
+**Files:**
+- Create: `frontend/src/po/PoMonitorPage.tsx`
+- Modify: `frontend/src/App.tsx`, `frontend/src/admin/SystemAdminPage.tsx`
+
+**Interfaces:**
+- Consumes: `GET /api/po/monitor` (`MonitorRow[]` from Task 5).
+- Produces: route `/po/monitor`; admin nav link. (Recommendation button is added in Task 8.)
+
+- [ ] **Step 1: Create the page**
+
+Create `frontend/src/po/PoMonitorPage.tsx`:
+
+```tsx
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { apiGet } from '../api/client'
+
+interface TaskRow { taskType: string; dueDate: string | null; status: string; flag: string }
+interface JobRow { jobId: string; variety: string | null; status: string; tasks: TaskRow[] }
+interface Rec { generatedAt?: string; riskLevel?: string; summary?: string; actions?: { text: string; urgency: string }[] }
+interface MonitorRow {
+  _id: string; poNumber?: string; clientName?: string; poExpiryDate?: string; riskLevel: string
+  jobs: JobRow[]; recommendation: Rec | null; recommendationStale: boolean
+}
+
+const RISK: Record<string, { label: string; cls: string }> = {
+  behind: { label: 'BEHIND', cls: 'bg-red-100 text-red-700' },
+  at_risk: { label: 'AT RISK', cls: 'bg-amber-100 text-amber-700' },
+  on_track: { label: 'ON TRACK', cls: 'bg-green-100 text-green-700' },
+}
+const FLAG: Record<string, string> = { overdue: 'text-red-600', at_risk: 'text-amber-600', on_track: 'text-gray-400' }
+const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
+
+export default function PoMonitorPage() {
+  const nav = useNavigate()
+  const [rows, setRows] = useState<MonitorRow[]>([])
+  const [open, setOpen] = useState<string | null>(null)
+
+  const load = async () => setRows(await apiGet<MonitorRow[]>('/po/monitor'))
+  useEffect(() => { load() }, [])
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
+      <div className="flex justify-between items-baseline">
+        <h1 className="font-semibold text-gray-900">PO Monitor</h1>
+        <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
+      </div>
+      {rows.length === 0 && <p className="text-sm text-gray-400">No active POs.</p>}
+      {rows.map(po => {
+        const risk = RISK[po.riskLevel] ?? RISK.on_track
+        return (
+          <div key={po._id} className="bg-white rounded-lg p-3 shadow-sm space-y-1">
+            <div className="flex justify-between items-baseline">
+              <button onClick={() => setOpen(open === po._id ? null : po._id)} className="text-sm font-medium text-gray-900 text-left">
+                {po.poNumber || '(no PO#)'} <span className="text-gray-400">▾</span>
+              </button>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.cls}`}>{risk.label}</span>
+            </div>
+            <p className="text-xs text-gray-400">{po.clientName} · dispatch by {dateVal(po.poExpiryDate)}</p>
+            {open === po._id && (
+              <div className="pt-1 space-y-2">
+                {po.jobs.map(j => (
+                  <div key={j.jobId} className="border-t pt-1">
+                    <p className="text-xs text-gray-700">{j.variety ?? '—'} · {j.status}</p>
+                    <ul className="text-[11px]">
+                      {j.tasks.map((t, i) => (
+                        <li key={i} className={FLAG[t.flag] ?? 'text-gray-400'}>
+                          {t.taskType} · {t.status} · due {dateVal(t.dueDate)}{t.flag !== 'on_track' ? ` · ${t.flag}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+```
+
+- [ ] **Step 2: Register route in `App.tsx`**
+
+Add `import PoMonitorPage from './po/PoMonitorPage'` and the route near `/po/expired`:
+
+```tsx
+          <Route path="/po/monitor" element={<ProtectedRoute><PoMonitorPage /></ProtectedRoute>} />
+```
+
+- [ ] **Step 3: Admin link in `SystemAdminPage.tsx`** (after the Expired POs link)
+
+```tsx
+      <a href="/po/monitor" className="text-sm text-blue-600 ml-3">→ PO Monitor</a>
+```
+
+- [ ] **Step 4: Typecheck frontend**
+
+Run: `cd /Users/tahsinali/code/mflow/frontend && npx tsc -b`
+Expected: clean build.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/src/po/PoMonitorPage.tsx frontend/src/App.tsx frontend/src/admin/SystemAdminPage.tsx
+git commit -m "feat(po-monitor): PO Monitor page (risk badges + task drill-in) + admin link
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 7: LLM recommendations service + `POST /:id/recommend`
+
+**Files:**
+- Modify: `backend/src/services/poMonitor.ts`, `backend/src/routes/po.ts`, `backend/package.json`
+- Create: `backend/src/test-po-recommend.ts`
+
+**Interfaces:**
+- Consumes: `classifyPoRisk`, `stateSignature` (Task 5); the `@anthropic-ai/sdk` pattern from `skuDetermination.ts`.
+- Produces: `recommendForPo(orgId: string, poId: string, now?: Date): Promise<RecResult>` where `RecResult = { riskLevel: RiskLevel; summary: string; actions: { text: string; urgency: string }[] }`; route `POST /api/po/:id/recommend`.
+
+- [ ] **Step 1: Write the failing test (degradation path)**
+
+Create `backend/src/test-po-recommend.ts` (forces the no-key degradation path — deterministic, no network):
+
+```typescript
+import 'dotenv/config'
+import assert from 'assert'
+import { connectDB } from './db'
+import PoDraft from './models/PoDraft'
+import ProductionJob from './models/ProductionJob'
+import Task from './models/Task'
+import { recommendForPo } from './services/poMonitor'
+import { startOfTodayIST } from './services/poExpiry'
+
+const ORG = 'qa-po-recommend'
+async function main() {
+  await connectDB()
+  delete process.env.ANTHROPIC_API_KEY   // force graceful degradation (no LLM call)
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), Task.deleteMany({ orgId: ORG })])
+  const sot = startOfTodayIST().getTime()
+  const job = await ProductionJob.create({ orgId: ORG, product: 'P', productCategory: 'flour', qty: 1, unit: 'kg', deliveryDeadline: new Date(sot), grainVariety: 'ragi', status: 'in_progress', createdBy: 'qa' })
+  await Task.create({ orgId: ORG, jobId: job._id, taskType: 'miller_x', roleRequired: 'miller', status: 'ready', dueDate: new Date(sot - 864e5), sequence: 1 })
+  const po = await PoDraft.create({ orgId: ORG, poNumber: 'QA', poExpiryDate: new Date(sot), status: 'created', createdJobIds: [job._id], createdBy: 'qa' })
+
+  const r = await recommendForPo(ORG, String(po._id))
+  assert.equal(r.riskLevel, 'behind', 'degraded risk reflects the overdue task')
+  assert.deepEqual(r.actions, [], 'no API key -> empty actions')
+  const stored = (await PoDraft.findById(po._id))!.get('recommendation')
+  assert.ok(stored && stored.generatedAt, 'recommendation cached on PO')
+  assert.equal(stored.riskLevel, 'behind')
+  assert.ok(stored.stateSignature, 'state signature stored')
+
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), Task.deleteMany({ orgId: ORG })])
+  console.log('test-po-recommend: PASS')
+  process.exit(0)
+}
+main().catch(e => { console.error(e); process.exit(1) })
+```
+
+- [ ] **Step 2: Run the test — verify it fails**
+
+Run: `cd /Users/tahsinali/code/mflow/backend && npx ts-node src/test-po-recommend.ts`
+Expected: FAIL — `recommendForPo` not exported.
+
+- [ ] **Step 3: Implement `recommendForPo`**
+
+Add to the imports of `backend/src/services/poMonitor.ts`:
+
+```typescript
+import Anthropic from '@anthropic-ai/sdk'
+```
+
+Append:
+
+```typescript
+export interface RecResult { riskLevel: RiskLevel; summary: string; actions: { text: string; urgency: string }[] }
+
+function buildSnapshot(po: any, jobs: any[], tasksByJob: Map<string, any[]>, risk: RiskLevel, now: Date) {
+  return {
+    poNumber: po.get('poNumber'), dispatchBy: po.get('poExpiryDate'), today: now.toISOString(), riskLevel: risk,
+    jobs: jobs.map(j => ({
+      variety: j.get('grainVariety'), status: j.get('status'),
+      tasks: (tasksByJob.get(String(j._id)) ?? []).map((t: any) => ({
+        stage: t.get('taskType'), status: t.get('status'), dueDate: t.get('dueDate'),
+        assignedTo: t.get('assignedToName') ?? null,
+      })),
+    })),
+  }
+}
+
+// On-demand LLM advice for one PO; caches the result on the PO. Degrades to deterministic risk
+// + empty actions when no ANTHROPIC_API_KEY or on any LLM/parse error (never throws to caller
+// except not_found).
+export async function recommendForPo(orgId: string, poId: string, now: Date = new Date()): Promise<RecResult> {
+  const po = await PoDraft.findOne({ _id: poId, orgId })
+  if (!po) throw new Error('not_found')
+  const jobIds = (po.get('createdJobIds') as any[]) ?? []
+  const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status') : []
+  const tasksByJob = new Map<string, any[]>()
+  const allTasks: TaskLite[] = []
+  for (const job of jobs) {
+    const ts = await Task.find({ jobId: job._id }).select('taskType dueDate status assignedToName')
+    tasksByJob.set(String(job._id), ts)
+    for (const t of ts) allTasks.push({ status: t.get('status'), dueDate: t.get('dueDate') })
+  }
+  const sig = stateSignature(allTasks)
+  const risk = classifyPoRisk(allTasks, now)
+
+  let result: RecResult = { riskLevel: risk, summary: 'LLM advice unavailable — showing schedule risk only.', actions: [] }
+  const apiKey = process.env.ANTHROPIC_API_KEY
+  if (apiKey) {
+    const snapshot = buildSnapshot(po, jobs, tasksByJob, risk, now)
+    const prompt = `You are a flour-mill production planner. Given a purchase order's jobs and their backward-scheduled tasks (dueDate = stage deadline), recommend concrete actions to dispatch the PO on time.
+Return ONLY JSON: {"riskLevel":"on_track|at_risk|behind","summary":"<=140 chars","actions":[{"text":"<imperative action>","urgency":"high|medium|low"}]}.
+Keep actions specific (name the stage/variety; expedite or reassign). PO:
+${JSON.stringify(snapshot)}`
+    try {
+      const client = new Anthropic({ apiKey })
+      const resp = await client.messages.create({ model: 'claude-opus-4-8', max_tokens: 500, messages: [{ role: 'user', content: prompt }] })
+      const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')
+      const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
+      const lvl: RiskLevel = ['on_track', 'at_risk', 'behind'].includes(json.riskLevel) ? json.riskLevel : risk
+      const actions = Array.isArray(json.actions)
+        ? json.actions.filter((a: any) => a && typeof a.text === 'string').map((a: any) => ({
+            text: String(a.text), urgency: ['high', 'medium', 'low'].includes(a.urgency) ? a.urgency : 'medium',
+          }))
+        : []
+      result = { riskLevel: lvl, summary: (typeof json.summary === 'string' ? json.summary : '').slice(0, 200) || `Schedule risk: ${risk}.`, actions }
+    } catch (e) {
+      console.error('[po recommend] LLM failed, degrading', e)
+    }
+  }
+  po.set('recommendation', { generatedAt: now, stateSignature: sig, ...result })
+  await po.save()
+  return result
+}
+```
+
+- [ ] **Step 4: Run the test — verify it passes**
+
+Run: `cd /Users/tahsinali/code/mflow/backend && npx ts-node src/test-po-recommend.ts`
+Expected: PASS — `test-po-recommend: PASS`.
+
+- [ ] **Step 5: Add the route to `po.ts`**
+
+Extend the monitor import and add the handler with the other `/:id/...` routes:
+
+```typescript
+import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
+```
+```typescript
+router.post('/:id/recommend', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    res.json(await recommendForPo(res.locals.orgId, req.params.id))
+  } catch (err) {
+    const code = err instanceof Error ? err.message : 'recommend_failed'
+    if (code !== 'not_found') console.error('[po recommend]', err)
+    res.status(code === 'not_found' ? 404 : 500).json({ error: code })
+  }
+})
+```
+
+- [ ] **Step 6: Wire test + typecheck + suite**
+
+Append to the `test` script: ` && ts-node src/test-po-recommend.ts`
+Run: `cd /Users/tahsinali/code/mflow/backend && npx tsc --noEmit && npm test`
+Expected: tsc clean; all scripts pass.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add backend/src/services/poMonitor.ts backend/src/routes/po.ts backend/src/test-po-recommend.ts backend/package.json
+git commit -m "feat(po-monitor): on-demand LLM recommendations + cache + POST /:id/recommend
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 8: Recommendations UI in the PO Monitor page
+
+**Files:**
+- Modify: `frontend/src/po/PoMonitorPage.tsx` (created in Task 6)
+
+**Interfaces:**
+- Consumes: `POST /api/po/:id/recommend` (Task 7); the `recommendation` / `recommendationStale` fields already on `MonitorRow`.
+- Produces: per-PO "Get/Refresh recommendations" control + display in the drill-in.
+
+- [ ] **Step 1: Import `apiPost`**
+
+Change the import line in `PoMonitorPage.tsx`:
+
+```tsx
+import { apiGet, apiPost } from '../api/client'
+```
+
+- [ ] **Step 2: Add busy/error state + `recommend` handler**
+
+After the `const load = ...` / `useEffect(...)` lines, add:
+
+```tsx
+  const [busy, setBusy] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const recommend = async (id: string) => {
+    setBusy(id); setErr(null)
+    try { await apiPost(`/po/${id}/recommend`); await load() }
+    catch { setErr("Couldn't get recommendations — check the backend connection.") }
+    finally { setBusy(null) }
+  }
+```
+
+- [ ] **Step 3: Show the error line under the header**
+
+Immediately after the header `</div>` (the one containing the `← Admin` button), add:
+
+```tsx
+      {err && <p className="text-xs text-red-600">{err}</p>}
+```
+
+- [ ] **Step 4: Render the recommendation block in the drill-in**
+
+Inside `{open === po._id && (...)}`, after the `po.jobs.map(...)` block and before the closing `</div>` of that drill-in container, add:
+
+```tsx
+                <div className="border-t pt-2">
+                  {po.recommendation ? (
+                    <div className="space-y-1">
+                      <p className="text-[11px] text-gray-700">{po.recommendation.summary}
+                        {po.recommendationStale && <span className="ml-1 text-amber-600">(stale — refresh)</span>}</p>
+                      <ul className="text-[11px] text-gray-600 list-disc ml-4">
+                        {(po.recommendation.actions ?? []).map((a, i) => (
+                          <li key={i}>
+                            <b className={a.urgency === 'high' ? 'text-red-600' : a.urgency === 'medium' ? 'text-amber-600' : 'text-gray-500'}>[{a.urgency}]</b> {a.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : <p className="text-[11px] text-gray-400">No recommendations yet.</p>}
+                  <button onClick={() => recommend(po._id)} disabled={busy === po._id}
+                    className="text-xs text-blue-600 mt-1 disabled:opacity-50">
+                    {busy === po._id ? 'Thinking…' : po.recommendation ? 'Refresh recommendations' : 'Get recommendations'}</button>
+                </div>
+```
+
+- [ ] **Step 5: Typecheck frontend**
+
+Run: `cd /Users/tahsinali/code/mflow/frontend && npx tsc -b`
+Expected: clean build.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add frontend/src/po/PoMonitorPage.tsx
+git commit -m "feat(po-monitor): on-demand recommendation controls + display in PO Monitor
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ```
@@ -591,8 +1184,8 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ## Notes for the maintainer (manual verification)
 
-Tahsin tests in-browser himself. After Task 3, a good end-to-end check:
+Tahsin tests in-browser himself. After the tasks:
 
-1. Seed/find a PO whose `poExpiryDate` is in the past with an unfinished job, then `POST /api/po/sweep-expired` (or restart the backend to trigger the startup sweep).
-2. `/po/expired` shows it with the left-behind summary; the job's worker no longer sees its tasks in the queue.
-3. Reopen with a future date → the PO returns to `created`, the job/tasks return to their prior statuses, and the row leaves the list.
+1. **Expiry/visibility:** make a PO past-due with an unfinished job, `POST /api/po/sweep-expired` (or restart the backend), then `/po/expired` shows it with the left-behind summary; the worker no longer sees its halted tasks. Reopen with a future date → it returns to `created` and the job/tasks restore.
+2. **Completion:** dispatch the last job of a PO → it disappears from `/po/monitor` and is `completed`.
+3. **Monitor + recommendations:** `/po/monitor` shows active POs with risk badges and task drill-in; "Get recommendations" returns LLM advice (or the degraded schedule-risk line if `ANTHROPIC_API_KEY` is unset), and the cached result shows "(stale — refresh)" after the PO's task state changes.
