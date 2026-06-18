@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import TaskCard from './TaskCard'
 import { daysFromToday, type VarietyRun } from './consolidation'
 import { varietyStyle } from './varietyStyle'
@@ -51,8 +52,23 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
   // Variety code from a member job's shortId ("SH-7" -> "SH"); fallback to first 2 letters.
   const code = run.leadTask.jobId?.shortId?.split('-')[0] ?? run.variety.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase()
 
+  const [phase, setPhase] = useState<'idle' | 'done' | 'removing'>('idle')
+  const handleRunComplete = () => {
+    setPhase('done')
+    setTimeout(() => setPhase('removing'), 900)
+    setTimeout(() => onComplete(), 1380)
+  }
+
   return (
-    <div className="border-l-4 bg-white rounded-lg p-4 shadow-sm" style={{ borderLeftColor: vs.bar }}>
+    <div className="border-l-4 rounded-lg p-4 shadow-sm" style={{
+      borderLeftColor: vs.bar,
+      overflow: 'hidden',
+      transition: 'max-height .45s ease, opacity .35s ease, margin .45s ease, padding .45s ease, background-color .3s ease',
+      maxHeight: phase === 'removing' ? 0 : 2000,
+      opacity: phase === 'removing' ? 0 : 1,
+      backgroundColor: phase === 'idle' ? '#fff' : '#ecfdf5',
+    }}>
+      {phase !== 'idle' && <p className="text-sm font-extrabold text-emerald-700 mb-1">Done ✓</p>}
       {/* Header */}
       <div className="flex items-start justify-between">
         <p className="font-semibold text-gray-900 flex items-center gap-2">
@@ -129,7 +145,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
 
       {/* The actual work — current lead step, completing via merged-complete */}
       <div className="mt-3">
-        <TaskCard task={run.leadTask} merged onComplete={onComplete} />
+        <TaskCard task={run.leadTask} merged onComplete={handleRunComplete} />
       </div>
     </div>
   )

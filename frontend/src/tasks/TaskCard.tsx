@@ -57,6 +57,7 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [phase, setPhase] = useState<'idle' | 'done' | 'removing'>('idle')
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
@@ -95,7 +96,10 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
     try {
       const completePath = merged ? `/tasks/${task._id}/merged-complete` : `/tasks/${task._id}/complete`
       await apiPost(completePath, { completionData, userName: user?.displayName })
-      onComplete()
+      if (merged) { onComplete(); return }
+      setPhase('done')
+      setTimeout(() => setPhase('removing'), 900)
+      setTimeout(() => onComplete(), 1380)
     } catch (err) {
       console.error('Failed to complete task', err)
     } finally {
@@ -104,7 +108,15 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
   }
 
   return (
-    <div className="border-l-4 bg-white rounded-lg p-4 shadow-sm" style={{ borderLeftColor: vs.bar }}>
+    <div className="border-l-4 rounded-lg p-4 shadow-sm" style={{
+      borderLeftColor: vs.bar,
+      overflow: 'hidden',
+      transition: 'max-height .45s ease, opacity .35s ease, margin .45s ease, padding .45s ease, background-color .3s ease',
+      maxHeight: phase === 'removing' ? 0 : 1000,
+      opacity: phase === 'removing' ? 0 : 1,
+      backgroundColor: phase === 'idle' ? '#fff' : '#ecfdf5',
+    }}>
+      {phase !== 'idle' && <p className="text-sm font-extrabold text-emerald-700 mb-1">Done ✓</p>}
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>
           <div className="flex items-center gap-2 mb-0.5">
