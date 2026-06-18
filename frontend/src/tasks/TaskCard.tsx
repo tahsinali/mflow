@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
 import MillingProgressBar from '../miller/MillingProgressBar'
 import PackerStockBar from '../stock/PackerStockBar'
+import { varietyStyle } from './varietyStyle'
 import type { Task } from './types'
 
 export const TASK_DISPLAY: Record<string, string> = {
@@ -61,6 +62,7 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
 
   const job = task.jobId
+  const vs = varietyStyle(job?.grainVariety)
   const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
   // Packing/dispatch tasks are unit-based (pouches/jars), not kg — show "N units of <product> · <size> g".
   const isPackTask = PACK_TASK_TYPES.has(task.taskType)
@@ -101,15 +103,16 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
     }
   }
 
-  const statusColor = task.status === 'in_progress'
-    ? 'border-l-orange-400 bg-orange-50'
-    : 'border-l-blue-400 bg-white'
-
   return (
-    <div className={`border-l-4 ${statusColor} rounded-lg p-4 shadow-sm`}>
+    <div className="border-l-4 bg-white rounded-lg p-4 shadow-sm" style={{ borderLeftColor: vs.bar }}>
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>
-          <p className="text-xs text-gray-400 mb-0.5">{product}{job?.clientName ? ` ${job.clientName}` : ''}</p>
+          <div className="flex items-center gap-2 mb-0.5">
+            {job?.shortId && (
+              <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{job.shortId}</span>
+            )}
+            <span className="text-xs text-gray-400">{product}{job?.clientName ? ` ${job.clientName}` : ''}</span>
+          </div>
           {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>
           {job?.rushClamped && (
