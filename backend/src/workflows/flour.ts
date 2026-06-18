@@ -5,6 +5,9 @@ export interface TaskTemplate {
   roleRequired: string
   sequence: number
   dependsOn: string[]
+  // Optional "start-gate": this task stays locked (even once dependsOn are done) until the named
+  // task in the same job *starts* (goes in_progress). Used so sieving only appears once milling begins.
+  startsAfter?: string
   displayName: string
   stage: Stage
 }
@@ -17,10 +20,11 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'miller_milling', roleRequired: 'miller', sequence: 4, dependsOn: ['qm_grain_inspection'], displayName: 'Milling', stage: 'milling' },
   // Job-level trial PSD — advisory hand-feel, parallel to milling (never gates).
   { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['qm_grain_inspection'], displayName: 'Trial PSD Check', stage: 'milling' },
-  // Sieving runs in PARALLEL with milling — the siever sieves flour as it becomes available,
-  // so this depends only on grain inspection, not on milling completion. Milled-vs-sieved
-  // variance is reconciled afterward by the ops manager, not gated here.
-  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['qm_grain_inspection'], displayName: 'Sieve Setup', stage: 'sieving' },
+  // Sieving runs in PARALLEL with milling — the siever sieves flour as it becomes available.
+  // It does NOT wait for milling to finish, but it stays hidden until milling *starts* (startsAfter),
+  // so the siever doesn't pick up a variety with nothing yet to sieve. Milled-vs-sieved variance is
+  // reconciled afterward by the ops manager, not gated here.
+  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['qm_grain_inspection'], startsAfter: 'miller_milling', displayName: 'Sieve Setup', stage: 'sieving' },
   { taskType: 'siever_confirm_mesh_fitted', roleRequired: 'siever', sequence: 11, dependsOn: ['siever_sieve_setup'], displayName: 'Confirm Mesh Fitted', stage: 'sieving' },
   { taskType: 'siever_clean_sieve_pre_run', roleRequired: 'siever', sequence: 12, dependsOn: ['siever_confirm_mesh_fitted'], displayName: 'Pre-Run Sieve Clean', stage: 'sieving' },
   { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run', stage: 'sieving' },

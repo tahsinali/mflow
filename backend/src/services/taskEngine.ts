@@ -63,6 +63,7 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
       sequence: t.sequence,
       status: 'locked',
       dependsOn: [],
+      startsAfter: t.startsAfter,
       completionData: {},
       dueDate: dueByStage ? dueByStage[t.stage] : undefined,
     }))
@@ -115,6 +116,17 @@ export async function startTask(taskId: string, userId: string, userName: string
     { new: true }
   )
   if (!updated) throw new Error('Task not available or already claimed')
+
+  // Start-gate: unlock same-job tasks that were waiting for THIS task type to start
+  // (e.g. sieve setup unlocks when milling starts), provided their deps are already done.
+  const jobTasks = await Task.find({ jobId: updated.jobId })
+  const doneIds = new Set(jobTasks.filter(t => t.status === 'done').map(t => t._id.toString()))
+  for (const jt of jobTasks) {
+    if (jt.status !== 'locked' || jt.get('startsAfter') !== updated.taskType) continue
+    if (jt.dependsOn.every(depId => doneIds.has(depId.toString()))) {
+      await Task.findByIdAndUpdate(jt._id, { status: 'ready', readyAt: new Date() })
+    }
+  }
 }
 
 export async function completeTask(taskId: string, completionData: Record<string, unknown>, userId: string, userName: string) {
@@ -244,11 +256,17 @@ async function applyCompletionEffects(
   const allJobTasks = await Task.find({ jobId: task.jobId })
   const doneTasks = new Set(allJobTasks.filter(t => t.status === 'done').map(t => t._id.toString()))
   doneTasks.add(task._id.toString())
+  // Task types that have already started (in_progress or done) — for start-gate checks.
+  const startedTypes = new Set(
+    allJobTasks.filter(t => t.status === 'in_progress' || t.status === 'done').map(t => t.taskType),
+  )
 
   for (const jobTask of allJobTasks) {
     if (jobTask.status !== 'locked') continue
     const allDepsDone = jobTask.dependsOn.every(depId => doneTasks.has(depId.toString()))
-    if (allDepsDone) {
+    const startGate = jobTask.get('startsAfter') as string | undefined
+    const startGateOpen = !startGate || startedTypes.has(startGate)
+    if (allDepsDone && startGateOpen) {
       await Task.findByIdAndUpdate(jobTask._id, { status: 'ready', readyAt: new Date() })
     }
   }
