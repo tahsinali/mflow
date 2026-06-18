@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductConfig from '../models/ProductConfig'
+import ConfigAuditLog from '../models/ConfigAuditLog'
 import MaterialBom from '../models/MaterialBom'
 import SystemFlag from '../models/SystemFlag'
 import { emitFlag } from './flags'
@@ -126,4 +127,33 @@ export async function determineLine(
     })
   }
   return { mapping, isNew: true }
+}
+
+// "mp-wheat" -> "Mp Wheat". Rough auto-name for a stub config; an admin refines it on review.
+export function deriveShortName(variety: string): string {
+  return variety.split('-').map(w => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ')
+}
+
+// Auto-create a stub ProductConfig for a newly-confirmed in-house variety so jobs schedule and the
+// variety shows in the catalog. Marked needsReview until an admin saves the real kg/drum. Idempotent;
+// returns the created doc, or null when nothing was created (wrong mode / null variety / already exists).
+export async function ensureProductConfig(
+  orgId: string, grainVariety: string | null, mode: ProductionMode, byUid: string,
+): Promise<any | null> {
+  if (!(await needsProductConfig(orgId, grainVariety, mode))) return null
+  if (!grainVariety) return null   // guaranteed by needsProductConfig, narrows the type
+  try {
+    const cfg = await ProductConfig.create({
+      orgId, productKey: grainVariety, kgPerDrum: 70,
+      shortName: deriveShortName(grainVariety), needsReview: true, updatedBy: byUid,
+    })
+    await ConfigAuditLog.create({
+      orgId, scope: 'product_config', key: grainVariety, param: 'created',
+      oldValue: null, newValue: 70, changedBy: byUid,
+    })
+    return cfg
+  } catch (e: any) {
+    if (e?.code === 11000) return null   // unique (orgId, productKey) race — another path created it
+    throw e
+  }
 }
