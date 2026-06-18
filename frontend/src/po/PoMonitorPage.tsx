@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
 
 interface TaskRow { taskType: string; dueDate: string | null; status: string; flag: string }
 interface JobRow { jobId: string; variety: string | null; status: string; tasks: TaskRow[] }
@@ -26,12 +26,22 @@ export default function PoMonitorPage() {
   const load = async () => setRows(await apiGet<MonitorRow[]>('/po/monitor'))
   useEffect(() => { load() }, [])
 
+  const [busy, setBusy] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const recommend = async (id: string) => {
+    setBusy(id); setErr(null)
+    try { await apiPost(`/po/${id}/recommend`); await load() }
+    catch { setErr("Couldn't get recommendations — check the backend connection.") }
+    finally { setBusy(null) }
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">PO Monitor</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
+      {err && <p className="text-xs text-red-600">{err}</p>}
       {rows.length === 0 && <p className="text-sm text-gray-400">No active POs.</p>}
       {rows.map(po => {
         const risk = RISK[po.riskLevel] ?? RISK.on_track
@@ -58,6 +68,24 @@ export default function PoMonitorPage() {
                     </ul>
                   </div>
                 ))}
+                <div className="border-t pt-2">
+                  {po.recommendation ? (
+                    <div className="space-y-1">
+                      <p className="text-[11px] text-gray-700">{po.recommendation.summary}
+                        {po.recommendationStale && <span className="ml-1 text-amber-600">(stale — refresh)</span>}</p>
+                      <ul className="text-[11px] text-gray-600 list-disc ml-4">
+                        {(po.recommendation.actions ?? []).map((a, i) => (
+                          <li key={i}>
+                            <b className={a.urgency === 'high' ? 'text-red-600' : a.urgency === 'medium' ? 'text-amber-600' : 'text-gray-500'}>[{a.urgency}]</b> {a.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : <p className="text-[11px] text-gray-400">No recommendations yet.</p>}
+                  <button onClick={() => recommend(po._id)} disabled={busy === po._id}
+                    className="text-xs text-blue-600 mt-1 disabled:opacity-50">
+                    {busy === po._id ? 'Thinking…' : po.recommendation ? 'Refresh recommendations' : 'Get recommendations'}</button>
+                </div>
               </div>
             )}
           </div>
