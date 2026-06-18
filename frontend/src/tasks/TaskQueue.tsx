@@ -7,6 +7,7 @@ import { TASK_DISPLAY } from './TaskCard'
 import VarietyRunCard from './VarietyRunCard'
 import CompletedRunCard from './CompletedRunCard'
 import { groupByVariety, bucketOf } from './consolidation'
+import { varietyStyle } from './varietyStyle'
 import MillStatusBar from '../miller/MillStatusBar'
 import LowStockBanner from '../stock/LowStockBanner'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
@@ -208,15 +209,23 @@ export default function TaskQueue() {
                     onReopen={() => reopenMerged(run.leadTask._id)}
                   />
                 ))
-              : reopenable.map(t => (
-                  <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
-                    <div>
-                      <p className="text-xs text-gray-400">{t.jobId?.product}{t.jobId?.clientName ? ` ${t.jobId.clientName}` : ''}</p>
-                      <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
+              : reopenable.map(t => {
+                  const rvs = varietyStyle(t.jobId?.grainVariety)
+                  return (
+                    <div key={t._id} className="flex justify-between items-center bg-white border border-gray-200 rounded-lg px-4 py-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          {t.jobId?.shortId && (
+                            <span className="font-mono text-xs font-extrabold px-1.5 py-0.5 rounded" style={{ background: rvs.idBg, color: rvs.idText }}>{t.jobId.shortId}</span>
+                          )}
+                          <span className="text-xs text-gray-400">{t.jobId?.product}{t.jobId?.clientName ? ` ${t.jobId.clientName}` : ''}</span>
+                        </div>
+                        <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
+                      </div>
+                      <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
                     </div>
-                    <button onClick={() => reopen(t._id)} className="text-sm text-blue-600">Reopen</button>
-                  </div>
-                ))}
+                  )
+                })}
           </div>
         )}
 
