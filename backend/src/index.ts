@@ -16,6 +16,7 @@ import stockRouter from './routes/stock'
 import flagsRouter from './routes/flags'
 import skuCatalogRouter from './routes/skuCatalog'
 import poRouter from './routes/po'
+import { sweepExpiredPos } from './services/poExpiry'
 import materialsRouter from './routes/materials'
 
 const app = express()
@@ -57,6 +58,9 @@ app.use('/api/materials', materialsRouter)
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {
   app.listen(PORT, () => console.log(`Server running on port ${PORT}`))
+  const runSweep = () => sweepExpiredPos().catch(e => console.error('[po sweep]', e))
+  runSweep()
+  setInterval(runSweep, 24 * 60 * 60 * 1000)
 })
 
 export default app

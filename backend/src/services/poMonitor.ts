@@ -1,0 +1,139 @@
+import crypto from 'crypto'
+import Anthropic from '@anthropic-ai/sdk'
+import PoDraft from '../models/PoDraft'
+import ProductionJob from '../models/ProductionJob'
+import Task from '../models/Task'
+import { startOfTodayIST } from './poExpiry'
+
+export type RiskLevel = 'on_track' | 'at_risk' | 'behind'
+export interface TaskLite { status: string; dueDate?: Date | null }
+
+const AT_RISK_DAYS = 2
+const NOT_STARTED = ['locked', 'blocked', 'ready']
+
+export function classifyTask(t: TaskLite, now: Date = new Date()): 'overdue' | 'at_risk' | 'on_track' {
+  if (!t.dueDate) return 'on_track'
+  const due = new Date(t.dueDate).getTime()
+  const sot = startOfTodayIST(now).getTime()
+  if (t.status !== 'done' && due < sot) return 'overdue'
+  if (NOT_STARTED.includes(t.status) && due < sot + AT_RISK_DAYS * 864e5) return 'at_risk'
+  return 'on_track'
+}
+
+export function classifyPoRisk(tasks: TaskLite[], now: Date = new Date()): RiskLevel {
+  let atRisk = false
+  for (const t of tasks) {
+    const f = classifyTask(t, now)
+    if (f === 'overdue') return 'behind'
+    if (f === 'at_risk') atRisk = true
+  }
+  return atRisk ? 'at_risk' : 'on_track'
+}
+
+export function stateSignature(tasks: TaskLite[]): string {
+  const norm = tasks.map(t => `${t.status}:${t.dueDate ? new Date(t.dueDate).getTime() : 0}`).sort().join('|')
+  return crypto.createHash('sha1').update(norm).digest('hex')
+}
+
+export interface MonitorRow {
+  _id: string; poNumber?: string; clientName?: string; poExpiryDate?: Date; riskLevel: RiskLevel
+  jobs: Array<{ jobId: string; variety: string | null; status: string;
+    tasks: Array<{ taskType: string; dueDate: Date | null; status: string; flag: string }> }>
+  recommendation: any | null; recommendationStale: boolean
+}
+
+export async function buildMonitorRows(orgId: string, now: Date = new Date()): Promise<MonitorRow[]> {
+  const pos = await PoDraft.find({ orgId, status: 'created' })
+  const rows: MonitorRow[] = []
+  for (const po of pos) {
+    const jobIds = (po.get('createdJobIds') as any[]) ?? []
+    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status') : []
+    const tasksByJob = new Map<string, any[]>()
+    const allTasks: TaskLite[] = []
+    for (const job of jobs) {
+      const ts = await Task.find({ jobId: job._id }).select('taskType dueDate status')
+      tasksByJob.set(String(job._id), ts)
+      for (const t of ts) allTasks.push({ status: t.get('status'), dueDate: t.get('dueDate') })
+    }
+    const sig = stateSignature(allTasks)
+    const rec = po.get('recommendation')
+    const hasRec = !!(rec && rec.generatedAt)
+    rows.push({
+      _id: String(po._id), poNumber: po.get('poNumber') ?? undefined, clientName: po.get('clientName') ?? undefined,
+      poExpiryDate: po.get('poExpiryDate') ?? undefined, riskLevel: classifyPoRisk(allTasks, now),
+      jobs: jobs.map(job => ({
+        jobId: String(job._id), variety: (job.get('grainVariety') as string | null) ?? null, status: job.get('status'),
+        tasks: (tasksByJob.get(String(job._id)) ?? []).map(t => ({
+          taskType: t.get('taskType'), dueDate: (t.get('dueDate') as Date) ?? null, status: t.get('status'),
+          flag: classifyTask({ status: t.get('status'), dueDate: t.get('dueDate') }, now),
+        })),
+      })),
+      recommendation: hasRec ? rec : null,
+      recommendationStale: hasRec && rec.stateSignature !== sig,
+    })
+  }
+  const order: Record<RiskLevel, number> = { behind: 0, at_risk: 1, on_track: 2 }
+  return rows.sort((x, y) => order[x.riskLevel] - order[y.riskLevel])
+}
+
+export interface RecResult { riskLevel: RiskLevel; summary: string; actions: { text: string; urgency: string }[] }
+
+function buildSnapshot(po: any, jobs: any[], tasksByJob: Map<string, any[]>, risk: RiskLevel, now: Date) {
+  return {
+    poNumber: po.get('poNumber'), dispatchBy: po.get('poExpiryDate'), today: now.toISOString(), riskLevel: risk,
+    jobs: jobs.map(j => ({
+      variety: j.get('grainVariety'), status: j.get('status'),
+      tasks: (tasksByJob.get(String(j._id)) ?? []).map((t: any) => ({
+        stage: t.get('taskType'), status: t.get('status'), dueDate: t.get('dueDate'),
+        assignedTo: t.get('assignedToName') ?? null,
+      })),
+    })),
+  }
+}
+
+// On-demand LLM advice for one PO; caches the result on the PO. Degrades to deterministic risk
+// + empty actions when no ANTHROPIC_API_KEY or on any LLM/parse error (never throws to caller
+// except not_found).
+export async function recommendForPo(orgId: string, poId: string, now: Date = new Date()): Promise<RecResult> {
+  const po = await PoDraft.findOne({ _id: poId, orgId })
+  if (!po) throw new Error('not_found')
+  const jobIds = (po.get('createdJobIds') as any[]) ?? []
+  const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status') : []
+  const tasksByJob = new Map<string, any[]>()
+  const allTasks: TaskLite[] = []
+  for (const job of jobs) {
+    const ts = await Task.find({ jobId: job._id }).select('taskType dueDate status assignedToName')
+    tasksByJob.set(String(job._id), ts)
+    for (const t of ts) allTasks.push({ status: t.get('status'), dueDate: t.get('dueDate') })
+  }
+  const sig = stateSignature(allTasks)
+  const risk = classifyPoRisk(allTasks, now)
+
+  let result: RecResult = { riskLevel: risk, summary: 'LLM advice unavailable — showing schedule risk only.', actions: [] }
+  const apiKey = process.env.ANTHROPIC_API_KEY
+  if (apiKey) {
+    const snapshot = buildSnapshot(po, jobs, tasksByJob, risk, now)
+    const prompt = `You are a flour-mill production planner. Given a purchase order's jobs and their backward-scheduled tasks (dueDate = stage deadline), recommend concrete actions to dispatch the PO on time.
+Return ONLY JSON: {"riskLevel":"on_track|at_risk|behind","summary":"<=140 chars","actions":[{"text":"<imperative action>","urgency":"high|medium|low"}]}.
+Keep actions specific (name the stage/variety; expedite or reassign). PO:
+${JSON.stringify(snapshot)}`
+    try {
+      const client = new Anthropic({ apiKey })
+      const resp = await client.messages.create({ model: 'claude-opus-4-8', max_tokens: 500, messages: [{ role: 'user', content: prompt }] })
+      const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')
+      const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
+      const lvl: RiskLevel = ['on_track', 'at_risk', 'behind'].includes(json.riskLevel) ? json.riskLevel : risk
+      const actions = Array.isArray(json.actions)
+        ? json.actions.filter((a: any) => a && typeof a.text === 'string').map((a: any) => ({
+            text: String(a.text), urgency: ['high', 'medium', 'low'].includes(a.urgency) ? a.urgency : 'medium',
+          }))
+        : []
+      result = { riskLevel: lvl, summary: (typeof json.summary === 'string' ? json.summary : '').slice(0, 200) || `Schedule risk: ${risk}.`, actions }
+    } catch (e) {
+      console.error('[po recommend] LLM failed, degrading', e)
+    }
+  }
+  po.set('recommendation', { generatedAt: now, stateSignature: sig, ...result })
+  await po.save()
+  return result
+}

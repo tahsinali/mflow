@@ -15,9 +15,10 @@ const TaskSchema = new mongoose.Schema({
   dependsOn: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Task' }],
   status: {
     type: String,
-    enum: ['locked', 'ready', 'in_progress', 'done', 'blocked'],
+    enum: ['locked', 'ready', 'in_progress', 'done', 'blocked', 'expired'],
     default: 'locked'
   },
+  statusBeforeExpiry: { type: String },   // set on PO expiry, cleared on reopen
   dueDate: Date, // backward-scheduled stage due date; absent on legacy tasks
   readyAt: Date,
   startedAt: Date,

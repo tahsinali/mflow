@@ -8,9 +8,10 @@ const ProductionJobSchema = new mongoose.Schema({
   unit: { type: String, default: 'kg' },
   status: {
     type: String,
-    enum: ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled'],
+    enum: ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled', 'expired'],
     default: 'pending'
   },
+  statusBeforeExpiry: { type: String },   // set on PO expiry, cleared on reopen
   priority: { type: String, enum: ['urgent', 'normal', 'low'], default: 'normal' },
   rushClamped: { type: Boolean, default: false }, // true if any stage's due date clamped to today
   outsourced: { type: Boolean, default: false },  // back-compat mirror of productionMode === 'outsourced'

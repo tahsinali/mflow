@@ -13,6 +13,8 @@ import PoReviewPage from './po/PoReviewPage'
 import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import MaterialPoPage from './materials/MaterialPoPage'
+import ExpiredPosPage from './po/ExpiredPosPage'
+import PoMonitorPage from './po/PoMonitorPage'
 
 function RoleRouter() {
   const { user } = useAuth()
@@ -64,6 +66,8 @@ export default function App() {
           <Route path="/sku-catalog" element={<ProtectedRoute><SkuCatalogPage /></ProtectedRoute>} />
           <Route path="/po" element={<ProtectedRoute><PoUploadPage /></ProtectedRoute>} />
           <Route path="/po/review/:id" element={<ProtectedRoute><PoReviewPage /></ProtectedRoute>} />
+          <Route path="/po/expired" element={<ProtectedRoute><ExpiredPosPage /></ProtectedRoute>} />
+          <Route path="/po/monitor" element={<ProtectedRoute><PoMonitorPage /></ProtectedRoute>} />
           <Route path="/materials" element={<ProtectedRoute><MaterialsView /></ProtectedRoute>} />
           <Route path="/materials/config" element={<ProtectedRoute><MaterialsConfigPage /></ProtectedRoute>} />
           <Route path="/materials/po" element={<ProtectedRoute><MaterialPoPage /></ProtectedRoute>} />

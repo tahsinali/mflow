@@ -71,6 +71,8 @@ export default function SystemAdminPage() {
       <a href="/config" className="text-sm text-blue-600 ml-3">→ Product Config</a>
       <a href="/stock" className="text-sm text-blue-600 ml-3">→ Stock</a>
       <a href="/sku-catalog" className="text-sm text-blue-600 ml-3">→ SKU Catalog</a>
+      <a href="/po/expired" className="text-sm text-blue-600 ml-3">→ Expired POs</a>
+      <a href="/po/monitor" className="text-sm text-blue-600 ml-3">→ PO Monitor</a>
       <a href="/materials" className="text-sm text-blue-600 ml-3">→ Packing Materials</a>
       <a href="/materials/config" className="text-sm text-blue-600 ml-3">→ Material Config</a>
       <a href="/materials/po" className="text-sm text-blue-600 ml-3">→ Material POs</a>

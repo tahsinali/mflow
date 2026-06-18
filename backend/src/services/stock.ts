@@ -129,7 +129,7 @@ export async function projectShortfall(
   const tasks = await Task.find({
     orgId,
     taskType: { $in: ['packer_fill_pouches', 'siever_sieve_run'] },
-    status: { $ne: 'done' },
+    status: { $nin: ['done', 'expired'] },
     dueDate: { $ne: null },
   }).select('jobId taskType dueDate')
 
