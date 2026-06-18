@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import { ensureProductConfig } from '../services/skuDetermination'
 import { requireAuth } from '../middleware/auth'
 
 const router = Router()
@@ -47,6 +48,7 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
     { new: true },
   )
   if (!m) return res.status(404).json({ error: 'not_found' })
+  await ensureProductConfig(res.locals.orgId, m.get('grainVariety') ?? null, m.get('productionMode'), res.locals.uid)
   res.json(m)
 })
 

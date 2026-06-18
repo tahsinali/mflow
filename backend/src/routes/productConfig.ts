@@ -29,7 +29,7 @@ router.post('/:productKey', requireAuth, async (req, res) => {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { kgPerDrum, updatedBy: res.locals.uid } },
+      { $set: { kgPerDrum, needsReview: false, updatedBy: res.locals.uid } },
       { upsert: true }
     )
     await ConfigAuditLog.create({

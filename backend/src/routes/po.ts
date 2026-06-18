@@ -6,7 +6,7 @@ import Organization from '../models/Organization'
 import { requireAuth } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { pdfHash, dedupAction } from '../services/poDedup'
-import { determineLine } from '../services/skuDetermination'
+import { determineLine, ensureProductConfig } from '../services/skuDetermination'
 import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 
@@ -164,6 +164,7 @@ router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
             status: 'confirmed', confirmedBy: res.locals.uid, confirmedAt: new Date(),
           } },
       )
+      await ensureProductConfig(res.locals.orgId, line.grainVariety, line.productionMode, res.locals.uid)
     }
     res.json(draft)
   } catch (err) {
