@@ -13,6 +13,7 @@ const TaskSchema = new mongoose.Schema({
   assignedTo: { type: String },
   assignedToName: { type: String },
   dependsOn: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Task' }],
+  startsAfter: { type: String },   // taskType (same job) that must START before this unlocks; see flour.ts
   status: {
     type: String,
     enum: ['locked', 'ready', 'in_progress', 'done', 'blocked', 'expired'],
