@@ -29,7 +29,7 @@ async function seed() {
   for (const p of CATALOG) {
     await ProductConfig.findOneAndUpdate(
       { orgId: ORG, productKey: p.productKey },
-      { $set: { shortName: p.shortName }, $setOnInsert: { kgPerDrum: 25, updatedBy: 'seed-script' } },
+      { $set: { shortName: p.shortName }, $setOnInsert: { kgPerDrum: 70, updatedBy: 'seed-script' } },
       { upsert: true, new: true }
     )
   }
