@@ -10,6 +10,7 @@ import { determineLine, ensureProductConfig } from '../services/skuDetermination
 import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind } from '../services/poExpiry'
+import { buildMonitorRows } from '../services/poMonitor'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -131,6 +132,11 @@ router.get('/expired', requireAuth, async (req, res) => {
     ...(await summarizeLeftBehind(res.locals.orgId, po)),
   })))
   res.json(out)
+})
+
+router.get('/monitor', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  res.json(await buildMonitorRows(res.locals.orgId))
 })
 
 router.get('/:id', requireAuth, async (req, res) => {
