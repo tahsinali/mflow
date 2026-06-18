@@ -133,6 +133,19 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
   (client-email GRN parse → invoice-vs-GRN match). (c) Metal Detection + QC Gate 2 as **real
   hard-stop gates** (currently tap-done). (d) Sample-pouch **photo upload**.
 
+### Demo / test data in production
+- [ ] **Shippable demo seed + in-prod test-data create/purge.** Ship a curated **demo dataset**
+  (a few POs/jobs/tasks/stock across the workflow) so Tahsin can demo MFlow to people on the live
+  deployment. Plus an in-prod, role-gated (plant_manager?) way to **generate test data** on demand
+  and a **one-click purge** that removes only test-tagged data — never real production records.
+  Design notes / open questions: a durable **`isTest` (or `demo`) tag** on every generated doc
+  (PoDraft/ProductionJob/Task/SubLot/PackTally/MaterialLedger/flags/etc.) so purge is exact and
+  safe; purge must cascade across all collections a job touches; demo data should be visually
+  marked in the UI so no one mistakes it for real orders; decide whether demo seed loads on deploy
+  vs. on a button. Supersedes the throwaway local `seed-po-lifecycle-test.ts` / `seed-*` scripts —
+  this is the productized version. (Note: org already carries a `pilot` mode flag; the current ad-hoc
+  test data in dev — `kuttu`, `PO-*-TEST`, orphaned-job POs — must NOT carry into the first prod DB.)
+
 ## 3. Built — still needs browser testing
 - [x] **PO ingestion end-to-end (2026-06-17).** Upload a real PO → review/correct → create jobs →
   verify they hit the queues with the right per-mode workflow + scheduling. **Live-tested 2026-06-17.**
