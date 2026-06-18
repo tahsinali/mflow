@@ -7,6 +7,7 @@ import { requireAuth } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { pdfHash, dedupAction } from '../services/poDedup'
 import { determineLine, ensureProductConfig } from '../services/skuDetermination'
+import { assignShortId } from '../services/shortId'
 import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind } from '../services/poExpiry'
@@ -223,7 +224,9 @@ router.post('/:id/create', requireAuth, async (req, res) => {
     for (const line of lines) {
       const packG = Number(line.packSizeGrams) || 0
       const qtyKg = (Number(line.qty) * packG) / 1000
+      const shortId = await assignShortId(res.locals.orgId, line.grainVariety)
       const job = await ProductionJob.create({
+        shortId,
         orgId: res.locals.orgId,
         product: line.productLabel || line.description?.slice(0, 60) || line.clientSku,
         productCategory: 'flour',
