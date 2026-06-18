@@ -10,7 +10,7 @@ import { determineLine, ensureProductConfig } from '../services/skuDetermination
 import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind } from '../services/poExpiry'
-import { buildMonitorRows } from '../services/poMonitor'
+import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -137,6 +137,17 @@ router.get('/expired', requireAuth, async (req, res) => {
 router.get('/monitor', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   res.json(await buildMonitorRows(res.locals.orgId))
+})
+
+router.post('/:id/recommend', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    res.json(await recommendForPo(res.locals.orgId, String(req.params.id)))
+  } catch (err) {
+    const code = err instanceof Error ? err.message : 'recommend_failed'
+    if (code !== 'not_found') console.error('[po recommend]', err)
+    res.status(code === 'not_found' ? 404 : 500).json({ error: code })
+  }
 })
 
 router.get('/:id', requireAuth, async (req, res) => {
