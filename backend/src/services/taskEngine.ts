@@ -8,6 +8,7 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import StockAdjustment from '../models/StockAdjustment'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
+import { maybeCompletePo } from './poExpiry'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
@@ -196,6 +197,7 @@ async function applyCompletionEffects(
       dispatchedAt: now,
     })
     await ProductionJob.findByIdAndUpdate(task.jobId, { status: 'dispatched' })
+    await maybeCompletePo(task.orgId, String(task.jobId))
   }
 
   // QM releases the manually-assigned batch code; record it on the job so the packer

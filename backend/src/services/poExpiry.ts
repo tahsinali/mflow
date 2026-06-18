@@ -79,6 +79,18 @@ export async function reopenPo(
   return po
 }
 
+// When all non-cancelled jobs of a (created) PO are dispatched, flip it to completed.
+export async function maybeCompletePo(orgId: string, jobId: string): Promise<void> {
+  const po = await PoDraft.findOne({ orgId, createdJobIds: jobId, status: 'created' })
+  if (!po) return
+  const jobs = await ProductionJob.find({ _id: { $in: po.get('createdJobIds') as any[] } }).select('status')
+  const active = jobs.filter(j => j.get('status') !== 'cancelled')
+  if (active.length > 0 && active.every(j => j.get('status') === 'dispatched')) {
+    po.set('status', 'completed')
+    await po.save()
+  }
+}
+
 // Read-only: reusable produced kg (now in the variety pool) + stranded packed units + per-job halt summary.
 export async function summarizeLeftBehind(orgId: string, po: any): Promise<{
   producedKg: number; strandedPackedUnits: number;
