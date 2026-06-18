@@ -89,7 +89,12 @@ to match the existing audit pattern in the manual config route.
   `needsReview: { type: Boolean, default: false }`.
 - **Helper** (`backend/src/services/skuDetermination.ts`): new
   `ensureProductConfig(orgId, grainVariety, mode, byUid)` next to `needsProductConfig`.
-  No-ops unless `needsProductConfig` is true; otherwise upserts the stub + audit log.
+  No-ops unless `needsProductConfig` is true; otherwise creates the stub + audit log.
+  **Implementation note:** uses `ProductConfig.create()` guarded by a `code === 11000`
+  (duplicate-key) catch rather than an `$setOnInsert` upsert. The `.create()` path gives
+  a clean "did I just create it?" signal so the `created` audit entry is written exactly
+  once; an upsert would log a spurious `created` entry on every re-confirm. The unique
+  `(orgId, productKey)` index + the 11000 catch handle the concurrent-confirm race.
   Also export a pure `deriveShortName(variety: string): string` helper (hyphenated key
   → title case) so the derivation is unit-testable.
 - **Confirm paths** — call `ensureProductConfig` after the mapping is set to
