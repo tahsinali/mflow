@@ -8,6 +8,7 @@ const ProductConfigSchema = new mongoose.Schema({
   kgPerDrum: { type: Number, required: true },
   psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },
   lotSizeDrums: { type: Number, default: 2 },
+  needsReview: { type: Boolean, default: false },   // true on auto-created stubs until an admin saves real kgPerDrum
   updatedBy: { type: String, required: true },
 }, { timestamps: true })
 

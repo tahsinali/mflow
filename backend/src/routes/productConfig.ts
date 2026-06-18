@@ -5,7 +5,8 @@ import { requireAuth } from '../middleware/auth'
 import { PSD_KEYS } from '../constants/psd'
 
 const router = Router()
-const MANAGER_ROLES = ['plant_manager', 'quality_manager']
+const MANAGER_ROLES = ['plant_manager', 'quality_manager']   // PSD spec + lot size (quality-owned specs)
+const KG_DRUM_ROLES = ['plant_manager', 'ops_manager']       // kg/drum + needsReview clear (ops-owned, matches SKU-confirm roles)
 
 // List all product configs for the org
 router.get('/', requireAuth, async (_req, res) => {
@@ -20,16 +21,16 @@ router.get('/:productKey', requireAuth, async (req, res) => {
   res.json(cfg)
 })
 
-// Upsert kgPerDrum (manager only) + audit
+// Upsert kgPerDrum (plant/ops manager) + audit; also clears needsReview on auto-created stubs
 router.post('/:productKey', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!KG_DRUM_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   const kgPerDrum = Number(req.body?.kgPerDrum)
   if (!Number.isFinite(kgPerDrum) || kgPerDrum <= 0) return res.status(400).json({ error: 'invalid_value' })
   try {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { kgPerDrum, updatedBy: res.locals.uid } },
+      { $set: { kgPerDrum, needsReview: false, updatedBy: res.locals.uid } },
       { upsert: true }
     )
     await ConfigAuditLog.create({

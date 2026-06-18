@@ -5,7 +5,7 @@ import PsdSpecEditor from './PsdSpecEditor'
 import LotSizeEditor from './LotSizeEditor'
 import type { PsdSpec } from '../tasks/fields/psdFields'
 
-interface Cfg { _id: string; productKey: string; kgPerDrum: number; updatedBy: string; psdSpec?: PsdSpec; lotSizeDrums?: number }
+interface Cfg { _id: string; productKey: string; kgPerDrum: number; updatedBy: string; psdSpec?: PsdSpec; lotSizeDrums?: number; needsReview?: boolean }
 interface Audit { _id: string; param?: string; oldValue: unknown; newValue: unknown; changedBy: string; createdAt: string }
 
 export default function ProductConfigPage() {
@@ -57,7 +57,14 @@ export default function ProductConfigPage() {
         {configs.map(c => (
           <div key={c._id} className="py-2 text-sm border-t first:border-t-0">
             <div className="flex justify-between items-center">
-              <span>{c.productKey} · <b>{c.kgPerDrum} kg/drum</b></span>
+              <span>
+                {c.productKey} · <b>{c.kgPerDrum} kg/drum</b>
+                {c.needsReview && (
+                  <span className="ml-2 inline-block rounded bg-amber-100 text-amber-800 text-[10px] font-medium px-1.5 py-0.5 align-middle">
+                    Needs review
+                  </span>
+                )}
+              </span>
               <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
             </div>
             {c.psdSpec && <div><PsdSpecEditor productKey={c.productKey} spec={c.psdSpec} onSaved={load} /></div>}
