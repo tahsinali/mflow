@@ -12,6 +12,7 @@ const ProductionJobSchema = new mongoose.Schema({
     default: 'pending'
   },
   statusBeforeExpiry: { type: String },   // set on PO expiry, cleared on reopen
+  shortId: { type: String, index: true },  // floor-facing stable id, e.g. "SH-7"; assigned at creation
   priority: { type: String, enum: ['urgent', 'normal', 'low'], default: 'normal' },
   rushClamped: { type: Boolean, default: false }, // true if any stage's due date clamped to today
   outsourced: { type: Boolean, default: false },  // back-compat mirror of productionMode === 'outsourced'
