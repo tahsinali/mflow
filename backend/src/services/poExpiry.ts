@@ -32,10 +32,11 @@ export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): P
         job.set('statusBeforeExpiry', job.get('status'))
         job.set('status', 'expired')
         await job.save()
+        // Mongoose 9.7 requires updatePipeline:true to accept an aggregation-pipeline update
         await Task.updateMany(
-          { jobId: job._id, status: { $in: HALTABLE_TASK as any[] } },
-          [{ $set: { statusBeforeExpiry: '$status', status: 'expired' } }],
-          { updatePipeline: true } as any,
+          { jobId: job._id, status: { $in: HALTABLE_TASK } } as any,
+          [{ $set: { statusBeforeExpiry: '$status', status: 'expired' } }] as any,
+          { updatePipeline: true },
         )
       }
     }

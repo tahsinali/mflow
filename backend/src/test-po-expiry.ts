@@ -43,7 +43,7 @@ async function main() {
   const c = await makePo({ expiryDaysFromNow: 0, jobStatus: 'in_progress' })
 
   const r1 = await sweepExpiredPos(ORG)
-  assert.deepEqual(r1.expiredPoIds, [a.poId], 'only past-due unfinished PO expires')
+  assert.deepEqual(r1.expiredPoIds.sort(), [a.poId].sort(), 'only past-due unfinished PO expires')
 
   const poA = await PoDraft.findById(a.poId)
   assert.equal(poA!.get('status'), 'expired')
