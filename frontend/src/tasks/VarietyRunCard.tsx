@@ -1,5 +1,6 @@
 import TaskCard from './TaskCard'
 import { daysFromToday, type VarietyRun } from './consolidation'
+import { varietyStyle } from './varietyStyle'
 
 // Title-case a variety string ("sharbati atta" → "Sharbati Atta").
 function titleCase(s: string): string {
@@ -46,13 +47,18 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
   // Rush if any contributing job had its stage due date clamped to today.
   const isRush = run.tasks.some((t) => t.jobId?.rushClamped)
 
+  const vs = varietyStyle(run.variety)
+  // Variety code from a member job's shortId ("SH-7" -> "SH"); fallback to first 2 letters.
+  const code = run.leadTask.jobId?.shortId?.split('-')[0] ?? run.variety.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase()
+
   return (
-    <div className={`border-l-4 ${ship.border} bg-white rounded-lg p-4 shadow-sm`}>
+    <div className="border-l-4 bg-white rounded-lg p-4 shadow-sm" style={{ borderLeftColor: vs.bar }}>
       {/* Header */}
       <div className="flex items-start justify-between">
-        <p className="font-semibold text-gray-900">
+        <p className="font-semibold text-gray-900 flex items-center gap-2">
+          <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{code}</span>
           {titleCase(run.variety)}
-          <span className="ml-1.5 text-xs font-normal text-gray-400">· {runLabel}</span>
+          <span className="text-xs font-normal text-gray-400">· {runLabel}</span>
         </p>
         <div className="flex items-center gap-1.5">
           {isRush && (
@@ -103,6 +109,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
             return (
               <div key={i} className="flex justify-between py-1 border-b border-gray-100 last:border-0">
                 <span className="text-gray-700">
+                  {o.shortId && <span className="font-mono font-bold mr-1" style={{ color: vs.idText }}>{o.shortId}</span>}
                   {o.product}{o.clientName ? ` ${o.clientName}` : ''}
                 </span>
                 <span className="text-gray-400">{o.qty} kg · {od}</span>
