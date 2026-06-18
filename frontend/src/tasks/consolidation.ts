@@ -38,6 +38,11 @@ export function daysUntil(deadline?: string): number {
   return daysFromToday(ms, Date.now())
 }
 
+// Due-date bucket for the queue divider: today-or-overdue = "now", else "later".
+export function bucketOf(dueMs: number, nowMs: number): 'now' | 'later' {
+  return daysFromToday(dueMs, nowMs) <= 0 ? 'now' : 'later'
+}
+
 function bucketLabel(days: number): string {
   if (days <= 0) return 'today' // overdue collapses into "today"
   if (days === 1) return 'tomorrow'

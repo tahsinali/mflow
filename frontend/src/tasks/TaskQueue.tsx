@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
 import { TASK_DISPLAY } from './TaskCard'
 import VarietyRunCard from './VarietyRunCard'
 import CompletedRunCard from './CompletedRunCard'
-import { groupByVariety } from './consolidation'
+import { groupByVariety, bucketOf } from './consolidation'
 import MillStatusBar from '../miller/MillStatusBar'
 import LowStockBanner from '../stock/LowStockBanner'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
@@ -111,6 +112,14 @@ export default function TaskQueue() {
     </div>
   )
 
+  const CanWaitDivider = (
+    <div className="flex items-center gap-2 pt-2 pb-1" key="divider-canwait">
+      <div className="flex-1 border-t border-dashed border-gray-300" />
+      <span className="text-[11px] font-bold uppercase tracking-wide text-gray-400">Can wait</span>
+      <div className="flex-1 border-t border-dashed border-gray-300" />
+    </div>
+  )
+
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="bg-white border-b px-4 py-3 flex items-center justify-between sticky top-0">
@@ -141,28 +150,51 @@ export default function TaskQueue() {
         )}
 
         {user?.role === 'miller' || user?.role === 'siever'
-          ? groupByVariety(tasks).map((run) => (
-              <VarietyRunCard key={run.variety} run={run} role={user.role} onComplete={fetchTasks} />
-            ))
-          : [...tasks].sort(byUrgency).map((task, i, sorted) => {
-              const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
-              const showHeader = task.jobId && task.jobId._id !== prevJob
-              const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
-              return (
-                <div key={task._id} className="space-y-3">
-                  {showHeader && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}{task.jobId?.clientName ? ` ${task.jobId.clientName}` : ''}</span>
-                      {task.jobId?.priority === 'urgent' && (
-                        <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
-                      )}
-                      {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
-                    </div>
-                  )}
-                  <TaskCard task={task} onComplete={fetchTasks} />
-                </div>
-              )
-            })}
+          ? (() => {
+              const now = Date.now()
+              const runs = groupByVariety(tasks)
+              const out: ReactNode[] = []
+              let dividerShown = false
+              runs.forEach((run, i) => {
+                const bucket = run.soonestDeadline === Infinity ? 'later' : bucketOf(run.soonestDeadline, now)
+                if (bucket === 'later' && !dividerShown && i > 0) { out.push(CanWaitDivider); dividerShown = true }
+                out.push(<VarietyRunCard key={run.variety} run={run} role={user.role} onComplete={fetchTasks} />)
+              })
+              return out
+            })()
+          : (() => {
+              const now = Date.now()
+              const sorted = [...tasks].sort(byUrgency)
+              const effDue = (t: typeof sorted[number]) => {
+                const d = t.dueDate ?? t.jobId?.deliveryDeadline ?? t.jobId?.expiryDate
+                return d ? Date.parse(d) : Infinity
+              }
+              const out: ReactNode[] = []
+              let dividerShown = false
+              sorted.forEach((task, i) => {
+                const due = effDue(task)
+                const bucket = due === Infinity ? 'later' : bucketOf(due, now)
+                if (bucket === 'later' && !dividerShown && i > 0) { out.push(CanWaitDivider); dividerShown = true }
+                const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
+                const showHeader = task.jobId && task.jobId._id !== prevJob
+                const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
+                out.push(
+                  <div key={task._id} className="space-y-3">
+                    {showHeader && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}{task.jobId?.clientName ? ` ${task.jobId.clientName}` : ''}</span>
+                        {task.jobId?.priority === 'urgent' && (
+                          <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
+                        )}
+                        {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
+                      </div>
+                    )}
+                    <TaskCard task={task} onComplete={fetchTasks} />
+                  </div>,
+                )
+              })
+              return out
+            })()}
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-2 pt-1">
