@@ -22,6 +22,9 @@ export default function SkuCatalogPage() {
   const nav = useNavigate()
   const [items, setItems] = useState<Mapping[]>([])
   const [draft, setDraft] = useState<Record<string, Partial<Mapping>>>({})
+  const [busy, setBusy] = useState<{ id: string; action: 'save' | 'confirm' } | null>(null)
+  const [savedId, setSavedId] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
 
   const load = async () => { setItems(await apiGet<Mapping[]>('/sku-catalog')); setDraft({}) }
   useEffect(() => { load() }, [])
@@ -31,11 +34,26 @@ export default function SkuCatalogPage() {
 
   const save = async (m: Mapping) => {
     const d = draft[m._id]; if (!d) return
-    await apiPatch(`/sku-catalog/${m._id}`, d); await load()
+    setBusy({ id: m._id, action: 'save' }); setSavedId(null); setErr(null)
+    try {
+      await apiPatch(`/sku-catalog/${m._id}`, d); await load()
+      setSavedId(m._id)
+    } catch {
+      setErr(`Couldn't save ${m.clientSku} — check the backend connection.`)
+    } finally {
+      setBusy(null)
+    }
   }
   const confirm = async (m: Mapping) => {
-    if (draft[m._id]) await apiPatch(`/sku-catalog/${m._id}`, draft[m._id])
-    await apiPost(`/sku-catalog/${m._id}/confirm`); await load()
+    setBusy({ id: m._id, action: 'confirm' }); setSavedId(null); setErr(null)
+    try {
+      if (draft[m._id]) await apiPatch(`/sku-catalog/${m._id}`, draft[m._id])
+      await apiPost(`/sku-catalog/${m._id}/confirm`); await load()
+    } catch {
+      setErr(`Couldn't confirm ${m.clientSku} — check the backend connection.`)
+    } finally {
+      setBusy(null)
+    }
   }
 
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
@@ -63,9 +81,15 @@ export default function SkuCatalogPage() {
             {MODES.map(md => <option key={md} value={md}>{md}</option>)}
           </select>
         </div>
-        <div className="flex gap-2 mt-2">
-          <button onClick={() => save(m)} disabled={!draft[m._id]} className="text-xs text-blue-600 disabled:opacity-40">Save</button>
-          {m.status === 'pending' && <button onClick={() => confirm(m)} className="ml-auto text-xs font-semibold text-white bg-green-600 rounded px-3 py-1">Confirm</button>}
+        <div className="flex gap-2 mt-2 items-center">
+          <button onClick={() => save(m)} disabled={!draft[m._id] || busy?.id === m._id} className="text-xs text-blue-600 disabled:opacity-40">
+            {busy?.id === m._id && busy.action === 'save' ? 'Saving…' : 'Save'}</button>
+          {savedId === m._id && !busy && <span className="text-xs text-green-600">✓ Saved</span>}
+          {m.status === 'pending' && (
+            <button onClick={() => confirm(m)} disabled={busy?.id === m._id}
+              className="ml-auto text-xs font-semibold text-white bg-green-600 rounded px-3 py-1 disabled:opacity-50">
+              {busy?.id === m._id && busy.action === 'confirm' ? 'Confirming…' : 'Confirm'}</button>
+          )}
         </div>
       </div>
     )
@@ -77,6 +101,7 @@ export default function SkuCatalogPage() {
         <h1 className="font-semibold text-gray-900">SKU Catalog</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
+      {err && <p className="text-xs text-red-600">{err}</p>}
       {items.length === 0 && <p className="text-sm text-gray-400">No SKU mappings yet — they appear as POs are ingested.</p>}
       {pending.length > 0 && <p className="text-xs font-medium text-amber-700 uppercase tracking-wide">Needs confirmation ({pending.length})</p>}
       {pending.map(card)}

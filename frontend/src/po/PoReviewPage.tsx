@@ -23,6 +23,8 @@ export default function PoReviewPage() {
   const [d, setD] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [savingIdx, setSavingIdx] = useState<number | null>(null)
+  const [savedIdx, setSavedIdx] = useState<number | null>(null)
 
   const load = async () => setD(await apiGet<Draft>(`/po/${id}`))
   useEffect(() => { load() }, [id])
@@ -31,7 +33,15 @@ export default function PoReviewPage() {
     await apiPatch(`/po/${id}`, patch); await load()
   }
   const saveLine = async (idx: number, line: Line) => {
-    await apiPatch(`/po/${id}/line/${idx}`, line); await load()
+    setSavingIdx(idx); setSavedIdx(null); setErr(null)
+    try {
+      await apiPatch(`/po/${id}/line/${idx}`, line); await load()
+      setSavedIdx(idx)
+    } catch {
+      setErr(`Couldn't save line ${idx + 1} — check the backend connection.`)
+    } finally {
+      setSavingIdx(null)
+    }
   }
   const editLine = (idx: number, patch: Partial<Line>) =>
     setD(prev => prev ? { ...prev, lines: prev.lines.map((l, i) => i === idx ? { ...l, ...patch } : l) } : prev)
@@ -91,7 +101,14 @@ export default function PoReviewPage() {
               {MODES.map(m => <option key={m} value={m}>{m}</option>)}
             </select>
           </div>
-          {!created && <button onClick={() => saveLine(i, l)} className="text-xs text-blue-600 mt-1">Save line + confirm SKU</button>}
+          {!created && (
+            <div className="flex items-center gap-2 mt-1">
+              <button onClick={() => saveLine(i, l)} disabled={savingIdx === i}
+                className="text-xs text-blue-600 disabled:opacity-50">
+                {savingIdx === i ? 'Saving…' : 'Save line + confirm SKU'}</button>
+              {savedIdx === i && savingIdx === null && <span className="text-xs text-green-600">✓ Saved & SKU confirmed</span>}
+            </div>
+          )}
         </div>
       ))}
 
