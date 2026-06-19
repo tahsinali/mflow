@@ -58,10 +58,21 @@ async function testGate() {
   console.log('✓ membership gate (403 vs 200) assertions passed')
 }
 
+function testCanDoTask() {
+  // canDoTask now takes the caller's role set; dispatch is claimable by packer OR dispatcher.
+  const { canDoTask } = require('./routes/tasks')
+  assert.equal(canDoTask(['miller'], { roleRequired: 'packer', taskType: 'packer_fill_pouches' }), false, 'miller can\'t pack')
+  assert.equal(canDoTask(['miller', 'packer'], { roleRequired: 'packer', taskType: 'packer_fill_pouches' }), true, 'miller+packer can pack')
+  assert.equal(canDoTask(['packer'], { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' }), true, 'packer can dispatch')
+  assert.equal(canDoTask(['siever'], { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' }), false, 'siever can\'t dispatch')
+  console.log('✓ canDoTask membership assertions passed')
+}
+
 async function main() {
   testPrimaryRole()
   testHasRole()
   await testGate()
+  testCanDoTask()
   process.exit(0)
 }
 main().catch(e => { console.error(e); process.exit(1) })

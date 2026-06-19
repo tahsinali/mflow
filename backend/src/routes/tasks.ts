@@ -8,23 +8,24 @@ const router = Router()
 
 // Dispatch is claimable by either packer or dispatcher (the packing team also dispatches).
 const DISPATCH_ROLES = ['packer', 'dispatcher']
-function canDoTask(role: string, task: { roleRequired: string; taskType: string }): boolean {
-  if (task.roleRequired === role) return true
-  if (task.taskType === 'dispatcher_dispatch' && DISPATCH_ROLES.includes(role)) return true
+export function canDoTask(roles: string[], task: { roleRequired: string; taskType: string }): boolean {
+  if (roles.includes(task.roleRequired)) return true
+  if (task.taskType === 'dispatcher_dispatch' && roles.some(r => DISPATCH_ROLES.includes(r))) return true
   return false
 }
 
-// My tasks — ready and in-progress tasks for my role (+ dispatch for packer/dispatcher)
+// My tasks — ready and in-progress tasks for my roles (+ dispatch for packer/dispatcher)
 router.get('/my', requireAuth, async (req, res) => {
-  const role = res.locals.role
-  const roleFilter = DISPATCH_ROLES.includes(role)
-    ? { $or: [{ roleRequired: role }, { taskType: 'dispatcher_dispatch' }] }
-    : { roleRequired: role }
+  const roles = res.locals.roles as string[]
+  const canDispatch = roles.some(r => DISPATCH_ROLES.includes(r))
+  const roleFilter = canDispatch
+    ? { $or: [{ roleRequired: { $in: roles } }, { taskType: 'dispatcher_dispatch' }] }
+    : { roleRequired: { $in: roles } }
   const tasks = await Task.find({
     orgId: res.locals.orgId,
     status: { $in: ['ready', 'in_progress'] },
     ...roleFilter,
-  }).populate('jobId').sort({ sequence: 1 })
+  } as any).populate('jobId').sort({ sequence: 1 })
   res.json(tasks)
 })
 
@@ -32,12 +33,12 @@ router.get('/my', requireAuth, async (req, res) => {
 // surfaces "Waiting for <role>" instead of an empty queue. Workflow is linear by
 // sequence, so the lowest-sequence ready/in_progress task is who we're waiting on.
 router.get('/waiting', requireAuth, async (req, res) => {
-  const { orgId, role } = res.locals
+  const { orgId } = res.locals
   const mine = await Task.find({
     orgId,
-    roleRequired: role,
+    roleRequired: { $in: res.locals.roles },
     status: { $in: ['locked', 'ready', 'in_progress'] },
-  }).select('jobId status')
+  } as any).select('jobId status')
 
   const actionable = new Set<string>()
   const blocked = new Set<string>()
@@ -101,7 +102,7 @@ router.post('/:id/start', requireAuth, async (req, res) => {
   try {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
-    if (!canDoTask(res.locals.role, task)) return res.status(403).json({ error: 'Role mismatch' })
+    if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
     await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId)
     res.json({ ok: true })
   } catch (err: any) {
@@ -115,7 +116,7 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   try {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
-    if (!canDoTask(res.locals.role, task)) return res.status(403).json({ error: 'Role mismatch' })
+    if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
     await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
     res.json({ ok: true })
   } catch (err: any) {
@@ -129,7 +130,7 @@ router.post('/:id/merged-complete', requireAuth, async (req, res) => {
   try {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
-    if (!canDoTask(res.locals.role, task)) return res.status(403).json({ error: 'Role mismatch' })
+    if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
     // Snapshot of the same-variety jobs the operator saw on the card; scopes the fan-out so a
     // PO that became actionable after the card was built isn't silently swept in. Validated to
     // a string[] here; an absent/malformed value falls back to the legacy broad sweep.
@@ -147,7 +148,7 @@ router.post('/:id/merged-complete', requireAuth, async (req, res) => {
 // Reopen a completed task to correct a mistake
 router.post('/:id/reopen', requireAuth, async (req, res) => {
   try {
-    await reopenTask(req.params.id as string, res.locals.uid, res.locals.role)
+    await reopenTask(req.params.id as string, res.locals.uid, res.locals.roles)
     res.json({ ok: true })
   } catch (err) {
     console.error('[task reopen]', err)
@@ -158,7 +159,7 @@ router.post('/:id/reopen', requireAuth, async (req, res) => {
 // Reopen one step of a consolidated per-variety run (miller/siever queues only).
 router.post('/:id/merged-reopen', requireAuth, async (req, res) => {
   try {
-    await reopenMergedRun(req.params.id as string, res.locals.uid, res.locals.role)
+    await reopenMergedRun(req.params.id as string, res.locals.uid, res.locals.roles)
     res.json({ ok: true })
   } catch (err) {
     console.error('[task merged-reopen]', err)
