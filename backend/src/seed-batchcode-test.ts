@@ -30,7 +30,7 @@ async function material(
       $setOnInsert: {
         orgId: ORG, name, category, tracking, unit: 'pieces',
         parLevel: 500, amberThreshold: 200, redThreshold: 100, orderMultiple: 100,
-        active: true, createdBy: BY,
+        active: true, createdBy: BY, isTest: true,
       },
     },
     { upsert: true, new: true },
@@ -41,7 +41,7 @@ async function material(
     await MaterialLedger.deleteMany({ orgId: ORG, materialId: m._id })
     await MaterialLedger.create({
       orgId: ORG, materialId: m._id, delta: opts.stock, reason: 'stock_in',
-      note: 'seed opening stock', createdBy: BY,
+      note: 'seed opening stock', createdBy: BY, isTest: true,
     })
   }
   return m._id
@@ -74,7 +74,7 @@ async function jobAtBatchcode(
 
   await MaterialBom.findOneAndUpdate(
     { orgId: ORG, productSku: clientSku },
-    { $set: { lines: bomLines.map(l => ({ materialId: l.materialId, qty: l.qty, isDefault: true })), updatedBy: BY } },
+    { $set: { lines: bomLines.map(l => ({ materialId: l.materialId, qty: l.qty, isDefault: true })), updatedBy: BY, isTest: true } },
     { upsert: true },
   )
 

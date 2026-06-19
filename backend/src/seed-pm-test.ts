@@ -45,7 +45,7 @@ async function seed() {
   const vendor = await Vendor.findOneAndUpdate(
     { orgId: ORG, name: 'PackPro Supplies' },
     { $setOnInsert: { address: 'Peenya Industrial Area, Bengaluru', gstin: '29ABCDE1234F1Z5',
-      contact: 'orders@packpro.example · 98860 11223', active: true, createdBy: BY } },
+      contact: 'orders@packpro.example · 98860 11223', active: true, createdBy: BY, isTest: true } },
     { upsert: true, new: true },
   )
 
@@ -60,7 +60,7 @@ async function seed() {
           preferredVendorId: m.tracking === 'derived' ? vendor._id : undefined,
           parLevel: m.parLevel, amberThreshold: m.amberThreshold,
           redThreshold: m.redThreshold, orderMultiple: m.orderMultiple,
-        }, $setOnInsert: { createdBy: BY } },
+        }, $setOnInsert: { createdBy: BY, isTest: true } },
       { upsert: true, new: true },
     )
     idByKey[m.key] = String(doc._id)
@@ -71,7 +71,7 @@ async function seed() {
   await MaterialLedger.deleteMany({ orgId: ORG, materialId: { $in: matIds } })
   const stockRows = MATERIALS.filter(m => m.startOnHand > 0).map(m => ({
     orgId: ORG, materialId: idByKey[m.key], delta: m.startOnHand,
-    reason: 'stock_in', note: 'seed-pm initial stock', createdBy: BY,
+    reason: 'stock_in', note: 'seed-pm initial stock', createdBy: BY, isTest: true,
   }))
   if (stockRows.length) await MaterialLedger.insertMany(stockRows)
 
@@ -81,7 +81,7 @@ async function seed() {
   }))
   await MaterialBom.findOneAndUpdate(
     { orgId: ORG, productSku: CLIENT_SKU },
-    { $set: { lines: bomLines, updatedBy: BY } },
+    { $set: { lines: bomLines, updatedBy: BY, isTest: true } },
     { upsert: true },
   )
 
