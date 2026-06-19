@@ -143,9 +143,16 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
         </div>
       )}
 
-      {/* The actual work — current lead step, completing via merged-complete */}
+      {/* The actual work — current lead step, completing via merged-complete. The snapshot of
+          contributing jobs scopes the backend fan-out to exactly what's shown here, so a
+          same-variety PO landing after this render isn't silently swept into the completion. */}
       <div className="mt-3">
-        <TaskCard task={run.leadTask} merged onComplete={handleRunComplete} />
+        <TaskCard
+          task={run.leadTask}
+          merged
+          mergedJobIds={run.tasks.map((t) => t.jobId?._id).filter((id): id is string => !!id)}
+          onComplete={handleRunComplete}
+        />
       </div>
     </div>
   )

@@ -53,7 +53,7 @@ const PACK_TASK_TYPES = new Set([
   'dispatcher_dispatch',
 ])
 
-export default function TaskCard({ task, onComplete, merged = false }: { task: Task; onComplete: () => void; merged?: boolean }) {
+export default function TaskCard({ task, onComplete, merged = false, mergedJobIds }: { task: Task; onComplete: () => void; merged?: boolean; mergedJobIds?: string[] }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -95,7 +95,10 @@ export default function TaskCard({ task, onComplete, merged = false }: { task: T
     setLoading(true)
     try {
       const completePath = merged ? `/tasks/${task._id}/merged-complete` : `/tasks/${task._id}/complete`
-      await apiPost(completePath, { completionData, userName: user?.displayName })
+      await apiPost(completePath, {
+        completionData, userName: user?.displayName,
+        ...(merged ? { snapshotJobIds: mergedJobIds } : {}),
+      })
       if (merged) { onComplete(); return }
       setPhase('done')
       setTimeout(() => setPhase('removing'), 900)

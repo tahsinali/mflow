@@ -75,15 +75,7 @@ Passwords were randomly generated at seed time — check terminal output from se
 
 ## Build Status
 
-**Weeks 1–2: COMPLETE**
-- Auth system (Firebase custom claims, role-based routing)
-- 28-task flour workflow engine with dependency graph
-- Task Queue UI (workers see their ready/in-progress tasks)
-- Task handoffs (completing a task unlocks the next role's task)
-- Job creation API + all REST routes
-
-**Week 3: IN PROGRESS**
-- Miller UI — mill setup form, 45-min mill check alert timer (Firebase RTDB), audio alert, multi-machine status bar
+The full 28-task flour workflow (auth, task engine + handoffs, all role UIs, miller/siever/packer/dispatch, PO lifecycle, materials/stock, HACCP gates) is built and merged to `main`; not yet deployed. This section is intentionally NOT a per-week checklist — it went stale weekly. For what's done vs. next, read the live queue at `docs/superpowers/BACKLOG.md` (source of truth) and the coarse roadmap at `docs/superpowers/plans/2026-06-14-mflow-implementation-plan.md`.
 
 ## TypeScript Rules
 

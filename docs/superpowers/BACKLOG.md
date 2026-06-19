@@ -3,6 +3,17 @@
 Living list of outstanding work, as of 2026-06-19 (`main`, pushed to origin).
 
 ## 0. Shipped 2026-06-19 (on `main`, pushed)
+- **Multi-role user admin** (branch `feat/multi-role-user-admin`). Plant-manager **Users & Roles**
+  page (`/admin/users`): create accounts (email/name/initial-password) and assign one-or-more of
+  the fixed 9 roles, edit roles, activate/deactivate. Single-role → many-to-many throughout: `User.roles[]`
+  model + Firebase claim `roles[]` (derived primary role for landing only), `hasRole(res,X)` membership
+  replacing 67 single-role gate checks, unioned task/flag visibility (`canDoTask(roles)`, `roleRequired ∈ roles`),
+  endpoints `GET/POST /users` + `PATCH /users/:id/{roles,active}` with self-lockout guardrails
+  (can't strip own plant_manager / deactivate self) and Firebase disable+revoke on deactivate. Existing
+  10 users migrated to `roles[]` (Firebase claims refresh is prod-only — local Auth Admin is blocked;
+  the auth middleware `[decoded.role]` fallback covers existing single-role tokens). Users are never test
+  data (no isTest, excluded from purge) so accounts persist through go-live. `test-user-roles.ts` (primary
+  role, membership gate 403/200, canDoTask union, guardrails) in `npm test`. Spec/plan `…-multi-role-user-admin*`.
 - **Universal `isTest` tag + one-button purge** (branch `feat/universal-istest-purge`). The admin
   "Purge test data" button now removes *all* test data for the org, not just jobs + tasks. New
   pure-Mongo `services/testData.ts` (`getTestDataStats`/`purgeTestData`) reaches job-children

@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { ensureProductConfig } from '../services/skuDetermination'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -10,7 +10,7 @@ const FORMS = ['pouch', 'jar', 'carton']
 
 // List mappings (optionally filter by status / client). Pending ones surface first.
 router.get('/', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const filter: Record<string, unknown> = { orgId: res.locals.orgId }
   if (req.query.status) filter.status = String(req.query.status)
   if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
@@ -20,7 +20,7 @@ router.get('/', requireAuth, async (req, res) => {
 
 // Edit a mapping's determined fields (corrections from the catalog UI).
 router.patch('/:id', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const b = req.body ?? {}
   const set: Record<string, unknown> = {}
   if (typeof b.grainVariety === 'string' || b.grainVariety === null) set.grainVariety = b.grainVariety
@@ -41,7 +41,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 
 // Confirm a mapping (pending → confirmed); from then on it's a fast lookup.
 router.post('/:id/confirm', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const m = await ClientSkuMapping.findOneAndUpdate(
     { _id: req.params.id, orgId: res.locals.orgId },
     { $set: { status: 'confirmed', confirmedBy: res.locals.uid, confirmedAt: new Date() } },

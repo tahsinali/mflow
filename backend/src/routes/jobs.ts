@@ -6,12 +6,12 @@ import Equipment from '../models/Equipment'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { createTasksForJob } from '../services/taskEngine'
 import { assignShortId } from '../services/shortId'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 
 const router = Router()
 
 router.post('/', requireAuth, async (req, res) => {
-  if (!['plant_manager', 'ops_manager'].includes(res.locals.role)) {
+  if (!['plant_manager', 'ops_manager'].some(r => hasRole(res, r))) {
     return res.status(403).json({ error: 'Forbidden' })
   }
   try {
@@ -105,7 +105,7 @@ router.post('/', requireAuth, async (req, res) => {
 
 // List jobs for the org (managers); optional ?status=
 router.get('/', requireAuth, async (req, res) => {
-  if (!['plant_manager', 'ops_manager', 'quality_manager'].includes(res.locals.role)) {
+  if (!['plant_manager', 'ops_manager', 'quality_manager'].some(r => hasRole(res, r))) {
     return res.status(403).json({ error: 'forbidden' })
   }
   const filter: Record<string, unknown> = { orgId: res.locals.orgId }
@@ -122,7 +122,7 @@ router.get('/:id', requireAuth, async (req, res) => {
 
 // Close a held job (plant_manager only)
 router.post('/:id/close', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'plant_manager') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const reason = String(req.body?.reason ?? '').trim()
   if (!reason) return res.status(400).json({ error: 'reason_required' })
   try {

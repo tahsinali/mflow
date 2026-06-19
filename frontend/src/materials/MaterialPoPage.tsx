@@ -359,7 +359,7 @@ export default function MaterialPoPage() {
                 {saving === po._id ? 'Saving…' : 'Save quantities'}
               </button>
 
-              {['plant_manager', 'inventory_manager'].includes(user?.role ?? '') && (
+              {['plant_manager', 'inventory_manager'].some(r => user?.roles.includes(r as any)) && (
                 <>
                   {approveErr[po._id] && <p className="text-xs text-red-600">{approveErr[po._id]}</p>}
                   <button

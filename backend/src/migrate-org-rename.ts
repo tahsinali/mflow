@@ -43,7 +43,8 @@ async function migrate() {
   for (const u of users) {
     try {
       await getAuth().setCustomUserClaims(u.firebaseUid, {
-        role: u.role,
+        roles: u.roles,
+        role: u.roles[0],
         orgId: NEW_ORG,
         displayName: u.displayName,
       })

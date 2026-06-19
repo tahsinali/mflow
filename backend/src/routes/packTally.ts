@@ -3,7 +3,7 @@ import mongoose from 'mongoose'
 import PackTally from '../models/PackTally'
 import ProductionJob from '../models/ProductionJob'
 import MaterialLedger from '../models/MaterialLedger'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { consumptionDeltas, categoriesForTask } from '../services/materials'
 import PackingMaterial from '../models/PackingMaterial'
 
@@ -54,7 +54,7 @@ router.get('/', requireAuth, async (req, res) => {
 // Add a tally entry (packer). Deducts the materials this task consumes (per categoriesForTask),
 // validating that every submitted material belongs to a category legal for this task.
 router.post('/', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'packer') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'packer')) return res.status(403).json({ error: 'forbidden' })
   const fields = validate(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   try {
@@ -103,7 +103,7 @@ router.post('/', requireAuth, async (req, res) => {
 
 // Delete a tally entry (packer — correction)
 router.delete('/:id', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'packer') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'packer')) return res.status(403).json({ error: 'forbidden' })
   try {
     const deleted = await PackTally.findOneAndDelete({ _id: req.params.id, orgId: res.locals.orgId })
     if (!deleted) return res.status(404).json({ error: 'not_found' })

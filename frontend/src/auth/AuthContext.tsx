@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import { auth } from '../firebase'
+import { primaryRole } from './roles'
 
 type Role = 'plant_manager' | 'ops_manager' | 'quality_manager' | 'supervisor' |
             'inventory_manager' | 'miller' | 'siever' | 'packer' | 'dispatcher'
@@ -8,7 +9,8 @@ type Role = 'plant_manager' | 'ops_manager' | 'quality_manager' | 'supervisor' |
 interface AuthUser {
   uid: string
   email: string | null
-  role: Role
+  roles: Role[]
+  primaryRole: Role
   orgId: string
   displayName: string
 }
@@ -33,7 +35,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser({
           uid: firebaseUser.uid,
           email: firebaseUser.email,
-          role: token.claims.role as Role,
+          roles: ((token.claims.roles as Role[] | undefined) ?? (token.claims.role ? [token.claims.role as Role] : [])),
+          primaryRole: (primaryRole((token.claims.roles as string[] | undefined) ?? (token.claims.role ? [token.claims.role as string] : [])) as Role),
           orgId: token.claims.orgId as string,
           displayName: token.claims.displayName as string || firebaseUser.email || '',
         })

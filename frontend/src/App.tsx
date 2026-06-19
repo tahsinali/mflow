@@ -16,6 +16,7 @@ import MaterialPoPage from './materials/MaterialPoPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import CompanyProfilePage from './company/CompanyProfilePage'
+import UsersAdminPage from './admin/UsersAdminPage'
 
 function RoleRouter() {
   const { user } = useAuth()
@@ -31,7 +32,7 @@ function RoleRouter() {
     packer: '/tasks',
     dispatcher: '/tasks',
   }
-  return <Navigate to={roleRoutes[user.role] || '/tasks'} replace />
+  return <Navigate to={roleRoutes[user.primaryRole] || '/tasks'} replace />
 }
 
 function PlaceholderPage({ title }: { title: string }) {
@@ -42,7 +43,7 @@ function PlaceholderPage({ title }: { title: string }) {
         <h1 className="text-xl font-bold">{title}</h1>
         <button onClick={logout} className="text-sm text-gray-500">Sign out</button>
       </div>
-      <p className="text-gray-400">Logged in as {user?.email} ({user?.role})</p>
+      <p className="text-gray-400">Logged in as {user?.email} ({user?.roles.join(', ')})</p>
     </div>
   )
 }
@@ -62,6 +63,7 @@ export default function App() {
           <Route path="/dashboard" element={<ProtectedRoute><PlaceholderPage title="Plant Manager Dashboard" /></ProtectedRoute>} />
           <Route path="/config" element={<ProtectedRoute><ProductConfigPage /></ProtectedRoute>} />
           <Route path="/admin" element={<ProtectedRoute><SystemAdminPage /></ProtectedRoute>} />
+          <Route path="/admin/users" element={<ProtectedRoute><UsersAdminPage /></ProtectedRoute>} />
           <Route path="/stock" element={<ProtectedRoute><StockView /></ProtectedRoute>} />
           <Route path="/jobs/new" element={<ProtectedRoute><CreateJobPage /></ProtectedRoute>} />
           <Route path="/sku-catalog" element={<ProtectedRoute><SkuCatalogPage /></ProtectedRoute>} />

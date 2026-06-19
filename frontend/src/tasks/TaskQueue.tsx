@@ -129,10 +129,10 @@ export default function TaskQueue() {
           <p className="font-semibold text-gray-900">{user?.displayName}</p>
         </div>
         <div className="flex items-center gap-2">
-          {['plant_manager', 'quality_manager'].includes(user?.role ?? '') && (
+          {['plant_manager', 'quality_manager'].some(r => user?.roles.includes(r as any)) && (
             <a href="/config" className="text-sm text-blue-600 mr-3">Config</a>
           )}
-          {['supervisor', 'inventory_manager'].includes(user?.role ?? '') && (
+          {['supervisor', 'inventory_manager'].some(r => user?.roles.includes(r as any)) && (
             <a href="/materials" className="text-sm text-blue-600 mr-3">Materials</a>
           )}
           <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
@@ -140,7 +140,7 @@ export default function TaskQueue() {
       </div>
       <MillStatusBar />
       <MillCheckWatcher />
-      {(user?.role === 'miller' || user?.role === 'siever') && <LowStockBanner />}
+      {(user?.roles.includes('miller') || user?.roles.includes('siever')) && <LowStockBanner />}
 
       <div className="p-4 space-y-3">
         <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
@@ -153,7 +153,7 @@ export default function TaskQueue() {
           </div>
         )}
 
-        {user?.role === 'miller' || user?.role === 'siever'
+        {user?.roles.includes('miller') || user?.roles.includes('siever')
           ? (() => {
               const now = Date.now()
               const runs = groupByVariety(tasks)
@@ -162,7 +162,7 @@ export default function TaskQueue() {
               runs.forEach((run, i) => {
                 const bucket = run.soonestDeadline === Infinity ? 'later' : bucketOf(run.soonestDeadline, now)
                 if (bucket === 'later' && !dividerShown && i > 0) { out.push(CanWaitDivider); dividerShown = true }
-                out.push(<VarietyRunCard key={run.variety} run={run} role={user.role} onComplete={fetchTasks} />)
+                out.push(<VarietyRunCard key={run.variety} run={run} role={user.roles.includes('miller') ? 'miller' : 'siever'} onComplete={fetchTasks} />)
               })
               return out
             })()
@@ -203,12 +203,12 @@ export default function TaskQueue() {
         {!error && reopenable.length > 0 && (
           <div className="space-y-2 pt-1">
             <p className="text-xs font-medium text-gray-400 uppercase tracking-wide">Completed — tap to reopen</p>
-            {user?.role === 'miller' || user?.role === 'siever'
+            {user?.roles.includes('miller') || user?.roles.includes('siever')
               ? groupByVariety(reopenable).map(run => (
                   <CompletedRunCard
                     key={run.variety}
                     run={run}
-                    role={user.role}
+                    role={user.roles.includes('miller') ? 'miller' : 'siever'}
                     onReopen={() => reopenMerged(run.leadTask._id)}
                   />
                 ))

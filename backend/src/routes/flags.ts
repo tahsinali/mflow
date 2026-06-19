@@ -9,7 +9,8 @@ const router = Router()
 router.get('/', requireAuth, async (_req, res) => {
   try {
     const flags = await SystemFlag.find({ orgId: res.locals.orgId, status: 'open' }).sort({ createdAt: -1 })
-    const visible = flags.filter(f => flagVisibleToRole((f.get('audience') as string[]) ?? [], res.locals.role))
+    const roles = res.locals.roles as string[]
+    const visible = flags.filter(f => roles.some(r => flagVisibleToRole((f.get('audience') as string[]) ?? [], r)))
     res.json(visible)
   } catch (err) {
     console.error('[flags get]', err)

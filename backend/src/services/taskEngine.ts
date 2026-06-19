@@ -320,11 +320,18 @@ async function applyCompletionEffects(
 // still `locked` (its own predecessors aren't done yet) is skipped, not completed. The run
 // total stays on the lead job (no apportionment).
 //
+// `snapshotJobIds` scopes the fan-out to the exact same-variety jobs the operator saw on the
+// card (the frontend's VarietyRun.tasks). This stops a same-variety PO that became actionable
+// AFTER the card was built — never reviewed by the operator — from being silently swept into
+// this completion; it is left for its own future run. The same-variety + status guards remain
+// as defense-in-depth. When omitted (legacy clients), the broad same-variety sweep is kept.
+//
 // Fan-out is best-effort / non-atomic but idempotent: each sibling transition is
 // status-guarded, so re-invoking after a partial failure safely resumes — already-`done`
 // siblings are skipped and only the remaining actionable ones advance.
 export async function completeMergedRun(
   leadTaskId: string, completionData: Record<string, unknown>, userId: string, userName: string,
+  snapshotJobIds?: string[],
 ) {
   const lead = await Task.findById(leadTaskId)
   if (!lead) throw new Error('Lead task not found')
@@ -339,10 +346,15 @@ export async function completeMergedRun(
   // Complete the lead through the normal path (runs MillRun guard + side-effects + unlock).
   await completeTask(leadTaskId, completionData, userId, userName)
 
-  // Siblings: same taskType + same variety, still actionable, excluding the lead's job.
-  const siblingJobs = await ProductionJob.find({
+  // Siblings: same taskType + same variety, still actionable, excluding the lead's job —
+  // and, when the operator's card snapshot is supplied, restricted to those displayed jobs.
+  const jobFilter: Record<string, unknown> = {
     orgId: lead.orgId, grainVariety: variety, _id: { $ne: lead.jobId },
-  }).select('_id')
+  }
+  if (snapshotJobIds) {
+    jobFilter._id = { $ne: lead.jobId, $in: snapshotJobIds }
+  }
+  const siblingJobs = await ProductionJob.find(jobFilter).select('_id')
   const now = new Date()
   // Best-effort / non-atomic but idempotent: the status-guarded findOneAndUpdate below means
   // a re-invocation after a partial failure safely resumes — siblings already `done` (or still
@@ -396,10 +408,10 @@ async function reopenOneTask(task: TaskDoc, uid: string): Promise<boolean> {
 // Reopen a completed task so its owner can fix a mistake. Only allowed while no
 // dependent task has started (in_progress/done) — re-locks the ready successors
 // this completion had unlocked, and preserves completionData for form prefill.
-export async function reopenTask(taskId: string, uid: string, role: string) {
+export async function reopenTask(taskId: string, uid: string, roles: string[]) {
   const task = await Task.findById(taskId)
   if (!task) throw new Error('Task not found')
-  if (task.roleRequired !== role) throw new Error('Role mismatch')
+  if (!roles.includes(task.roleRequired)) throw new Error('Role mismatch')
   if (task.assignedTo !== uid) throw new Error('Not the owner')
   if (task.status !== 'done') throw new Error('Task is not done')
 
@@ -424,11 +436,11 @@ export async function reopenTask(taskId: string, uid: string, role: string) {
 // Fan-out is best-effort / non-atomic but idempotent: each sibling reopen is status-guarded
 // (reopenOneTask), so re-invoking after a partial failure safely resumes — siblings already
 // reopened (not `done`) or with a started dependent are skipped.
-export async function reopenMergedRun(leadTaskId: string, uid: string, role: string) {
+export async function reopenMergedRun(leadTaskId: string, uid: string, roles: string[]) {
   const lead = await Task.findById(leadTaskId)
   if (!lead) throw new Error('Lead task not found')
   if (!CONSOLIDATABLE_TASK_TYPES.has(lead.taskType)) throw new Error('Task type is not consolidatable')
-  if (lead.roleRequired !== role) throw new Error('Role mismatch')
+  if (!roles.includes(lead.roleRequired)) throw new Error('Role mismatch')
   if (lead.assignedTo !== uid) throw new Error('Not the owner')
   if (lead.status !== 'done') throw new Error('Task is not done')
 
@@ -438,7 +450,7 @@ export async function reopenMergedRun(leadTaskId: string, uid: string, role: str
 
   // Reopen the lead through the normal path (runs role/owner/done/job-editable guards,
   // the dependent-started check, re-lock, and audit).
-  await reopenTask(leadTaskId, uid, role)
+  await reopenTask(leadTaskId, uid, roles)
 
   // Siblings: same taskType + same variety, still `done`, excluding the lead's job.
   const siblingJobs = await ProductionJob.find({

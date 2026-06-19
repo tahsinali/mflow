@@ -3,7 +3,7 @@ import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { pdfHash, dedupAction } from '../services/poDedup'
 import { determineLine, ensureProductConfig } from '../services/skuDetermination'
@@ -30,7 +30,7 @@ function isRush(d: Date | null): boolean {
 
 // Upload + parse a PO PDF (base64), determine each line, and hold a review draft.
 router.post('/upload', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const dataBase64 = String(req.body?.dataBase64 ?? '')
   if (!dataBase64) return res.status(400).json({ error: 'pdf_required' })
   const force = req.body?.force === true
@@ -113,19 +113,19 @@ router.post('/upload', requireAuth, async (req, res) => {
 })
 
 router.get('/', requireAuth, async (_req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const drafts = await PoDraft.find({ orgId: res.locals.orgId, status: 'review' }).sort({ createdAt: -1 }).limit(50)
   res.json(drafts)
 })
 
 router.post('/sweep-expired', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const { expiredPoIds } = await sweepExpiredPos(res.locals.orgId)
   res.json({ expired: expiredPoIds.length, expiredPoIds })
 })
 
 router.get('/expired', requireAuth, async (req, res) => {
-  if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const pos = await PoDraft.find({ orgId: res.locals.orgId, status: 'expired' }).sort({ expiredAt: -1 })
   const out = await Promise.all(pos.map(async po => ({
     _id: String(po._id), poNumber: po.get('poNumber'), clientName: po.get('clientName'),
@@ -136,12 +136,12 @@ router.get('/expired', requireAuth, async (req, res) => {
 })
 
 router.get('/monitor', requireAuth, async (req, res) => {
-  if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   res.json(await buildMonitorRows(res.locals.orgId))
 })
 
 router.post('/:id/recommend', requireAuth, async (req, res) => {
-  if (!VIEW_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     res.json(await recommendForPo(res.locals.orgId, String(req.params.id)))
   } catch (err) {
@@ -152,7 +152,7 @@ router.post('/:id/recommend', requireAuth, async (req, res) => {
 })
 
 router.get('/:id', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!draft) return res.status(404).json({ error: 'not_found' })
   res.json(draft)
@@ -160,7 +160,7 @@ router.get('/:id', requireAuth, async (req, res) => {
 
 // Edit the (untrusted) PO dates. Planned dispatch = PO expiry (fallback delivery); rush recomputed.
 router.patch('/:id', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
   if (!draft) return res.status(404).json({ error: 'not_found' })
   if (req.body?.deliveryDate) draft.set('deliveryDate', new Date(req.body.deliveryDate))
@@ -173,7 +173,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 
 // Edit one line's mapping AND write it back to the catalog as a confirmed mapping (learning).
 router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
     if (!draft) return res.status(404).json({ error: 'not_found' })
@@ -212,7 +212,7 @@ router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
 
 // Create one production job per line via the existing job substrate.
 router.post('/:id/create', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
     if (!draft) return res.status(404).json({ error: 'not_found' })
@@ -258,7 +258,7 @@ router.post('/:id/create', requireAuth, async (req, res) => {
 })
 
 router.post('/:id/reopen', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const raw = req.body?.poExpiryDate
   try {
     const po = await reopenPo(res.locals.orgId, String(req.params.id), raw ? new Date(String(raw)) : new Date(NaN), res.locals.uid)
