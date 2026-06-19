@@ -8,7 +8,7 @@ import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import MaterialPO from '../models/MaterialPO'
 import { requireAuth } from '../middleware/auth'
-import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt } from '../services/materials'
+import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, reuseCreditDeltas } from '../services/materials'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
 
@@ -194,6 +194,67 @@ router.post('/:id/flag-low', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[materials flag-low]', err)
     res.status(400).json({ error: 'materials_flag_failed' })
+  }
+})
+
+// GET /materials/leftovers — open packing_leftover flags with material names. INV_ROLES.
+router.get('/leftovers', requireAuth, async (_req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const flags = await SystemFlag.find({ orgId, type: 'packing_leftover', status: 'open' })
+      .sort({ createdAt: -1 }).lean()
+    const matIds = flags.flatMap(f => ((f.payload as any)?.materials ?? []).map((m: any) => m.materialId))
+    const mats = await PackingMaterial.find({ _id: { $in: matIds }, orgId }).select('name').lean()
+    const nameById = new Map(mats.map(m => [String(m._id), m.name as string]))
+    const items = flags.map(f => {
+      const p = f.payload as any
+      return {
+        flagId: String(f._id), jobId: p?.jobId ?? null, batchCode: p?.batchCode ?? null,
+        delta: p?.delta ?? 0,
+        materials: (p?.materials ?? []).map((m: any) => ({
+          materialId: m.materialId, name: nameById.get(String(m.materialId)) ?? m.materialId,
+          qtyPerUnit: m.qtyPerUnit,
+        })),
+      }
+    })
+    res.json({ items })
+  } catch (err) {
+    console.error('[materials leftovers]', err)
+    res.status(400).json({ error: 'materials_leftovers_failed' })
+  }
+})
+
+// POST /materials/leftover/:flagId/resolve — reuse (credit ledger) or discard (record only). INV_ROLES.
+router.post('/leftover/:flagId/resolve', requireAuth, async (req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const decision = req.body?.decision
+  if (decision !== 'reuse' && decision !== 'discard') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const orgId = res.locals.orgId
+    const flag = await SystemFlag.findOne({ _id: req.params.flagId, orgId, type: 'packing_leftover', status: 'open' })
+    if (!flag) return res.status(404).json({ error: 'leftover_not_found' })
+    const p = flag.get('payload') as any
+    if (decision === 'reuse') {
+      const materials = (p?.materials ?? []) as { materialId: string; qtyPerUnit: number }[]
+      const delta = Number(p?.delta) || 0
+      if (delta > 0 && materials.length) {
+        const credits = reuseCreditDeltas(materials, delta)
+        await MaterialLedger.insertMany(credits.map(c => ({
+          orgId, materialId: c.materialId, delta: c.delta, reason: 'leftover_reuse',
+          jobId: p?.jobId ?? undefined, createdBy: res.locals.uid,
+        })))
+      }
+    }
+    flag.set('status', 'resolved')
+    flag.set('resolvedBy', res.locals.uid)
+    flag.set('resolvedAt', new Date())
+    flag.set('payload', { ...p, decision })
+    await flag.save()
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[materials leftover resolve]', err)
+    res.status(400).json({ error: 'materials_leftover_resolve_failed' })
   }
 })
 
