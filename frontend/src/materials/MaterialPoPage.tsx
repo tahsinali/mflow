@@ -69,6 +69,11 @@ export default function MaterialPoPage() {
   const [generating, setGenerating] = useState(false)
   const [genErr, setGenErr] = useState<string | null>(null)
 
+  const [vendors, setVendors] = useState<{ _id: string; name: string }[]>([])
+  const [adhoc, setAdhoc] = useState<{ vendorId: string; materialId: string; qty: string }>({ vendorId: '', materialId: '', qty: '' })
+  const [adhocBusy, setAdhocBusy] = useState(false)
+  const [adhocErr, setAdhocErr] = useState<string | null>(null)
+
   // Per-PO editable lines (draft state keyed by PO _id)
   const [draftLines, setDraftLines] = useState<Record<string, PoLine[]>>({})
   const [saving, setSaving] = useState<string | null>(null)
@@ -86,9 +91,10 @@ export default function MaterialPoPage() {
   const load = async () => {
     setErr(null)
     try {
-      const [poRes, matRes] = await Promise.all([
+      const [poRes, matRes, vendorRes] = await Promise.all([
         apiGet<PoListResponse>('/materials/po'),
         apiGet<MaterialsResponse>('/materials'),
+        apiGet<{ vendors: { _id: string; name: string }[] }>('/materials/vendors'),
       ])
       const loaded = poRes.pos ?? []
       setPos(loaded)
@@ -98,6 +104,7 @@ export default function MaterialPoPage() {
         map.set(m._id, m.name)
       }
       setNameMap(map)
+      setVendors(vendorRes.vendors ?? [])
       // Initialise editable draft lines from server state
       const init: Record<string, PoLine[]> = {}
       for (const po of loaded) {
@@ -126,6 +133,20 @@ export default function MaterialPoPage() {
     } finally {
       setGenerating(false)
     }
+  }
+
+  const submitAdhoc = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setAdhocErr(null)
+    const qty = Number(adhoc.qty)
+    if (!adhoc.vendorId || !adhoc.materialId || !(qty > 0)) { setAdhocErr('Pick vendor, item and qty > 0.'); return }
+    setAdhocBusy(true)
+    try {
+      await apiPost('/materials/po/adhoc', { vendorId: adhoc.vendorId, lines: [{ materialId: adhoc.materialId, qtyOrdered: qty }] })
+      setAdhoc({ vendorId: '', materialId: '', qty: '' })
+      await load()
+    } catch (e: unknown) { setAdhocErr(e instanceof Error ? e.message : 'Failed to create PO.') }
+    finally { setAdhocBusy(false) }
   }
 
   const updateLineQty = (poId: string, idx: number, qty: number) => {
@@ -240,6 +261,33 @@ export default function MaterialPoPage() {
         </button>
       </div>
 
+      {/* Ad-hoc single-item PO */}
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="text-sm font-medium text-gray-700">Raise a PO for one item</p>
+        <form onSubmit={submitAdhoc} className="space-y-2">
+          <select value={adhoc.vendorId} onChange={e => setAdhoc(a => ({ ...a, vendorId: e.target.value }))}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">— vendor —</option>
+            {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
+          </select>
+          <select value={adhoc.materialId} onChange={e => setAdhoc(a => ({ ...a, materialId: e.target.value }))}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">— item —</option>
+            {[...nameMap.entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+          <div className="flex gap-2">
+            <input type="number" min={1} placeholder="Qty" value={adhoc.qty}
+              onChange={e => setAdhoc(a => ({ ...a, qty: e.target.value }))}
+              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
+            <button type="submit" disabled={adhocBusy}
+              className="flex-1 bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+              {adhocBusy ? 'Creating…' : 'Create draft PO'}
+            </button>
+          </div>
+          {adhocErr && <p className="text-xs text-red-600">{adhocErr}</p>}
+        </form>
+      </div>
+
       {/* PO list */}
       {(pos ?? []).length === 0 && (
         <p className="text-sm text-gray-400">No purchase orders yet. Generate drafts from low stock above.</p>
@@ -311,7 +359,7 @@ export default function MaterialPoPage() {
                 {saving === po._id ? 'Saving…' : 'Save quantities'}
               </button>
 
-              {user?.role === 'plant_manager' && (
+              {['plant_manager', 'inventory_manager'].includes(user?.role ?? '') && (
                 <>
                   {approveErr[po._id] && <p className="text-xs text-red-600">{approveErr[po._id]}</p>}
                   <button
