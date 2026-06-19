@@ -331,13 +331,22 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
     const nameOf = new Map(mats.map(m => [String(m._id), m]))
     await MaterialPO.updateOne({ _id: po._id },
       { pdfGeneratedAt: new Date(), ...(po.status === 'approved' ? { status: 'sent' } : {}) })
+    const company = (org as any)?.company ?? {}
+    const vendor = po.vendorId as any
     streamPoPdf(res, {
-      poNumber: po.poNumber, date: new Date().toISOString().slice(0, 10),
-      orgName: (org as any)?.name ?? 'MillStory',
-      vendor: po.vendorId as any,
+      company: {
+        legalName: company.legalName ?? (org as any)?.name, gstin: company.gstin, pan: company.pan,
+        billingAddress: company.billingAddress, shippingAddress: company.shippingAddress,
+        contactPhone: company.contactPhone, contactEmail: company.contactEmail, logo: company.logo,
+      },
+      // Vendor model carries name/address/gstin/contact today; the rest are placeholders (price-catalogue era).
+      vendor: { name: vendor?.name ?? 'Vendor', address: vendor?.address, gstin: vendor?.gstin },
+      meta: {
+        poNumber: po.poNumber, poDate: new Date(po.createdAt).toISOString().slice(0, 10),
+        status: po.status,
+      },
       lines: po.lines.map((l: any) => ({
-        name: nameOf.get(String(l.materialId))?.name ?? 'Item',
-        qtyOrdered: l.qtyOrdered, unit: nameOf.get(String(l.materialId))?.unit ?? 'pieces',
+        name: nameOf.get(String(l.materialId))?.name ?? 'Item', qty: l.qtyOrdered,
       })),
     })
   } catch (err) {
