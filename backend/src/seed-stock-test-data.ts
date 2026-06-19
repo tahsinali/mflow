@@ -122,7 +122,7 @@ async function main() {
   // Simulate one prior outsourced receipt already in the Sharbati pool (tagged outsourced).
   await StockAdjustment.create({
     orgId: ORG, grainVariety: 'sharbati', deltaKg: 60,
-    reason: 'outsourced_receipt', source: 'outsourced', createdBy: 'seed-stock',
+    reason: 'outsourced_receipt', source: 'outsourced', createdBy: 'seed-stock', isTest: true,
   })
 
   // Report the resulting stock + projection.

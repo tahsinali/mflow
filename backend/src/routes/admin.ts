@@ -1,20 +1,16 @@
 import { Router } from 'express'
-import ProductionJob from '../models/ProductionJob'
-import Task from '../models/Task'
 import Organization from '../models/Organization'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth } from '../middleware/auth'
 import { cleanupTaskTimers } from '../services/timerCleanup'
+import { getTestDataStats, purgeTestData } from '../services/testData'
 
 const router = Router()
 const requirePlantManager = (res: any) => res.locals.role === 'plant_manager'
 
 router.get('/test-data-stats', requireAuth, async (_req, res) => {
   if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
-  const jobs = await ProductionJob.countDocuments({ orgId: res.locals.orgId, isTest: true })
-  const jobIds = await ProductionJob.find({ orgId: res.locals.orgId, isTest: true }).distinct('_id')
-  const tasks = await Task.countDocuments({ jobId: { $in: jobIds } })
-  res.json({ jobs, tasks })
+  res.json(await getTestDataStats(res.locals.orgId))
 })
 
 router.post('/go-live', requireAuth, async (_req, res) => {
@@ -32,19 +28,13 @@ router.post('/purge-test-data', requireAuth, async (_req, res) => {
   if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
-    // SAFETY: hard-filtered to isTest:true — real data can never be deleted here.
-    const jobs = await ProductionJob.find({ orgId, isTest: true }).select('_id')
-    const jobIds = jobs.map(j => j._id)
-    const tasks = await Task.find({ jobId: { $in: jobIds } }).select('_id')
-    const taskIds = tasks.map(t => String(t._id))
+    // SAFETY: every delete inside is hard-filtered to isTest:true rows or children of
+    // isTest:true jobs — real data can never be deleted here. See services/testData.ts.
+    const { counts, taskIds } = await purgeTestData(orgId)
+    res.json(counts)
 
-    // Do the actual purge (Mongo) FIRST and respond — this must not depend on RTDB.
-    const taskRes = await Task.deleteMany({ orgId, jobId: { $in: jobIds } })
-    const jobRes = await ProductionJob.deleteMany({ _id: { $in: jobIds }, isTest: true })
-    res.json({ jobsDeleted: jobRes.deletedCount, tasksDeleted: taskRes.deletedCount })
-
-    // Best-effort RTDB timer cleanup AFTER responding — time-bounded so a broken/slow RTDB
-    // (e.g. expired ADC credentials) can never hang or fail the purge.
+    // Best-effort RTDB timer cleanup AFTER responding — time-bounded so a broken/slow
+    // RTDB (e.g. expired ADC credentials) can never hang or fail the purge.
     void cleanupTaskTimers(orgId, taskIds)
   } catch (err) {
     console.error('[purge]', err)
