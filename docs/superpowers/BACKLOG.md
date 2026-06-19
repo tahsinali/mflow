@@ -1,6 +1,36 @@
 # MFlow — Pending Items / Backlog
 
-Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
+Living list of outstanding work, as of 2026-06-19 (`main`, pushed to origin).
+
+## 0. Shipped 2026-06-19 (on `main`, pushed)
+- **Seq-22 batch-coding + per-task packing-material deduction** (merge `680ca87`). Article-type
+  branch derived from BOM categories (sticker = front/back labels coded at `packer_code_all_pouches`;
+  printed-pouch coded there too) vs blank pouch/jar filled at `packer_fill_pouches`. Deduction moved
+  off the single fill-time write to per-task writes (category→task map in `services/materials.ts`),
+  validated server-side; printed pouch debits exactly once. **Leftover handling:** fill-completion
+  hook emits a `packing_leftover` `SystemFlag` when coded > filled; inventory manager resolves
+  **Reuse** (credits the ledger via `reuseCreditDeltas`, default BOM lines only) or **Discard** (no
+  ledger change) from `MaterialsView`. **Consumables** never auto-deduct — packer one-tap flag
+  (`ConsumableFlagButton` → existing `flag-low`). **Supervisor stock visibility:** `Materials` nav
+  link + alerts banner + raise POs (managers approve). **Ad-hoc single-item PO** (`/po/adhoc`, org-
+  scoped vendor/material FKs). BOM validation rejects label+printed or printed+blank. Test seed
+  `npm run seed:batchcode` (self-cleaning, sticker + printed jobs at batch-coding). Spec/plan:
+  `…-packing-batchcode-deduction*`. Final whole-branch review fixed 2 Important (reuse over-credit on
+  non-default lines; ad-hoc cross-org FK injection) + the printed+blank guard.
+- **Company Profile + reference-layout PO document** (merge `993abf2`). Plant-manager **Company
+  Profile** page (`/company`): legal name, GSTIN, PAN, billing/shipping address (same-as-billing
+  toggle), contact phone/email, **logo upload** (PNG/JPEG ≤500 KB, base64) — stored on a new
+  `Organization.company` sub-doc via `GET`/`PATCH /api/org/company` (plant-manager only). **PO PDF
+  redesign** (`poPdf.ts`) to the FirstClub procurement-PO layout: logo + buyer letterhead, Vendor
+  Details, PO Details, Billing/Shipping, 14-col line table, totals, signatures, 10 terms — real where
+  data exists, `—` placeholders for priced/tax columns + uncaptured vendor/PO fields (await the price
+  catalogue). Built directly (no spec/plan doc, per Tahsin). Buyer = Rainier Foods & Health Pvt Ltd,
+  GST 29AANCR7941R1Z5, PAN AANCR7941R, Dommasandra (Bengaluru 562125) address.
+  - **Follow-ups (placeholders to fill later):** **price catalogue** (per-material unit cost + HSN +
+    GST rate + COO → fills the PO tax columns, totals, amount-in-words; also unblocks the
+    dispatch-time customer PO/invoice with prices); **expanded Vendor fields** (postalCode, PAN, split
+    contact person/email/phone → fills the vendor block); **PO meta** (payment terms, release/expected-
+    delivery dates).
 
 ## 0. Shipped 2026-06-17 (on `main`)
 - **Backward-scheduled per-task due dates** — stage tags on the workflow; working-day math
