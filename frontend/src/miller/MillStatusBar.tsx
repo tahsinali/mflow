@@ -25,7 +25,7 @@ const MILL_ROLES = ['miller', 'supervisor', 'plant_manager', 'ops_manager']
 
 export default function MillStatusBar() {
   const { user } = useAuth()
-  const showsMills = !!user && MILL_ROLES.includes(user.role)
+  const showsMills = !!user && MILL_ROLES.some(r => user.roles.includes(r))
   // Only subscribe to RTDB for roles that see the bar (empty orgId = no subscription).
   const orgId = showsMills ? (user?.orgId ?? '') : ''
   const timers = useAllMillTimers(orgId)
@@ -45,7 +45,7 @@ export default function MillStatusBar() {
           <span className="text-xs text-white font-medium">Mill {n}</span>
         </div>
       ))}
-      {user?.role === 'miller' && <FloorCountdown orgId={orgId} hasRunning={timers.length > 0} />}
+      {user?.roles.includes('miller') && <FloorCountdown orgId={orgId} hasRunning={timers.length > 0} />}
     </div>
   )
 }

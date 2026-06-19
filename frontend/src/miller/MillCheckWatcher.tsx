@@ -7,7 +7,7 @@ import MillCheckAlert, { type CheckPayload } from './MillCheckAlert'
 
 export default function MillCheckWatcher() {
   const { user } = useAuth()
-  const orgId = user?.role === 'miller' ? (user?.orgId ?? '') : ''
+  const orgId = user?.roles.includes('miller') ? (user?.orgId ?? '') : ''
 
   // Active per-mill timer nodes are the floor's "which mills are running" source —
   // the same source MillStatusBar uses. startMillTimerNode/stopMillTimerNode keep

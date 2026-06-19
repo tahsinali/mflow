@@ -61,7 +61,7 @@ const EMPTY_FORM: AdjustForm = { materialId: '', qty: '', note: '' }
 
 export default function MaterialsView() {
   const { user } = useAuth()
-  const isInv = user?.role === 'inventory_manager' || user?.role === 'plant_manager'
+  const isInv = !!user?.roles.includes('inventory_manager') || !!user?.roles.includes('plant_manager')
 
   const [items, setItems] = useState<Material[]>([])
   const [loading, setLoading] = useState(true)

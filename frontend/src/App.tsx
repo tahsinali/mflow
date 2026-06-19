@@ -31,7 +31,7 @@ function RoleRouter() {
     packer: '/tasks',
     dispatcher: '/tasks',
   }
-  return <Navigate to={roleRoutes[user.role] || '/tasks'} replace />
+  return <Navigate to={roleRoutes[user.primaryRole] || '/tasks'} replace />
 }
 
 function PlaceholderPage({ title }: { title: string }) {
@@ -42,7 +42,7 @@ function PlaceholderPage({ title }: { title: string }) {
         <h1 className="text-xl font-bold">{title}</h1>
         <button onClick={logout} className="text-sm text-gray-500">Sign out</button>
       </div>
-      <p className="text-gray-400">Logged in as {user?.email} ({user?.role})</p>
+      <p className="text-gray-400">Logged in as {user?.email} ({user?.roles.join(', ')})</p>
     </div>
   )
 }
