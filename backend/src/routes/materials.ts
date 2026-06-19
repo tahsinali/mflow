@@ -134,6 +134,17 @@ router.put('/bom/:sku', requireAuth, async (req, res) => {
   try {
     const lines = (req.body.lines ?? []).map((l: any) =>
       ({ materialId: l.materialId, qty: Number(l.qty) || 0, isDefault: l.isDefault !== false }))
+    // Packaging mode must be unambiguous: a BOM may carry labels (sticker mode) OR a printed
+    // pouch (printed-pouch mode), never both and never neither article-category.
+    if (lines.length) {
+      const mats = await PackingMaterial.find({
+        _id: { $in: lines.map((l: any) => l.materialId) }, orgId: res.locals.orgId,
+      }).select('category').lean()
+      const cats = new Set(mats.map(m => m.category as string))
+      const hasLabel = cats.has('front_label') || cats.has('back_label')
+      const hasPrinted = cats.has('printed_pouch')
+      if (hasLabel === hasPrinted) return res.status(400).json({ error: 'ambiguous_packaging_mode' })
+    }
     await MaterialBom.findOneAndUpdate(
       { orgId: res.locals.orgId, productSku: req.params.sku },
       { $set: { lines, updatedBy: res.locals.uid } },
@@ -259,9 +270,9 @@ router.post('/leftover/:flagId/resolve', requireAuth, async (req, res) => {
   }
 })
 
-// GET /materials/alerts — reactive threshold flags + projected shortfall; INV_ROLES only.
+// GET /materials/alerts — reactive threshold flags + projected shortfall; INV_ROLES + supervisor.
 router.get('/alerts', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (![...INV_ROLES, 'supervisor'].includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const org = await Organization.findOne({ slug: orgId })
