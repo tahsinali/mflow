@@ -92,3 +92,27 @@ export function applyReceipt(
   const status = next.every(l => l.qtyReceived >= l.qtyOrdered) ? 'received' : 'partially_received'
   return { lines: next, status }
 }
+
+// Which packing-material categories are physically consumed at each packing task.
+// Labels + printed pouch are coded at seq-22; blank pouch (incl. jars) is filled at seq-23.
+// Consumables are never auto-deducted (manual flag only); seal/carton consume nothing tracked.
+const TASK_CATEGORIES: Record<string, string[]> = {
+  packer_code_all_pouches: ['front_label', 'back_label', 'printed_pouch'],
+  packer_fill_pouches: ['blank_pouch'],
+}
+
+export function categoriesForTask(taskType: string): string[] {
+  return TASK_CATEGORIES[taskType] ?? []
+}
+
+// Coded-but-unfilled articles after a partial fill. Clamped at 0.
+export function leftoverDelta(coded: number, filled: number): number {
+  return Math.max(0, coded - filled)
+}
+
+// Positive ledger deltas crediting reused (re-dated) leftover articles back to stock.
+export function reuseCreditDeltas(
+  picked: { materialId: string; qtyPerUnit: number }[], units: number,
+): LedgerDelta[] {
+  return picked.map(p => ({ materialId: p.materialId, delta: Math.round(p.qtyPerUnit * units) }))
+}

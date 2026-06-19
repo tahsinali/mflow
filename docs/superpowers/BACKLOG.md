@@ -115,6 +115,18 @@ Living list of outstanding work, as of 2026-06-17 (`main`, pushed to origin).
   transition). Ties into per-entry **name attribution** already present on shared-tablet packing
   (`PackTally.loggedByName`) — individual accounts make that attribution real rather than a free-text
   name pick.
+- [ ] **Deploy / hosting (never deployed; runs local-only).** Frontend static build → **Firebase
+  Hosting**; the Express backend can't run on Hosting (static-only). **DECISION: host the backend on
+  Google Cloud Run** with a **dedicated attached service account** (granted Firebase Auth / RTDB /
+  Firestore roles). Rationale: `initializeApp({ projectId })` is already credential-less (see
+  `check-adc.ts`), so on any GCP compute the metadata server supplies the service account and
+  **auto-rotates its token hourly — no human `gcloud` re-auth, so the local ADC-staleness problem
+  structurally cannot occur in prod**. No backend code change needed. Frontend reaches the API via a
+  Hosting rewrite/proxy to the Cloud Run URL (or direct calls under the existing `CORS_ORIGINS`
+  allowlist). **Avoid** shipping a service-account key JSON (`GOOGLE_APPLICATION_CREDENTIALS`) — a
+  long-lived secret to store/rotate/leak; attached SA is strictly better. End-user Firebase Auth
+  tokens already auto-refresh client-side and are unaffected. Sequencing: user accounts → deploy →
+  notification bus.
 - [ ] **Progress indicators across all worker task forms.** Consistent "done / left" bar everywhere
   (milling/sieving have it) — packing (pouches vs target), dispatch (boxes vs total), checklists.
 - [ ] **"Group by job" toggle for My Tasks.** Optional explicit group-by-job view (secondary to the

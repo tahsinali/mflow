@@ -8,13 +8,14 @@ import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import MaterialPO from '../models/MaterialPO'
 import { requireAuth } from '../middleware/auth'
-import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt } from '../services/materials'
+import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, reuseCreditDeltas } from '../services/materials'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'packer']
+const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
 // Catalog with live on-hand + amber/red/out status.
 router.get('/', requireAuth, async (_req, res) => {
@@ -74,7 +75,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 })
 
 router.get('/vendors', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const vendors = await Vendor.find({ orgId: res.locals.orgId, active: true }).lean()
     res.json({ vendors })
@@ -133,6 +134,19 @@ router.put('/bom/:sku', requireAuth, async (req, res) => {
   try {
     const lines = (req.body.lines ?? []).map((l: any) =>
       ({ materialId: l.materialId, qty: Number(l.qty) || 0, isDefault: l.isDefault !== false }))
+    // Packaging mode must be unambiguous: a BOM may carry labels (sticker mode) OR a printed
+    // pouch (printed-pouch mode), never both and never neither article-category.
+    if (lines.length) {
+      const mats = await PackingMaterial.find({
+        _id: { $in: lines.map((l: any) => l.materialId) }, orgId: res.locals.orgId,
+      }).select('category').lean()
+      const cats = new Set(mats.map(m => m.category as string))
+      const hasLabel = cats.has('front_label') || cats.has('back_label')
+      const hasPrinted = cats.has('printed_pouch')
+      if (hasLabel === hasPrinted) return res.status(400).json({ error: 'ambiguous_packaging_mode' })
+      const hasBlank = cats.has('blank_pouch')
+      if (hasPrinted && hasBlank) return res.status(400).json({ error: 'ambiguous_packaging_mode' })
+    }
     await MaterialBom.findOneAndUpdate(
       { orgId: res.locals.orgId, productSku: req.params.sku },
       { $set: { lines, updatedBy: res.locals.uid } },
@@ -197,9 +211,70 @@ router.post('/:id/flag-low', requireAuth, async (req, res) => {
   }
 })
 
-// GET /materials/alerts — reactive threshold flags + projected shortfall; INV_ROLES only.
-router.get('/alerts', requireAuth, async (_req, res) => {
+// GET /materials/leftovers — open packing_leftover flags with material names. INV_ROLES.
+router.get('/leftovers', requireAuth, async (_req, res) => {
   if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const flags = await SystemFlag.find({ orgId, type: 'packing_leftover', status: 'open' })
+      .sort({ createdAt: -1 }).lean()
+    const matIds = flags.flatMap(f => ((f.payload as any)?.materials ?? []).map((m: any) => m.materialId))
+    const mats = await PackingMaterial.find({ _id: { $in: matIds }, orgId }).select('name').lean()
+    const nameById = new Map(mats.map(m => [String(m._id), m.name as string]))
+    const items = flags.map(f => {
+      const p = f.payload as any
+      return {
+        flagId: String(f._id), jobId: p?.jobId ?? null, batchCode: p?.batchCode ?? null,
+        delta: p?.delta ?? 0,
+        materials: (p?.materials ?? []).map((m: any) => ({
+          materialId: m.materialId, name: nameById.get(String(m.materialId)) ?? m.materialId,
+          qtyPerUnit: m.qtyPerUnit,
+        })),
+      }
+    })
+    res.json({ items })
+  } catch (err) {
+    console.error('[materials leftovers]', err)
+    res.status(400).json({ error: 'materials_leftovers_failed' })
+  }
+})
+
+// POST /materials/leftover/:flagId/resolve — reuse (credit ledger) or discard (record only). INV_ROLES.
+router.post('/leftover/:flagId/resolve', requireAuth, async (req, res) => {
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  const decision = req.body?.decision
+  if (decision !== 'reuse' && decision !== 'discard') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const orgId = res.locals.orgId
+    const flag = await SystemFlag.findOne({ _id: req.params.flagId, orgId, type: 'packing_leftover', status: 'open' })
+    if (!flag) return res.status(404).json({ error: 'leftover_not_found' })
+    const p = flag.get('payload') as any
+    if (decision === 'reuse') {
+      const materials = (p?.materials ?? []) as { materialId: string; qtyPerUnit: number }[]
+      const delta = Number(p?.delta) || 0
+      if (delta > 0 && materials.length) {
+        const credits = reuseCreditDeltas(materials, delta)
+        await MaterialLedger.insertMany(credits.map(c => ({
+          orgId, materialId: c.materialId, delta: c.delta, reason: 'leftover_reuse',
+          jobId: p?.jobId ?? undefined, createdBy: res.locals.uid,
+        })))
+      }
+    }
+    flag.set('status', 'resolved')
+    flag.set('resolvedBy', res.locals.uid)
+    flag.set('resolvedAt', new Date())
+    flag.set('payload', { ...p, decision })
+    await flag.save()
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[materials leftover resolve]', err)
+    res.status(400).json({ error: 'materials_leftover_resolve_failed' })
+  }
+})
+
+// GET /materials/alerts — reactive threshold flags + projected shortfall; INV_ROLES + supervisor.
+router.get('/alerts', requireAuth, async (_req, res) => {
+  if (![...INV_ROLES, 'supervisor'].includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const org = await Organization.findOne({ slug: orgId })
@@ -248,7 +323,7 @@ router.get('/alerts', requireAuth, async (_req, res) => {
 })
 
 router.post('/po/draft', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const [materials, deltas] = await Promise.all([
@@ -278,8 +353,38 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
   }
 })
 
+// POST /materials/po/adhoc — raise a draft PO for explicitly chosen lines (manual pick or
+// "create from flag"). Supervisor/INV. One PO, one vendor.
+router.post('/po/adhoc', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const vendorId = String(req.body?.vendorId || '')
+    const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : []
+    const lines = rawLines
+      .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
+      .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+    if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
+    const vendor = await Vendor.findOne({ _id: vendorId, orgId: res.locals.orgId }).lean()
+    if (!vendor) return res.status(400).json({ error: 'invalid_value' })
+    const foundMats = await PackingMaterial.find({
+      _id: { $in: lines.map((l: { materialId: string; qtyOrdered: number }) => l.materialId) }, orgId: res.locals.orgId,
+    }).select('_id').lean()
+    const foundMatIds = new Set(foundMats.map(m => String(m._id)))
+    if (lines.some((l: { materialId: string; qtyOrdered: number }) => !foundMatIds.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+    const po = await MaterialPO.create({
+      orgId: res.locals.orgId, vendorId, createdBy: res.locals.uid, status: 'draft',
+      poNumber: `PM-${Date.now()}`,
+      lines,
+    })
+    res.json({ id: po._id })
+  } catch (err) {
+    console.error('[material po adhoc]', err)
+    res.status(400).json({ error: 'materials_po_adhoc_failed' })
+  }
+})
+
 router.get('/po', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const pos = await MaterialPO.find({ orgId: res.locals.orgId })
       .sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
@@ -291,7 +396,7 @@ router.get('/po', requireAuth, async (_req, res) => {
 })
 
 router.patch('/po/:id', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!po || po.get('status') !== 'draft') return res.status(409).json({ error: 'materials_po_locked' })
@@ -306,7 +411,7 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
 })
 
 router.post('/po/:id/approve', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'plant_manager') return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await MaterialPO.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId, status: 'draft' },

@@ -13,6 +13,7 @@ interface Props {
   target: number | null
   onTotalChange?: (total: number) => void
   productSku?: string
+  categories?: string[]
 }
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -22,7 +23,7 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hou
 // PackTally so progress survives reloads and the intermittent (hourly) logging cadence.
 // When productSku is provided, pre-fills materialsUsed from the BOM default and lets the
 // packer swap a picked item. Also exposes a "Waste labels" control (records misprint waste).
-export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange, productSku }: Props) {
+export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange, productSku, categories }: Props) {
   const [tallies, setTallies] = useState<Tally[]>([])
   const [roster, setRoster] = useState<string[]>([])
   const [count, setCount] = useState<number | ''>('')
@@ -42,15 +43,16 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
     load()
     apiGet<string[]>('/users/roster').then(setRoster).catch(() => setRoster([]))
     if (productSku) {
-      apiGet<{ lines: BomLine[] }>(`/materials/bom/${encodeURIComponent(productSku)}`)
-        .then(({ lines }) => {
-          const defaults = lines.filter(l => l.isDefault)
-          setMaterialsUsed(defaults.map(l => ({ materialId: String(l.materialId), qtyPerUnit: l.qty })))
-        })
-        .catch(() => {})
-      apiGet<{ items: Material[] }>('/materials')
-        .then(({ items }) => setMaterialCatalog(items))
-        .catch(() => {})
+      Promise.all([
+        apiGet<{ lines: BomLine[] }>(`/materials/bom/${encodeURIComponent(productSku)}`),
+        apiGet<{ items: Material[] }>('/materials'),
+      ]).then(([{ lines }, { items }]) => {
+        setMaterialCatalog(items)
+        const catById = new Map(items.map(m => [m._id, m.category]))
+        const defaults = lines.filter(l => l.isDefault)
+          .filter(l => !categories || categories.includes(catById.get(String(l.materialId)) ?? ''))
+        setMaterialsUsed(defaults.map(l => ({ materialId: String(l.materialId), qtyPerUnit: l.qty })))
+      }).catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, taskType, productSku])

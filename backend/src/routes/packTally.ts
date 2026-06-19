@@ -4,7 +4,8 @@ import PackTally from '../models/PackTally'
 import ProductionJob from '../models/ProductionJob'
 import MaterialLedger from '../models/MaterialLedger'
 import { requireAuth } from '../middleware/auth'
-import { consumptionDeltas } from '../services/materials'
+import { consumptionDeltas, categoriesForTask } from '../services/materials'
+import PackingMaterial from '../models/PackingMaterial'
 
 const router = Router()
 
@@ -50,7 +51,8 @@ router.get('/', requireAuth, async (req, res) => {
   res.json(tallies)
 })
 
-// Add a tally entry (packer)
+// Add a tally entry (packer). Deducts the materials this task consumes (per categoriesForTask),
+// validating that every submitted material belongs to a category legal for this task.
 router.post('/', requireAuth, async (req, res) => {
   if (res.locals.role !== 'packer') return res.status(403).json({ error: 'forbidden' })
   const fields = validate(req.body)
@@ -59,6 +61,20 @@ router.post('/', requireAuth, async (req, res) => {
     const jobId = new mongoose.Types.ObjectId(String((req.body as Record<string, unknown>)?.jobId))
     const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
+
+    const used = Array.isArray(req.body.materialsUsed) ? req.body.materialsUsed : []
+    const allowedCats = categoriesForTask(fields.taskType)
+    // Validate submitted materials are legal for this task BEFORE creating the tally.
+    if (used.length) {
+      if (!allowedCats.length) return res.status(400).json({ error: 'invalid_value' })
+      const ids = used.map((u: any) => String(u.materialId))
+      const mats = await PackingMaterial.find({ _id: { $in: ids }, orgId: res.locals.orgId })
+        .select('category').lean()
+      const catById = new Map(mats.map(m => [String(m._id), m.category as string]))
+      const allLegal = used.every((u: any) => allowedCats.includes(catById.get(String(u.materialId)) ?? ''))
+      if (!allLegal) return res.status(400).json({ error: 'invalid_value' })
+    }
+
     const tally = await PackTally.create({
       orgId: res.locals.orgId,
       jobId: job._id,
@@ -69,8 +85,8 @@ router.post('/', requireAuth, async (req, res) => {
       loggedByName: fields.loggedByName,
       addedBy: res.locals.uid,
     })
-    const used = Array.isArray(req.body.materialsUsed) ? req.body.materialsUsed : []
-    if (fields.taskType === 'packer_fill_pouches' && used.length && tally.count > 0) {
+
+    if (used.length && allowedCats.length && tally.count > 0) {
       const deltas = consumptionDeltas(used.map((u: any) =>
         ({ materialId: String(u.materialId), qtyPerUnit: Number(u.qtyPerUnit) })), tally.count)
       await MaterialLedger.insertMany(deltas.map(d => ({

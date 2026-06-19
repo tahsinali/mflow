@@ -1,5 +1,5 @@
 import assert from 'assert'
-import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt } from './services/materials'
+import { computeOnHand, evaluateStatus, severityForStatus, defaultLines, consumptionDeltas, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, categoriesForTask, leftoverDelta, reuseCreditDeltas } from './services/materials'
 
 // computeOnHand: sum signed deltas per material.
 const oh = computeOnHand([
@@ -92,5 +92,22 @@ const full = applyReceipt(
   [{ qtyOrdered: 1000, qtyReceived: 800 }], { 0: 200 })
 assert.equal(full.status, 'received')
 assert.equal(full.lines[0].qtyReceived, 1000)
+
+// categoriesForTask: coding consumes labels + printed pouch; fill consumes blank pouch; others none.
+assert.deepEqual(categoriesForTask('packer_code_all_pouches').sort(),
+  ['back_label', 'front_label', 'printed_pouch'])
+assert.deepEqual(categoriesForTask('packer_fill_pouches'), ['blank_pouch'])
+assert.deepEqual(categoriesForTask('packer_seal_pouches'), [])
+assert.deepEqual(categoriesForTask('packer_box_and_carton'), [])
+
+// leftoverDelta: clamps at 0.
+assert.equal(leftoverDelta(1000, 800), 200)
+assert.equal(leftoverDelta(800, 800), 0)
+assert.equal(leftoverDelta(700, 800), 0)
+
+// reuseCreditDeltas: positive deltas = qtyPerUnit * units (reverses consumptionDeltas).
+const rc = reuseCreditDeltas(
+  [{ materialId: 'front', qtyPerUnit: 1 }, { materialId: 'back', qtyPerUnit: 1 }], 200)
+assert.deepEqual(rc, [{ materialId: 'front', delta: 200 }, { materialId: 'back', delta: 200 }])
 
 console.log('✓ materials pure-function assertions passed')
