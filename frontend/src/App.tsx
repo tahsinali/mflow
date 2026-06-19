@@ -16,6 +16,7 @@ import MaterialPoPage from './materials/MaterialPoPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import CompanyProfilePage from './company/CompanyProfilePage'
+import UsersAdminPage from './admin/UsersAdminPage'
 
 function RoleRouter() {
   const { user } = useAuth()
@@ -62,6 +63,7 @@ export default function App() {
           <Route path="/dashboard" element={<ProtectedRoute><PlaceholderPage title="Plant Manager Dashboard" /></ProtectedRoute>} />
           <Route path="/config" element={<ProtectedRoute><ProductConfigPage /></ProtectedRoute>} />
           <Route path="/admin" element={<ProtectedRoute><SystemAdminPage /></ProtectedRoute>} />
+          <Route path="/admin/users" element={<ProtectedRoute><UsersAdminPage /></ProtectedRoute>} />
           <Route path="/stock" element={<ProtectedRoute><StockView /></ProtectedRoute>} />
           <Route path="/jobs/new" element={<ProtectedRoute><CreateJobPage /></ProtectedRoute>} />
           <Route path="/sku-catalog" element={<ProtectedRoute><SkuCatalogPage /></ProtectedRoute>} />
