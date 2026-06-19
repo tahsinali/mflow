@@ -12,7 +12,8 @@ export default function FillForm({ task, onSubmit, loading }: TaskFormProps) {
 
   return (
     <div className="space-y-3 mt-2">
-      <IncrementalCountLogger jobId={jobId} taskType="packer_fill_pouches" target={target} onTotalChange={setTotal} productSku={productSku} />
+      <IncrementalCountLogger jobId={jobId} taskType="packer_fill_pouches" target={target}
+        onTotalChange={setTotal} productSku={productSku} categories={['blank_pouch']} />
       <button onClick={complete} disabled={loading}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Filling'}
