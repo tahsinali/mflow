@@ -4,6 +4,7 @@ import express from 'express'
 import http from 'http'
 import { ROLES, primaryRole } from './services/roles'
 import { makeLocals, hasRole } from './middleware/auth'
+import { canEditOwnRoles, canDeactivate } from './routes/users'
 
 function testPrimaryRole() {
   assert.equal(primaryRole(['miller']), 'miller', 'single role')
@@ -58,6 +59,17 @@ async function testGate() {
   console.log('✓ membership gate (403 vs 200) assertions passed')
 }
 
+function testGuardrails() {
+  // Removing plant_manager from your OWN account is blocked; from someone else is fine.
+  assert.equal(canEditOwnRoles(true, ['supervisor']), false, 'self losing PM → blocked')
+  assert.equal(canEditOwnRoles(true, ['plant_manager', 'miller']), true, 'self keeping PM → ok')
+  assert.equal(canEditOwnRoles(false, ['supervisor']), true, 'editing another user → ok')
+  // Deactivating your own account is blocked.
+  assert.equal(canDeactivate(true), false, 'self deactivate → blocked')
+  assert.equal(canDeactivate(false), true, 'deactivate another → ok')
+  console.log('✓ user guardrail assertions passed')
+}
+
 function testCanDoTask() {
   // canDoTask now takes the caller's role set; dispatch is claimable by packer OR dispatcher.
   const { canDoTask } = require('./routes/tasks')
@@ -73,6 +85,7 @@ async function main() {
   testHasRole()
   await testGate()
   testCanDoTask()
+  testGuardrails()
   process.exit(0)
 }
 main().catch(e => { console.error(e); process.exit(1) })

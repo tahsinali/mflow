@@ -30,8 +30,8 @@ async function seed() {
     try {
       const password = randomPassword()
       const fb = await getAuth().createUser({ email: u.email, password, displayName: u.displayName })
-      await getAuth().setCustomUserClaims(fb.uid, { role: u.role, orgId: ORG_ID, displayName: u.displayName })
-      await User.create({ orgId: ORG_ID, firebaseUid: fb.uid, email: u.email, displayName: u.displayName, role: u.role })
+      await getAuth().setCustomUserClaims(fb.uid, { roles: [u.role], role: u.role, orgId: ORG_ID, displayName: u.displayName })
+      await User.create({ orgId: ORG_ID, firebaseUid: fb.uid, email: u.email, displayName: u.displayName, roles: [u.role] })
       console.log(`Created: ${u.email}  password: ${password}`)
     } catch (e: unknown) {
       console.log(`Skip ${u.email}: ${e instanceof Error ? e.message : e}`)

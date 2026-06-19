@@ -1,50 +1,98 @@
 import { Router } from 'express'
 import { getAuth } from 'firebase-admin/auth'
 import User from '../models/User'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
+import { ROLES, primaryRole } from '../services/roles'
 
 const router = Router()
 
-// Create user — Plant Manager only
+const validRoles = (roles: unknown): roles is string[] =>
+  Array.isArray(roles) && roles.length > 0 && roles.every(r => typeof r === 'string' && ROLES.includes(r as any))
+
+// Guardrails (pure, exported for tests): a caller may not strip plant_manager
+// from their OWN account, nor deactivate themselves.
+export const canEditOwnRoles = (isSelf: boolean, nextRoles: string[]): boolean =>
+  !isSelf || nextRoles.includes('plant_manager')
+export const canDeactivate = (isSelf: boolean): boolean => !isSelf
+
+const claimsFor = (roles: string[], orgId: string, displayName: string) =>
+  ({ roles, role: primaryRole(roles), orgId, displayName })
+
+router.get('/', requireAuth, async (_req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const users = await User.find({ orgId: res.locals.orgId }).sort({ displayName: 1 })
+  res.json(users.map(u => ({
+    id: String(u._id), email: u.get('email'), displayName: u.get('displayName'),
+    roles: u.get('roles') ?? [], isActive: u.get('isActive') !== false,
+  })))
+})
+
 router.post('/', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'plant_manager') {
-    res.status(403).json({ error: 'Forbidden' })
-    return
-  }
-  const { email, password, displayName, role } = req.body
-  const orgId = res.locals.orgId  // derive from authenticated token, never from body
-
-  const ASSIGNABLE_ROLES = ['ops_manager', 'quality_manager', 'supervisor',
-    'inventory_manager', 'miller', 'siever', 'packer', 'dispatcher'] as const
-  if (!ASSIGNABLE_ROLES.includes(role)) {
-    return res.status(400).json({ error: 'Invalid role' })
-  }
-
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const { email, password, displayName, roles } = req.body
+  const orgId = res.locals.orgId
+  if (typeof email !== 'string' || typeof displayName !== 'string') return res.status(400).json({ error: 'invalid_input' })
+  if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'weak_password' })
+  if (!validRoles(roles)) return res.status(400).json({ error: 'invalid_roles' })
   try {
-    const firebaseUser = await getAuth().createUser({ email, password, displayName })
-    await getAuth().setCustomUserClaims(firebaseUser.uid, { role, orgId, displayName })
-    const user = await User.create({
-      orgId, firebaseUid: firebaseUser.uid, email, displayName, role
-    })
-    res.json(user)
+    const fb = await getAuth().createUser({ email, password, displayName })
+    await getAuth().setCustomUserClaims(fb.uid, claimsFor(roles, orgId, displayName))
+    const user = await User.create({ orgId, firebaseUid: fb.uid, email, displayName, roles: roles as any })
+    res.json({ id: String(user._id), email, displayName, roles, isActive: true })
   } catch (err: any) {
     console.error('[users POST]', err)
     res.status(400).json({ error: 'user_create_failed' })
   }
 })
 
-router.get('/me', requireAuth, async (req, res) => {
+router.patch('/:id/roles', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const { roles } = req.body
+  if (!validRoles(roles)) return res.status(400).json({ error: 'invalid_roles' })
+  const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+  const isSelf = user.get('firebaseUid') === res.locals.uid
+  if (!canEditOwnRoles(isSelf, roles)) return res.status(400).json({ error: 'cannot_remove_own_plant_manager' })
+  try {
+    await getAuth().setCustomUserClaims(user.get('firebaseUid'), claimsFor(roles, res.locals.orgId, user.get('displayName')))
+    user.set('roles', roles); await user.save()
+    res.json({ id: String(user._id), roles })
+  } catch (err) {
+    console.error('[users PATCH roles]', err)
+    res.status(400).json({ error: 'roles_update_failed' })
+  }
+})
+
+router.patch('/:id/active', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const isActive = req.body?.isActive
+  if (typeof isActive !== 'boolean') return res.status(400).json({ error: 'invalid_input' })
+  const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+  const isSelf = user.get('firebaseUid') === res.locals.uid
+  if (!isActive && !canDeactivate(isSelf)) return res.status(400).json({ error: 'cannot_deactivate_self' })
+  try {
+    await getAuth().updateUser(user.get('firebaseUid'), { disabled: !isActive })
+    if (!isActive) await getAuth().revokeRefreshTokens(user.get('firebaseUid'))
+    user.set('isActive', isActive); await user.save()
+    res.json({ id: String(user._id), isActive })
+  } catch (err) {
+    console.error('[users PATCH active]', err)
+    res.status(400).json({ error: 'active_update_failed' })
+  }
+})
+
+router.get('/me', requireAuth, async (_req, res) => {
   const user = await User.findOne({ firebaseUid: res.locals.uid })
   res.json(user)
 })
 
-// Lightweight roster for per-entry name attribution on shared station tablets:
-// active users of a role (default packer) in the org. Any authenticated user.
+// Roster for per-entry name attribution: active users holding `role` (default packer).
 router.get('/roster', requireAuth, async (req, res) => {
   const role = typeof req.query.role === 'string' ? req.query.role : 'packer'
-  const users = await User.find({ orgId: res.locals.orgId, role, isActive: { $ne: false } } as any)
+  const users = await User.find({ orgId: res.locals.orgId, roles: role, isActive: { $ne: false } } as any)
     .select('displayName').sort({ displayName: 1 })
-  res.json(users.map(u => u.displayName).filter(Boolean))
+  res.json(users.map(u => u.get('displayName')).filter(Boolean))
 })
 
 export default router
