@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import Driver from '../models/Driver'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 
 const router = Router()
 const CAN_ADD = ['packer', 'dispatcher', 'supervisor', 'ops_manager', 'plant_manager']
@@ -13,7 +13,7 @@ router.get('/', requireAuth, async (req, res) => {
 
 // Add a driver (auto-saved when entered new at dispatch)
 router.post('/', requireAuth, async (req, res) => {
-  if (!CAN_ADD.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!CAN_ADD.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const body = (req.body ?? {}) as Record<string, unknown>
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   const phone = typeof body.phone === 'string' ? body.phone.trim() : ''

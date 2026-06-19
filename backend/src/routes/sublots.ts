@@ -2,7 +2,7 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import SubLot from '../models/SubLot'
 import ProductionJob from '../models/ProductionJob'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 
 const router = Router()
 const QUALITIES = ['normal', 'coarse', 'fine']
@@ -27,7 +27,7 @@ router.get('/', requireAuth, async (req, res) => {
 
 // Create a sub-lot (siever only)
 router.post('/', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'siever') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
   const fields = validate(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   try {
@@ -49,7 +49,7 @@ router.post('/', requireAuth, async (req, res) => {
 
 // Edit a pending sub-lot (siever only)
 router.patch('/:id', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'siever') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
   const fields = validate(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   try {
@@ -68,7 +68,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 
 // Delete a pending sub-lot (siever only)
 router.delete('/:id', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'siever') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
   try {
     const deleted = await SubLot.findOneAndDelete({ _id: req.params.id, orgId: res.locals.orgId, status: 'pending' })
     if (!deleted) return res.status(404).json({ error: 'not_found_or_locked' })

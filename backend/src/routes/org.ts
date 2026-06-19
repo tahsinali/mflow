@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import Organization from '../models/Organization'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { parseLogoDataUrl, pickCompanyFields } from '../services/companyProfile'
 
 const router = Router()
@@ -20,7 +20,7 @@ function toResponse(company: any) {
 
 // GET /org/company — the editable company profile (plant_manager only).
 router.get('/company', requireAuth, async (_req, res) => {
-  if (res.locals.role !== 'plant_manager') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   try {
     const org = await Organization.findOne({ slug: res.locals.orgId }).lean()
     res.json(toResponse((org as any)?.company))
@@ -33,7 +33,7 @@ router.get('/company', requireAuth, async (_req, res) => {
 // PATCH /org/company — update text fields and (optionally) the logo via a base64 data URL.
 // Pass logoDataUrl: null to clear the logo; omit it to leave the logo unchanged.
 router.patch('/company', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'plant_manager') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   try {
     const set: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(pickCompanyFields(req.body ?? {}))) set[`company.${k}`] = v

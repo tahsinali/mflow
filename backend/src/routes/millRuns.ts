@@ -5,7 +5,7 @@ import Equipment from '../models/Equipment'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import ConfigAuditLog from '../models/ConfigAuditLog'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 
 const router = Router()
 
@@ -42,7 +42,7 @@ router.get('/', requireAuth, async (req, res) => {
 
 // Pull a machine into a job (miller only)
 router.post('/', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'miller')) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId as string
     if (!isId(req.body?.jobId)) return res.status(400).json({ error: 'invalid_jobId' })
@@ -80,7 +80,7 @@ const TRANSITIONS: Record<string, string[]> = {
 
 // Advance a mill-run's lifecycle (miller only). Body: { to, data }
 router.patch('/:id', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'miller')) return res.status(403).json({ error: 'forbidden' })
   const to = String(req.body?.to ?? '')
   const data = (req.body?.data ?? {}) as Record<string, unknown>
   try {
@@ -119,7 +119,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 
 // Append a hopper load (miller only, running only)
 router.post('/:id/loads', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'miller')) return res.status(403).json({ error: 'forbidden' })
   const sacks = Number(req.body?.sacks)
   const kgPerSack = Number(req.body?.kgPerSack)
   if (!Number.isFinite(sacks) || sacks <= 0 || !Number.isFinite(kgPerSack) || kgPerSack <= 0) {
@@ -142,7 +142,7 @@ router.post('/:id/loads', requireAuth, async (req, res) => {
 
 // Append an in-run check (miller only, running/cooling)
 router.post('/:id/checks', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'miller')) return res.status(403).json({ error: 'forbidden' })
   const temperature = Number(req.body?.temperature)
   const fineness = String(req.body?.fineness)
   const action = req.body?.action == null ? null : String(req.body.action)
@@ -170,7 +170,7 @@ router.post('/:id/checks', requireAuth, async (req, res) => {
 // Remove a mis-added machine (miller only) — allowed until it's acted upon, i.e. while
 // still in pre_clean or setup (before trial), so accidental adds can be undone.
 router.delete('/:id', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'miller')) return res.status(403).json({ error: 'forbidden' })
   try {
     const filter: Record<string, unknown> = {
       _id: req.params.id,
@@ -198,7 +198,7 @@ router.get('/config', requireAuth, async (_req, res) => {
 
 // Update org milling config (plant_manager only). Currently: millCheckIntervalMinutes.
 router.patch('/config', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'plant_manager') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const minutes = Number(req.body?.millCheckIntervalMinutes)
   if (!Number.isFinite(minutes) || minutes < 1 || minutes > 480) return res.status(400).json({ error: 'invalid_value' })
   try {
@@ -221,7 +221,7 @@ router.patch('/config', requireAuth, async (req, res) => {
 
 // Floor-wide 45-min check result: { allOk: true } or { incidents: [{ millNumber, issue, action, note }] }
 router.post('/check', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'miller') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'miller')) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const body = req.body as { allOk?: boolean; incidents?: Array<{ millNumber: number; issue: 'temperature' | 'coarseness'; action: string; note?: string }> }
   const running = await MillRun.find({ orgId, status: { $in: ['running', 'cooling'] } })

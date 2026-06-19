@@ -1,5 +1,7 @@
 import 'dotenv/config'
 import assert from 'assert'
+import express from 'express'
+import http from 'http'
 import { ROLES, primaryRole } from './services/roles'
 import { makeLocals, hasRole } from './middleware/auth'
 
@@ -30,9 +32,36 @@ function testHasRole() {
   console.log('✓ hasRole + makeLocals assertions passed')
 }
 
+// Minimal fake-auth gate matching the production idiom, to prove membership semantics.
+function gateProof() {
+  const app = express()
+  // emulate requireAuth populating locals, then a plant_manager-gated handler
+  const mwFor = (roles: string[]) => (req: any, res: any, next: any) => { res.locals.roles = roles; next() }
+  const { hasRole } = require('./middleware/auth')
+  const handler = (_req: any, res: any) => {
+    if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+    res.json({ ok: true })
+  }
+  app.get('/pm-single', mwFor(['supervisor']), handler)
+  app.get('/pm-multi', mwFor(['supervisor', 'plant_manager']), handler)
+  return app
+}
+
+async function testGate() {
+  const server = http.createServer(gateProof()).listen(0)
+  const port = (server.address() as any).port
+  const get = (p: string) => new Promise<number>((resolve) =>
+    http.get(`http://127.0.0.1:${port}${p}`, r => { r.resume(); resolve(r.statusCode!) }))
+  assert.equal(await get('/pm-single'), 403, 'supervisor-only → forbidden')
+  assert.equal(await get('/pm-multi'), 200, 'supervisor+plant_manager → allowed')
+  server.close()
+  console.log('✓ membership gate (403 vs 200) assertions passed')
+}
+
 async function main() {
   testPrimaryRole()
   testHasRole()
+  await testGate()
   process.exit(0)
 }
 main().catch(e => { console.error(e); process.exit(1) })

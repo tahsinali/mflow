@@ -2,7 +2,7 @@ import { Router } from 'express'
 import Organization from '../models/Organization'
 import StockAdjustment from '../models/StockAdjustment'
 import StockFlag from '../models/StockFlag'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
 
 const router = Router()
@@ -13,7 +13,7 @@ const REASONS = new Set(['found_stock', 'spillage', 'write_off', 'correction'])
 
 // Per-variety on-hand + shortfall projection.
 router.get('/', requireAuth, async (_req, res) => {
-  if (!STOCK_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!STOCK_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const org = await Organization.findOne({ slug: res.locals.orgId })
     const horizonDays = (org?.get('settings')?.stockHorizonDays as number) ?? 3
@@ -28,7 +28,7 @@ router.get('/', requireAuth, async (_req, res) => {
 
 // Lightweight per-variety on-hand for floor cards (packer/miller/siever + managers).
 router.get('/on-hand', requireAuth, async (_req, res) => {
-  if (!FLOOR_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!FLOOR_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const stock = await computeStock(res.locals.orgId)
     const onHand: Record<string, number> = {}
@@ -42,7 +42,7 @@ router.get('/on-hand', requireAuth, async (_req, res) => {
 
 // Varieties currently projected short within the horizon (for floor low-stock banners). L2.
 router.get('/alerts', requireAuth, async (_req, res) => {
-  if (!FLOOR_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!FLOOR_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const org = await Organization.findOne({ slug: res.locals.orgId })
     const horizonDays = (org?.get('settings')?.stockHorizonDays as number) ?? 3
@@ -60,7 +60,7 @@ router.get('/alerts', requireAuth, async (_req, res) => {
 
 // Packer declares a variety out-of-stock → cross-check vs the ledger; flag if it disagrees. L1b.
 router.post('/declared-empty', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'packer') return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'packer')) return res.status(403).json({ error: 'forbidden' })
   const grainVariety = String(req.body?.grainVariety ?? '').trim()
   if (!grainVariety) return res.status(400).json({ error: 'variety_required' })
   try {
@@ -82,13 +82,13 @@ router.post('/declared-empty', requireAuth, async (req, res) => {
 })
 
 router.get('/flags', requireAuth, async (_req, res) => {
-  if (!STOCK_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!STOCK_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const flags = await StockFlag.find({ orgId: res.locals.orgId, status: 'open' }).sort({ createdAt: -1 })
   res.json(flags)
 })
 
 router.post('/flags/:id/resolve', requireAuth, async (req, res) => {
-  if (!STOCK_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!STOCK_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const flag = await StockFlag.findOneAndUpdate(
     { _id: req.params.id, orgId: res.locals.orgId, status: 'open' },
     { $set: { status: 'resolved', resolvedBy: res.locals.uid, resolvedAt: new Date() } },
@@ -98,7 +98,7 @@ router.post('/flags/:id/resolve', requireAuth, async (req, res) => {
 })
 
 router.get('/adjustments', requireAuth, async (req, res) => {
-  if (!STOCK_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!STOCK_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const filter: Record<string, unknown> = { orgId: res.locals.orgId }
   if (req.query.variety) filter.grainVariety = String(req.query.variety)
   const items = await StockAdjustment.find(filter).sort({ createdAt: -1 }).limit(100)
@@ -106,7 +106,7 @@ router.get('/adjustments', requireAuth, async (req, res) => {
 })
 
 router.post('/adjustments', requireAuth, async (req, res) => {
-  if (!STOCK_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!STOCK_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const grainVariety = String(req.body?.grainVariety ?? '').trim()
   const deltaKg = Number(req.body?.deltaKg)
   const reason = String(req.body?.reason ?? '').trim()

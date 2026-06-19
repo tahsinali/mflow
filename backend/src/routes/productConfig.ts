@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import ProductConfig from '../models/ProductConfig'
 import ConfigAuditLog from '../models/ConfigAuditLog'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { PSD_KEYS } from '../constants/psd'
 
 const router = Router()
@@ -23,7 +23,7 @@ router.get('/:productKey', requireAuth, async (req, res) => {
 
 // Upsert kgPerDrum (plant/ops manager) + audit; also clears needsReview on auto-created stubs
 router.post('/:productKey', requireAuth, async (req, res) => {
-  if (!KG_DRUM_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const kgPerDrum = Number(req.body?.kgPerDrum)
   if (!Number.isFinite(kgPerDrum) || kgPerDrum <= 0) return res.status(400).json({ error: 'invalid_value' })
   try {
@@ -55,7 +55,7 @@ router.get('/:productKey/audit', requireAuth, async (req, res) => {
 
 // Upsert psdSpec (manager only) + audit
 router.post('/:productKey/psd-spec', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const input = req.body?.psdSpec
   if (!input || typeof input !== 'object') return res.status(400).json({ error: 'invalid_value' })
   const psdSpec: Record<string, { min: number; max: number }> = {}
@@ -88,7 +88,7 @@ router.post('/:productKey/psd-spec', requireAuth, async (req, res) => {
 
 // Upsert lotSizeDrums (manager only) + audit
 router.post('/:productKey/lot-size', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const lotSizeDrums = Number(req.body?.lotSizeDrums)
   if (!Number.isFinite(lotSizeDrums) || lotSizeDrums <= 0) return res.status(400).json({ error: 'invalid_value' })
   try {

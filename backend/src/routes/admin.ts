@@ -1,12 +1,12 @@
 import { Router } from 'express'
 import Organization from '../models/Organization'
 import ConfigAuditLog from '../models/ConfigAuditLog'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { cleanupTaskTimers } from '../services/timerCleanup'
 import { getTestDataStats, purgeTestData } from '../services/testData'
 
 const router = Router()
-const requirePlantManager = (res: any) => res.locals.role === 'plant_manager'
+const requirePlantManager = (res: any) => hasRole(res, 'plant_manager')
 
 router.get('/test-data-stats', requireAuth, async (_req, res) => {
   if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })

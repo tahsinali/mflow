@@ -7,7 +7,7 @@ import SystemFlag from '../models/SystemFlag'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import MaterialPO from '../models/MaterialPO'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, reuseCreditDeltas } from '../services/materials'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
@@ -19,7 +19,7 @@ const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
 // Catalog with live on-hand + amber/red/out status.
 router.get('/', requireAuth, async (_req, res) => {
-  if (!READ_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const [materials, deltas] = await Promise.all([
@@ -39,7 +39,7 @@ router.get('/', requireAuth, async (_req, res) => {
 })
 
 router.post('/', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const b = req.body
     const m = await PackingMaterial.create({
@@ -57,7 +57,7 @@ router.post('/', requireAuth, async (req, res) => {
 })
 
 router.patch('/:id', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const b = req.body
     const allow: Record<string, unknown> = {}
@@ -75,7 +75,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 })
 
 router.get('/vendors', requireAuth, async (_req, res) => {
-  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const vendors = await Vendor.find({ orgId: res.locals.orgId, active: true }).lean()
     res.json({ vendors })
@@ -86,7 +86,7 @@ router.get('/vendors', requireAuth, async (_req, res) => {
 })
 
 router.post('/vendors', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const b = req.body
     const v = await Vendor.create({
@@ -102,7 +102,7 @@ router.post('/vendors', requireAuth, async (req, res) => {
 
 // GET /materials/needs-bom — list clientSkus with an open needs_bom flag; INV_ROLES only.
 router.get('/needs-bom', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const flags = await SystemFlag.find({ orgId: res.locals.orgId, type: 'needs_bom', status: 'open' }).lean()
     const items = flags.map(f => ({
@@ -117,7 +117,7 @@ router.get('/needs-bom', requireAuth, async (_req, res) => {
 })
 
 router.get('/bom/:sku', requireAuth, async (req, res) => {
-  if (!READ_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const bom = await MaterialBom.findOne({ orgId: res.locals.orgId, productSku: req.params.sku }).lean()
     res.json({ lines: bom?.lines ?? [] })
@@ -130,7 +130,7 @@ router.get('/bom/:sku', requireAuth, async (req, res) => {
 // PUT /materials/bom/:sku — upsert MaterialBom for clientSku; INV_ROLES only.
 // Also resolves any open needs_bom flag for this sku.
 router.put('/bom/:sku', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const lines = (req.body.lines ?? []).map((l: any) =>
       ({ materialId: l.materialId, qty: Number(l.qty) || 0, isDefault: l.isDefault !== false }))
@@ -164,7 +164,7 @@ router.put('/bom/:sku', requireAuth, async (req, res) => {
 })
 
 router.post('/scrap', requireAuth, async (req, res) => {
-  if (!['packer', 'supervisor', 'plant_manager', 'inventory_manager'].includes(res.locals.role))
+  if (!['packer', 'supervisor', 'plant_manager', 'inventory_manager'].some(r => hasRole(res, r)))
     return res.status(403).json({ error: 'forbidden' })
   try {
     const qty = Math.abs(Number(req.body.qty)) || 0
@@ -188,7 +188,7 @@ const ALL_STAFF_ROLES = [
   'miller', 'inventory_manager', 'siever', 'packer', 'dispatcher',
 ]
 router.post('/:id/flag-low', requireAuth, async (req, res) => {
-  if (!ALL_STAFF_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!ALL_STAFF_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const materialId = req.params.id
     const m = await PackingMaterial.findOne({ _id: materialId, orgId: res.locals.orgId }).lean()
@@ -213,7 +213,7 @@ router.post('/:id/flag-low', requireAuth, async (req, res) => {
 
 // GET /materials/leftovers — open packing_leftover flags with material names. INV_ROLES.
 router.get('/leftovers', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const flags = await SystemFlag.find({ orgId, type: 'packing_leftover', status: 'open' })
@@ -241,7 +241,7 @@ router.get('/leftovers', requireAuth, async (_req, res) => {
 
 // POST /materials/leftover/:flagId/resolve — reuse (credit ledger) or discard (record only). INV_ROLES.
 router.post('/leftover/:flagId/resolve', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const decision = req.body?.decision
   if (decision !== 'reuse' && decision !== 'discard') return res.status(400).json({ error: 'invalid_value' })
   try {
@@ -274,7 +274,7 @@ router.post('/leftover/:flagId/resolve', requireAuth, async (req, res) => {
 
 // GET /materials/alerts — reactive threshold flags + projected shortfall; INV_ROLES + supervisor.
 router.get('/alerts', requireAuth, async (_req, res) => {
-  if (![...INV_ROLES, 'supervisor'].includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (![...INV_ROLES, 'supervisor'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const org = await Organization.findOne({ slug: orgId })
@@ -323,7 +323,7 @@ router.get('/alerts', requireAuth, async (_req, res) => {
 })
 
 router.post('/po/draft', requireAuth, async (_req, res) => {
-  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const [materials, deltas] = await Promise.all([
@@ -356,7 +356,7 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
 // POST /materials/po/adhoc — raise a draft PO for explicitly chosen lines (manual pick or
 // "create from flag"). Supervisor/INV. One PO, one vendor.
 router.post('/po/adhoc', requireAuth, async (req, res) => {
-  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const vendorId = String(req.body?.vendorId || '')
     const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : []
@@ -384,7 +384,7 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
 })
 
 router.get('/po', requireAuth, async (_req, res) => {
-  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const pos = await MaterialPO.find({ orgId: res.locals.orgId })
       .sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
@@ -396,7 +396,7 @@ router.get('/po', requireAuth, async (_req, res) => {
 })
 
 router.patch('/po/:id', requireAuth, async (req, res) => {
-  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!po || po.get('status') !== 'draft') return res.status(409).json({ error: 'materials_po_locked' })
@@ -411,7 +411,7 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
 })
 
 router.post('/po/:id/approve', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await MaterialPO.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId, status: 'draft' },
@@ -425,7 +425,7 @@ router.post('/po/:id/approve', requireAuth, async (req, res) => {
 })
 
 router.get('/po/:id/pdf', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId }).populate('vendorId').lean()
@@ -461,7 +461,7 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
 })
 
 router.post('/po/:id/receive', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId })
@@ -488,7 +488,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
 })
 
 router.post('/stock-in', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const qty = Math.abs(Number(req.body.qty)) || 0
     if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_stockin_invalid' })
@@ -504,7 +504,7 @@ router.post('/stock-in', requireAuth, async (req, res) => {
 })
 
 router.post('/write-off', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const qty = Math.abs(Number(req.body.qty)) || 0
     if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_writeoff_invalid' })
