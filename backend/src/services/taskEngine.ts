@@ -9,6 +9,10 @@ import Organization from '../models/Organization'
 import StockAdjustment from '../models/StockAdjustment'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { maybeCompletePo } from './poExpiry'
+import MaterialBom from '../models/MaterialBom'
+import PackingMaterial from '../models/PackingMaterial'
+import { emitFlag } from './flags'
+import { categoriesForTask, leftoverDelta } from './materials'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
@@ -189,6 +193,41 @@ async function applyCompletionEffects(
       cartonCount,
       ...(packSizeGrams ? { packedTotalKg: (packedUnits * packSizeGrams) / 1000 } : {}),
     })
+  }
+
+  // Fill completion: coded-but-unfilled articles (partial fulfillment) → leftover flag for the
+  // inventory manager to resolve (reuse credits stock / discard records disposal). Carries the
+  // seq-22 (coding) materials so the reuse credit is computed without re-deriving on resolve.
+  if (task.taskType === 'packer_fill_pouches') {
+    const tallies = await PackTally.find({
+      orgId: task.orgId, jobId: task.jobId,
+      taskType: { $in: ['packer_code_all_pouches', 'packer_fill_pouches'] },
+    })
+    const sumFor = (tt: string) => tallies
+      .filter(t => (t.get('taskType') as string) === tt)
+      .reduce((s, t) => s + (t.get('count') as number), 0)
+    const coded = sumFor('packer_code_all_pouches')
+    const filled = sumFor('packer_fill_pouches')
+    const delta = leftoverDelta(coded, filled)
+    if (delta > 0) {
+      const job = await ProductionJob.findById(task.jobId).select('clientSku batchCode')
+      const sku = job?.get('clientSku') as string | undefined
+      const codingCats = categoriesForTask('packer_code_all_pouches')
+      const codingMats = await PackingMaterial.find({ orgId: task.orgId, category: { $in: codingCats as any } })
+        .select('_id').lean()
+      const codingIds = new Set(codingMats.map(m => String(m._id)))
+      const bom = sku ? await MaterialBom.findOne({ orgId: task.orgId, productSku: sku }).lean() : null
+      const materials = (bom?.lines ?? [])
+        .filter((l: any) => codingIds.has(String(l.materialId)))
+        .map((l: any) => ({ materialId: String(l.materialId), qtyPerUnit: Number(l.qty) }))
+      await emitFlag({
+        orgId: task.orgId, type: 'packing_leftover', severity: 'warning',
+        audience: ['inventory_manager'], source: 'packing',
+        message: `${delta} coded ${sku ?? 'article'}(s) left over — reuse or discard`,
+        payload: { jobId: String(task.jobId), batchCode: job?.get('batchCode') ?? null, coded, filled, delta, materials },
+        createdBy: userId,
+      })
+    }
   }
 
   // Dispatch: record the shipment (driver/truck/receiver + FG totals) and mark the job dispatched.
