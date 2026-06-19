@@ -3,6 +3,18 @@
 Living list of outstanding work, as of 2026-06-19 (`main`, pushed to origin).
 
 ## 0. Shipped 2026-06-19 (on `main`, pushed)
+- **Universal `isTest` tag + one-button purge** (branch `feat/universal-istest-purge`). The admin
+  "Purge test data" button now removes *all* test data for the org, not just jobs + tasks. New
+  pure-Mongo `services/testData.ts` (`getTestDataStats`/`purgeTestData`) reaches job-children
+  (`Task`/`SubLot`/`PackTally`) + runtime rows (`MaterialLedger` consumption via `jobId`,
+  `SystemFlag` via `payload.jobId`) through the `isTest:true` job ids, and standalone seed rows
+  (`PackingMaterial`/`MaterialBom`/`MaterialLedger` opening stock/`Vendor`/`StockAdjustment`) via a
+  new `isTest` field the test seeds now set. `ProductionConfig` + provisioning deliberately excluded.
+  Admin routes delegate to the service (keeps the time-bounded RTDB timer cleanup); admin UI shows
+  the full footprint. `test-purge-isolation.ts` proves test data is purged while same-org
+  `isTest:false` data survives (wired into `npm test`). One-time legacy cleanup run against
+  `millstory-bangalore` cleared pre-tag clutter (10 materials/3 boms/8 ledgers/1 vendor/1 stockAdj/1
+  flag). Convention noted in CLAUDE.md. Spec/plan: `…-universal-istest-purge*`.
 - **Seq-22 batch-coding + per-task packing-material deduction** (merge `680ca87`). Article-type
   branch derived from BOM categories (sticker = front/back labels coded at `packer_code_all_pouches`;
   printed-pouch coded there too) vs blank pouch/jar filled at `packer_fill_pouches`. Deduction moved
