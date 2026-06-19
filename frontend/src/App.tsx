@@ -15,6 +15,7 @@ import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import MaterialPoPage from './materials/MaterialPoPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
+import CompanyProfilePage from './company/CompanyProfilePage'
 
 function RoleRouter() {
   const { user } = useAuth()
@@ -71,6 +72,7 @@ export default function App() {
           <Route path="/materials" element={<ProtectedRoute><MaterialsView /></ProtectedRoute>} />
           <Route path="/materials/config" element={<ProtectedRoute><MaterialsConfigPage /></ProtectedRoute>} />
           <Route path="/materials/po" element={<ProtectedRoute><MaterialPoPage /></ProtectedRoute>} />
+          <Route path="/company" element={<ProtectedRoute><CompanyProfilePage /></ProtectedRoute>} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

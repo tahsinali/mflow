@@ -9,6 +9,19 @@ const OrgSchema = new mongoose.Schema({
     logoUrl: String,
     primaryColor: { type: String, default: '#2563eb' },
   },
+  // Legal company identity used on generated documents (procurement PO letterhead).
+  // Plant-manager-editable via the Company Profile page; the buyer-side details on POs.
+  company: {
+    legalName: String,                 // e.g. 'Rainier Foods & Health Pvt Ltd'
+    gstin: String,
+    pan: String,
+    billingAddress: String,            // multi-line
+    shippingAddress: String,           // multi-line
+    shippingSameAsBilling: { type: Boolean, default: true },
+    contactPhone: String,
+    contactEmail: String,
+    logo: { data: String, contentType: String },   // base64 + mime; embedded in PO PDF
+  },
   productCategories: [{ type: String, enum: ['flour', 'spice', 'mix'] }],
   subscriptionTier: { type: String, enum: ['starter', 'growth', 'enterprise'], default: 'starter' },
   settings: {

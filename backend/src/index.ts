@@ -18,6 +18,7 @@ import skuCatalogRouter from './routes/skuCatalog'
 import poRouter from './routes/po'
 import { sweepExpiredPos } from './services/poExpiry'
 import materialsRouter from './routes/materials'
+import orgRouter from './routes/org'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
@@ -54,6 +55,7 @@ app.use('/api/pack-tally', packTallyRouter)
 app.use('/api/drivers', driversRouter)
 app.use('/api/trucks', trucksRouter)
 app.use('/api/materials', materialsRouter)
+app.use('/api/org', orgRouter)
 
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {
