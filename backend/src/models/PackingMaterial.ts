@@ -18,6 +18,7 @@ const PackingMaterialSchema = new mongoose.Schema({
   orderMultiple: { type: Number, default: 1 },
   active: { type: Boolean, default: true },
   createdBy: { type: String, required: true },
+  isTest: { type: Boolean, default: false, index: true },
 }, { timestamps: true })
 
 PackingMaterialSchema.index({ orgId: 1, active: 1 })

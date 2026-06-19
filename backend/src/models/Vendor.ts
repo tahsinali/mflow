@@ -8,6 +8,7 @@ const VendorSchema = new mongoose.Schema({
   contact: { type: String },   // phone/email free text
   active: { type: Boolean, default: true },
   createdBy: { type: String, required: true },
+  isTest: { type: Boolean, default: false, index: true },
 }, { timestamps: true })
 
 export default mongoose.model('Vendor', VendorSchema)
