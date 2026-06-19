@@ -144,6 +144,8 @@ router.put('/bom/:sku', requireAuth, async (req, res) => {
       const hasLabel = cats.has('front_label') || cats.has('back_label')
       const hasPrinted = cats.has('printed_pouch')
       if (hasLabel === hasPrinted) return res.status(400).json({ error: 'ambiguous_packaging_mode' })
+      const hasBlank = cats.has('blank_pouch')
+      if (hasPrinted && hasBlank) return res.status(400).json({ error: 'ambiguous_packaging_mode' })
     }
     await MaterialBom.findOneAndUpdate(
       { orgId: res.locals.orgId, productSku: req.params.sku },
@@ -362,6 +364,13 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
       .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
       .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
     if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
+    const vendor = await Vendor.findOne({ _id: vendorId, orgId: res.locals.orgId }).lean()
+    if (!vendor) return res.status(400).json({ error: 'invalid_value' })
+    const foundMats = await PackingMaterial.find({
+      _id: { $in: lines.map((l: { materialId: string; qtyOrdered: number }) => l.materialId) }, orgId: res.locals.orgId,
+    }).select('_id').lean()
+    const foundMatIds = new Set(foundMats.map(m => String(m._id)))
+    if (lines.some((l: { materialId: string; qtyOrdered: number }) => !foundMatIds.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
     const po = await MaterialPO.create({
       orgId: res.locals.orgId, vendorId, createdBy: res.locals.uid, status: 'draft',
       poNumber: `PM-${Date.now()}`,

@@ -217,8 +217,11 @@ async function applyCompletionEffects(
         .select('_id').lean()
       const codingIds = new Set(codingMats.map(m => String(m._id)))
       const bom = sku ? await MaterialBom.findOne({ orgId: task.orgId, productSku: sku }).lean() : null
+      // Reuse-credit is derived from the BOM's DEFAULT coding lines (same set the coding-step
+      // deduction consumed). KNOWN LIMITATION: if a packer SUBSTITUTED a material at coding, the
+      // ledger debited the substitute but this credits the default — a rare M0 ledger drift.
       const materials = (bom?.lines ?? [])
-        .filter((l: any) => codingIds.has(String(l.materialId)))
+        .filter((l: any) => codingIds.has(String(l.materialId)) && l.isDefault !== false)
         .map((l: any) => ({ materialId: String(l.materialId), qtyPerUnit: Number(l.qty) }))
       await emitFlag({
         orgId: task.orgId, type: 'packing_leftover', severity: 'warning',
