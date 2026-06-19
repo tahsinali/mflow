@@ -75,7 +75,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 })
 
 router.get('/vendors', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const vendors = await Vendor.find({ orgId: res.locals.orgId, active: true }).lean()
     res.json({ vendors })
