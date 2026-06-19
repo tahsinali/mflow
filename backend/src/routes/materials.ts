@@ -15,6 +15,7 @@ import { streamPoPdf } from '../services/poPdf'
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'packer']
+const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
 // Catalog with live on-hand + amber/red/out status.
 router.get('/', requireAuth, async (_req, res) => {
@@ -309,7 +310,7 @@ router.get('/alerts', requireAuth, async (_req, res) => {
 })
 
 router.post('/po/draft', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const [materials, deltas] = await Promise.all([
@@ -339,8 +340,31 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
   }
 })
 
+// POST /materials/po/adhoc — raise a draft PO for explicitly chosen lines (manual pick or
+// "create from flag"). Supervisor/INV. One PO, one vendor.
+router.post('/po/adhoc', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const vendorId = String(req.body?.vendorId || '')
+    const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : []
+    const lines = rawLines
+      .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
+      .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+    if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
+    const po = await MaterialPO.create({
+      orgId: res.locals.orgId, vendorId, createdBy: res.locals.uid, status: 'draft',
+      poNumber: `PM-${Date.now()}`,
+      lines,
+    })
+    res.json({ id: po._id })
+  } catch (err) {
+    console.error('[material po adhoc]', err)
+    res.status(400).json({ error: 'materials_po_adhoc_failed' })
+  }
+})
+
 router.get('/po', requireAuth, async (_req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const pos = await MaterialPO.find({ orgId: res.locals.orgId })
       .sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
@@ -352,7 +376,7 @@ router.get('/po', requireAuth, async (_req, res) => {
 })
 
 router.patch('/po/:id', requireAuth, async (req, res) => {
-  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
+  if (!PO_RAISE_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!po || po.get('status') !== 'draft') return res.status(409).json({ error: 'materials_po_locked' })
@@ -367,7 +391,7 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
 })
 
 router.post('/po/:id/approve', requireAuth, async (req, res) => {
-  if (res.locals.role !== 'plant_manager') return res.status(403).json({ error: 'forbidden' })
+  if (!INV_ROLES.includes(res.locals.role)) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await MaterialPO.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId, status: 'draft' },
