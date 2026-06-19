@@ -132,6 +132,9 @@ export default function TaskQueue() {
           {['plant_manager', 'quality_manager'].includes(user?.role ?? '') && (
             <a href="/config" className="text-sm text-blue-600 mr-3">Config</a>
           )}
+          {['supervisor', 'inventory_manager'].includes(user?.role ?? '') && (
+            <a href="/materials" className="text-sm text-blue-600 mr-3">Materials</a>
+          )}
           <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
         </div>
       </div>

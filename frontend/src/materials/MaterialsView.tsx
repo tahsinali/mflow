@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 
 interface Material {
   _id: string
@@ -59,6 +60,9 @@ interface AdjustForm {
 const EMPTY_FORM: AdjustForm = { materialId: '', qty: '', note: '' }
 
 export default function MaterialsView() {
+  const { user } = useAuth()
+  const isInv = user?.role === 'inventory_manager' || user?.role === 'plant_manager'
+
   const [items, setItems] = useState<Material[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -93,9 +97,23 @@ export default function MaterialsView() {
     }
   }
 
+  interface LeftoverItem { flagId: string; jobId: string | null; batchCode: string | null; delta: number; materials: { materialId: string; name: string; qtyPerUnit: number }[] }
+  const [leftovers, setLeftovers] = useState<LeftoverItem[]>([])
+  const [resolving, setResolving] = useState<string | null>(null)
+  const loadLeftovers = async () => {
+    try { const r = await apiGet<{ items: LeftoverItem[] }>('/materials/leftovers'); setLeftovers(r.items) }
+    catch { /* non-INV roles 403 silently */ }
+  }
+  const resolveLeftover = async (flagId: string, decision: 'reuse' | 'discard') => {
+    setResolving(flagId)
+    try { await apiPost(`/materials/leftover/${flagId}/resolve`, { decision }); await Promise.all([loadLeftovers(), load()]) }
+    catch { /* ignore */ } finally { setResolving(null) }
+  }
+
   useEffect(() => {
     load()
     loadAlerts()
+    loadLeftovers()
   }, [])
 
   const flagLow = async (id: string) => {
@@ -165,9 +183,9 @@ export default function MaterialsView() {
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">Packing Materials</h1>
-        <a href="/materials/config" className="text-sm text-blue-600">+ Config</a>
+        {isInv && <a href="/materials/config" className="text-sm text-blue-600">+ Config</a>}
       </div>
-      <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
+      <a href={isInv ? '/admin' : '/tasks'} className="text-sm text-blue-600">← Back</a>
 
       {alerts && alerts.projected.length > 0 && (() => {
         const nameById = new Map(items.map(m => [m._id, m.name]))
@@ -186,6 +204,30 @@ export default function MaterialsView() {
           </div>
         )
       })()}
+
+      {isInv && leftovers.length > 0 && (
+        <div className="space-y-2">
+          {leftovers.map(l => (
+            <div key={l.flagId} className="rounded-lg border border-purple-300 bg-purple-50 px-4 py-3 space-y-2">
+              <p className="text-sm font-semibold text-purple-800">
+                {l.delta} coded article{l.delta !== 1 ? 's' : ''} left over
+                {l.batchCode ? ` · batch ${l.batchCode}` : ''}
+              </p>
+              <p className="text-xs text-purple-700">{l.materials.map(m => m.name).join(', ')}</p>
+              <div className="flex gap-2">
+                <button onClick={() => resolveLeftover(l.flagId, 'reuse')} disabled={resolving === l.flagId}
+                  className="flex-1 text-xs bg-green-600 text-white rounded-lg py-2 font-medium disabled:opacity-40">
+                  Reuse (credit stock)
+                </button>
+                <button onClick={() => resolveLeftover(l.flagId, 'discard')} disabled={resolving === l.flagId}
+                  className="flex-1 text-xs border border-red-300 text-red-700 rounded-lg py-2 font-medium disabled:opacity-40">
+                  Discard
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {err && <p className="text-sm text-red-600">{err}</p>}
 
@@ -238,6 +280,7 @@ export default function MaterialsView() {
       )}
 
       {/* Stock-in form */}
+      {isInv && (
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
         <p className="text-sm font-semibold text-gray-700">Stock in</p>
         <form onSubmit={submitStockIn} className="space-y-2">
@@ -278,8 +321,10 @@ export default function MaterialsView() {
           </button>
         </form>
       </div>
+      )}
 
       {/* Write-off form */}
+      {isInv && (
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
         <p className="text-sm font-semibold text-gray-700">Write off</p>
         <form onSubmit={submitWriteOff} className="space-y-2">
@@ -320,6 +365,7 @@ export default function MaterialsView() {
           </button>
         </form>
       </div>
+      )}
     </div>
   )
 }
