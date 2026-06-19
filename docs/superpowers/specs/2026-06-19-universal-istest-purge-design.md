@@ -27,7 +27,7 @@ that cannot drift:
   `jobId ∈ {test job ids}` (top-level) or `payload.jobId ∈ {test job ids}`
   (nested). No tag needed — a row is deleted **iff** its test job is, so rows
   written by **production code at runtime** (not the seed) are still cleaned.
-  - `Task`, `SubLot`, `PackTally` (top-level `jobId`, required)
+  - `Task`, `SubLot`, `PackTally`, `MillRun` (top-level `jobId`, required)
   - `SystemFlag` (jobId nested in `payload`; e.g. runtime `packing_leftover`)
   - `MaterialLedger` *consumption* rows (top-level `jobId`, set at fill time)
 - **Standalone** (no job link — org/SKU/vendor scoped, or seeded opening-stock):
@@ -53,6 +53,7 @@ whole subtree, plus tagged standalone rows.*
 | `Task` | top-level, required | job-child |
 | `SubLot` | top-level, required | job-child |
 | `PackTally` | top-level, required | job-child |
+| `MillRun` | top-level, required | job-child (+ RTDB node `timers/{orgId}/{millRunId}`) |
 | `StockAdjustment` | none (org+grainVariety) | standalone tag |
 | `MaterialLedger` | optional (set on consumption, none on opening stock) | tag **and** job-link |
 | `SystemFlag` | only inside `payload` (Mixed); runtime-emitted | job-link (`payload.jobId`), no tag |
@@ -96,8 +97,9 @@ Order:
 
 1. `testJobIds = ProductionJob.find({ orgId, isTest:true }).distinct('_id')`
    (and `testJobIdStrings = testJobIds.map(String)` for the `payload.jobId` match)
-2. capture `Task` ids for `{ orgId, jobId: { $in: testJobIds } }` (timer cleanup),
-   then delete `Task`, `SubLot`, `PackTally` where `{ orgId, jobId: { $in: testJobIds } }`
+2. capture `Task` ids **and `MillRun` ids** for `{ orgId, jobId: { $in: testJobIds } }`
+   (RTDB node cleanup), then delete `Task`, `SubLot`, `PackTally`, `MillRun` where
+   `{ orgId, jobId: { $in: testJobIds } }`
 3. delete `ProductionJob` where `{ _id: { $in: testJobIds }, isTest:true }`
 4. delete `SystemFlag` where `{ orgId, 'payload.jobId': { $in: testJobIdStrings } }`
 5. delete `MaterialLedger` where
@@ -105,8 +107,11 @@ Order:
 6. delete `PackingMaterial`, `MaterialBom`, `Vendor`, `StockAdjustment` where
    `{ orgId, isTest:true }`
 7. respond with per-collection deleted counts
-8. best-effort, time-bounded RTDB timer cleanup for the captured task ids
-   (`cleanupTaskTimers`, unchanged — fired after responding)
+8. best-effort, time-bounded RTDB node cleanup (`cleanupTaskTimers`, fired after
+   responding) over the captured task ids **and mill-run ids** — task timers at
+   `timers/{orgId}/{taskId}`, per-mill nodes at `timers/{orgId}/{millRunId}`; when
+   any mill run was purged, also drop the single `floor-mill-check` node so the
+   miller's "running mills" bar + countdown clear.
 
 Safety: every delete is hard-filtered, scoped to `res.locals.orgId`, to rows
 that are either `isTest:true` or linked to an `isTest:true` job. Real data
@@ -139,7 +144,7 @@ Extend the purge test (`test-purge-cleanup`, or a new `test-purge-isolation`
 wired into `npm test`) to assert, against a seeded scenario:
 
 1. After purge, the test seed's standalone tagged rows (the five collections)
-   and its job-children (`Task`/`SubLot`/`PackTally`) are **gone**.
+   and its job-children (`Task`/`SubLot`/`PackTally`/`MillRun`) are **gone**.
 2. Runtime-written rows linked to the test job are **gone**: a `MaterialLedger`
    row with `jobId = test job` (no `isTest` tag) and a `SystemFlag` with
    `payload.jobId = test job` — proving the job-link path, not just the tag.
@@ -148,6 +153,23 @@ wired into `npm test`) to assert, against a seeded scenario:
 4. A real `ProductionJob` (`isTest:false`) and its tasks survive.
 
 (3) and (4) are the safety proof that purge cannot touch real data.
+
+## Follow-up: `MillRun` (added 2026-06-19, post-merge)
+
+The first cut shipped without `MillRun`, which surfaced immediately: after a
+purge, the miller login still showed a mill-check prompt with running mills
+(e.g. Mill 1/3/10). Root cause — the milling "running mills" state isn't on the
+tasks; it lives in (a) `MillRun` Mongo docs (required `jobId`, a job-child just
+like `Task`) and (b) per-mill RTDB nodes at `timers/{orgId}/{millRunId}` that
+`MillStatusBar` reads. The original purge deleted neither: `MillRun` wasn't in
+the collection list, and the RTDB cleanup only matched `timers/{orgId}/{taskId}`.
+
+Fix (folded into the sections above): `MillRun` is purged as a job-child
+(`jobId ∈ testJobIds`), `purgeTestData` returns the deleted `millRunIds`, and the
+route cleans `timers/{orgId}/{millRunId}` for each plus the `floor-mill-check`
+node. Existing orphaned `MillRun` docs from already-purged jobs (whose job link
+is gone) need a separate one-time orphan sweep — re-running purge can't reach
+them since there's no `isTest` job left to link to.
 
 ## Out of scope
 

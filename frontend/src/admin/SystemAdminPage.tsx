@@ -15,7 +15,7 @@ const jobMetaLine = (j: Job) => [
 export default function SystemAdminPage() {
   const { user, logout } = useAuth()
   type TestDataCounts = {
-    jobs: number; tasks: number; subLots: number; packTallies: number
+    jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
     materials: number; boms: number; ledgers: number; vendors: number
     stockAdjustments: number; flags: number
   }
@@ -92,7 +92,7 @@ export default function SystemAdminPage() {
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Purge test data</p>
         <p className="text-xs text-gray-600 mt-1">
-          Deletes all test data ({stats?.jobs ?? '…'} jobs · {stats?.tasks ?? '…'} tasks · {stats?.materials ?? '…'} materials · {stats?.boms ?? '…'} BOMs · {stats?.ledgers ?? '…'} ledger · {stats?.vendors ?? '…'} vendors · {stats?.stockAdjustments ?? '…'} stock adj · {stats?.flags ?? '…'} flags) and their timers. Real data is never touched.
+          Deletes all test data ({stats?.jobs ?? '…'} jobs · {stats?.tasks ?? '…'} tasks · {stats?.subLots ?? '…'} sub-lots · {stats?.packTallies ?? '…'} tallies · {stats?.millRuns ?? '…'} mill runs · {stats?.materials ?? '…'} materials · {stats?.boms ?? '…'} BOMs · {stats?.ledgers ?? '…'} ledger · {stats?.vendors ?? '…'} vendors · {stats?.stockAdjustments ?? '…'} stock adj · {stats?.flags ?? '…'} flags) and their timers. Real data is never touched.
         </p>
         <button onClick={() => setConfirm('purge')} className="mt-2 w-full bg-red-600 text-white rounded-lg py-2.5 text-sm font-medium">Purge test data</button>
       </div>

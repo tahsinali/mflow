@@ -3,6 +3,7 @@ import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
 import SubLot from '../models/SubLot'
 import PackTally from '../models/PackTally'
+import MillRun from '../models/MillRun'
 import PackingMaterial from '../models/PackingMaterial'
 import MaterialBom from '../models/MaterialBom'
 import MaterialLedger from '../models/MaterialLedger'
@@ -11,7 +12,7 @@ import StockAdjustment from '../models/StockAdjustment'
 import SystemFlag from '../models/SystemFlag'
 
 export type TestDataCounts = {
-  jobs: number; tasks: number; subLots: number; packTallies: number
+  jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
   materials: number; boms: number; ledgers: number; vendors: number
   stockAdjustments: number; flags: number
 }
@@ -25,12 +26,13 @@ export async function getTestDataStats(orgId: string): Promise<TestDataCounts> {
   const jobIds = await testJobIds(orgId)
   const jobIdStrings = jobIds.map(String)
   const ledgerFilter = { orgId, $or: [{ isTest: true }, { jobId: { $in: jobIds } }] }
-  const [jobs, tasks, subLots, packTallies, materials, boms, ledgers, vendors, stockAdjustments, flags] =
+  const [jobs, tasks, subLots, packTallies, millRuns, materials, boms, ledgers, vendors, stockAdjustments, flags] =
     await Promise.all([
       ProductionJob.countDocuments({ orgId, isTest: true }),
       Task.countDocuments({ orgId, jobId: { $in: jobIds } }),
       SubLot.countDocuments({ orgId, jobId: { $in: jobIds } }),
       PackTally.countDocuments({ orgId, jobId: { $in: jobIds } }),
+      MillRun.countDocuments({ orgId, jobId: { $in: jobIds } }),
       PackingMaterial.countDocuments({ orgId, isTest: true }),
       MaterialBom.countDocuments({ orgId, isTest: true }),
       MaterialLedger.countDocuments(ledgerFilter),
@@ -38,23 +40,31 @@ export async function getTestDataStats(orgId: string): Promise<TestDataCounts> {
       StockAdjustment.countDocuments({ orgId, isTest: true }),
       SystemFlag.countDocuments({ orgId, 'payload.jobId': { $in: jobIdStrings } }),
     ])
-  return { jobs, tasks, subLots, packTallies, materials, boms, ledgers, vendors, stockAdjustments, flags }
+  return { jobs, tasks, subLots, packTallies, millRuns, materials, boms, ledgers, vendors, stockAdjustments, flags }
 }
 
-export async function purgeTestData(orgId: string): Promise<{ counts: TestDataCounts; taskIds: string[] }> {
+export async function purgeTestData(
+  orgId: string,
+): Promise<{ counts: TestDataCounts; taskIds: string[]; millRunIds: string[] }> {
   const jobIds = await testJobIds(orgId)
   const jobIdStrings = jobIds.map(String)
 
-  // Capture task ids up front for the route's best-effort RTDB timer cleanup.
-  const tasks = await Task.find({ orgId, jobId: { $in: jobIds } }).select('_id')
+  // Capture child ids up front for the route's best-effort RTDB node cleanup:
+  // task timers live at timers/{orgId}/{taskId}; per-mill nodes at timers/{orgId}/{millRunId}.
+  const [tasks, millRuns] = await Promise.all([
+    Task.find({ orgId, jobId: { $in: jobIds } }).select('_id'),
+    MillRun.find({ orgId, jobId: { $in: jobIds } }).select('_id'),
+  ])
   const taskIds = tasks.map(t => String(t._id))
+  const millRunIds = millRuns.map(m => String(m._id))
 
   // jobIds are already captured, so deletion order does not affect correctness.
-  const [jobR, taskR, subLotR, tallyR, matR, bomR, ledgerR, vendorR, stockR, flagR] = await Promise.all([
+  const [jobR, taskR, subLotR, tallyR, millRunR, matR, bomR, ledgerR, vendorR, stockR, flagR] = await Promise.all([
     ProductionJob.deleteMany({ orgId, _id: { $in: jobIds }, isTest: true }),
     Task.deleteMany({ orgId, jobId: { $in: jobIds } }),
     SubLot.deleteMany({ orgId, jobId: { $in: jobIds } }),
     PackTally.deleteMany({ orgId, jobId: { $in: jobIds } }),
+    MillRun.deleteMany({ orgId, jobId: { $in: jobIds } }),
     PackingMaterial.deleteMany({ orgId, isTest: true }),
     MaterialBom.deleteMany({ orgId, isTest: true }),
     MaterialLedger.deleteMany({ orgId, $or: [{ isTest: true }, { jobId: { $in: jobIds } }] }),
@@ -66,9 +76,10 @@ export async function purgeTestData(orgId: string): Promise<{ counts: TestDataCo
   const counts: TestDataCounts = {
     jobs: jobR.deletedCount ?? 0, tasks: taskR.deletedCount ?? 0,
     subLots: subLotR.deletedCount ?? 0, packTallies: tallyR.deletedCount ?? 0,
+    millRuns: millRunR.deletedCount ?? 0,
     materials: matR.deletedCount ?? 0, boms: bomR.deletedCount ?? 0,
     ledgers: ledgerR.deletedCount ?? 0, vendors: vendorR.deletedCount ?? 0,
     stockAdjustments: stockR.deletedCount ?? 0, flags: flagR.deletedCount ?? 0,
   }
-  return { counts, taskIds }
+  return { counts, taskIds, millRunIds }
 }

@@ -30,12 +30,16 @@ router.post('/purge-test-data', requireAuth, async (_req, res) => {
     const orgId = res.locals.orgId
     // SAFETY: every delete inside is hard-filtered to isTest:true rows or children of
     // isTest:true jobs — real data can never be deleted here. See services/testData.ts.
-    const { counts, taskIds } = await purgeTestData(orgId)
+    const { counts, taskIds, millRunIds } = await purgeTestData(orgId)
     res.json(counts)
 
-    // Best-effort RTDB timer cleanup AFTER responding — time-bounded so a broken/slow
-    // RTDB (e.g. expired ADC credentials) can never hang or fail the purge.
-    void cleanupTaskTimers(orgId, taskIds)
+    // Best-effort RTDB node cleanup AFTER responding — time-bounded so a broken/slow
+    // RTDB (e.g. expired ADC credentials) can never hang or fail the purge. Covers task
+    // timers (timers/{orgId}/{taskId}) and per-mill nodes (timers/{orgId}/{millRunId});
+    // when any mill run was purged, also drop the single floor-mill-check countdown node.
+    const nodeIds = [...taskIds, ...millRunIds]
+    if (millRunIds.length) nodeIds.push('floor-mill-check')
+    void cleanupTaskTimers(orgId, nodeIds)
   } catch (err) {
     console.error('[purge]', err)
     res.status(400).json({ error: 'purge_failed' })
