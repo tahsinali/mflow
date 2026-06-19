@@ -82,6 +82,21 @@ router.patch('/:id/active', requireAuth, async (req, res) => {
   }
 })
 
+router.patch('/:id/password', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const { password } = req.body ?? {}
+  if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'weak_password' })
+  const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+  try {
+    await getAuth().updateUser(user.get('firebaseUid'), { password })
+    res.json({ id: String(user._id), ok: true })
+  } catch (err) {
+    console.error('[users PATCH password]', err)
+    res.status(400).json({ error: 'password_update_failed' })
+  }
+})
+
 router.get('/me', requireAuth, async (_req, res) => {
   const user = await User.findOne({ firebaseUid: res.locals.uid })
   res.json(user)

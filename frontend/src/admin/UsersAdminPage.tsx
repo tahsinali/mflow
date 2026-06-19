@@ -5,47 +5,72 @@ import { useAuth } from '../auth/AuthContext'
 const ROLES = ['plant_manager','ops_manager','quality_manager','supervisor',
   'inventory_manager','miller','siever','packer','dispatcher'] as const
 type U = { id: string; email: string; displayName: string; roles: string[]; isActive: boolean }
+type Msg = { ok: boolean; text: string }
 
 export default function UsersAdminPage() {
   const { user } = useAuth()
   const [users, setUsers] = useState<U[]>([])
-  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState<Msg | null>(null)
+  const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState<string[]>([])
+  const [pwFor, setPwFor] = useState<string | null>(null)
+  const [pwDraft, setPwDraft] = useState('')
   const [form, setForm] = useState({ email: '', displayName: '', password: '', roles: [] as string[] })
 
-  const load = async () => setUsers(await apiGet<U[]>('/users'))
+  const load = async () => {
+    try { setUsers(await apiGet<U[]>('/users')) }
+    catch { setMsg({ ok: false, text: 'Could not load users — is the backend running on the latest code?' }) }
+  }
   useEffect(() => { load() }, [])
 
   const toggle = (list: string[], r: string) => list.includes(r) ? list.filter(x => x !== r) : [...list, r]
 
+  // Run a mutation with unified feedback: in-flight lock, success/error banner, list refresh.
+  const run = async (fn: () => Promise<unknown>, okText: string, errText: string) => {
+    setBusy(true); setMsg(null)
+    try { await fn(); setMsg({ ok: true, text: okText }); await load(); return true }
+    catch { setMsg({ ok: false, text: errText }); return false }
+    finally { setBusy(false) }
+  }
+
   const create = async () => {
-    setErr('')
-    try {
-      if (form.password.length < 6) return setErr('Password must be ≥6 characters')
-      if (!form.roles.length) return setErr('Pick at least one role')
-      await apiPost('/users', form)
-      setForm({ email: '', displayName: '', password: '', roles: [] }); load()
-    } catch { setErr('Create failed (email taken or invalid input)') }
+    if (form.password.length < 6) return setMsg({ ok: false, text: 'Password must be ≥6 characters' })
+    if (!form.roles.length) return setMsg({ ok: false, text: 'Pick at least one role' })
+    const ok = await run(() => apiPost('/users', form), `Created ${form.email}`,
+      'Create failed — email may be taken, or Firebase Auth is unavailable (works in production).')
+    if (ok) setForm({ email: '', displayName: '', password: '', roles: [] })
   }
 
   const saveRoles = async (u: U) => {
-    setErr('')
-    try { await apiPatch(`/users/${u.id}/roles`, { roles: draft }); setEditing(null); load() }
-    catch { setErr('Could not update roles (you can\'t remove your own Plant Manager role)') }
+    const ok = await run(() => apiPatch(`/users/${u.id}/roles`, { roles: draft }),
+      `Roles updated for ${u.displayName}`,
+      'Roles update failed — can’t remove your own Plant Manager role, or Firebase Auth is unavailable (works in production).')
+    if (ok) setEditing(null)
   }
 
-  const toggleActive = async (u: U) => {
-    setErr('')
-    try { await apiPatch(`/users/${u.id}/active`, { isActive: !u.isActive }); load() }
-    catch { setErr('Could not change status (you can\'t deactivate yourself)') }
+  const toggleActive = (u: U) => run(() => apiPatch(`/users/${u.id}/active`, { isActive: !u.isActive }),
+    `${u.displayName} ${u.isActive ? 'deactivated' : 'activated'}`,
+    'Status change failed — can’t deactivate yourself, or Firebase Auth is unavailable (works in production).')
+
+  const resetPw = async (u: U) => {
+    if (pwDraft.length < 6) return setMsg({ ok: false, text: 'Password must be ≥6 characters' })
+    const ok = await run(() => apiPatch(`/users/${u.id}/password`, { password: pwDraft }),
+      `Password reset for ${u.displayName}`,
+      'Password reset failed — Firebase Auth is unavailable (works in production).')
+    if (ok) { setPwFor(null); setPwDraft('') }
   }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-gray-900">Users &amp; Roles</h1>
       <a href="/admin" className="text-sm text-blue-600">← Admin</a>
-      {err && <p className="text-sm text-red-600">{err}</p>}
+
+      {msg && (
+        <div className={`sticky top-2 z-10 rounded-lg p-2 text-sm shadow ${msg.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
+          {msg.text}
+        </div>
+      )}
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold text-sm">Create account</p>
@@ -61,20 +86,35 @@ export default function UsersAdminPage() {
               className={`text-xs rounded-full px-2 py-1 border ${form.roles.includes(r) ? 'bg-blue-600 text-white border-blue-600' : 'border-gray-300 text-gray-600'}`}>{r}</button>
           ))}
         </div>
-        <button onClick={create} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium">Create</button>
+        <button onClick={create} disabled={busy}
+          className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">{busy ? 'Working…' : 'Create'}</button>
       </div>
 
       <div className="space-y-2">
         {users.map(u => {
           const isSelf = u.email === user?.email
           return (
-            <div key={u.id} className={`bg-white rounded-lg p-3 shadow-sm ${u.isActive ? '' : 'opacity-50'}`}>
-              <div className="flex justify-between items-start">
-                <div><p className="font-medium text-sm">{u.displayName}</p><p className="text-xs text-gray-500">{u.email}</p></div>
-                <button onClick={() => toggleActive(u)} disabled={isSelf}
-                  className={`text-xs rounded px-2 py-1 border ${isSelf ? 'opacity-40' : ''}`}
-                  title={isSelf ? 'You can\'t deactivate yourself' : ''}>{u.isActive ? 'Deactivate' : 'Activate'}</button>
+            <div key={u.id} className={`bg-white rounded-lg p-3 shadow-sm ${u.isActive ? '' : 'opacity-60'}`}>
+              <div className="flex justify-between items-start gap-2">
+                <div><p className="font-medium text-sm">{u.displayName}{isSelf && <span className="text-xs text-gray-400"> (you)</span>}</p><p className="text-xs text-gray-500">{u.email}</p></div>
+                <div className="flex gap-1 shrink-0">
+                  <button onClick={() => { setPwFor(pwFor === u.id ? null : u.id); setPwDraft(''); setMsg(null) }}
+                    className="text-xs rounded px-2 py-1 border text-gray-600">reset pw</button>
+                  <button onClick={() => toggleActive(u)} disabled={isSelf || busy}
+                    className={`text-xs rounded px-2 py-1 border ${isSelf ? 'opacity-40' : ''}`}
+                    title={isSelf ? 'You can’t deactivate yourself' : ''}>{u.isActive ? 'Deactivate' : 'Activate'}</button>
+                </div>
               </div>
+
+              {pwFor === u.id && (
+                <div className="mt-2 flex gap-2">
+                  <input className="flex-1 border rounded p-1.5 text-sm" type="text" placeholder="new password (≥6)"
+                    value={pwDraft} onChange={e => setPwDraft(e.target.value)} />
+                  <button onClick={() => resetPw(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">Set</button>
+                  <button onClick={() => { setPwFor(null); setPwDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
+                </div>
+              )}
+
               {editing === u.id ? (
                 <div className="mt-2 space-y-2">
                   <div className="flex flex-wrap gap-1">
@@ -84,14 +124,14 @@ export default function UsersAdminPage() {
                     ))}
                   </div>
                   <div className="flex gap-2">
-                    <button onClick={() => saveRoles(u)} className="text-xs bg-blue-600 text-white rounded px-3 py-1">Save</button>
+                    <button onClick={() => saveRoles(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">{busy ? 'Saving…' : 'Save'}</button>
                     <button onClick={() => setEditing(null)} className="text-xs border rounded px-3 py-1">Cancel</button>
                   </div>
                 </div>
               ) : (
                 <div className="mt-2 flex flex-wrap gap-1 items-center">
                   {u.roles.map(r => <span key={r} className="text-xs rounded-full px-2 py-0.5 bg-gray-100 text-gray-700">{r}</span>)}
-                  <button onClick={() => { setEditing(u.id); setDraft(u.roles) }} className="text-xs text-blue-600 ml-1">edit</button>
+                  <button onClick={() => { setEditing(u.id); setDraft(u.roles); setMsg(null) }} className="text-xs text-blue-600 ml-1">edit</button>
                 </div>
               )}
             </div>
