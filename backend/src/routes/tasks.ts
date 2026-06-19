@@ -130,7 +130,13 @@ router.post('/:id/merged-complete', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (!canDoTask(res.locals.role, task)) return res.status(403).json({ error: 'Role mismatch' })
-    await completeMergedRun(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
+    // Snapshot of the same-variety jobs the operator saw on the card; scopes the fan-out so a
+    // PO that became actionable after the card was built isn't silently swept in. Validated to
+    // a string[] here; an absent/malformed value falls back to the legacy broad sweep.
+    const snap = req.body.snapshotJobIds
+    const snapshotJobIds = Array.isArray(snap) && snap.every((id: unknown) => typeof id === 'string')
+      ? (snap as string[]) : undefined
+    await completeMergedRun(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '', snapshotJobIds)
     res.json({ ok: true })
   } catch (err: any) {
     console.error('[task merged-complete]', err)

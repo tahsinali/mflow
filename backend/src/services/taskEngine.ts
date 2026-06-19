@@ -320,11 +320,18 @@ async function applyCompletionEffects(
 // still `locked` (its own predecessors aren't done yet) is skipped, not completed. The run
 // total stays on the lead job (no apportionment).
 //
+// `snapshotJobIds` scopes the fan-out to the exact same-variety jobs the operator saw on the
+// card (the frontend's VarietyRun.tasks). This stops a same-variety PO that became actionable
+// AFTER the card was built — never reviewed by the operator — from being silently swept into
+// this completion; it is left for its own future run. The same-variety + status guards remain
+// as defense-in-depth. When omitted (legacy clients), the broad same-variety sweep is kept.
+//
 // Fan-out is best-effort / non-atomic but idempotent: each sibling transition is
 // status-guarded, so re-invoking after a partial failure safely resumes — already-`done`
 // siblings are skipped and only the remaining actionable ones advance.
 export async function completeMergedRun(
   leadTaskId: string, completionData: Record<string, unknown>, userId: string, userName: string,
+  snapshotJobIds?: string[],
 ) {
   const lead = await Task.findById(leadTaskId)
   if (!lead) throw new Error('Lead task not found')
@@ -339,10 +346,15 @@ export async function completeMergedRun(
   // Complete the lead through the normal path (runs MillRun guard + side-effects + unlock).
   await completeTask(leadTaskId, completionData, userId, userName)
 
-  // Siblings: same taskType + same variety, still actionable, excluding the lead's job.
-  const siblingJobs = await ProductionJob.find({
+  // Siblings: same taskType + same variety, still actionable, excluding the lead's job —
+  // and, when the operator's card snapshot is supplied, restricted to those displayed jobs.
+  const jobFilter: Record<string, unknown> = {
     orgId: lead.orgId, grainVariety: variety, _id: { $ne: lead.jobId },
-  }).select('_id')
+  }
+  if (snapshotJobIds) {
+    jobFilter._id = { $ne: lead.jobId, $in: snapshotJobIds }
+  }
+  const siblingJobs = await ProductionJob.find(jobFilter).select('_id')
   const now = new Date()
   // Best-effort / non-atomic but idempotent: the status-guarded findOneAndUpdate below means
   // a re-invocation after a partial failure safely resumes — siblings already `done` (or still
