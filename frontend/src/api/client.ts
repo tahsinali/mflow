@@ -1,6 +1,8 @@
 import { auth } from '../firebase'
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000'
+// Prod: same-origin '' → calls hit `/api/**`, which Firebase Hosting rewrites to Cloud Run.
+// Dev: fall back to the local backend. VITE_API_URL overrides either if set.
+const BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '' : 'http://localhost:4000')
 
 async function getToken(): Promise<string> {
   const user = auth.currentUser

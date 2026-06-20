@@ -25,7 +25,7 @@ const MILL_ROLES = ['miller', 'supervisor', 'plant_manager', 'ops_manager']
 
 export default function MillStatusBar() {
   const { user } = useAuth()
-  const showsMills = !!user && MILL_ROLES.some(r => user.roles.includes(r))
+  const showsMills = !!user && user.roles.some(role => MILL_ROLES.includes(role))
   // Only subscribe to RTDB for roles that see the bar (empty orgId = no subscription).
   const orgId = showsMills ? (user?.orgId ?? '') : ''
   const timers = useAllMillTimers(orgId)
