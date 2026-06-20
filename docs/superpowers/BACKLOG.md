@@ -286,6 +286,24 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   logged when the delayed sample is evaluated; pairs with the notification module.
 - [ ] **QC task notifications + SLA escalation.** Ready→notify + pending-24h reminder → 48h escalate
   to plant manager. Depends on the notification module.
+- [ ] **Batch traceability page (recall readiness).** Enter a batch code → full compliant chronology
+  of that job: who did what & when (per-`Task` `assignedToName`/`startedAt`/`completedAt`/`notes`),
+  machine conditions (`MillRun` equipment/`setup`/`inRunChecks` temp+fineness/`hopperLoads`/pre+post
+  clean), PSD + moisture readings, packing-material genealogy (`ProductionJob.materialLots[]`), and any
+  flags/notes raised against the batch. **Mostly a read-only projection** — nearly all of this already
+  hangs off `jobId`; the page assembles it. *Design notes / gaps to resolve in brainstorm:*
+  (1) **One-up *and* one-down** — also trace *forward*: grain lot → which finished batches → which
+  dispatches/customers (`clientName`/`poNumber`/`clientSku` + `Dispatch`), so a recall is actionable,
+  not just a backward report. (2) **Grain-lot gap** — `ProductionJob` stores only `grainVariety` (a
+  string), not a physical grain intake lot, so "which grain batch" can't be answered until the
+  **Grain inwarding / inventory module** (above) lands; depends on it. (3) **PSD/moisture are
+  unstructured** today (buried in `Task.completionData` Mixed; moisture may not be explicitly captured
+  — verify) → harden capture if we want query/validation. (4) **Compliance grade** — trace is assembled
+  from mutable docs; consider an append-only/sealed snapshot + a "mock recall" drill + mass-balance
+  (input kg vs output kg) reconciliation. (5) **Customer-facing QR view is a *separate, sanitized
+  public projection* of this same genealogy** (provenance + quality params + FSSAI license +
+  best-before; **no** staff names / internal flags / notes / PII) on an unauthenticated, rate-limited,
+  opaque-code endpoint — depends on this internal trace being the source of truth.
 
 ### UI / UX gaps
 - [x] **User accounts + role-assignment UI — SHIPPED 2026-06-19/20 (see §0).** Went beyond the original
