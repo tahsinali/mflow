@@ -155,7 +155,9 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   you"** producer event (today's producers are RUSH/low-stock/etc., not per-task assignment). v1 =
   in-app feed + WhatsApp "next step"; **defer** PA/TTS + the server-side SLA deadline watcher to a
   later slice. Becomes shared infra for M3 + M4. **Absorbs** the "Notification bus + PA/TTS
-  (consumer side)" item below.
+  (consumer side)" item below. Transport = **WATI** (account exists), behind a swappable
+  `NotificationChannel`; **outbox + dispatcher** for reliable delivery; work-unit-ready producer
+  deduped per `(job, role)`. **Spec written:** `…-2026-06-20-notifications-assignment-bus-design.md`.
 - [ ] **M3 — Action-Item Ticketing.** *(NEW)* Lightweight tickets: title, owner, due date, status
   icon, update/comment thread. Cross-role. Uses M2 for assignment/reminder notifications. Shares an
   assignment/due/status base with M4 (built as two modules on a shared base, per 2026-06-20 decision).
