@@ -25,7 +25,8 @@ A **checklist builder + scheduler + compliance tracker**: managers/supervisors b
 schedule them (recurring, assigned to a role), the system **materializes runs** for the right people,
 assignees fill them out (with per-item photo evidence), and managers see completion status +
 **insights** (completion rates, most-failed items, most-missed checklists). Reuses M3's
-assignment/due/notify substrate; adds a reusable **photo capability** used here and in packing.
+assignment/due/notify substrate; adds a reusable **media capability** (photo + audio) used here, in
+coaching notes, and in packing.
 
 ## Decisions (locked this session)
 

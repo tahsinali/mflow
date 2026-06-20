@@ -3,7 +3,8 @@
 **Date:** 2026-06-20
 **Module:** M3 (of the M1–M6 capability roadmap; see `BACKLOG.md` §2).
 **Status:** Design approved; ready for implementation plan.
-**Scope:** Backend (`Ticket` model + routes + due sweep + a small bus extension) and frontend
+**Scope:** Backend (`Ticket` model + routes + due sweep + stock-flag auto-capture; consumes M2's
+user-level targeting) and frontend
 (Action Items page + detail/thread, wired into the M1 drawer).
 **Depends on:** M1 (nav entry + shell) and M2 (notifications bus — assignment + due reminders ride it).
 M4 (checklists) reuses M3's assignment/due/status/notify substrate (see "Shared base for M4").
@@ -91,8 +92,9 @@ sweep via `setInterval`, daily + an initial run):
     → emit `ticket_due_soon` flag (`audienceUids=[owner, …watchers]`), set `dueSoonNotifiedOn=today`.
   - **overdue** (dueDate < today) and `overdueNotifiedOn != today` → emit `ticket_overdue`, set
     `overdueNotifiedOn=today`.
-- Flags flow to in-app + WhatsApp through the M2 dispatcher (and PA if `ticket_overdue ∈ PA_TYPES`).
-- Add `ticket_assigned`/`ticket_due_soon`/`ticket_overdue` to M2's `WHATSAPP_TYPES` as desired.
+- Flags flow to the channels per the **M2 routing matrix**; `ticket_assigned`/`ticket_due_soon`/
+  `ticket_overdue` are entries there (WhatsApp + bell; overdue also alerts board) — no separate
+  allowlists.
 
 ## Auto-capture from stock signals — `services/ticketsFromFlags.ts` (new)
 

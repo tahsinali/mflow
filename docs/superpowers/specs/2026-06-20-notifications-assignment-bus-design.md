@@ -129,10 +129,10 @@ WhatsApp channel reliable.
   `POST /api/flags/help`. Emits a flag: `type:'help_request'`, `severity:'warning'`,
   `source:'help_button'`, `message` carrying the **requester's name + role/location**
   (e.g. *"Ravi (packer) needs help"*), `audience:['supervisor']` + `audienceUids:[…managers]` for
-  in-app + WhatsApp, and `payload:{ uid, role }`. `help_request ∈ PA_TYPES` so the PA **speaks the
-  name aloud** (the name lives in `message` — PA needs no targeting, it broadcasts by type).
-- **No PA rework:** the PA station announces PA-eligible flags org-wide by type; user identity is
-  message content, not audience. (Audience/`audienceUids` only affect the in-app feed + WhatsApp.)
+  bell + WhatsApp, and `payload:{ uid, role }`. `routing.help_request.pa = true` so the PA **speaks
+  the name aloud** (the name lives in `message` — PA needs no targeting, it broadcasts by type).
+- **No PA rework:** the PA station announces PA-routed flags org-wide by type; user identity is
+  message content, not audience. (Audience/`audienceUids` only affect the bell + WhatsApp + board.)
 - **Optional v1 toggle — repeat-until-acknowledged:** keep the flag PA-eligible (clear/re-set the
   `paAnnouncedAt` claim on an interval, or skip the claim for `help_request`) so the PA re-announces
   every ~N seconds until a supervisor **acknowledges/resolves** it via the existing
