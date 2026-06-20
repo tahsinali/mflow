@@ -233,7 +233,17 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   edit-roles / deactivate / password-reset, self-lockout guards, and membership gating throughout.
   *Remaining tail:* migrate the generic role-alias mailboxes (`siever@`, `packer@`, …) to **named
   individuals** + an **audit log of role changes** (the screen exists; this is data migration + audit).
-- [ ] **Deploy / hosting (never deployed; runs local-only).** Frontend static build → **Firebase
+- [x] **Deploy / hosting — SHIPPED 2026-06-20. Live at https://mflow-millstory.web.app** Frontend on
+  Firebase Hosting; backend on **Cloud Run** (`mflow-api`, asia-south1, **scale-to-zero**, attached SA
+  `mflow-api@` with Firebase Auth+RTDB+secretAccessor roles, **no key file**); secrets in Secret
+  Manager; Hosting `/api/**` rewrite → Cloud Run (same-origin, no CORS); `$10/mo` budget alert.
+  Required a **project-scoped override of the org's Domain Restricted Sharing** policy to allow
+  `allUsers` invoke (app still auth-gates every request via Firebase tokens). Plan:
+  `docs/superpowers/plans/2026-06-20-deploy-cloud-run-hosting.md`. *Redeploy:* `npm run build` in
+  frontend → `firebase deploy --only hosting`; backend `gcloud run deploy mflow-api --source backend
+  --region asia-south1 ...`. *Note:* the ADC-staleness pain is now prod-impossible (metadata SA
+  auto-rotates). **Tail:** custom domain (optional); consider min-instances=1 if cold starts annoy.
+- [ ] **(superseded) original deploy notes.** Frontend static build → **Firebase
   Hosting**; the Express backend can't run on Hosting (static-only). **DECISION: host the backend on
   Google Cloud Run** with a **dedicated attached service account** (granted Firebase Auth / RTDB /
   Firestore roles). Rationale: `initializeApp({ projectId })` is already credential-less (see
