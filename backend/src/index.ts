@@ -12,6 +12,7 @@ import millRunsRouter from './routes/millRuns'
 import packTallyRouter from './routes/packTally'
 import driversRouter from './routes/drivers'
 import trucksRouter from './routes/trucks'
+import challansRouter from './routes/challans'
 import stockRouter from './routes/stock'
 import flagsRouter from './routes/flags'
 import skuCatalogRouter from './routes/skuCatalog'
@@ -54,6 +55,7 @@ app.use('/api/mill-runs', millRunsRouter)
 app.use('/api/pack-tally', packTallyRouter)
 app.use('/api/drivers', driversRouter)
 app.use('/api/trucks', trucksRouter)
+app.use('/api/challans', challansRouter)
 app.use('/api/materials', materialsRouter)
 app.use('/api/org', orgRouter)
 
