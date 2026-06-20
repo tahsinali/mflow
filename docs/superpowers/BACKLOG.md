@@ -1,8 +1,28 @@
 # MFlow — Pending Items / Backlog
 
-Living list of outstanding work, as of 2026-06-19 (`main`, pushed to origin).
+Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
+
+## 0. Shipped 2026-06-20 (on `main`, pushed)
+- **Multi-role user admin — follow-ups.** Password reset (`PATCH /users/:id/password`, plant-manager,
+  Firebase `updateUser`) + per-row "reset pw" UI; reworked Users-page feedback (sticky success/error
+  banner, in-flight button locking — fixes the off-screen-error "no feedback" bug). Browser-verified
+  end-to-end (list, edit-roles, deactivate/reactivate, pw validation). Also: setting the local ADC
+  **quota project** unblocked Firebase Auth Admin locally, and all 10 existing accounts' Firebase
+  **claims** were refreshed to `roles[]` (full parity with their migrated Mongo docs).
+- **Per-SKU short labels on task cards.** `ClientSkuMapping.shortLabel`, editable in the SKU Catalog
+  screen (`PATCH /sku-catalog/:id`); `/tasks/my` attaches each job's short label via a read-time
+  `clientSku` lookup so edits reflect immediately; task + consolidated run cards show
+  `shortLabel || product`. `test-sku-shortlabel` covers the join. Editor browser-verified.
+- **Dropped per-product `ProductConfig.shortName`** (half-wired — only the job-creation dropdown read
+  it; never reached the cards/feed its comments claimed). Removed the field, `deriveShortName`, the
+  shortName-only catalog seed, and the dropdown usage (now shows `productKey`); unset the dead field
+  from existing docs. Per-SKU `shortLabel` is the kept path.
+- **MillRun purge gap fix.** The universal purge now deletes `MillRun` docs (job-child) + their RTDB
+  nodes (`timers/{orgId}/{millRunId}` + `floor-mill-check`), closing the "purge left running mills in
+  the miller's mill-check" bug; isolation test extended.
 
 ## 0. Shipped 2026-06-19 (on `main`, pushed)
+- **Multi-role user admin** (branch `feat/multi-role-user-admin`). Plant-manager **Users & Roles**
 - **Multi-role user admin** (branch `feat/multi-role-user-admin`). Plant-manager **Users & Roles**
   page (`/admin/users`): create accounts (email/name/initial-password) and assign one-or-more of
   the fixed 9 roles, edit roles, activate/deactivate. Single-role → many-to-many throughout: `User.roles[]`
@@ -114,8 +134,8 @@ Living list of outstanding work, as of 2026-06-19 (`main`, pushed to origin).
 > **notification bus + PA/TTS** (the `SystemFlag` producers are built; the consumer/routing side is
 > what's left), grain inwarding + dedicated Inventory Manager screen. **Week 8** — **individual user
 > accounts + deploy to Firebase Hosting + real-team pilot (never deployed; runs local-only)**.
-> Rough priority for "real team using it": live-test PO flow → user accounts → deploy → notification
-> bus + PA.
+> Rough priority for "real team using it": live-test PO flow → ~~user accounts~~ ✅ → **deploy (next)**
+> → notification bus + PA.
 
 ## 2. Not yet designed (need brainstorm → spec → plan)
 
@@ -157,17 +177,11 @@ Living list of outstanding work, as of 2026-06-19 (`main`, pushed to origin).
   to plant manager. Depends on the notification module.
 
 ### UI / UX gaps
-- [ ] **User accounts for real individuals + role-assignment UI (plant manager).** Today users are
-  generic role-alias mailboxes (`siever@millstory.in`, `packer@millstory.in`, …) created only by seed
-  scripts. Move to **named individual accounts** (real person name + email), each **assigned a role**
-  (a person can have one role; multiple people can share a role). Build a plant-manager screen to:
-  create a user (name, email, role), assign / change / remove a role, and deactivate. Backend:
-  Firebase Admin (`createUser` + `setCustomUserClaims` for role/orgId) + the Mongo `User` doc;
-  manager-only, role-change propagation (custom-claim / token refresh), deactivate vs delete, audit
-  of role changes. **Migration:** map existing role-alias logins to individuals (or run both during
-  transition). Ties into per-entry **name attribution** already present on shared-tablet packing
-  (`PackTally.loggedByName`) — individual accounts make that attribution real rather than a free-text
-  name pick.
+- [x] **User accounts + role-assignment UI — SHIPPED 2026-06-19/20 (see §0).** Went beyond the original
+  one-role-per-person scope to **many-to-many** (a person holds 1+ of the fixed 9 roles), with create /
+  edit-roles / deactivate / password-reset, self-lockout guards, and membership gating throughout.
+  *Remaining tail:* migrate the generic role-alias mailboxes (`siever@`, `packer@`, …) to **named
+  individuals** + an **audit log of role changes** (the screen exists; this is data migration + audit).
 - [ ] **Deploy / hosting (never deployed; runs local-only).** Frontend static build → **Firebase
   Hosting**; the Express backend can't run on Hosting (static-only). **DECISION: host the backend on
   Google Cloud Run** with a **dedicated attached service account** (granted Firebase Auth / RTDB /
@@ -191,7 +205,8 @@ Living list of outstanding work, as of 2026-06-19 (`main`, pushed to origin).
 ### Gamification
 - [ ] **Floor Feed + private personal index (DESIGN DONE; vault §9a).** Live team/job celebrations,
   shared daily goal, records, quality streaks; private normalized personal pace index. No public
-  individual leaderboard. Depends on the product short-name catalog.
+  individual leaderboard. (The per-product short-name catalog it once depended on was dropped; use the
+  per-SKU `ClientSkuMapping.shortLabel` / `shortId` for concise labels instead.)
 
 ### Packing → dispatch tail
 - [ ] (a) App-generated **invoice PDF** (needs pricing model + render). (b) **GRN reconciliation**
@@ -199,7 +214,9 @@ Living list of outstanding work, as of 2026-06-19 (`main`, pushed to origin).
   hard-stop gates** (currently tap-done). (d) Sample-pouch **photo upload**.
 
 ### Demo / test data in production
-- [ ] **Shippable demo seed + in-prod test-data create/purge.** Ship a curated **demo dataset**
+- [ ] **Shippable demo seed + in-prod test-data create/purge.** (**Purge half SHIPPED** — universal
+  `isTest` tag + one-button admin purge across all collections incl. MillRun; see §0. Remaining: the
+  curated **demo dataset** + an in-prod **generate-test-data** button.) Ship a curated **demo dataset**
   (a few POs/jobs/tasks/stock across the workflow) so Tahsin can demo MFlow to people on the live
   deployment. Plus an in-prod, role-gated (plant_manager?) way to **generate test data** on demand
   and a **one-click purge** that removes only test-tagged data — never real production records.
