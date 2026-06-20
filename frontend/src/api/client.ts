@@ -1,8 +1,11 @@
 import { auth } from '../firebase'
 
-// Prod: same-origin '' → calls hit `/api/**`, which Firebase Hosting rewrites to Cloud Run.
-// Dev: fall back to the local backend. VITE_API_URL overrides either if set.
-const BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '' : 'http://localhost:4000')
+// Runtime detection (not build-time import.meta.env.PROD, which is unreliable under rolldown-vite):
+// served from localhost → talk to the local backend; anywhere else (e.g. mflow.web.app) → same-origin
+// '' so calls hit `/api/**`, which Firebase Hosting rewrites to Cloud Run. VITE_API_URL overrides.
+const isLocalhost = typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+const BASE_URL = import.meta.env.VITE_API_URL || (isLocalhost ? 'http://localhost:4000' : '')
 
 async function getToken(): Promise<string> {
   const user = auth.currentUser
