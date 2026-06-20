@@ -158,7 +158,9 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   (consumer side)" item below. Transport = **WATI** (account exists), behind a swappable
   `NotificationChannel`; **outbox + dispatcher** for reliable delivery; work-unit-ready producer
   deduped per `(job, role)`. Bus supports **both role- and user-level targeting** (`audienceUids` +
-  `flagVisibleTo`) so M3/M4 individual notifications need no retrofit. **PA now in-scope:** dedicated `/pa` station page → browser TTS
+  `flagVisibleTo`) so M3/M4 individual notifications need no retrofit. Also a one-tap **"I need help"**
+  producer (`help_request`, names the requester) → **PA speaks the name** (PA broadcasts by type; the
+  name is message content, no rework needed). **PA now in-scope:** dedicated `/pa` station page → browser TTS
   (English v1, `SpeechEngine` interface for multilingual later) through a Bluetooth speaker,
   announce-once via atomic claim; same station plays a **break/lunch chime** at org-configured
   tea/lunch times. **Spec written:** `…-2026-06-20-notifications-assignment-bus-design.md`.
@@ -166,6 +168,8 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   + watchers**, due date, status icon (open/in_progress/blocked/done/cancelled), update/comment
   thread. **Anyone creates/assigns.** Assignment + **due-soon/overdue sweep** notify via M2 (in-app +
   WhatsApp); consumes M2's **user-level targeting** (`audienceUids`, now core M2 scope).
+  **Stock auto-capture:** worker low/out-of-stock flags (`low_stock`/`declared_empty`/consumable low)
+  auto-create an **open, unassigned** ticket (deduped per material), surfaced for owner+due assignment.
   Extracts a small shared `services/assignments` + due-sweep substrate that **M4** reuses.
   **Spec written:** `…-2026-06-20-action-item-ticketing-design.md`.
 - [ ] **M4 — Routine Checklists & Compliance.** *(NEW)* **Template → Schedule → Run.** Builder

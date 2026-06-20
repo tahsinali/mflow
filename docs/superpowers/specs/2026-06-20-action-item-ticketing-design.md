@@ -94,6 +94,25 @@ sweep via `setInterval`, daily + an initial run):
 - Flags flow to in-app + WhatsApp through the M2 dispatcher (and PA if `ticket_overdue ∈ PA_TYPES`).
 - Add `ticket_assigned`/`ticket_due_soon`/`ticket_overdue` to M2's `WHATSAPP_TYPES` as desired.
 
+## Auto-capture from stock signals — `services/ticketsFromFlags.ts` (new)
+
+When a worker marks something **low / out of stock**, that must become a tracked action item — not
+just a transient feed entry. A small bridge turns selected SystemFlag types into **open, unassigned**
+tickets:
+- **Trigger types:** `low_stock`, `declared_empty` (out-of-stock), consumable `flag_low`, and the
+  packing-materials low/projected-demand alerts (the existing worker-raised stock producers).
+- **Behaviour:** on such a flag, create a `Ticket` — `status:'open'`, **no owner yet**,
+  `priority` from the flag severity, `title`/`description` from the flag `message`,
+  `relatedRef` = the material/job from `payload`. **Deduped:** at most one open auto-ticket per
+  `(orgId, source flag-key/material)` — re-firing the same shortage updates the existing ticket
+  rather than spawning duplicates (so one item ≠ 50 tickets).
+- **Surfacing:** these land in Action Items needing an owner + due date; a manager assigns. An
+  unassigned-but-open filter/badge highlights them. Resolving the ticket and resolving the underlying
+  stock flag are linked (resolve the ticket → resolve/ack its source flag).
+- **Where it runs:** invoked from `emitFlag` (or the dispatcher pass) for the trigger types — one
+  place, so every producer of those types auto-captures without each caller knowing about tickets.
+- **Config:** the trigger-type set is an allowlist (`STOCK_TICKET_TYPES`) so it's easy to tune.
+
 ## Frontend — `frontend/src/tickets/`
 
 - `TicketsPage` (`/tickets`, "Action Items"): tab filter (Assigned to me / Raised by me / Watching /
@@ -126,9 +145,10 @@ Everything else (the `Ticket` model, routes, pages) is M3-specific.
 
 ## Boundaries (isolation check)
 
-`Ticket` (model) · `routes/tickets` (API) · `ticketSweep` (reminders) · `services/assignments`
-(shared notify helpers) · `tickets/*` (FE). Bus stays the single notification path; adding a ticket
-event = emit a flag. No coupling to the production task engine.
+`Ticket` (model) · `routes/tickets` (API) · `ticketSweep` (reminders) · `ticketsFromFlags`
+(stock-signal auto-capture) · `services/assignments` (shared notify helpers) · `tickets/*` (FE). Bus
+stays the single notification path; adding a ticket event = emit a flag. No coupling to the production
+task engine.
 
 ## Verification
 
@@ -142,11 +162,14 @@ Backend assertion suites (add to `npm test`):
 5. **Tenancy:** another org's ticket is invisible/unmodifiable.
 6. **Bus extension:** `audienceUids` makes a flag visible to that uid and resolves them as a WhatsApp
    recipient.
+7. **Stock auto-capture:** a `low_stock`/`declared_empty` flag creates one open, unassigned ticket
+   linked to the material; firing the same shortage again does **not** create a second ticket.
 
 Manual / live:
-7. Raise a ticket, assign an owner with WhatsApp opt-in → owner sees in-app badge + gets WhatsApp.
-8. Set due date to yesterday → next sweep delivers an overdue reminder once.
-9. `npx tsc --noEmit` clean both ends.
+8. Raise a ticket, assign an owner with WhatsApp opt-in → owner sees in-app badge + gets WhatsApp.
+9. Set due date to yesterday → next sweep delivers an overdue reminder once.
+10. Worker marks a material out of stock → it appears in Action Items as needing an owner.
+11. Frontend `npm run build` clean; backend `npx tsc --noEmit` clean.
 
 ## Out of scope (later / other modules)
 

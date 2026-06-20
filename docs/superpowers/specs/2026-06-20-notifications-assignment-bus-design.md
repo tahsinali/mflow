@@ -22,8 +22,8 @@ ready"* — has no producer event at all (tasks flip to `ready` for a *role*, si
 
 Deliver three consumers on top of `SystemFlag`, plus the missing producer:
 
-1. **New producer:** a **work-unit-ready** event — when a new unit of work becomes available for a
-   role, emit a flag (role-broadcast, deduped so it fires once per job-stage, not per micro-task).
+1. **New producers:** a **work-unit-ready** event (role-broadcast, deduped per job-stage) and a
+   one-tap **"I need help"** event (`help_request`, names the requester, spoken on the PA).
 2. **In-app feed consumer:** a notification bell + list in the M1 shell, reusing `GET /api/flags`.
 3. **WhatsApp consumer (outbox):** a reliable dispatcher that delivers eligible flags to recipients'
    WhatsApp via **WATI**, with retry and a sent/failed log.
@@ -90,6 +90,20 @@ WhatsApp channel reliable.
   `source:'task_engine'`, `message` like *"New milling work ready — Ragi Atta (Job MS-1042)"*,
   `payload:{ jobId, roleRequired, stage }`. The message doubles as the in-app text and the WATI
   template variables.
+
+### 1b. "I need help" producer — `routes/flags.ts` (+ a shell button)
+- A one-tap **"I need help"** button (in the M1 `AppShell`, available to any logged-in worker) →
+  `POST /api/flags/help`. Emits a flag: `type:'help_request'`, `severity:'warning'`,
+  `source:'help_button'`, `message` carrying the **requester's name + role/location**
+  (e.g. *"Ravi (packer) needs help"*), `audience:['supervisor']` + `audienceUids:[…managers]` for
+  in-app + WhatsApp, and `payload:{ uid, role }`. `help_request ∈ PA_TYPES` so the PA **speaks the
+  name aloud** (the name lives in `message` — PA needs no targeting, it broadcasts by type).
+- **No PA rework:** the PA station announces PA-eligible flags org-wide by type; user identity is
+  message content, not audience. (Audience/`audienceUids` only affect the in-app feed + WhatsApp.)
+- **Optional v1 toggle — repeat-until-acknowledged:** keep the flag PA-eligible (clear/re-set the
+  `paAnnouncedAt` claim on an interval, or skip the claim for `help_request`) so the PA re-announces
+  every ~N seconds until a supervisor **acknowledges/resolves** it via the existing
+  `POST /api/flags/:id/{acknowledge,resolve}`. Default off (announce once) unless enabled.
 
 ### 2. SystemFlag + visibility changes — `models/SystemFlag.ts`, `services/flags.ts`
 - Add `audienceUids: { type: [String], default: [] }` — **user-level targeting** alongside the
@@ -159,8 +173,10 @@ Index `{ orgId, status }`. Unique `{ flagId, toUid }` so re-sweeps never double-
   allowlists (respect the existing field-allowlist security rule — no `...req.body`).
 
 ### 8. PA announce-once endpoints — `routes/flags.ts`
-- `GET /api/flags/pa` — open flags where `type ∈ PA_TYPES` (config allowlist, starts with
-  `['task_ready']`; RUSH/critical addable) **and** `paAnnouncedAt` unset, newest first. Org-scoped.
+- `GET /api/flags/pa` — open flags where `type ∈ PA_TYPES` (config allowlist:
+  `['task_ready','help_request']`; RUSH/critical addable) **and** `paAnnouncedAt` unset, newest
+  first. **Org-wide by type** (no audience filter — the PA is a broadcast speaker; the per-user name
+  is in `message`).
 - `POST /api/flags/:id/pa-announced` — **atomic claim**: `findOneAndUpdate({ _id, orgId,
   paAnnouncedAt: { $exists: false } }, { $set: { paAnnouncedAt: new Date(), paAnnouncedBy } })`.
   Returns 404 if already claimed — so two PA stations (or a reload) never double-speak.
@@ -247,6 +263,9 @@ Manual / live:
 9. **PA:** open `/pa` on a device paired to the BT speaker → tap Start PA → trigger a `task_ready` →
    hear it spoken once through the speaker, screen shows the text; reload the page → it is not
    re-spoken.
+9b. **I need help:** tap the help button → PA speaks the requester's name ("Ravi needs help");
+   supervisors get the in-app + WhatsApp ping; (if repeat-until-ack enabled) it re-announces until a
+   supervisor resolves it.
 10. **Break chime:** set tea/lunch times a minute ahead in `/admin` → the PA station plays the clip at
    the boundary, exactly once.
 11. `npx tsc --noEmit` clean both ends.
