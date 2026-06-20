@@ -1,7 +1,11 @@
 import { Router } from 'express'
 import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
+import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
+import { assignChallanNumbers } from '../services/challanNumber'
+import { gstMode } from '../services/gst'
+import { completeDispatchTask } from '../services/taskEngine'
 
 const router = Router()
 const DISPATCH_ROLES = ['packer', 'dispatcher']
@@ -63,6 +67,63 @@ router.get('/:id', requireAuth, async (req, res) => {
   if (!canDispatch(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!c) return res.status(404).json({ error: 'not_found' })
+  res.json(c)
+})
+
+// Edit a draft: shipment logistics + per-line dispatched qty and inline price fallback (PO-less jobs).
+router.patch('/:id', requireAuth, async (req, res) => {
+  if (!canDispatch(res)) return res.status(403).json({ error: 'forbidden' })
+  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'draft' })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  const b = req.body ?? {}
+  for (const f of ['driverName', 'driverPhone', 'truckPlate', 'insuranceNo', 'receiverPhone'] as const) {
+    if (typeof b[f] === 'string') c.set(f, b[f].trim())
+  }
+  if (Array.isArray(b.lines)) {
+    const lines = c.get('lines')
+    for (const patch of b.lines) {
+      const i = Number(patch?.index)
+      if (!Number.isInteger(i) || i < 0 || i >= lines.length) continue
+      if (patch.dispatchedUnits !== undefined) { const n = Number(patch.dispatchedUnits); if (Number.isFinite(n) && n >= 0) lines[i].dispatchedUnits = n }
+      if (patch.unitSellPrice !== undefined) { const n = Number(patch.unitSellPrice); if (Number.isFinite(n) && n >= 0) lines[i].unitSellPrice = n }
+      if (typeof patch.hsn === 'string') lines[i].hsn = patch.hsn.trim()
+      if (patch.gstRate !== undefined) { const n = Number(patch.gstRate); if (Number.isFinite(n) && n >= 0) lines[i].gstRate = n }
+    }
+    c.markModified('lines')
+  }
+  try { await c.save(); res.json(c) }
+  catch (err) { console.error('[challan patch]', err); res.status(400).json({ error: 'challan_update_failed' }) }
+})
+
+// Dispatch a draft: assign numbers, set GST mode, flip jobs, complete dispatch tasks. Atomic-ish.
+router.post('/:id/dispatch', requireAuth, async (req, res) => {
+  if (!canDispatch(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const c = await Challan.findOne({ _id: req.params.id, orgId, status: 'draft' })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  const org = await Organization.findOne({ slug: orgId })
+  const orgGstin = org?.get('company')?.gstin
+  // Price/tax already live on each line (carried from the job at draft, or entered inline for
+  // PO-less jobs). Block dispatch if any line is still missing what the invoice needs.
+  const missing = c.get('lines')
+    .filter((ln: any) => ln.unitSellPrice == null || ln.gstRate == null || !ln.hsn)
+    .map((ln: any) => ln.clientSku)
+  if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
+  const { challanNo, invoiceNo } = await assignChallanNumbers(orgId)
+  c.set({ challanNo, invoiceNo, gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
+          dispatchedBy: res.locals.uid, dispatchedAt: new Date() })
+  await c.save()
+  // Flip jobs + complete their dispatch tasks.
+  for (const ln of c.get('lines')) {
+    const job = await ProductionJob.findById(ln.jobId)
+    if (!job) continue
+    const full = (ln.dispatchedUnits ?? 0) >= (job.get('packedUnits') ?? 0)
+    await ProductionJob.findByIdAndUpdate(ln.jobId, {
+      dispatchState: full ? 'dispatched' : 'partially_dispatched',
+      challanId: c._id, ...(full ? { status: 'dispatched' } : {}),
+    })
+    await completeDispatchTask(orgId, String(ln.jobId), res.locals.uid)
+  }
   res.json(c)
 })
 
