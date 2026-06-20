@@ -3,10 +3,11 @@
 **Date:** 2026-06-20
 **Module:** M4 (of the M1–M6 capability roadmap; see `BACKLOG.md` §2).
 **Status:** Design approved; ready for implementation plan.
-**Scope:** Backend (`ChecklistTemplate`/`ChecklistSchedule`/`ChecklistRun` models + routes + a
-generation/overdue sweep + insights aggregation + a reusable photo capability on Firebase Storage)
-and frontend (template/schedule builder, assignee fill-out, manager compliance + insights, a reusable
-`PhotoUpload`). Also wires photo capture into the existing **QM batchcode approval** form.
+**Scope:** Backend (`ChecklistTemplate`/`ChecklistSchedule`/`ChecklistRun` models + routes incl. the
+coaching/rework loop + a generation/deadline sweep + insights aggregation + a reusable **media**
+capability — photo & audio — on Firebase Storage) and frontend (template/schedule builder, assignee
+fill-out + reopen/resubmit, manager compliance + coaching notes + insights). Also wires photo capture
+into the existing **QM batchcode approval** form.
 **Depends on:** M1 (nav + shell), M2 (bus, incl. user-level `audienceUids`), M3 (shared
 `services/assignments` + due-sweep pattern + status-icon convention).
 
@@ -44,7 +45,17 @@ assignment/due/notify substrate; adds a reusable **photo capability** used here 
   form (and available to the other deferred photo spots later). Chosen over base64-in-Mongo because
   Atlas is **M0 (512 MB)** and photos fan out across people × items × days.
 - **Permissions:** managers/supervisors (plant_manager, ops_manager, supervisor, quality_manager)
-  build templates + schedules; **anyone** completes runs assigned to them; managers see compliance.
+  build templates + schedules, see compliance, and send coaching notes; **anyone** completes runs
+  assigned to them.
+- **Completion deadline → PA on non-completion (NOT on submit):** `dueTime` is the completion
+  deadline. The sweep announces **un-done** runs on the PA at/after the deadline (`checklist_overdue`
+  → PA + WhatsApp + board) — no announcement on normal submissions (avoids PA fatigue).
+- **Review → coaching → rework loop:** after a worker submits, a manager/supervisor can attach a
+  **coaching note** (text **or audio**) to the run (optionally pointing at one item), optionally
+  marking it **needs rework**. The worker is notified, **acknowledges**, **reopens**, fixes, and
+  **resubmits**; the run keeps a submission history. Managers can also reopen directly.
+- **Audio notes:** a reusable **audio capability** (browser `MediaRecorder` → Firebase Storage, store
+  path), a sibling of the M4 photo capability (generalize to `MediaUpload`).
 
 ## Data model (new — `backend/src/models/`)
 
@@ -70,13 +81,16 @@ assignment/due/notify substrate; adds a reusable **photo capability** used here 
 ### `ChecklistRun.ts`  (one materialized instance)
 ```
 { orgId, scheduleId (ref, index), templateId,
-  dueDate (Date), dueAt?,
+  dueDate (Date), dueAt?,                     // dueAt = the completion deadline (from schedule dueTime)
   mode, role,
   assigneeUid?, assigneeName?,                // set for per_person; empty for shared
-  status: 'pending'|'in_progress'|'done'|'missed',
+  status: 'pending'|'in_progress'|'done'|'missed'|'needs_rework',
   responses: [{ itemKey, value, note?, pass?, photoPath? }],
   hasFailures: Bool,                          // any passfail=fail or number out-of-range
   completedBy?, completedByName?, completedAt?,
+  notes: [{ by, byName, at, kind:'coaching', text?, audioPath?, itemKey?,   // manager → worker
+            requiresRework: Bool, ackedAt?, ackedBy? }],
+  submissionCount (default 0), reopenCount (default 0),  // audit of the resubmit loop
   overdueNotifiedOn?,                         // sweep dedupe
   (timestamps) }
 ```
@@ -93,11 +107,15 @@ Mirrors the po-expiry / ticket sweeps (`setInterval` in `index.ts`, daily + init
   - **per_person:** `User.find({orgId,isActive,roles∋role})` → upsert one run per user (unique index
     dedupes re-runs); notify each (`audienceUids=[uid]`, `checklist_assigned`).
   - **shared:** upsert one run; notify the role (`audience=[role]`, `checklist_assigned`).
-- **Overdue/missed pass:** runs past `dueAt`/end-of-`dueDate` still `pending|in_progress` → set
-  `missed`, emit `checklist_overdue` once (per_person → assignee + managers; shared → role +
-  managers), guard with `overdueNotifiedOn`.
-- Flags flow to in-app + WhatsApp (+ PA if added to `PA_TYPES`) through M2. Add the new types to M2's
-  `WHATSAPP_TYPES` as desired.
+- **Deadline / non-completion pass:** `dueAt` (from the schedule `dueTime`) is the **completion
+  deadline**. Runs past `dueAt` still `pending|in_progress|needs_rework` → emit `checklist_overdue`
+  once (guard `overdueNotifiedOn`) and mark `missed` if never started. **`checklist_overdue` routes to
+  the PA** ("‹checklist› not completed by ‹person/role›") **+ WhatsApp + alerts board**
+  (per_person → assignee + managers; shared → role + managers).
+  - *Refinement (optional):* for a per_person run with many laggards, announce a **summary** ("3 of 10
+    packers haven't completed end-of-shift cleaning") instead of one PA line per person, to limit
+    speaker noise. v1 may do per-run; summary is a tunable follow-up.
+- Flags flow to the four channels via the M2 **routing matrix** (no separate allowlists).
 
 ## Routes — `routes/checklists.ts` (new)
 
@@ -110,22 +128,34 @@ Mirrors the po-expiry / ticket sweeps (`setInterval` in `index.ts`, daily + init
     `role ∈ myRoles`); managers get `all`. Default: today, pending first.
   - `POST /runs/:id/submit` — allowlist `responses[]`; **validate against the template** (required
     items present, `number` within range, `photo:'required'` has a `photoPath`, photoPath under the
-    caller's org prefix); atomic `pending|in_progress → done`; compute `hasFailures`; set
-    `completedBy`. If `hasFailures`, emit `checklist_failure` to managers.
+    caller's org prefix); atomic `pending|in_progress|needs_rework → done`; compute `hasFailures`;
+    set `completedBy`; `submissionCount++`. If `hasFailures`, emit `checklist_failure` to managers.
+    (No PA on submit — see the deadline pass.)
   - `POST /runs/:id/save` (optional) — partial save → `in_progress`.
+- **Review / coaching / rework loop:**
+  - `POST /runs/:id/note` (managers/supervisors) — allowlist `{ text?, audioPath?, itemKey?,
+    requiresRework }`; appends a `notes[]` entry; emits `checklist_coaching` to the worker
+    (`audienceUids=[assigneeUid/completedBy]`). If `requiresRework`, set status `needs_rework`.
+  - `POST /runs/:id/note/:noteIdx/ack` (the worker) — sets `ackedAt`/`ackedBy`; optional
+    `checklist_ack` flag back to the note author.
+  - `POST /runs/:id/reopen` — worker (after acknowledging) **or** a manager; `done|needs_rework →
+    in_progress`, `reopenCount++` (preserves prior `responses` for editing). Resubmit via `/submit`.
 - **Insights:** `GET /insights?from=&to=&templateId=&role=` — aggregation over `ChecklistRun`:
   completion rate (done / generated) by template·role·person; **most-failed items**; **most-missed
   checklists**. Managers only.
 
-## Photo capability (reusable) — Firebase Storage
+## Media capability (reusable) — Firebase Storage (photo + audio)
 
 - **`frontend/src/components/PhotoUpload.tsx`** — capture/select → **downscale on a canvas**
   (e.g. ≤1280 px, JPEG q≈0.7) → upload via the Firebase Storage client SDK to
-  `orgs/{orgId}/photos/{scope}/{refId}/{uuid}.jpg` → return the storage **path**. Shows
-  thumbnail/progress/retry. `scope` = `checklist` | `batchcode` | … (extensible).
+  `orgs/{orgId}/media/{scope}/{refId}/{uuid}.jpg` → return the storage **path**. Shows
+  thumbnail/progress/retry. `scope` = `checklist` | `batchcode` | `coaching` | … (extensible).
+- **`frontend/src/components/AudioNote.tsx`** — record via the browser `MediaRecorder` API → upload
+  the clip (e.g. `…/{uuid}.webm`) → return the path; playback control. Same Storage + scope model.
+  Used for **coaching audio notes** manager → worker.
 - **Storage setup:** add `storage.rules` (+ `firebase.json` storage block) — authenticated users may
   read/write only under `orgs/{their orgId}/…` (org from the Firebase token claim); enforce size +
-  content-type. The web SDK `storageBucket` is already in the frontend Firebase config.
+  content-type (image/* and audio/*). The web SDK `storageBucket` is already in the frontend config.
 - **Backend** stores only the path string and **validates the `orgs/{orgId}/` prefix** before saving
   (defense-in-depth alongside the Storage rules). No file bytes touch the API.
 
@@ -139,13 +169,17 @@ Mirrors the po-expiry / ticket sweeps (`setInterval` in `index.ts`, daily + init
 
 - **Builder** (managers): `ChecklistTemplatesPage` (create/edit template + items: type, range, photo
   requirement) and `SchedulesPage` (recurrence, mode, role, dueTime, skipOffDays, start/end).
-- **Assignee:** `MyChecklistsPage` (`/checklists`) — today's pending runs (mine + shared-for-my-role);
-  `ChecklistFillForm` renders items by type with a per-item `PhotoUpload`; submit.
-- **Compliance:** `CompliancePage` (managers) — today's board (completed / pending / missed / failed,
-  by role·person·template) + an **Insights** panel (completion-rate trend, most-failed items,
-  most-missed checklists).
-- **Nav (M1):** add "Checklists" (all roles) + "Checklists Admin" and "Compliance" (managers) to
-  `navItems.ts`. Status-icon map reuses the M3 convention.
+- **Assignee:** `MyChecklistsPage` (`/checklists`) — today's pending runs (mine + shared-for-my-role)
+  incl. anything `needs_rework`; `ChecklistFillForm` renders items by type with a per-item
+  `PhotoUpload`; submit. **Run detail** shows the coaching `notes` thread (text + audio playback) with
+  an **Acknowledge** button and, once acknowledged/needs-rework, a **Reopen → fix → resubmit** flow.
+- **Compliance:** `CompliancePage` (managers + supervisor) — board (completed / pending / missed /
+  failed / needs-rework, by role·person·template); open a run to **add a coaching note** (type text or
+  **record audio** via `AudioNote`, optional item pointer, "needs rework" toggle), reopen directly, and
+  see the submission/rework history. Plus the **Insights** panel (completion-rate trend, most-failed
+  items, most-missed checklists).
+- **Nav (M1):** add "Checklists" (all roles) + "Checklists Admin" and "Compliance" (managers +
+  supervisor) to `navItems.ts`. Status-icon map reuses the M3 convention.
 
 ## Reuse / shared base (from M3)
 
@@ -156,10 +190,12 @@ abstraction invented — M4 instantiates the same patterns.
 ## Suggested build slices (one module, sequence the implementation)
 
 1. **Core loop:** models + template/schedule CRUD + generation sweep (both modes) + fill/submit +
-   assignment/overdue notifications. (No photos, no insights yet.)
-2. **Photo capability:** `PhotoUpload` + Firebase Storage rules + per-item photos + **batchcode**
+   assignment/deadline-overdue notifications (incl. PA on non-completion). (No media, no insights yet.)
+2. **Media capability:** `PhotoUpload` + Firebase Storage rules + per-item photos + **batchcode**
    integration.
-3. **Insights:** the aggregation endpoint + compliance/insights UI.
+3. **Review/coaching/rework loop:** `AudioNote` + coaching notes (text/audio) + acknowledge + reopen
+   → resubmit + submission history.
+4. **Insights:** the aggregation endpoint + compliance/insights UI.
 
 ## Error handling
 
@@ -172,10 +208,10 @@ abstraction invented — M4 instantiates the same patterns.
 
 ## Boundaries (isolation check)
 
-`ChecklistTemplate/Schedule/Run` (models) · `routes/checklists` (API) · `checklistSweep`
-(generation + overdue) · `PhotoUpload` + Storage rules (reusable capability) · `checklists/*` (FE).
-Bus stays the single notification path. Photo capability is consumed by checklists **and** batchcode,
-coupled to neither.
+`ChecklistTemplate/Schedule/Run` (models) · `routes/checklists` (API incl. note/ack/reopen) ·
+`checklistSweep` (generation + deadline/overdue) · `PhotoUpload`/`AudioNote` + Storage rules (reusable
+media capability) · `checklists/*` (FE). Bus stays the single notification path. The media capability
+is consumed by checklists, coaching, **and** batchcode, coupled to none.
 
 ## Verification
 
@@ -186,17 +222,23 @@ Backend assertion suites (add to `npm test`):
 2. **Submit validation:** missing required item / out-of-range number / missing required photo is
    rejected; a valid submit marks `done`, sets `completedBy`, and `hasFailures` reflects a fail/range
    breach.
-3. **Overdue:** a past-due pending run becomes `missed` and emits one `checklist_overdue`.
-4. **Insights:** completion rate, most-failed items, most-missed aggregate correctly over a date
+3. **Deadline/overdue:** a run not completed by `dueAt` emits one `checklist_overdue` (PA + WhatsApp +
+   board) and marks `missed` if never started.
+4. **Coaching/rework:** a manager note (text/audio + `requiresRework`) sets `needs_rework` and
+   notifies the worker (`checklist_coaching`); worker ack → reopen (`reopenCount++`) → resubmit
+   (`submissionCount++`) → `done`; history preserved.
+5. **Insights:** completion rate, most-failed items, most-missed aggregate correctly over a date
    range; tenancy isolation holds.
-5. **Photo path:** a path outside `orgs/{orgId}/` is rejected by the API.
+6. **Media path:** a path outside `orgs/{orgId}/` is rejected by the API.
 
 Manual / live:
-6. Build a "End-of-shift cleaning" template, schedule it daily/per_person for packers → each active
-   packer sees a run; fill one with a failing item + photo → manager sees the failure + photo in
-   Compliance.
-7. QM batchcode approval: attach a photo on `qm_release_batch_code` → stored + viewable.
-8. Frontend **`npm run build`** (`tsc -b && vite build`) clean; backend `npx tsc --noEmit` clean.
+7. Build a "End-of-shift cleaning" template (dueTime set), schedule it daily/per_person for packers →
+   each active packer sees a run; fill one with a failing item + photo → manager sees it in Compliance;
+   leave one unfinished past the deadline → PA announces the non-completion.
+8. Manager records an **audio coaching note** + marks rework → worker hears it, acknowledges, reopens,
+   fixes, resubmits.
+9. QM batchcode approval: attach a photo on `qm_release_batch_code` → stored + viewable.
+10. Frontend **`npm run build`** (`tsc -b && vite build`) clean; backend `npx tsc --noEmit` clean.
 
 ## Out of scope (later / other modules)
 

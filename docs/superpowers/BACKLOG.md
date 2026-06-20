@@ -180,14 +180,18 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   (item types: check / pass-fail / number+range / note / **per-item photo**) → recurring schedule
   (daily/weekly/monthly, skip-off-days toggle) targeting a **role**, in two modes: **per_person**
   (fan-out — every active role holder gets their own run, e.g. "clean your area") or **shared** (one
-  run any holder completes, e.g. weekly Mill-3 maintenance). Daily **generation + overdue sweep**
-  materializes runs (so a missed one is visible) and notifies via M2 (in-app + WhatsApp). Managers
-  get a compliance board + **insights** (completion rate, most-failed items, most-missed). Reuses
-  M3's `services/assignments` + due-sweep + status icons; consumes M2 `audienceUids`. **Introduces a
-  reusable photo capability on Firebase Storage** (client downscales → upload → store path; chosen
-  over base64-in-Mongo given Atlas M0 512 MB) — also wired into the **QM `qm_release_batch_code`
-  approval** form, and available to the other deferred photo spots (pouch/cleaning §6, sample-pouch
-  §packing tail-d) later. Build slices: (1) core loop, (2) photos+Storage+batchcode, (3) insights.
+  run any holder completes, e.g. weekly Mill-3 maintenance). Daily **generation + deadline sweep**
+  materializes runs (so a missed one is visible); `dueTime` = completion deadline → **PA announces
+  non-completion** (`checklist_overdue` → PA+WhatsApp+board) — *not* on every submit. Fill-out (items
+  by type + photo, pass/fail) → submit. **Review/coaching/rework loop:** managers/supervisor send a
+  **text or audio coaching note** (per-run, optional item pointer) + can mark **needs rework**; worker
+  **acknowledges → reopens → fixes → resubmits** (submission/reopen history). Managers get a compliance
+  board + **insights** (completion rate, most-failed, most-missed). Reuses M3 `services/assignments` +
+  due-sweep + status icons; consumes M2 `audienceUids`. **Introduces a reusable media capability on
+  Firebase Storage** (photo **+ audio** via `MediaRecorder`; client downscales → upload → store path;
+  over base64 given Atlas M0 512 MB) — also wired into the **QM `qm_release_batch_code` approval** form
+  + coaching audio, and available to other deferred photo spots later. Build slices: (1) core loop,
+  (2) media+Storage+batchcode, (3) coaching/rework loop, (4) insights.
   **Spec written:** `…-2026-06-20-routine-checklists-compliance-design.md`.
 - [ ] **M5 — Raw Materials Procurement + Inwarding + Lot Traceability.** **Parallel** raw-material
   models (reuse `Vendor` + `poPdf`; generalize `MaterialPO` with `kind:'raw'`). **Two layers:**

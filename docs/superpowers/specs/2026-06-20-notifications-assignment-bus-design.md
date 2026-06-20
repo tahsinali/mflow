@@ -77,8 +77,9 @@ dispatcher reads `routing[type].whatsapp`, the PA endpoint reads `.pa`, the aler
 | `ticket_assigned` — action item to you | — | ✓ owner | — | ✓ |
 | `ticket_due_soon` / `ticket_overdue` | — | ✓ owner (+mgr overdue) | overdue only | ✓ |
 | `checklist_assigned` | — | ✓ assignees | — | ✓ |
-| `checklist_overdue` — missed | — | ✓ assignee+mgr | ✓ | ✓ |
+| `checklist_overdue` — not done by deadline | ✓ | ✓ assignee+mgr | ✓ | ✓ |
 | `checklist_failure` | — | ✓ managers | ✓ | ✓ |
+| `checklist_coaching` — note to worker | — | ✓ worker | — | ✓ |
 | `rush_po` — rush order | optional | ✓ managers | ✓ | ✓ |
 | `stock_discrepancy` — grain neg/yield | — | ✓ managers | ✓ | ✓ |
 | `new_sku` / `needs_config` | — | ✓ managers | — | ✓ |
