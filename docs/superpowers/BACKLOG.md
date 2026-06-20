@@ -168,10 +168,19 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   WhatsApp); consumes M2's **user-level targeting** (`audienceUids`, now core M2 scope).
   Extracts a small shared `services/assignments` + due-sweep substrate that **M4** reuses.
   **Spec written:** `…-2026-06-20-action-item-ticketing-design.md`.
-- [ ] **M4 — Routine Checklists & Compliance.** *(NEW)* Template builder → calendar/recurrence
-  scheduling → assign to people → assignee fills out → status to managers → completion-rate /
-  improvement-area insights. Plant maintenance + hygiene routines (HACCP-adjacent). Uses M2 for
-  reminders. Shares the assignment/due/status base with M3.
+- [ ] **M4 — Routine Checklists & Compliance.** *(NEW)* **Template → Schedule → Run.** Builder
+  (item types: check / pass-fail / number+range / note / **per-item photo**) → recurring schedule
+  (daily/weekly/monthly, skip-off-days toggle) targeting a **role**, in two modes: **per_person**
+  (fan-out — every active role holder gets their own run, e.g. "clean your area") or **shared** (one
+  run any holder completes, e.g. weekly Mill-3 maintenance). Daily **generation + overdue sweep**
+  materializes runs (so a missed one is visible) and notifies via M2 (in-app + WhatsApp). Managers
+  get a compliance board + **insights** (completion rate, most-failed items, most-missed). Reuses
+  M3's `services/assignments` + due-sweep + status icons; consumes M2 `audienceUids`. **Introduces a
+  reusable photo capability on Firebase Storage** (client downscales → upload → store path; chosen
+  over base64-in-Mongo given Atlas M0 512 MB) — also wired into the **QM `qm_release_batch_code`
+  approval** form, and available to the other deferred photo spots (pouch/cleaning §6, sample-pouch
+  §packing tail-d) later. Build slices: (1) core loop, (2) photos+Storage+batchcode, (3) insights.
+  **Spec written:** `…-2026-06-20-routine-checklists-compliance-design.md`.
 - [ ] **M5 — Raw Materials Procurement + Inwarding.** Generate procurement POs for raw materials
   (grain + inputs) mirroring the packing-materials `MaterialPO` engine (order side); grain inwarding
   = receive side; generated PO reconciles against what is inwarded. **Pairs** the "Grain inwarding /
