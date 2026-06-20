@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts'
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts'
 import { apiGet } from '../api/client'
 
-interface ListLine { clientSku: string; productLabel?: string; grainVariety?: string | null; qty: number; unitPrice?: number | null }
+interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null }
 interface ListPo {
   _id: string; poNumber?: string; clientName?: string; status: string
   poExpiryDate?: string | null; deliveryDate?: string | null; createdAt?: string
@@ -51,17 +51,17 @@ export default function PoListPage() {
 
   // Consolidate every line across the filtered POs by raw client SKU.
   const { unitsData, revenueData, totalUnits, totalRevenue, unpricedUnits } = useMemo(() => {
-    const agg = new Map<string, { sku: string; units: number; revenue: number; priced: number }>()
+    const agg = new Map<string, { name: string; units: number; revenue: number; priced: number }>()
     for (const po of pos) for (const l of po.lines) {
-      const e = agg.get(l.clientSku) ?? { sku: l.clientSku, units: 0, revenue: 0, priced: 0 }
+      const e = agg.get(l.clientSku) ?? { name: l.shortLabel?.trim() || l.productLabel?.trim() || l.clientSku, units: 0, revenue: 0, priced: 0 }
       e.units += l.qty || 0
       if (typeof l.unitPrice === 'number') { e.revenue += (l.qty || 0) * l.unitPrice; e.priced += l.qty || 0 }
       agg.set(l.clientSku, e)
     }
     const rows = [...agg.values()]
     return {
-      unitsData: rows.filter(r => r.units > 0).map(r => ({ name: r.sku, value: r.units })).sort((a, b) => b.value - a.value),
-      revenueData: rows.filter(r => r.revenue > 0).map(r => ({ name: r.sku, value: Math.round(r.revenue) })).sort((a, b) => b.value - a.value),
+      unitsData: rows.filter(r => r.units > 0).map(r => ({ name: r.name, value: r.units })).sort((a, b) => b.value - a.value),
+      revenueData: rows.filter(r => r.revenue > 0).map(r => ({ name: r.name, value: Math.round(r.revenue) })).sort((a, b) => b.value - a.value),
       totalUnits: rows.reduce((s, r) => s + r.units, 0),
       totalRevenue: rows.reduce((s, r) => s + r.revenue, 0),
       unpricedUnits: rows.reduce((s, r) => s + (r.units - r.priced), 0),
@@ -109,7 +109,7 @@ export default function PoListPage() {
 
       {/* Charts */}
       {pos.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 [&>*]:min-w-0">
           <ChartCard title="By units (SKU mix)" data={unitsData} fmt={v => `${v.toLocaleString('en-IN')} units`} />
           <ChartCard title="By selling value" data={revenueData} fmt={v => inr(v)}
             footer={unpricedUnits > 0 ? `${unpricedUnits.toLocaleString('en-IN')} units have no price — excluded` : undefined} />
@@ -136,6 +136,21 @@ export default function PoListPage() {
   )
 }
 
+// Slice labels (product name + share) on the pie itself — replaces the cluttered legend.
+// Tiny slices are skipped so labels don't collide.
+const RAD = Math.PI / 180
+function sliceLabel({ cx, cy, midAngle, outerRadius, name, percent }: any) {
+  if (percent < 0.04) return null
+  const r = outerRadius + 12
+  const x = cx + r * Math.cos(-midAngle * RAD)
+  const y = cy + r * Math.sin(-midAngle * RAD)
+  return (
+    <text x={x} y={y} fill="#374151" fontSize={10} textAnchor={x > cx ? 'start' : 'end'} dominantBaseline="central">
+      {name} {(percent * 100).toFixed(0)}%
+    </text>
+  )
+}
+
 function ChartCard({ title, data, fmt, footer }: {
   title: string; data: { name: string; value: number }[]; fmt: (v: number) => string; footer?: string
 }) {
@@ -145,14 +160,14 @@ function ChartCard({ title, data, fmt, footer }: {
       {data.length === 0 ? (
         <p className="text-xs text-gray-400 py-8 text-center">No data.</p>
       ) : (
-        <div style={{ height: 240 }}>
-          <ResponsiveContainer width="100%" height="100%">
+        <div>
+          <ResponsiveContainer width="100%" height={300} minHeight={300}>
             <PieChart>
-              <Pie data={data} dataKey="value" nameKey="name" innerRadius={45} outerRadius={75} paddingAngle={1}>
+              <Pie data={data} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90}
+                paddingAngle={1} label={sliceLabel} labelLine={{ stroke: '#d1d5db' }} isAnimationActive={false}>
                 {data.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
               </Pie>
               <Tooltip formatter={(v) => fmt(Number(v))} />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
             </PieChart>
           </ResponsiveContainer>
         </div>

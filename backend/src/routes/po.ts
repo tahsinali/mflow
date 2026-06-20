@@ -149,10 +149,17 @@ router.get('/list', requireAuth, async (req, res) => {
     if (to && !isNaN(to.getTime())) { to.setHours(23, 59, 59, 999); q.poExpiryDate.$lte = to }
   }
   const drafts = await PoDraft.find(q).sort({ poExpiryDate: -1, createdAt: -1 }).limit(200)
+
+  // Join the curated floor-facing short labels (ClientSkuMapping.shortLabel) keyed by clientSku.
+  const skus = [...new Set(drafts.flatMap(d => (d.get('lines') as any[]).map(l => l.clientSku)))]
+  const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel')
+  const shortBySku = new Map<string, string>()
+  for (const m of maps) { const s = m.get('shortLabel'); if (s) shortBySku.set(m.get('clientSku'), s) }
+
   res.json(drafts.map(d => {
     const lines = (d.get('lines') as any[]).map(l => ({
-      clientSku: l.clientSku, productLabel: l.productLabel, grainVariety: l.grainVariety,
-      qty: l.qty, unitPrice: l.unitPrice ?? null,
+      clientSku: l.clientSku, productLabel: l.productLabel, shortLabel: shortBySku.get(l.clientSku) ?? null,
+      grainVariety: l.grainVariety, qty: l.qty, unitPrice: l.unitPrice ?? null,
     }))
     const totalUnits = lines.reduce((s, l) => s + (l.qty || 0), 0)
     const totalRevenue = lines.reduce((s, l) => s + (l.qty || 0) * (l.unitPrice || 0), 0)
