@@ -13,9 +13,10 @@ import { reconcile } from '../services/grnReconcile'
 import { pdfHash } from '../services/poDedup'
 
 const router = Router()
-const DISPATCH_ROLES = ['packer', 'dispatcher']
+// Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
+const CHALLAN_ROLES = ['packer', 'dispatcher', 'ops_manager', 'plant_manager']
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
-const canDispatch = (res: any) => DISPATCH_ROLES.some(r => hasRole(res, r))
+const canOperate = (res: any) => CHALLAN_ROLES.some(r => hasRole(res, r))
 const canManage = (res: any) => MANAGER_ROLES.some(r => hasRole(res, r))
 
 // Packed jobs not yet fully dispatched — candidates for a new challan. Single-client filter optional.
@@ -31,7 +32,7 @@ router.get('/eligible', requireAuth, async (req, res) => {
 
 // Create a draft challan from a set of same-client jobs (one line per job; price/tax carried from job).
 router.post('/', requireAuth, async (req, res) => {
-  if (!canDispatch(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const jobIds: string[] = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : []
   if (jobIds.length === 0) return res.status(400).json({ error: 'no_jobs' })
@@ -62,7 +63,7 @@ router.post('/', requireAuth, async (req, res) => {
 
 // List challans (most recent first).
 router.get('/', requireAuth, async (_req, res) => {
-  if (!canDispatch(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const items = await Challan.find({ orgId: res.locals.orgId }).sort({ updatedAt: -1 }).limit(200)
   res.json(items)
 })
@@ -76,7 +77,7 @@ router.get('/discrepancies', requireAuth, async (_req, res) => {
 
 // One challan.
 router.get('/:id', requireAuth, async (req, res) => {
-  if (!canDispatch(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!c) return res.status(404).json({ error: 'not_found' })
   res.json(c)
@@ -84,7 +85,7 @@ router.get('/:id', requireAuth, async (req, res) => {
 
 // Edit a draft: shipment logistics + per-line dispatched qty and inline price fallback (PO-less jobs).
 router.patch('/:id', requireAuth, async (req, res) => {
-  if (!canDispatch(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
   const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'draft' })
   if (!c) return res.status(404).json({ error: 'not_found' })
   const b = req.body ?? {}
@@ -109,7 +110,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 
 // Dispatch a draft: assign numbers, set GST mode, flip jobs, complete dispatch tasks. Atomic-ish.
 router.post('/:id/dispatch', requireAuth, async (req, res) => {
-  if (!canDispatch(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const c = await Challan.findOne({ _id: req.params.id, orgId, status: 'draft' })
   if (!c) return res.status(404).json({ error: 'not_found' })
@@ -158,7 +159,7 @@ router.get('/:id/invoice.pdf', requireAuth, async (req, res) => {
 
 // Upload the client's GRN PDF → parse received qty → reconcile vs dispatched qty + invoiced value.
 router.post('/:id/grn', requireAuth, async (req, res) => {
-  if (!canDispatch(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const c = await Challan.findOne({ _id: req.params.id, orgId })
   if (!c) return res.status(404).json({ error: 'not_found' })
