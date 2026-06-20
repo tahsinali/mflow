@@ -1,0 +1,59 @@
+import mongoose from 'mongoose'
+
+// A shipment to one client: anchors the delivery-challan PDF, the tax-invoice PDF, and GRN
+// reconciliation. Price/tax are snapshotted onto lines at dispatch so issued invoices are immutable.
+const ChallanLineSchema = new mongoose.Schema({
+  jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob', required: true },
+  clientSku: String,
+  productLabel: String,
+  batchCode: String,
+  packSizeGrams: Number,
+  dispatchedUnits: { type: Number, required: true },
+  dispatchedCartons: Number,
+  dispatchedWeightKg: Number,
+  unitSellPrice: Number,
+  hsn: String,
+  gstRate: Number,
+  coo: String,
+}, { _id: false })
+
+const ReconLineSchema = new mongoose.Schema({
+  challanLineIndex: Number,
+  dispatchedUnits: Number,
+  receivedUnits: Number,
+  qtyStatus: { type: String, enum: ['match', 'short', 'excess', 'not_received'] },
+  invoicedValue: Number,
+  receivedValue: Number,
+  valueVariance: Number,
+}, { _id: false })
+
+const ChallanSchema = new mongoose.Schema({
+  orgId: { type: String, required: true, index: true },
+  clientGstin: { type: String, required: true },
+  clientName: String,
+  challanNo: String,   // assigned at dispatch
+  invoiceNo: String,   // assigned at dispatch
+  driverName: String, driverPhone: String, truckPlate: String, insuranceNo: String, receiverPhone: String,
+  gstMode: { type: String, enum: ['intra', 'inter'] },
+  lines: { type: [ChallanLineSchema], default: [] },
+  status: { type: String, enum: ['draft', 'dispatched', 'reconciled', 'discrepancy'], default: 'draft' },
+  grn: {
+    uploadedAt: Date,
+    fileHash: String,
+    parsedLines: [{ clientSku: String, batchCode: String, receivedQty: Number, damagedQty: Number, rejectedQty: Number, _id: false }],
+    reconciliation: {
+      lines: { type: [ReconLineSchema], default: undefined },
+      totalInvoiced: Number,
+      totalReceivedValue: Number,
+      totalValueVariance: Number,
+      hasDiscrepancy: Boolean,
+    },
+  },
+  dispatchedBy: String,
+  dispatchedAt: Date,
+  createdBy: { type: String, required: true },
+  isTest: { type: Boolean, default: true, index: true },
+}, { timestamps: true })
+
+ChallanSchema.index({ orgId: 1, status: 1 })
+export default mongoose.model('Challan', ChallanSchema)

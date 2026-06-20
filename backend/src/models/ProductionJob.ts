@@ -57,6 +57,9 @@ const ProductionJobSchema = new mongoose.Schema({
   closedReason: String,
   closedBy: String,
   closedAt: Date,
+  // M6 dispatch: a job reaches 'dispatched' only via a dispatched Challan.
+  dispatchState: { type: String, enum: ['not_dispatched', 'partially_dispatched', 'dispatched'], default: 'not_dispatched' },
+  challanId: { type: mongoose.Schema.Types.ObjectId, ref: 'Challan' },
 }, { timestamps: true })
 
 export default mongoose.model('ProductionJob', ProductionJobSchema)
