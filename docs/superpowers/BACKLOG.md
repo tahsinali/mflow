@@ -185,11 +185,22 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   approval** form, and available to the other deferred photo spots (pouch/cleaning §6, sample-pouch
   §packing tail-d) later. Build slices: (1) core loop, (2) photos+Storage+batchcode, (3) insights.
   **Spec written:** `…-2026-06-20-routine-checklists-compliance-design.md`.
-- [ ] **M5 — Raw Materials Procurement + Inwarding.** Generate procurement POs for raw materials
-  (grain + inputs) mirroring the packing-materials `MaterialPO` engine (order side); grain inwarding
-  = receive side; generated PO reconciles against what is inwarded. **Pairs** the "Grain inwarding /
-  inventory module" item below with the new raw-materials-PO half. Needs the **price catalogue**
-  prerequisite (§0 follow-up).
+- [ ] **M5 — Raw Materials Procurement + Inwarding + Lot Traceability.** **Parallel** raw-material
+  models (reuse `Vendor` + `poPdf`; generalize `MaterialPO` with `kind:'raw'`). **Two layers:**
+  `RawMaterial` catalog (price: unit cost/HSN/GST/COO — **lands the procurement-side price
+  catalogue** → real PO totals/tax; seeded from variety set + manual + **auto-create on first
+  inwarding**) vs **`GrainLot`** (per-delivery batch, qty + QC + status). Append-only
+  `RawMaterialLedger` (on-hand + lot-remaining derived). **Inwarding** (PO-linked or standalone) with
+  QC (+M4 photo) creates lots; QC hold → quarantined. **Full lot-level traceability** captured at the
+  existing **`qm_grain_inspection`** gate (QM picks active lot from dropdown **or creates inline** —
+  inspection readings become the lot QC); **auto-debit at `miller_milling`** completion
+  (`milledTotalKg`, FEFO) → lot draws down → auto-exhaust at ~0 / manual close-with-write-off /
+  flag-on-negative. Forward+backward recall (lot↔batch code). **Period + per-variety yield**
+  reconciliation (grain in vs flour+choker from `siever_log_choker`); per-job reconciliation stays
+  the separate Ops item below. Low-stock → M3 reorder action item. **Pairs** the "Grain inwarding /
+  inventory module" item below. Build slices: (1) catalog+PO, (2) inwarding+lots+stock, (3) lot
+  capture+consumption+traceability, (4) yield. **Spec written:**
+  `…-2026-06-20-raw-materials-procurement-inwarding-design.md`.
 - [ ] **M6 — Dispatch Documents & GRN Reconciliation.** Generate the customer dispatch PO/document
   at dispatch time (sent with the shipment) → ingest the returned GRN → cross-check GRN vs dispatch
   doc → **flag mismatches**. **Absorbs** packing→dispatch tail items "(a) invoice PDF" + "(b) GRN
