@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 
-export interface ParsedPoLine { clientSku: string; description: string; qty: number; hsn?: string | null; unitPrice?: number | null }
+export interface ParsedPoLine { clientSku: string; description: string; qty: number; hsn?: string | null; unitPrice?: number | null; gstRate?: number | null }
 export interface ParsedPo {
   poNumber: string
   clientName: string   // the BUYER (FirstClub / NOICE), not the vendor (MillStory/Rainier)
@@ -27,8 +27,9 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
             "unitPrice": number|null, // per-UNIT price the buyer pays (the "Unit Price"/"Unit Cost"/"Rate"/"MRP" column), exclusive of tax if both shown; null if absent. NOT the line total.
-            "hsn": string|null}]}
-Dates may be ISO ("2026-06-15") or like "Jun 17, 2026" — normalise to YYYY-MM-DD. Extract unitPrice as a plain number (strip currency symbols/commas); leave tax columns out.`
+            "hsn": string|null,
+            "gstRate": number|null}]}  // the line's GST rate as a percent (e.g. 5, 12, 18) — sum of CGST%+SGST%, or the IGST%; null if absent
+Dates may be ISO ("2026-06-15") or like "Jun 17, 2026" — normalise to YYYY-MM-DD. Extract unitPrice as a plain number (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
 
   const resp = await client.messages.create({
     model: 'claude-opus-4-8',
@@ -47,6 +48,8 @@ Dates may be ISO ("2026-06-15") or like "Jun 17, 2026" — normalise to YYYY-MM-
   const parsed = JSON.parse(json) as ParsedPo
   parsed.lines = (parsed.lines ?? [])
     .filter(l => l && l.clientSku && Number.isFinite(l.qty))
-    .map(l => ({ ...l, unitPrice: Number.isFinite(l.unitPrice as number) && (l.unitPrice as number) >= 0 ? Number(l.unitPrice) : null }))
+    .map(l => ({ ...l,
+      unitPrice: Number.isFinite(l.unitPrice as number) && (l.unitPrice as number) >= 0 ? Number(l.unitPrice) : null,
+      gstRate: Number.isFinite(l.gstRate as number) && (l.gstRate as number) >= 0 ? Number(l.gstRate) : null }))
   return parsed
 }

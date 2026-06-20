@@ -30,6 +30,11 @@ const ProductionJobSchema = new mongoose.Schema({
   clientName: String,
   poNumber: String,
   clientSku: String,
+  clientGstin: String,          // from the PO header — enables single-client challan filtering (M6)
+  unitSellPrice: { type: Number },  // from the PO line; null for PO-less manual jobs (M6 invoice)
+  hsn: { type: String },
+  gstRate: { type: Number },        // percent
+  coo: { type: String, default: 'India' },
   grainVariety: String,
   materialLots: [{
     materialLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialLot' },
