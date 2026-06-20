@@ -56,6 +56,9 @@ router.post('/', requireAuth, async (req, res) => {
   }
 })
 
+// ⚠️ '/:id' captures any single-segment PATCH (PATCH /<x>). Declare any literal single-segment
+// PATCH route (e.g. PATCH /settings) ABOVE this line, or Express routes it here instead.
+// See the mill-check-interval shadowing bug (millRuns.ts /config) for what this breaks.
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {

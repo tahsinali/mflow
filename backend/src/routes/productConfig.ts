@@ -14,6 +14,9 @@ router.get('/', requireAuth, async (_req, res) => {
   res.json(configs)
 })
 
+// ⚠️ '/:productKey' (here + the POST below) captures ANY single-segment GET/POST (/<x>). Declare any
+// literal single-segment route (e.g. GET /summary) ABOVE these, or it'll be read as productKey="summary".
+// See the mill-check-interval shadowing bug (millRuns.ts /config) for what this breaks.
 // Get one product's config (used by Label Drums); 404 if unset
 router.get('/:productKey', requireAuth, async (req, res) => {
   const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
