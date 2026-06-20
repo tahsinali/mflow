@@ -4,6 +4,7 @@ import { apiGet, apiPatch, apiPost } from '../api/client'
 
 interface Line {
   clientSku: string; description?: string; qty: number; unitPrice?: number | null
+  hsn?: string | null; gstRate?: number | null
   grainVariety: string | null; productLabel?: string; packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'; productionMode: 'in_house' | 'outsourced' | 'repack'
   isNewSku?: boolean
@@ -96,6 +97,10 @@ export default function PoReviewPage() {
               onChange={e => editLine(i, { packSizeGrams: Number(e.target.value) })} placeholder="pack g" />
             <input className={inp} type="number" step="0.01" value={l.unitPrice ?? ''} disabled={created}
               onChange={e => editLine(i, { unitPrice: e.target.value === '' ? null : Number(e.target.value) })} placeholder="₹ unit price" />
+            <input className={inp} value={l.hsn ?? ''} disabled={created}
+              onChange={e => editLine(i, { hsn: e.target.value || null })} placeholder="HSN" />
+            <input className={inp} type="number" step="0.01" value={l.gstRate ?? ''} disabled={created}
+              onChange={e => editLine(i, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} placeholder="GST %" />
             <select className={inp} value={l.packForm} disabled={created} onChange={e => editLine(i, { packForm: e.target.value as Line['packForm'] })}>
               {FORMS.map(f => <option key={f} value={f}>{f}</option>)}
             </select>
