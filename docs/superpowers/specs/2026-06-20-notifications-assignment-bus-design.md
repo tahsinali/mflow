@@ -43,7 +43,10 @@ TTS** (the PA TTS step is built behind an interface so this drops in without rew
 - **Transport:** **WATI** (the account already exists), behind a swappable `NotificationChannel`
   interface. Business-initiated sends use a **pre-approved WATI template** (24h-session rule).
 - **Dispatch model:** **outbox + dispatcher** (reliable; retry; audit), not synchronous-in-`emitFlag`.
-- **In-app feed:** reuse `SystemFlag` + `/api/flags` as-is; the feed is new FE only.
+- **In-app feed:** reuse `SystemFlag` + `/api/flags`; the feed is new FE only.
+- **Targeting:** the bus supports **both role-level (`audience`) and user-level (`audienceUids`)**
+  targeting, via a generalized `flagVisibleTo(flag, uid, roles)`. (Core M2 scope so M3/M4's
+  individual-targeted notifications need no later bus retrofit.)
 - **User identity:** add `phone` + `whatsappOptIn` to `User` (+ Users admin UI).
 - **PA:** a single dedicated **PA-station page** (`/pa`) on the device paired to the BT speaker
   pulls PA-eligible flags and speaks them; **announce-once** via an atomic claim. TTS = **browser
@@ -88,15 +91,18 @@ WhatsApp channel reliable.
   `payload:{ jobId, roleRequired, stage }`. The message doubles as the in-app text and the WATI
   template variables.
 
-### 2. SystemFlag changes — `models/SystemFlag.ts`
+### 2. SystemFlag + visibility changes — `models/SystemFlag.ts`, `services/flags.ts`
+- Add `audienceUids: { type: [String], default: [] }` — **user-level targeting** alongside the
+  existing role-level `audience`. A flag may target roles, specific uids, or both. (Role-only
+  producers leave it empty; M3/M4 set it to specific owners/watchers/assignees.)
 - Add `notifyDispatched: { type: Boolean, default: false }` (the dispatcher's "already fanned out"
   marker; in-app consumers ignore it).
 - Add `paAnnouncedAt: Date` + `paAnnouncedBy: String` (the PA station's "spoken once" claim; unset =
   not yet announced).
-- No other shape change here — `audience`, `severity`, `payload`, status lifecycle all reused.
-  (**Note:** M3 adds **user-level targeting** — an `audienceUids: [String]` field + a generalized
-  `flagVisibleTo(flag, uid, roles)` + dispatcher/PA resolving those uids — so the bus serves both
-  role- and individual-targeted notifications. Fold that into the bus when building M2/M3.)
+- **Generalize visibility:** replace `flagVisibleToRole(audience, role)` with
+  `flagVisibleTo(flag, uid, roles)` = managers see all **OR** `uid ∈ flag.audienceUids` **OR** some
+  `role` matches `flag.audience`/`'common'`. The `/api/flags` filter uses the new signature.
+- `severity`, `payload`, status lifecycle all reused unchanged.
 
 ### 3. In-app feed consumer — frontend (in the M1 shell)
 - `components/NotificationBell.tsx` in the `AppShell` top bar: badge = count of open flags from
@@ -104,7 +110,8 @@ WhatsApp channel reliable.
 - `components/NotificationFeed.tsx`: list of role-visible open flags (newest first), each with
   Acknowledge / Resolve calling the existing `POST /api/flags/:id/{acknowledge,resolve}`. Poll on an
   interval (e.g., 30s) — no websockets in v1.
-- Reuses existing endpoints + `flagVisibleToRole`; **no backend route changes** for the in-app path.
+- Reuses existing endpoints + the generalized `flagVisibleTo` (so a user sees both role-targeted and
+  uid-targeted flags); **no backend route changes** for the in-app path.
 
 ### 4. Outbox — `models/NotificationDelivery.ts` (new)
 One row per (flag → recipient), the WhatsApp audit/retry record:
@@ -126,8 +133,10 @@ Index `{ orgId, status }`. Unique `{ flagId, toUid }` so re-sweeps never double-
 - `dispatchPendingNotifications()` sweep:
   1. Find SystemFlags where `notifyDispatched=false` and `type ∈ WHATSAPP_TYPES` (config allowlist,
      starts with `['task_ready']`; managers' RUSH/critical can be added later).
-  2. For each: resolve audience → `User.find({ orgId, isActive:true, whatsappOptIn:true, phone, roles ∈ audience })`
-     (managers always included for manager-eligible types, mirroring `flagVisibleToRole`).
+  2. For each: resolve recipients = **union of** role-targeted users
+     (`User.find({ orgId, isActive:true, whatsappOptIn:true, phone, roles ∈ audience })`) **and**
+     uid-targeted users (`audienceUids` → those users, same active/opt-in/phone gating), deduped by
+     uid. Managers included for manager-eligible types, mirroring `flagVisibleTo`.
   3. Upsert `NotificationDelivery` rows (unique `{flagId,toUid}`), then mark flag `notifyDispatched=true`.
   4. Send all `pending`/`failed`(<maxAttempts) deliveries via `NotificationChannel.send()`; on success
      `status:'sent', sentAt`; on failure `status:'failed', attempts++, lastError`. Bounded retry
@@ -207,7 +216,8 @@ the row `failed`; the next sweep retries.
 
 ## Boundaries (isolation check)
 
-`taskEngine.markTaskReady` (producer + dedupe) · `SystemFlag` (event, unchanged shape) ·
+`taskEngine.markTaskReady` (producer + dedupe) · `SystemFlag` + `flagVisibleTo` (event + role/uid
+targeting) ·
 `NotificationFeed`/`Bell` (in-app consumer, FE-only) · `NotificationDelivery` (outbox) ·
 `notificationDispatcher` (fan-out + retry) · `NotificationChannel`/`watiChannel` (transport, swappable) ·
 `PaStationPage`/`speechQueue`/`SpeechEngine` (PA consumer, FE-only) · `Organization.breakSchedule`
@@ -224,19 +234,22 @@ Backend assertion suites (repo style; add to `npm test`):
 3. **Idempotency/retry:** re-running the sweep doesn't duplicate deliveries; a forced send failure
    marks `failed`+`attempts`, and a subsequent sweep retries up to the cap then stops.
 4. **WATI client mocked** (no live send in tests).
-5. **PA claim:** `POST /api/flags/:id/pa-announced` succeeds once and 404s on the second call
+5. **Targeting:** a flag with `audienceUids:[u]` is visible to `u` (and to managers) but not to an
+   unrelated role user; the dispatcher resolves `u` as a WhatsApp recipient (union with role-targeted
+   users, deduped).
+6. **PA claim:** `POST /api/flags/:id/pa-announced` succeeds once and 404s on the second call
    (speak-once); `GET /api/flags/pa` returns only PA-eligible, unannounced, org-scoped flags.
 
 Manual / live:
-6. `check:wati` passes; send one real `task_ready` to a test number via the approved template.
-7. In-app: log in as the target role → bell badge appears → feed lists it → Acknowledge/Resolve works
+7. `check:wati` passes; send one real `task_ready` to a test number via the approved template.
+8. In-app: log in as the target role → bell badge appears → feed lists it → Acknowledge/Resolve works
    and the badge updates.
-8. **PA:** open `/pa` on a device paired to the BT speaker → tap Start PA → trigger a `task_ready` →
+9. **PA:** open `/pa` on a device paired to the BT speaker → tap Start PA → trigger a `task_ready` →
    hear it spoken once through the speaker, screen shows the text; reload the page → it is not
    re-spoken.
-9. **Break chime:** set tea/lunch times a minute ahead in `/admin` → the PA station plays the clip at
+10. **Break chime:** set tea/lunch times a minute ahead in `/admin` → the PA station plays the clip at
    the boundary, exactly once.
-10. `npx tsc --noEmit` clean both ends.
+11. `npx tsc --noEmit` clean both ends.
 
 ## Out of scope (later M2 slices / other modules)
 

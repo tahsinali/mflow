@@ -157,14 +157,15 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   later slice. Becomes shared infra for M3 + M4. **Absorbs** the "Notification bus + PA/TTS
   (consumer side)" item below. Transport = **WATI** (account exists), behind a swappable
   `NotificationChannel`; **outbox + dispatcher** for reliable delivery; work-unit-ready producer
-  deduped per `(job, role)`. **PA now in-scope:** dedicated `/pa` station page → browser TTS
+  deduped per `(job, role)`. Bus supports **both role- and user-level targeting** (`audienceUids` +
+  `flagVisibleTo`) so M3/M4 individual notifications need no retrofit. **PA now in-scope:** dedicated `/pa` station page → browser TTS
   (English v1, `SpeechEngine` interface for multilingual later) through a Bluetooth speaker,
   announce-once via atomic claim; same station plays a **break/lunch chime** at org-configured
   tea/lunch times. **Spec written:** `…-2026-06-20-notifications-assignment-bus-design.md`.
 - [ ] **M3 — Action-Item Ticketing.** *(NEW)* Lightweight tickets: `TKT-#` short id, title, **owner
   + watchers**, due date, status icon (open/in_progress/blocked/done/cancelled), update/comment
   thread. **Anyone creates/assigns.** Assignment + **due-soon/overdue sweep** notify via M2 (in-app +
-  WhatsApp). Requires a **bus extension: user-level `audienceUids`** on `SystemFlag` (fold into M2).
+  WhatsApp); consumes M2's **user-level targeting** (`audienceUids`, now core M2 scope).
   Extracts a small shared `services/assignments` + due-sweep substrate that **M4** reuses.
   **Spec written:** `…-2026-06-20-action-item-ticketing-design.md`.
 - [ ] **M4 — Routine Checklists & Compliance.** *(NEW)* Template builder → calendar/recurrence

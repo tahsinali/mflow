@@ -32,18 +32,13 @@ WhatsApp). Deliberately lean — not Jira.
 - **Short ID:** `TKT-####` via the existing `Counter` (new `assignTicketId` in `services/shortId.ts`).
 - **Optional:** priority (low/normal/high), link to a related entity (job/PO/equipment).
 
-## Bus extension (needed by M3; fold into M2)
+## Bus dependency (provided by M2 — user-level targeting)
 
-M2's `SystemFlag` targets **roles** (`audience[]` + `flagVisibleToRole`). Tickets target
-**individuals**. So extend the bus (one place, reused by M3 + M4):
-- `SystemFlag`: add `audienceUids: { type: [String], default: [] }`.
-- Visibility: generalize `flagVisibleToRole(audience, role)` → `flagVisibleTo(flag, uid, roles)` =
-  managers see all **OR** `uid ∈ audienceUids` **OR** role matches `audience`/`common`. Update the
-  `/api/flags` filter accordingly.
-- Dispatcher (WhatsApp) + PA: resolve recipients from `audienceUids` directly (those specific users),
-  in addition to the existing role resolution.
-This is a small, general capability; it belongs in the M2 bus and is listed here as M3's hard
-dependency.
+Tickets target **individuals**, not roles. **User-level targeting is now core M2 scope** (resolved):
+M2's `SystemFlag` carries `audienceUids: [String]`, visibility is `flagVisibleTo(flag, uid, roles)`,
+and the WhatsApp dispatcher + PA resolve `audienceUids` directly. M3 simply **consumes** this — it
+sets `audienceUids` to the owner/watchers/assignees when it emits flags. No bus retrofit required;
+M3 must be built on (or after) the M2 bus that includes this.
 
 ## Data model — `models/Ticket.ts` (new)
 
