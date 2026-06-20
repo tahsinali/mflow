@@ -13,7 +13,7 @@ export interface VarietyRun {
   laterKg: number // sum of qty for contributing jobs with deadline beyond NEAR_DAYS
   daySplit: { label: string; kg: number }[] // e.g. [{label:'today',kg:80},{label:'tomorrow',kg:50},{label:'+2 days',kg:70}]
   soonestDeadline: number // ms timestamp of the earliest contributing deadline
-  orders: { product: string; clientName?: string; qty: number; deadline: number; shortId?: string }[] // for the expandable "N orders" list
+  orders: { product: string; skuShortLabel?: string; clientName?: string; qty: number; deadline: number; shortId?: string }[] // for the expandable "N orders" list
 }
 
 // Midnight (local) of the day containing `ms`.
@@ -121,6 +121,7 @@ export function groupByVariety(tasks: Task[]): VarietyRun[] {
     // 5. One order entry per contributing job.
     const orders = sorted.map((task) => ({
       product: task.jobId?.product ?? '',
+      skuShortLabel: task.jobId?.skuShortLabel,
       clientName: task.jobId?.clientName,
       qty: jobQty(task),
       deadline: jobDeadline(task),

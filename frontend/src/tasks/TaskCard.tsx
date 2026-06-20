@@ -126,7 +126,7 @@ export default function TaskCard({ task, onComplete, merged = false, mergedJobId
             {job?.shortId && (
               <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{job.shortId}</span>
             )}
-            <span className="text-xs text-gray-400">{product}{job?.clientName ? ` ${job.clientName}` : ''}</span>
+            <span className="text-xs text-gray-400">{job?.skuShortLabel || product}{job?.clientName ? ` ${job.clientName}` : ''}</span>
           </div>
           {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>

@@ -186,7 +186,7 @@ export default function TaskQueue() {
                   <div key={task._id} className="space-y-3">
                     {showHeader && (
                       <div className="flex items-center gap-2 pt-1">
-                        <span className="text-xs font-semibold text-gray-600">{task.jobId?.product}{task.jobId?.clientName ? ` ${task.jobId.clientName}` : ''}</span>
+                        <span className="text-xs font-semibold text-gray-600">{task.jobId?.skuShortLabel || task.jobId?.product}{task.jobId?.clientName ? ` ${task.jobId.clientName}` : ''}</span>
                         {task.jobId?.priority === 'urgent' && (
                           <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
                         )}
@@ -221,7 +221,7 @@ export default function TaskQueue() {
                           {t.jobId?.shortId && (
                             <span className="font-mono text-xs font-extrabold px-1.5 py-0.5 rounded" style={{ background: rvs.idBg, color: rvs.idText }}>{t.jobId.shortId}</span>
                           )}
-                          <span className="text-xs text-gray-400">{t.jobId?.product}{t.jobId?.clientName ? ` ${t.jobId.clientName}` : ''}</span>
+                          <span className="text-xs text-gray-400">{t.jobId?.skuShortLabel || t.jobId?.product}{t.jobId?.clientName ? ` ${t.jobId.clientName}` : ''}</span>
                         </div>
                         <p className="text-sm font-medium text-gray-700">{TASK_DISPLAY[t.taskType] ?? t.taskType}</p>
                       </div>

@@ -10,6 +10,7 @@ export interface Task {
     clientName?: string; expiryDate?: string; deliveryDeadline?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
     clientSku?: string
+    skuShortLabel?: string  // curated short name from ClientSkuMapping; preferred over `product` on cards
     milledTotalKg?: number
     packedUnits?: number; cartonCount?: number; packedTotalKg?: number
     rushClamped?: boolean

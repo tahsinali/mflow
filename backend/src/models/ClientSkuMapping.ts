@@ -10,6 +10,7 @@ const ClientSkuMappingSchema = new mongoose.Schema({
   clientSku: { type: String, required: true },    // 'SKU252911252' | '783207'
   grainVariety: { type: String, default: null },  // FK ProductConfig.productKey; null = non-milled
   productLabel: { type: String, required: true }, // 'Sharbati 1kg Pouch'
+  shortLabel: { type: String },                   // floor-facing short label for task cards, e.g. 'Sharb 1kg'
   packSizeGrams: { type: Number },
   packForm: { type: String, enum: ['pouch', 'jar', 'carton'], default: 'pouch' },
   productionMode: { type: String, enum: ['in_house', 'outsourced', 'repack'], default: 'in_house' },

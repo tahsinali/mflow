@@ -126,7 +126,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
               <div key={i} className="flex justify-between py-1 border-b border-gray-100 last:border-0">
                 <span className="text-gray-700">
                   {o.shortId && <span className="font-mono font-bold mr-1" style={{ color: vs.idText }}>{o.shortId}</span>}
-                  {o.product}{o.clientName ? ` ${o.clientName}` : ''}
+                  {o.skuShortLabel || o.product}{o.clientName ? ` ${o.clientName}` : ''}
                 </span>
                 <span className="text-gray-400">{o.qty} kg · {od}</span>
               </div>

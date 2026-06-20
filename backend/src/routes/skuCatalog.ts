@@ -25,6 +25,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
   const set: Record<string, unknown> = {}
   if (typeof b.grainVariety === 'string' || b.grainVariety === null) set.grainVariety = b.grainVariety
   if (typeof b.productLabel === 'string' && b.productLabel.trim()) set.productLabel = b.productLabel.trim()
+  if (typeof b.shortLabel === 'string') set.shortLabel = b.shortLabel.trim()   // '' clears it
   if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) set.packSizeGrams = n }
   if (FORMS.includes(b.packForm)) set.packForm = b.packForm
   if (MODES.includes(b.productionMode)) set.productionMode = b.productionMode

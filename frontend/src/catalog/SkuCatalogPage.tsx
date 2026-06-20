@@ -9,6 +9,7 @@ interface Mapping {
   clientSku: string
   grainVariety: string | null
   productLabel: string
+  shortLabel?: string
   packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'
   productionMode: 'in_house' | 'outsourced' | 'repack'
@@ -71,6 +72,7 @@ export default function SkuCatalogPage() {
             : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700">confirmed</span>}
         </div>
         <input className={`${inp} w-full mt-2`} value={v.productLabel ?? ''} onChange={e => edit(m._id, { productLabel: e.target.value })} placeholder="Product label" />
+        <input className={`${inp} w-full mt-2`} value={v.shortLabel ?? ''} onChange={e => edit(m._id, { shortLabel: e.target.value })} placeholder="Short label for task cards (e.g. Sharb 1kg)" />
         <div className="grid grid-cols-2 gap-2 mt-2">
           <input className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })} placeholder="grainVariety (blank = non-milled)" />
           <input className={inp} type="number" value={v.packSizeGrams ?? ''} onChange={e => edit(m._id, { packSizeGrams: Number(e.target.value) })} placeholder="pack size (g)" />

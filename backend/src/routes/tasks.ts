@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
+import ClientSkuMapping from '../models/ClientSkuMapping'
 import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 
@@ -8,6 +9,22 @@ const router = Router()
 
 // Dispatch is claimable by either packer or dispatcher (the packing team also dispatches).
 const DISPATCH_ROLES = ['packer', 'dispatcher']
+
+// Attach each populated job's curated SKU short label (ClientSkuMapping.shortLabel, keyed by
+// clientSku) so task cards can show a concise name instead of the long `product` string.
+// Read-time join (not denormalized) so admin edits to a short label reflect immediately.
+export async function withSkuShortLabel(orgId: string, tasks: any[]): Promise<any[]> {
+  const skus = [...new Set(tasks.map(t => t.jobId?.clientSku).filter(Boolean))]
+  if (!skus.length) return tasks.map(t => t.toObject())
+  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel')
+  const bySku = new Map<string, string>()
+  for (const m of maps) { const s = m.get('shortLabel'); if (s) bySku.set(m.get('clientSku'), s) }
+  return tasks.map(t => {
+    const o = t.toObject()
+    if (o.jobId?.clientSku && bySku.has(o.jobId.clientSku)) o.jobId.skuShortLabel = bySku.get(o.jobId.clientSku)
+    return o
+  })
+}
 export function canDoTask(roles: string[], task: { roleRequired: string; taskType: string }): boolean {
   if (roles.includes(task.roleRequired)) return true
   if (task.taskType === 'dispatcher_dispatch' && roles.some(r => DISPATCH_ROLES.includes(r))) return true
@@ -26,7 +43,7 @@ router.get('/my', requireAuth, async (req, res) => {
     status: { $in: ['ready', 'in_progress'] },
     ...roleFilter,
   } as any).populate('jobId').sort({ sequence: 1 })
-  res.json(tasks)
+  res.json(await withSkuShortLabel(res.locals.orgId, tasks))
 })
 
 // Jobs where my role has upcoming (locked) work but nothing actionable yet —
