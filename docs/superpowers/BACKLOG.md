@@ -157,7 +157,10 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   later slice. Becomes shared infra for M3 + M4. **Absorbs** the "Notification bus + PA/TTS
   (consumer side)" item below. Transport = **WATI** (account exists), behind a swappable
   `NotificationChannel`; **outbox + dispatcher** for reliable delivery; work-unit-ready producer
-  deduped per `(job, role)`. **Spec written:** `…-2026-06-20-notifications-assignment-bus-design.md`.
+  deduped per `(job, role)`. **PA now in-scope:** dedicated `/pa` station page → browser TTS
+  (English v1, `SpeechEngine` interface for multilingual later) through a Bluetooth speaker,
+  announce-once via atomic claim; same station plays a **break/lunch chime** at org-configured
+  tea/lunch times. **Spec written:** `…-2026-06-20-notifications-assignment-bus-design.md`.
 - [ ] **M3 — Action-Item Ticketing.** *(NEW)* Lightweight tickets: title, owner, due date, status
   icon, update/comment thread. Cross-role. Uses M2 for assignment/reminder notifications. Shares an
   assignment/due/status base with M4 (built as two modules on a shared base, per 2026-06-20 decision).
