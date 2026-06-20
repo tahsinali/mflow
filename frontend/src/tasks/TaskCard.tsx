@@ -53,7 +53,10 @@ const PACK_TASK_TYPES = new Set([
   'dispatcher_dispatch',
 ])
 
-export default function TaskCard({ task, onComplete, merged = false, mergedJobIds }: { task: Task; onComplete: () => void; merged?: boolean; mergedJobIds?: string[] }) {
+// `onComplete` runs after a task is completed (callers may animate the card away). `onStart` runs
+// after a task is *started* — it must be a plain refetch, NOT the completion animation. When omitted
+// it falls back to `onComplete` (fine for the non-merged queue, where onComplete is just a refetch).
+export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds }: { task: Task; onComplete: () => void; onStart?: () => void; merged?: boolean; mergedJobIds?: string[] }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -83,7 +86,7 @@ export default function TaskCard({ task, onComplete, merged = false, mergedJobId
     setLoading(true)
     try {
       await apiPost(`/tasks/${task._id}/start`, { userName: user?.displayName })
-      onComplete()
+      ;(onStart ?? onComplete)()
     } catch (err) {
       console.error('Failed to start task', err)
     } finally {

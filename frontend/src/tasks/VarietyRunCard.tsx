@@ -151,6 +151,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
           task={run.leadTask}
           merged
           mergedJobIds={run.tasks.map((t) => t.jobId?._id).filter((id): id is string => !!id)}
+          onStart={onComplete}
           onComplete={handleRunComplete}
         />
       </div>
