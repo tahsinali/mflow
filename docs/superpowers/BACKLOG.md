@@ -157,12 +157,22 @@ Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 Six new-capability ideas organized into distinct modules. Each gets its own spec → plan → build
 cycle. Cross-references below point at the older line-items they absorb — don't double-track.
 
-- [ ] **M1 — App Shell & Navigation.** *(NEW)* Role-aware shell: persistent top bar + hamburger
-  drawer (drawer-for-all), domain-grouped + role-filtered menu; route every existing page through it;
-  redirect the empty role landings (`/ops`, `/quality`, `/supervisor`, `/inventory`, `/dashboard`)
-  to a useful page. Foundational — every other module adds pages. Real per-role dashboards are
-  **deferred** to their own modules (see "Deferred per-role dashboards" below). Frontend-only.
-  **Spec written:** `…-2026-06-20-app-shell-navigation-design.md`.
+> **Stock-page framework convention (decided 2026-06-20).** Every stock-level page (Intermediate
+> Goods, Packing Materials, Raw Materials, Finished Goods) is structured **the same way, modeled on
+> intermediate goods (`StockView`)**: title+meta header → optional alert banner → one card per item
+> (on-hand number + inflow/outflow/adjustment breakdown + status badge) → "Adjust stock (physical
+> count)" panel with signed delta + reason (`found_stock`/`spillage`/`write_off`/`correction`).
+> **NOT** a shared ledger or shared domain — each type keeps deriving on-hand its own way; only the
+> **page structure + the manual-adjustment primitive** are shared (factor out `<StockCard>` +
+> `<AdjustmentPanel>` when the second module lands). Write-off works identically across all stock types.
+
+- [x] **M1 — App Shell & Navigation.** *(SHIPPED 2026-06-20)* Role-aware shell: persistent top bar +
+  hamburger drawer (drawer-for-all), domain-grouped + role-filtered menu; every page routed through a
+  layout-route `<AppShell>`; empty role landings (`/ops`, `/quality`, `/supervisor`, `/inventory`,
+  `/dashboard`) redirect to a useful page via `nav/roleLanding.ts`. Drawer registry is the single
+  source of truth (`nav/navItems.ts`) — M2–M6 add one line each. Absorbed the bespoke TaskQueue header
+  and removed redundant per-page Sign-out buttons. Real per-role dashboards remain **deferred** (see
+  "Deferred per-role dashboards" below). Frontend-only. **Spec:** `…-2026-06-20-app-shell-navigation-design.md`.
 - [ ] **M2 — Notifications & Assignment Bus.** Builds the **consumer** side of the `SystemFlag`
   primitive: in-app feed + **WhatsApp channel**, plus a new **"task ready / next step assigned to
   you"** producer event (today's producers are RUSH/low-stock/etc., not per-task assignment). v1 =

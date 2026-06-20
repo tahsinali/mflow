@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
 import PsdSpecEditor from './PsdSpecEditor'
 import LotSizeEditor from './LotSizeEditor'
 import type { PsdSpec } from '../tasks/fields/psdFields'
@@ -9,7 +8,6 @@ interface Cfg { _id: string; productKey: string; kgPerDrum: number; updatedBy: s
 interface Audit { _id: string; param?: string; oldValue: unknown; newValue: unknown; changedBy: string; createdAt: string }
 
 export default function ProductConfigPage() {
-  const { logout } = useAuth()
   const [configs, setConfigs] = useState<Cfg[]>([])
   const [productKey, setProductKey] = useState('')
   const [kg, setKg] = useState<number | ''>('')
@@ -28,10 +26,7 @@ export default function ProductConfigPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <div className="flex justify-between items-start">
-        <h1 className="font-semibold text-gray-900">Product Config — kg per drum</h1>
-        <button onClick={logout} className="text-sm text-gray-500">Sign out</button>
-      </div>
+      <h1 className="font-semibold text-gray-900">Product Config — kg per drum</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">

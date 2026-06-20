@@ -11,7 +11,6 @@ import { varietyStyle } from './varietyStyle'
 import MillStatusBar from '../miller/MillStatusBar'
 import LowStockBanner from '../stock/LowStockBanner'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
-import Logo from '../components/Logo'
 import type { Task as BaseTask } from './types'
 
 // Local view extends the shared Task with queue-only sort fields (priority/readyAt).
@@ -64,7 +63,7 @@ const ROLE_LABELS: Record<string, string> = {
 }
 
 export default function TaskQueue() {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const [tasks, setTasks] = useState<Task[]>([])
   const [waiting, setWaiting] = useState<Waiting[]>([])
   const [reopenable, setReopenable] = useState<Task[]>([])
@@ -122,22 +121,7 @@ export default function TaskQueue() {
   )
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="bg-white border-b px-4 py-3 flex items-center justify-between sticky top-0">
-        <div>
-          <Logo className="h-6 mb-0.5 brightness-0" />
-          <p className="font-semibold text-gray-900">{user?.displayName}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {['plant_manager', 'quality_manager'].some(r => user?.roles.includes(r as any)) && (
-            <a href="/config" className="text-sm text-blue-600 mr-3">Config</a>
-          )}
-          {['supervisor', 'inventory_manager'].some(r => user?.roles.includes(r as any)) && (
-            <a href="/materials" className="text-sm text-blue-600 mr-3">Materials</a>
-          )}
-          <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
-        </div>
-      </div>
+    <div>
       <MillStatusBar />
       <MillCheckWatcher />
       {(user?.roles.includes('miller') || user?.roles.includes('siever')) && <LowStockBanner />}

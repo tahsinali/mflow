@@ -13,7 +13,7 @@ const jobMetaLine = (j: Job) => [
 ].filter(Boolean).join(' · ')
 
 export default function SystemAdminPage() {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   type TestDataCounts = {
     jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
     materials: number; boms: number; ledgers: number; vendors: number
@@ -66,10 +66,7 @@ export default function SystemAdminPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <div className="flex justify-between items-start">
-        <h1 className="font-semibold text-gray-900">System Admin (Plant Manager)</h1>
-        <button onClick={logout} className="text-sm text-gray-500">Sign out</button>
-      </div>
+      <h1 className="font-semibold text-gray-900">System Admin (Plant Manager)</h1>
       <p className="text-xs text-gray-400 -mt-2">{user?.email}</p>
       <a href="/po" className="text-sm text-blue-600">📄 Ingest PO</a>
       <a href="/jobs/new" className="text-sm text-blue-600 ml-3">+ Create Job</a>

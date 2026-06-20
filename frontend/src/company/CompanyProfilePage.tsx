@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPatch } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
 
 interface CompanyProfile {
   legalName: string; gstin: string; pan: string
@@ -16,7 +15,6 @@ const EMPTY: CompanyProfile = {
 
 // Plant-manager Company Profile: the buyer-side identity printed on procurement PO documents.
 export default function CompanyProfilePage() {
-  const { logout } = useAuth()
   const [form, setForm] = useState<CompanyProfile>(EMPTY)
   const [logoChanged, setLogoChanged] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -68,10 +66,7 @@ export default function CompanyProfilePage() {
   const field = 'mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <div className="flex justify-between items-start">
-        <h1 className="font-semibold text-gray-900">Company Profile</h1>
-        <button onClick={logout} className="text-sm text-gray-500">Sign out</button>
-      </div>
+      <h1 className="font-semibold text-gray-900">Company Profile</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
       <p className="text-xs text-gray-400">Used as the buyer letterhead on generated purchase orders.</p>
 

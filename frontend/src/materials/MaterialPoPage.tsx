@@ -61,7 +61,7 @@ async function downloadPdf(poId: string, poNumber: string) {
 }
 
 export default function MaterialPoPage() {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const [pos, setPos] = useState<MaterialPo[]>([])
   const [nameMap, setNameMap] = useState<Map<string, string>>(new Map())
   const [loading, setLoading] = useState(true)
@@ -236,10 +236,7 @@ export default function MaterialPoPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <div className="flex justify-between items-start">
-        <h1 className="font-semibold text-gray-900">Material Purchase Orders</h1>
-        <button onClick={logout} className="text-sm text-gray-500">Sign out</button>
-      </div>
+      <h1 className="font-semibold text-gray-900">Material Purchase Orders</h1>
       <div className="flex flex-wrap gap-3">
         <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
         <a href="/materials" className="text-sm text-blue-600">→ Packing Materials</a>

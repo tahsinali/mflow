@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiPut } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
 
 interface Material {
   _id: string
@@ -68,7 +67,6 @@ const EMPTY_VENDOR = {
 }
 
 export default function MaterialsConfigPage() {
-  const { logout } = useAuth()
   const [materials, setMaterials] = useState<Material[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
 
@@ -227,10 +225,7 @@ export default function MaterialsConfigPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <div className="flex justify-between items-start">
-        <h1 className="font-semibold text-gray-900">Material Config</h1>
-        <button onClick={logout} className="text-sm text-gray-500">Sign out</button>
-      </div>
+      <h1 className="font-semibold text-gray-900">Material Config</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
       <a href="/materials" className="text-sm text-blue-600 ml-3">→ Materials catalog</a>
 

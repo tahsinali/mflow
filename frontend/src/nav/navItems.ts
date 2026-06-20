@@ -1,0 +1,55 @@
+import {
+  ListChecks,
+  Factory,
+  ShoppingCart,
+  Boxes,
+  Package,
+  Users,
+  Building2,
+  Settings,
+  Wrench,
+} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
+import type { Role } from '../auth/AuthContext'
+
+export type Section = 'Work' | 'Production' | 'Inventory' | 'Quality' | 'Admin'
+
+export interface NavItem {
+  label: string
+  path: string
+  icon: LucideIcon
+  section: Section
+  roles: Role[]
+}
+
+const ALL_ROLES: Role[] = [
+  'plant_manager', 'ops_manager', 'quality_manager', 'supervisor',
+  'inventory_manager', 'miller', 'siever', 'packer', 'dispatcher',
+]
+
+// Single source of truth for the drawer. M2–M6 add one line each.
+// Section order here is the order sections render in the drawer.
+export const NAV_ITEMS: NavItem[] = [
+  // Work
+  { label: 'My Tasks', path: '/tasks', icon: ListChecks, section: 'Work', roles: ALL_ROLES },
+
+  // Production
+  { label: 'Create Jobs', path: '/jobs/new', icon: Factory, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
+  { label: 'Add PO', path: '/po', icon: ShoppingCart, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
+
+  // Inventory
+  { label: 'Intermediate Goods Stock', path: '/stock', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
+  { label: 'Packing Materials Stock', path: '/materials', icon: Package, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
+
+  // Quality — QC pages register here when they exist (deferred to QC modules)
+
+  // Admin
+  { label: 'Product Config', path: '/config', icon: Settings, section: 'Admin', roles: ['plant_manager', 'quality_manager'] },
+  { label: 'SKU Catalog', path: '/sku-catalog', icon: Boxes, section: 'Admin', roles: ['ops_manager', 'plant_manager'] },
+  { label: 'Users & Roles', path: '/admin/users', icon: Users, section: 'Admin', roles: ['plant_manager'] },
+  { label: 'Company Profile', path: '/company', icon: Building2, section: 'Admin', roles: ['plant_manager'] },
+  { label: 'Company Admin', path: '/admin', icon: Wrench, section: 'Admin', roles: ['plant_manager'] },
+]
+
+// Render order of sections in the drawer.
+export const SECTION_ORDER: Section[] = ['Work', 'Production', 'Inventory', 'Quality', 'Admin']

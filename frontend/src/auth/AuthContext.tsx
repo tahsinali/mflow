@@ -3,7 +3,7 @@ import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebas
 import { auth } from '../firebase'
 import { primaryRole } from './roles'
 
-type Role = 'plant_manager' | 'ops_manager' | 'quality_manager' | 'supervisor' |
+export type Role = 'plant_manager' | 'ops_manager' | 'quality_manager' | 'supervisor' |
             'inventory_manager' | 'miller' | 'siever' | 'packer' | 'dispatcher'
 
 interface AuthUser {
