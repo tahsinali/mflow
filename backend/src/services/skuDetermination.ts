@@ -129,11 +129,6 @@ export async function determineLine(
   return { mapping, isNew: true }
 }
 
-// "mp-wheat" -> "Mp Wheat". Rough auto-name for a stub config; an admin refines it on review.
-export function deriveShortName(variety: string): string {
-  return variety.split('-').map(w => (w ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ')
-}
-
 // Auto-create a stub ProductConfig for a newly-confirmed in-house variety so jobs schedule and the
 // variety shows in the catalog. Marked needsReview until an admin saves the real kg/drum. Idempotent;
 // returns the created doc, or null when nothing was created (wrong mode / null variety / already exists).
@@ -145,7 +140,7 @@ export async function ensureProductConfig(
   try {
     const cfg = await ProductConfig.create({
       orgId, productKey: grainVariety, kgPerDrum: 70,
-      shortName: deriveShortName(grainVariety), needsReview: true, updatedBy: byUid,
+      needsReview: true, updatedBy: byUid,
     })
     await ConfigAuditLog.create({
       orgId, scope: 'product_config', key: grainVariety, param: 'created',

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 
-interface ProductConfig { productKey: string; shortName?: string }
+interface ProductConfig { productKey: string }
 type Category = 'flour' | 'spice' | 'mix'
 
 export default function CreateJobPage() {
@@ -71,7 +71,7 @@ export default function CreateJobPage() {
           <div><label className={label}>Grain variety</label>
             <select className={field} value={grainVariety} onChange={e => setGrainVariety(e.target.value)}>
               <option value="">Select…</option>
-              {configs.map(c => <option key={c.productKey} value={c.productKey}>{c.shortName || c.productKey}</option>)}
+              {configs.map(c => <option key={c.productKey} value={c.productKey}>{c.productKey}</option>)}
             </select></div>
           <div><label className={label}>Category</label>
             <select className={field} value={productCategory} onChange={e => setCategory(e.target.value as Category)}>

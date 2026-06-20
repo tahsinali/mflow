@@ -3,18 +3,13 @@ import assert from 'assert'
 import { connectDB } from './db'
 import ProductConfig from './models/ProductConfig'
 import ConfigAuditLog from './models/ConfigAuditLog'
-import { deriveShortName, ensureProductConfig } from './services/skuDetermination'
+import { ensureProductConfig } from './services/skuDetermination'
 
 const ORG = 'millstory-bangalore'
 const V = 'qa-autocreate-grain'   // synthetic key (no real variety uses it), cleaned up below
 
 async function main() {
   await connectDB()
-
-  // Pure: shortName derivation
-  assert.equal(deriveShortName('ragi'), 'Ragi')
-  assert.equal(deriveShortName('mp-wheat'), 'Mp Wheat')
-  assert.equal(deriveShortName('foxtail-millet'), 'Foxtail Millet')
 
   // Clean slate
   await ProductConfig.deleteMany({ orgId: ORG, productKey: V })
@@ -32,7 +27,6 @@ async function main() {
   const cfg = await ProductConfig.findOne({ orgId: ORG, productKey: V })
   assert.ok(cfg)
   assert.equal(cfg!.get('kgPerDrum'), 70)
-  assert.equal(cfg!.get('shortName'), 'Qa Autocreate Grain')
   assert.equal(cfg!.get('needsReview'), true)
   const audit = await ConfigAuditLog.findOne({ orgId: ORG, key: V, param: 'created' })
   assert.ok(audit, 'expected a created audit entry')
