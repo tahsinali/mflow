@@ -79,9 +79,11 @@ The full 28-task flour workflow (auth, task engine + handoffs, all role UIs, mil
 
 ## TypeScript Rules
 
-- Run `npx tsc --noEmit` before every commit (both frontend and backend)
-- Backend: `strict: true`, `module: commonjs`, `target: ES2020`
-- Frontend: Vite handles bundling — `tsc --noEmit` for type checking only
+- Backend: `npx tsc --noEmit` before every commit. (`strict: true`, `module: commonjs`, `target: ES2020`.)
+- **Frontend: verify with `npm run build` (`tsc -b && vite build`), NOT `tsc --noEmit`.** The build's
+  `tsc -b` (project-references / `tsconfig.app.json`) is stricter and catches errors `tsc --noEmit`
+  misses — a real one (`MillStatusBar` role typing) only surfaced at deploy-time `npm run build` after
+  passing `tsc --noEmit` repeatedly. Always run the actual build before claiming the frontend is green.
 - Firebase Admin v14: all imports must be modular (`firebase-admin/app`, `firebase-admin/auth`)
 
 ## Seeding Scripts (backend/src/)
