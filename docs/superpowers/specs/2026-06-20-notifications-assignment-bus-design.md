@@ -4,10 +4,11 @@
 **Module:** M2 (of the M1–M6 capability roadmap; see `BACKLOG.md` §2). Absorbs the older
 "Notification bus + PA/TTS (consumer side)" line-item.
 **Status:** Design approved; ready for implementation plan.
-**Scope:** Backend (producer event + outbox + dispatcher + WATI client + User fields + PA
-announce-once endpoints) and frontend (in-app notification feed in the M1 shell + phone/opt-in in
-Users admin + a dedicated PA-station page that speaks announcements aloud).
-**Depends on:** M1 (the in-app feed bell lives in the `AppShell` top bar).
+**Scope:** Backend (producers incl. help_request + routing matrix + outbox + dispatcher + WATI client
++ User fields + PA announce-once endpoints) and frontend (webapp notification **bell** in the M1 shell
++ an ops-manager **alerts board** + phone/opt-in in Users admin + a dedicated **PA-station** page that
+speaks announcements aloud + break/lunch chime).
+**Depends on:** M1 (the bell lives in the `AppShell` top bar; alerts board is a nav destination).
 
 ## Problem
 
@@ -20,21 +21,22 @@ ready"* — has no producer event at all (tasks flip to `ready` for a *role*, si
 
 ## Goal
 
-Deliver three consumers on top of `SystemFlag`, plus the missing producer:
+Deliver the producers + four channels on top of `SystemFlag`, wired by a single **routing matrix**:
 
 1. **New producers:** a **work-unit-ready** event (role-broadcast, deduped per job-stage) and a
    one-tap **"I need help"** event (`help_request`, names the requester, spoken on the PA).
-2. **In-app feed consumer:** a notification bell + list in the M1 shell, reusing `GET /api/flags`.
-3. **WhatsApp consumer (outbox):** a reliable dispatcher that delivers eligible flags to recipients'
-   WhatsApp via **WATI**, with retry and a sent/failed log.
-4. **PA consumer:** a dedicated **PA-station page** on the warehouse device paired to a Bluetooth
-   speaker that **speaks** PA-eligible flags aloud (browser TTS), announcing each exactly once. The
-   same station also runs a **break/lunch chime scheduler** — plays music at configurable tea/lunch
-   start & stop times.
+2. **Bell (webapp):** a notification bell + dropdown in the M1 shell, reusing `GET /api/flags`.
+3. **Alerts board (ops-manager):** a shared `/alerts` screen of open situational flags (help, OOS,
+   missed/failed checklists, rush, discrepancies) with ack/resolve.
+4. **WhatsApp (outbox):** a reliable dispatcher delivering matrix-eligible flags via **WATI**, retry +
+   sent/failed log.
+5. **PA:** a dedicated **PA-station page** on the Bluetooth-speaker device that **speaks**
+   PA-eligible flags aloud (browser TTS, announce-once), plus a **break/lunch chime scheduler**.
 
-**Deferred to later M2 slices:** the server-side SLA/deadline watcher (QC escalation), FCM/native
-push, per-user in-app read receipts, inbound WATI replies, **multilingual (Hindi/Kannada) server-side
-TTS** (the PA TTS step is built behind an interface so this drops in without rework).
+**Deferred to later M2 slices:** a fuller **personal in-app feed page + native/mobile push** (the
+bell + alerts board suffice for now), the server-side SLA/deadline watcher (QC escalation), inbound
+WATI replies, **multilingual (Hindi/Kannada) server-side TTS** (the PA TTS step is behind an interface
+so this drops in without rework).
 
 ## Decisions (locked this session)
 
@@ -43,7 +45,12 @@ TTS** (the PA TTS step is built behind an interface so this drops in without rew
 - **Transport:** **WATI** (the account already exists), behind a swappable `NotificationChannel`
   interface. Business-initiated sends use a **pre-approved WATI template** (24h-session rule).
 - **Dispatch model:** **outbox + dispatcher** (reliable; retry; audit), not synchronous-in-`emitFlag`.
-- **In-app feed:** reuse `SystemFlag` + `/api/flags`; the feed is new FE only.
+- **Routing matrix:** a single declarative config (`notificationRouting.ts`) maps every message
+  `type → { pa, whatsapp, alertsBoard, bell }`. It supersedes the scattered `WHATSAPP_TYPES`/`PA_TYPES`
+  allowlists — every channel reads the matrix (see the Routing matrix section below).
+- **Channels (4):** **PA** (audible), **WhatsApp** (off-app, WATI), **Alerts board** (a shared
+  **ops-manager** screen, `/alerts`), and the **webapp bell** (the in-app consumer — kept). A fuller
+  **personal in-app feed / native push is deferred** (no mobile app yet).
 - **Targeting:** the bus supports **both role-level (`audience`) and user-level (`audienceUids`)**
   targeting, via a generalized `flagVisibleTo(flag, uid, roles)`. (Core M2 scope so M3/M4's
   individual-targeted notifications need no later bus retrofit.)
@@ -55,28 +62,53 @@ TTS** (the PA TTS step is built behind an interface so this drops in without rew
 - **Break/lunch chime:** org-configurable tea/lunch start+stop times entered in the admin UI; the
   PA station plays a music clip at each boundary (client-side clock, once per event per day).
 
+## Routing matrix
+
+Single source of truth — `config/notificationRouting.ts`: `Record<MessageType, { pa, whatsapp,
+alertsBoard, bell }>`. Producers just emit a typed `SystemFlag`; the matrix decides the channels. The
+dispatcher reads `routing[type].whatsapp`, the PA endpoint reads `.pa`, the alerts board reads
+`.alertsBoard`, the bell reads `.bell` (∩ `flagVisibleTo`).
+
+| Message type | PA | WhatsApp | Alerts board (ops mgr) | Bell (webapp) |
+|---|:--:|:--:|:--:|:--:|
+| `help_request` — "I need help" | ✓ (says name) | ✓ supervisors | ✓ | ✓ |
+| `low_stock` / `declared_empty` — OOS | ✓ | ✓ inv/supervisor | ✓ | ✓ |
+| `task_ready` — next step ready | ✓ (role+work) | ✓ role members | — | ✓ |
+| `ticket_assigned` — action item to you | — | ✓ owner | — | ✓ |
+| `ticket_due_soon` / `ticket_overdue` | — | ✓ owner (+mgr overdue) | overdue only | ✓ |
+| `checklist_assigned` | — | ✓ assignees | — | ✓ |
+| `checklist_overdue` — missed | — | ✓ assignee+mgr | ✓ | ✓ |
+| `checklist_failure` | — | ✓ managers | ✓ | ✓ |
+| `rush_po` — rush order | optional | ✓ managers | ✓ | ✓ |
+| `stock_discrepancy` — grain neg/yield | — | ✓ managers | ✓ | ✓ |
+| `new_sku` / `needs_config` | — | ✓ managers | — | ✓ |
+
+(Break/lunch chime is a scheduled PA event, not a flag. M6 `grn_mismatch` joins later: WhatsApp +
+board + bell.) The **bell** shows a user their `flagVisibleTo` open flags; the **alerts board** is the
+ops-manager's situational screen of open `alertsBoard` flags.
+
 ## Architecture
 
 ```
-event (task→ready, PO, stock, …)
-        │  emitFlag()  (unchanged single entry point; new type 'task_ready')
+event (task→ready, help, PO, stock, …)
+        │  emitFlag()  (single entry point) → SystemFlag; routing matrix decides channels
         ▼
-   SystemFlag  ──┬───────────►  In-app feed   (FE bell reads GET /api/flags, role-filtered)
-        │         │
-        │         └──────────►  PA station (/pa)  pulls GET /api/flags/pa → speaks via TTS →
-        │                       POST /api/flags/:id/pa-announced (atomic, speak-once)
-        │  dispatcher sweep (setInterval, ~30–60s, mirrors po-expiry sweep in index.ts)
+   SystemFlag ──┬──► Bell (webapp)       reads GET /api/flags, routing.bell ∩ flagVisibleTo
+        │        ├──► Alerts board (/alerts)  ops-mgr: open routing.alertsBoard flags, ack/resolve
+        │        ├──► PA station (/pa)    pulls routing.pa flags → speaks via TTS →
+        │        │                        POST /api/flags/:id/pa-announced (atomic, speak-once)
+        │  dispatcher sweep (setInterval, ~30–60s, mirrors po-expiry sweep)
         ▼
-   for each not-yet-dispatched flag whose type ∈ WHATSAPP_TYPES:
-        resolve audience roles → active users with phone + whatsappOptIn
-        write NotificationDelivery rows (outbox)  ──►  NotificationChannel.send() = WATI template
+   for each not-yet-dispatched flag where routing[type].whatsapp:
+        resolve audience(roles) ∪ audienceUids → active opted-in users with phone
+        write NotificationDelivery rows (outbox) ──► NotificationChannel.send() = WATI template
         update delivery status (sent | failed+retry); mark flag dispatched
 
    (independent) PA station also polls org break schedule → plays music at tea/lunch boundaries
 ```
 
-The in-app and PA paths need **no new collection** (SystemFlag already is the in-app event; PA adds
-only an `paAnnouncedAt` claim field). The outbox (`NotificationDelivery`) exists **only** to make the
+The bell, alerts board, and PA paths need **no new collection** (SystemFlag is the event; PA adds
+only the `paAnnouncedAt` claim). The outbox (`NotificationDelivery`) exists **only** to make the
 WhatsApp channel reliable.
 
 ## Components
@@ -118,14 +150,22 @@ WhatsApp channel reliable.
   `role` matches `flag.audience`/`'common'`. The `/api/flags` filter uses the new signature.
 - `severity`, `payload`, status lifecycle all reused unchanged.
 
-### 3. In-app feed consumer — frontend (in the M1 shell)
-- `components/NotificationBell.tsx` in the `AppShell` top bar: badge = count of open flags from
-  `GET /api/flags`; opens `NotificationFeed`.
-- `components/NotificationFeed.tsx`: list of role-visible open flags (newest first), each with
-  Acknowledge / Resolve calling the existing `POST /api/flags/:id/{acknowledge,resolve}`. Poll on an
-  interval (e.g., 30s) — no websockets in v1.
-- Reuses existing endpoints + the generalized `flagVisibleTo` (so a user sees both role-targeted and
-  uid-targeted flags); **no backend route changes** for the in-app path.
+### 3. Bell (webapp in-app consumer) — frontend (in the M1 shell)
+- `components/NotificationBell.tsx` in the `AppShell` top bar: badge = count of the user's open flags
+  where `routing[type].bell` (from `GET /api/flags`); opens a compact dropdown panel.
+- The dropdown lists the user's role/uid-visible open flags (newest first), each with Acknowledge /
+  Resolve via the existing `POST /api/flags/:id/{acknowledge,resolve}`. Poll ~30s; no websockets v1.
+- Reuses existing endpoints + the generalized `flagVisibleTo`; **no backend route changes**.
+- **Deferred:** a fuller dedicated personal **in-app feed page** + native/mobile push — not built now
+  (webapp-only). The bell + alerts board cover the urgent need.
+
+### 3b. Alerts board (ops-manager) — frontend `alerts/AlertsBoardPage.tsx` (`/alerts`)
+- A shared **situational board for the ops_manager** (+ plant_manager): lists **open** flags where
+  `routing[type].alertsBoard` (help requests, OOS, missed/failed checklists, rush orders, stock
+  discrepancies), newest/most-severe first, with Acknowledge / Resolve. Poll ~15–30s; intended to run
+  persistently on the ops manager's screen.
+- Reuses `GET /api/flags` (add an `?board=1` filter, or filter client-side by the matrix); no new
+  collection. Nav entry (M1) gated to ops_manager/plant_manager.
 
 ### 4. Outbox — `models/NotificationDelivery.ts` (new)
 One row per (flag → recipient), the WhatsApp audit/retry record:
@@ -145,8 +185,8 @@ Index `{ orgId, status }`. Unique `{ flagId, toUid }` so re-sweeps never double-
 
 ### 5. Dispatcher — `services/notificationDispatcher.ts` (new)
 - `dispatchPendingNotifications()` sweep:
-  1. Find SystemFlags where `notifyDispatched=false` and `type ∈ WHATSAPP_TYPES` (config allowlist,
-     starts with `['task_ready']`; managers' RUSH/critical can be added later).
+  1. Find SystemFlags where `notifyDispatched=false` and `routing[type].whatsapp` is true (per the
+     routing matrix).
   2. For each: resolve recipients = **union of** role-targeted users
      (`User.find({ orgId, isActive:true, whatsappOptIn:true, phone, roles ∈ audience })`) **and**
      uid-targeted users (`audienceUids` → those users, same active/opt-in/phone gating), deduped by
@@ -173,10 +213,10 @@ Index `{ orgId, status }`. Unique `{ flagId, toUid }` so re-sweeps never double-
   allowlists (respect the existing field-allowlist security rule — no `...req.body`).
 
 ### 8. PA announce-once endpoints — `routes/flags.ts`
-- `GET /api/flags/pa` — open flags where `type ∈ PA_TYPES` (config allowlist:
-  `['task_ready','help_request']`; RUSH/critical addable) **and** `paAnnouncedAt` unset, newest
-  first. **Org-wide by type** (no audience filter — the PA is a broadcast speaker; the per-user name
-  is in `message`).
+- `GET /api/flags/pa` — open flags where `routing[type].pa` is true (per the matrix:
+  `help_request`, `low_stock`/`declared_empty`, `task_ready`, …) **and** `paAnnouncedAt` unset,
+  newest first. **Org-wide by type** (no audience filter — the PA is a broadcast speaker; the per-user
+  name is in `message`).
 - `POST /api/flags/:id/pa-announced` — **atomic claim**: `findOneAndUpdate({ _id, orgId,
   paAnnouncedAt: { $exists: false } }, { $set: { paAnnouncedAt: new Date(), paAnnouncedBy } })`.
   Returns 404 if already claimed — so two PA stations (or a reload) never double-speak.
@@ -232,13 +272,14 @@ the row `failed`; the next sweep retries.
 
 ## Boundaries (isolation check)
 
-`taskEngine.markTaskReady` (producer + dedupe) · `SystemFlag` + `flagVisibleTo` (event + role/uid
-targeting) ·
-`NotificationFeed`/`Bell` (in-app consumer, FE-only) · `NotificationDelivery` (outbox) ·
-`notificationDispatcher` (fan-out + retry) · `NotificationChannel`/`watiChannel` (transport, swappable) ·
-`PaStationPage`/`speechQueue`/`SpeechEngine` (PA consumer, FE-only) · `Organization.breakSchedule`
-(config). Adding a new WhatsApp-eligible event = add its type to `WHATSAPP_TYPES`; a new spoken event
-= add to `PA_TYPES`. Swapping WATI = one new `*Channel.ts`; multilingual TTS = one new `SpeechEngine`.
+`config/notificationRouting.ts` (the matrix — single source of truth for channel routing) ·
+`taskEngine.markTaskReady` + `help_request` (producers) · `SystemFlag` + `flagVisibleTo` (event +
+role/uid targeting) · `NotificationBell` (webapp consumer) · `AlertsBoardPage` (ops-mgr consumer) ·
+`NotificationDelivery` (outbox) · `notificationDispatcher` (fan-out + retry) ·
+`NotificationChannel`/`watiChannel` (transport, swappable) · `PaStationPage`/`speechQueue`/
+`SpeechEngine` (PA consumer) · `Organization.breakSchedule` (config). **Adding/retargeting a message
+type = one edit in the routing matrix** (no per-channel code changes). Swapping WATI = one new
+`*Channel.ts`; multilingual TTS = one new `SpeechEngine`.
 
 ## Verification
 
@@ -250,6 +291,9 @@ Backend assertion suites (repo style; add to `npm test`):
 3. **Idempotency/retry:** re-running the sweep doesn't duplicate deliveries; a forced send failure
    marks `failed`+`attempts`, and a subsequent sweep retries up to the cap then stops.
 4. **WATI client mocked** (no live send in tests).
+4b. **Routing matrix:** an `oos`/`low_stock` flag is marked for PA + WhatsApp + alerts board + bell
+   per the matrix; a `ticket_assigned` flag is WhatsApp + bell only (no PA, not on the board);
+   changing the matrix re-routes with no code change.
 5. **Targeting:** a flag with `audienceUids:[u]` is visible to `u` (and to managers) but not to an
    unrelated role user; the dispatcher resolves `u` as a WhatsApp recipient (union with role-targeted
    users, deduped).
@@ -258,8 +302,10 @@ Backend assertion suites (repo style; add to `npm test`):
 
 Manual / live:
 7. `check:wati` passes; send one real `task_ready` to a test number via the approved template.
-8. In-app: log in as the target role → bell badge appears → feed lists it → Acknowledge/Resolve works
-   and the badge updates.
+8. Bell: log in as the target role → bell badge appears → dropdown lists it → Acknowledge/Resolve
+   works and the badge updates.
+8b. Alerts board: as ops_manager, open `/alerts` → an open `help_request`/`low_stock` shows; resolve
+   it → it clears; a `ticket_assigned` (not a board type) does **not** appear.
 9. **PA:** open `/pa` on a device paired to the BT speaker → tap Start PA → trigger a `task_ready` →
    hear it spoken once through the speaker, screen shows the text; reload the page → it is not
    re-spoken.
@@ -268,13 +314,15 @@ Manual / live:
    supervisor resolves it.
 10. **Break chime:** set tea/lunch times a minute ahead in `/admin` → the PA station plays the clip at
    the boundary, exactly once.
-11. `npx tsc --noEmit` clean both ends.
+11. Frontend `npm run build` clean; backend `npx tsc --noEmit` clean.
 
 ## Out of scope (later M2 slices / other modules)
 
 - **Multilingual (Hindi/Kannada) server-side TTS** — v1 PA speaks English via the browser engine; the
   `SpeechEngine` interface lets a server-side multilingual engine drop in later without rework.
 - PA audience-routing to multiple/zoned speakers; per-flag voice selection.
+- A fuller **personal in-app feed page** + **native/mobile push** (webapp-only for now; the bell +
+  alerts board cover the urgent need).
 - Server-side SLA/deadline watcher + QC escalation (needs its own scheduled checker).
 - FCM / native push; per-user in-app read receipts; inbound WATI two-way replies.
 - M3/M4 reuse this bus for assignment/reminder notifications (separate specs).

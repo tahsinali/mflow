@@ -160,7 +160,11 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   deduped per `(job, role)`. Bus supports **both role- and user-level targeting** (`audienceUids` +
   `flagVisibleTo`) so M3/M4 individual notifications need no retrofit. Also a one-tap **"I need help"**
   producer (`help_request`, names the requester) → **PA speaks the name** (PA broadcasts by type; the
-  name is message content, no rework needed). **PA now in-scope:** dedicated `/pa` station page → browser TTS
+  name is message content, no rework needed). **Routing matrix** (`notificationRouting.ts`,
+  type→{pa,whatsapp,alertsBoard,bell}) is the single source of truth, replacing scattered allowlists.
+  **4 channels:** PA, WhatsApp, **ops-manager Alerts board** (`/alerts`: help/OOS/missed-checklist/
+  rush/discrepancy), and the **webapp bell** (kept); a fuller personal in-app feed + native push is
+  **deferred** (webapp-only). OOS hits the PA. **PA in-scope:** dedicated `/pa` station page → browser TTS
   (English v1, `SpeechEngine` interface for multilingual later) through a Bluetooth speaker,
   announce-once via atomic claim; same station plays a **break/lunch chime** at org-configured
   tea/lunch times. **Spec written:** `…-2026-06-20-notifications-assignment-bus-design.md`.
