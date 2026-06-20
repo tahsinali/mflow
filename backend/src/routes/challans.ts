@@ -8,6 +8,9 @@ import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { streamChallanPdf } from '../services/challanPdf'
 import { streamInvoicePdf } from '../services/invoicePdf'
+import { parseGrnPdf } from '../services/grnParse'
+import { reconcile } from '../services/grnReconcile'
+import { pdfHash } from '../services/poDedup'
 
 const router = Router()
 const DISPATCH_ROLES = ['packer', 'dispatcher']
@@ -61,6 +64,13 @@ router.post('/', requireAuth, async (req, res) => {
 router.get('/', requireAuth, async (_req, res) => {
   if (!canDispatch(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const items = await Challan.find({ orgId: res.locals.orgId }).sort({ updatedAt: -1 }).limit(200)
+  res.json(items)
+})
+
+// Discrepancy challans for the ops-manager board. MUST precede GET /:id (route-shadow guard).
+router.get('/discrepancies', requireAuth, async (_req, res) => {
+  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const items = await Challan.find({ orgId: res.locals.orgId, status: 'discrepancy' }).sort({ dispatchedAt: -1 }).limit(200)
   res.json(items)
 })
 
@@ -144,6 +154,31 @@ router.get('/:id/invoice.pdf', requireAuth, async (req, res) => {
   if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
   const org = await Organization.findOne({ slug: res.locals.orgId })
   streamInvoicePdf(res, { company: (org?.get('company') ?? {}) as any, challan: c.toObject() as any })
+})
+
+// Upload the client's GRN PDF → parse received qty → reconcile vs dispatched qty + invoiced value.
+router.post('/:id/grn', requireAuth, async (req, res) => {
+  if (!canDispatch(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const c = await Challan.findOne({ _id: req.params.id, orgId })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
+  const dataBase64 = String(req.body?.dataBase64 ?? '')
+  if (!dataBase64) return res.status(400).json({ error: 'no_file' })
+  try {
+    const fileHash = pdfHash(dataBase64)
+    const parsed = await parseGrnPdf(dataBase64)
+    const lite = c.get('lines').map((l: any) => ({ clientSku: l.clientSku, batchCode: l.batchCode,
+      dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 }))
+    const recon = reconcile(lite, parsed.lines.map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty })), c.get('gstMode') ?? 'inter')
+    c.set({ grn: { uploadedAt: new Date(), fileHash, parsedLines: parsed.lines, reconciliation: recon },
+            status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled' })
+    await c.save()
+    res.json(c)
+  } catch (err) {
+    console.error('[challan grn]', err)
+    res.status(400).json({ error: 'grn_parse_failed' })
+  }
 })
 
 export default router
