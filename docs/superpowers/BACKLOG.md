@@ -139,10 +139,52 @@ Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
 ## 2. Not yet designed (need brainstorm → spec → plan)
 
+### Capability modules (M1–M6) — canonical roadmap (added 2026-06-20)
+
+Six new-capability ideas organized into distinct modules. Each gets its own spec → plan → build
+cycle. Cross-references below point at the older line-items they absorb — don't double-track.
+
+- [ ] **M1 — App Shell & Navigation.** *(NEW)* Role-aware shell: persistent top bar + hamburger
+  drawer (drawer-for-all), domain-grouped + role-filtered menu; route every existing page through it;
+  redirect the empty role landings (`/ops`, `/quality`, `/supervisor`, `/inventory`, `/dashboard`)
+  to a useful page. Foundational — every other module adds pages. Real per-role dashboards are
+  **deferred** to their own modules (see "Deferred per-role dashboards" below). Frontend-only.
+  **Spec written:** `…-2026-06-20-app-shell-navigation-design.md`.
+- [ ] **M2 — Notifications & Assignment Bus.** Builds the **consumer** side of the `SystemFlag`
+  primitive: in-app feed + **WhatsApp channel**, plus a new **"task ready / next step assigned to
+  you"** producer event (today's producers are RUSH/low-stock/etc., not per-task assignment). v1 =
+  in-app feed + WhatsApp "next step"; **defer** PA/TTS + the server-side SLA deadline watcher to a
+  later slice. Becomes shared infra for M3 + M4. **Absorbs** the "Notification bus + PA/TTS
+  (consumer side)" item below.
+- [ ] **M3 — Action-Item Ticketing.** *(NEW)* Lightweight tickets: title, owner, due date, status
+  icon, update/comment thread. Cross-role. Uses M2 for assignment/reminder notifications. Shares an
+  assignment/due/status base with M4 (built as two modules on a shared base, per 2026-06-20 decision).
+- [ ] **M4 — Routine Checklists & Compliance.** *(NEW)* Template builder → calendar/recurrence
+  scheduling → assign to people → assignee fills out → status to managers → completion-rate /
+  improvement-area insights. Plant maintenance + hygiene routines (HACCP-adjacent). Uses M2 for
+  reminders. Shares the assignment/due/status base with M3.
+- [ ] **M5 — Raw Materials Procurement + Inwarding.** Generate procurement POs for raw materials
+  (grain + inputs) mirroring the packing-materials `MaterialPO` engine (order side); grain inwarding
+  = receive side; generated PO reconciles against what is inwarded. **Pairs** the "Grain inwarding /
+  inventory module" item below with the new raw-materials-PO half. Needs the **price catalogue**
+  prerequisite (§0 follow-up).
+- [ ] **M6 — Dispatch Documents & GRN Reconciliation.** Generate the customer dispatch PO/document
+  at dispatch time (sent with the shipment) → ingest the returned GRN → cross-check GRN vs dispatch
+  doc → **flag mismatches**. **Absorbs** packing→dispatch tail items "(a) invoice PDF" + "(b) GRN
+  reconciliation" below. Needs the **price catalogue** prerequisite (§0 follow-up).
+
+> **Shared prerequisite:** the **price catalogue** (per-material unit cost + HSN + GST rate + COO)
+> already tracked as a §0 follow-up — it gates both M5 and M6. Treat as a small foundational
+> sub-task feeding both.
+
+> **Deferred per-role dashboards** (M1 only redirects these landings; full versions are their own
+> modules): **Ops Manager job board** (`/ops`), **Plant Manager dashboard** (`/dashboard`),
+> **QM queue** (`/quality`, folds into Sub-lot QC SP2).
+
 ### Ops Manager / Week 6 — the remaining vision
 - [ ] **Ops Manager UI.** Unified job board across stages (the ops_manager currently lands on
   `/tasks`). PO ingestion now feeds jobs; this is the consolidated view across them.
-- [ ] **Notification bus + PA/TTS (consumer side).** The **`SystemFlag` producer primitive is built**
+- [ ] **Notification bus + PA/TTS (consumer side).** *(→ now tracked as **M2**.)* The **`SystemFlag` producer primitive is built**
   (SP-A; RUSH, low-stock, declared-empty, new-SKU, rush-PO, needs-config all emit). What remains is
   the **consumer**: route flags to an in-app feed, FCM/WhatsApp push, and **warehouse PA / speaker
   announcements** (text-to-speech, audience routing). Upgrades **stock L2** to real push and enables
@@ -168,7 +210,7 @@ Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
   disposition. (Now pairs naturally with the stock ledger's produced-vs-consumed view.)
 - [ ] **Miller in-run fineness + temperature remedy flow.** Lightweight Normal/Fine/Coarse check
   through the run alongside the 45-min temp check, with a remedy → "mark corrected" loop.
-- [ ] **Grain inwarding / inventory module.** Grain *deliveries* as first-class inventory (supplier,
+- [ ] **Grain inwarding / inventory module.** *(→ receive-side half of **M5**.)* Grain *deliveries* as first-class inventory (supplier,
   lot/batch, qty, variety) + quality check at inwarding; jobs draw from it. (Distinct from the
   intermediate-goods stock, which is the *flour* pool — this is the *grain* pool.) Not urgent.
 - [ ] **Delayed / 3-hr sensory quality log.** Async, non-blocking QM record against a job/batch,
@@ -209,9 +251,9 @@ Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
   per-SKU `ClientSkuMapping.shortLabel` / `shortId` for concise labels instead.)
 
 ### Packing → dispatch tail
-- [ ] (a) App-generated **invoice PDF** (needs pricing model + render). (b) **GRN reconciliation**
-  (client-email GRN parse → invoice-vs-GRN match). (c) Metal Detection + QC Gate 2 as **real
-  hard-stop gates** (currently tap-done). (d) Sample-pouch **photo upload**.
+- [ ] (a) App-generated **invoice PDF** (needs pricing model + render) *(→ **M6**)*. (b) **GRN
+  reconciliation** (client-email GRN parse → invoice-vs-GRN match) *(→ **M6**)*. (c) Metal Detection
+  + QC Gate 2 as **real hard-stop gates** (currently tap-done). (d) Sample-pouch **photo upload**.
 
 ### Demo / test data in production
 - [ ] **Shippable demo seed + in-prod test-data create/purge.** (**Purge half SHIPPED** — universal
