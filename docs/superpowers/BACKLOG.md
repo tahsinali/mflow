@@ -202,10 +202,13 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   **pending-QC lot** + optional link to an open raw PO; manual/seed/auto-create are fallbacks. Append-only
   `RawMaterialLedger` (on-hand + lot-remaining derived). **Inwarding** (PO-linked or standalone) with
   QC (+M4 photo) creates lots; QC hold → quarantined. **Full lot-level traceability** captured at the
-  existing **`qm_grain_inspection`** gate (QM picks active lot from dropdown **or creates inline** —
-  inspection readings become the lot QC); **auto-debit at `miller_milling`** completion
-  (`milledTotalKg`, FEFO) → lot draws down → auto-exhaust at ~0 / manual close-with-write-off /
-  flag-on-negative. Forward+backward recall (lot↔batch code). **Period + per-variety yield**
+  existing **`qm_grain_inspection`** gate (QM declares an active lot **per component** from a dropdown
+  **or creates inline** — inspection readings become the lot QC). **Product→raw-material mapping:**
+  single-grain links implicitly (`RawMaterial.varietyKey ↔ job.grainVariety`); **blends carry a recipe
+  on `ProductConfig`** (`grainRecipe:[{material,fraction}]`). **Auto-debit at `miller_milling`**
+  completion: single-grain debits the whole `milledTotalKg` from the declared lot; blend splits by
+  recipe fraction across component lots (FEFO) → auto-exhaust at ~0 / manual close-with-write-off /
+  flag-on-negative-or-missing-component. Forward+backward recall (lot↔batch code). **Period + per-variety yield**
   reconciliation (grain in vs flour+choker from `siever_log_choker`); per-job reconciliation stays
   the separate Ops item below. Low-stock → M3 reorder action item. **Pairs** the "Grain inwarding /
   inventory module" item below. Build slices: (1) catalog+PO, (2) inwarding+lots+stock, (3) lot

@@ -27,6 +27,10 @@ lot/traceability + yield reconciliation that grain needs (HACCP).
   `kind`**; reuse `poPdf.ts`). No refactor of the shipped packing models → zero regression risk.
 - **Two layers:** **`RawMaterial`** (catalog/type, slow-changing, holds price + thresholds) vs
   **`GrainLot`** (a delivery, fast-changing, holds qty + QC + status). On-hand is derived.
+- **Product → raw-material mapping:** **single-grain** products link implicitly via
+  `RawMaterial.varietyKey ↔ ProductionJob.grainVariety` (no table; pack-size/client-SKU irrelevant to
+  grain). **Blends** (multigrain/mix) carry a **recipe on `ProductConfig`** (`grainRecipe: [{ rawMaterial,
+  fraction }]`) so milling deducts each component proportionally.
 - **Catalog population:** the **primary path is vendor-invoice ingestion** (upload → Claude parse →
   review → confirm; mirrors the PO-ingestion pipeline) — one invoice **creates/updates the
   RawMaterial(s) + their price, AND creates the received lot(s)** (see "Vendor-invoice ingestion").
@@ -73,6 +77,11 @@ lot/traceability + yield reconciliation that grain needs (HACCP).
 On-hand(material) = Σ delta over its lots; **lot remaining = Σ delta for that `lotId`**. Indexes
 `{orgId,rawMaterialId}`, `{orgId,lotId}`.
 
+### Extend `ProductConfig` (grain recipe — additive)
+- Add `grainRecipe: [{ rawMaterialId (ref) | varietyKey, fraction }]` (fractions sum to 1). **Absent/
+  empty = single-grain** (resolves to the `RawMaterial` whose `varietyKey === productKey`). Populated
+  only for blends (multigrain/mix). Editable on the product-config / Raw Materials admin.
+
 ### Generalize `MaterialPO` (additive, back-compat)
 - Add `kind: { type: String, enum: ['packing','raw'], default: 'packing' }` (existing rows stay
   `packing`). For `kind:'raw'`, `lines[].materialId` refs `RawMaterial`. Same lifecycle
@@ -115,13 +124,17 @@ Mirrors the shipped PO-ingestion pipeline (`services/poParse.ts`, `PoDraft`, `de
   creates a `GrainLot` (lotId via `shortId.ts`) + a `receipt` ledger row. **PO-linked** (updates the
   PO line `qtyReceived`, advances PO status) **or standalone**. QC `hold` → lot `quarantined`.
 - **Lot capture — `qm_grain_inspection`** (`routes/tasks.ts` completion allowlist + `GrainInspectionForm`):
-  completionData gains `grainLotIds: [...]`; QM selects active (`open`, QC-passed) lots of the job's
-  variety (FEFO-ordered) **or creates one inline** (lightweight: supplier + qty + ref; the inspection
-  readings populate the lot QC). Establishes the job→lot link.
+  completionData gains `grainLotIds: [...]`. The form resolves the job's **components** (single-grain =
+  the one matching variety; blend = the `ProductConfig.grainRecipe` components) and the QM declares an
+  active (`open`, QC-passed) lot **per component** (FEFO-ordered) **or creates one inline** (supplier +
+  qty + ref; inspection readings populate the lot QC). Establishes the job→lot(s) link.
 - **Consumption — `miller_milling` completion** (`applyCompletionEffects`, `taskEngine.ts:175`):
-  the existing `milledTotalKg` rollup debits the declared lot(s) **FEFO** → `consumption` ledger rows
-  (`lotId`, `jobId`); recompute remaining → auto-`exhausted` at ~0; if it would go negative, **flag**
-  (`stock_discrepancy` SystemFlag) instead of allowing it.
+  resolve the job's recipe (`services/grainConsumption.ts`):
+  - **single-grain** (no recipe) → the whole `milledTotalKg` debits the one declared lot.
+  - **blend** → split `milledTotalKg × fraction` per component, debiting each component's declared lot.
+  Writes `consumption` ledger rows (`lotId`, `jobId`); recompute remaining → auto-`exhausted` at ~0;
+  negative remainder or a **missing catalog match / undeclared component** → **flag**
+  (`stock_discrepancy`) instead of silently proceeding.
 - **Lot lifecycle — `routes/grainLots.ts`** — list (filter active/exhausted/closed/quarantined),
   manual **close** (writes a `write_off` row for the remainder + `closedReason`), quarantine
   **release/reject**.
@@ -154,7 +167,9 @@ Mirrors the shipped PO-ingestion pipeline (`services/poParse.ts`, `PoDraft`, `de
 - **Vendor-invoice ingestion** (`VendorInvoiceUploadPage` → `VendorInvoiceReviewPage`) — upload →
   review/correct material matches + price + qty + batch ref + optional PO link → confirm. Mirrors
   `PoUploadPage`/`PoReviewPage`. The **primary** way to build the catalog + receive stock.
-- **Raw Materials config** (catalog CRUD: price/HSN/GST/COO, thresholds, preferred vendor) — fallback.
+- **Raw Materials config** (catalog CRUD: price/HSN/GST/COO, thresholds, preferred vendor) — fallback;
+  plus a **grain-recipe editor** for blends (variety → component materials + proportions, on
+  `ProductConfig`).
 - **Inwarding** page (manual delivery + QC + photo; PO receiving) — fallback to invoice ingestion.
 - **Raw-material PO** (draft → approve → send → PDF → receive) — mirrors `/materials/po`.
 - **Grain Lots** view (active/remaining/status, FEFO, close/disposition).
@@ -178,8 +193,9 @@ ingestion reuses the PO-ingestion stack**: `poParse.ts`/Anthropic SDK, `PoDraft`
    + on-hand/par alerts + lot lifecycle (exhaust/close/quarantine).
 3. **Vendor-invoice ingestion:** parse → review → confirm (upsert material+price, create pending-QC
    lots, optional PO link) — the primary catalog + inwarding UI.
-4. **Lot capture + consumption + traceability:** grain-inspection lot pick/inline + milling auto-debit
-   + forward/backward recall queries.
+4. **Lot capture + consumption + traceability:** `ProductConfig.grainRecipe` + recipe editor +
+   grain-inspection per-component lot pick/inline + recipe-aware milling auto-debit
+   (`services/grainConsumption.ts`) + forward/backward recall queries.
 5. **Yield reconciliation:** period + per-variety mass-balance view.
 
 ## Error handling
@@ -206,8 +222,11 @@ Backend assertion suites (add to `npm test`):
    advances an open raw PO; a duplicate file is caught by `contentHash`.
 2. **PO (raw):** draft→approve→send→receive advances status; receiving creates the lot + receipt and
    updates the line; `poPdf` shows real totals/tax from the price fields.
-3. **Lot capture + debit:** QM declares a lot at inspection; `miller_milling` completion debits
-   `milledTotalKg` FEFO; remaining drops; auto-`exhausted` at ~0; over-consumption flags.
+3. **Lot capture + debit (single-grain):** QM declares a lot at inspection; `miller_milling`
+   completion debits the whole `milledTotalKg`; remaining drops; auto-`exhausted` at ~0; over-consumption flags.
+3b. **Blend debit:** a multigrain job with a `grainRecipe` (e.g. 40/30/30) declares a lot per
+   component; milling splits `milledTotalKg` by fraction and debits each component lot; a missing
+   component declaration/catalog match flags `stock_discrepancy`.
 4. **Lifecycle:** manual close writes a `write_off` remainder + `closedReason`; quarantine
    release/reject.
 5. **Traceability:** lot → jobs/batch codes (forward) and batch code → lot/supplier (backward).
