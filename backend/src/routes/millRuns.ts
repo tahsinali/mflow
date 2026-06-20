@@ -78,6 +78,40 @@ const TRANSITIONS: Record<string, string[]> = {
   post_clean: ['done'],
 }
 
+// Org milling config (temp threshold + floor check interval). DECLARED BEFORE '/:id' — otherwise
+// a PATCH to '/config' is captured by the '/:id' (miller-gated) lifecycle route and a plant_manager
+// gets a 403. (GET '/config' was unaffected only because there's no GET '/:id'.)
+router.get('/config', requireAuth, async (_req, res) => {
+  const org = await Organization.findOne({ slug: res.locals.orgId })
+  res.json({
+    millTempMaxC: (org?.get('settings')?.millTempMaxC as number) ?? 50,
+    millCheckIntervalMinutes: (org?.get('settings')?.millCheckIntervalMinutes as number) ?? 45,
+  })
+})
+
+// Update org milling config (plant_manager only). Currently: millCheckIntervalMinutes.
+router.patch('/config', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const minutes = Number(req.body?.millCheckIntervalMinutes)
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 480) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const org = await Organization.findOne({ slug: res.locals.orgId })
+    const old = (org?.get('settings')?.millCheckIntervalMinutes as number) ?? 45
+    await Organization.findOneAndUpdate(
+      { slug: res.locals.orgId },
+      { $set: { 'settings.millCheckIntervalMinutes': minutes } },
+    )
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId, scope: 'org_settings', param: 'millCheckIntervalMinutes',
+      oldValue: old, newValue: minutes, changedBy: res.locals.displayName || res.locals.uid,
+    })
+    res.json({ ok: true, millCheckIntervalMinutes: minutes })
+  } catch (err) {
+    console.error('[millrun config update]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
 // Advance a mill-run's lifecycle (miller only). Body: { to, data }
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!hasRole(res, 'miller')) return res.status(403).json({ error: 'forbidden' })
@@ -184,38 +218,6 @@ router.delete('/:id', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[millrun delete]', err)
     res.status(400).json({ error: 'millrun_delete_failed' })
-  }
-})
-
-// Org milling config for the alert (temp threshold + floor check interval)
-router.get('/config', requireAuth, async (_req, res) => {
-  const org = await Organization.findOne({ slug: res.locals.orgId })
-  res.json({
-    millTempMaxC: (org?.get('settings')?.millTempMaxC as number) ?? 50,
-    millCheckIntervalMinutes: (org?.get('settings')?.millCheckIntervalMinutes as number) ?? 45,
-  })
-})
-
-// Update org milling config (plant_manager only). Currently: millCheckIntervalMinutes.
-router.patch('/config', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
-  const minutes = Number(req.body?.millCheckIntervalMinutes)
-  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 480) return res.status(400).json({ error: 'invalid_value' })
-  try {
-    const org = await Organization.findOne({ slug: res.locals.orgId })
-    const old = (org?.get('settings')?.millCheckIntervalMinutes as number) ?? 45
-    await Organization.findOneAndUpdate(
-      { slug: res.locals.orgId },
-      { $set: { 'settings.millCheckIntervalMinutes': minutes } },
-    )
-    await ConfigAuditLog.create({
-      orgId: res.locals.orgId, scope: 'org_settings', param: 'millCheckIntervalMinutes',
-      oldValue: old, newValue: minutes, changedBy: res.locals.displayName || res.locals.uid,
-    })
-    res.json({ ok: true, millCheckIntervalMinutes: minutes })
-  } catch (err) {
-    console.error('[millrun config update]', err)
-    res.status(400).json({ error: 'config_update_failed' })
   }
 })
 
