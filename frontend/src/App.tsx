@@ -21,6 +21,8 @@ import PoMonitorPage from './po/PoMonitorPage'
 import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
+import CreateChallanPage from './challans/CreateChallanPage'
+import ChallanDetailPage from './challans/ChallanDetailPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -62,6 +64,8 @@ export default function App() {
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/materials/po" element={<MaterialPoPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
+            <Route path="/challans/new" element={<CreateChallanPage />} />
+            <Route path="/challans/:id" element={<ChallanDetailPage />} />
           </Route>
         </Routes>
       </BrowserRouter>
