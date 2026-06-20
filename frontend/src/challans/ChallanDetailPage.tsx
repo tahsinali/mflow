@@ -7,10 +7,18 @@ interface Line {
   dispatchedUnits?: number; dispatchedCartons?: number; dispatchedWeightKg?: number
   unitSellPrice?: number | null; hsn?: string | null; gstRate?: number | null; coo?: string
 }
+interface ReconLine {
+  challanLineIndex: number; dispatchedUnits: number; receivedUnits: number
+  qtyStatus: 'match' | 'short' | 'excess' | 'not_received'; invoicedValue: number; receivedValue: number; valueVariance: number
+}
+interface Grn {
+  uploadedAt?: string
+  reconciliation?: { lines: ReconLine[]; totalInvoiced: number; totalReceivedValue: number; totalValueVariance: number; hasDiscrepancy: boolean }
+}
 interface Challan {
   _id: string; clientName?: string; clientGstin?: string; challanNo?: string; invoiceNo?: string
   driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string
-  status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]
+  status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]; grn?: Grn
 }
 
 export default function ChallanDetailPage() {
@@ -56,6 +64,23 @@ export default function ChallanDetailPage() {
       setErr(msg)
     } finally { setBusy(false) }
   }
+
+  const uploadGrn = async (file: File) => {
+    setBusy(true); setErr('')
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader()
+        r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
+        r.onerror = () => reject(new Error('file_read_failed'))
+        r.readAsDataURL(file)
+      })
+      const updated = await apiPost<Challan>(`/challans/${id}/grn`, { dataBase64 }); setC(updated)
+    } catch (e: any) { setErr(String(e.message ?? e)) } finally { setBusy(false) }
+  }
+
+  const badge = (s: ReconLine['qtyStatus']) =>
+    s === 'match' ? 'text-green-600' : s === 'excess' ? 'text-amber-600' : 'text-red-600'
+  const recon = c.grn?.reconciliation
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
@@ -111,6 +136,41 @@ export default function ChallanDetailPage() {
         <div className="flex gap-2">
           <button onClick={save} disabled={busy} className={`${inp} flex-1 bg-gray-100 disabled:opacity-50`}>{busy ? '…' : 'Save'}</button>
           <button onClick={dispatch} disabled={busy} className={`${inp} flex-1 bg-blue-600 text-white disabled:opacity-50`}>{busy ? '…' : 'Dispatch'}</button>
+        </div>
+      )}
+
+      {!draft && (
+        <div className="bg-white rounded border p-2 space-y-2">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-semibold text-gray-900">GRN Reconciliation</p>
+            <label className="text-xs text-blue-600 cursor-pointer">
+              {c.grn ? 'Re-upload GRN' : 'Upload GRN'}
+              <input type="file" accept="application/pdf" className="hidden" disabled={busy}
+                onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(f) }} />
+            </label>
+          </div>
+          {!recon && <p className="text-xs text-gray-400">Upload the client's GRN to reconcile received vs dispatched.</p>}
+          {recon && (
+            <>
+              <table className="w-full text-[11px]">
+                <thead><tr className="text-gray-400 text-left"><th>SKU</th><th className="text-right">Disp</th><th className="text-right">Recv</th><th className="text-right">Status</th><th className="text-right">Δ Value</th></tr></thead>
+                <tbody>
+                  {recon.lines.map(l => (
+                    <tr key={l.challanLineIndex} className="border-t">
+                      <td className="font-mono">{c.lines[l.challanLineIndex]?.clientSku}</td>
+                      <td className="text-right">{l.dispatchedUnits}</td>
+                      <td className="text-right">{l.receivedUnits}</td>
+                      <td className={`text-right ${badge(l.qtyStatus)}`}>{l.qtyStatus}</td>
+                      <td className="text-right">{l.valueVariance ? `₹${l.valueVariance}` : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className={`text-xs font-semibold ${recon.totalValueVariance ? 'text-red-600' : 'text-green-600'}`}>
+                Short-payment exposure: ₹{recon.totalValueVariance}
+              </p>
+            </>
+          )}
         </div>
       )}
     </div>
