@@ -93,7 +93,10 @@ WhatsApp channel reliable.
   marker; in-app consumers ignore it).
 - Add `paAnnouncedAt: Date` + `paAnnouncedBy: String` (the PA station's "spoken once" claim; unset =
   not yet announced).
-- No other shape change — `audience`, `severity`, `payload`, status lifecycle all reused.
+- No other shape change here — `audience`, `severity`, `payload`, status lifecycle all reused.
+  (**Note:** M3 adds **user-level targeting** — an `audienceUids: [String]` field + a generalized
+  `flagVisibleTo(flag, uid, roles)` + dispatcher/PA resolving those uids — so the bus serves both
+  role- and individual-targeted notifications. Fold that into the bus when building M2/M3.)
 
 ### 3. In-app feed consumer — frontend (in the M1 shell)
 - `components/NotificationBell.tsx` in the `AppShell` top bar: badge = count of open flags from

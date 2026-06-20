@@ -161,9 +161,12 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   (English v1, `SpeechEngine` interface for multilingual later) through a Bluetooth speaker,
   announce-once via atomic claim; same station plays a **break/lunch chime** at org-configured
   tea/lunch times. **Spec written:** `…-2026-06-20-notifications-assignment-bus-design.md`.
-- [ ] **M3 — Action-Item Ticketing.** *(NEW)* Lightweight tickets: title, owner, due date, status
-  icon, update/comment thread. Cross-role. Uses M2 for assignment/reminder notifications. Shares an
-  assignment/due/status base with M4 (built as two modules on a shared base, per 2026-06-20 decision).
+- [ ] **M3 — Action-Item Ticketing.** *(NEW)* Lightweight tickets: `TKT-#` short id, title, **owner
+  + watchers**, due date, status icon (open/in_progress/blocked/done/cancelled), update/comment
+  thread. **Anyone creates/assigns.** Assignment + **due-soon/overdue sweep** notify via M2 (in-app +
+  WhatsApp). Requires a **bus extension: user-level `audienceUids`** on `SystemFlag` (fold into M2).
+  Extracts a small shared `services/assignments` + due-sweep substrate that **M4** reuses.
+  **Spec written:** `…-2026-06-20-action-item-ticketing-design.md`.
 - [ ] **M4 — Routine Checklists & Compliance.** *(NEW)* Template builder → calendar/recurrence
   scheduling → assign to people → assignee fills out → status to managers → completion-rate /
   improvement-area insights. Plant maintenance + hygiene routines (HACCP-adjacent). Uses M2 for
