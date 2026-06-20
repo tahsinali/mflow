@@ -5,11 +5,13 @@
 "Grain inwarding / inventory module" backlog item (receive side) with a new raw-materials-PO half
 (order side), and lands the **procurement-side price catalogue**.
 **Status:** Design approved; ready for implementation plan.
-**Scope:** Backend (parallel raw-material models + lots + ledger, generalized PO, inwarding,
-milling-consumption hook, yield reconciliation) and frontend (catalog config, raw-material PO,
-inwarding, grain-lots view, yield report, grain-inspection lot capture).
+**Scope:** Backend (parallel raw-material models + lots + ledger, generalized PO, **vendor-invoice
+ingestion** (Claude-parsed, primary catalog+inwarding path), inwarding, milling-consumption hook,
+yield reconciliation) and frontend (invoice upload/review, catalog config, raw-material PO, inwarding,
+grain-lots view, yield report, grain-inspection lot capture).
 **Depends on:** M1 (nav), M2 (low-stock flags), M3 (stock-flag → action-item auto-capture), M4
-(reusable `PhotoUpload` for grain QC photos).
+(reusable `PhotoUpload` for grain QC photos); **reuses the PO-ingestion stack** (`poParse`/Anthropic
+SDK, `PoDraft`, `determineLine`, `PoUploadPage`/`PoReviewPage`).
 
 ## Problem
 
@@ -25,8 +27,10 @@ lot/traceability + yield reconciliation that grain needs (HACCP).
   `kind`**; reuse `poPdf.ts`). No refactor of the shipped packing models → zero regression risk.
 - **Two layers:** **`RawMaterial`** (catalog/type, slow-changing, holds price + thresholds) vs
   **`GrainLot`** (a delivery, fast-changing, holds qty + QC + status). On-hand is derived.
-- **Catalog population:** seeded from the known variety set (`shortId.ts`), manual add on a config
-  page, **and auto-create on first inwarding** (a never-seen grain can be received without pre-config).
+- **Catalog population:** the **primary path is vendor-invoice ingestion** (upload → Claude parse →
+  review → confirm; mirrors the PO-ingestion pipeline) — one invoice **creates/updates the
+  RawMaterial(s) + their price, AND creates the received lot(s)** (see "Vendor-invoice ingestion").
+  Manual add on a config page, seed-from-variety-set, and auto-create-on-inwarding remain as fallbacks.
 - **Lot traceability:** **full lot-level**, captured at the existing **`qm_grain_inspection`** gate —
   the QM picks from a dropdown of **active** lots (or **creates one inline**, the inspection readings
   becoming the lot's QC). Auto-debit at **`miller_milling`** completion against the declared lot(s).
@@ -75,6 +79,33 @@ On-hand(material) = Σ delta over its lots; **lot remaining = Σ delta for that 
   (`draft→approved→sent→partially_received→received→closed`), same approval, same `poPdf.ts` — now
   emitting **real totals/tax** from `RawMaterial` cost/HSN/GST (the price-catalogue payoff).
 
+## Vendor-invoice ingestion (primary catalog + inwarding path)
+
+Mirrors the shipped PO-ingestion pipeline (`services/poParse.ts`, `PoDraft`, `determineLine`,
+`PoUploadPage`/`PoReviewPage`) for the procurement side:
+
+- **`services/vendorInvoiceParse.ts`** — `parseVendorInvoice(base64)` → Claude (`@anthropic-ai/sdk`,
+  same model as `poParse`) → `{ vendor{name,gstin}, invoiceNumber, date, lines:[{ description, qty,
+  unit, unitCost, hsn, gstRate, amount, batchRef? }] }`.
+- **`models/VendorInvoiceDraft.ts`** — parsed invoice held for human review (mirrors `PoDraft`):
+  header + lines, each line carrying its **determined RawMaterial match**, `contentHash` duplicate
+  guard, `status: review|confirmed`.
+- **Matching — `services/rawMaterialDetermination.ts`** — `determineRawMaterialLine(orgId, vendor,
+  description)`: Claude proposes a match to an existing `RawMaterial` (or "new"), human confirms;
+  learns on first sight (mirrors `determineLine`/`proposeMapping`). Also matches/creates the `Vendor`.
+- **Review UI** — upload → correct vendor/material matches, qty, **unit cost/HSN/GST**, batch ref,
+  optional **link to an open raw-material PO** (auto-suggested when vendor/material match).
+- **On confirm:**
+  1. **Upsert `RawMaterial`(s)** + write the **price** fields (unit cost/HSN/GST/COO) — builds the
+     catalog + price catalogue.
+  2. **Create `GrainLot`(s)** for the delivered qty (lotId via `shortId.ts`, supplierBatchRef from the
+     line) **in `quarantined` (pending-QC)** state + a `receipt` ledger row.
+  3. **If linked to an open raw PO**, advance that line's `qtyReceived` + PO status (light
+     reconciliation; full 3-way match deferred).
+- **QC then happens** at the grain-inspection gate (inline) or a receiving QC step → releases the lot
+  `open`. So invoice-created grain is **not millable until inspected** (no-mill-without-QC discipline).
+- `npm run check:anthropic` already gates the SDK (reused).
+
 ## Backend services & hooks
 
 - **`services/rawMaterials.ts`** — on-hand + lot-remaining derivation (mirrors `materials.ts`);
@@ -110,6 +141,8 @@ On-hand(material) = Σ delta over its lots; **lot remaining = Σ delta for that 
 ## Routes — `routes/rawMaterials.ts`, `routes/grainLots.ts` (+ extend `routes/po.ts`/`materials` PO)
 
 `requireAuth`; `orgId`/`createdBy` from `res.locals`; allowlists; opaque codes; org-scoped (IDOR-safe).
+- **Vendor-invoice ingestion** (`routes/vendorInvoices.ts`): `POST /upload` (parse + dedupe + match →
+  hold draft), `GET /:id` (review), `POST /:id/confirm` (upsert materials+price, create lots, link PO).
 - Catalog CRUD (inventory_manager, plant_manager).
 - Inwarding create (inventory_manager); PO-receiving path reused/generalized for `kind:'raw'`.
 - Raw-material PO draft/approve/send/receive (managers approve) — mirrors the packing PO routes.
@@ -118,8 +151,11 @@ On-hand(material) = Σ delta over its lots; **lot remaining = Σ delta for that 
 
 ## Frontend — `frontend/src/rawmaterials/`
 
-- **Raw Materials config** (catalog CRUD: price/HSN/GST/COO, thresholds, preferred vendor).
-- **Inwarding** page (record delivery + QC + photo; PO receiving).
+- **Vendor-invoice ingestion** (`VendorInvoiceUploadPage` → `VendorInvoiceReviewPage`) — upload →
+  review/correct material matches + price + qty + batch ref + optional PO link → confirm. Mirrors
+  `PoUploadPage`/`PoReviewPage`. The **primary** way to build the catalog + receive stock.
+- **Raw Materials config** (catalog CRUD: price/HSN/GST/COO, thresholds, preferred vendor) — fallback.
+- **Inwarding** page (manual delivery + QC + photo; PO receiving) — fallback to invoice ingestion.
 - **Raw-material PO** (draft → approve → send → PDF → receive) — mirrors `/materials/po`.
 - **Grain Lots** view (active/remaining/status, FEFO, close/disposition).
 - **Yield / reconciliation** report (period + per-variety; yield %, variance).
@@ -129,8 +165,10 @@ On-hand(material) = Σ delta over its lots; **lot remaining = Σ delta for that 
 ## Reuse
 
 `Vendor`, `poPdf.ts`, `MaterialPO` (generalized), the `MaterialLedger` derive-on-read pattern,
-`shortId.ts` (lot ids), `services/scheduling.ts` not needed, M4 `PhotoUpload` (grain QC), M2 flags,
-M3 stock→action-item. The ledger/derivation patterns are copied, not abstracted (parallel by choice).
+`shortId.ts` (lot ids), M4 `PhotoUpload` (grain QC), M2 flags, M3 stock→action-item. **Vendor-invoice
+ingestion reuses the PO-ingestion stack**: `poParse.ts`/Anthropic SDK, `PoDraft` (→ `VendorInvoiceDraft`),
+`determineLine`/`proposeMapping` (→ `rawMaterialDetermination`), `PoUploadPage`/`PoReviewPage` UI,
+`contentHash` dedupe, `check:anthropic`. Patterns copied, not abstracted (parallel by choice).
 
 ## Suggested build slices (one module)
 
@@ -138,9 +176,11 @@ M3 stock→action-item. The ledger/derivation patterns are copied, not abstracte
    + `poPdf` real totals/tax.
 2. **Inwarding + lots + stock:** `GrainLot` + `RawMaterialLedger` + inwarding (PO-linked + standalone)
    + on-hand/par alerts + lot lifecycle (exhaust/close/quarantine).
-3. **Lot capture + consumption + traceability:** grain-inspection lot pick/inline + milling auto-debit
+3. **Vendor-invoice ingestion:** parse → review → confirm (upsert material+price, create pending-QC
+   lots, optional PO link) — the primary catalog + inwarding UI.
+4. **Lot capture + consumption + traceability:** grain-inspection lot pick/inline + milling auto-debit
    + forward/backward recall queries.
-4. **Yield reconciliation:** period + per-variety mass-balance view.
+5. **Yield reconciliation:** period + per-variety mass-balance view.
 
 ## Error handling
 
@@ -161,6 +201,9 @@ debit); everything else stands alone.
 
 Backend assertion suites (add to `npm test`):
 1. **Inwarding** creates a lot + receipt; on-hand = Σ ledger; QC hold → quarantined (not selectable).
+1b. **Invoice ingest:** an uploaded vendor invoice parses → review → confirm upserts the
+   RawMaterial(s) + price, creates **pending-QC (quarantined)** lot(s) + receipt, and (if matched)
+   advances an open raw PO; a duplicate file is caught by `contentHash`.
 2. **PO (raw):** draft→approve→send→receive advances status; receiving creates the lot + receipt and
    updates the line; `poPdf` shows real totals/tax from the price fields.
 3. **Lot capture + debit:** QM declares a lot at inspection; `miller_milling` completion debits

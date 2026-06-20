@@ -196,8 +196,10 @@ cycle. Cross-references below point at the older line-items they absorb — don'
 - [ ] **M5 — Raw Materials Procurement + Inwarding + Lot Traceability.** **Parallel** raw-material
   models (reuse `Vendor` + `poPdf`; generalize `MaterialPO` with `kind:'raw'`). **Two layers:**
   `RawMaterial` catalog (price: unit cost/HSN/GST/COO — **lands the procurement-side price
-  catalogue** → real PO totals/tax; seeded from variety set + manual + **auto-create on first
-  inwarding**) vs **`GrainLot`** (per-delivery batch, qty + QC + status). Append-only
+  catalogue** → real PO totals/tax) vs **`GrainLot`** (per-delivery batch, qty + QC + status).
+  **Primary populate path = vendor-invoice ingestion** (upload → Claude parse → review → confirm;
+  reuses the PO-ingestion stack) → one invoice upserts material(s)+price **and** creates the received
+  **pending-QC lot** + optional link to an open raw PO; manual/seed/auto-create are fallbacks. Append-only
   `RawMaterialLedger` (on-hand + lot-remaining derived). **Inwarding** (PO-linked or standalone) with
   QC (+M4 photo) creates lots; QC hold → quarantined. **Full lot-level traceability** captured at the
   existing **`qm_grain_inspection`** gate (QM picks active lot from dropdown **or creates inline** —
