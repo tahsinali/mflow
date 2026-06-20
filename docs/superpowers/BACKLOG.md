@@ -3,6 +3,19 @@
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
 ## 0. Shipped 2026-06-20 (on `main`, pushed)
+- **🚀 DEPLOYED TO PRODUCTION — live at https://mflow.web.app** (also `mflow-millstory.web.app`).
+  Frontend → Firebase Hosting (multi-site); backend → **Cloud Run** `mflow-api` (asia-south1,
+  scale-to-zero, attached SA, no key file); Secret Manager (Mongo URI + Anthropic key); Hosting
+  `/api/**` rewrite → Cloud Run; `$10/mo` budget alert. Required a **project-scoped DRS org-policy
+  override** + linking billing ("My Billing Account 1"). Plan: `…2026-06-20-deploy-cloud-run-hosting.md`.
+  Redeploy: `firebase deploy --only hosting` (FE) / `gcloud run deploy mflow-api --source backend
+  --region asia-south1` (BE). **Post-deploy fixes** (a long debug): (1) **frontend API base** baked in
+  `localhost:4000` (`VITE_API_URL` in `.env` + `import.meta.env.PROD` unreliable under rolldown-vite)
+  → switched `api/client.ts` to **runtime `window.location.hostname`** detection; (2) **`millRuns.ts`
+  route shadowing** — `PATCH /:id` (miller) declared before `PATCH /config` (plant_manager) captured
+  `/config`, so the mill-check-interval save 403'd → moved `/config` above `/:id`; audited all routers
+  (only millRuns affected; added guard comments to `materials`/`productConfig` early `/:param` routes).
+  **Lesson:** verify the frontend with `npm run build` (`tsc -b`), not `tsc --noEmit` (now in CLAUDE.md).
 - **Multi-role user admin — follow-ups.** Password reset (`PATCH /users/:id/password`, plant-manager,
   Firebase `updateUser`) + per-row "reset pw" UI; reworked Users-page feedback (sticky success/error
   banner, in-flight button locking — fixes the off-screen-error "no feedback" bug). Browser-verified
