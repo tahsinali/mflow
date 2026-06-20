@@ -24,13 +24,13 @@
 
 ## File structure
 
-- `backend/src/models/ClientSkuMapping.ts` — add `sellPrice`/`hsn`/`gstRate`/`coo` (MODIFY).
-- `backend/src/routes/skuCatalog.ts` — extend PATCH allowlist with price/tax fields (MODIFY).
+- `backend/src/services/poParse.ts` — extend instruction/interface to extract `gstRate` (MODIFY).
+- `backend/src/routes/po.ts` — copy price/tax/`clientGstin` onto the job at creation; allow `hsn`/`gstRate` line correction (MODIFY).
 - `backend/src/services/gst.ts` — pure GST helpers: state code, intra/inter mode, tax split (CREATE).
 - `backend/src/test-gst.ts` — gst pure-function assertions (CREATE).
-- `frontend/src/catalog/SkuCatalogPage.tsx` — price/tax edit section (MODIFY).
+- `frontend/src/po/*` — PO review screen: add `hsn`/`gstRate` correction inputs (MODIFY — locate the PO review page).
 - `backend/src/models/Challan.ts` — the shipment entity (CREATE).
-- `backend/src/models/ProductionJob.ts` — add `dispatchState`, `challanId` (MODIFY).
+- `backend/src/models/ProductionJob.ts` — add `unitSellPrice`/`hsn`/`gstRate`/`coo`/`clientGstin`, `dispatchState`, `challanId` (MODIFY).
 - `backend/src/models/Dispatch.ts` — DELETE (folded into `Challan.lines`).
 - `backend/src/services/challanNumber.ts` — sequential challan/invoice numbering via `Counter` (CREATE).
 - `backend/src/test-challan-number.ts` — numbering assertions (CREATE).
@@ -52,49 +52,82 @@
 
 ---
 
-## Slice 1 — Sell-price catalogue
+## Slice 1 — Price/tax from the PO
 
-### Task 1.1: Add sell-price/tax fields to ClientSkuMapping + catalog PATCH
+Price and tax originate in the client PO. `poParse` already extracts `unitPrice` + `hsn`; this slice
+adds `gstRate` extraction and carries all of it onto the `ProductionJob` at creation, so the challan
+can later snapshot from the job. No manual sell-price catalogue.
+
+### Task 1.1: Carry price/tax/clientGstin from PO line → ProductionJob
 
 **Files:**
-- Modify: `backend/src/models/ClientSkuMapping.ts`
-- Modify: `backend/src/routes/skuCatalog.ts` (PATCH `/:id` allowlist)
+- Modify: `backend/src/services/poParse.ts` (extract `gstRate`)
+- Modify: `backend/src/models/ProductionJob.ts` (price/tax/clientGstin fields)
+- Modify: `backend/src/routes/po.ts` (copy onto job at creation; allow `hsn`/`gstRate` line correction)
 
 **Interfaces — Produces:**
-- `ClientSkuMapping` gains `sellPrice?: number`, `hsn?: string`, `gstRate?: number`, `coo?: string`.
-- `PATCH /api/sku-catalog/:id` accepts those four fields (manager-gated, allowlisted).
+- `ParsedPoLine` gains `gstRate?: number | null`.
+- `ProductionJob` gains `unitSellPrice?: number`, `hsn?: string`, `gstRate?: number`, `coo?: string` (default `'India'`), `clientGstin?: string`.
 
-- [ ] **Step 1: Add fields to the schema**
+- [ ] **Step 1: Extend poParse to extract gstRate**
 
-In `ClientSkuMapping.ts`, after `shortLabel`:
+In `poParse.ts`, add `gstRate?: number | null` to `ParsedPoLine`. In the instruction JSON, add a
+field next to `unitPrice`:
 ```ts
-  // Sell-side catalogue (M6) — per-(client, SKU) selling price + tax attributes for the tax invoice.
-  sellPrice: { type: Number },            // unit selling price to THIS client
+            "gstRate": number|null,  // the line's GST rate as a percent (e.g. 5, 12, 18) from the CGST+SGST or IGST columns; null if absent
+```
+Change the trailing instruction from "leave tax columns out" to "extract gstRate as the total GST
+percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*." In the post-parse `.map(...)`,
+also coerce `gstRate`:
+```ts
+    .map(l => ({ ...l,
+      unitPrice: Number.isFinite(l.unitPrice as number) && (l.unitPrice as number) >= 0 ? Number(l.unitPrice) : null,
+      gstRate: Number.isFinite(l.gstRate as number) && (l.gstRate as number) >= 0 ? Number(l.gstRate) : null }))
+```
+
+- [ ] **Step 2: Add price/tax/clientGstin to ProductionJob**
+
+In `ProductionJob.ts`, after `clientSku`:
+```ts
+  clientGstin: String,          // from the PO header — enables single-client challan filtering
+  unitSellPrice: { type: Number },  // from the PO line; null for PO-less manual jobs
   hsn: { type: String },
-  gstRate: { type: Number },              // percent, e.g. 5, 12, 18
-  coo: { type: String, default: 'India' }, // country of origin
+  gstRate: { type: Number },        // percent
+  coo: { type: String, default: 'India' },
 ```
 
-- [ ] **Step 2: Extend the PATCH allowlist**
+- [ ] **Step 3: Persist gstRate on the PoDraft line + copy all fields onto the job**
 
-In `skuCatalog.ts` PATCH `/:id`, alongside the existing `set` assignments:
+The `PoDraft` line already carries `unitPrice` + `hsn`; add `gstRate: { type: Number, default: null }`
+to `PoLineSchema` in `backend/src/models/PoDraft.ts`. In `po.ts` `POST /:id/create`, set it from the
+parsed line (where the draft is built from `parsed` — find the `lines:` mapping in `POST /upload` and
+add `gstRate: l.gstRate`). Then in the `ProductionJob.create({...})` call (`po.ts:275`), add:
 ```ts
-  if (b.sellPrice !== undefined) { const n = Number(b.sellPrice); if (Number.isFinite(n) && n >= 0) set.sellPrice = n }
-  if (typeof b.hsn === 'string') set.hsn = b.hsn.trim()
-  if (b.gstRate !== undefined) { const n = Number(b.gstRate); if (Number.isFinite(n) && n >= 0) set.gstRate = n }
-  if (typeof b.coo === 'string' && b.coo.trim()) set.coo = b.coo.trim()
+        clientGstin: draft.get('clientGstin'),
+        unitSellPrice: line.unitPrice ?? undefined,
+        hsn: line.hsn ?? undefined,
+        gstRate: line.gstRate ?? undefined,
+        coo: 'India',
 ```
 
-- [ ] **Step 3: Verify backend compiles**
+- [ ] **Step 4: Allow hsn/gstRate correction on the PO review line PATCH**
+
+In `po.ts` `PATCH /:id/line/:idx`, alongside the existing `unitPrice` handling:
+```ts
+    if (typeof b.hsn === 'string') line.hsn = b.hsn.trim()
+    if (b.gstRate !== undefined) { if (b.gstRate === null) line.gstRate = null; else { const n = Number(b.gstRate); if (Number.isFinite(n) && n >= 0) line.gstRate = n } }
+```
+
+- [ ] **Step 5: Verify backend compiles**
 
 Run: `cd backend && npx tsc --noEmit`
 Expected: no errors.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add backend/src/models/ClientSkuMapping.ts backend/src/routes/skuCatalog.ts
-git commit -m "feat(m6): sell-price + tax fields on ClientSkuMapping catalog"
+git add backend/src/services/poParse.ts backend/src/models/ProductionJob.ts backend/src/models/PoDraft.ts backend/src/routes/po.ts
+git commit -m "feat(m6): carry unit price/HSN/GST/clientGstin from PO line onto the job"
 ```
 
 ### Task 1.2: Pure GST helpers (state code, intra/inter, tax split)

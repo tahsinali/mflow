@@ -2,12 +2,16 @@ import {
   ListChecks,
   Factory,
   ShoppingCart,
+  ClipboardList,
   Boxes,
   Package,
   Users,
   Building2,
   Settings,
   Wrench,
+  PauseCircle,
+  Truck,
+  Cog,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -36,10 +40,14 @@ export const NAV_ITEMS: NavItem[] = [
   // Production
   { label: 'Create Jobs', path: '/jobs/new', icon: Factory, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
   { label: 'Add PO', path: '/po', icon: ShoppingCart, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
+  { label: 'Purchase Orders', path: '/po/list', icon: ClipboardList, section: 'Production', roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+  { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, section: 'Production', roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
 
   // Inventory
   { label: 'Intermediate Goods Stock', path: '/stock', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Packing Materials Stock', path: '/materials', icon: Package, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
+  { label: 'Material POs', path: '/materials/po', icon: Truck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
+  { label: 'Material Config', path: '/materials/config', icon: Cog, section: 'Inventory', roles: ['inventory_manager', 'plant_manager'] },
 
   // Quality — QC pages register here when they exist (deferred to QC modules)
 

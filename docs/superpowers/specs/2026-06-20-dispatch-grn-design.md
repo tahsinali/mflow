@@ -25,9 +25,16 @@ only by being placed on a challan that is then dispatched.
 - **Challan is the last step.** A "Create Challan" page composes the shipment; its **Dispatch
   button** flips every included job to `dispatched` and completes their `dispatcher_dispatch` tasks
   in one atomic action. Driver/truck/receiver are captured **once** for the shipment.
-- **Sell price is its own catalogue, distinct from M5's buy cost.** M5 captures per-raw-material
-  *procurement cost*; M6 needs per-client-SKU *selling price*. They are different numbers on
-  different entities. M6 does **not** depend on M5's price catalogue.
+- **Sell price/tax come from the client PO, not a manual catalogue.** The client PO already states
+  the unit selling price and HSN per line — `poParse` extracts both today (`unitPrice`, `hsn`), and
+  the PO review screen already lets a manager correct `unitPrice`. The invoice must bill at the price
+  the client ordered at (the PO is the contract), so price/tax **flow PO line → `ProductionJob`
+  (copied at job creation) → `Challan` line (snapshotted at dispatch)** — two snapshots, no parallel
+  catalogue. `gstRate` is the one field `poParse` doesn't yet capture (tax columns are skipped); the
+  parse is extended to grab it, correctable on the same review screen. `coo` defaults to `India`.
+  The only manual price entry is the fallback for jobs created **without** a PO (`/jobs/new`): those
+  get an inline per-line price field on the Create Challan page. This is distinct from M5's
+  per-raw-material *procurement cost*; M6 does **not** depend on M5's price catalogue.
 - **Cross-client mixing is impossible** (a tax invoice is one buyer GSTIN), enforced by filtering
   the job picker to a single client — not a soft warning.
 - **GRN ingestion is manual upload + Claude parse** (reuse the PO-ingestion stack); inbound-email
@@ -94,24 +101,34 @@ Challan {
 ```
 
 Snapshotting price/tax onto `Challan.lines` at dispatch time is deliberate: an issued tax invoice
-is an immutable financial record, so it must not change when someone later edits the sell price in
-the catalogue.
+is an immutable financial record, so it must not change when someone later edits the source job.
 
-### 1.2 `ClientSkuMapping` additions — the sell-price catalogue
+### 1.2 Price/tax flow: PO line → `ProductionJob` → `Challan` line
 
-Sell-side attributes live on the existing per-`(clientGstin, clientSku)` mapping (already the
-identity that resolves a PO line to a product), edited via the **SKU Catalog** page:
+There is **no manual sell-price catalogue.** Price and tax originate in the client PO and ride the
+existing ingestion path:
 
-```
-sellPrice: number    // unit selling price to THIS client (per-client by design)
-hsn: string
-gstRate: number      // percent
-coo: string          // default 'India'
-```
+1. **`poParse`** already extracts `unitPrice` and `hsn` per line (`PoDraft.lines[].unitPrice/hsn`).
+   It is **extended** to also extract `gstRate` from the PO's tax columns (currently skipped). The PO
+   review screen already lets a manager correct `unitPrice`; it gains `hsn`/`gstRate` correction too.
+2. **Job creation** (`po.ts` `POST /:id/create`) copies `unitSellPrice` (← `unitPrice`), `hsn`,
+   `gstRate`, `coo` (default `India`), and `clientGstin` (← draft header) onto the new
+   `ProductionJob`. Add these fields to `ProductionJob`:
 
-Pricing is per-client because the same SKU sells to different clients at different negotiated
-prices. Populated manually on the SKU Catalog page (sticky, reused per challan); **not**
-auto-extracted from the client PO (that is the buyer's view and adds parse risk).
+   ```
+   unitSellPrice: number    // from the PO line; null for PO-less manual jobs
+   hsn: string
+   gstRate: number          // percent
+   coo: string              // default 'India'
+   clientGstin: string      // from the PO header (enables single-client challan filtering)
+   ```
+
+3. **Challan dispatch** snapshots these from the job onto the `Challan` line (§1.1) — the immutable
+   invoice record.
+
+**Fallback for PO-less jobs:** jobs created via `/jobs/new` have no PO and so no `unitSellPrice`.
+The Create Challan page surfaces an inline per-line price field (+ `hsn`/`gstRate`) for any line whose
+job lacks pricing, captured at challan time. No persisted catalogue is introduced.
 
 ### 1.3 `ProductionJob` dispatch state
 
@@ -143,14 +160,14 @@ A **Create Challan** page (dispatcher):
 5. **Logistics once:** enter driver/truck/receiver (reuse `Driver`/`Truck` registries with
    auto-save of new entries).
 6. **Dispatch button** (atomic): assign `challanNo` + `invoiceNo` from `Counter`, snapshot
-   price/tax onto each line from `ClientSkuMapping`, set `Challan.status = 'dispatched'`, flip each
-   included job's `dispatchState`, set `challanId`, complete each job's `dispatcher_dispatch` task,
-   stamp `dispatchedBy/At`.
+   price/tax onto each line **from the source `ProductionJob`** (`unitSellPrice`/`hsn`/`gstRate`/`coo`),
+   set `Challan.status = 'dispatched'`, flip each included job's `dispatchState`, set `challanId`,
+   complete each job's `dispatcher_dispatch` task, stamp `dispatchedBy/At`.
 
-If any job's `ClientSkuMapping` is missing `sellPrice`/`hsn`/`gstRate`, the invoice cannot be
-correctly produced — surface this at challan creation (block dispatch, or allow challan-only with a
-clear "invoice pending pricing" state). **Decision: block the Dispatch action until every line has
-the required sell-price fields**, with a direct link to fix them on the SKU Catalog.
+If any line still lacks `unitSellPrice`/`hsn`/`gstRate` (a PO-less manual job, or a PO that didn't
+state a price), the invoice cannot be correctly produced. **Decision: block the Dispatch action
+until every line has the required fields**, captured via the inline per-line price field on the
+Create Challan page (§1.2 fallback). No SKU Catalog round-trip.
 
 ## 3. Documents (two PDFs)
 
@@ -194,19 +211,22 @@ board/WhatsApp. M6 ships **without** that dependency — discrepancies are visib
 
 ## 5. Roles
 
-- **Dispatcher:** create/dispatch challan; upload GRN.
-- **Ops manager / plant manager:** manage sell prices (SKU Catalog); own the Discrepancies list.
+- **Dispatcher:** create/dispatch challan; enter any missing per-line price (PO-less jobs); upload GRN.
+- **Ops manager / plant manager:** own the Discrepancies list; correct PO price/HSN/GST on the PO
+  review screen.
 
-Reuses existing endpoint-gating + role patterns. Sell-price edits gated like other catalog edits
-(plant_manager/ops_manager).
+Reuses existing endpoint-gating + role patterns. PO-line price corrections stay on the existing
+manager-gated PO review screen (plant_manager/ops_manager).
 
 ## 6. Build slices
 
-1. **Sell-price catalogue** — add `sellPrice`/`hsn`/`gstRate`/`coo` to `ClientSkuMapping`; SKU
-   Catalog UI to edit them; org GSTIN state-code helper.
+1. **Price/tax from PO** — extend `poParse` to extract `gstRate`; copy `unitSellPrice`/`hsn`/
+   `gstRate`/`coo`/`clientGstin` from `PoDraft` line → `ProductionJob` at job creation; PO review
+   screen gains `hsn`/`gstRate` correction; pure GST state-code/split helper.
 2. **Challan core** — `Challan` model; Create Challan page (single-client picker, editable
-   quantities, logistics); atomic Dispatch action (numbering, snapshot, job-state flip, task
-   completion); `ProductionJob.dispatchState`/`challanId`; retire `Dispatch` model.
+   quantities, logistics, inline price fallback for PO-less lines); atomic Dispatch action
+   (numbering, snapshot from job, job-state flip, task completion);
+   `ProductionJob.dispatchState`/`challanId`; retire `Dispatch` model.
 3. **Documents** — shared PDF primitives factored from `poPdf.ts`; Delivery Challan PDF; Tax Invoice
    PDF with auto GST split + amount-in-words.
 4. **GRN + reconciliation** — manual upload + Claude parse + review; quantity + value

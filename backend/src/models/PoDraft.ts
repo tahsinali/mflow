@@ -6,6 +6,7 @@ const PoLineSchema = new mongoose.Schema({
   clientSku: { type: String, required: true },
   description: { type: String },
   qty: { type: Number, required: true },        // units ordered
+  unitPrice: { type: Number, default: null },   // per-unit selling price from the PO (null if absent) — drives revenue analytics
   hsn: { type: String },
   // determined / editable mapping fields:
   grainVariety: { type: String, default: null },

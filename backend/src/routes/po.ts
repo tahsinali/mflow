@@ -68,7 +68,7 @@ router.post('/upload', requireAuth, async (req, res) => {
     for (const l of parsed.lines) {
       const { mapping, isNew } = await determineLine(orgId, parsed.clientGstin, parsed.clientName, l.clientSku, l.description)
       lines.push({
-        clientSku: l.clientSku, description: l.description, qty: l.qty, hsn: l.hsn ?? undefined,
+        clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined,
         grainVariety: mapping.get('grainVariety'),
         productLabel: mapping.get('productLabel'),
         packSizeGrams: mapping.get('packSizeGrams'),
@@ -116,6 +116,52 @@ router.get('/', requireAuth, async (_req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const drafts = await PoDraft.find({ orgId: res.locals.orgId, status: 'review' }).sort({ createdAt: -1 }).limit(50)
   res.json(drafts)
+})
+
+// Distinct client names for the browse-page filter dropdown.
+router.get('/clients', requireAuth, async (_req, res) => {
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const names = (await PoDraft.distinct('clientName', { orgId: res.locals.orgId, status: { $ne: 'discarded' } }))
+    .filter((n): n is string => !!n && n.trim().length > 0)
+    .sort((a, b) => a.localeCompare(b))
+  res.json(names)
+})
+
+// Browse/consolidate POs for analytics. Filter by client, dispatch-date range (poExpiryDate),
+// and status group (active = review+created, expired, completed, or all). Returns lines so the
+// client can aggregate the two pie charts (units & revenue) by raw clientSku.
+const STATUS_GROUPS: Record<string, string[]> = {
+  active: ['review', 'created'],
+  expired: ['expired'],
+  completed: ['completed'],
+  all: ['review', 'created', 'expired', 'completed'],
+}
+router.get('/list', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const q: any = { orgId: res.locals.orgId }
+  q.status = { $in: STATUS_GROUPS[String(req.query.status ?? 'active')] ?? STATUS_GROUPS.active }
+  if (req.query.client) q.clientName = String(req.query.client)
+  const from = req.query.from ? new Date(String(req.query.from)) : null
+  const to = req.query.to ? new Date(String(req.query.to)) : null
+  if (from || to) {
+    q.poExpiryDate = {}
+    if (from && !isNaN(from.getTime())) q.poExpiryDate.$gte = from
+    if (to && !isNaN(to.getTime())) { to.setHours(23, 59, 59, 999); q.poExpiryDate.$lte = to }
+  }
+  const drafts = await PoDraft.find(q).sort({ poExpiryDate: -1, createdAt: -1 }).limit(200)
+  res.json(drafts.map(d => {
+    const lines = (d.get('lines') as any[]).map(l => ({
+      clientSku: l.clientSku, productLabel: l.productLabel, grainVariety: l.grainVariety,
+      qty: l.qty, unitPrice: l.unitPrice ?? null,
+    }))
+    const totalUnits = lines.reduce((s, l) => s + (l.qty || 0), 0)
+    const totalRevenue = lines.reduce((s, l) => s + (l.qty || 0) * (l.unitPrice || 0), 0)
+    return {
+      _id: String(d._id), poNumber: d.get('poNumber'), clientName: d.get('clientName'),
+      status: d.get('status'), poExpiryDate: d.get('poExpiryDate'), deliveryDate: d.get('deliveryDate'),
+      createdAt: d.get('createdAt'), lineCount: lines.length, totalUnits, totalRevenue, lines,
+    }
+  }))
 })
 
 router.post('/sweep-expired', requireAuth, async (req, res) => {
@@ -186,6 +232,7 @@ router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
     if (typeof b.grainVariety === 'string' || b.grainVariety === null) line.grainVariety = b.grainVariety
     if (typeof b.productLabel === 'string' && b.productLabel.trim()) line.productLabel = b.productLabel.trim()
     if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) line.packSizeGrams = n }
+    if (b.unitPrice !== undefined) { if (b.unitPrice === null) line.unitPrice = null; else { const n = Number(b.unitPrice); if (Number.isFinite(n) && n >= 0) line.unitPrice = n } }
     if (FORMS.includes(b.packForm)) line.packForm = b.packForm
     if (MODES.includes(b.productionMode)) line.productionMode = b.productionMode
     draft.markModified('lines')

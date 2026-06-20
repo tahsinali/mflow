@@ -2,15 +2,7 @@ import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiPatch } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
-interface Job { _id: string; product: string; holdReason?: string; qty?: number; unit?: string; clientName?: string; expiryDate?: string }
 type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[] }
-
-const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
-const jobMetaLine = (j: Job) => [
-  j.qty != null ? `${j.qty} ${j.unit ?? 'kg'}` : '',
-  j.expiryDate ? `exp ${fmtDate(j.expiryDate)}` : '',
-  j.clientName || '',
-].filter(Boolean).join(' · ')
 
 export default function SystemAdminPage() {
   const { user } = useAuth()
@@ -20,10 +12,7 @@ export default function SystemAdminPage() {
     stockAdjustments: number; flags: number
   }
   const [stats, setStats] = useState<TestDataCounts | null>(null)
-  const [held, setHeld] = useState<Job[]>([])
   const [confirm, setConfirm] = useState<'purge' | 'golive' | null>(null)
-  const [closing, setClosing] = useState<string | null>(null)
-  const [reason, setReason] = useState('')
   const [interval, setIntervalMin] = useState<number | ''>('')
   const [savedInterval, setSavedInterval] = useState<number | null>(null)
   const [savingInterval, setSavingInterval] = useState(false)
@@ -33,7 +22,6 @@ export default function SystemAdminPage() {
 
   const load = async () => {
     setStats(await apiGet('/admin/test-data-stats'))
-    setHeld(await apiGet<Job[]>('/jobs?status=qc_hold'))
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
@@ -62,24 +50,11 @@ export default function SystemAdminPage() {
 
   const purge = async () => { await apiPost('/admin/purge-test-data'); setConfirm(null); load() }
   const goLive = async () => { await apiPost('/admin/go-live'); setConfirm(null); alert('Now LIVE — new jobs are real data.') }
-  const closeJob = async (id: string) => { await apiPost(`/jobs/${id}/close`, { reason }); setClosing(null); setReason(''); load() }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-gray-900">System Admin (Plant Manager)</h1>
       <p className="text-xs text-gray-400 -mt-2">{user?.email}</p>
-      <a href="/po" className="text-sm text-blue-600">📄 Ingest PO</a>
-      <a href="/jobs/new" className="text-sm text-blue-600 ml-3">+ Create Job</a>
-      <a href="/config" className="text-sm text-blue-600 ml-3">→ Product Config</a>
-      <a href="/stock" className="text-sm text-blue-600 ml-3">→ Stock</a>
-      <a href="/sku-catalog" className="text-sm text-blue-600 ml-3">→ SKU Catalog</a>
-      <a href="/po/expired" className="text-sm text-blue-600 ml-3">→ Expired POs</a>
-      <a href="/po/monitor" className="text-sm text-blue-600 ml-3">→ PO Monitor</a>
-      <a href="/materials" className="text-sm text-blue-600 ml-3">→ Packing Materials</a>
-      <a href="/materials/config" className="text-sm text-blue-600 ml-3">→ Material Config</a>
-      <a href="/materials/po" className="text-sm text-blue-600 ml-3">→ Material POs</a>
-      <a href="/company" className="text-sm text-blue-600 ml-3">→ Company Profile</a>
-        <a href="/admin/users" className="text-sm text-blue-600 ml-3">→ Users &amp; Roles</a>
 
       <div className="bg-amber-50 border-l-4 border-l-amber-400 rounded-lg p-4">
         <p className="font-semibold text-amber-800">Mode: PILOT</p>
@@ -169,28 +144,6 @@ export default function SystemAdminPage() {
           <button onClick={saveSched} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Save scheduling settings</button>
         </div>
       )}
-
-      <div className="bg-white rounded-lg p-4 shadow-sm">
-        <p className="font-semibold">Held jobs ({held.length})</p>
-        {held.map(j => (
-          <div key={j._id} className="border-t pt-2 mt-2">
-            <p className="text-sm">{j.product} — <span className="text-red-700">{j.holdReason}</span></p>
-            {jobMetaLine(j) && <p className="text-[11px] text-gray-400">{jobMetaLine(j)}</p>}
-            {closing === j._id ? (
-              <div className="mt-1 space-y-1">
-                <input value={reason} onChange={e => setReason(e.target.value)} placeholder="reason (required)" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-                <div className="grid grid-cols-2 gap-2">
-                  <button onClick={() => reason && closeJob(j._id)} className="bg-red-600 text-white rounded-lg py-2 text-sm">Confirm close</button>
-                  <button onClick={() => setClosing(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
-                </div>
-              </div>
-            ) : (
-              <button onClick={() => setClosing(j._id)} className="mt-1 text-xs text-red-600">Close held job</button>
-            )}
-          </div>
-        ))}
-        {held.length === 0 && <p className="text-sm text-gray-400">None.</p>}
-      </div>
     </div>
   )
 }

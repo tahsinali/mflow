@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost } from '../api/client'
 
 interface Line {
-  clientSku: string; description?: string; qty: number
+  clientSku: string; description?: string; qty: number; unitPrice?: number | null
   grainVariety: string | null; productLabel?: string; packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'; productionMode: 'in_house' | 'outsourced' | 'repack'
   isNewSku?: boolean
@@ -83,7 +83,7 @@ export default function PoReviewPage() {
       {d.lines.map((l, i) => (
         <div key={i} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${l.isNewSku ? 'border-l-amber-400' : 'border-l-gray-200'}`}>
           <div className="flex justify-between items-baseline">
-            <p className="text-[11px] text-gray-400 font-mono">{l.clientSku} · {l.qty} units</p>
+            <p className="text-[11px] text-gray-400 font-mono">{l.clientSku} · {l.qty} units{typeof l.unitPrice === 'number' ? ` · ₹${l.unitPrice}/unit` : ''}</p>
             {l.isNewSku && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW</span>}
           </div>
           <p className="text-[10px] text-gray-400 truncate">{l.description}</p>
@@ -94,6 +94,8 @@ export default function PoReviewPage() {
               onChange={e => editLine(i, { grainVariety: e.target.value || null })} placeholder="grainVariety" />
             <input className={inp} type="number" value={l.packSizeGrams ?? ''} disabled={created}
               onChange={e => editLine(i, { packSizeGrams: Number(e.target.value) })} placeholder="pack g" />
+            <input className={inp} type="number" step="0.01" value={l.unitPrice ?? ''} disabled={created}
+              onChange={e => editLine(i, { unitPrice: e.target.value === '' ? null : Number(e.target.value) })} placeholder="₹ unit price" />
             <select className={inp} value={l.packForm} disabled={created} onChange={e => editLine(i, { packForm: e.target.value as Line['packForm'] })}>
               {FORMS.map(f => <option key={f} value={f}>{f}</option>)}
             </select>

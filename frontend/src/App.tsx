@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import LoginPage from './auth/LoginPage'
@@ -10,6 +11,8 @@ import CreateJobPage from './jobs/CreateJobPage'
 import SkuCatalogPage from './catalog/SkuCatalogPage'
 import PoUploadPage from './po/PoUploadPage'
 import PoReviewPage from './po/PoReviewPage'
+// Code-split: the charts page pulls in Recharts (~250KB), kept out of the main bundle.
+const PoListPage = lazy(() => import('./po/PoListPage'))
 import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import MaterialPoPage from './materials/MaterialPoPage'
@@ -17,6 +20,7 @@ import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
+import HeldJobsPage from './jobs/HeldJobsPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -47,8 +51,10 @@ export default function App() {
             <Route path="/admin/users" element={<UsersAdminPage />} />
             <Route path="/stock" element={<StockView />} />
             <Route path="/jobs/new" element={<CreateJobPage />} />
+            <Route path="/jobs/held" element={<HeldJobsPage />} />
             <Route path="/sku-catalog" element={<SkuCatalogPage />} />
             <Route path="/po" element={<PoUploadPage />} />
+            <Route path="/po/list" element={<Suspense fallback={<div className="p-4 text-sm text-gray-500">Loading…</div>}><PoListPage /></Suspense>} />
             <Route path="/po/review/:id" element={<PoReviewPage />} />
             <Route path="/po/expired" element={<ExpiredPosPage />} />
             <Route path="/po/monitor" element={<PoMonitorPage />} />

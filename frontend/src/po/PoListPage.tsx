@@ -1,0 +1,163 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts'
+import { apiGet } from '../api/client'
+
+interface ListLine { clientSku: string; productLabel?: string; grainVariety?: string | null; qty: number; unitPrice?: number | null }
+interface ListPo {
+  _id: string; poNumber?: string; clientName?: string; status: string
+  poExpiryDate?: string | null; deliveryDate?: string | null; createdAt?: string
+  lineCount: number; totalUnits: number; totalRevenue: number; lines: ListLine[]
+}
+
+type StatusGroup = 'active' | 'expired' | 'completed' | 'all'
+const STATUS_OPTS: { v: StatusGroup; label: string }[] = [
+  { v: 'active', label: 'Active' }, { v: 'expired', label: 'Expired' },
+  { v: 'completed', label: 'Completed' }, { v: 'all', label: 'All' },
+]
+const STATUS_CLS: Record<string, string> = {
+  review: 'bg-blue-100 text-blue-700', created: 'bg-green-100 text-green-700',
+  expired: 'bg-red-100 text-red-700', completed: 'bg-gray-200 text-gray-600',
+}
+// Distinct, readable palette cycled across SKU slices.
+const COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#0d9488', '#9333ea', '#ca8a04']
+const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
+const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
+
+export default function PoListPage() {
+  const nav = useNavigate()
+  const [clients, setClients] = useState<string[]>([])
+  const [client, setClient] = useState('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [status, setStatus] = useState<StatusGroup>('active')
+  const [pos, setPos] = useState<ListPo[]>([])
+  const [err, setErr] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => { apiGet<string[]>('/po/clients').then(setClients).catch(() => {}) }, [])
+
+  useEffect(() => {
+    const qs = new URLSearchParams({ status })
+    if (client) qs.set('client', client)
+    if (from) qs.set('from', from)
+    if (to) qs.set('to', to)
+    setLoading(true); setErr(null)
+    apiGet<ListPo[]>(`/po/list?${qs.toString()}`)
+      .then(setPos)
+      .catch(() => setErr("Couldn't load POs — check the backend connection."))
+      .finally(() => setLoading(false))
+  }, [client, from, to, status])
+
+  // Consolidate every line across the filtered POs by raw client SKU.
+  const { unitsData, revenueData, totalUnits, totalRevenue, unpricedUnits } = useMemo(() => {
+    const agg = new Map<string, { sku: string; units: number; revenue: number; priced: number }>()
+    for (const po of pos) for (const l of po.lines) {
+      const e = agg.get(l.clientSku) ?? { sku: l.clientSku, units: 0, revenue: 0, priced: 0 }
+      e.units += l.qty || 0
+      if (typeof l.unitPrice === 'number') { e.revenue += (l.qty || 0) * l.unitPrice; e.priced += l.qty || 0 }
+      agg.set(l.clientSku, e)
+    }
+    const rows = [...agg.values()]
+    return {
+      unitsData: rows.filter(r => r.units > 0).map(r => ({ name: r.sku, value: r.units })).sort((a, b) => b.value - a.value),
+      revenueData: rows.filter(r => r.revenue > 0).map(r => ({ name: r.sku, value: Math.round(r.revenue) })).sort((a, b) => b.value - a.value),
+      totalUnits: rows.reduce((s, r) => s + r.units, 0),
+      totalRevenue: rows.reduce((s, r) => s + r.revenue, 0),
+      unpricedUnits: rows.reduce((s, r) => s + (r.units - r.priced), 0),
+    }
+  }, [pos])
+
+  const sel = 'border border-gray-200 rounded px-2 py-1.5 text-sm bg-white'
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-3">
+      <div className="flex justify-between items-baseline">
+        <h1 className="font-semibold text-gray-900">Purchase Orders</h1>
+        <button onClick={() => nav('/po')} className="text-sm text-blue-600">+ Add PO</button>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white rounded-lg p-3 shadow-sm grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <label className="text-xs font-medium text-gray-600">Client
+          <select className={`${sel} w-full mt-0.5`} value={client} onChange={e => setClient(e.target.value)}>
+            <option value="">All clients</option>
+            {clients.map(c => <option key={c} value={c}>{c}</option>)}
+          </select></label>
+        <label className="text-xs font-medium text-gray-600">Status
+          <select className={`${sel} w-full mt-0.5`} value={status} onChange={e => setStatus(e.target.value as StatusGroup)}>
+            {STATUS_OPTS.map(o => <option key={o.v} value={o.v}>{o.label}</option>)}
+          </select></label>
+        <label className="text-xs font-medium text-gray-600">Dispatch from
+          <input type="date" className={`${sel} w-full mt-0.5`} value={from} onChange={e => setFrom(e.target.value)} /></label>
+        <label className="text-xs font-medium text-gray-600">Dispatch to
+          <input type="date" className={`${sel} w-full mt-0.5`} value={to} onChange={e => setTo(e.target.value)} /></label>
+        {(client || from || to || status !== 'active') && (
+          <button onClick={() => { setClient(''); setFrom(''); setTo(''); setStatus('active') }}
+            className="col-span-2 sm:col-span-4 text-xs text-gray-500 text-left">Clear filters</button>
+        )}
+      </div>
+
+      {err && <p className="text-xs text-red-600">{err}</p>}
+
+      {/* Summary */}
+      <div className="bg-white rounded-lg p-3 shadow-sm flex justify-around text-center">
+        <div><p className="text-lg font-semibold text-gray-900">{pos.length}</p><p className="text-[11px] text-gray-400">POs</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">units</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{inr(totalRevenue)}</p><p className="text-[11px] text-gray-400">value</p></div>
+      </div>
+
+      {/* Charts */}
+      {pos.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <ChartCard title="By units (SKU mix)" data={unitsData} fmt={v => `${v.toLocaleString('en-IN')} units`} />
+          <ChartCard title="By selling value" data={revenueData} fmt={v => inr(v)}
+            footer={unpricedUnits > 0 ? `${unpricedUnits.toLocaleString('en-IN')} units have no price — excluded` : undefined} />
+        </div>
+      )}
+
+      {/* PO list */}
+      {loading && pos.length === 0 && <p className="text-sm text-gray-400">Loading POs…</p>}
+      {!loading && pos.length === 0 && <p className="text-sm text-gray-400">No POs match these filters.</p>}
+      <div className="space-y-2">
+        {pos.map(po => (
+          <button key={po._id} onClick={() => nav(`/po/review/${po._id}`)}
+            className="w-full bg-white rounded-lg p-3 shadow-sm text-left hover:bg-gray-50">
+            <div className="flex justify-between items-baseline">
+              <span className="text-sm font-medium text-gray-900">{po.poNumber || '(no PO#)'}</span>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
+            </div>
+            <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.poExpiryDate)}</p>
+            <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ChartCard({ title, data, fmt, footer }: {
+  title: string; data: { name: string; value: number }[]; fmt: (v: number) => string; footer?: string
+}) {
+  return (
+    <div className="bg-white rounded-lg p-3 shadow-sm">
+      <p className="text-xs font-medium text-gray-500 mb-1">{title}</p>
+      {data.length === 0 ? (
+        <p className="text-xs text-gray-400 py-8 text-center">No data.</p>
+      ) : (
+        <div style={{ height: 240 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <PieChart>
+              <Pie data={data} dataKey="value" nameKey="name" innerRadius={45} outerRadius={75} paddingAngle={1}>
+                {data.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+              </Pie>
+              <Tooltip formatter={(v) => fmt(Number(v))} />
+              <Legend wrapperStyle={{ fontSize: 11 }} />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+      {footer && <p className="text-[10px] text-amber-600 mt-1">{footer}</p>}
+    </div>
+  )
+}

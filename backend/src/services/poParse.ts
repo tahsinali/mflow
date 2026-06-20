@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 
-export interface ParsedPoLine { clientSku: string; description: string; qty: number; hsn?: string | null }
+export interface ParsedPoLine { clientSku: string; description: string; qty: number; hsn?: string | null; unitPrice?: number | null }
 export interface ParsedPo {
   poNumber: string
   clientName: string   // the BUYER (FirstClub / NOICE), not the vendor (MillStory/Rainier)
@@ -26,8 +26,9 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
  "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
+            "unitPrice": number|null, // per-UNIT price the buyer pays (the "Unit Price"/"Unit Cost"/"Rate"/"MRP" column), exclusive of tax if both shown; null if absent. NOT the line total.
             "hsn": string|null}]}
-Dates may be ISO ("2026-06-15") or like "Jun 17, 2026" — normalise to YYYY-MM-DD. Ignore pricing/tax columns.`
+Dates may be ISO ("2026-06-15") or like "Jun 17, 2026" — normalise to YYYY-MM-DD. Extract unitPrice as a plain number (strip currency symbols/commas); leave tax columns out.`
 
   const resp = await client.messages.create({
     model: 'claude-opus-4-8',
@@ -44,6 +45,8 @@ Dates may be ISO ("2026-06-15") or like "Jun 17, 2026" — normalise to YYYY-MM-
   const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')
   const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)
   const parsed = JSON.parse(json) as ParsedPo
-  parsed.lines = (parsed.lines ?? []).filter(l => l && l.clientSku && Number.isFinite(l.qty))
+  parsed.lines = (parsed.lines ?? [])
+    .filter(l => l && l.clientSku && Number.isFinite(l.qty))
+    .map(l => ({ ...l, unitPrice: Number.isFinite(l.unitPrice as number) && (l.unitPrice as number) >= 0 ? Number(l.unitPrice) : null }))
   return parsed
 }
