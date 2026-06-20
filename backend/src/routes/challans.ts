@@ -7,6 +7,7 @@ import { assignChallanNumbers } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { streamChallanPdf } from '../services/challanPdf'
+import { streamInvoicePdf } from '../services/invoicePdf'
 
 const router = Router()
 const DISPATCH_ROLES = ['packer', 'dispatcher']
@@ -134,6 +135,15 @@ router.get('/:id/challan.pdf', requireAuth, async (req, res) => {
   if (!c) return res.status(404).json({ error: 'not_found' })
   const org = await Organization.findOne({ slug: res.locals.orgId })
   streamChallanPdf(res, { company: (org?.get('company') ?? {}) as any, challan: c.toObject() as any })
+})
+
+// Tax invoice PDF (priced; only after dispatch — invoice numbers are assigned then).
+router.get('/:id/invoice.pdf', requireAuth, async (req, res) => {
+  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
+  const org = await Organization.findOne({ slug: res.locals.orgId })
+  streamInvoicePdf(res, { company: (org?.get('company') ?? {}) as any, challan: c.toObject() as any })
 })
 
 export default router

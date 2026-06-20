@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { apiGet, apiPatch, apiPost } from '../api/client'
+import { apiGet, apiPatch, apiPost, apiDownload } from '../api/client'
 
 interface Line {
   jobId: string; clientSku?: string; productLabel?: string; batchCode?: string; packSizeGrams?: number
@@ -65,6 +65,15 @@ export default function ChallanDetailPage() {
       </div>
       <p className="text-xs text-gray-400">{c.clientName} · {c.clientGstin} · {c.status}{c.invoiceNo ? ` · ${c.invoiceNo}` : ''}</p>
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
+
+      <div className="flex gap-2">
+        <button onClick={() => apiDownload(`/challans/${id}/challan.pdf`).catch(e => setErr(String(e.message ?? e)))}
+          className={`${inp} flex-1 bg-gray-100`}>Download Challan</button>
+        {!draft && (
+          <button onClick={() => apiDownload(`/challans/${id}/invoice.pdf`).catch(e => setErr(String(e.message ?? e)))}
+            className={`${inp} flex-1 bg-gray-100`}>Download Tax Invoice</button>
+        )}
+      </div>
 
       {draft && (
         <div className="bg-white rounded border p-2 grid grid-cols-2 gap-2">
