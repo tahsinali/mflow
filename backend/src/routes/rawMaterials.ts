@@ -47,7 +47,14 @@ router.patch('/:id', requireAuth, async (req, res) => {
   try {
     const b = req.body ?? {}
     const set: Record<string, unknown> = {}
-    for (const k of ['name', 'varietyKey', 'category', 'unit', 'hsn', 'countryOfOrigin'])
+    for (const k of ['name', 'varietyKey']) {
+      if (b[k] != null) {
+        const trimmed = String(b[k]).trim()
+        if (!trimmed) return res.status(400).json({ error: 'invalid_value' })
+        set[k] = trimmed
+      }
+    }
+    for (const k of ['category', 'unit', 'hsn', 'countryOfOrigin'])
       if (b[k] != null) set[k] = b[k]
     for (const k of ['unitCost', 'gstRate', 'parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple'])
       if (b[k] != null) set[k] = Number(b[k])
