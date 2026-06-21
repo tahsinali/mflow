@@ -1,6 +1,13 @@
 import Organization from '../models/Organization'
 import Equipment from '../models/Equipment'
 import User from '../models/User'
+import ProductionJob from '../models/ProductionJob'
+import PoDraft from '../models/PoDraft'
+import Challan from '../models/Challan'
+import SystemFlag from '../models/SystemFlag'
+import { createTasksForJob } from '../services/taskEngine'
+import { stageJobToStep } from './stageJob'
+import { reconcile } from '../services/grnReconcile'
 
 export const DEMO_ORG = 'millstory-demo'
 export const DEMO_EMAIL = 'demo@millstory.in'
@@ -40,6 +47,321 @@ export async function seedDemoOrg() {
       { upsert: true },
     )
   }
+}
+
+export async function seedDemoData() {
+  const now = new Date()
+  const future = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+
+  // --- Snapshot jobs (5 total) ---
+
+  // SH-D1: Acme · Sharbati Atta 1kg · stage miller_milling ready
+  const d1 = await ProductionJob.create({
+    orgId: DEMO_ORG,
+    shortId: 'SH-D1',
+    product: 'Sharbati Atta 1kg',
+    productCategory: 'flour',
+    qty: 1000,
+    unit: 'kg',
+    grainVariety: 'sharbati',
+    packForm: 'pouch',
+    packSizeGrams: 1000,
+    targetUnits: 1000,
+    clientName: 'Acme Foods',
+    clientGstin: '29AAAAA0000A1Z5',
+    clientSku: 'ACME-SHA-1KG',
+    poNumber: 'ACME-001',
+    hsn: '1101',
+    gstRate: 5,
+    coo: 'India',
+    unitSellPrice: 62,
+    deliveryDeadline: future,
+    createdBy: 'seed-demo',
+    isTest: false,
+  })
+  await createTasksForJob(String(d1._id), DEMO_ORG, 'flour')
+  await stageJobToStep(String(d1._id), 'miller_milling', 'ready')
+
+  // SH-D2: Acme · Multigrain Atta 1kg · stage siever_sieve_setup ready
+  const d2 = await ProductionJob.create({
+    orgId: DEMO_ORG,
+    shortId: 'SH-D2',
+    product: 'Multigrain Atta 1kg',
+    productCategory: 'flour',
+    qty: 1000,
+    unit: 'kg',
+    grainVariety: 'multigrain',
+    packForm: 'pouch',
+    packSizeGrams: 1000,
+    targetUnits: 1000,
+    clientName: 'Acme Foods',
+    clientGstin: '29AAAAA0000A1Z5',
+    clientSku: 'ACME-MG-1KG',
+    poNumber: 'ACME-001',
+    hsn: '1101',
+    gstRate: 5,
+    coo: 'India',
+    unitSellPrice: 95,
+    deliveryDeadline: future,
+    createdBy: 'seed-demo',
+    isTest: false,
+  })
+  await createTasksForJob(String(d2._id), DEMO_ORG, 'flour')
+  await stageJobToStep(String(d2._id), 'siever_sieve_setup', 'ready')
+
+  // SH-D3: Acme · Besan 500g · stage qm_release_batch_code ready
+  const d3 = await ProductionJob.create({
+    orgId: DEMO_ORG,
+    shortId: 'SH-D3',
+    product: 'Besan 500g',
+    productCategory: 'flour',
+    qty: 200,
+    unit: 'kg',
+    grainVariety: 'besan',
+    packForm: 'pouch',
+    packSizeGrams: 500,
+    targetUnits: 400,
+    clientName: 'Acme Foods',
+    clientGstin: '29AAAAA0000A1Z5',
+    clientSku: 'ACME-BES-500G',
+    poNumber: 'ACME-001',
+    hsn: '1101',
+    gstRate: 5,
+    coo: 'India',
+    unitSellPrice: 58,
+    deliveryDeadline: future,
+    createdBy: 'seed-demo',
+    isTest: false,
+  })
+  await createTasksForJob(String(d3._id), DEMO_ORG, 'flour')
+  await stageJobToStep(String(d3._id), 'qm_release_batch_code', 'ready')
+
+  // SH-D4: Globex · Sooji 1kg · completed + dispatched, with challan + reconciled GRN
+  const d4 = await ProductionJob.create({
+    orgId: DEMO_ORG,
+    shortId: 'SH-D4',
+    product: 'Sooji 1kg',
+    productCategory: 'flour',
+    qty: 200,
+    unit: 'kg',
+    grainVariety: 'sooji',
+    packForm: 'pouch',
+    packSizeGrams: 1000,
+    targetUnits: 200,
+    packedUnits: 200,
+    packedTotalKg: 200,
+    cartonCount: 20,
+    clientName: 'Globex Grocers',
+    clientGstin: '27BBBBB1111B1Z5',
+    clientSku: 'GLX-SOO-1KG',
+    poNumber: 'GLOBEX-001',
+    batchCode: 'D-SOO-01',
+    hsn: '1103',
+    gstRate: 5,
+    coo: 'India',
+    unitSellPrice: 48,
+    status: 'completed',
+    dispatchState: 'dispatched',
+    deliveryDeadline: future,
+    createdBy: 'seed-demo',
+    isTest: false,
+  })
+  await createTasksForJob(String(d4._id), DEMO_ORG, 'flour')
+  await stageJobToStep(String(d4._id), 'dispatcher_dispatch', 'done')
+
+  // Build SH-D4 challan + reconciled GRN (mirroring routes/challans.ts reconcile handler)
+  const d4ChallanLine = {
+    jobId: d4._id,
+    clientSku: 'GLX-SOO-1KG',
+    productLabel: 'Sooji 1kg',
+    batchCode: 'D-SOO-01',
+    packSizeGrams: 1000,
+    dispatchedUnits: 200,
+    dispatchedCartons: 20,
+    dispatchedWeightKg: 200,
+    unitSellPrice: 48,
+    hsn: '1103',
+    gstRate: 5,
+    coo: 'India',
+  }
+  // Lite shape matching the route's reconcile input
+  const d4ChallanLineLite = {
+    clientSku: 'GLX-SOO-1KG',
+    batchCode: 'D-SOO-01',
+    dispatchedUnits: 200,
+    unitSellPrice: 48,
+    gstRate: 5,
+  }
+  // Full match: received == dispatched
+  const d4GrnLine = { clientSku: 'GLX-SOO-1KG', batchCode: 'D-SOO-01', receivedQty: 200 }
+  const recon = reconcile([d4ChallanLineLite], [d4GrnLine], 'inter')
+
+  // parsedLines mirrors the parsed GRN PDF structure (Challan.grn.parsedLines schema)
+  const d4ParsedLines = [{ clientSku: 'GLX-SOO-1KG', batchCode: 'D-SOO-01', receivedQty: 200, damagedQty: 0, rejectedQty: 0 }]
+
+  await Challan.create({
+    orgId: DEMO_ORG,
+    clientGstin: '27BBBBB1111B1Z5',
+    clientName: 'Globex Grocers',
+    challanNo: 'CH-DEMO-001',
+    invoiceNo: 'INV/DEMO/1',
+    driverName: 'Ramesh Kumar',
+    driverPhone: '98700 12345',
+    truckPlate: 'MH-04-AB-5678',
+    gstMode: 'inter',
+    status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled',
+    lines: [d4ChallanLine],
+    grn: {
+      uploadedAt: now,
+      fileHash: 'demo-grn-hash-d4',
+      parsedLines: d4ParsedLines,
+      reconciliation: recon,
+    },
+    dispatchedBy: 'seed-demo',
+    dispatchedAt: now,
+    createdBy: 'seed-demo',
+    isTest: false,
+  })
+
+  // SH-D5: Acme · Sharbati Atta 500g · traceability job with 2 flags
+  const mfgDate = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000)
+  const expiryDate = new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000)
+  const d5 = await ProductionJob.create({
+    orgId: DEMO_ORG,
+    shortId: 'SH-D5',
+    product: 'Sharbati Atta 500g',
+    productCategory: 'flour',
+    qty: 500,
+    unit: 'kg',
+    grainVariety: 'sharbati',
+    packForm: 'pouch',
+    packSizeGrams: 500,
+    targetUnits: 1000,
+    clientName: 'Acme Foods',
+    clientGstin: '29AAAAA0000A1Z5',
+    clientSku: 'ACME-SHA-500G',
+    poNumber: 'ACME-001',
+    batchCode: 'D-TRACE-01',
+    mfgDate: mfgDate,
+    expiryDate: expiryDate,
+    mrp: 199,
+    hsn: '1101',
+    gstRate: 5,
+    coo: 'India',
+    unitSellPrice: 52,
+    deliveryDeadline: future,
+    createdBy: 'seed-demo',
+    isTest: false,
+  })
+  await createTasksForJob(String(d5._id), DEMO_ORG, 'flour')
+  await stageJobToStep(String(d5._id), 'qm_release_batch_code', 'done')
+
+  await SystemFlag.create([
+    {
+      orgId: DEMO_ORG,
+      type: 'mill_temp_high',
+      severity: 'warning',
+      audience: ['plant_manager', 'ops_manager'],
+      message: 'Mill temperature hit 49°C mid-run on SH-D5; cooled and corrected.',
+      source: 'mill_check',
+      payload: { jobId: String(d5._id) },
+      status: 'resolved',
+      createdBy: 'seed-demo',
+    },
+    {
+      orgId: DEMO_ORG,
+      type: 'qc_review',
+      severity: 'info',
+      audience: ['quality_manager'],
+      message: 'QC passed on SH-D5; moisture 11.6%, PSD within spec.',
+      source: 'qc',
+      payload: { jobId: String(d5._id) },
+      status: 'acknowledged',
+      createdBy: 'seed-demo',
+    },
+  ])
+
+  // --- PO drafts ---
+  await PoDraft.create({
+    orgId: DEMO_ORG,
+    poNumber: 'ACME-001',
+    poExpiryDate: future,
+    status: 'created',
+    createdJobIds: [d1._id, d2._id, d3._id, d5._id],
+    createdBy: 'seed-demo',
+  })
+  await PoDraft.create({
+    orgId: DEMO_ORG,
+    poNumber: 'GLOBEX-001',
+    poExpiryDate: future,
+    status: 'created',
+    createdJobIds: [d4._id],
+    createdBy: 'seed-demo',
+  })
+
+  // --- Live jobs (2 total — no staging, sit at first ready step for live walk-through) ---
+  const live1 = await ProductionJob.create({
+    orgId: DEMO_ORG,
+    shortId: 'LIVE-1',
+    product: 'Sharbati Atta 1kg',
+    productCategory: 'flour',
+    qty: 500,
+    unit: 'kg',
+    grainVariety: 'sharbati',
+    packForm: 'pouch',
+    packSizeGrams: 1000,
+    targetUnits: 500,
+    clientName: 'Acme Foods',
+    clientGstin: '29AAAAA0000A1Z5',
+    clientSku: 'ACME-SHA-1KG',
+    hsn: '1101',
+    gstRate: 5,
+    coo: 'India',
+    unitSellPrice: 62,
+    deliveryDeadline: future,
+    createdBy: 'seed-demo',
+    isTest: false,
+  })
+  await createTasksForJob(String(live1._id), DEMO_ORG, 'flour')
+
+  const live2 = await ProductionJob.create({
+    orgId: DEMO_ORG,
+    shortId: 'LIVE-2',
+    product: 'Sooji 1kg',
+    productCategory: 'flour',
+    qty: 100,
+    unit: 'kg',
+    grainVariety: 'sooji',
+    packForm: 'pouch',
+    packSizeGrams: 1000,
+    targetUnits: 100,
+    clientName: 'Globex Grocers',
+    clientGstin: '27BBBBB1111B1Z5',
+    clientSku: 'GLX-SOO-1KG',
+    hsn: '1103',
+    gstRate: 5,
+    coo: 'India',
+    unitSellPrice: 48,
+    deliveryDeadline: future,
+    createdBy: 'seed-demo',
+    isTest: false,
+  })
+  await createTasksForJob(String(live2._id), DEMO_ORG, 'flour')
+}
+
+export async function seedDemo() {
+  const { connectDB } = await import('../db')
+  await connectDB()
+  const { purgeDemo } = await import('./purgeDemo')
+  await purgeDemo()
+  await seedDemoOrg()
+  await ensureDemoUser()
+  await seedDemoData()
+  console.log('Demo seeded. Log in as demo@millstory.in / (DEMO_USER_PASSWORD or "millstory-demo")')
+}
+
+if (require.main === module) {
+  seedDemo().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1) })
 }
 
 export async function ensureDemoUser() {
