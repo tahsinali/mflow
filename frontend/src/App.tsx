@@ -16,6 +16,7 @@ const PoListPage = lazy(() => import('./po/PoListPage'))
 import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import MaterialPoPage from './materials/MaterialPoPage'
+import RawMaterialsConfigPage from './rawmaterials/RawMaterialsConfigPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import CompanyProfilePage from './company/CompanyProfilePage'
@@ -68,6 +69,7 @@ export default function App() {
             <Route path="/materials" element={<MaterialsView />} />
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/materials/po" element={<MaterialPoPage />} />
+            <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
             <Route path="/challans/new" element={<CreateChallanPage />} />
             <Route path="/challans/discrepancies" element={<DiscrepanciesPage />} />
