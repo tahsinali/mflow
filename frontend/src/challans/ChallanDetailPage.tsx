@@ -17,8 +17,9 @@ interface Grn {
 }
 interface Challan {
   _id: string; clientName?: string; clientGstin?: string; challanNo?: string; invoiceNo?: string
-  driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string
+  driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string; attn?: string
   status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]; grn?: Grn
+  createdAt?: string; dispatchedAt?: string
 }
 
 export default function ChallanDetailPage() {
@@ -45,8 +46,8 @@ export default function ChallanDetailPage() {
     try {
       const body = {
         driverName: c.driverName, driverPhone: c.driverPhone, truckPlate: c.truckPlate,
-        insuranceNo: c.insuranceNo, receiverPhone: c.receiverPhone,
-        lines: c.lines.map((l, index) => ({ index, dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice, hsn: l.hsn, gstRate: l.gstRate })),
+        insuranceNo: c.insuranceNo, receiverPhone: c.receiverPhone, attn: c.attn,
+        lines: c.lines.map((l, index) => ({ index, dispatchedUnits: l.dispatchedUnits, dispatchedCartons: l.dispatchedCartons, unitSellPrice: l.unitSellPrice, hsn: l.hsn, gstRate: l.gstRate })),
       }
       const updated = await apiPatch<Challan>(`/challans/${id}`, body); setC(updated)
     } catch (e: any) { setErr(String(e.message ?? e)) } finally { setBusy(false) }
@@ -89,6 +90,7 @@ export default function ChallanDetailPage() {
         <button onClick={() => nav('/challans/new')} className="text-sm text-gray-500">← New challan</button>
       </div>
       <p className="text-xs text-gray-400">{c.clientName} · {c.clientGstin} · {c.status}{c.invoiceNo ? ` · ${c.invoiceNo}` : ''}</p>
+      <p className="text-[11px] text-gray-400">{new Date(c.dispatchedAt ?? c.createdAt ?? Date.now()).toLocaleDateString('en-IN')}</p>
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
 
       <div className="flex gap-2">
@@ -107,6 +109,7 @@ export default function ChallanDetailPage() {
           <input className={inp} value={c.truckPlate ?? ''} onChange={e => setField('truckPlate', e.target.value)} placeholder="Truck plate" />
           <input className={inp} value={c.insuranceNo ?? ''} onChange={e => setField('insuranceNo', e.target.value)} placeholder="Insurance no" />
           <input className={inp} value={c.receiverPhone ?? ''} onChange={e => setField('receiverPhone', e.target.value)} placeholder="Receiver phone" />
+          <input className={`${inp} col-span-2`} value={c.attn ?? ''} onChange={e => setField('attn', e.target.value)} placeholder="ATTN (consignee contact)" />
         </div>
       )}
 
@@ -120,6 +123,8 @@ export default function ChallanDetailPage() {
               <div className="grid grid-cols-2 gap-2 mt-1">
                 <input className={inp} type="number" value={l.dispatchedUnits ?? ''} disabled={!draft}
                   onChange={e => setLine(i, { dispatchedUnits: Number(e.target.value) })} placeholder="units" />
+                <input className={inp} type="number" value={l.dispatchedCartons ?? ''} disabled={!draft}
+                  onChange={e => setLine(i, { dispatchedCartons: Number(e.target.value) })} placeholder="cartons" />
                 <input className={inp} type="number" step="0.01" value={l.unitSellPrice ?? ''} disabled={!draft}
                   onChange={e => setLine(i, { unitSellPrice: e.target.value === '' ? null : Number(e.target.value) })} placeholder="₹ unit price" />
                 <input className={inp} value={l.hsn ?? ''} disabled={!draft}

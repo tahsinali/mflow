@@ -9,11 +9,20 @@ export function financialYear(now: Date = new Date()): string {
   return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`
 }
 
-// Atomic per (org, FY) sequence shared by challan + invoice so the same shipment carries the same number.
-export async function assignChallanNumbers(orgId: string, now: Date = new Date()): Promise<{ challanNo: string; invoiceNo: string }> {
+// Atomic per (org, FY, series) sequence. Challan and invoice are independent series:
+// the challan number is assigned when the draft is created; the invoice number at dispatch
+// (the supply event), so abandoned drafts never consume a tax-invoice number.
+async function nextSeq(orgId: string, series: string, fy: string): Promise<number> {
+  const c = await Counter.findOneAndUpdate({ key: `${series}:${orgId}:${fy}` }, { $inc: { seq: 1 } }, { upsert: true, new: true })
+  return c.get('seq')
+}
+
+export async function assignChallanNo(orgId: string, now: Date = new Date()): Promise<string> {
   const fy = financialYear(now)
-  const key = `challan:${orgId}:${fy}`
-  const c = await Counter.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { upsert: true, new: true })
-  const seq = c.get('seq')
-  return { challanNo: `CH/${fy}/${seq}`, invoiceNo: `INV/${fy}/${seq}` }
+  return `CH/${fy}/${await nextSeq(orgId, 'challan', fy)}`
+}
+
+export async function assignInvoiceNo(orgId: string, now: Date = new Date()): Promise<string> {
+  const fy = financialYear(now)
+  return `INV/${fy}/${await nextSeq(orgId, 'invoice', fy)}`
 }

@@ -34,6 +34,7 @@ const ChallanSchema = new mongoose.Schema({
   challanNo: String,   // assigned at dispatch
   invoiceNo: String,   // assigned at dispatch
   driverName: String, driverPhone: String, truckPlate: String, insuranceNo: String, receiverPhone: String,
+  attn: String,   // consignee attention/contact person, shown on the delivery challan
   gstMode: { type: String, enum: ['intra', 'inter'] },
   lines: { type: [ChallanLineSchema], default: [] },
   status: { type: String, enum: ['draft', 'dispatched', 'reconciled', 'discrepancy'], default: 'draft' },

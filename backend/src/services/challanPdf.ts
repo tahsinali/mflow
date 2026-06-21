@@ -16,9 +16,9 @@ export type ChallanLine = {
 export type ChallanDocData = {
   company: DocCompany
   challan: {
-    challanNo?: string; clientName?: string; clientGstin?: string
+    challanNo?: string; clientName?: string; clientGstin?: string; attn?: string
     driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string
-    dispatchedAt?: string | Date; lines: ChallanLine[]
+    dispatchedAt?: string | Date; createdAt?: string | Date; lines: ChallanLine[]
   }
 }
 
@@ -56,9 +56,11 @@ export function streamChallanPdf(res: Response, d: ChallanDocData): void {
   let ly = blockTop + 16, ry = blockTop + 16
   ly = kv(doc, 'Name', D(c.clientName), L, ly, colW)
   ly = kv(doc, 'GSTIN', D(c.clientGstin), L, ly, colW)
+  ly = kv(doc, 'ATTN', D(c.attn), L, ly, colW)
   ly = kv(doc, 'Receiver Phone', D(c.receiverPhone), L, ly, colW)
+  const challanDate = c.dispatchedAt ?? c.createdAt
   ry = kv(doc, 'Challan No', D(c.challanNo), rightX, ry, colW)
-  ry = kv(doc, 'Date', D(c.dispatchedAt ? new Date(c.dispatchedAt).toLocaleDateString('en-IN') : ''), rightX, ry, colW)
+  ry = kv(doc, 'Date', D(challanDate ? new Date(challanDate).toLocaleDateString('en-IN') : ''), rightX, ry, colW)
   ry = kv(doc, 'Driver', D(c.driverName), rightX, ry, colW)
   ry = kv(doc, 'Driver Phone', D(c.driverPhone), rightX, ry, colW)
   ry = kv(doc, 'Truck', D(c.truckPlate), rightX, ry, colW)

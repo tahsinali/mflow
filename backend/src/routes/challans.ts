@@ -3,7 +3,7 @@ import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { assignChallanNumbers } from '../services/challanNumber'
+import { assignChallanNo, assignInvoiceNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { streamChallanPdf } from '../services/challanPdf'
@@ -52,6 +52,7 @@ router.post('/', requireAuth, async (req, res) => {
   try {
     const c = await Challan.create({
       orgId, clientGstin: String(jobs[0].get('clientGstin') ?? ''), clientName: jobs[0].get('clientName'),
+      challanNo: await assignChallanNo(orgId),
       lines, createdBy: res.locals.uid, isTest: jobs[0].get('isTest') ?? true,
     })
     res.json(c)
@@ -89,7 +90,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
   const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'draft' })
   if (!c) return res.status(404).json({ error: 'not_found' })
   const b = req.body ?? {}
-  for (const f of ['driverName', 'driverPhone', 'truckPlate', 'insuranceNo', 'receiverPhone'] as const) {
+  for (const f of ['driverName', 'driverPhone', 'truckPlate', 'insuranceNo', 'receiverPhone', 'attn'] as const) {
     if (typeof b[f] === 'string') c.set(f, b[f].trim())
   }
   if (Array.isArray(b.lines)) {
@@ -98,6 +99,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
       const i = Number(patch?.index)
       if (!Number.isInteger(i) || i < 0 || i >= lines.length) continue
       if (patch.dispatchedUnits !== undefined) { const n = Number(patch.dispatchedUnits); if (Number.isFinite(n) && n >= 0) lines[i].dispatchedUnits = n }
+      if (patch.dispatchedCartons !== undefined) { const n = Number(patch.dispatchedCartons); if (Number.isFinite(n) && n >= 0) lines[i].dispatchedCartons = n }
       if (patch.unitSellPrice !== undefined) { const n = Number(patch.unitSellPrice); if (Number.isFinite(n) && n >= 0) lines[i].unitSellPrice = n }
       if (typeof patch.hsn === 'string') lines[i].hsn = patch.hsn.trim()
       if (patch.gstRate !== undefined) { const n = Number(patch.gstRate); if (Number.isFinite(n) && n >= 0) lines[i].gstRate = n }
@@ -122,8 +124,7 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
     .filter((ln: any) => ln.unitSellPrice == null || ln.gstRate == null || !ln.hsn)
     .map((ln: any) => ln.clientSku)
   if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
-  const { challanNo, invoiceNo } = await assignChallanNumbers(orgId)
-  c.set({ challanNo, invoiceNo, gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
+  c.set({ invoiceNo: await assignInvoiceNo(orgId), gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
           dispatchedBy: res.locals.uid, dispatchedAt: new Date() })
   await c.save()
   // Flip jobs + complete their dispatch tasks.
