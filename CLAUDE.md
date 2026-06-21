@@ -24,7 +24,7 @@ Rule of thumb: if it describes *how to build the code*, it belongs in this repo.
 - **Backend:** Express 5 + TypeScript + Mongoose (MongoDB) + **Firebase Admin v14** (modular imports only — `import { initializeApp } from 'firebase-admin/app'`, NOT `import admin from 'firebase-admin'`)
 - **Auth:** Firebase Auth (Email/Password) with custom claims (role, orgId, displayName)
 - **Database:** MongoDB Atlas M0 (Mumbai) + Firebase RTDB (Singapore) for real-time features
-- **Hosting:** Firebase Hosting (not yet deployed)
+- **Hosting:** Firebase Hosting (frontend) + Cloud Run `mflow-api` (backend, region `asia-south1`) — **LIVE in prod** at `mflow-millstory.web.app` / `mflow.web.app`
 
 ## Starting Dev Servers
 
@@ -75,7 +75,7 @@ Passwords were randomly generated at seed time — check terminal output from se
 
 ## Build Status
 
-The full 28-task flour workflow (auth, task engine + handoffs, all role UIs, miller/siever/packer/dispatch, PO lifecycle, materials/stock, HACCP gates) is built and merged to `main`; not yet deployed. This section is intentionally NOT a per-week checklist — it went stale weekly. For what's done vs. next, read the live queue at `docs/superpowers/BACKLOG.md` (source of truth) and the coarse roadmap at `docs/superpowers/plans/2026-06-14-mflow-implementation-plan.md`.
+The full 28-task flour workflow (auth, task engine + handoffs, all role UIs, miller/siever/packer/dispatch, PO lifecycle, materials/stock, HACCP gates) is built, merged to `main`, and **live in prod** (Firebase Hosting + Cloud Run). This section is intentionally NOT a per-week checklist — it went stale weekly. For what's done vs. next, read the live queue at `docs/superpowers/BACKLOG.md` (source of truth) and the coarse roadmap at `docs/superpowers/plans/2026-06-14-mflow-implementation-plan.md`.
 
 ## TypeScript Rules
 
