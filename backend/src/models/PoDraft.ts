@@ -8,6 +8,7 @@ const PoLineSchema = new mongoose.Schema({
   qty: { type: Number, required: true },        // units ordered
   unitPrice: { type: Number, default: null },   // per-unit selling price from the PO (null if absent) — drives revenue analytics
   hsn: { type: String },
+  gstRate: { type: Number, default: null },     // line GST rate (percent) from the PO tax columns (null if absent) — M6 tax invoice
   // determined / editable mapping fields:
   grainVariety: { type: String, default: null },
   productLabel: { type: String },

@@ -68,7 +68,7 @@ router.post('/upload', requireAuth, async (req, res) => {
     for (const l of parsed.lines) {
       const { mapping, isNew } = await determineLine(orgId, parsed.clientGstin, parsed.clientName, l.clientSku, l.description)
       lines.push({
-        clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined,
+        clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null,
         grainVariety: mapping.get('grainVariety'),
         productLabel: mapping.get('productLabel'),
         packSizeGrams: mapping.get('packSizeGrams'),
@@ -240,6 +240,8 @@ router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
     if (typeof b.productLabel === 'string' && b.productLabel.trim()) line.productLabel = b.productLabel.trim()
     if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) line.packSizeGrams = n }
     if (b.unitPrice !== undefined) { if (b.unitPrice === null) line.unitPrice = null; else { const n = Number(b.unitPrice); if (Number.isFinite(n) && n >= 0) line.unitPrice = n } }
+    if (typeof b.hsn === 'string') line.hsn = b.hsn.trim()
+    if (b.gstRate !== undefined) { if (b.gstRate === null) line.gstRate = null; else { const n = Number(b.gstRate); if (Number.isFinite(n) && n >= 0) line.gstRate = n } }
     if (FORMS.includes(b.packForm)) line.packForm = b.packForm
     if (MODES.includes(b.productionMode)) line.productionMode = b.productionMode
     draft.markModified('lines')
@@ -291,6 +293,11 @@ router.post('/:id/create', requireAuth, async (req, res) => {
         clientName: draft.get('clientName'),
         poNumber: draft.get('poNumber'),
         clientSku: line.clientSku,
+        clientGstin: draft.get('clientGstin'),
+        unitSellPrice: line.unitPrice ?? undefined,
+        hsn: line.hsn ?? undefined,
+        gstRate: line.gstRate ?? undefined,
+        coo: 'India',
         grainVariety: line.grainVariety,
         packSizeGrams: packG, targetUnits: Number(line.qty), packForm: line.packForm,
         productionMode: line.productionMode,

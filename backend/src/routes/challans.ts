@@ -1,0 +1,186 @@
+import { Router } from 'express'
+import Challan from '../models/Challan'
+import ProductionJob from '../models/ProductionJob'
+import Organization from '../models/Organization'
+import { requireAuth, hasRole } from '../middleware/auth'
+import { assignChallanNo, assignInvoiceNo } from '../services/challanNumber'
+import { gstMode } from '../services/gst'
+import { completeDispatchTask } from '../services/taskEngine'
+import { streamChallanPdf } from '../services/challanPdf'
+import { streamInvoicePdf } from '../services/invoicePdf'
+import { parseGrnPdf } from '../services/grnParse'
+import { reconcile } from '../services/grnReconcile'
+import { pdfHash } from '../services/poDedup'
+
+const router = Router()
+// Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
+const CHALLAN_ROLES = ['packer', 'dispatcher', 'ops_manager', 'plant_manager']
+const MANAGER_ROLES = ['plant_manager', 'ops_manager']
+const canOperate = (res: any) => CHALLAN_ROLES.some(r => hasRole(res, r))
+const canManage = (res: any) => MANAGER_ROLES.some(r => hasRole(res, r))
+
+// Packed jobs not yet fully dispatched — candidates for a new challan. Single-client filter optional.
+router.get('/eligible', requireAuth, async (req, res) => {
+  const orgId = res.locals.orgId
+  const filter: Record<string, unknown> = { orgId, status: 'completed', dispatchState: { $ne: 'dispatched' } }
+  if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
+  const jobs = await ProductionJob.find(filter)
+    .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState')
+    .sort({ deliveryDeadline: 1 }).limit(500)
+  res.json(jobs)
+})
+
+// Create a draft challan from a set of same-client jobs (one line per job; price/tax carried from job).
+router.post('/', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const jobIds: string[] = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : []
+  if (jobIds.length === 0) return res.status(400).json({ error: 'no_jobs' })
+  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId })
+  if (jobs.length !== jobIds.length) return res.status(400).json({ error: 'job_not_found' })
+  const clients = new Set(jobs.map(j => j.get('clientGstin')))
+  if (clients.size > 1) return res.status(400).json({ error: 'mixed_client' })
+  const lines = jobs.map(j => ({
+    jobId: j._id, clientSku: j.get('clientSku'), productLabel: j.get('product'),
+    batchCode: j.get('batchCode'), packSizeGrams: j.get('packSizeGrams'),
+    dispatchedUnits: j.get('packedUnits') ?? 0, dispatchedCartons: j.get('cartonCount'),
+    dispatchedWeightKg: j.get('packedTotalKg'),
+    // Price/tax carried from the PO via the job (Task 1.1); editable inline for PO-less jobs.
+    unitSellPrice: j.get('unitSellPrice'), hsn: j.get('hsn'),
+    gstRate: j.get('gstRate'), coo: j.get('coo') ?? 'India',
+  }))
+  try {
+    const c = await Challan.create({
+      orgId, clientGstin: String(jobs[0].get('clientGstin') ?? ''), clientName: jobs[0].get('clientName'),
+      challanNo: await assignChallanNo(orgId),
+      lines, createdBy: res.locals.uid, isTest: jobs[0].get('isTest') ?? true,
+    })
+    res.json(c)
+  } catch (err) {
+    console.error('[challan create]', err)
+    res.status(400).json({ error: 'challan_create_failed' })
+  }
+})
+
+// List challans (most recent first).
+router.get('/', requireAuth, async (_req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const items = await Challan.find({ orgId: res.locals.orgId }).sort({ updatedAt: -1 }).limit(200)
+  res.json(items)
+})
+
+// Discrepancy challans for the ops-manager board. MUST precede GET /:id (route-shadow guard).
+router.get('/discrepancies', requireAuth, async (_req, res) => {
+  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const items = await Challan.find({ orgId: res.locals.orgId, status: 'discrepancy' }).sort({ dispatchedAt: -1 }).limit(200)
+  res.json(items)
+})
+
+// One challan.
+router.get('/:id', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  res.json(c)
+})
+
+// Edit a draft: shipment logistics + per-line dispatched qty and inline price fallback (PO-less jobs).
+router.patch('/:id', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'draft' })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  const b = req.body ?? {}
+  for (const f of ['driverName', 'driverPhone', 'truckPlate', 'insuranceNo', 'receiverPhone', 'attn'] as const) {
+    if (typeof b[f] === 'string') c.set(f, b[f].trim())
+  }
+  if (Array.isArray(b.lines)) {
+    const lines = c.get('lines')
+    for (const patch of b.lines) {
+      const i = Number(patch?.index)
+      if (!Number.isInteger(i) || i < 0 || i >= lines.length) continue
+      if (patch.dispatchedUnits !== undefined) { const n = Number(patch.dispatchedUnits); if (Number.isFinite(n) && n >= 0) lines[i].dispatchedUnits = n }
+      if (patch.dispatchedCartons !== undefined) { const n = Number(patch.dispatchedCartons); if (Number.isFinite(n) && n >= 0) lines[i].dispatchedCartons = n }
+      if (patch.unitSellPrice !== undefined) { const n = Number(patch.unitSellPrice); if (Number.isFinite(n) && n >= 0) lines[i].unitSellPrice = n }
+      if (typeof patch.hsn === 'string') lines[i].hsn = patch.hsn.trim()
+      if (patch.gstRate !== undefined) { const n = Number(patch.gstRate); if (Number.isFinite(n) && n >= 0) lines[i].gstRate = n }
+    }
+    c.markModified('lines')
+  }
+  try { await c.save(); res.json(c) }
+  catch (err) { console.error('[challan patch]', err); res.status(400).json({ error: 'challan_update_failed' }) }
+})
+
+// Dispatch a draft: assign numbers, set GST mode, flip jobs, complete dispatch tasks. Atomic-ish.
+router.post('/:id/dispatch', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const c = await Challan.findOne({ _id: req.params.id, orgId, status: 'draft' })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  const org = await Organization.findOne({ slug: orgId })
+  const orgGstin = org?.get('company')?.gstin
+  // Price/tax already live on each line (carried from the job at draft, or entered inline for
+  // PO-less jobs). Block dispatch if any line is still missing what the invoice needs.
+  const missing = c.get('lines')
+    .filter((ln: any) => ln.unitSellPrice == null || ln.gstRate == null || !ln.hsn)
+    .map((ln: any) => ln.clientSku)
+  if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
+  c.set({ invoiceNo: await assignInvoiceNo(orgId), gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
+          dispatchedBy: res.locals.uid, dispatchedAt: new Date() })
+  await c.save()
+  // Flip jobs + complete their dispatch tasks.
+  for (const ln of c.get('lines')) {
+    const job = await ProductionJob.findById(ln.jobId)
+    if (!job) continue
+    const full = (ln.dispatchedUnits ?? 0) >= (job.get('packedUnits') ?? 0)
+    await ProductionJob.findByIdAndUpdate(ln.jobId, {
+      dispatchState: full ? 'dispatched' : 'partially_dispatched',
+      challanId: c._id, ...(full ? { status: 'dispatched' } : {}),
+    })
+    await completeDispatchTask(orgId, String(ln.jobId), res.locals.uid)
+  }
+  res.json(c)
+})
+
+// Delivery challan PDF (quantity-only; ships with goods).
+router.get('/:id/challan.pdf', requireAuth, async (req, res) => {
+  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  const org = await Organization.findOne({ slug: res.locals.orgId })
+  streamChallanPdf(res, { company: (org?.get('company') ?? {}) as any, challan: c.toObject() as any })
+})
+
+// Tax invoice PDF (priced; only after dispatch — invoice numbers are assigned then).
+router.get('/:id/invoice.pdf', requireAuth, async (req, res) => {
+  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
+  const org = await Organization.findOne({ slug: res.locals.orgId })
+  streamInvoicePdf(res, { company: (org?.get('company') ?? {}) as any, challan: c.toObject() as any })
+})
+
+// Upload the client's GRN PDF → parse received qty → reconcile vs dispatched qty + invoiced value.
+router.post('/:id/grn', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const c = await Challan.findOne({ _id: req.params.id, orgId })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
+  const dataBase64 = String(req.body?.dataBase64 ?? '')
+  if (!dataBase64) return res.status(400).json({ error: 'no_file' })
+  try {
+    const fileHash = pdfHash(dataBase64)
+    const parsed = await parseGrnPdf(dataBase64)
+    const lite = c.get('lines').map((l: any) => ({ clientSku: l.clientSku, batchCode: l.batchCode,
+      dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 }))
+    const recon = reconcile(lite, parsed.lines.map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty })), c.get('gstMode') ?? 'inter')
+    c.set({ grn: { uploadedAt: new Date(), fileHash, parsedLines: parsed.lines, reconciliation: recon },
+            status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled' })
+    await c.save()
+    res.json(c)
+  } catch (err) {
+    console.error('[challan grn]', err)
+    res.status(400).json({ error: 'grn_parse_failed' })
+  }
+})
+
+export default router

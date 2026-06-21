@@ -64,3 +64,13 @@ export async function apiDelete<T>(path: string): Promise<T> {
   if (!res.ok) throw new Error(await res.text())
   return res.json()
 }
+
+// Fetch an authenticated binary endpoint (e.g. a generated PDF) and open it in a new tab.
+export async function apiDownload(path: string): Promise<void> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) throw new Error(await res.text())
+  const url = URL.createObjectURL(await res.blob())
+  window.open(url, '_blank')
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+}

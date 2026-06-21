@@ -2,7 +2,6 @@ import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
 import PackTally from '../models/PackTally'
-import Dispatch from '../models/Dispatch'
 import { workflowFor, ProductionMode } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
@@ -161,6 +160,16 @@ export async function completeTask(taskId: string, completionData: Record<string
   await applyCompletionEffects(task, completionData, userId, now)
 }
 
+// M6: the Challan dispatch action completes a job's dispatch task directly (logistics live on the
+// Challan, not on task completionData). Idempotent: only flips a not-yet-done dispatch task.
+export async function completeDispatchTask(orgId: string, jobId: string, userId: string): Promise<void> {
+  await Task.findOneAndUpdate(
+    { orgId, jobId, taskType: 'dispatcher_dispatch', status: { $ne: 'done' } },
+    { $set: { status: 'done', completedBy: userId, completedAt: new Date() } },
+  )
+  try { await maybeCompletePo(orgId, jobId) } catch (err) { console.error('[maybeCompletePo] non-fatal:', err) }
+}
+
 // Mongoose document type for a Task (inferred from the model's query results).
 type TaskDoc = Awaited<ReturnType<typeof Task.find>>[number]
 
@@ -233,23 +242,9 @@ async function applyCompletionEffects(
     }
   }
 
-  // Dispatch: record the shipment (driver/truck/receiver + FG totals) and mark the job dispatched.
+  // Dispatch: logistics + the dispatched totals are now owned by the M6 Challan (see
+  // services/challans). Completing the task just marks the job dispatched + finalizes the PO.
   if (task.taskType === 'dispatcher_dispatch') {
-    const d = completionData as Record<string, unknown>
-    await Dispatch.create({
-      orgId: task.orgId,
-      jobId: task.jobId,
-      driverName: String(d.driverName ?? ''),
-      driverPhone: String(d.driverPhone ?? ''),
-      truckPlate: String(d.truckPlate ?? ''),
-      insuranceNo: String(d.insuranceNo ?? ''),
-      receiverPhone: String(d.receiverPhone ?? ''),
-      totalCartons: Number(d.cartonCount) || undefined,
-      totalUnits: Number(d.packedUnits) || undefined,
-      totalWeightKg: Number(d.packedTotalKg) || undefined,
-      dispatchedBy: userId,
-      dispatchedAt: now,
-    })
     await ProductionJob.findByIdAndUpdate(task.jobId, { status: 'dispatched' })
     try {
       await maybeCompletePo(task.orgId, String(task.jobId))

@@ -11,6 +11,7 @@ import {
   PauseCircle,
   Truck,
   Cog,
+  AlertTriangle,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -40,6 +41,8 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Create Ad-hoc Jobs', path: '/jobs/new', icon: Factory, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
   { label: 'Ingest Purchase Orders', path: '/po/list', icon: ClipboardList, section: 'Production', roles: ['ops_manager', 'plant_manager', 'supervisor'] },
   { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, section: 'Production', roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
+  { label: 'Create Challan', path: '/challans/new', icon: Truck, section: 'Production', roles: ['dispatcher', 'packer', 'ops_manager', 'plant_manager'] },
+  { label: 'Discrepancies', path: '/challans/discrepancies', icon: AlertTriangle, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
 
   // Inventory
   { label: 'Intermediate Goods Stock', path: '/stock', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
