@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import { test } from 'vitest'
 import assert from 'assert'
 import mongoose from 'mongoose'
 import { connectDB } from './db'
@@ -28,7 +28,7 @@ async function wipe() {
   ])
 }
 
-async function main() {
+test('purge isolation: test data swept, real data survives', async () => {
   await connectDB()
   await wipe()
 
@@ -111,9 +111,4 @@ async function main() {
   assert.equal(await Vendor.countDocuments({ orgId: ORG, name: 'Real Vendor' }), 1, 'real vendor survives')
   assert.equal(await StockAdjustment.countDocuments({ orgId: ORG, grainVariety: 'wheat' }), 1, 'real adjustment survives')
   assert.equal(await SystemFlag.countDocuments({ orgId: ORG, type: 'rush_po' }), 1, 'real flag survives')
-
-  await wipe()
-  console.log('test-purge-isolation: PASS')
-  process.exit(0)
-}
-main().catch(e => { console.error(e); process.exit(1) })
+})

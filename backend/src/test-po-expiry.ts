@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
@@ -32,7 +32,7 @@ async function makePo(opts: { expiryDaysFromNow: number; jobStatus: string; poSt
   return { poId: String(po._id), jobId: String(job._id), openTaskId: String(openTask._id), doneTaskId: String(doneTask._id) }
 }
 
-async function main() {
+test('PO expiry sweep: expires past-due POs and reopens correctly', async () => {
   await connectDB()
   await reset()
 
@@ -69,9 +69,4 @@ async function main() {
   assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'ready')
 
   await assert.rejects(reopenPo(ORG, b.poId, newDate, 'qa'), /not_expired/)
-
-  await reset()
-  console.log('test-po-expiry: PASS')
-  process.exit(0)
-}
-main().catch(e => { console.error(e); process.exit(1) })
+})

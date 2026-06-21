@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
 import ProductionJob from './models/ProductionJob'
@@ -8,7 +8,7 @@ import { createTasksForJob, completeTask, startTask } from './services/taskEngin
 // Sieving must stay LOCKED until milling STARTS (startsAfter gate), even after grain inspection is done.
 const ORG = 'millstory-bangalore'
 
-async function main() {
+test('sieve setup stays locked until milling starts (start-gate)', async () => {
   await connectDB()
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour (startgate test)', productCategory: 'flour', qty: 10, unit: 'kg',
@@ -33,10 +33,4 @@ async function main() {
   // Start milling -> start-gate fires -> sieving unlocks.
   await startTask(mill!._id.toString(), 'u2', 'U2', ORG)
   assert.equal((await sieve())!.get('status'), 'ready', 'sieve setup unlocks once milling starts')
-
-  await Task.deleteMany({ jobId: job._id })
-  await ProductionJob.findByIdAndDelete(job._id)
-  console.log('test-startgate: PASS')
-  process.exit(0)
-}
-main().catch(e => { console.error(e); process.exit(1) })
+})

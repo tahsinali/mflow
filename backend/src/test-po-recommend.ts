@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
@@ -8,7 +8,8 @@ import { recommendForPo } from './services/poMonitor'
 import { startOfTodayIST } from './services/poExpiry'
 
 const ORG = 'qa-po-recommend'
-async function main() {
+
+test('recommendForPo: graceful degradation without ANTHROPIC_API_KEY', async () => {
   await connectDB()
   delete process.env.ANTHROPIC_API_KEY   // force graceful degradation (no LLM call)
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), Task.deleteMany({ orgId: ORG })])
@@ -24,9 +25,4 @@ async function main() {
   assert.ok(stored && stored.generatedAt, 'recommendation cached on PO')
   assert.equal(stored.riskLevel, 'behind')
   assert.ok(stored.stateSignature, 'state signature stored')
-
-  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), Task.deleteMany({ orgId: ORG })])
-  console.log('test-po-recommend: PASS')
-  process.exit(0)
-}
-main().catch(e => { console.error(e); process.exit(1) })
+})

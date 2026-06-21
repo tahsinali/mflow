@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
 import ProductionJob from './models/ProductionJob'
@@ -34,7 +34,7 @@ async function cleanup() {
 
 const statusOf = async (id: any) => (await Task.findById(id))!.get('status')
 
-async function main() {
+test('completeMergedRun: snapshot scoping and backward compat broad sweep', async () => {
   await connectDB()
   await cleanup() // clear any leftovers from a failed prior run
 
@@ -60,9 +60,4 @@ async function main() {
   await completeMergedRun(lead2.task._id.toString(), {}, 'u1', 'U1')
   assert.equal(await statusOf(lead2.task._id), 'done', 'lead2 completes')
   assert.equal(await statusOf(sib2.task._id), 'done', 'without a snapshot, all actionable same-variety siblings still sweep')
-
-  await cleanup()
-  console.log('test-merged-snapshot: PASS')
-  process.exit(0)
-}
-main().catch(e => { console.error(e); process.exit(1) })
+})

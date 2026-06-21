@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
 import ProductConfig from './models/ProductConfig'
@@ -8,7 +8,7 @@ import { ensureProductConfig } from './services/skuDetermination'
 const ORG = 'millstory-bangalore'
 const V = 'qa-autocreate-grain'   // synthetic key (no real variety uses it), cleaned up below
 
-async function main() {
+test('ensureProductConfig: creates stub for new in_house variety, idempotent, rejects other modes', async () => {
   await connectDB()
 
   // Clean slate
@@ -34,12 +34,4 @@ async function main() {
   // Idempotent: second call no-ops (config already exists)
   assert.equal(await ensureProductConfig(ORG, V, 'in_house', 'tester'), null)
   assert.equal(await ProductConfig.countDocuments({ orgId: ORG, productKey: V }), 1)
-
-  // Cleanup
-  await ProductConfig.deleteMany({ orgId: ORG, productKey: V })
-  await ConfigAuditLog.deleteMany({ orgId: ORG, key: V })
-
-  console.log('test-product-config-autocreate: PASS')
-  process.exit(0)
-}
-main().catch(e => { console.error(e); process.exit(1) })
+})

@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
 import ProductionJob from './models/ProductionJob'
@@ -15,7 +15,7 @@ async function wipe() {
   ])
 }
 
-async function main() {
+test('withSkuShortLabel: attaches shortLabel when present, omits when absent', async () => {
   await connectDB()
   await wipe()
 
@@ -41,9 +41,4 @@ async function main() {
   assert.equal(bySku['SKU-A'].skuShortLabel, 'Sharb 1kg', 'SKU with shortLabel → attached')
   assert.equal(bySku['SKU-A'].product, 'Full Name SKU-A', 'full product still present alongside')
   assert.equal(bySku['SKU-B'].skuShortLabel, undefined, 'SKU without shortLabel → no field (card falls back to product)')
-
-  await wipe()
-  console.log('test-sku-shortlabel: PASS')
-  process.exit(0)
-}
-main().catch(e => { console.error(e); process.exit(1) })
+})
