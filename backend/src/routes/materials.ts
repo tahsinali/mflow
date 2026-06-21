@@ -389,7 +389,7 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
 router.get('/po', requireAuth, async (_req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const pos = await MaterialPO.find({ orgId: res.locals.orgId })
+    const pos = await MaterialPO.find({ orgId: res.locals.orgId, kind: 'packing' })
       .sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
     res.json({ pos })
   } catch (err) {
@@ -401,7 +401,7 @@ router.get('/po', requireAuth, async (_req, res) => {
 router.patch('/po/:id', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId, kind: 'packing' })
     if (!po || po.get('status') !== 'draft') return res.status(409).json({ error: 'materials_po_locked' })
     if (Array.isArray(req.body.lines)) {
       const lines = req.body.lines
@@ -426,7 +426,7 @@ router.post('/po/:id/approve', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await MaterialPO.findOneAndUpdate(
-      { _id: req.params.id, orgId: res.locals.orgId, status: 'draft' },
+      { _id: req.params.id, orgId: res.locals.orgId, kind: 'packing', status: 'draft' },
       { status: 'approved', approvedBy: res.locals.uid, approvedAt: new Date() })
     if (!r) return res.status(409).json({ error: 'materials_po_not_draft' })
     res.json({ ok: true })
@@ -440,7 +440,7 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
-    const po = await MaterialPO.findOne({ _id: req.params.id, orgId }).populate('vendorId').lean()
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'packing' }).populate('vendorId').lean()
     if (!po || po.status === 'draft') return res.status(409).json({ error: 'materials_po_not_approved' })
     const org = await Organization.findOne({ slug: orgId }).lean()
     const mats = await PackingMaterial.find({ _id: { $in: po.lines.map((l: any) => l.materialId) }, orgId })
@@ -476,7 +476,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
-    const po = await MaterialPO.findOne({ _id: req.params.id, orgId })
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'packing' })
     if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'materials_po_not_receivable' })
     const received: Record<number, number> = {}
