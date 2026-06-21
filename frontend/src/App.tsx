@@ -27,6 +27,7 @@ import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import TracePage from './trace/TracePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DurationConfigPage from './watchtower/DurationConfigPage'
+import FlagsPage from './flags/FlagsPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -74,6 +75,7 @@ export default function App() {
             <Route path="/trace" element={<TracePage />} />
             <Route path="/watchtower" element={<WatchTowerPage />} />
             <Route path="/watchtower/durations" element={<DurationConfigPage />} />
+            <Route path="/flags" element={<FlagsPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

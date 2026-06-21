@@ -261,6 +261,17 @@ export async function seedDemoData() {
   await SystemFlag.create([
     {
       orgId: DEMO_ORG,
+      type: 'rush_po',
+      severity: 'critical',
+      audience: ['plant_manager', 'ops_manager'],
+      message: 'Rush PO ACME-002 dropped — Sharbati Atta 1kg ×120, due tomorrow. No job created yet.',
+      source: 'po_ingestion',
+      payload: { poNumber: 'ACME-002' },
+      status: 'open',
+      createdBy: 'seed-demo',
+    },
+    {
+      orgId: DEMO_ORG,
       type: 'mill_temp_high',
       severity: 'warning',
       audience: ['plant_manager', 'ops_manager'],

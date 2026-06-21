@@ -38,6 +38,7 @@ const ALL_ROLES: Role[] = [
 export const NAV_ITEMS: NavItem[] = [
   // Work
   { label: 'Watch Tower', path: '/watchtower', icon: Gauge, section: 'Work', roles: ['plant_manager', 'ops_manager'] },
+  { label: 'Live Alarms', path: '/flags', icon: AlertTriangle, section: 'Work', roles: ['plant_manager', 'ops_manager'] },
   { label: 'My Tasks', path: '/tasks', icon: ListChecks, section: 'Work', roles: ALL_ROLES },
 
   // Production
