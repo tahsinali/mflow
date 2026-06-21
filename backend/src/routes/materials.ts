@@ -403,8 +403,17 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
   try {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!po || po.get('status') !== 'draft') return res.status(409).json({ error: 'materials_po_locked' })
-    if (Array.isArray(req.body.lines)) po.set('lines', req.body.lines.map((l: any) =>
-      ({ materialId: l.materialId, qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) })))
+    if (Array.isArray(req.body.lines)) {
+      const lines = req.body.lines
+        .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
+        .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+      // IDOR guard: every line must reference a PackingMaterial in the caller's org — a PATCH must
+      // not be able to inject another tenant's materialId (which the PDF would then resolve).
+      const found = await PackingMaterial.find({ _id: { $in: lines.map((l: { materialId: string }) => l.materialId) }, orgId: res.locals.orgId }).select('_id').lean()
+      const ok = new Set(found.map(m => String(m._id)))
+      if (lines.some((l: { materialId: string }) => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+      po.set('lines', lines)
+    }
     await po.save()
     res.json({ ok: true })
   } catch (err) {
@@ -434,7 +443,7 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId }).populate('vendorId').lean()
     if (!po || po.status === 'draft') return res.status(409).json({ error: 'materials_po_not_approved' })
     const org = await Organization.findOne({ slug: orgId }).lean()
-    const mats = await PackingMaterial.find({ _id: { $in: po.lines.map((l: any) => l.materialId) } })
+    const mats = await PackingMaterial.find({ _id: { $in: po.lines.map((l: any) => l.materialId) }, orgId })
       .select('name unit').lean()
     const nameOf = new Map(mats.map(m => [String(m._id), m]))
     await MaterialPO.updateOne({ _id: po._id },
