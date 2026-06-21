@@ -11,6 +11,9 @@ beforeAll(async () => {
 })
 
 afterEach(async () => {
+  // Only wipe collections when mongoose is actually connected (DB-integration tests).
+  // Pure-function tests never call connectDB(), so readyState is 0 — skip cleanup.
+  if (mongoose.connection.readyState !== 1) return
   const { collections } = mongoose.connection
   for (const key of Object.keys(collections)) {
     await collections[key].deleteMany({})
@@ -18,6 +21,8 @@ afterEach(async () => {
 })
 
 afterAll(async () => {
-  await mongoose.disconnect()
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.disconnect()
+  }
   await mongod.stop()
 })

@@ -1,7 +1,8 @@
+import { test } from 'vitest'
 import assert from 'assert'
 import { cleanupTaskTimers } from './services/timerCleanup'
 
-async function main() {
+test('cleanupTaskTimers is time-bounded despite a hanging RTDB', async () => {
   // Fake RTDB whose remove() never settles — simulates the expired-ADC hang.
   const hangingDb = { ref: () => ({ remove: () => new Promise<unknown>(() => {}) }) }
 
@@ -11,7 +12,4 @@ async function main() {
 
   // Must return promptly (bounded by perOpMs) and never throw, despite the hanging removes.
   assert.ok(elapsed < 2000, `cleanup should be time-bounded, took ${elapsed}ms`)
-  console.log(`✓ cleanupTaskTimers bounded a hanging RTDB in ${elapsed}ms, never threw`)
-  process.exit(0)
-}
-main()
+})
