@@ -4,7 +4,7 @@
 
 **Goal:** Assemble finished jobs into a single-client shipment (`Challan`), dispatch it in one atomic action, produce a delivery-challan PDF + a GST tax-invoice PDF, and reconcile the client's returned GRN against dispatched quantity and invoiced value.
 
-**Architecture:** A new `Challan` entity is the shipment, anchoring both documents and the GRN reconciliation. The Create Challan page composes the shipment and its Dispatch action flips every included job to `dispatched`. Sell price/tax live on `ClientSkuMapping` (distinct from M5 buy cost) and are snapshotted onto challan lines at dispatch so issued invoices are immutable. GRN ingestion reuses the existing `poParse` Claude stack.
+**Architecture:** A new `Challan` entity is the shipment, anchoring both documents and the GRN reconciliation. The Create Challan page composes the shipment and its Dispatch action flips every included job to `dispatched`. Price/tax flow from the client PO line → `ProductionJob` (at job creation) → `Challan` line (snapshotted at dispatch, so issued invoices are immutable); no manual sell-price catalogue. GRN ingestion reuses the existing `poParse` Claude stack.
 
 **Tech Stack:** Express 5 + TypeScript + Mongoose; Anthropic SDK (`claude-opus-4-8`) for GRN parse; `pdfkit` for documents; React 19 + Vite + Tailwind v4.
 
@@ -210,20 +210,23 @@ git add backend/src/services/gst.ts backend/src/test-gst.ts backend/package.json
 git commit -m "feat(m6): pure GST helpers (state code, intra/inter mode, tax split)"
 ```
 
-### Task 1.3: SKU Catalog UI — price/tax edit section
+### Task 1.3: PO review screen — HSN/GST correction inputs
 
 **Files:**
-- Modify: `frontend/src/catalog/SkuCatalogPage.tsx`
+- Modify: the PO review page (locate it: `grep -rl "line/" frontend/src` or look under `frontend/src/po*`; it already renders an editable `unitPrice` per line via `PATCH /api/po/:id/line/:idx`).
 
-**Interfaces — Consumes:** `PATCH /api/sku-catalog/:id` (Task 1.1).
+**Interfaces — Consumes:** `PATCH /api/po/:id/line/:idx` (now accepts `hsn`/`gstRate` — Task 1.1 Step 4).
 
 - [ ] **Step 1: Read the page to match its edit pattern**
 
-Run: `sed -n '1,80p' frontend/src/catalog/SkuCatalogPage.tsx` — note how an existing field (e.g. `shortLabel`/`packSizeGrams`) is rendered + PATCHed, and reuse that exact pattern.
+Find how the existing per-line `unitPrice` input is rendered and PATCHed, and reuse that exact
+pattern — same change/save handler, same styling.
 
-- [ ] **Step 2: Add the four inputs**
+- [ ] **Step 2: Add HSN + GST rate inputs per line**
 
-In each mapping's edit row/card, add number inputs for `sellPrice`, `gstRate`, a text input for `hsn`, and a text input for `coo` (default shown as `India`), wired into the same change/save handler that PATCHes the mapping. Match existing labels/styling — no new design system.
+Next to the `unitPrice` input on each PO-review line, add a text input for `hsn` and a number input
+for `gstRate` (percent), wired into the same `PATCH /line/:idx` handler. This is where a manager
+corrects a misparsed HSN/GST before jobs are created. No new design system.
 
 - [ ] **Step 3: Verify frontend builds**
 
@@ -233,8 +236,8 @@ Expected: `tsc -b && vite build` complete with no errors.
 - [ ] **Step 4: Commit**
 
 ```bash
-git add frontend/src/catalog/SkuCatalogPage.tsx
-git commit -m "feat(m6): sell-price + tax editing on SKU Catalog"
+git add frontend/src/po
+git commit -m "feat(m6): HSN/GST correction on PO review lines"
 ```
 
 ---
@@ -434,7 +437,7 @@ router.get('/eligible', requireAuth, async (req, res) => {
   res.json(jobs)
 })
 ```
-(If `ProductionJob` has no `clientGstin`, resolve it via the job's `ClientSkuMapping` or add `clientGstin` to the job at PO-create time — check `routes/po.ts` `:id/create`; prefer adding `clientGstin` to the job there for a clean filter.)
+(`ProductionJob.clientGstin` is populated in Task 1.1, so this filter works directly.)
 
 - [ ] **Step 3: Implement `POST /` create-draft**
 
@@ -453,6 +456,9 @@ router.post('/', requireAuth, async (req, res) => {
     batchCode: j.get('batchCode'), packSizeGrams: j.get('packSizeGrams'),
     dispatchedUnits: j.get('packedUnits') ?? 0, dispatchedCartons: j.get('cartonCount'),
     dispatchedWeightKg: j.get('packedTotalKg'),
+    // Price/tax carried from the PO via the job (Task 1.1); editable inline for PO-less jobs.
+    unitSellPrice: j.get('unitSellPrice'), hsn: j.get('hsn'),
+    gstRate: j.get('gstRate'), coo: j.get('coo') ?? 'India',
   }))
   const c = await Challan.create({
     orgId, clientGstin: jobs[0].get('clientGstin'), clientName: jobs[0].get('clientName'),
@@ -481,12 +487,14 @@ git commit -m "feat(m6): challan eligible-jobs + create-draft endpoints"
 - Modify: `backend/src/routes/challans.ts` (add `PATCH /:id` for logistics/qty edits + `POST /:id/dispatch`)
 - Modify: `backend/src/services/taskEngine.ts` (dispatch branch)
 
-**Interfaces — Consumes:** `assignChallanNumbers` (2.2), `gstMode` (1.2), `ClientSkuMapping` sell fields (1.1).
-**Produces:** `POST /api/challans/:id/dispatch` → assigns numbers, snapshots price/tax, flips jobs, completes dispatch tasks.
+**Interfaces — Consumes:** `assignChallanNumbers` (2.2), `gstMode` (1.2); `Challan.lines` price/tax carried from the job (2.3).
+**Produces:** `POST /api/challans/:id/dispatch` → assigns numbers, validates per-line pricing, flips jobs, completes dispatch tasks.
 
 - [ ] **Step 1: Add `PATCH /:id` for editable fields**
 
-Allowlist driver/truck/receiver strings and per-line `dispatchedUnits` (number, `>= 0`, `<= packedUnits`). Only when `status === 'draft'`. No `...req.body`.
+Allowlist driver/truck/receiver strings and, per line, `dispatchedUnits` (number, `>= 0`,
+`<= packedUnits`) plus the **inline price fallback** for PO-less jobs: `unitSellPrice` (number `>= 0`),
+`hsn` (string), `gstRate` (number `>= 0`). Only when `status === 'draft'`. No `...req.body`.
 
 - [ ] **Step 2: Implement `POST /:id/dispatch`**
 
@@ -498,13 +506,11 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
   if (!c) return res.status(404).json({ error: 'not_found' })
   const org = await Organization.findById(orgId)
   const orgGstin = org?.get('company')?.gstin
-  // Snapshot sell price/tax per line from the SKU catalogue; block if any line lacks pricing.
-  const missing: string[] = []
-  for (const ln of c.get('lines')) {
-    const map = await ClientSkuMapping.findOne({ orgId, clientGstin: c.get('clientGstin'), clientSku: ln.clientSku })
-    if (!map || map.get('sellPrice') == null || map.get('gstRate') == null || !map.get('hsn')) { missing.push(ln.clientSku); continue }
-    ln.unitSellPrice = map.get('sellPrice'); ln.hsn = map.get('hsn'); ln.gstRate = map.get('gstRate'); ln.coo = map.get('coo') ?? 'India'
-  }
+  // Price/tax already live on each line (carried from the job at draft, or entered inline for
+  // PO-less jobs). Block dispatch if any line is still missing what the invoice needs.
+  const missing = c.get('lines')
+    .filter((ln: any) => ln.unitSellPrice == null || ln.gstRate == null || !ln.hsn)
+    .map((ln: any) => ln.clientSku)
   if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
   const { challanNo, invoiceNo } = await assignChallanNumbers(orgId)
   c.set({ challanNo, invoiceNo, gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
@@ -565,7 +571,7 @@ git commit -m "feat(m6): atomic challan dispatch (snapshot pricing, flip jobs, c
 
 - [ ] **Step 1: Build CreateChallanPage**
 
-Fetch `GET /api/challans/eligible`. Render the job list with checkboxes. On first selection, lock the client and grey/hide other-client jobs (client-side guard mirroring the server's `mixed_client`). Show a soft inline warning on a job where `packedUnits < targetUnits` ("not all units packed — ship anyway?"). Per selected line, a number input for dispatched units (default `packedUnits`, max `packedUnits`). Driver/truck/receiver inputs (reuse `Driver`/`Truck` registry endpoints if a lookup exists — check `routes/drivers.ts`/`trucks.ts`). "Create draft" → `POST /` → navigate to `ChallanDetailPage`. On the detail page, a **Dispatch** button → `POST /:id/dispatch`; on `pricing_missing`, show the offending SKUs with a link to SKU Catalog.
+Fetch `GET /api/challans/eligible`. Render the job list with checkboxes. On first selection, lock the client and grey/hide other-client jobs (client-side guard mirroring the server's `mixed_client`). Show a soft inline warning on a job where `packedUnits < targetUnits` ("not all units packed — ship anyway?"). Per selected line, a number input for dispatched units (default `packedUnits`, max `packedUnits`). Driver/truck/receiver inputs (reuse `Driver`/`Truck` registry endpoints if a lookup exists — check `routes/drivers.ts`/`trucks.ts`). "Create draft" → `POST /` → navigate to `ChallanDetailPage`. On the detail page, each line shows its carried-from-PO `unitSellPrice`/`hsn`/`gstRate`; for a line missing any (PO-less manual job), show **inline editable** price/HSN/GST inputs that `PATCH /:id`. A **Dispatch** button → `POST /:id/dispatch`; on `pricing_missing`, highlight the offending lines' inline price inputs (no SKU-Catalog round-trip).
 
 - [ ] **Step 2: Add routes + nav entry**
 
@@ -1024,11 +1030,11 @@ git commit -m "feat(m6): GRN upload UI + reconciliation view + Discrepancies pag
 
 - [ ] `cd backend && npx tsc --noEmit && npm test` — clean compile + all assert scripts pass.
 - [ ] `cd frontend && npm run build` — clean.
-- [ ] End-to-end manual: price two SKUs → pack two same-client jobs → Create Challan → Dispatch (numbers assigned, jobs `dispatched`, dispatch tasks `done`) → download challan PDF (no prices) + invoice PDF (correct GST split + amount-in-words) → upload a GRN with one short line → challan flips to `discrepancy`, exposure figure shown, appears on Discrepancies page.
+- [ ] End-to-end manual: ingest a PO with prices (→ jobs carry `unitSellPrice`/`hsn`/`gstRate`) → pack two same-client jobs → Create Challan → Dispatch (numbers assigned, jobs `dispatched`, dispatch tasks `done`) → download challan PDF (no prices) + invoice PDF (correct GST split + amount-in-words) → upload a GRN with one short line → challan flips to `discrepancy`, exposure figure shown, appears on Discrepancies page. Also: a PO-less manual job blocks dispatch until its inline price is entered.
 - [ ] Confirm the old per-job `Dispatch` model is fully removed and no importers remain (`grep -rn "models/Dispatch" backend/src` → no hits).
 
 ## Self-review notes (author)
 
-- **Spec coverage:** §1 data model → Tasks 1.1, 2.1; §2 Create Challan flow → 2.3–2.5; §3 documents → 3.1–3.4; §4 GRN + reconciliation → 4.1–4.4; §5 roles → gating in each route task; §6 build slices map 1:1 to Slices 1–4; §7 deferred items intentionally absent.
+- **Spec coverage:** §1 data model → Tasks 1.1, 2.1; §1.2 price/tax-from-PO → Task 1.1; §2 Create Challan flow → 2.3–2.5; §3 documents → 3.1–3.4; §4 GRN + reconciliation → 4.1–4.4; §5 roles → gating in each route task; §6 build slices map 1:1 to Slices 1–4; §7 deferred items intentionally absent.
 - **Open items from spec resolved here:** Counter key = `challan:<org>:<FY>` with FY reset (2.2); partial-dispatch remainder handled via `dispatchState='partially_dispatched'` + `/eligible` re-surfacing `$ne:'dispatched'` jobs (2.3/2.4); `isTest` purge wired (2.1).
-- **Note (parallel change):** `PoDraft` lines now carry `unitPrice` (per-unit price from the client PO). This is an *optional future* auto-fill source for `ClientSkuMapping.sellPrice`, not a substitute — the spec keeps sell price manual/sticky, so this plan does not depend on it.
+- **Price/tax source:** flows client PO line → `ProductionJob` (Task 1.1) → `Challan` line snapshot (2.3/2.4). `poParse` already extracts `unitPrice`/`hsn`; Task 1.1 adds `gstRate` extraction. No manual sell-price catalogue — inline per-line entry is the only fallback, for PO-less manual jobs.

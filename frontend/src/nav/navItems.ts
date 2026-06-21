@@ -1,7 +1,6 @@
 import {
   ListChecks,
   Factory,
-  ShoppingCart,
   ClipboardList,
   Boxes,
   Package,
@@ -39,9 +38,8 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'My Tasks', path: '/tasks', icon: ListChecks, section: 'Work', roles: ALL_ROLES },
 
   // Production
-  { label: 'Create Jobs', path: '/jobs/new', icon: Factory, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
-  { label: 'Add PO', path: '/po', icon: ShoppingCart, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
-  { label: 'Purchase Orders', path: '/po/list', icon: ClipboardList, section: 'Production', roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+  { label: 'Create Ad-hoc Jobs', path: '/jobs/new', icon: Factory, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
+  { label: 'Ingest Purchase Orders', path: '/po/list', icon: ClipboardList, section: 'Production', roles: ['ops_manager', 'plant_manager', 'supervisor'] },
   { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, section: 'Production', roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
   { label: 'Create Challan', path: '/challans/new', icon: Truck, section: 'Production', roles: ['dispatcher', 'packer', 'ops_manager', 'plant_manager'] },
   { label: 'Discrepancies', path: '/challans/discrepancies', icon: AlertTriangle, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
@@ -49,14 +47,14 @@ export const NAV_ITEMS: NavItem[] = [
   // Inventory
   { label: 'Intermediate Goods Stock', path: '/stock', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Packing Materials Stock', path: '/materials', icon: Package, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
-  { label: 'Material POs', path: '/materials/po', icon: Truck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
-  { label: 'Material Config', path: '/materials/config', icon: Cog, section: 'Inventory', roles: ['inventory_manager', 'plant_manager'] },
+  { label: 'Packing Material POs', path: '/materials/po', icon: Truck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
 
   // Quality — QC pages register here when they exist (deferred to QC modules)
 
   // Admin
-  { label: 'Product Config', path: '/config', icon: Settings, section: 'Admin', roles: ['plant_manager', 'quality_manager'] },
-  { label: 'SKU Catalog', path: '/sku-catalog', icon: Boxes, section: 'Admin', roles: ['ops_manager', 'plant_manager'] },
+  { label: 'Raw Material Config', path: '/config', icon: Settings, section: 'Admin', roles: ['plant_manager', 'quality_manager'] },
+  { label: 'Finished Goods Config', path: '/sku-catalog', icon: Boxes, section: 'Admin', roles: ['ops_manager', 'plant_manager'] },
+  { label: 'Packing Materials Config', path: '/materials/config', icon: Cog, section: 'Admin', roles: ['inventory_manager', 'plant_manager'] },
   { label: 'Users & Roles', path: '/admin/users', icon: Users, section: 'Admin', roles: ['plant_manager'] },
   { label: 'Company Profile', path: '/company', icon: Building2, section: 'Admin', roles: ['plant_manager'] },
   { label: 'Company Admin', path: '/admin', icon: Wrench, section: 'Admin', roles: ['plant_manager'] },

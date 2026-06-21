@@ -9,3 +9,6 @@ dist
 
 # throwaway local wireframes (not for commit)
 wireframes/
+
+# git worktrees created under the repo (e.g. m6-dispatch)
+.claude/worktrees/
