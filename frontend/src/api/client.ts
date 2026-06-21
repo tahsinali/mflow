@@ -22,6 +22,15 @@ export async function apiGet<T>(path: string): Promise<T> {
   return res.json()
 }
 
+export async function apiGetBlob(path: string): Promise<Blob> {
+  const token = await getToken()
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.blob()
+}
+
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {

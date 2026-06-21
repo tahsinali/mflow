@@ -12,6 +12,7 @@ import {
   Truck,
   Cog,
   AlertTriangle,
+  ScanSearch,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -49,7 +50,8 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Packing Materials Stock', path: '/materials', icon: Package, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Packing Material POs', path: '/materials/po', icon: Truck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
 
-  // Quality — QC pages register here when they exist (deferred to QC modules)
+  // Quality
+  { label: 'Traceability', path: '/trace', icon: ScanSearch, section: 'Quality', roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
 
   // Admin
   { label: 'Raw Material Config', path: '/config', icon: Settings, section: 'Admin', roles: ['plant_manager', 'quality_manager'] },
