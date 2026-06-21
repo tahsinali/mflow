@@ -237,10 +237,14 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   inventory module" item below. Build slices: (1) catalog+PO, (2) inwarding+lots+stock, (3) lot
   capture+consumption+traceability, (4) yield. **Spec written:**
   `…-2026-06-20-raw-materials-procurement-inwarding-design.md`.
-- [ ] **M6 — Dispatch Documents & GRN Reconciliation.** Generate the customer dispatch PO/document
-  at dispatch time (sent with the shipment) → ingest the returned GRN → cross-check GRN vs dispatch
-  doc → **flag mismatches**. **Absorbs** packing→dispatch tail items "(a) invoice PDF" + "(b) GRN
-  reconciliation" below. Needs the **price catalogue** prerequisite (§0 follow-up).
+- [x] **M6 — Dispatch Documents & GRN Reconciliation.** *(SHIPPED 2026-06-21, PR #1)* New `Challan`
+  shipment entity (single-client; challan-no at creation, invoice-no at dispatch). Create Challan page
+  groups packed jobs → Dispatch flips them + completes dispatch tasks; retired the per-job `Dispatch`
+  model. Two PDFs: quantity-only **delivery challan** + GST **tax invoice** (auto CGST/SGST-vs-IGST,
+  amount-in-words). **GRN** = manual upload → Claude parse → qty+value reconciliation → discrepancies
+  board. **Price/tax flow from the client PO** (poParse `gstRate` → job → challan snapshot), NOT a
+  manual catalogue — inline fallback for PO-less jobs. Absorbed the packing→dispatch invoice/GRN tail.
+  Dev seed: `npm run seed:m6`. Spec/plan: `…2026-06-20-dispatch-grn*`.
 
 > **Shared prerequisite:** the **price catalogue** (per-material unit cost + HSN + GST rate + COO)
 > already tracked as a §0 follow-up — it gates both M5 and M6. Treat as a small foundational
