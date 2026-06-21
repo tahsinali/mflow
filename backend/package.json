@@ -13,7 +13,8 @@
     "check:anthropic": "ts-node src/check-anthropic.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "preflight": "npm run check:adc && npm test"
+    "preflight": "npm run check:adc && npm test",
+    "purge:demo": "ts-node src/demo/purgeDemo.ts"
   },
   "keywords": [],
   "author": "",
