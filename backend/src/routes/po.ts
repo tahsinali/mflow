@@ -12,7 +12,6 @@ import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind } from '../services/poExpiry'
 import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
-import { isPilotMode } from '../services/orgMode'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -89,7 +88,6 @@ router.post('/upload', requireAuth, async (req, res) => {
     const draft = await PoDraft.create({
       orgId, contentHash, poNumber: parsed.poNumber, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
       deliveryDate, poExpiryDate, rush, lines, createdBy: res.locals.uid,
-      isTest: await isPilotMode(orgId),
     })
 
     if (rush) {

@@ -11,9 +11,7 @@ export default function SystemAdminPage() {
   const isDemo = user?.orgId === DEMO_ORG
   type TestDataCounts = {
     jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
-    materials: number; boms: number; ledgers: number; vendors: number
-    stockAdjustments: number; flags: number; challans: number
-    poDrafts: number; materialPos: number; stockFlags: number; drivers: number; trucks: number
+    ledgers: number; flags: number; challans: number
   }
   const [stats, setStats] = useState<TestDataCounts | null>(null)
   const [confirm, setConfirm] = useState<'purge' | 'golive' | 'resetdemo' | null>(null)
@@ -92,7 +90,10 @@ export default function SystemAdminPage() {
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Purge test data</p>
         <p className="text-xs text-gray-600 mt-1">
-          Deletes all test data ({stats?.jobs ?? '…'} jobs · {stats?.tasks ?? '…'} tasks · {stats?.subLots ?? '…'} sub-lots · {stats?.packTallies ?? '…'} tallies · {stats?.millRuns ?? '…'} mill runs · {stats?.materials ?? '…'} materials · {stats?.boms ?? '…'} BOMs · {stats?.ledgers ?? '…'} ledger · {stats?.vendors ?? '…'} vendors · {stats?.stockAdjustments ?? '…'} stock adj · {stats?.flags ?? '…'} flags · {stats?.poDrafts ?? '…'} ingest POs · {stats?.materialPos ?? '…'} material POs · {stats?.challans ?? '…'} challans · {stats?.stockFlags ?? '…'} stock flags · {stats?.drivers ?? '…'} drivers · {stats?.trucks ?? '…'} trucks) and their timers. Real data is never touched.
+          Deletes test production runs ({stats?.jobs ?? '…'} jobs · {stats?.tasks ?? '…'} tasks · {stats?.subLots ?? '…'} sub-lots · {stats?.packTallies ?? '…'} tallies · {stats?.millRuns ?? '…'} mill runs · {stats?.ledgers ?? '…'} ledger entries · {stats?.flags ?? '…'} flags · {stats?.challans ?? '…'} challans) and their timers.
+        </p>
+        <p className="text-xs text-gray-500 mt-1">
+          Master &amp; config data is never touched — vendors, packing materials, BOMs, material POs, ingested POs, stock adjustments, drivers and trucks all survive.
         </p>
         <button onClick={() => setConfirm('purge')} className="mt-2 w-full bg-red-600 text-white rounded-lg py-2.5 text-sm font-medium">Purge test data</button>
       </div>
