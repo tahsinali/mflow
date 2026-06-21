@@ -19,6 +19,7 @@ import skuCatalogRouter from './routes/skuCatalog'
 import poRouter from './routes/po'
 import { sweepExpiredPos } from './services/poExpiry'
 import materialsRouter from './routes/materials'
+import rawMaterialsRouter from './routes/rawMaterials'
 import orgRouter from './routes/org'
 import traceRouter from './routes/trace'
 import watchtowerRouter from './routes/watchtower'
@@ -59,6 +60,7 @@ app.use('/api/drivers', driversRouter)
 app.use('/api/trucks', trucksRouter)
 app.use('/api/challans', challansRouter)
 app.use('/api/materials', materialsRouter)
+app.use('/api/raw-materials', rawMaterialsRouter)
 app.use('/api/org', orgRouter)
 app.use('/api/trace', traceRouter)
 app.use('/api/watchtower', watchtowerRouter)
