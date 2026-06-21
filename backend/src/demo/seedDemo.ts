@@ -5,6 +5,7 @@ import ProductionJob from '../models/ProductionJob'
 import PoDraft from '../models/PoDraft'
 import Challan from '../models/Challan'
 import SystemFlag from '../models/SystemFlag'
+import StockAdjustment from '../models/StockAdjustment'
 import { createTasksForJob } from '../services/taskEngine'
 import { stageJobToStep } from './stageJob'
 import { reconcile } from '../services/grnReconcile'
@@ -360,6 +361,17 @@ export async function seedDemoData() {
     isTest: false,
   })
   await createTasksForJob(String(live2._id), DEMO_ORG, 'flour')
+
+  // Believable on-hand intermediate-goods stock per variety so the Stock page isn't all 0 kg.
+  // A found-stock adjustment is the simplest primitive that lands directly in on-hand
+  // (on-hand = produced − consumed + adjustments). Random 10–500 kg, fresh each reseed.
+  const randKg = () => Math.floor(Math.random() * (500 - 10 + 1)) + 10
+  for (const grainVariety of ['sharbati', 'multigrain', 'besan', 'sooji']) {
+    await StockAdjustment.create({
+      orgId: DEMO_ORG, grainVariety, deltaKg: randKg(),
+      reason: 'found_stock', createdBy: 'seed-demo', isTest: false,
+    })
+  }
 }
 
 export async function seedDemo() {
