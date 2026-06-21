@@ -26,6 +26,7 @@ export type PoPdfLine = {
 }
 export type PoPdfData = {
   company: PoPdfCompany; vendor: PoPdfVendor; meta: PoPdfMeta; lines: PoPdfLine[]
+  totals?: { grandTotal: number; amountWords: string }   // real values when the price catalogue exists; else placeholders
 }
 
 // Terms & conditions — verbatim from the reference procurement PO.
@@ -130,11 +131,17 @@ export function streamPoPdf(res: Response, d: PoPdfData): void {
   })
   doc.y += 8
 
-  // ── Totals + amount in words (placeholders until pricing exists) ──
+  // ── Totals + amount in words (real when totals supplied; else placeholders) ──
   doc.fontSize(8).font('Helvetica-Bold')
-  doc.text(`Total Amount (INR): ${PH}`, L, doc.y, { width: W, align: 'right' })
-  doc.text(`Grand Total (INR): ${PH}`, L, doc.y, { width: W, align: 'right' })
-  doc.font('Helvetica').text(`Amount in Words: ${PH}`, L, doc.y + 2, { width: W })
+  if (d.totals) {
+    doc.text(`Total Amount (INR): ${N(d.totals.grandTotal)}`, L, doc.y, { width: W, align: 'right' })
+    doc.text(`Grand Total (INR): ${N(d.totals.grandTotal)}`, L, doc.y, { width: W, align: 'right' })
+    doc.font('Helvetica').text(`Amount in Words: ${d.totals.amountWords}`, L, doc.y + 2, { width: W })
+  } else {
+    doc.text(`Total Amount (INR): ${PH}`, L, doc.y, { width: W, align: 'right' })
+    doc.text(`Grand Total (INR): ${PH}`, L, doc.y, { width: W, align: 'right' })
+    doc.font('Helvetica').text(`Amount in Words: ${PH}`, L, doc.y + 2, { width: W })
+  }
   doc.moveDown(1)
 
   // ── Signature row ──
