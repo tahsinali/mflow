@@ -11,11 +11,17 @@ import Vendor from '../models/Vendor'
 import StockAdjustment from '../models/StockAdjustment'
 import SystemFlag from '../models/SystemFlag'
 import Challan from '../models/Challan'
+import PoDraft from '../models/PoDraft'
+import MaterialPO from '../models/MaterialPO'
+import StockFlag from '../models/StockFlag'
+import Driver from '../models/Driver'
+import Truck from '../models/Truck'
 
 export type TestDataCounts = {
   jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
   materials: number; boms: number; ledgers: number; vendors: number
   stockAdjustments: number; flags: number; challans: number
+  poDrafts: number; materialPos: number; stockFlags: number; drivers: number; trucks: number
 }
 
 // Ids of this org's test jobs — the spine the whole purge hangs off.
@@ -28,7 +34,10 @@ export async function getTestDataStats(orgId: string): Promise<TestDataCounts> {
   const jobIdStrings = jobIds.map(String)
   const ledgerFilter = { orgId, $or: [{ isTest: true }, { jobId: { $in: jobIds } }] }
   const challanFilter = { orgId, $or: [{ isTest: true }, { 'lines.jobId': { $in: jobIds } }] }
-  const [jobs, tasks, subLots, packTallies, millRuns, materials, boms, ledgers, vendors, stockAdjustments, flags, challans] =
+  // A draft is test data if tagged (pilot ingestion / orphaned) OR it spawned test jobs.
+  const poDraftFilter = { orgId, $or: [{ isTest: true }, { createdJobIds: { $in: jobIds } }, { 'lines.jobId': { $in: jobIds } }] }
+  const [jobs, tasks, subLots, packTallies, millRuns, materials, boms, ledgers, vendors, stockAdjustments, flags, challans,
+    poDrafts, materialPos, stockFlags, drivers, trucks] =
     await Promise.all([
       ProductionJob.countDocuments({ orgId, isTest: true }),
       Task.countDocuments({ orgId, jobId: { $in: jobIds } }),
@@ -42,8 +51,14 @@ export async function getTestDataStats(orgId: string): Promise<TestDataCounts> {
       StockAdjustment.countDocuments({ orgId, isTest: true }),
       SystemFlag.countDocuments({ orgId, 'payload.jobId': { $in: jobIdStrings } }),
       Challan.countDocuments(challanFilter),
+      PoDraft.countDocuments(poDraftFilter),
+      MaterialPO.countDocuments({ orgId, isTest: true }),
+      StockFlag.countDocuments({ orgId, isTest: true }),
+      Driver.countDocuments({ orgId, isTest: true }),
+      Truck.countDocuments({ orgId, isTest: true }),
     ])
-  return { jobs, tasks, subLots, packTallies, millRuns, materials, boms, ledgers, vendors, stockAdjustments, flags, challans }
+  return { jobs, tasks, subLots, packTallies, millRuns, materials, boms, ledgers, vendors, stockAdjustments, flags, challans,
+    poDrafts, materialPos, stockFlags, drivers, trucks }
 }
 
 export async function purgeTestData(
@@ -61,8 +76,11 @@ export async function purgeTestData(
   const taskIds = tasks.map(t => String(t._id))
   const millRunIds = millRuns.map(m => String(m._id))
 
+  const poDraftFilter = { orgId, $or: [{ isTest: true }, { createdJobIds: { $in: jobIds } }, { 'lines.jobId': { $in: jobIds } }] }
+
   // jobIds are already captured, so deletion order does not affect correctness.
-  const [jobR, taskR, subLotR, tallyR, millRunR, matR, bomR, ledgerR, vendorR, stockR, flagR, challanR] = await Promise.all([
+  const [jobR, taskR, subLotR, tallyR, millRunR, matR, bomR, ledgerR, vendorR, stockR, flagR, challanR,
+    poDraftR, materialPoR, stockFlagR, driverR, truckR] = await Promise.all([
     ProductionJob.deleteMany({ orgId, _id: { $in: jobIds }, isTest: true }),
     Task.deleteMany({ orgId, jobId: { $in: jobIds } }),
     SubLot.deleteMany({ orgId, jobId: { $in: jobIds } }),
@@ -75,6 +93,11 @@ export async function purgeTestData(
     StockAdjustment.deleteMany({ orgId, isTest: true }),
     SystemFlag.deleteMany({ orgId, 'payload.jobId': { $in: jobIdStrings } }),
     Challan.deleteMany({ orgId, $or: [{ isTest: true }, { 'lines.jobId': { $in: jobIds } }] }),
+    PoDraft.deleteMany(poDraftFilter),
+    MaterialPO.deleteMany({ orgId, isTest: true }),
+    StockFlag.deleteMany({ orgId, isTest: true }),
+    Driver.deleteMany({ orgId, isTest: true }),
+    Truck.deleteMany({ orgId, isTest: true }),
   ])
 
   const counts: TestDataCounts = {
@@ -85,6 +108,9 @@ export async function purgeTestData(
     ledgers: ledgerR.deletedCount ?? 0, vendors: vendorR.deletedCount ?? 0,
     stockAdjustments: stockR.deletedCount ?? 0, flags: flagR.deletedCount ?? 0,
     challans: challanR.deletedCount ?? 0,
+    poDrafts: poDraftR.deletedCount ?? 0, materialPos: materialPoR.deletedCount ?? 0,
+    stockFlags: stockFlagR.deletedCount ?? 0, drivers: driverR.deletedCount ?? 0,
+    trucks: truckR.deletedCount ?? 0,
   }
   return { counts, taskIds, millRunIds }
 }

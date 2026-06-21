@@ -4,15 +4,20 @@ import { useAuth } from '../auth/AuthContext'
 
 type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[] }
 
+const DEMO_ORG = 'millstory-demo'
+
 export default function SystemAdminPage() {
   const { user } = useAuth()
+  const isDemo = user?.orgId === DEMO_ORG
   type TestDataCounts = {
     jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
     materials: number; boms: number; ledgers: number; vendors: number
-    stockAdjustments: number; flags: number
+    stockAdjustments: number; flags: number; challans: number
+    poDrafts: number; materialPos: number; stockFlags: number; drivers: number; trucks: number
   }
   const [stats, setStats] = useState<TestDataCounts | null>(null)
-  const [confirm, setConfirm] = useState<'purge' | 'golive' | null>(null)
+  const [confirm, setConfirm] = useState<'purge' | 'golive' | 'resetdemo' | null>(null)
+  const [resetting, setResetting] = useState(false)
   const [interval, setIntervalMin] = useState<number | ''>('')
   const [savedInterval, setSavedInterval] = useState<number | null>(null)
   const [savingInterval, setSavingInterval] = useState(false)
@@ -50,11 +55,33 @@ export default function SystemAdminPage() {
 
   const purge = async () => { await apiPost('/admin/purge-test-data'); setConfirm(null); load() }
   const goLive = async () => { await apiPost('/admin/go-live'); setConfirm(null); alert('Now LIVE — new jobs are real data.') }
+  const resetDemo = async () => {
+    setResetting(true)
+    try {
+      await apiPost('/admin/reset-demo')
+      setConfirm(null)
+      alert('Demo reset to baseline. Reload any open tabs to see fresh jobs.')
+    } catch {
+      alert("Couldn't reset the demo — check your permissions and try again.")
+    } finally { setResetting(false) }
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-gray-900">System Admin (Plant Manager)</h1>
       <p className="text-xs text-gray-400 -mt-2">{user?.email}</p>
+
+      {isDemo && (
+        <div className="bg-indigo-50 border-l-4 border-l-indigo-400 rounded-lg p-4">
+          <p className="font-semibold text-indigo-800">Demo tenant</p>
+          <p className="text-xs text-gray-600 mt-1">
+            Resets the demo to its scripted baseline — wipes everything you've clicked through and re-seeds the snapshot jobs, live jobs, challan and flags. Numbering restarts. Only affects the demo org.
+          </p>
+          <button onClick={() => setConfirm('resetdemo')} disabled={resetting}
+            className="mt-2 w-full bg-indigo-600 text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
+            {resetting ? 'Resetting…' : 'Reset demo data'}</button>
+        </div>
+      )}
 
       <div className="bg-amber-50 border-l-4 border-l-amber-400 rounded-lg p-4">
         <p className="font-semibold text-amber-800">Mode: PILOT</p>
@@ -65,17 +92,25 @@ export default function SystemAdminPage() {
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Purge test data</p>
         <p className="text-xs text-gray-600 mt-1">
-          Deletes all test data ({stats?.jobs ?? '…'} jobs · {stats?.tasks ?? '…'} tasks · {stats?.subLots ?? '…'} sub-lots · {stats?.packTallies ?? '…'} tallies · {stats?.millRuns ?? '…'} mill runs · {stats?.materials ?? '…'} materials · {stats?.boms ?? '…'} BOMs · {stats?.ledgers ?? '…'} ledger · {stats?.vendors ?? '…'} vendors · {stats?.stockAdjustments ?? '…'} stock adj · {stats?.flags ?? '…'} flags) and their timers. Real data is never touched.
+          Deletes all test data ({stats?.jobs ?? '…'} jobs · {stats?.tasks ?? '…'} tasks · {stats?.subLots ?? '…'} sub-lots · {stats?.packTallies ?? '…'} tallies · {stats?.millRuns ?? '…'} mill runs · {stats?.materials ?? '…'} materials · {stats?.boms ?? '…'} BOMs · {stats?.ledgers ?? '…'} ledger · {stats?.vendors ?? '…'} vendors · {stats?.stockAdjustments ?? '…'} stock adj · {stats?.flags ?? '…'} flags · {stats?.poDrafts ?? '…'} ingest POs · {stats?.materialPos ?? '…'} material POs · {stats?.challans ?? '…'} challans · {stats?.stockFlags ?? '…'} stock flags · {stats?.drivers ?? '…'} drivers · {stats?.trucks ?? '…'} trucks) and their timers. Real data is never touched.
         </p>
         <button onClick={() => setConfirm('purge')} className="mt-2 w-full bg-red-600 text-white rounded-lg py-2.5 text-sm font-medium">Purge test data</button>
       </div>
 
       {confirm && (
         <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm">
-          <p className="text-red-700">{confirm === 'purge' ? `Delete ${stats?.jobs ?? 0} test jobs? Cannot be undone.` : 'Switch to LIVE? New jobs become real & protected. One-way.'}</p>
+          <p className="text-red-700">{
+            confirm === 'purge' ? `Delete ${stats?.jobs ?? 0} test jobs? Cannot be undone.`
+              : confirm === 'resetdemo' ? 'Reset the demo to baseline? Your current demo progress will be wiped.'
+                : 'Switch to LIVE? New jobs become real & protected. One-way.'
+          }</p>
           <div className="grid grid-cols-2 gap-2 mt-2">
-            <button onClick={confirm === 'purge' ? purge : goLive} className="bg-red-600 text-white rounded-lg py-2 text-sm">Yes, proceed</button>
-            <button onClick={() => setConfirm(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
+            <button
+              onClick={confirm === 'purge' ? purge : confirm === 'resetdemo' ? resetDemo : goLive}
+              disabled={resetting}
+              className="bg-red-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">
+              {resetting ? 'Resetting…' : 'Yes, proceed'}</button>
+            <button onClick={() => setConfirm(null)} disabled={resetting} className="border rounded-lg py-2 text-sm disabled:opacity-50">Cancel</button>
           </div>
         </div>
       )}

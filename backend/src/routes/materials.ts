@@ -11,6 +11,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, reuseCreditDeltas } from '../services/materials'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
+import { isPilotMode } from '../services/orgMode'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -341,11 +342,13 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
     const grouped = groupLowByVendor(low)
     const created: string[] = []
     let seq = 0
+    const isTest = await isPilotMode(orgId)
     for (const [vendorId, lines] of Object.entries(grouped)) {
       const po = await MaterialPO.create({
         orgId, vendorId, createdBy: res.locals.uid, status: 'draft',
         poNumber: `PM-${Date.now()}-${++seq}`,
         lines: lines.map(l => ({ materialId: l.materialId, qtyOrdered: l.qty })),
+        isTest,
       })
       created.push(String(po._id))
     }
@@ -378,6 +381,7 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
       orgId: res.locals.orgId, vendorId, createdBy: res.locals.uid, status: 'draft',
       poNumber: `PM-${Date.now()}`,
       lines,
+      isTest: await isPilotMode(res.locals.orgId),
     })
     res.json({ id: po._id })
   } catch (err) {

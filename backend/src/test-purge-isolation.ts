@@ -13,6 +13,11 @@ import MaterialLedger from './models/MaterialLedger'
 import Vendor from './models/Vendor'
 import StockAdjustment from './models/StockAdjustment'
 import SystemFlag from './models/SystemFlag'
+import PoDraft from './models/PoDraft'
+import MaterialPO from './models/MaterialPO'
+import StockFlag from './models/StockFlag'
+import Driver from './models/Driver'
+import Truck from './models/Truck'
 import { getTestDataStats, purgeTestData } from './services/testData'
 
 const ORG = 'qa-purge'
@@ -25,6 +30,9 @@ async function wipe() {
     PackingMaterial.deleteMany({ orgId: ORG }), MaterialBom.deleteMany({ orgId: ORG }),
     MaterialLedger.deleteMany({ orgId: ORG }), Vendor.deleteMany({ orgId: ORG }),
     StockAdjustment.deleteMany({ orgId: ORG }), SystemFlag.deleteMany({ orgId: ORG }),
+    PoDraft.deleteMany({ orgId: ORG }), MaterialPO.deleteMany({ orgId: ORG }),
+    StockFlag.deleteMany({ orgId: ORG }), Driver.deleteMany({ orgId: ORG }),
+    Truck.deleteMany({ orgId: ORG }),
   ])
 }
 
@@ -48,6 +56,13 @@ test('purge isolation: test data swept, real data survives', async () => {
   await Vendor.create({ orgId: ORG, name: 'QA Vendor', createdBy: 'qa', isTest: true })
   await StockAdjustment.create({ orgId: ORG, grainVariety: 'ragi', deltaKg: 5, reason: 'found_stock', createdBy: 'qa', isTest: true })
   await SystemFlag.create({ orgId: ORG, type: 'packing_leftover', message: 'leftover', source: 'packing', payload: { jobId: String(tjId) } })
+  // PoDraft via two paths: one linked to the test job (createdJobIds spine), one orphan tagged isTest.
+  await PoDraft.create({ orgId: ORG, poNumber: 'QA-PO-LINKED', createdJobIds: [tjId], createdBy: 'qa' })
+  await PoDraft.create({ orgId: ORG, poNumber: 'QA-PO-ORPHAN', createdBy: 'qa', isTest: true })
+  await MaterialPO.create({ orgId: ORG, vendorId: new mongoose.Types.ObjectId(), poNumber: 'QA-PM', createdBy: 'qa', isTest: true })
+  await StockFlag.create({ orgId: ORG, grainVariety: 'ragi', declaredBy: 'qa', systemOnHandKg: 5, isTest: true })
+  await Driver.create({ orgId: ORG, name: 'QA Driver', phone: '0000000000', createdBy: 'qa', isTest: true })
+  await Truck.create({ orgId: ORG, plate: 'QA-TRUCK-1', createdBy: 'qa', isTest: true })
 
   // ---- REAL DATA (must survive): same org, isTest:false, no test-job link ----
   // isTest defaults to TRUE on ProductionJob (pilot mode marks every new job as test data
@@ -62,6 +77,12 @@ test('purge isolation: test data swept, real data survives', async () => {
   await Vendor.create({ orgId: ORG, name: 'Real Vendor', createdBy: 'qa' })
   await StockAdjustment.create({ orgId: ORG, grainVariety: 'wheat', deltaKg: 5, reason: 'found_stock', createdBy: 'qa' })
   await SystemFlag.create({ orgId: ORG, type: 'rush_po', message: 'real', source: 'po_ingestion', payload: { poId: 'X' } })
+  // Real draft links the REAL job — the test-job spine must NOT match it. Plus real master data.
+  await PoDraft.create({ orgId: ORG, poNumber: 'REAL-PO', createdJobIds: [realJob._id], createdBy: 'qa' })
+  await MaterialPO.create({ orgId: ORG, vendorId: new mongoose.Types.ObjectId(), poNumber: 'REAL-PM', createdBy: 'qa' })
+  await StockFlag.create({ orgId: ORG, grainVariety: 'wheat', declaredBy: 'qa', systemOnHandKg: 3 })
+  await Driver.create({ orgId: ORG, name: 'Real Driver', phone: '1111111111', createdBy: 'qa' })
+  await Truck.create({ orgId: ORG, plate: 'REAL-TRUCK-1', createdBy: 'qa' })
 
   // ---- STATS reflect the test footprint ----
   const stats = await getTestDataStats(ORG)
@@ -76,6 +97,11 @@ test('purge isolation: test data swept, real data survives', async () => {
   assert.equal(stats.vendors, 1, 'vendors')
   assert.equal(stats.stockAdjustments, 1, 'stockAdjustments')
   assert.equal(stats.flags, 1, 'flags')
+  assert.equal(stats.poDrafts, 2, 'poDrafts (1 job-linked + 1 tagged orphan)')
+  assert.equal(stats.materialPos, 1, 'materialPos')
+  assert.equal(stats.stockFlags, 1, 'stockFlags')
+  assert.equal(stats.drivers, 1, 'drivers')
+  assert.equal(stats.trucks, 1, 'trucks')
 
   // ---- PURGE ----
   const { counts, taskIds, millRunIds } = await purgeTestData(ORG)
@@ -83,6 +109,11 @@ test('purge isolation: test data swept, real data survives', async () => {
   assert.equal(counts.ledgers, 2, 'purged ledgers')
   assert.equal(counts.flags, 1, 'purged flags')
   assert.equal(counts.millRuns, 1, 'purged millRuns')
+  assert.equal(counts.poDrafts, 2, 'purged poDrafts')
+  assert.equal(counts.materialPos, 1, 'purged materialPos')
+  assert.equal(counts.stockFlags, 1, 'purged stockFlags')
+  assert.equal(counts.drivers, 1, 'purged drivers')
+  assert.equal(counts.trucks, 1, 'purged trucks')
   assert.equal(taskIds.length, 1, 'taskIds returned for timer cleanup')
   assert.deepEqual(millRunIds, [String(tMillRun._id)], 'millRunIds returned for RTDB node cleanup')
 
@@ -100,6 +131,11 @@ test('purge isolation: test data swept, real data survives', async () => {
   assert.equal(await MaterialLedger.countDocuments({ orgId: ORG, _id: tLedger._id }), 0, 'tagged opening-stock ledger gone')
   assert.equal(await Vendor.countDocuments({ orgId: ORG, name: 'QA Vendor' }), 0, 'test vendor gone')
   assert.equal(await StockAdjustment.countDocuments({ orgId: ORG, grainVariety: 'ragi', isTest: true }), 0, 'test adjustment gone')
+  assert.equal(await PoDraft.countDocuments({ orgId: ORG, poNumber: { $in: ['QA-PO-LINKED', 'QA-PO-ORPHAN'] } }), 0, 'test po drafts gone')
+  assert.equal(await MaterialPO.countDocuments({ orgId: ORG, poNumber: 'QA-PM' }), 0, 'test material PO gone')
+  assert.equal(await StockFlag.countDocuments({ orgId: ORG, grainVariety: 'ragi' }), 0, 'test stock flag gone')
+  assert.equal(await Driver.countDocuments({ orgId: ORG, name: 'QA Driver' }), 0, 'test driver gone')
+  assert.equal(await Truck.countDocuments({ orgId: ORG, plate: 'QA-TRUCK-1' }), 0, 'test truck gone')
 
   // ---- REAL DATA survives ----
   assert.equal(await ProductionJob.countDocuments({ orgId: ORG, _id: realJob._id }), 1, 'real job survives')
@@ -111,4 +147,9 @@ test('purge isolation: test data swept, real data survives', async () => {
   assert.equal(await Vendor.countDocuments({ orgId: ORG, name: 'Real Vendor' }), 1, 'real vendor survives')
   assert.equal(await StockAdjustment.countDocuments({ orgId: ORG, grainVariety: 'wheat' }), 1, 'real adjustment survives')
   assert.equal(await SystemFlag.countDocuments({ orgId: ORG, type: 'rush_po' }), 1, 'real flag survives')
+  assert.equal(await PoDraft.countDocuments({ orgId: ORG, poNumber: 'REAL-PO' }), 1, 'real po draft survives (links real job, not test)')
+  assert.equal(await MaterialPO.countDocuments({ orgId: ORG, poNumber: 'REAL-PM' }), 1, 'real material PO survives')
+  assert.equal(await StockFlag.countDocuments({ orgId: ORG, grainVariety: 'wheat' }), 1, 'real stock flag survives')
+  assert.equal(await Driver.countDocuments({ orgId: ORG, name: 'Real Driver' }), 1, 'real driver survives')
+  assert.equal(await Truck.countDocuments({ orgId: ORG, plate: 'REAL-TRUCK-1' }), 1, 'real truck survives')
 })

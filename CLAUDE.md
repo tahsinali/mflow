@@ -93,7 +93,7 @@ The full 28-task flour workflow (auth, task engine + handoffs, all role UIs, mil
 - `seed-users.ts` — creates 5 core users (plant mgr, ops, QM, supervisor, miller)
 - `seed-more-users.ts` — creates remaining 4 roles (inv mgr, siever, packer, dispatcher)
 - `seed-test-job.ts` — creates a Ragi Flour job with 28 tasks for testing
-- **Test-data convention:** any seed that creates *test* data must set `isTest: true` on every standalone row it writes (`PackingMaterial`, `MaterialBom`, `MaterialLedger`, `Vendor`, `StockAdjustment`). Job rows already set `isTest`; job-children and `SystemFlag` are purged via the test-job ids. The admin "Purge test data" button (`services/testData.ts`) relies on this — untagged standalone rows will not be swept.
+- **Test-data convention:** any seed that creates *test* data must set `isTest: true` on every standalone row it writes (`PackingMaterial`, `MaterialBom`, `MaterialLedger`, `Vendor`, `StockAdjustment`, `MaterialPO`, `StockFlag`, `Driver`, `Truck`, `PoDraft`). Job rows already set `isTest`; job-children and `SystemFlag` are purged via the test-job ids; `Challan`/`PoDraft` also match via their job links (`lines.jobId` / `createdJobIds`). At runtime these standalone rows are auto-tagged in pilot mode via `services/orgMode.ts` (`isPilotMode`) — same logic that tags jobs. The admin "Purge test data" button (`services/testData.ts`) relies on this — untagged standalone rows will not be swept.
 
 Run any with: `cd backend && npx ts-node src/<script>.ts`
 

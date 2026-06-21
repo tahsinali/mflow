@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import Driver from '../models/Driver'
 import { requireAuth, hasRole } from '../middleware/auth'
+import { isPilotMode } from '../services/orgMode'
 
 const router = Router()
 const CAN_ADD = ['packer', 'dispatcher', 'supervisor', 'ops_manager', 'plant_manager']
@@ -19,7 +20,7 @@ router.post('/', requireAuth, async (req, res) => {
   const phone = typeof body.phone === 'string' ? body.phone.trim() : ''
   if (!name || !phone) return res.status(400).json({ error: 'invalid_value' })
   try {
-    const driver = await Driver.create({ orgId: res.locals.orgId, name, phone, createdBy: res.locals.uid })
+    const driver = await Driver.create({ orgId: res.locals.orgId, name, phone, createdBy: res.locals.uid, isTest: await isPilotMode(res.locals.orgId) })
     res.json(driver)
   } catch (err) {
     console.error('[driver create]', err)

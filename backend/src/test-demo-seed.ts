@@ -26,7 +26,7 @@ test('seedDemoData builds the narrative dataset, idempotently with purge', async
   assert.equal(first.jobs, 7, '5 snapshot + 2 live jobs')
   assert.equal(first.pos, 2, 'two PO drafts')
   assert.equal(first.challans, 1, 'one dispatched challan')
-  assert.equal(first.flags, 2, 'two trace flags')
+  assert.equal(first.flags, 3, 'three system flags: rush-PO alert, mill-temp warning, QC info')
 
   await purgeDemo()
   await seedDemoOrg()

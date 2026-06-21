@@ -4,6 +4,7 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { cleanupTaskTimers } from '../services/timerCleanup'
 import { getTestDataStats, purgeTestData } from '../services/testData'
+import { seedDemo, DEMO_ORG } from '../demo/seedDemo'
 
 const router = Router()
 const requirePlantManager = (res: any) => hasRole(res, 'plant_manager')
@@ -43,6 +44,21 @@ router.post('/purge-test-data', requireAuth, async (_req, res) => {
   } catch (err) {
     console.error('[purge]', err)
     res.status(400).json({ error: 'purge_failed' })
+  }
+})
+
+// Reset the demo tenant to its scripted baseline (wipe + reseed). Used mid-demo when task
+// states have been clicked around. Hard-scoped to millstory-demo by seedDemo/purgeDemo, AND
+// only callable from within the demo org — a real-org admin can never trigger it.
+router.post('/reset-demo', requireAuth, async (_req, res) => {
+  if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
+  if (res.locals.orgId !== DEMO_ORG) return res.status(403).json({ error: 'demo_org_only' })
+  try {
+    await seedDemo()
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[reset-demo]', err)
+    res.status(400).json({ error: 'reset_failed' })
   }
 })
 

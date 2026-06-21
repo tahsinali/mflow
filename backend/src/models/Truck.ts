@@ -8,6 +8,7 @@ const TruckSchema = new mongoose.Schema({
   insuranceNo: { type: String },
   isActive: { type: Boolean, default: true },
   createdBy: { type: String, required: true },
+  isTest: { type: Boolean, default: false }, // pilot-mode rows; swept by admin purge
 }, { timestamps: true })
 
 export default mongoose.model('Truck', TruckSchema)

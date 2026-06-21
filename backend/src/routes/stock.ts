@@ -4,6 +4,7 @@ import StockAdjustment from '../models/StockAdjustment'
 import StockFlag from '../models/StockFlag'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
+import { isPilotMode } from '../services/orgMode'
 
 const router = Router()
 const STOCK_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
@@ -71,6 +72,7 @@ router.post('/declared-empty', requireAuth, async (req, res) => {
         orgId: res.locals.orgId, grainVariety,
         declaredBy: res.locals.uid, declaredByName: res.locals.displayName,
         systemOnHandKg: onHand, status: 'open',
+        isTest: await isPilotMode(res.locals.orgId),
       })
       return res.json({ flagged: true, onHand })
     }
