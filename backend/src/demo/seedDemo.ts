@@ -55,6 +55,9 @@ export async function seedDemoOrg() {
 export async function seedDemoData() {
   const now = new Date()
   const future = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+  // Near-term deadlines so backward-scheduled stage due dates land within the queue's
+  // NEAR_DAYS(3) horizon — otherwise the miller/siever cards read "0 kg to mill now".
+  const day = (n: number) => new Date(now.getTime() + n * 24 * 60 * 60 * 1000)
 
   // --- Snapshot jobs (5 total) ---
 
@@ -78,14 +81,14 @@ export async function seedDemoData() {
     gstRate: 5,
     coo: 'India',
     unitSellPrice: 62,
-    deliveryDeadline: future,
+    deliveryDeadline: day(5),
     createdBy: 'seed-demo',
     isTest: false,
   })
   await createTasksForJob(String(d1._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(d1._id), 'miller_milling', 'ready')
+  await stageJobToStep(String(d1._id), 'miller_milling', 'ready')   // MILLING stage
 
-  // SH-D2: Acme · Multigrain Atta 1kg · stage siever_sieve_setup ready
+  // SH-D2: Acme · Multigrain Atta 1kg · sieving — siever_sieve_run ready
   const d2 = await ProductionJob.create({
     orgId: DEMO_ORG,
     shortId: 'SH-D2',
@@ -105,14 +108,14 @@ export async function seedDemoData() {
     gstRate: 5,
     coo: 'India',
     unitSellPrice: 95,
-    deliveryDeadline: future,
+    deliveryDeadline: day(4),
     createdBy: 'seed-demo',
     isTest: false,
   })
   await createTasksForJob(String(d2._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(d2._id), 'siever_sieve_setup', 'ready')
+  await stageJobToStep(String(d2._id), 'siever_sieve_run', 'ready')   // SIEVING stage
 
-  // SH-D3: Acme · Besan 500g · stage qm_release_batch_code ready
+  // SH-D3: Acme · Besan 500g · packing — packer_fill_pouches ready
   const d3 = await ProductionJob.create({
     orgId: DEMO_ORG,
     shortId: 'SH-D3',
@@ -132,12 +135,12 @@ export async function seedDemoData() {
     gstRate: 5,
     coo: 'India',
     unitSellPrice: 58,
-    deliveryDeadline: future,
+    deliveryDeadline: day(2),
     createdBy: 'seed-demo',
     isTest: false,
   })
   await createTasksForJob(String(d3._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(d3._id), 'qm_release_batch_code', 'ready')
+  await stageJobToStep(String(d3._id), 'packer_fill_pouches', 'ready')   // PACKING stage
 
   // SH-D4: Globex · Sooji 1kg · completed + dispatched, with challan + reconciled GRN
   const d4 = await ProductionJob.create({
@@ -313,7 +316,8 @@ export async function seedDemoData() {
     createdBy: 'seed-demo',
   })
 
-  // --- Live jobs (2 total — no staging, sit at first ready step for live walk-through) ---
+  // --- Live jobs --- LIVE-1 staged ready-to-dispatch (fills the dispatch queue); LIVE-2 left
+  // fresh at the first step so you can advance one mill→sieve→pack live during a demo.
   const live1 = await ProductionJob.create({
     orgId: DEMO_ORG,
     shortId: 'LIVE-1',
@@ -332,11 +336,12 @@ export async function seedDemoData() {
     gstRate: 5,
     coo: 'India',
     unitSellPrice: 62,
-    deliveryDeadline: future,
+    deliveryDeadline: day(1),
     createdBy: 'seed-demo',
     isTest: false,
   })
   await createTasksForJob(String(live1._id), DEMO_ORG, 'flour')
+  await stageJobToStep(String(live1._id), 'dispatcher_dispatch', 'ready')   // DISPATCH stage — ready to dispatch
 
   const live2 = await ProductionJob.create({
     orgId: DEMO_ORG,
@@ -356,7 +361,7 @@ export async function seedDemoData() {
     gstRate: 5,
     coo: 'India',
     unitSellPrice: 48,
-    deliveryDeadline: future,
+    deliveryDeadline: day(6),
     createdBy: 'seed-demo',
     isTest: false,
   })
