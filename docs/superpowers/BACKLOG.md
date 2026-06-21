@@ -254,6 +254,30 @@ cycle. Cross-references below point at the older line-items they absorb — don'
 > modules): **Ops Manager job board** (`/ops`), **Plant Manager dashboard** (`/dashboard`),
 > **QM queue** (`/quality`, folds into Sub-lot QC SP2).
 
+### Analytics / outcome metrics & adoption telemetry (added 2026-06-22)
+- [ ] **Outcome-metrics summary + adoption telemetry (thin read-only layer).** *(NEW)* Turns the
+  event substrate we already capture into an outcomes view — needed to tell the "operators adopted it
+  and metric X moved" story, not just "we shipped features." **Audit (2026-06-22):** the raw events
+  are already there and well-structured — per-stage cycle time (`Task.readyAt/startedAt/completedAt/
+  durationMinutes` + `expectedMinutes` baseline snapshotted at creation → overrun), throughput/yield
+  (`MillRun.hopperLoads` → `job.milledTotalKg` → `packedTotalKg/packedUnits/cartonCount`), waste
+  (`StockAdjustment` signed `deltaKg`+reason), HACCP/quality (`MillRun.inRunChecks` temp/fineness/
+  remedied, `preClean.grainVerified`, batch-code release), exception MTTR (`StockFlag` open→resolved),
+  on-time dispatch (`deliveryDeadline` + `dispatchState` + Challan), and full actor attribution
+  (`createdBy/assignedTo/changedBy/declaredBy/resolvedBy` + `ConfigAuditLog`). **Two real gaps:**
+  (1) **No adoption/usage telemetry** — `User` has zero login/lastSeen/session fields; no DAU/MAU or
+  "did operators open the app" (today only proxyable from `Task.completedAt`+`assignedTo`). (2) **No
+  aggregation/reporting layer** — Watch Tower is real-time and **open-jobs-only** (excludes terminal
+  states by design = operational alerting, not an analytics warehouse); `countDocuments`/`$group`
+  appear only in tests/seeds; nothing rolls events up over time. **Proposed thin scope (days, no
+  schema churn):** (a) `lastSeenAt`/activity stamp on the auth middleware (cheap throttled write) for
+  adoption; (b) one read-only `GET /metrics/summary?from&to` aggregating cycle time, yield, waste,
+  on-time %, exception MTTR, and active-users over a date range. **Smaller follow-ons / notes:**
+  `pickupLatencyMs` is reserved/inactive until M2's notification bus lands (responsiveness not live);
+  QC-gate results live in `Task.completionData` (Mixed = unstructured → harden if we want to aggregate
+  exceptions); and nothing captures a **pre-app baseline**, so "moved metric Y by Z%" needs a
+  measurement-design decision (capture starting point before broad rollout), not just code.
+
 ### Ops Manager / Week 6 — the remaining vision
 - [ ] **Ops Manager UI.** Unified job board across stages (the ops_manager currently lands on
   `/tasks`). PO ingestion now feeds jobs; this is the consolidated view across them.
