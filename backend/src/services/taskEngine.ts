@@ -160,7 +160,9 @@ export async function completeTask(taskId: string, completionData: Record<string
   )
   if (!updated) throw new Error('Task completion failed — state changed concurrently')
 
-  await applyCompletionEffects(task, completionData, userId, now)
+  const nextRoles = await applyCompletionEffects(task, completionData, userId, now)
+  // De-dup roles of the steps this completion unlocked — drives the "forwarded to X" toast.
+  return { completedRole: String(task.get('roleRequired')), nextRoles: [...new Set(nextRoles)] }
 }
 
 // M6: the Challan dispatch action completes a job's dispatch task directly (logistics live on the
@@ -182,7 +184,7 @@ type TaskDoc = Awaited<ReturnType<typeof Task.find>>[number]
 // A gating fail returns early (after setting qc_hold) so the unlock loop does not run.
 async function applyCompletionEffects(
   task: TaskDoc, completionData: Record<string, unknown>, userId: string, now: Date,
-): Promise<void> {
+): Promise<string[]> {
   // Milling host task: milled total = sum of all hopper loads across this job's mill-runs.
   if (task.taskType === 'miller_milling') {
     const runs = await MillRun.find({ orgId: task.orgId, jobId: task.jobId })
@@ -297,7 +299,7 @@ async function applyCompletionEffects(
       heldByTask: task._id,
       heldAt: now,
     })
-    return
+    return []
   }
 
   // Unlock tasks whose all dependencies are now done
@@ -309,6 +311,7 @@ async function applyCompletionEffects(
     allJobTasks.filter(t => t.status === 'in_progress' || t.status === 'done').map(t => t.taskType),
   )
 
+  const unlockedRoles: string[] = []
   for (const jobTask of allJobTasks) {
     if (jobTask.status !== 'locked') continue
     const allDepsDone = jobTask.dependsOn.every(depId => doneTasks.has(depId.toString()))
@@ -316,8 +319,10 @@ async function applyCompletionEffects(
     const startGateOpen = !startGate || startedTypes.has(startGate)
     if (allDepsDone && startGateOpen) {
       await Task.findByIdAndUpdate(jobTask._id, { status: 'ready', readyAt: new Date() })
+      unlockedRoles.push(String(jobTask.get('roleRequired')))
     }
   }
+  return unlockedRoles
 }
 
 // Complete one step of a consolidated per-variety run: finish the lead task normally,

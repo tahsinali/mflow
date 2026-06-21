@@ -6,7 +6,7 @@ import TaskCard from './TaskCard'
 import { TASK_DISPLAY } from './TaskCard'
 import VarietyRunCard from './VarietyRunCard'
 import CompletedRunCard from './CompletedRunCard'
-import { groupByVariety, bucketOf } from './consolidation'
+import { groupByVariety, bucketOf, type VarietyRun } from './consolidation'
 import { varietyStyle } from './varietyStyle'
 import MillStatusBar from '../miller/MillStatusBar'
 import LowStockBanner from '../stock/LowStockBanner'
@@ -19,26 +19,14 @@ type Task = BaseTask & {
   jobId: (NonNullable<BaseTask['jobId']> & { priority?: string; rushClamped?: boolean }) | null
 }
 
-const PRIORITY_RANK: Record<string, number> = { urgent: 0, normal: 1, low: 2 }
-const ts = (d?: string) => (d ? Date.parse(d) : Infinity)
-
-// Urgency order across jobs: priority → rush-clamped → stage due date (fallback deadline/expiry) →
-// longest waiting → step. Job-level keys tie, so a job's tasks stay contiguous within the order.
-function byUrgency(a: Task, b: Task): number {
-  const pa = PRIORITY_RANK[a.jobId?.priority ?? 'normal'] ?? 1
-  const pb = PRIORITY_RANK[b.jobId?.priority ?? 'normal'] ?? 1
-  if (pa !== pb) return pa - pb
-  // Rush-clamped jobs surface above non-rush at the same priority.
-  const rra = a.jobId?.rushClamped ? 0 : 1
-  const rrb = b.jobId?.rushClamped ? 0 : 1
-  if (rra !== rrb) return rra - rrb
-  const da = ts(a.dueDate ?? a.jobId?.deliveryDeadline ?? a.jobId?.expiryDate)
-  const db = ts(b.dueDate ?? b.jobId?.deliveryDeadline ?? b.jobId?.expiryDate)
-  if (da !== db) return da - db
-  const ra = ts(a.readyAt), rb = ts(b.readyAt)
-  if (ra !== rb) return ra - rb
-  return a.sequence - b.sequence
-}
+// Only these task types fold into a consolidated per-variety run. Everything else (a multi-role
+// user's other-stage work) renders as a normal task card — so a dispatch/packing job of the same
+// variety is never absorbed into a mill/sieve run.
+const MILL_TYPES = new Set(['miller_milling'])
+const SIEVE_TYPES = new Set([
+  'siever_sieve_setup', 'siever_confirm_mesh_fitted', 'siever_clean_sieve_pre_run',
+  'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
+])
 
 const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : ''
 
@@ -137,52 +125,72 @@ export default function TaskQueue() {
           </div>
         )}
 
-        {user?.roles.includes('miller') || user?.roles.includes('siever')
-          ? (() => {
-              const now = Date.now()
-              const runs = groupByVariety(tasks)
-              const out: ReactNode[] = []
-              let dividerShown = false
-              runs.forEach((run, i) => {
-                const bucket = run.soonestDeadline === Infinity ? 'later' : bucketOf(run.soonestDeadline, now)
-                if (bucket === 'later' && !dividerShown && i > 0) { out.push(CanWaitDivider); dividerShown = true }
-                out.push(<VarietyRunCard key={run.variety} run={run} role={user.roles.includes('miller') ? 'miller' : 'siever'} onComplete={fetchTasks} />)
-              })
-              return out
-            })()
-          : (() => {
-              const now = Date.now()
-              const sorted = [...tasks].sort(byUrgency)
-              const effDue = (t: typeof sorted[number]) => {
-                const d = t.dueDate ?? t.jobId?.deliveryDeadline ?? t.jobId?.expiryDate
-                return d ? Date.parse(d) : Infinity
-              }
-              const out: ReactNode[] = []
-              let dividerShown = false
-              sorted.forEach((task, i) => {
-                const due = effDue(task)
-                const bucket = due === Infinity ? 'later' : bucketOf(due, now)
-                if (bucket === 'later' && !dividerShown && i > 0) { out.push(CanWaitDivider); dividerShown = true }
-                const prevJob = i > 0 ? sorted[i - 1].jobId?._id : null
-                const showHeader = task.jobId && task.jobId._id !== prevJob
-                const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
-                out.push(
-                  <div key={task._id} className="space-y-3">
-                    {showHeader && (
-                      <div className="flex items-center gap-2 pt-1">
-                        <span className="text-xs font-semibold text-gray-600">{task.jobId?.skuShortLabel || task.jobId?.product}{task.jobId?.clientName ? ` ${task.jobId.clientName}` : ''}</span>
-                        {task.jobId?.priority === 'urgent' && (
-                          <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
-                        )}
-                        {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
-                      </div>
+        {(() => {
+          const now = Date.now()
+          const isMiller = !!user?.roles.includes('miller')
+          const isSiever = !!user?.roles.includes('siever')
+
+          // Consolidate ONLY the role-appropriate milling/sieving tasks into per-variety runs;
+          // everything else (a multi-role user's other-stage work) stays as normal task cards.
+          const millTasks = isMiller ? tasks.filter(t => MILL_TYPES.has(t.taskType)) : []
+          const sieveTasks = isSiever ? tasks.filter(t => SIEVE_TYPES.has(t.taskType)) : []
+          const consolidatedIds = new Set([...millTasks, ...sieveTasks].map(t => t._id))
+          const regularTasks = tasks.filter(t => !consolidatedIds.has(t._id))
+
+          const effDue = (t: Task) => {
+            const d = t.dueDate ?? t.jobId?.deliveryDeadline ?? t.jobId?.expiryDate
+            return d ? Date.parse(d) : Infinity
+          }
+          type Entry =
+            | { kind: 'run'; sort: number; bucket: 'now' | 'later'; urgent: boolean; run: VarietyRun; role: 'miller' | 'siever' }
+            | { kind: 'task'; sort: number; bucket: 'now' | 'later'; urgent: boolean; task: Task }
+          const runBucket = (s: number): 'now' | 'later' => (s === Infinity ? 'later' : bucketOf(s, now))
+          const entries: Entry[] = []
+          for (const run of groupByVariety(millTasks)) entries.push({ kind: 'run', sort: run.soonestDeadline, bucket: runBucket(run.soonestDeadline), urgent: false, run, role: 'miller' })
+          for (const run of groupByVariety(sieveTasks)) entries.push({ kind: 'run', sort: run.soonestDeadline, bucket: runBucket(run.soonestDeadline), urgent: false, run, role: 'siever' })
+          for (const task of regularTasks) {
+            const due = effDue(task)
+            entries.push({ kind: 'task', sort: due, bucket: due === Infinity ? 'later' : bucketOf(due, now), urgent: task.jobId?.priority === 'urgent', task })
+          }
+
+          // Partition by SLA bucket FIRST (does this need doing today to meet the lead-time SLA?),
+          // then sort within each bucket (urgent first, then soonest due). This guarantees nothing
+          // due-today ever renders under the "Can wait" divider.
+          const order = (a: Entry, b: Entry) => (a.urgent === b.urgent ? a.sort - b.sort : a.urgent ? -1 : 1)
+          const nowEntries = entries.filter(e => e.bucket === 'now').sort(order)
+          const laterEntries = entries.filter(e => e.bucket === 'later').sort(order)
+
+          const out: ReactNode[] = []
+          let prevJob: string | null = null
+          const render = (e: Entry) => {
+            if (e.kind === 'run') {
+              prevJob = null
+              out.push(<VarietyRunCard key={`${e.role}-${e.run.variety}`} run={e.run} role={e.role} onComplete={fetchTasks} />)
+              return
+            }
+            const task = e.task
+            const showHeader = task.jobId && task.jobId._id !== prevJob
+            prevJob = task.jobId?._id ?? null
+            const deadline = task.jobId?.deliveryDeadline ?? task.jobId?.expiryDate
+            out.push(
+              <div key={task._id} className="space-y-3">
+                {showHeader && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <span className="text-xs font-semibold text-gray-600">{task.jobId?.skuShortLabel || task.jobId?.product}{task.jobId?.clientName ? ` ${task.jobId.clientName}` : ''}</span>
+                    {task.jobId?.priority === 'urgent' && (
+                      <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
                     )}
-                    <TaskCard task={task} onComplete={fetchTasks} />
-                  </div>,
-                )
-              })
-              return out
-            })()}
+                    {deadline && <span className="text-[11px] text-gray-400">· by {fmtDate(deadline)}</span>}
+                  </div>
+                )}
+                <TaskCard task={task} onComplete={fetchTasks} />
+              </div>,
+            )
+          }
+          nowEntries.forEach(render)
+          if (laterEntries.length) { out.push(CanWaitDivider); prevJob = null; laterEntries.forEach(render) }
+          return out
+        })()}
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-2 pt-1">

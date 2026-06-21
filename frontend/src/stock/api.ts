@@ -1,7 +1,7 @@
 import { apiGet, apiPost } from '../api/client'
 
 export interface VarietyStock { produced: number; consumed: number; adjustments: number; onHand: number }
-export interface VarietyProjection { onHand: number; shortfallDay: string | null; points: { day: string; balance: number }[] }
+export interface VarietyProjection { onHand: number; minStockKg: number; shortfallDay: string | null; points: { day: string; balance: number }[] }
 export interface StockResponse {
   horizonDays: number
   stock: Record<string, VarietyStock>

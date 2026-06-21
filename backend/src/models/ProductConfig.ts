@@ -5,6 +5,7 @@ const ProductConfigSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   productKey: { type: String, required: true },   // grainVariety, e.g. 'ragi'
   kgPerDrum: { type: Number, required: true },
+  minStockKg: { type: Number, default: 0 },       // safety-stock floor; projected on-hand below this = "short"
   psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },
   lotSizeDrums: { type: Number, default: 2 },
   needsReview: { type: Boolean, default: false },   // true on auto-created stubs until an admin saves real kgPerDrum

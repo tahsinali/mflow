@@ -74,10 +74,12 @@ router.get('/waiting', requireAuth, async (req, res) => {
       status: { $in: ['pending', 'in_progress', 'qc_hold'] },
     }).select('product status')
     if (!job) continue
+    // The next pending step — lowest-sequence not-done task (incl. still-locked ones), so we can
+    // always name the team we're waiting on (role as proxy) instead of falling back to "another team".
     const front = await Task.findOne({
       orgId,
       jobId: jid,
-      status: { $in: ['ready', 'in_progress'] },
+      status: { $nin: ['done', 'expired'] },
     }).sort({ sequence: 1 }).select('roleRequired taskType')
     out.push({
       jobId: jid,
@@ -134,8 +136,8 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
-    await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
-    res.json({ ok: true })
+    const { completedRole, nextRoles } = await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
+    res.json({ ok: true, completedRole, nextRoles })
   } catch (err: any) {
     console.error('[task complete]', err)
     res.status(400).json({ error: 'task_complete_failed' })

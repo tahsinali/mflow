@@ -29,11 +29,17 @@ router.post('/:productKey', requireAuth, async (req, res) => {
   if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const kgPerDrum = Number(req.body?.kgPerDrum)
   if (!Number.isFinite(kgPerDrum) || kgPerDrum <= 0) return res.status(400).json({ error: 'invalid_value' })
+  // Optional safety-stock floor; only applied when supplied.
+  let minStockKg: number | undefined
+  if (req.body?.minStockKg !== undefined && req.body?.minStockKg !== '') {
+    minStockKg = Number(req.body.minStockKg)
+    if (!Number.isFinite(minStockKg) || minStockKg < 0) return res.status(400).json({ error: 'invalid_value' })
+  }
   try {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { kgPerDrum, needsReview: false, updatedBy: res.locals.uid } },
+      { $set: { kgPerDrum, needsReview: false, updatedBy: res.locals.uid, ...(minStockKg !== undefined ? { minStockKg } : {}) } },
       { upsert: true }
     )
     await ConfigAuditLog.create({

@@ -37,15 +37,17 @@ export interface Projection {
   points: { day: string; balance: number }[]
 }
 
-// Walk days forward; balance carries over. shortfallDay = first day balance goes negative.
-export function walkProjection(onHand: number, days: DayPoint[]): Projection {
+// Walk days forward; balance carries over. shortfallDay = first day the balance drops below the
+// safety-stock floor `minKg` (default 0). The starting balance is checked too — being underwater
+// today (incl. negative on-hand) is itself a shortfall, surfaced as `todayIso`.
+export function walkProjection(onHand: number, days: DayPoint[], minKg = 0, todayIso?: string): Projection {
   let balance = onHand
-  let shortfallDay: string | null = null
+  let shortfallDay: string | null = balance < minKg ? (todayIso ?? days[0]?.day ?? null) : null
   const points: { day: string; balance: number }[] = []
   for (const d of days) {
     balance += d.supply - d.demand
     points.push({ day: d.day, balance })
-    if (balance < 0 && shortfallDay === null) shortfallDay = d.day
+    if (balance < minKg && shortfallDay === null) shortfallDay = d.day
   }
   return { shortfallDay, points }
 }
@@ -110,6 +112,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
 
 export interface VarietyProjection {
   onHand: number
+  minStockKg: number
   shortfallDay: string | null
   points: { day: string; balance: number }[]
 }
@@ -136,6 +139,10 @@ export async function projectShortfall(
   const jobs = await ProductionJob.find({ orgId }).select('_id grainVariety qty')
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
 
+  // Per-variety safety-stock floor from intermediate-goods config (productKey = grainVariety).
+  const cfgs = await ProductConfig.find({ orgId }).select('productKey minStockKg')
+  const minByVariety = new Map(cfgs.map(c => [String(c.get('productKey')), (c.get('minStockKg') as number) ?? 0]))
+
   // variety -> day -> { supply, demand }
   const byVarDay = new Map<string, Map<string, { supply: number; demand: number }>>()
   for (const t of tasks) {
@@ -161,8 +168,9 @@ export async function projectShortfall(
     const dayMap = byVarDay.get(variety) ?? new Map<string, { supply: number; demand: number }>()
     const days: DayPoint[] = [...dayMap.keys()].sort().map(day => ({ day, ...dayMap.get(day)! }))
     const onHand = stock[variety]?.onHand ?? 0
-    const proj = walkProjection(onHand, days)
-    out[variety] = { onHand, shortfallDay: proj.shortfallDay, points: proj.points }
+    const minStockKg = minByVariety.get(variety) ?? 0
+    const proj = walkProjection(onHand, days, minStockKg, startIso)
+    out[variety] = { onHand, minStockKg, shortfallDay: proj.shortfallDay, points: proj.points }
   }
   return out
 }

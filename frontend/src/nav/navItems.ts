@@ -58,7 +58,7 @@ export const NAV_ITEMS: NavItem[] = [
 
   // Admin
   { label: 'Task Durations', path: '/watchtower/durations', icon: Gauge, section: 'Admin', roles: ['plant_manager', 'ops_manager'] },
-  { label: 'Raw Material Config', path: '/config', icon: Settings, section: 'Admin', roles: ['plant_manager', 'quality_manager'] },
+  { label: 'Intermediate Goods Config', path: '/config', icon: Settings, section: 'Admin', roles: ['plant_manager', 'quality_manager'] },
   { label: 'Finished Goods Config', path: '/sku-catalog', icon: Boxes, section: 'Admin', roles: ['ops_manager', 'plant_manager'] },
   { label: 'Packing Materials Config', path: '/materials/config', icon: Cog, section: 'Admin', roles: ['inventory_manager', 'plant_manager'] },
   { label: 'Users & Roles', path: '/admin/users', icon: Users, section: 'Admin', roles: ['plant_manager'] },

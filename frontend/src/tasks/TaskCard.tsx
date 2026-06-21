@@ -7,6 +7,23 @@ import PackerStockBar from '../stock/PackerStockBar'
 import { varietyStyle } from './varietyStyle'
 import type { Task } from './types'
 
+// Role → team label for the "next step forwarded to …" confirmation on completion.
+const ROLE_LABELS: Record<string, string> = {
+  plant_manager: 'Plant Manager', ops_manager: 'Ops Manager', quality_manager: 'Quality',
+  supervisor: 'Supervisor', inventory_manager: 'Inventory', miller: 'Miller',
+  siever: 'Siever', packer: 'Packer', dispatcher: 'Dispatch',
+}
+
+// "Where did this go next?" confirmation. No unlocked step = end of line; a same-role next step
+// stays with you; otherwise name the team(s) the next step was forwarded to.
+function nextStepMessage(completedRole?: string, nextRoles?: string[]): string {
+  const roles = [...new Set(nextRoles ?? [])]
+  if (roles.length === 0) return 'Job complete ✓'
+  const others = roles.filter(r => r !== completedRole)
+  if (others.length === 0) return 'Next step ready for you'
+  return `Forwarded to ${others.map(r => ROLE_LABELS[r] ?? r).join(' & ')}`
+}
+
 export const TASK_DISPLAY: Record<string, string> = {
   qm_grain_inspection: 'Grain Inspection',
   inventory_receive_goods: 'Receive Outsourced Goods',
@@ -61,6 +78,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [phase, setPhase] = useState<'idle' | 'done' | 'removing'>('idle')
+  const [nextMsg, setNextMsg] = useState<string | null>(null)
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
@@ -98,14 +116,15 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
     setLoading(true)
     try {
       const completePath = merged ? `/tasks/${task._id}/merged-complete` : `/tasks/${task._id}/complete`
-      await apiPost(completePath, {
+      const res = await apiPost<{ ok: boolean; completedRole?: string; nextRoles?: string[] }>(completePath, {
         completionData, userName: user?.displayName,
         ...(merged ? { snapshotJobIds: mergedJobIds } : {}),
       })
       if (merged) { onComplete(); return }
+      setNextMsg(nextStepMessage(res?.completedRole, res?.nextRoles))
       setPhase('done')
-      setTimeout(() => setPhase('removing'), 900)
-      setTimeout(() => onComplete(), 1380)
+      setTimeout(() => setPhase('removing'), 1300)
+      setTimeout(() => onComplete(), 1780)
     } catch (err) {
       console.error('Failed to complete task', err)
     } finally {
@@ -122,7 +141,11 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
       opacity: phase === 'removing' ? 0 : 1,
       backgroundColor: phase === 'idle' ? '#fff' : '#ecfdf5',
     }}>
-      {phase !== 'idle' && <p className="text-sm font-extrabold text-emerald-700 mb-1">Done ✓</p>}
+      {phase !== 'idle' && (
+        <p className="text-sm font-extrabold text-emerald-700 mb-1">
+          Done ✓{nextMsg ? <span className="font-medium"> · {nextMsg}</span> : ''}
+        </p>
+      )}
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>
           <div className="flex items-center gap-2 mb-0.5">

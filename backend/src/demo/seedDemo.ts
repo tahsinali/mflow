@@ -6,6 +6,7 @@ import PoDraft from '../models/PoDraft'
 import Challan from '../models/Challan'
 import SystemFlag from '../models/SystemFlag'
 import StockAdjustment from '../models/StockAdjustment'
+import ProductConfig from '../models/ProductConfig'
 import { createTasksForJob } from '../services/taskEngine'
 import { stageJobToStep } from './stageJob'
 import { reconcile } from '../services/grnReconcile'
@@ -262,6 +263,25 @@ export async function seedDemoData() {
   await createTasksForJob(String(d5._id), DEMO_ORG, 'flour')
   await stageJobToStep(String(d5._id), 'qm_release_batch_code', 'done')
 
+  // Rush PO ACME-002 sitting in review (no jobs yet) — backs the rush alarm so it links to a real,
+  // openable draft you can create a job from, demonstrating the PO → review → create-job flow.
+  const rushDraft = await PoDraft.create({
+    orgId: DEMO_ORG,
+    poNumber: 'ACME-002',
+    clientName: 'Acme Foods',
+    clientGstin: '29AAAAA0000A1Z5',
+    deliveryDate: day(1),
+    poExpiryDate: day(1),
+    rush: true,
+    status: 'review',
+    lines: [{
+      clientSku: 'ACME-SHA-1KG', description: 'Sharbati Atta 1kg', qty: 120, unitPrice: 62,
+      hsn: '1101', gstRate: 5, grainVariety: 'sharbati', productLabel: 'Sharbati Atta 1kg',
+      packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house',
+    }],
+    createdBy: 'seed-demo',
+  })
+
   await SystemFlag.create([
     {
       orgId: DEMO_ORG,
@@ -270,7 +290,7 @@ export async function seedDemoData() {
       audience: ['plant_manager', 'ops_manager'],
       message: 'Rush PO ACME-002 dropped — Sharbati Atta 1kg ×120, due tomorrow. No job created yet.',
       source: 'po_ingestion',
-      payload: { poNumber: 'ACME-002' },
+      payload: { poDraftId: String(rushDraft._id), poNumber: 'ACME-002' },
       status: 'open',
       createdBy: 'seed-demo',
     },
@@ -372,6 +392,13 @@ export async function seedDemoData() {
   // (on-hand = produced − consumed + adjustments). Random 10–500 kg, fresh each reseed.
   const randKg = () => Math.floor(Math.random() * (500 - 10 + 1)) + 10
   for (const grainVariety of ['sharbati', 'multigrain', 'besan', 'sooji']) {
+    // kg/drum + a 150 kg safety floor; random on-hand (10–500) lands some varieties below the
+    // floor ("short") and some above ("covered") so the Stock page shows a realistic mix.
+    await ProductConfig.findOneAndUpdate(
+      { orgId: DEMO_ORG, productKey: grainVariety },
+      { orgId: DEMO_ORG, productKey: grainVariety, kgPerDrum: 70, minStockKg: 150, updatedBy: 'seed-demo' },
+      { upsert: true },
+    )
     await StockAdjustment.create({
       orgId: DEMO_ORG, grainVariety, deltaKg: randKg(),
       reason: 'found_stock', createdBy: 'seed-demo', isTest: false,
