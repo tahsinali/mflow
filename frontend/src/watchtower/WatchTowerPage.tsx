@@ -1,0 +1,37 @@
+import { useEffect, useState } from 'react'
+import { fetchWatchTower, type WatchTowerPayload } from './api'
+import { HorizonStrip, ThreatBoard, ConstraintCallout, PulsePane, FreshnessPane } from './panes'
+import JobDrill from './JobDrill'
+
+export default function WatchTowerPage() {
+  const [data, setData] = useState<WatchTowerPayload | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [drillJobId, setDrillJobId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    const load = () => fetchWatchTower().then(d => live && setData(d)).catch(e => live && setError(String(e)))
+    load()
+    const id = setInterval(load, 45_000) // 45s poll
+    return () => { live = false; clearInterval(id) }
+  }, [])
+
+  if (error) return <div className="p-6 text-red-600">Watch tower unavailable: {error}</div>
+  if (!data) return <div className="p-6 text-gray-500">Loading watch tower…</div>
+
+  const healthy = data.threats.every(t => t.riskLevel === 'on_track') && data.stale.length === 0
+
+  return (
+    <div className="p-4 md:p-6 space-y-4">
+      <h1 className="text-xl font-semibold text-gray-800">Watch Tower</h1>
+      {healthy && <div className="rounded-lg bg-green-50 text-green-700 px-4 py-6 text-center">All clear — every PO on track, all tasks reporting.</div>}
+      <HorizonStrip threats={data.threats} />
+      <ConstraintCallout c={data.constraint} />
+      <ThreatBoard threats={data.threats} onPick={setDrillJobId} />
+      {drillJobId && <JobDrill jobId={drillJobId} onClose={() => setDrillJobId(null)} />}
+      <section><h2 className="text-sm font-semibold text-gray-600 mb-1">Pulse</h2><PulsePane threats={data.threats} /></section>
+      <section><h2 className="text-sm font-semibold text-gray-600 mb-1">Data freshness</h2><FreshnessPane stale={data.stale} /></section>
+      <a href="/flags" className="text-sm text-blue-600">Live alarms board →</a>
+    </div>
+  )
+}

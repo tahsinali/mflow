@@ -7,6 +7,7 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import StockAdjustment from '../models/StockAdjustment'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
+import { expectedMinutesFor, loadDurationOverrides } from './durations'
 import { maybeCompletePo } from './poExpiry'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
@@ -57,6 +58,7 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
     rushClamped = result.rushClamped
   }
 
+  const durationOverrides = await loadDurationOverrides(orgId)
   const createdTasks = await Task.insertMany(
     template.map(t => ({
       orgId,
@@ -69,6 +71,7 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
       startsAfter: t.startsAfter,
       completionData: {},
       dueDate: dueByStage ? dueByStage[t.stage] : undefined,
+      expectedMinutes: expectedMinutesFor(t.taskType, durationOverrides),
     }))
   )
 

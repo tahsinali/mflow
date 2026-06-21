@@ -25,6 +25,8 @@ import CreateChallanPage from './challans/CreateChallanPage'
 import ChallanDetailPage from './challans/ChallanDetailPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import TracePage from './trace/TracePage'
+import WatchTowerPage from './watchtower/WatchTowerPage'
+import DurationConfigPage from './watchtower/DurationConfigPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -70,6 +72,8 @@ export default function App() {
             <Route path="/challans/discrepancies" element={<DiscrepanciesPage />} />
             <Route path="/challans/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
+            <Route path="/watchtower" element={<WatchTowerPage />} />
+            <Route path="/watchtower/durations" element={<DurationConfigPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

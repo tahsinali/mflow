@@ -25,6 +25,17 @@ const TaskSchema = new mongoose.Schema({
   startedAt: Date,
   completedAt: Date,
   durationMinutes: Number,
+  // Watch tower: baseline expected duration, snapshotted at creation so later config edits
+  // never rewrite history. Drives overrun + staleness + buffer-burn detection.
+  expectedMinutes: { type: Number },
+  // Logging-fidelity hook (set by the freshness sweep, zero worker action). A future
+  // gamification module aggregates these per assignedTo. No points/leaderboard now.
+  fidelity: {
+    wentStale: { type: Boolean, default: false },
+    firstStaleAt: { type: Date },
+    clearedAt: { type: Date },
+  },
+  pickupLatencyMs: { type: Number }, // reserved: startedAt − M2 notifiedAt, once M2 lands
   completionData: { type: mongoose.Schema.Types.Mixed, default: {} },
   notes: String,
   photoUrls: [String],

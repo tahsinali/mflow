@@ -13,6 +13,7 @@ import {
   Cog,
   AlertTriangle,
   ScanSearch,
+  Gauge,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -36,6 +37,7 @@ const ALL_ROLES: Role[] = [
 // Section order here is the order sections render in the drawer.
 export const NAV_ITEMS: NavItem[] = [
   // Work
+  { label: 'Watch Tower', path: '/watchtower', icon: Gauge, section: 'Work', roles: ['plant_manager', 'ops_manager'] },
   { label: 'My Tasks', path: '/tasks', icon: ListChecks, section: 'Work', roles: ALL_ROLES },
 
   // Production
@@ -54,6 +56,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Traceability', path: '/trace', icon: ScanSearch, section: 'Quality', roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
 
   // Admin
+  { label: 'Task Durations', path: '/watchtower/durations', icon: Gauge, section: 'Admin', roles: ['plant_manager', 'ops_manager'] },
   { label: 'Raw Material Config', path: '/config', icon: Settings, section: 'Admin', roles: ['plant_manager', 'quality_manager'] },
   { label: 'Finished Goods Config', path: '/sku-catalog', icon: Boxes, section: 'Admin', roles: ['ops_manager', 'plant_manager'] },
   { label: 'Packing Materials Config', path: '/materials/config', icon: Cog, section: 'Admin', roles: ['inventory_manager', 'plant_manager'] },

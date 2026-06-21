@@ -21,6 +21,7 @@ import { sweepExpiredPos } from './services/poExpiry'
 import materialsRouter from './routes/materials'
 import orgRouter from './routes/org'
 import traceRouter from './routes/trace'
+import watchtowerRouter from './routes/watchtower'
 
 const app = express()
 const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
@@ -60,6 +61,7 @@ app.use('/api/challans', challansRouter)
 app.use('/api/materials', materialsRouter)
 app.use('/api/org', orgRouter)
 app.use('/api/trace', traceRouter)
+app.use('/api/watchtower', watchtowerRouter)
 
 const PORT = process.env.PORT || 4000
 connectDB().then(() => {
