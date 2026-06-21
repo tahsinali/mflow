@@ -2,7 +2,7 @@ import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
 import MillRun from '../models/MillRun'
 import SubLot from '../models/SubLot'
-import Dispatch from '../models/Dispatch'
+import Challan from '../models/Challan'
 import MaterialLedger from '../models/MaterialLedger'
 import SystemFlag from '../models/SystemFlag'
 import StockFlag from '../models/StockFlag'
@@ -41,11 +41,12 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   if (!job) return null
   const jobId = job._id
 
-  const [tasks, millRuns, subLots, dispatch, ledger, systemFlags, org] = await Promise.all([
+  const [tasks, millRuns, subLots, challan, ledger, systemFlags, org] = await Promise.all([
     Task.find({ orgId, jobId }).sort({ sequence: 1 }).lean(),
     MillRun.find({ orgId, jobId }).sort({ createdAt: 1 }).lean(),
     SubLot.find({ orgId, jobId }).sort({ index: 1 }).lean(),
-    Dispatch.findOne({ orgId, jobId }).lean(),
+    // Forward leg: a Challan is a shipment with many job lines; find the one carrying this job.
+    Challan.find({ orgId, 'lines.jobId': jobId }).sort({ dispatchedAt: -1, createdAt: -1 }).lean() as any,
     MaterialLedger.find({ orgId, jobId }).populate('materialId', 'name category size unit').sort({ createdAt: 1 }).lean(),
     // payload.jobId is stored as a string by some emitters, ObjectId by others — match both.
     SystemFlag.find({ orgId, $or: [{ 'payload.jobId': jobId }, { 'payload.jobId': String(jobId) }] }).sort({ createdAt: 1 }).lean(),
@@ -57,6 +58,17 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     ? await StockFlag.find({ orgId, grainVariety: job.grainVariety }).sort({ createdAt: -1 }).lean()
     : []
 
+  // Flatten the matching challan + this job's line into one forward-leg view.
+  const ch = (challan as any[])[0]
+  const line = ch ? (ch.lines ?? []).find((l: any) => String(l.jobId) === String(jobId)) : null
+  const dispatch = ch ? {
+    challanNo: ch.challanNo, invoiceNo: ch.invoiceNo, status: ch.status,
+    dispatchedAt: ch.dispatchedAt, dispatchedBy: ch.dispatchedBy,
+    driverName: ch.driverName, driverPhone: ch.driverPhone, truckPlate: ch.truckPlate,
+    insuranceNo: ch.insuranceNo, receiverPhone: ch.receiverPhone,
+    units: line?.dispatchedUnits, cartons: line?.dispatchedCartons, weightKg: line?.dispatchedWeightKg,
+  } : null
+
   const company = org?.company ?? {}
   return {
     company: { legalName: company.legalName ?? org?.name, gstin: company.gstin, logoData: company.logo?.data },
@@ -67,6 +79,6 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     subLots,
     materialUsage: ledger,
     flags: { system: systemFlags, stockVariety },
-    dispatch: dispatch ?? null,
+    dispatch,
   }
 }

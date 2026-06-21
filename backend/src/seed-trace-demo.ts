@@ -4,7 +4,7 @@ import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
 import MillRun from './models/MillRun'
 import SubLot from './models/SubLot'
-import Dispatch from './models/Dispatch'
+import Challan from './models/Challan'
 import PackingMaterial from './models/PackingMaterial'
 import MaterialLedger from './models/MaterialLedger'
 import SystemFlag from './models/SystemFlag'
@@ -34,7 +34,7 @@ async function wipePrior() {
     const jid = p._id
     await Promise.all([
       Task.deleteMany({ jobId: jid }), MillRun.deleteMany({ jobId: jid }),
-      SubLot.deleteMany({ jobId: jid }), Dispatch.deleteMany({ jobId: jid }),
+      SubLot.deleteMany({ jobId: jid }), Challan.deleteMany({ orgId: ORG, 'lines.jobId': jid }),
       MaterialLedger.deleteMany({ jobId: jid }),
       SystemFlag.deleteMany({ orgId: ORG, 'payload.jobId': String(jid) }),
     ])
@@ -125,11 +125,14 @@ async function seed() {
     { orgId: ORG, type: 'qc_review', severity: 'info', audience: ['quality_manager'], message: 'QC passed; moisture 11.8%, PSD within spec.', source: 'qc', payload: { jobId: String(jobId) }, status: 'acknowledged', createdBy: 'seed-trace-demo' },
   ])
 
-  // Dispatch (forward leg)
-  await Dispatch.create({
-    orgId: ORG, jobId, driverName: 'Suresh K', driverPhone: '98450 12345', truckPlate: 'KA-01-AB-1234',
-    insuranceNo: 'INS-88210', receiverPhone: '90000 11122', totalCartons: 50, totalUnits: 1000, totalWeightKg: 500,
-    dispatchedBy: ASSIGNEE.dispatcher, dispatchedAt: new Date(now),
+  // Dispatch (forward leg) — a Challan shipment carrying this job's line.
+  await Challan.create({
+    orgId: ORG, clientGstin: '29ABCDE1234F1Z5', clientName: 'FirstClub',
+    challanNo: 'CH-TRACE-001', invoiceNo: 'INV-TRACE-001',
+    driverName: 'Suresh K', driverPhone: '98450 12345', truckPlate: 'KA-01-AB-1234',
+    insuranceNo: 'INS-88210', receiverPhone: '90000 11122', gstMode: 'intra', status: 'dispatched',
+    lines: [{ jobId, clientSku: 'FC-SHB-500', productLabel: 'Sharbati Atta', batchCode: BATCH, packSizeGrams: 500, dispatchedUnits: 1000, dispatchedCartons: 50, dispatchedWeightKg: 500, unitSellPrice: 199 }],
+    dispatchedBy: ASSIGNEE.dispatcher, dispatchedAt: new Date(now), createdBy: 'seed-trace-demo', isTest: true,
   })
 
   console.log(`\nTraceability demo seeded.`)

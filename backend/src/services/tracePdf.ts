@@ -127,11 +127,12 @@ export function streamTracePdf(res: Response, t: TraceResult): void {
   if (!t.dispatch) note(doc, 'Not yet dispatched.', L, W)
   else {
     const x = t.dispatch
+    row(doc, 'Challan no', D(x.challanNo), 'Invoice no', D(x.invoiceNo), L, W)
     row(doc, 'Dispatched at', dt(x.dispatchedAt), 'Dispatched by', D(x.dispatchedBy), L, W)
     row(doc, 'Driver', D(x.driverName), 'Driver phone', D(x.driverPhone), L, W)
     row(doc, 'Truck', D(x.truckPlate), 'Receiver phone', D(x.receiverPhone), L, W)
-    row(doc, 'Cartons', D(x.totalCartons), 'Units', D(x.totalUnits), L, W)
-    row(doc, 'Weight (kg)', D(x.totalWeightKg), 'Insurance', D(x.insuranceNo), L, W)
+    row(doc, 'Cartons', D(x.cartons), 'Units', D(x.units), L, W)
+    row(doc, 'Weight (kg)', D(x.weightKg), 'Status', D(x.status), L, W)
   }
 
   doc.moveDown(1).fontSize(7).fillColor('#555')

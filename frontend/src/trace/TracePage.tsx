@@ -176,10 +176,11 @@ export default function TracePage() {
           <Card title="Dispatch (forward leg)">
             {!trace.dispatch ? <p className="text-sm text-gray-400">Not yet dispatched.</p> : (
               <div className="space-y-0.5">
+                <Field k="Challan / Invoice" v={`${trace.dispatch.challanNo || '—'} / ${trace.dispatch.invoiceNo || '—'}`} />
                 <Field k="Dispatched" v={`${dt(trace.dispatch.dispatchedAt)} · by ${trace.dispatch.dispatchedBy || '—'}`} />
                 <Field k="Driver" v={`${trace.dispatch.driverName || '—'} ${trace.dispatch.driverPhone || ''}`} />
                 <Field k="Truck" v={trace.dispatch.truckPlate} />
-                <Field k="Totals" v={`${trace.dispatch.totalCartons ?? '—'} cartons · ${trace.dispatch.totalUnits ?? '—'} units · ${trace.dispatch.totalWeightKg ?? '—'} kg`} />
+                <Field k="Totals" v={`${trace.dispatch.cartons ?? '—'} cartons · ${trace.dispatch.units ?? '—'} units · ${trace.dispatch.weightKg ?? '—'} kg`} />
               </div>
             )}
           </Card>
