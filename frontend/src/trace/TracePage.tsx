@@ -102,6 +102,7 @@ export default function TracePage() {
                 <Field k="Client SKU" v={job.clientSku} />
                 <Field k="Mfg date" v={dt(job.mfgDate)} />
                 <Field k="Expiry date" v={dt(job.expiryDate)} />
+                <Field k="MRP" v={job.mrp != null ? `₹${job.mrp}` : '—'} />
               </div>
               <button onClick={downloadPdf} disabled={pdfBusy}
                 className="shrink-0 text-xs font-semibold text-blue-600 border border-blue-200 rounded px-3 py-1.5 disabled:opacity-50">

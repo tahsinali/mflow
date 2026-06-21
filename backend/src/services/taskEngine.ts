@@ -256,12 +256,20 @@ async function applyCompletionEffects(
   // QM releases the manually-assigned batch code; record it on the job so the packer
   // batch-coding track can reference it.
   if (task.taskType === 'qm_release_batch_code' && typeof completionData.batchCode === 'string') {
-    await ProductionJob.findByIdAndUpdate(task.jobId, {
+    // QM enters the label fields printed alongside the batch code: mfg date, expiry, MRP.
+    const update: Record<string, unknown> = {
       batchCode: (completionData.batchCode as string).trim(),
       batchCodeReleasedBy: userId,
       batchCodeReleasedAt: now,
       batchCodeApproved: true,
-    })
+    }
+    const mfg = new Date(completionData.mfgDate as string)
+    const exp = new Date(completionData.expiryDate as string)
+    if (completionData.mfgDate && !isNaN(mfg.getTime())) update.mfgDate = mfg
+    if (completionData.expiryDate && !isNaN(exp.getTime())) update.expiryDate = exp
+    const mrp = Number(completionData.mrp)
+    if (Number.isFinite(mrp) && mrp >= 0) update.mrp = mrp
+    await ProductionJob.findByIdAndUpdate(task.jobId, update)
   }
 
   // Outsourced receipt: the received flour enters the shared intermediate-goods stock for the

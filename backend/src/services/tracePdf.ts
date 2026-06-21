@@ -50,7 +50,8 @@ export function streamTracePdf(res: Response, t: TraceResult): void {
   row(doc, 'Client', D(job.clientName), 'PO number', D(job.poNumber), L, W)
   row(doc, 'Client SKU', D(job.clientSku), 'Production mode', pretty(job.productionMode), L, W)
   row(doc, 'Mfg date', dt(job.mfgDate), 'Expiry date', dt(job.expiryDate), L, W)
-  row(doc, 'Batch code approved', job.batchCodeApproved ? 'Yes' : 'No', 'Released by', D(job.batchCodeReleasedBy), L, W)
+  row(doc, 'MRP', job.mrp != null ? `₹${job.mrp}` : PH, 'Batch code approved', job.batchCodeApproved ? 'Yes' : 'No', L, W)
+  row(doc, 'Released by', D(job.batchCodeReleasedBy), 'Released at', dt(job.batchCodeReleasedAt), L, W)
   note(doc, 'Grain lot: not tracked yet — only the variety is recorded. Physical grain-lot traceability is pending the grain inwarding module.', L, W)
 
   // ── Process timeline ──

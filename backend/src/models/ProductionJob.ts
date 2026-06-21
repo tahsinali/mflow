@@ -23,6 +23,8 @@ const ProductionJobSchema = new mongoose.Schema({
   batchCode: String,
   mfgDate: Date,
   expiryDate: Date,
+  mrp: Number,            // ₹ printed on the pack alongside the batch code; entered by QM at release
+
   batchCodeReleasedBy: String,
   batchCodeReleasedAt: Date,
   batchCodeApproved: { type: Boolean, default: false },
