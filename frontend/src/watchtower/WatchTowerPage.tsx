@@ -20,11 +20,20 @@ export default function WatchTowerPage() {
   if (!data) return <div className="p-6 text-gray-500">Loading watch tower…</div>
 
   const healthy = data.threats.every(t => t.riskLevel === 'on_track') && data.stale.length === 0
+  // A constraint (a stage with tasks waiting) isn't a delivery threat, but saying "All clear"
+  // above the orange constraint bar reads as a contradiction — soften the copy when one is live.
+  const hasConstraint = !!data.constraint && data.constraint.waiting > 0
 
   return (
     <div className="p-4 md:p-6 space-y-4">
       <h1 className="text-xl font-semibold text-gray-800">Watch Tower</h1>
-      {healthy && <div className="rounded-lg bg-green-50 text-green-700 px-4 py-6 text-center">All clear — every PO on track, all tasks reporting.</div>}
+      {healthy && (
+        <div className="rounded-lg bg-green-50 text-green-700 px-4 py-6 text-center">
+          {hasConstraint
+            ? 'Deliveries on track and all tasks reporting — watch the constraint below.'
+            : 'All clear — every PO on track, all tasks reporting.'}
+        </div>
+      )}
       <HorizonStrip threats={data.threats} />
       <ConstraintCallout c={data.constraint} />
       <ThreatBoard threats={data.threats} onPick={setDrillJobId} />
