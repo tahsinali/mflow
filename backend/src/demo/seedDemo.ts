@@ -8,6 +8,8 @@ import SystemFlag from '../models/SystemFlag'
 import { createTasksForJob } from '../services/taskEngine'
 import { stageJobToStep } from './stageJob'
 import { reconcile } from '../services/grnReconcile'
+import { connectDB } from '../db'
+import { purgeDemo } from './purgeDemo'
 
 export const DEMO_ORG = 'millstory-demo'
 export const DEMO_EMAIL = 'demo@millstory.in'
@@ -160,7 +162,7 @@ export async function seedDemoData() {
     gstRate: 5,
     coo: 'India',
     unitSellPrice: 48,
-    status: 'completed',
+    status: 'dispatched',
     dispatchState: 'dispatched',
     deliveryDeadline: future,
     createdBy: 'seed-demo',
@@ -350,9 +352,7 @@ export async function seedDemoData() {
 }
 
 export async function seedDemo() {
-  const { connectDB } = await import('../db')
   await connectDB()
-  const { purgeDemo } = await import('./purgeDemo')
   await purgeDemo()
   await seedDemoOrg()
   await ensureDemoUser()
