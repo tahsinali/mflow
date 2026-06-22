@@ -139,7 +139,25 @@ Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
     frontend loader error-handling + lint nits.
 
 ## 1. Designed, plan ready — not yet built
-- (none)
+- **M5 Slice 4b — repack/outsourced consumption + production-mode graph fix.** Deferred from Slice 4a
+  (which shipped in-house grain→flour consumption). Per the 4a plan's "Slice 4b — Deferred" section:
+  rewrite the repack/outsourced workflow graphs in `flour.ts` (they're effectively swapped) and add a
+  `StockAdjustment` (−) consumption row against the existing per-variety intermediate-goods stock at the
+  mode's trigger task (repack → `packer_fill_pouches`; outsourced → `dispatcher_dispatch`, which must
+  also hook `completeDispatchTask` since it skips `applyCompletionEffects`). Likely drops the resolver's
+  `direct`/`unconfigured` branches. **Carried-in 4a hardening (do here):** (a) server-side validation in
+  `consumeInHouseMilling` that each declared lot exists, is in-org, and is `open` (today only the over-
+  consumption flag + the open-lot picker UI backstop a bad `completionData`); (b) flag a declared lot
+  whose `rawMaterialId` isn't in the product's recipe (currently silently ignored by `splitBlend`).
+
+> **M5 Slice 4a SHIPPED to branch `feat/m5-raw-materials-slice4a`** (14 commits, full suite 149 green, FE
+> builds clean; final opus review = ready-to-merge). In-house milling now auto-deducts raw stock
+> (single + blend) from QM-declared lots at `miller_milling`, with append-only `RawMaterialLedger`
+> consumption rows, lot exhaustion, `stock_discrepancy` flags, product→raw mapping editor, varietyKey
+> dropdown, declared-lot picker at grain inspection, and lot/batch traceability routes. Purge now clears
+> job-linked consumption rows. **Minor follow-ups:** FE `TestDataCounts` type could add `rawLedgers`
+> (cosmetic — purge preview only shows job count); GrainInspectionForm silent lots-fetch failure shows
+> an empty picker with no error feedback.
 
 > **Roadmap milestones still open** (vs the original 8-week forecast — the production engine is now
 > well *ahead* of plan; what remains is the "usable by the floor" layer): **Week 6** — Ops Manager
