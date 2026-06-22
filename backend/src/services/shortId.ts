@@ -28,3 +28,12 @@ export async function assignShortId(orgId: string, variety: string | null | unde
   const c = await Counter.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { upsert: true, new: true })
   return `${code}-${c.get('seq')}`
 }
+
+// Stable, monotonic lot id like "GRN-WH-001" for a received batch. Atomic per (org, variety code).
+// Not daily-reset — lots persist across days. Pads the sequence to 3 digits.
+export async function assignLotId(orgId: string, varietyKey: string | null | undefined): Promise<string> {
+  const code = varietyCode(varietyKey)
+  const key = `lotid:${orgId}:${code}`
+  const c = await Counter.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { upsert: true, new: true })
+  return `GRN-${code}-${String(c.get('seq')).padStart(3, '0')}`
+}
