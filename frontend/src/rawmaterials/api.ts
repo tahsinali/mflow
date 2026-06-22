@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPatch, apiPost } from '../api/client'
 
 export type StockStatus = 'ok' | 'amber' | 'red' | 'out'
 export interface RawMaterialStock {
@@ -31,3 +31,20 @@ export const closeLot = (id: string, closedReason?: string) =>
   apiPost(`/raw-materials/lots/${id}/close`, { closedReason })
 export const disposeQuarantine = (id: string, decision: 'release' | 'reject') =>
   apiPost(`/raw-materials/lots/${id}/quarantine`, { decision })
+
+export interface InvoiceLine {
+  description: string; qty: number; unit: string; unitCost: number | null; hsn?: string; gstRate: number | null; batchRef?: string | null
+  rawMaterialId: string | null; proposedName: string; proposedVarietyKey: string; proposedCategory: 'grain' | 'additive' | 'other'; isNewMaterial: boolean; lotId?: string | null
+}
+export interface InvoiceDraft {
+  _id: string; vendorName: string; vendorGstin?: string; invoiceNumber: string; date?: string
+  status: 'review' | 'confirmed' | 'discarded'; lines: InvoiceLine[]
+}
+export const uploadInvoice = (dataBase64: string, force = false) =>
+  apiPost<InvoiceDraft | { error: string; draftId?: string }>('/vendor-invoices/upload', { dataBase64, force })
+export const getInvoiceDrafts = () => apiGet<InvoiceDraft[]>('/vendor-invoices/')
+export const getInvoiceDraft = (id: string) => apiGet<InvoiceDraft>(`/vendor-invoices/${id}`)
+export const patchInvoiceLine = (id: string, idx: number, body: Partial<InvoiceLine>) =>
+  apiPatch<InvoiceDraft>(`/vendor-invoices/${id}/line/${idx}`, body)
+export const confirmInvoice = (id: string) => apiPost<{ ok: boolean; materials: number; lots: number }>(`/vendor-invoices/${id}/confirm`, {})
+export const discardInvoice = (id: string) => apiPost<{ ok: boolean }>(`/vendor-invoices/${id}/discard`, {})
