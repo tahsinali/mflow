@@ -11,15 +11,6 @@
         { "source": "/api/**", "run": { "serviceId": "mflow-api", "region": "asia-south1" } },
         { "source": "**", "destination": "/index.html" }
       ]
-    },
-    {
-      "site": "mflow-millstory",
-      "public": "frontend/dist",
-      "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
-      "rewrites": [
-        { "source": "/api/**", "run": { "serviceId": "mflow-api", "region": "asia-south1" } },
-        { "source": "**", "destination": "/index.html" }
-      ]
     }
   ]
 }
