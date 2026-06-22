@@ -62,6 +62,71 @@ router.post('/', requireAuth, async (req, res) => {
   }
 })
 
+// Forward trace: given a lotId, return the lot + every job that consumed from it.
+// Declared before /:id to avoid route-shadowing by the PATCH below.
+router.get('/trace/lot/:lotId', requireAuth, async (req, res) => {
+  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const { lotId } = req.params
+    const lot = await GrainLot.findOne({ orgId, lotId }).lean()
+    if (!lot) return res.status(404).json({ error: 'not_found' })
+    const consumptionRows = await RawMaterialLedger.find({ orgId, lotId, reason: 'consumption' })
+      .select('jobId delta createdAt').lean()
+    const consumedBy = consumptionRows.map(r => ({
+      jobId: r.jobId,
+      qty: -r.delta,
+      at: r.createdAt,
+    }))
+    res.json({
+      lotId: lot.lotId,
+      rawMaterialId: lot.rawMaterialId,
+      supplierBatchRef: lot.supplierBatchRef,
+      status: lot.status,
+      consumedBy,
+    })
+  } catch (err) {
+    console.error('[raw trace lot]', err)
+    res.status(400).json({ error: 'raw_trace_lot_failed' })
+  }
+})
+
+// Backward trace: given a supplier batch ref, find matching GrainLot(s) then their consumption.
+// Declared before /:id to avoid route-shadowing.
+router.get('/trace/batch/:batchCode', requireAuth, async (req, res) => {
+  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const { batchCode } = req.params
+    const lots = await GrainLot.find({ orgId, supplierBatchRef: batchCode }).lean()
+    if (lots.length === 0) return res.status(404).json({ error: 'not_found' })
+    const lotIds = lots.map(l => l.lotId)
+    const allConsumption = await RawMaterialLedger.find({
+      orgId, lotId: { $in: lotIds }, reason: 'consumption',
+    }).select('lotId jobId delta createdAt').lean()
+    const byLotId = new Map<string, typeof allConsumption>()
+    for (const row of allConsumption) {
+      const existing = byLotId.get(row.lotId) ?? []
+      existing.push(row)
+      byLotId.set(row.lotId, existing)
+    }
+    const lotsWithConsumption = lots.map(l => ({
+      lotId: l.lotId,
+      rawMaterialId: l.rawMaterialId,
+      status: l.status,
+      consumedBy: (byLotId.get(l.lotId) ?? []).map(r => ({
+        jobId: r.jobId,
+        qty: -r.delta,
+        at: r.createdAt,
+      })),
+    }))
+    res.json({ batchCode, lots: lotsWithConsumption })
+  } catch (err) {
+    console.error('[raw trace batch]', err)
+    res.status(400).json({ error: 'raw_trace_batch_failed' })
+  }
+})
+
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
