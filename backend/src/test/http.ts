@@ -8,6 +8,7 @@ import PoDraft from '../models/PoDraft'
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
+import Challan from '../models/Challan'
 
 // L2 route-contract harness. Drives the real Express app via supertest; identity is injected through
 // the global `firebase-admin/auth` mock in setup.ts, so the genuine `requireAuth` + `makeLocals`
@@ -77,6 +78,12 @@ export function makePoDraft(orgId: string, overrides: Record<string, unknown> = 
 
 export function makeOrg(slug: string, overrides: Record<string, unknown> = {}) {
   return Organization.create({ name: slug, slug, ...overrides })
+}
+
+export function makeChallan(orgId: string, overrides: Record<string, unknown> = {}) {
+  return Challan.create({
+    orgId, clientGstin: '29AAAAA0000A1Z5', createdBy: 'seed', status: 'draft', lines: [], ...overrides,
+  })
 }
 
 export function makeJob(orgId: string, overrides: Record<string, unknown> = {}) {
