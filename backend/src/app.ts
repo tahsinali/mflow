@@ -1,0 +1,69 @@
+import express from 'express'
+import cors from 'cors'
+import usersRouter from './routes/users'
+import jobsRouter from './routes/jobs'
+import tasksRouter from './routes/tasks'
+import productConfigRouter from './routes/productConfig'
+import adminRouter from './routes/admin'
+import subLotsRouter from './routes/sublots'
+import millRunsRouter from './routes/millRuns'
+import packTallyRouter from './routes/packTally'
+import driversRouter from './routes/drivers'
+import trucksRouter from './routes/trucks'
+import challansRouter from './routes/challans'
+import stockRouter from './routes/stock'
+import flagsRouter from './routes/flags'
+import skuCatalogRouter from './routes/skuCatalog'
+import poRouter from './routes/po'
+import materialsRouter from './routes/materials'
+import rawMaterialsRouter from './routes/rawMaterials'
+import orgRouter from './routes/org'
+import traceRouter from './routes/trace'
+import watchtowerRouter from './routes/watchtower'
+
+// Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
+// `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
+export function createApp() {
+  const app = express()
+  const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',')
+  // In dev, accept any localhost / 127.0.0.1 origin — Vite hops ports (5173→5174…) when one
+  // is taken, and a hard-coded single origin then silently breaks every API call via CORS.
+  // Production stays strict (set NODE_ENV=production + an explicit CORS_ORIGINS allowlist).
+  const isDevLocalOrigin = (o: string) => /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(o)
+  app.use(cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin) || (process.env.NODE_ENV !== 'production' && isDevLocalOrigin(origin))) {
+        callback(null, true)
+      } else {
+        callback(new Error('Not allowed by CORS'))
+      }
+    },
+    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+  }))
+  app.use(express.json({ limit: '20mb' })) // base64 PO PDFs can be ~1–2 MB
+
+  app.get('/health', (_, res) => res.json({ ok: true }))
+  app.use('/api/users', usersRouter)
+  app.use('/api/jobs', jobsRouter)
+  app.use('/api/tasks', tasksRouter)
+  app.use('/api/product-config', productConfigRouter)
+  app.use('/api/admin', adminRouter)
+  app.use('/api/stock', stockRouter)
+  app.use('/api/flags', flagsRouter)
+  app.use('/api/sku-catalog', skuCatalogRouter)
+  app.use('/api/po', poRouter)
+  app.use('/api/sublots', subLotsRouter)
+  app.use('/api/mill-runs', millRunsRouter)
+  app.use('/api/pack-tally', packTallyRouter)
+  app.use('/api/drivers', driversRouter)
+  app.use('/api/trucks', trucksRouter)
+  app.use('/api/challans', challansRouter)
+  app.use('/api/materials', materialsRouter)
+  app.use('/api/raw-materials', rawMaterialsRouter)
+  app.use('/api/org', orgRouter)
+  app.use('/api/trace', traceRouter)
+  app.use('/api/watchtower', watchtowerRouter)
+
+  return app
+}

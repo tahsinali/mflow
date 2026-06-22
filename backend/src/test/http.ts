@@ -1,0 +1,66 @@
+import request from 'supertest'
+import mongoose from 'mongoose'
+import { createApp } from '../app'
+import RawMaterial from '../models/RawMaterial'
+import MaterialPO from '../models/MaterialPO'
+import PoDraft from '../models/PoDraft'
+
+// L2 route-contract harness. Drives the real Express app via supertest; identity is injected through
+// the global `firebase-admin/auth` mock in setup.ts, so the genuine `requireAuth` + `makeLocals`
+// derivation runs. Use this to encode the CLAUDE.md security invariants at the HTTP boundary:
+// role gating, multi-tenant isolation, and body field allowlists.
+
+const app = createApp()
+
+export type Identity = { uid?: string; roles: string[]; orgId: string; displayName?: string }
+
+/** A test "token" is just base64(JSON of claims) — decoded by the mocked verifyIdToken. */
+export function tokenFor(identity: Identity): string {
+  const claims = { uid: identity.uid ?? `u-${identity.roles[0]}`, displayName: '', ...identity }
+  return Buffer.from(JSON.stringify(claims)).toString('base64')
+}
+
+/** Authenticated request builder: `await as({ roles:['ops_manager'], orgId:'A' }).get('/api/po/list')`. */
+export function as(identity: Identity) {
+  const header = `Bearer ${tokenFor(identity)}`
+  const withAuth = (t: request.Test) => t.set('Authorization', header)
+  return {
+    get: (url: string) => withAuth(request(app).get(url)),
+    post: (url: string) => withAuth(request(app).post(url)),
+    patch: (url: string) => withAuth(request(app).patch(url)),
+    delete: (url: string) => withAuth(request(app).delete(url)),
+  }
+}
+
+/** Unauthenticated request (no Authorization header) — for 401 cases. */
+export const anon = () => request(app)
+
+// ---- factories: seed cross-org data straight through Mongoose (bypassing routes) ----
+
+let poSeq = 0
+const uniquePoNumber = () => `RM-TEST-${Date.now()}-${poSeq++}`
+
+export function makeRawMaterial(orgId: string, overrides: Record<string, unknown> = {}) {
+  return RawMaterial.create({
+    orgId, name: 'Test Wheat', varietyKey: 'wheat', createdBy: 'seed', ...overrides,
+  })
+}
+
+export function makeMaterialPo(orgId: string, overrides: Record<string, unknown> = {}) {
+  return MaterialPO.create({
+    orgId,
+    vendorId: new mongoose.Types.ObjectId(),
+    kind: 'raw',
+    status: 'draft',
+    poNumber: uniquePoNumber(),
+    createdBy: 'seed',
+    lines: [],
+    ...overrides,
+  })
+}
+
+export function makePoDraft(orgId: string, overrides: Record<string, unknown> = {}) {
+  return PoDraft.create({
+    orgId, clientName: 'Acme', status: 'review', lines: [], createdBy: 'seed', ...overrides,
+  })
+}
