@@ -20,7 +20,11 @@ interface Audit { _id: string; param?: string; oldValue: unknown; newValue: unkn
 interface RawMaterial { _id: string; name: string; varietyKey: string }
 
 type MappingMode = 'none' | 'single' | 'blend'
-interface BlendRow { rawMaterialId: string; fraction: number | '' }
+interface BlendRow { id: number; rawMaterialId: string; fraction: number | '' }
+
+let blendRowSeq = 0
+const nextRowId = () => ++blendRowSeq
+
 interface MappingEditor {
   productKey: string
   mode: MappingMode
@@ -33,11 +37,11 @@ interface MappingEditor {
 function initEditor(cfg: Cfg): MappingEditor {
   let mode: MappingMode = 'none'
   let singleId = ''
-  let blendRows: BlendRow[] = [{ rawMaterialId: '', fraction: '' }]
+  let blendRows: BlendRow[] = [{ id: nextRowId(), rawMaterialId: '', fraction: '' }]
 
   if (cfg.grainRecipe && cfg.grainRecipe.length > 0) {
     mode = 'blend'
-    blendRows = cfg.grainRecipe.map(r => ({ rawMaterialId: r.rawMaterialId, fraction: r.fraction }))
+    blendRows = cfg.grainRecipe.map(r => ({ id: nextRowId(), rawMaterialId: r.rawMaterialId, fraction: r.fraction }))
   } else if (cfg.rawMaterialId) {
     mode = 'single'
     singleId = cfg.rawMaterialId
@@ -226,13 +230,12 @@ export default function ProductConfigPage() {
                   {/* Blend mode */}
                   {ed.mode === 'blend' && (
                     <div className="space-y-1">
-                      {ed.blendRows.map((row, i) => (
-                        <div key={i} className="flex gap-1 items-center">
+                      {ed.blendRows.map((row) => (
+                        <div key={row.id} className="flex gap-1 items-center">
                           <select
                             value={row.rawMaterialId}
                             onChange={e => {
-                              const rows = [...ed.blendRows]
-                              rows[i] = { ...rows[i], rawMaterialId: e.target.value }
+                              const rows = ed.blendRows.map(r => r.id === row.id ? { ...r, rawMaterialId: e.target.value } : r)
                               updateEditor(c.productKey, { blendRows: rows })
                             }}
                             className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white"
@@ -249,8 +252,7 @@ export default function ProductConfigPage() {
                             step={0.01}
                             value={row.fraction}
                             onChange={e => {
-                              const rows = [...ed.blendRows]
-                              rows[i] = { ...rows[i], fraction: e.target.value === '' ? '' : Number(e.target.value) }
+                              const rows = ed.blendRows.map(r => r.id === row.id ? { ...r, fraction: (e.target.value === '' ? '' : Number(e.target.value)) as number | '' } : r)
                               updateEditor(c.productKey, { blendRows: rows })
                             }}
                             placeholder="fraction"
@@ -258,8 +260,8 @@ export default function ProductConfigPage() {
                           />
                           <button
                             onClick={() => {
-                              const rows = ed.blendRows.filter((_, j) => j !== i)
-                              updateEditor(c.productKey, { blendRows: rows.length ? rows : [{ rawMaterialId: '', fraction: '' }] })
+                              const rows = ed.blendRows.filter(r => r.id !== row.id)
+                              updateEditor(c.productKey, { blendRows: rows.length ? rows : [{ id: nextRowId(), rawMaterialId: '', fraction: '' }] })
                             }}
                             className="text-red-500 text-xs px-1"
                             aria-label="Remove row"
@@ -268,7 +270,7 @@ export default function ProductConfigPage() {
                       ))}
                       <div className="flex items-center justify-between">
                         <button
-                          onClick={() => updateEditor(c.productKey, { blendRows: [...ed.blendRows, { rawMaterialId: '', fraction: '' }] })}
+                          onClick={() => updateEditor(c.productKey, { blendRows: [...ed.blendRows, { id: nextRowId(), rawMaterialId: '', fraction: '' }] })}
                           className="text-xs text-blue-600"
                         >+ add row</button>
                         <span className={`text-xs font-medium ${Math.abs(blendSum(ed.blendRows) - 1) <= 0.01 ? 'text-green-700' : 'text-amber-700'}`}>
