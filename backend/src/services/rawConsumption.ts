@@ -39,6 +39,7 @@ export function splitBlend(
 
 import RawMaterialLedger from '../models/RawMaterialLedger'
 import GrainLot from '../models/GrainLot'
+import RawMaterial from '../models/RawMaterial'
 import ProductConfig from '../models/ProductConfig'
 import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
@@ -115,4 +116,49 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
       await flagDiscrepancy(orgId, jobId, userId, `Lot ${lotId} over-consumed by ${Math.abs(remaining)} kg — on-hand is negative. Verify declared lots / milled quantity.`)
     }
   }
+}
+
+// ── Slice 4b: repack/outsourced flow-through consumption ──────────────────────────────────────────
+// Spices/makhana are received per-job as cost-bearing RawMaterial lots (valuation reversal — NOT the
+// quantity-only intermediate-goods StockAdjustment). The receipt auto-creates the lot and links it to
+// the job (ProductionJob.receivedLotId); the whole lot is then consumed at the mode's trigger task.
+
+// Find (or create) the cost-bearing RawMaterial that backs a repack/outsourced variety. Auto-created
+// like ProductConfig — a spice/makhana that has never been inwarded gets a catalog entry on first
+// receipt so its lots/cost surface in the raw-materials category. Category 'other' (not milled grain).
+export async function findOrCreateRawMaterialForVariety(orgId: string, varietyKey: string, userId: string): Promise<string> {
+  const existing = await RawMaterial.findOne({ orgId, varietyKey }).select('_id').lean()
+  if (existing) return String(existing._id)
+  const created = await RawMaterial.create({ orgId, name: varietyKey, varietyKey, category: 'other', createdBy: userId })
+  return String(created._id)
+}
+
+// Consume the lot auto-linked at receipt, whole. Flow-through: everything received for the job is
+// consumed at the trigger task, so the lot is debited to zero and exhausted. Idempotent (one debit
+// hook per job — repack fires at fill, its later dispatch call no-ops; outsourced fires at dispatch).
+// No-op for in_house jobs (they have no receivedLotId; in_house draws via consumeInHouseMilling).
+export async function consumeReceivedLot(orgId: string, jobId: string, userId: string): Promise<void> {
+  const already = await RawMaterialLedger.exists({ orgId, jobId, reason: 'consumption' })
+  if (already) return
+
+  const job = await ProductionJob.findOne({ _id: jobId, orgId }).select('productionMode receivedLotId').lean()
+  if (!job) return
+  const mode = job.productionMode as string | undefined
+  if (mode !== 'repack' && mode !== 'outsourced') return
+  const lotId = job.receivedLotId as string | undefined
+  if (!lotId) return
+
+  const lot = await GrainLot.findOne({ orgId, lotId }).select('rawMaterialId').lean()
+  if (!lot) {
+    await flagDiscrepancy(orgId, jobId, userId, `Received lot ${lotId} not found at consumption — no stock was deducted.`)
+    return
+  }
+  const remaining = await lotRemaining(orgId, lotId)
+  if (remaining <= 0) return // nothing left to draw (already written off / closed)
+
+  await RawMaterialLedger.create({
+    orgId, rawMaterialId: lot.rawMaterialId, lotId, delta: -remaining,
+    reason: 'consumption', jobId, createdBy: userId,
+  })
+  await GrainLot.findOneAndUpdate({ orgId, lotId, status: 'open' }, { $set: { status: 'exhausted' } })
 }

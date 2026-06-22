@@ -38,6 +38,9 @@ const ProductionJobSchema = new mongoose.Schema({
   gstRate: { type: Number },        // percent
   coo: { type: String, default: 'India' },
   grainVariety: String,
+  // M5 Slice 4b — repack/outsourced flow-through: the cost-bearing RawMaterial lot auto-created at
+  // inventory_receive_goods, consumed whole at the trigger task (fill for repack, dispatch for outsourced).
+  receivedLotId: String,
   materialLots: [{
     materialLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialLot' },
     qtyUsedKg: Number,

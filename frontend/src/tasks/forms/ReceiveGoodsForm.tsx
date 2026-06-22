@@ -1,20 +1,26 @@
 import { useState } from 'react'
 import type { TaskFormProps } from '../types'
 
-// Outsourced inbound: log the vendor delivery of ready-to-pack flour. receivedKg feeds the
-// intermediate-goods stock (tagged outsourced). Soft-warns if it's below the order's flour target.
+// Repack/outsourced inbound: log the vendor delivery. receivedKg + unitCost create a cost-bearing
+// RawMaterial lot (M5 Slice 4b) consumed whole at the trigger task. Soft-warns if below the order target.
 export default function ReceiveGoodsForm({ task, onSubmit, loading }: TaskFormProps) {
   const [vendor, setVendor] = useState('')
   const [receivedKg, setReceivedKg] = useState('')
+  const [unitCost, setUnitCost] = useState('')
   const [vendorLot, setVendorLot] = useState('')
   const [notes, setNotes] = useState('')
 
   const kg = Number(receivedKg)
+  const cost = Number(unitCost)
   const target = task.jobId?.qty
   const short = Number.isFinite(kg) && kg > 0 && target != null && kg < target
   const valid = vendor.trim().length > 0 && Number.isFinite(kg) && kg > 0
 
-  const submit = () => onSubmit({ vendor: vendor.trim(), receivedKg: kg, vendorLot: vendorLot.trim(), notes: notes.trim() })
+  const submit = () => onSubmit({
+    vendor: vendor.trim(), receivedKg: kg,
+    ...(Number.isFinite(cost) && cost > 0 ? { unitCost: cost } : {}),
+    vendorLot: vendorLot.trim(), notes: notes.trim(),
+  })
 
   return (
     <div className="space-y-2">
@@ -23,6 +29,8 @@ export default function ReceiveGoodsForm({ task, onSubmit, loading }: TaskFormPr
       <div className="flex gap-2">
         <input type="number" value={receivedKg} onChange={e => setReceivedKg(e.target.value)} placeholder="Received (kg)"
           className="w-32 border border-gray-200 rounded-lg px-3 py-2 text-sm" inputMode="decimal" />
+        <input type="number" value={unitCost} onChange={e => setUnitCost(e.target.value)} placeholder="₹/kg (cost)"
+          className="w-28 border border-gray-200 rounded-lg px-3 py-2 text-sm" inputMode="decimal" />
         <input value={vendorLot} onChange={e => setVendorLot(e.target.value)} placeholder="Vendor lot / batch ref"
           className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
       </div>

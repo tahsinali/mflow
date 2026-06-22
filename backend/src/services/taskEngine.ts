@@ -5,11 +5,11 @@ import PackTally from '../models/PackTally'
 import { workflowFor, ProductionMode } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
-import StockAdjustment from '../models/StockAdjustment'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { expectedMinutesFor, loadDurationOverrides } from './durations'
 import { maybeCompletePo } from './poExpiry'
-import { consumeInHouseMilling } from './rawConsumption'
+import { consumeInHouseMilling, consumeReceivedLot, findOrCreateRawMaterialForVariety } from './rawConsumption'
+import { recordInwarding } from './rawInwarding'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import { emitFlag } from './flags'
@@ -174,6 +174,9 @@ export async function completeDispatchTask(orgId: string, jobId: string, userId:
     { $set: { status: 'done', completedBy: userId, completedAt: new Date() } },
   )
   try { await maybeCompletePo(orgId, jobId) } catch (err) { console.error('[maybeCompletePo] non-fatal:', err) }
+  // The Challan dispatch action skips applyCompletionEffects, so fire outsourced flow-through
+  // consumption here too (idempotent — no double-debit if the task path already ran). Non-fatal.
+  try { await consumeReceivedLot(orgId, jobId, userId) } catch (err) { console.error('[consumeReceivedLot:challan] non-fatal:', err) }
 }
 
 // Mongoose document type for a Task (inferred from the model's query results).
@@ -248,6 +251,10 @@ async function applyCompletionEffects(
         createdBy: userId,
       })
     }
+    // Repack flow-through: the bulk lot received for this job is consumed whole at the fill step.
+    // No-op for in_house (no receivedLotId). Non-fatal — a consumption fault can't block packing.
+    try { await consumeReceivedLot(task.orgId, String(task.jobId), userId) }
+    catch (err) { console.error('[consumeReceivedLot:fill] non-fatal:', err) }
   }
 
   // Dispatch: logistics + the dispatched totals are now owned by the M6 Challan (see
@@ -259,6 +266,10 @@ async function applyCompletionEffects(
     } catch (err) {
       console.error('[maybeCompletePo] non-fatal:', err)
     }
+    // Outsourced flow-through: the received finished goods are consumed whole at dispatch. Idempotent
+    // (repack already consumed at fill → no-op here). No-op for in_house. Non-fatal.
+    try { await consumeReceivedLot(task.orgId, String(task.jobId), userId) }
+    catch (err) { console.error('[consumeReceivedLot:dispatch] non-fatal:', err) }
   }
 
   // QM releases the manually-assigned batch code; record it on the job so the packer
@@ -280,17 +291,36 @@ async function applyCompletionEffects(
     await ProductionJob.findByIdAndUpdate(task.jobId, update)
   }
 
-  // Outsourced receipt: the received flour enters the shared intermediate-goods stock for the
-  // variety, tagged as outsourced (a +adjustment, since there is no in-house sieving for it).
+  // Repack/outsourced receipt (M5 Slice 4b — valuation reversal): the delivery is recorded as a
+  // cost-bearing RawMaterial lot (not the old quantity-only intermediate-goods StockAdjustment) so
+  // spices/makhana surface in the raw-materials category with a cost. Auto-create the material on
+  // first receipt, stamp the lot onto the job, and it's consumed whole at the mode's trigger task.
   if (task.taskType === 'inventory_receive_goods') {
-    const receivedKg = Number((completionData as Record<string, unknown>).receivedKg)
-    const job = await ProductionJob.findById(task.jobId).select('grainVariety orgId')
+    const cd = completionData as Record<string, unknown>
+    const receivedKg = Number(cd.receivedKg)
+    const unitCost = Number(cd.unitCost)
+    const job = await ProductionJob.findById(task.jobId).select('grainVariety')
     const variety = job?.get('grainVariety') as string | undefined
     if (variety && Number.isFinite(receivedKg) && receivedKg > 0) {
-      await StockAdjustment.create({
-        orgId: task.orgId, grainVariety: variety, deltaKg: receivedKg,
-        reason: 'outsourced_receipt', source: 'outsourced', createdBy: userId,
-      })
+      // Non-fatal: completeTask already marked the task done, so a throw would leave a done-but-no-lot
+      // half-state. Flag instead, so a failed receipt surfaces to the inventory manager rather than
+      // silently losing stock.
+      try {
+        const rawMaterialId = await findOrCreateRawMaterialForVariety(task.orgId, variety, userId)
+        const { lotId } = await recordInwarding({
+          orgId: task.orgId, createdBy: userId, rawMaterialId, qtyReceived: receivedKg,
+          supplierBatchRef: typeof cd.vendorLot === 'string' ? cd.vendorLot : undefined,
+          unitCost: Number.isFinite(unitCost) && unitCost > 0 ? unitCost : undefined,
+        })
+        await ProductionJob.findByIdAndUpdate(task.jobId, { receivedLotId: lotId })
+      } catch (err) {
+        console.error('[receive:createLot] non-fatal:', err)
+        await emitFlag({
+          orgId: task.orgId, type: 'stock_discrepancy', source: 'consumption', severity: 'warning',
+          audience: ['inventory_manager'], message: `Receipt of ${receivedKg} kg ${variety} could not be recorded as a stock lot — verify and inward manually.`,
+          payload: { jobId: String(task.jobId) }, createdBy: userId,
+        })
+      }
     }
   }
 
