@@ -5,7 +5,7 @@ import RawMaterialLedger from '../models/RawMaterialLedger'
 import MaterialPO from '../models/MaterialPO'
 import { assignLotId } from './shortId'
 import { applyReceipt } from './materials'
-import { lotStatusFromQc } from './rawStock'
+import { lotStatusFromQc, computeRemainingByLot } from './rawStock'
 
 export interface InwardingInput {
   orgId: string; createdBy: string; rawMaterialId: string; qtyReceived: number
@@ -59,4 +59,43 @@ export async function recordInwarding(input: InwardingInput): Promise<InwardingR
   }
 
   return { _id: String(lot._id), lotId, status }
+}
+
+// Close an open lot: write off any remainder, then mark closed. Remaining is derived from the ledger.
+export async function closeLot(opts: { orgId: string; lotDocId: string; closedReason?: string; closedBy: string }): Promise<void> {
+  const lot = await GrainLot.findOne({ _id: opts.lotDocId, orgId: opts.orgId })
+  if (!lot) throw new Error('lot_not_found')
+  if (lot.get('status') !== 'open') throw new Error('lot_not_open')
+  const lotId = lot.get('lotId') as string
+  const deltas = await RawMaterialLedger.find({ orgId: opts.orgId, lotId }).select('lotId delta').lean()
+  const remaining = computeRemainingByLot(deltas.map(d => ({ lotId: d.lotId, delta: d.delta })))[lotId] ?? 0
+  if (remaining > 0) {
+    await RawMaterialLedger.create({
+      orgId: opts.orgId, rawMaterialId: lot.get('rawMaterialId'), lotId, delta: -remaining,
+      reason: 'write_off', note: opts.closedReason, createdBy: opts.closedBy,
+    })
+  }
+  lot.set('status', 'closed')
+  lot.set('closedReason', opts.closedReason)
+  lot.set('closedBy', opts.closedBy)
+  await lot.save()
+}
+
+// Resolve a quarantined lot: release (write the held receipt → open) or reject (close, no ledger).
+export async function disposeQuarantine(opts: { orgId: string; lotDocId: string; decision: 'release' | 'reject'; by: string }): Promise<void> {
+  const lot = await GrainLot.findOne({ _id: opts.lotDocId, orgId: opts.orgId })
+  if (!lot) throw new Error('lot_not_found')
+  if (lot.get('status') !== 'quarantined') throw new Error('lot_not_quarantined')
+  if (opts.decision === 'release') {
+    await RawMaterialLedger.create({
+      orgId: opts.orgId, rawMaterialId: lot.get('rawMaterialId'), lotId: lot.get('lotId'),
+      delta: lot.get('qtyReceived'), reason: 'receipt', poId: lot.get('poId') || undefined, createdBy: opts.by,
+    })
+    lot.set('status', 'open')
+  } else {
+    lot.set('status', 'closed')
+    lot.set('closedReason', 'qc_reject')
+    lot.set('closedBy', opts.by)
+  }
+  await lot.save()
 }
