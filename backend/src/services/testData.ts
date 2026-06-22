@@ -5,6 +5,7 @@ import SubLot from '../models/SubLot'
 import PackTally from '../models/PackTally'
 import MillRun from '../models/MillRun'
 import MaterialLedger from '../models/MaterialLedger'
+import RawMaterialLedger from '../models/RawMaterialLedger'
 import SystemFlag from '../models/SystemFlag'
 import Challan from '../models/Challan'
 
@@ -15,7 +16,7 @@ import Challan from '../models/Challan'
 // flags, drivers, trucks) — that's reference data you build once and carry across pilot → go-live.
 export type TestDataCounts = {
   jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
-  ledgers: number; flags: number; challans: number
+  ledgers: number; rawLedgers: number; flags: number; challans: number
 }
 
 // Ids of this org's test jobs — the spine the whole purge hangs off.
@@ -26,7 +27,7 @@ async function testJobIds(orgId: string): Promise<mongoose.Types.ObjectId[]> {
 export async function getTestDataStats(orgId: string): Promise<TestDataCounts> {
   const jobIds = await testJobIds(orgId)
   const jobIdStrings = jobIds.map(String)
-  const [jobs, tasks, subLots, packTallies, millRuns, ledgers, flags, challans] =
+  const [jobs, tasks, subLots, packTallies, millRuns, ledgers, rawLedgers, flags, challans] =
     await Promise.all([
       ProductionJob.countDocuments({ orgId, isTest: true }),
       Task.countDocuments({ orgId, jobId: { $in: jobIds } }),
@@ -34,10 +35,11 @@ export async function getTestDataStats(orgId: string): Promise<TestDataCounts> {
       PackTally.countDocuments({ orgId, jobId: { $in: jobIds } }),
       MillRun.countDocuments({ orgId, jobId: { $in: jobIds } }),
       MaterialLedger.countDocuments({ orgId, jobId: { $in: jobIds } }),
+      RawMaterialLedger.countDocuments({ orgId, jobId: { $in: jobIds } }),
       SystemFlag.countDocuments({ orgId, 'payload.jobId': { $in: jobIdStrings } }),
       Challan.countDocuments({ orgId, 'lines.jobId': { $in: jobIds } }),
     ])
-  return { jobs, tasks, subLots, packTallies, millRuns, ledgers, flags, challans }
+  return { jobs, tasks, subLots, packTallies, millRuns, ledgers, rawLedgers, flags, challans }
 }
 
 export async function purgeTestData(
@@ -58,13 +60,14 @@ export async function purgeTestData(
   // jobIds are already captured, so deletion order does not affect correctness. Everything below is
   // hard-scoped to test jobs (by _id/jobId/payload.jobId/lines.jobId) — master/config data is never
   // in scope. A ledger/flag/challan only goes if it belongs to a test job.
-  const [jobR, taskR, subLotR, tallyR, millRunR, ledgerR, flagR, challanR] = await Promise.all([
+  const [jobR, taskR, subLotR, tallyR, millRunR, ledgerR, rawLedgerR, flagR, challanR] = await Promise.all([
     ProductionJob.deleteMany({ orgId, _id: { $in: jobIds }, isTest: true }),
     Task.deleteMany({ orgId, jobId: { $in: jobIds } }),
     SubLot.deleteMany({ orgId, jobId: { $in: jobIds } }),
     PackTally.deleteMany({ orgId, jobId: { $in: jobIds } }),
     MillRun.deleteMany({ orgId, jobId: { $in: jobIds } }),
     MaterialLedger.deleteMany({ orgId, jobId: { $in: jobIds } }),
+    RawMaterialLedger.deleteMany({ orgId, jobId: { $in: jobIds } }),
     SystemFlag.deleteMany({ orgId, 'payload.jobId': { $in: jobIdStrings } }),
     Challan.deleteMany({ orgId, 'lines.jobId': { $in: jobIds } }),
   ])
@@ -73,8 +76,8 @@ export async function purgeTestData(
     jobs: jobR.deletedCount ?? 0, tasks: taskR.deletedCount ?? 0,
     subLots: subLotR.deletedCount ?? 0, packTallies: tallyR.deletedCount ?? 0,
     millRuns: millRunR.deletedCount ?? 0,
-    ledgers: ledgerR.deletedCount ?? 0, flags: flagR.deletedCount ?? 0,
-    challans: challanR.deletedCount ?? 0,
+    ledgers: ledgerR.deletedCount ?? 0, rawLedgers: rawLedgerR.deletedCount ?? 0,
+    flags: flagR.deletedCount ?? 0, challans: challanR.deletedCount ?? 0,
   }
   return { counts, taskIds, millRunIds }
 }

@@ -10,6 +10,7 @@ import MillRun from './models/MillRun'
 import PackingMaterial from './models/PackingMaterial'
 import MaterialBom from './models/MaterialBom'
 import MaterialLedger from './models/MaterialLedger'
+import RawMaterialLedger from './models/RawMaterialLedger'
 import Vendor from './models/Vendor'
 import StockAdjustment from './models/StockAdjustment'
 import SystemFlag from './models/SystemFlag'
@@ -29,7 +30,8 @@ async function wipe() {
     SubLot.deleteMany({ orgId: ORG }), PackTally.deleteMany({ orgId: ORG }),
     MillRun.deleteMany({ orgId: ORG }),
     PackingMaterial.deleteMany({ orgId: ORG }), MaterialBom.deleteMany({ orgId: ORG }),
-    MaterialLedger.deleteMany({ orgId: ORG }), Vendor.deleteMany({ orgId: ORG }),
+    MaterialLedger.deleteMany({ orgId: ORG }), RawMaterialLedger.deleteMany({ orgId: ORG }),
+    Vendor.deleteMany({ orgId: ORG }),
     StockAdjustment.deleteMany({ orgId: ORG }), SystemFlag.deleteMany({ orgId: ORG }),
     Challan.deleteMany({ orgId: ORG }),
     PoDraft.deleteMany({ orgId: ORG }), MaterialPO.deleteMany({ orgId: ORG }),
@@ -51,6 +53,8 @@ test('purge isolation: test production run swept, master/config + real data surv
   await PackTally.create({ orgId: ORG, jobId: tjId, taskType: 'packer_fill_pouches', count: 10, addedBy: 'qa' })
   const tMillRun = await MillRun.create({ orgId: ORG, jobId: tjId, equipmentId: new mongoose.Types.ObjectId(), millNumber: 1, status: 'running', createdBy: 'qa' })
   await MaterialLedger.create({ orgId: ORG, materialId: new mongoose.Types.ObjectId(), delta: -10, reason: 'consumption', jobId: tjId, createdBy: 'qa' })  // runtime consumption → job-linked, purged
+  const rawMatId = new mongoose.Types.ObjectId()
+  await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: rawMatId, lotId: 'LOT-TEST-1', delta: -5, reason: 'consumption', jobId: tjId, createdBy: 'qa' })  // milling consumption → job-linked, purged
   await SystemFlag.create({ orgId: ORG, type: 'packing_leftover', message: 'leftover', source: 'packing', payload: { jobId: String(tjId) } })
   await Challan.create({ orgId: ORG, clientGstin: 'GST-TEST', createdBy: 'qa', lines: [{ jobId: tjId, dispatchedUnits: 5 }] })  // dispatch for the test job → purged
 
@@ -73,6 +77,7 @@ test('purge isolation: test production run swept, master/config + real data surv
   const realJob = await ProductionJob.create({ orgId: ORG, product: 'Real', productCategory: 'flour',
     qty: 1, unit: 'kg', deliveryDeadline: new Date(), grainVariety: 'ragi', createdBy: 'qa', isTest: false })
   await Task.create({ orgId: ORG, jobId: realJob._id, taskType: 'miller_setup', roleRequired: 'miller', sequence: 1 })
+  const survRawLedger = await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: rawMatId, lotId: 'LOT-REAL-1', delta: -3, reason: 'consumption', jobId: realJob._id, createdBy: 'qa' })  // real job → must survive
 
   // ---- STATS reflect ONLY the test production run ----
   const stats = await getTestDataStats(ORG)
@@ -82,6 +87,7 @@ test('purge isolation: test production run swept, master/config + real data surv
   assert.equal(stats.packTallies, 1, 'packTallies')
   assert.equal(stats.millRuns, 1, 'millRuns')
   assert.equal(stats.ledgers, 1, 'ledgers (job-linked consumption only; opening-stock ledger excluded)')
+  assert.equal(stats.rawLedgers, 1, 'rawLedgers (milling consumption row for test job only)')
   assert.equal(stats.flags, 1, 'flags')
   assert.equal(stats.challans, 1, 'challans')
 
@@ -93,6 +99,7 @@ test('purge isolation: test production run swept, master/config + real data surv
   assert.equal(counts.packTallies, 1, 'purged packTallies')
   assert.equal(counts.millRuns, 1, 'purged millRuns')
   assert.equal(counts.ledgers, 1, 'purged ledgers')
+  assert.equal(counts.rawLedgers, 1, 'purged rawLedgers')
   assert.equal(counts.flags, 1, 'purged flags')
   assert.equal(counts.challans, 1, 'purged challans')
   assert.equal(taskIds.length, 1, 'taskIds returned for timer cleanup')
@@ -105,6 +112,7 @@ test('purge isolation: test production run swept, master/config + real data surv
   assert.equal(await PackTally.countDocuments({ orgId: ORG, jobId: tjId }), 0, 'tallies gone')
   assert.equal(await MillRun.countDocuments({ orgId: ORG, jobId: tjId }), 0, 'mill runs gone')
   assert.equal(await MaterialLedger.countDocuments({ orgId: ORG, jobId: tjId }), 0, 'job-linked ledger gone')
+  assert.equal(await RawMaterialLedger.countDocuments({ orgId: ORG, jobId: tjId }), 0, 'job-linked rawLedger gone')
   assert.equal(await SystemFlag.countDocuments({ orgId: ORG, 'payload.jobId': String(tjId) }), 0, 'flags gone')
   assert.equal(await Challan.countDocuments({ orgId: ORG, 'lines.jobId': tjId }), 0, 'test-job challan gone')
 
@@ -123,4 +131,5 @@ test('purge isolation: test production run swept, master/config + real data surv
   // ---- REAL DATA survives ----
   assert.equal(await ProductionJob.countDocuments({ orgId: ORG, _id: realJob._id }), 1, 'real job survives')
   assert.equal(await Task.countDocuments({ orgId: ORG, jobId: realJob._id }), 1, 'real task survives')
+  assert.equal(await RawMaterialLedger.countDocuments({ orgId: ORG, _id: survRawLedger._id }), 1, 'real-job rawLedger survives')
 })
