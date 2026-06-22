@@ -69,7 +69,7 @@ export default function VendorInvoiceReviewPage() {
     try {
       const r = await confirmInvoice(id)
       alert(`${r.materials} materials, ${r.lots} lots created → lots are pending QC`)
-      nav('/raw-materials/lots?status=quarantined')
+      nav('/raw-materials')
     } catch {
       setErr("Couldn't confirm invoice — check the backend connection.")
     } finally {
