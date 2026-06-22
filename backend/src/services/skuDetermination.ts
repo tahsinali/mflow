@@ -49,7 +49,7 @@ export async function proposeMapping(description: string): Promise<ProposedMappi
 Return ONLY a JSON object: {"grainVariety": string|null, "productLabel": string, "productionMode": "in_house"|"outsourced"|"repack"}.
 Rules:
 - grainVariety = the milled grain, lowercase hyphenated (e.g. "sharbati","ragi","khapli","wheat","bajra","jowar","multigrain","besan","maida","sooji"); null for non-milled items.
-- productionMode: "in_house" for milled atta/flour we grind; "outsourced" for ground spices (haldi/turmeric, chili, coriander/dhaniya, garam masala) a vendor grinds; "repack" for bought-and-repacked items we only carton (makhana, sattu, chilla/pancake mixes).
+- productionMode: "in_house" for atta/flour and mixes we mill/make ourselves (incl. sattu, besan, chilla/pancake mixes); "repack" for bulk goods received loose and repacked in-house — ground spices (haldi/turmeric, chili, coriander/dhaniya, garam masala, cumin/jeera, sabudana); "outsourced" for finished goods bought already packed and only resold (makhana).
 - productLabel = a short clean name, e.g. "Sharbati Atta".
 PO line description (may be garbled): "${description.replace(/"/g, "'")}"`
 
