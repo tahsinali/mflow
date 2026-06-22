@@ -1,0 +1,51 @@
+name: CI
+
+# Gate every PR to main (and pushes to main) on a green backend typecheck + test
+# suite — including the L2 route-contract layer — and a frontend lint + build.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  backend:
+    name: backend — typecheck + tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Tests (L0–L2, in-memory Mongo)
+        run: npm test
+        env:
+          NODE_ENV: test
+
+  frontend:
+    name: frontend — build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # `tsc -b` here is the real deploy gate (catches errors `tsc --noEmit` misses — see CLAUDE.md).
+      - name: Build (tsc -b + vite)
+        run: npm run build
+      # NOTE: `npm run lint` is intentionally NOT gated yet — main currently has a backlog of
+      # ~49 eslint errors (react-hooks/purity etc.). Add a `lint` step here once that's cleared.
