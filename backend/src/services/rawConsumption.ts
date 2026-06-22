@@ -72,7 +72,7 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
 
   const job = await ProductionJob.findOne({ _id: jobId, orgId }).select('milledTotalKg grainVariety productionMode').lean()
   if (!job) return
-  const mode = (job.productionMode as string) ?? 'in_house'
+  const mode = job.productionMode as string | undefined
   if (mode !== 'in_house') return
   const milledTotalKg = Number(job.milledTotalKg)
   if (!Number.isFinite(milledTotalKg) || milledTotalKg <= 0) return

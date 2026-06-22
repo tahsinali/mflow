@@ -1,6 +1,5 @@
 import { test } from 'vitest'
 import assert from 'assert'
-import mongoose from 'mongoose'
 import { connectDB } from './db'
 import RawMaterial from './models/RawMaterial'
 import GrainLot from './models/GrainLot'
@@ -93,4 +92,40 @@ test('single with wrong declared-lot count emits a discrepancy flag and debits n
   assert.ok(flag, 'expected a stock_discrepancy flag')
   assert.equal(flag!.source, 'consumption')
   assert.equal(flag!.severity, 'warning')
+})
+
+test('over-consumption: debits -100, exhausts lot, emits stock_discrepancy flag when lot goes negative', async () => {
+  await connectDB()
+  const orgId = 'qa-c4-overcons'
+  const rmId = await seedLot(orgId, 'ragi', 'GRN-RAGI-OC1', 50) // only 50 kg on hand
+  const job = await seedJob(orgId, 'ragi', 100, [{ lotId: 'GRN-RAGI-OC1', rawMaterialId: String(rmId) }])
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].delta, -100)
+  const lot = await GrainLot.findOne({ orgId, lotId: 'GRN-RAGI-OC1' }).lean()
+  assert.equal(lot!.status, 'exhausted')
+  const flag = await SystemFlag.findOne({ orgId, type: 'stock_discrepancy', 'payload.jobId': String(job._id) }).lean()
+  assert.ok(flag, 'expected a stock_discrepancy flag for over-consumption')
+})
+
+test('non-in_house (outsourced): consumeInHouseMilling is a no-op — zero consumption rows', async () => {
+  await connectDB()
+  const orgId = 'qa-c4-outsourced'
+  const rmId = await seedLot(orgId, 'ragi', 'GRN-RAGI-OUT1', 200)
+  const job = await ProductionJob.create({
+    orgId, product: 'ragi', grainVariety: 'ragi', productionMode: 'outsourced', milledTotalKg: 100,
+    createdBy: 'qa', productCategory: 'flour', qty: 100,
+    deliveryDeadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  })
+  await Task.create({ orgId, jobId: job._id, taskType: 'qm_grain_inspection', roleRequired: 'quality_manager', sequence: 2, status: 'done', completionData: { declaredLots: [{ lotId: 'GRN-RAGI-OUT1', rawMaterialId: String(rmId) }] } })
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  assert.equal(rows.length, 0)
 })
