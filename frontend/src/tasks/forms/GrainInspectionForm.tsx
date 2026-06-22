@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import type { TaskFormProps } from '../types'
 import NumberField from '../fields/NumberField'
 import { priorBag, priorNum, priorEnum } from './prior'
+import { getLots } from '../../rawmaterials/api'
+import type { GrainLot } from '../../rawmaterials/api'
 
 type Num = number | ''
 const NUM_KEYS = ['moisture', 'foreignMatter', 'broken', 'liveInsects', 'weevilled', 'admixture', 'discoloured', 'bulkDensity'] as const
@@ -11,6 +13,17 @@ const SENSORY: [string, string][] = [
   ['mold', 'Visible mold'], ['weevils', 'Weevils'], ['infestation', 'Infestation'],
   ['chalkage', 'Chalkage'], ['brokenKernels', 'Broken kernels'], ['tunneling', 'Excessive tunneling'],
 ]
+
+interface LotRow { id: string; lotId: string }
+
+function restoreLotRows(prior: Record<string, unknown>): LotRow[] {
+  const raw = prior.declaredLots
+  if (!Array.isArray(raw) || raw.length === 0) return [{ id: crypto.randomUUID(), lotId: '' }]
+  const rows = (raw as { lotId?: unknown }[])
+    .map(d => ({ id: crypto.randomUUID(), lotId: String(d.lotId ?? '') }))
+    .filter(r => r.lotId)
+  return rows.length > 0 ? rows : [{ id: crypto.randomUUID(), lotId: '' }]
+}
 
 export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
@@ -24,6 +37,16 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const set = (k: string) => (val: Num) => setV(prev => ({ ...prev, [k]: val }))
   const setSens = (k: string, val: boolean) => setSensory(prev => ({ ...prev, [k]: val }))
 
+  // Lot declaration state
+  const [openLots, setOpenLots] = useState<GrainLot[]>([])
+  const [lotRows, setLotRows] = useState<LotRow[]>(() => restoreLotRows(prior))
+  const fetchedRef = useRef(false)
+  useEffect(() => {
+    if (fetchedRef.current) return
+    fetchedRef.current = true
+    getLots('open').then(r => setOpenLots(r.items)).catch(() => { /* non-blocking */ })
+  }, [])
+
   const fields: [string, string][] = [
     ['moisture', 'Moisture %'], ['foreignMatter', 'Foreign matter %'],
     ['broken', 'Broken / damaged %'], ['liveInsects', 'Live insects (count)'],
@@ -31,10 +54,22 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
     ['discoloured', 'Discoloured %'], ['bulkDensity', 'Bulk density (kg/L)'],
   ]
 
+  const addLotRow = () => setLotRows(prev => [...prev, { id: crypto.randomUUID(), lotId: '' }])
+  const removeLotRow = (id: string) => setLotRows(prev => prev.length > 1 ? prev.filter(r => r.id !== id) : prev)
+  const setLotRowValue = (id: string, lotId: string) => setLotRows(prev => prev.map(r => r.id === id ? { ...r, lotId } : r))
+
   const submit = () => {
     if (!result) return
     const nums = Object.fromEntries(Object.entries(v).map(([k, val]) => [k, val === '' ? null : val]))
-    onSubmit({ ...nums, odour, sensory, result, method: 'grain_inspection_form' })
+    const lotMap = new Map(openLots.map(l => [l.lotId, l]))
+    const declaredLots = lotRows
+      .filter(r => r.lotId)
+      .map(r => {
+        const lot = lotMap.get(r.lotId)
+        return lot ? { lotId: lot.lotId, rawMaterialId: String(lot.rawMaterialId) } : null
+      })
+      .filter((d): d is { lotId: string; rawMaterialId: string } => d !== null)
+    onSubmit({ ...nums, odour, sensory, result, method: 'grain_inspection_form', declaredLots })
   }
 
   const seg = (active: boolean, red?: boolean) =>
@@ -77,6 +112,36 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
           <button type="button" onClick={() => setResult('pass')} className={seg(result === 'pass')}>✓ Pass</button>
           <button type="button" onClick={() => setResult('fail')} className={seg(result === 'fail', true)}>✕ Reject</button>
         </div>
+      </div>
+      <div>
+        <p className="text-xs text-gray-600 mb-1">Lots milled</p>
+        <div className="space-y-1.5">
+          {lotRows.map((row, idx) => (
+            <div key={row.id} className="flex items-center gap-2">
+              <select
+                value={row.lotId}
+                onChange={e => setLotRowValue(row.id, e.target.value)}
+                className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+              >
+                <option value="">— select lot —</option>
+                {openLots.map(l => (
+                  <option key={l._id} value={l.lotId}>
+                    {l.lotId}{l.materialName && l.materialName !== '—' ? ` · ${l.materialName}` : ''}{l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
+                  </option>
+                ))}
+              </select>
+              {lotRows.length > 1 && (
+                <button type="button" onClick={() => removeLotRow(row.id)}
+                  className="text-gray-400 hover:text-red-500 text-lg leading-none shrink-0">×</button>
+              )}
+              {idx === lotRows.length - 1 && (
+                <button type="button" onClick={addLotRow}
+                  className="text-green-600 hover:text-green-700 text-lg leading-none shrink-0">+</button>
+              )}
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-gray-400 mt-1">Single-grain milling: one lot. Blend: one per component. Unmatched lots are flagged.</p>
       </div>
       {result === 'fail' && <p className="text-xs text-red-600">Submitting will quarantine the lot (qc_hold) and halt the chain.</p>}
       <button onClick={submit} disabled={loading || !result}
