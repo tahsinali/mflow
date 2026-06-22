@@ -133,14 +133,25 @@ export default function RawMaterialsConfigPage() {
               {editing === m._id ? (
                 <div className="space-y-2">
                   <div className="grid grid-cols-3 gap-2">
-                    <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
-                      placeholder="Name" className="border border-gray-200 rounded-lg px-2 py-2 text-sm col-span-3" />
-                    <input type="number" value={editForm.unitCost ?? 0} onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
-                      placeholder="Unit cost" className="border border-gray-200 rounded-lg px-2 py-2 text-sm" />
-                    <input value={editForm.hsn ?? ''} onChange={e => setEditForm(f => ({ ...f, hsn: e.target.value }))}
-                      placeholder="HSN" className="border border-gray-200 rounded-lg px-2 py-2 text-sm" />
-                    <input type="number" value={editForm.gstRate ?? 0} onChange={e => setEditForm(f => ({ ...f, gstRate: Number(e.target.value) }))}
-                      placeholder="GST %" className="border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+                    <label className="text-xs text-gray-500 col-span-3">Name
+                      <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    <label className="text-xs text-gray-500">Unit cost ₹
+                      <input type="number" value={editForm.unitCost ?? 0} onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    <label className="text-xs text-gray-500">HSN
+                      <input value={editForm.hsn ?? ''} onChange={e => setEditForm(f => ({ ...f, hsn: e.target.value }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    <label className="text-xs text-gray-500">GST %
+                      <input type="number" value={editForm.gstRate ?? 0} onChange={e => setEditForm(f => ({ ...f, gstRate: Number(e.target.value) }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const).map(k => (
+                      <label key={k} className="text-xs text-gray-500">{THRESHOLD_LABELS[k]}
+                        <input type="number" min={0} value={editForm[k] ?? 0} onChange={e => setEditForm(f => ({ ...f, [k]: Number(e.target.value) }))}
+                          className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    ))}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button onClick={() => saveEdit(m._id)} className="bg-blue-600 text-white rounded-lg py-2 text-sm">Save</button>
