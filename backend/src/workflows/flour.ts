@@ -50,27 +50,39 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'dispatcher_dispatch', roleRequired: 'dispatcher', sequence: 28, dependsOn: ['packer_box_and_carton'], displayName: 'Dispatch', stage: 'dispatch' },
 ]
 
-// Outsourced flow: vendor delivers ready-to-pack flour, so milling/sieving/grain-inspection are
-// bypassed. Reuses the packing+dispatch slice (DRY) behind two inbound steps; the only rewire is
-// batch code now following the incoming-goods check instead of the (absent) intermediate check.
+// Goods received from a vendor share two inbound steps: a receive (which records the goods into the
+// variety's intermediate-goods stock) + an incoming-goods QC inspection. Catching vendor quality
+// issues AT RECEIPT is deliberate — issues raised later won't be honored by the vendor.
+const INBOUND_STEPS: TaskTemplate[] = [
+  { taskType: 'inventory_receive_goods', roleRequired: 'inventory_manager', sequence: 1, dependsOn: [], displayName: 'Receive Goods', stage: 'inbound' },
+  { taskType: 'qm_incoming_goods_check', roleRequired: 'quality_manager', sequence: 2, dependsOn: ['inventory_receive_goods'], displayName: 'Incoming Goods Inspection', stage: 'inbound' },
+]
+
 const PACKING_AND_DISPATCH = flourWorkflow.filter(t => t.stage === 'packing' || t.stage === 'dispatch')
 
-export const outsourcedWorkflow: TaskTemplate[] = [
-  { taskType: 'inventory_receive_goods', roleRequired: 'inventory_manager', sequence: 1, dependsOn: [], displayName: 'Receive Outsourced Goods', stage: 'inbound' },
-  { taskType: 'qm_incoming_goods_check', roleRequired: 'quality_manager', sequence: 2, dependsOn: ['inventory_receive_goods'], displayName: 'Incoming Goods Inspection', stage: 'inbound' },
+// Repack: vendor delivers BULK intermediate goods (e.g. loose spices) that the floor repacks in
+// house. Receive + incoming QC, then the full packing line (batch code → fill → seal → metal → QC2
+// → carton) → dispatch. No grain inspection / milling / sieving. Batch code is rewired to follow
+// the incoming-goods check (there is no in-house intermediate moisture gate in this graph). The
+// fill step (packer_fill_pouches) is where the variety stock is drawn down (M5 Slice 4b).
+export const repackWorkflow: TaskTemplate[] = [
+  ...INBOUND_STEPS,
   ...PACKING_AND_DISPATCH.map(t =>
     t.taskType === 'qm_release_batch_code' ? { ...t, dependsOn: ['qm_incoming_goods_check'] } : t),
 ]
 
-// Repack: vendor delivers already-packed pouches; the floor does only a light receive + incoming
-// QC, then carton + dispatch. Reuses the inbound steps + the box/dispatch tail.
-const INBOUND_STEPS = outsourcedWorkflow.filter(t => t.stage === 'inbound')
+// Outsourced: vendor delivers already-packed, sealed FINISHED goods (e.g. makhana) that are only
+// QC'd and resold. Receive + incoming QC at intake, then the final QC Gate 2, then carton +
+// dispatch. No packing line (goods arrive filled & sealed). QC Gate 2 is rewired to follow the
+// incoming check; carton follows QC Gate 2. Dispatch is where the variety stock is drawn down (4b).
+const QC_GATE_2 = flourWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
 const BOX_CARTON = flourWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
 const DISPATCH_TASK = flourWorkflow.find(t => t.taskType === 'dispatcher_dispatch')!
 
-export const repackWorkflow: TaskTemplate[] = [
+export const outsourcedWorkflow: TaskTemplate[] = [
   ...INBOUND_STEPS,
-  { ...BOX_CARTON, dependsOn: ['qm_incoming_goods_check'] }, // carton follows the incoming check
+  { ...QC_GATE_2, dependsOn: ['qm_incoming_goods_check'] },
+  { ...BOX_CARTON, dependsOn: ['qm_qc_gate_2'] },
   { ...DISPATCH_TASK }, // already depends on packer_box_and_carton
 ]
 

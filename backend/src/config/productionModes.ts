@@ -8,12 +8,14 @@ import type { ProductionMode } from '../workflows/flour'
 // else in_house). Edit + redeploy to change a product's mode; per-SKU overrides remain available
 // live in the SKU Catalog UI (/sku-catalog).
 //
-// Current policy (2026-06-17): only Makhana is repacked; spices are outsourced; everything else
-// (attas, besan, sattu, chilla/pancake mixes) is milled in-house.
+// Current policy (2026-06-22): Makhana is bought already-packed & resold → outsourced (lean: receive
+// → QC → carton → dispatch, no packing line). Spices arrive in BULK and are repacked in-house →
+// repack (full packing line: batch code → fill → seal → … → dispatch). Everything else (attas,
+// besan, sattu, chilla/pancake mixes) is milled in-house. See workflows/flour.ts for each graph.
 export const MODE_RULES: { mode: ProductionMode; keywords: string[] }[] = [
-  { mode: 'repack', keywords: ['makhana'] },
+  { mode: 'outsourced', keywords: ['makhana'] },
   {
-    mode: 'outsourced',
+    mode: 'repack',
     keywords: [
       'haldi', 'turmeric',
       'coriander', 'dhaniya',

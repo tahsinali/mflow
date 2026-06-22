@@ -26,7 +26,7 @@ function nextStepMessage(completedRole?: string, nextRoles?: string[]): string {
 
 export const TASK_DISPLAY: Record<string, string> = {
   qm_grain_inspection: 'Grain Inspection',
-  inventory_receive_goods: 'Receive Outsourced Goods',
+  inventory_receive_goods: 'Receive Goods',
   qm_incoming_goods_check: 'Incoming Goods Inspection',
   miller_milling: 'Milling',
   miller_mill_setup: 'Mill Setup',

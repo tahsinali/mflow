@@ -26,8 +26,8 @@ export default function CreateJobPage() {
 
   useEffect(() => { apiGet<ProductConfig[]>('/product-config').then(setConfigs).catch(() => {}) }, [])
 
-  // Production mode follows the category default (spice → outsourced) until the user changes it.
-  useEffect(() => { if (!modeTouched) setProdMode(productCategory === 'spice' ? 'outsourced' : 'in_house') }, [productCategory, modeTouched])
+  // Production mode follows the category default (spice → repack) until the user changes it.
+  useEffect(() => { if (!modeTouched) setProdMode(productCategory === 'spice' ? 'repack' : 'in_house') }, [productCategory, modeTouched])
 
   const qty = useMemo(() => {
     const u = Number(targetUnits), g = Number(packSizeGrams)
@@ -116,8 +116,8 @@ export default function CreateJobPage() {
         <div className="grid grid-cols-3 gap-2">
           {([
             ['in_house', 'In-house', 'mill → sieve → pack'],
-            ['outsourced', 'Outsourced', 'receive → QC → pack'],
-            ['repack', 'Repack', 'receive → QC → carton'],
+            ['outsourced', 'Outsourced', 'receive → QC → carton'],
+            ['repack', 'Repack', 'receive → QC → pack'],
           ] as const).map(([m, label, sub]) => (
             <button key={m} type="button" onClick={() => { setModeTouched(true); setProdMode(m) }}
               className={`rounded-lg border p-2 text-center ${productionMode === m
@@ -130,9 +130,9 @@ export default function CreateJobPage() {
         </div>
         <p className="text-xs text-gray-500">
           {productionMode === 'in_house' && 'Full in-house milling → sieving → packing → dispatch.'}
-          {productionMode === 'outsourced' && 'Vendor mills + sieves; floor does receive → incoming QC → pack → dispatch.'}
-          {productionMode === 'repack' && 'Vendor delivers sealed pouches; floor only does light receive + QC → carton → dispatch.'}
-          {productCategory === 'spice' && !modeTouched && ' (spice defaults to outsourced)'}
+          {productionMode === 'outsourced' && 'Vendor delivers sealed finished goods; floor does receive → incoming QC → QC Gate 2 → carton → dispatch.'}
+          {productionMode === 'repack' && 'Vendor delivers bulk goods; floor does receive → incoming QC → full packing line (batch code → fill → seal → … ) → dispatch.'}
+          {productCategory === 'spice' && !modeTouched && ' (spice defaults to repack)'}
         </p>
       </div>
 

@@ -66,11 +66,11 @@ router.post('/', requireAuth, async (req, res) => {
     const isTest = (org?.settings?.mode ?? 'pilot') === 'pilot'
 
     // Resolve production mode: explicit productionMode wins; else the legacy outsourced boolean;
-    // else default by category (spice → outsourced, flour/mix → in-house).
+    // else default by category (spice → repack (bulk spice repacked in-house), flour/mix → in-house).
     const resolvedMode: 'in_house' | 'outsourced' | 'repack' =
       productionMode
       ?? (outsourced === true ? 'outsourced' : outsourced === false ? 'in_house'
-          : productCategory === 'spice' ? 'outsourced' : 'in_house')
+          : productCategory === 'spice' ? 'repack' : 'in_house')
 
     const shortId = await assignShortId(res.locals.orgId, grainVariety)
     const job = await ProductionJob.create({

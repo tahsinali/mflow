@@ -2,18 +2,44 @@ import { test } from 'vitest'
 import assert from 'assert'
 import { workflowFor, flourWorkflow, outsourcedWorkflow, repackWorkflow } from './workflows/flour'
 
-test('workflow selection and repack shape', () => {
+test('workflow selection', () => {
   // Mode selects the right template.
   assert.strictEqual(workflowFor('in_house'), flourWorkflow)
   assert.strictEqual(workflowFor('outsourced'), outsourcedWorkflow)
   assert.strictEqual(workflowFor('repack'), repackWorkflow)
+})
 
-  // Repack shape: light receive + incoming QC → carton → dispatch (no mill/sieve/pack-fill).
+test('repack = bulk intermediate goods received + full packing line (incl. fill)', () => {
+  // Receive + incoming QC, then the full packing line (batch code → fill → seal → metal → QC2 →
+  // carton) → dispatch. No grain inspection / milling / sieving. Fill is the future debit point.
   assert.deepEqual(
     repackWorkflow.map(t => t.taskType),
-    ['inventory_receive_goods', 'qm_incoming_goods_check', 'packer_box_and_carton', 'dispatcher_dispatch'],
+    [
+      'inventory_receive_goods', 'qm_incoming_goods_check',
+      'qm_release_batch_code',
+      'packer_print_sample_pouches', 'packer_upload_sample_photo', 'qm_review_batch_code_photo',
+      'packer_code_all_pouches', 'packer_fill_pouches', 'packer_seal_pouches',
+      'qm_metal_detection', 'qm_qc_gate_2', 'packer_box_and_carton', 'dispatcher_dispatch',
+    ],
   )
-  // Carton is rewired to follow the incoming-goods check.
-  const carton = repackWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
-  assert.deepEqual(carton.dependsOn, ['qm_incoming_goods_check'])
+  // Filling exists (the whole point of repack) and batch code follows the incoming-goods check.
+  assert.ok(repackWorkflow.some(t => t.taskType === 'packer_fill_pouches'))
+  const code = repackWorkflow.find(t => t.taskType === 'qm_release_batch_code')!
+  assert.deepEqual(code.dependsOn, ['qm_incoming_goods_check'])
+})
+
+test('outsourced = finished sealed goods received → QC Gate 2 → carton → dispatch', () => {
+  // Receive + incoming QC (catch vendor issues at receipt), final QC Gate 2, then carton + dispatch.
+  // No packing line (goods arrive already filled & sealed). Dispatch is the future debit point.
+  assert.deepEqual(
+    outsourcedWorkflow.map(t => t.taskType),
+    ['inventory_receive_goods', 'qm_incoming_goods_check', 'qm_qc_gate_2', 'packer_box_and_carton', 'dispatcher_dispatch'],
+  )
+  // No filling/milling/sieving on already-finished goods.
+  assert.ok(!outsourcedWorkflow.some(t => ['packer_fill_pouches', 'miller_milling', 'siever_sieve_run'].includes(t.taskType)))
+  // QC Gate 2 rewired to follow the incoming check; carton follows QC Gate 2.
+  const gate2 = outsourcedWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
+  assert.deepEqual(gate2.dependsOn, ['qm_incoming_goods_check'])
+  const carton = outsourcedWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
+  assert.deepEqual(carton.dependsOn, ['qm_qc_gate_2'])
 })
