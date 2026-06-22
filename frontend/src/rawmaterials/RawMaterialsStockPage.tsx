@@ -50,8 +50,30 @@ export default function RawMaterialsStockPage() {
       await load()
     } catch { setErr("Couldn't record inwarding — check your permissions.") } finally { setSaving(false) }
   }
-  const onClose = async (id: string) => { try { await closeLot(id, 'manual close'); await load() } catch { setErr("Couldn't close lot.") } }
-  const onDispose = async (id: string, d: 'release' | 'reject') => { try { await disposeQuarantine(id, d); await load() } catch { setErr("Couldn't update lot.") } }
+  const onClose = async (id: string) => {
+    setErr(null)
+    setSaving(true)
+    try {
+      await closeLot(id, 'manual close')
+      await load()
+    } catch {
+      setErr("Couldn't close lot.")
+    } finally {
+      setSaving(false)
+    }
+  }
+  const onDispose = async (id: string, d: 'release' | 'reject') => {
+    setErr(null)
+    setSaving(true)
+    try {
+      await disposeQuarantine(id, d)
+      await load()
+    } catch {
+      setErr("Couldn't update lot.")
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
@@ -127,12 +149,12 @@ export default function RawMaterialsStockPage() {
             <div className="flex items-center gap-2">
               <LotPill status={l.status} />
               {l.status === 'open' && (
-                <button onClick={() => onClose(l._id)} className="text-xs text-red-600">Close</button>
+                <button onClick={() => onClose(l._id)} disabled={saving} className="text-xs text-red-600 disabled:opacity-40">Close</button>
               )}
               {l.status === 'quarantined' && (
                 <>
-                  <button onClick={() => onDispose(l._id, 'release')} className="text-xs text-green-700">Release</button>
-                  <button onClick={() => onDispose(l._id, 'reject')} className="text-xs text-red-600">Reject</button>
+                  <button onClick={() => onDispose(l._id, 'release')} disabled={saving} className="text-xs text-green-700 disabled:opacity-40">Release</button>
+                  <button onClick={() => onDispose(l._id, 'reject')} disabled={saving} className="text-xs text-red-600 disabled:opacity-40">Reject</button>
                 </>
               )}
             </div>
