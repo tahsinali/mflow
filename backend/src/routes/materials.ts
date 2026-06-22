@@ -48,6 +48,7 @@ router.post('/', requireAuth, async (req, res) => {
       tracking: b.tracking, unit: b.unit, preferredVendorId: b.preferredVendorId || undefined,
       parLevel: b.parLevel, amberThreshold: b.amberThreshold, redThreshold: b.redThreshold,
       orderMultiple: b.orderMultiple ?? 1,
+      leadTimeDays: Number(b.leadTimeDays) || 0,
     })
     res.json({ id: m._id })
   } catch (err) {
@@ -67,6 +68,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
     for (const k of ['name', 'preferredVendorId', 'parLevel', 'amberThreshold',
       'redThreshold', 'orderMultiple', 'active', 'unit'])
       if (k in b) allow[k] = b[k]
+    if ('leadTimeDays' in b) allow.leadTimeDays = Number(b.leadTimeDays)
     const updated = await PackingMaterial.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId }, allow)
     if (updated === null) return res.status(404).json({ error: 'materials_not_found' })

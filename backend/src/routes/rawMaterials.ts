@@ -53,6 +53,7 @@ router.post('/', requireAuth, async (req, res) => {
       preferredVendorId: b.preferredVendorId || undefined,
       parLevel: Number(b.parLevel) || 0, amberThreshold: Number(b.amberThreshold) || 0,
       redThreshold: Number(b.redThreshold) || 0, orderMultiple: Number(b.orderMultiple) || 1,
+      leadTimeDays: Number(b.leadTimeDays) || 0,
     })
     res.json({ id: m._id })
   } catch (err) {
@@ -75,7 +76,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
     }
     for (const k of ['category', 'unit', 'hsn', 'countryOfOrigin'])
       if (b[k] != null) set[k] = b[k]
-    for (const k of ['unitCost', 'gstRate', 'parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple'])
+    for (const k of ['unitCost', 'gstRate', 'parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'])
       if (b[k] != null) set[k] = Number(b[k])
     if (b.preferredVendorId !== undefined) set.preferredVendorId = b.preferredVendorId || undefined
     if (b.active !== undefined) set.active = !!b.active

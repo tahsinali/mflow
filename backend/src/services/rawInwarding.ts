@@ -9,7 +9,7 @@ import { lotStatusFromQc, computeRemainingByLot } from './rawStock'
 
 export interface InwardingInput {
   orgId: string; createdBy: string; rawMaterialId: string; qtyReceived: number
-  vendorId?: string; supplierBatchRef?: string
+  vendorId?: string; supplierBatchRef?: string; unitCost?: number
   qc?: { moisture?: number; foreignMatter?: number; result?: 'pass' | 'hold'; photoPath?: string }
   poId?: string; lineIndex?: number
 }
@@ -40,7 +40,7 @@ export async function recordInwarding(input: InwardingInput): Promise<InwardingR
     orgId: input.orgId, rawMaterialId: input.rawMaterialId, lotId,
     supplierBatchRef: input.supplierBatchRef || undefined,
     vendorId: input.vendorId || undefined,
-    qtyReceived: qty, status,
+    qtyReceived: qty, status, unitCost: input.unitCost,
     qc: { moisture: input.qc?.moisture, foreignMatter: input.qc?.foreignMatter,
       result, photoPath: input.qc?.photoPath || undefined },
     poId: input.poId || undefined, receivedAt: new Date(), receivedBy: input.createdBy,

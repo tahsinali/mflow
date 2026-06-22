@@ -347,7 +347,38 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   (raw + packing + conversion, traced through yield) → product profitability. Builds on the
   roll-forward costing above. Deferred from valuation v1 (Tahsin, 2026-06-22 — "B later").
 
+### Raw-material catalog hardening (added 2026-06-22)
+- [ ] **Unique `{orgId, varietyKey}` index on `RawMaterial`.** The vendor-invoice confirm route upserts new
+  materials by `{orgId, varietyKey}`; the index is currently non-unique, so a concurrent/duplicate confirm
+  can race two catalog rows for the same key (after which determination's `findOne` is ambiguous). Add a
+  `unique` compound index — but FIRST check no existing org already holds two materials sharing a
+  `varietyKey` (the index build fails otherwise; may need a dedupe migration). Surfaced by the M5 Slice 3
+  final review (the empty-`varietyKey` and identity-clobber halves were already fixed in `a08adef`).
+- [ ] **Confirm-loop retry safety.** A mid-loop throw in vendor-invoice confirm leaves orphan quarantined
+  lots for already-processed lines (draft stays `review`, so a retry re-creates lots for those lines). On
+  retry, skip lines that already have `line.lotId` set. Low impact (quarantined = no ledger, no stock leak).
+
+### Procurement / inventory alerts (added 2026-06-22)
+- [ ] **Lead-time-aware low-stock alert engine.** Each catalog item (raw + packing) now carries a
+  `leadTimeDays` field (**field shipped in M5 Slice 3, Tasks 9–10**; the engine itself is here).
+  Track **trailing-30-day usage** per material → project a **run-out date** from the burn rate →
+  subtract `leadTimeDays` to get the **order-by date**: emit a **red** alert on/after that date and an
+  **amber** a few days earlier. Surface alerts in the manager view (candidate: extend **Watchtower**'s
+  existing buffer-burn/constraint panel, or per-item badges on the stock pages). Both models already
+  hold `parLevel`/`amberThreshold`/`redThreshold`/`orderMultiple` to build on. **Blocked on Slice 4a**
+  (raw-material *consumption* ledger debits) — there is no usage rate to project from until 4a lands;
+  packing-material usage history already exists. Examples (Tahsin, 2026-06-22): Sharbati ~next-day,
+  Turmeric ~4 days, Rajgira ~10 days → same projected run-out date yields very different alert dates.
+  Needs brainstorm → spec → plan (run-out math, amber lead-days threshold, alert surfacing + dedupe).
+
 ### UI / UX gaps
+- [ ] **Form-field labels across data-entry pages (consistency pass).** Many config/data-entry forms rely on
+  placeholder-only inputs (no visible labels), which makes it hard to tell which box is which — especially once
+  a value is typed and the placeholder disappears. Labeled the **Raw Materials Config** add-form + thresholds
+  (friendly labels, not camelCase keys) and the **Vendor Invoice review** per-line fields (2026-06-22, M5 Slice 3
+  branch). Replicate the same `<label>`-wrapping pattern across the other forms: **Packing Materials Config**
+  (`MaterialsConfigPage.tsx` — incl. its own `leadTimeDays`), **Product/SKU config**, the inline-edit grids, and
+  any PO / vendor / stock-adjustment forms with bare placeholders. Audit all `placeholder=`-only inputs.
 - [x] **User accounts + role-assignment UI — SHIPPED 2026-06-19/20 (see §0).** Went beyond the original
   one-role-per-person scope to **many-to-many** (a person holds 1+ of the fixed 9 roles), with create /
   edit-roles / deactivate / password-reset, self-lockout guards, and membership gating throughout.

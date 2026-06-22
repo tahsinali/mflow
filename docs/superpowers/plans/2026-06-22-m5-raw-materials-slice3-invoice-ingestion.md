@@ -34,7 +34,12 @@ The spec describes a persistent vendor→material "learning" mapping mirroring `
 - `backend/src/routes/vendorInvoices.ts` — **create**: upload / list / get / line-edit / confirm / discard.
 - `backend/src/app.ts` — **modify**: mount at `/api/vendor-invoices`.
 - `frontend/src/rawmaterials/VendorInvoiceUploadPage.tsx`, `VendorInvoiceReviewPage.tsx`, `api.ts` — **create/modify**: mirror `po/PoUploadPage.tsx`+`po/PoReviewPage.tsx`.
-- Tests: `test-grain-lot-unitcost.ts`, `test-vendor-invoice-parse.ts`, `test-vendor-invoice-draft-model.ts`, `test-raw-material-determination.ts`, `test-vendor-invoice-routes-contract.ts`, `test-vendor-invoice-confirm.ts`.
+- Lead-time field (Tasks 9–10): `backend/src/models/RawMaterial.ts`, `backend/src/models/PackingMaterial.ts`, `backend/src/routes/rawMaterials.ts`, `backend/src/routes/materials.ts` — **modify**; `frontend/src/rawmaterials/RawMaterialsConfigPage.tsx`, `frontend/src/materials/MaterialsConfigPage.tsx` — **modify**.
+- Tests: `test-grain-lot-unitcost.ts`, `test-vendor-invoice-parse.ts`, `test-vendor-invoice-draft-model.ts`, `test-raw-material-determination.ts`, `test-vendor-invoice-routes-contract.ts`, `test-vendor-invoice-confirm.ts`, `test-lead-time-field.ts`.
+
+## Lead-time field + deferred low-stock alert engine (added 2026-06-22)
+
+Each catalog item (raw **and** packing) gains a `leadTimeDays` field: the supplier lead time used by a *future* low-stock alert engine. The engine tracks trailing-30-day usage to project a run-out date, then subtracts `leadTimeDays` to fire a **red** alert (order-by date) with an **amber** a few days earlier. **Only the field is in this slice** (Tasks 9–10) — the projection/alert engine is **deferred to its own slice** because the run-out math needs raw-material *consumption* history, which doesn't exist until Slice 4a lands. Both models already carry `parLevel`/`amberThreshold`/`redThreshold`/`orderMultiple` for the engine to build on. Tracked in `docs/superpowers/BACKLOG.md`.
 
 ---
 
@@ -770,6 +775,8 @@ git add backend/src/routes/vendorInvoices.ts backend/src/test-vendor-invoice-con
 git commit -m "feat(m5): vendor-invoice confirm — upsert materials+price + pending-QC lots with cost"
 ```
 
+> **Correction applied post-final-review (commit `a08adef`).** The Step-3 upsert above had three data-integrity bugs (caught by the whole-branch review): it (a) `$set` the `name`/`category` from the invoice on **every** confirm, clobbering an existing material's curated identity; (b) keyed the upsert off the free-text `proposedVarietyKey`, ignoring the reviewer's explicit `rawMaterialId`; (c) could upsert an empty/junk `varietyKey`. The shipped confirm route instead: when `line.rawMaterialId` is set, updates **that** material's price by `{_id, orgId}` (no upsert, no varietyKey keying); only new-material lines upsert by `{orgId, varietyKey}` with `name`/`category`/identity in **`$setOnInsert`** (price stays in `$set`, latest-invoice-wins); and a validate-before-write pre-pass returns 400 (`raw_material_not_found` / `variety_key_required`) so a rejected confirm writes nothing (all-or-nothing). Three regression tests lock this in. A `unique` `{orgId, varietyKey}` index is a BACKLOG follow-up (needs a duplicate-data check first).
+
 ---
 
 ### Task 7: Frontend API client + Vendor-Invoice upload page
@@ -869,6 +876,124 @@ git commit -m "feat(m5): vendor-invoice review page + routing + nav"
 
 ---
 
+### Task 9: `leadTimeDays` on both catalog models + route allowlists
+
+**Files:**
+- Modify: `backend/src/models/RawMaterial.ts`, `backend/src/models/PackingMaterial.ts`
+- Modify: `backend/src/routes/rawMaterials.ts` (create + patch), `backend/src/routes/materials.ts` (create + patch)
+- Test: `backend/src/test-lead-time-field.ts`
+
+**Interfaces:**
+- Produces: `RawMaterial.leadTimeDays?: number` and `PackingMaterial.leadTimeDays?: number` (both default `0`); both catalog routes accept `leadTimeDays` on create + PATCH (numeric allowlist — never `...req.body`).
+
+- [ ] **Step 1: Write the failing contract test** (PATCH persists on both models)
+
+```ts
+// backend/src/test-lead-time-field.ts
+import { test } from 'vitest'
+import assert from 'assert'
+import { connectDB } from './db'
+import { as } from './test/http'
+import RawMaterial from './models/RawMaterial'
+import PackingMaterial from './models/PackingMaterial'
+
+const INV = { roles: ['inventory_manager'], orgId: 'A' }
+
+test('raw-material PATCH persists leadTimeDays', async () => {
+  await connectDB()
+  const m = await RawMaterial.create({ orgId: 'A', name: 'Rajgira', varietyKey: 'rajgira', createdBy: 'seed' })
+  const res = await as(INV).patch(`/api/raw-materials/${m._id}`).send({ leadTimeDays: 10 })
+  assert.equal(res.status, 200)
+  const fresh = await RawMaterial.findById(m._id).lean()
+  assert.equal(fresh!.leadTimeDays, 10)
+})
+
+test('packing-material PATCH persists leadTimeDays', async () => {
+  await connectDB()
+  const m = await PackingMaterial.create({ orgId: 'A', category: 'consumable', name: 'Stitching thread', tracking: 'manual', createdBy: 'seed' })
+  const res = await as(INV).patch(`/api/materials/${m._id}`).send({ leadTimeDays: 4 })
+  assert.equal(res.status, 200)
+  const fresh = await PackingMaterial.findById(m._id).lean()
+  assert.equal(fresh!.leadTimeDays, 4)
+})
+```
+> If the route-contract harness's `as()` agent issues PATCH differently than shown, mirror however the **shipped** PATCH route-contract suites call it (the agent is supertest — `.patch(url).send(body)` is standard). Confirm the mount paths are `/api/raw-materials` and `/api/materials` in `app.ts` before running.
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `cd backend && npx vitest run src/test-lead-time-field.ts`
+Expected: FAIL — `leadTimeDays` is `undefined` (field not in schema/allowlists; stripped).
+
+- [ ] **Step 3: Add the field + thread it through both routes**
+
+In `backend/src/models/RawMaterial.ts`, add after `orderMultiple`:
+```ts
+  leadTimeDays: { type: Number, default: 0 },        // supplier lead time (days); drives the future low-stock alert lookahead
+```
+In `backend/src/models/PackingMaterial.ts`, add after `orderMultiple`:
+```ts
+  leadTimeDays: { type: Number, default: 0 },        // supplier lead time (days); drives the future low-stock alert lookahead
+```
+In `backend/src/routes/rawMaterials.ts`:
+- create (`POST /`): add to the `RawMaterial.create({...})` allowlist — `leadTimeDays: Number(b.leadTimeDays) || 0,`
+- patch (`PATCH /:id`): add `'leadTimeDays'` to the numeric key loop —
+  `for (const k of ['unitCost', 'gstRate', 'parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'])`
+
+In `backend/src/routes/materials.ts`:
+- create (`POST /`): add to the `PackingMaterial.create({...})` allowlist — `leadTimeDays: Number(b.leadTimeDays) || 0,`
+- patch (`PATCH /:id`): add `'leadTimeDays'` to the existing allowlist array (the `['name', 'preferredVendorId', 'parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'active', 'unit']` list — coerce with `Number()` like the other numeric keys there).
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `cd backend && npx vitest run src/test-lead-time-field.ts`
+Expected: PASS (2 tests). Then `cd backend && npx tsc --noEmit && npm test` — full suite green.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add backend/src/models/RawMaterial.ts backend/src/models/PackingMaterial.ts backend/src/routes/rawMaterials.ts backend/src/routes/materials.ts backend/src/test-lead-time-field.ts
+git commit -m "feat(m5): leadTimeDays on raw + packing catalog models (alert-engine prerequisite)"
+```
+
+---
+
+### Task 10: `leadTimeDays` input in both config pages
+
+**Files:**
+- Modify: `frontend/src/rawmaterials/RawMaterialsConfigPage.tsx`
+- Modify: `frontend/src/materials/MaterialsConfigPage.tsx`
+- Verify: `cd frontend && npm run build`
+
+**Interfaces:**
+- Consumes: the Task-9 routes (`leadTimeDays` accepted on create + PATCH).
+
+Both pages already render a `parLevel`/`amberThreshold`/`redThreshold`/`orderMultiple` block with form state, an `EMPTY*` const, an add payload, an edit-form initializer, and a PATCH payload. Add `leadTimeDays` alongside them in each — the field is a sibling reorder parameter, so it follows the exact same wiring.
+
+- [ ] **Step 1: `RawMaterialsConfigPage.tsx`**
+  - `interface RawMaterial`: add `leadTimeDays: number`.
+  - `EMPTY`: add `leadTimeDays: 0`.
+  - Thresholds grid: extend the mapped key array to `(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const)` (it renders one more numeric input; the `grid-cols-4` wraps cleanly).
+  - `add()` payload: add `leadTimeDays: Number(form.leadTimeDays),`.
+  - Edit initializer (the `setEditForm({ ... })` on the Edit button): add `leadTimeDays: m.leadTimeDays`.
+  - `saveEdit()` PATCH payload: add `leadTimeDays: editForm.leadTimeDays,`.
+  - Display summary line (the `par … amber … red … ×{orderMultiple}` text): append `· lead {m.leadTimeDays}d`.
+
+- [ ] **Step 2: `MaterialsConfigPage.tsx`** (packing) — mirror the same six edits: `interface Material`, `EMPTY_MATERIAL`, the add (`apiPost('/materials', …)`) payload, the edit-form initializer, the `saveEdit` (`apiPatch('/materials/${id}', …)`) payload, and a `leadTimeDays` numeric input next to the existing `parLevel`/threshold inputs (this page lists the inputs explicitly rather than mapping an array — add one more in the same shape).
+
+- [ ] **Step 3: Verify the build**
+
+Run: `cd frontend && npm run build`
+Expected: clean (`tsc -b && vite build`).
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add frontend/src/rawmaterials/RawMaterialsConfigPage.tsx frontend/src/materials/MaterialsConfigPage.tsx
+git commit -m "feat(m5): leadTimeDays input in raw + packing material config pages"
+```
+
+---
+
 ## Self-Review
 
 **1. Spec coverage** (M5 spec "Vendor-invoice ingestion" section):
@@ -879,6 +1004,7 @@ git commit -m "feat(m5): vendor-invoice review page + routing + nav"
 - Confirm: upsert material+price, create pending-QC lot + (PO link) → Task 6. ✓ (PO link deferred.)
 - `check:anthropic` reused → Global Constraints. ✓
 - Lot carries cost (for valuation) → Task 1. ✓
+- Lead-time field on raw + packing catalog (alert-engine prerequisite) → Tasks 9–10. ✓ (alert engine itself **deferred** — needs Slice 4a consumption history; see "Lead-time field" note + BACKLOG.)
 
 **2. Placeholder scan:** no TBD/TODO; every code step shows real code. FE pages reference the concrete mirror file + list exact field/endpoint differences (acceptable for a mirror; not a placeholder).
 

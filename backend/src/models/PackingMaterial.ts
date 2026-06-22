@@ -16,6 +16,7 @@ const PackingMaterialSchema = new mongoose.Schema({
   amberThreshold: { type: Number, default: 0 },
   redThreshold: { type: Number, default: 0 },
   orderMultiple: { type: Number, default: 1 },
+  leadTimeDays: { type: Number, default: 0 },        // supplier lead time (days); drives the future low-stock alert lookahead
   active: { type: Boolean, default: true },
   createdBy: { type: String, required: true },
   isTest: { type: Boolean, default: false, index: true },

@@ -4,15 +4,19 @@ import { apiGet, apiPost, apiPatch } from '../api/client'
 interface RawMaterial {
   _id: string; name: string; varietyKey: string; category: string; unit: string
   unitCost?: number; hsn?: string; gstRate?: number; countryOfOrigin?: string
-  preferredVendorId?: string; parLevel: number; amberThreshold: number; redThreshold: number; orderMultiple: number
+  preferredVendorId?: string; parLevel: number; amberThreshold: number; redThreshold: number; orderMultiple: number; leadTimeDays: number
 }
 interface Vendor { _id: string; name: string }
 
 const CATEGORIES = ['grain', 'additive', 'other'] as const
+const THRESHOLD_LABELS: Record<string, string> = {
+  parLevel: 'Par level', amberThreshold: 'Amber threshold', redThreshold: 'Red threshold',
+  orderMultiple: 'Order multiple', leadTimeDays: 'Lead time (days)',
+}
 const EMPTY = {
   name: '', varietyKey: '', category: 'grain' as typeof CATEGORIES[number], unit: 'kg',
   unitCost: '', hsn: '', gstRate: '', countryOfOrigin: 'India', preferredVendorId: '',
-  parLevel: 0, amberThreshold: 0, redThreshold: 0, orderMultiple: 1,
+  parLevel: 0, amberThreshold: 0, redThreshold: 0, orderMultiple: 1, leadTimeDays: 0,
 }
 
 export default function RawMaterialsConfigPage() {
@@ -45,6 +49,7 @@ export default function RawMaterialsConfigPage() {
         countryOfOrigin: form.countryOfOrigin.trim() || undefined, preferredVendorId: form.preferredVendorId || undefined,
         parLevel: Number(form.parLevel), amberThreshold: Number(form.amberThreshold),
         redThreshold: Number(form.redThreshold), orderMultiple: Number(form.orderMultiple),
+        leadTimeDays: Number(form.leadTimeDays),
       })
       setForm({ ...EMPTY }); await load()
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to save.') } finally { setSaving(false) }
@@ -57,6 +62,7 @@ export default function RawMaterialsConfigPage() {
         countryOfOrigin: editForm.countryOfOrigin, preferredVendorId: editForm.preferredVendorId || undefined,
         parLevel: editForm.parLevel, amberThreshold: editForm.amberThreshold,
         redThreshold: editForm.redThreshold, orderMultiple: editForm.orderMultiple,
+        leadTimeDays: editForm.leadTimeDays,
       })
       setEditing(null); setEditForm({}); await load()
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to update.') }
@@ -72,26 +78,32 @@ export default function RawMaterialsConfigPage() {
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold text-sm">Add raw material</p>
         <div className="grid grid-cols-2 gap-2">
-          <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-            placeholder="Name (e.g. Wheat Sharbati)" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input value={form.varietyKey} onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
-            placeholder="Variety key (e.g. wheat)" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <label className="text-xs text-gray-500">Name
+            <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+              placeholder="e.g. Wheat Sharbati" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="text-xs text-gray-500">Variety key
+            <input value={form.varietyKey} onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
+              placeholder="e.g. wheat" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="text-xs text-gray-500">Category
             <select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value as typeof CATEGORIES[number] }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
               {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
             </select></label>
-          <input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
-            placeholder="Unit (kg)" className="border border-gray-200 rounded-lg px-3 py-2 text-sm self-end" />
+          <label className="text-xs text-gray-500">Unit
+            <input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
+              placeholder="kg" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
         </div>
         <p className="text-xs font-medium text-gray-500 pt-1">Price catalogue</p>
         <div className="grid grid-cols-3 gap-2">
-          <input type="number" min={0} value={form.unitCost} onChange={e => setForm(f => ({ ...f, unitCost: e.target.value }))}
-            placeholder="Unit cost ₹" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input value={form.hsn} onChange={e => setForm(f => ({ ...f, hsn: e.target.value }))}
-            placeholder="HSN" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input type="number" min={0} value={form.gstRate} onChange={e => setForm(f => ({ ...f, gstRate: e.target.value }))}
-            placeholder="GST %" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <label className="text-xs text-gray-500">Unit cost ₹
+            <input type="number" min={0} value={form.unitCost} onChange={e => setForm(f => ({ ...f, unitCost: e.target.value }))}
+              placeholder="0" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="text-xs text-gray-500">HSN
+            <input value={form.hsn} onChange={e => setForm(f => ({ ...f, hsn: e.target.value }))}
+              placeholder="HSN code" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="text-xs text-gray-500">GST %
+            <input type="number" min={0} value={form.gstRate} onChange={e => setForm(f => ({ ...f, gstRate: e.target.value }))}
+              placeholder="0" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
         </div>
         <label className="text-xs text-gray-500">Preferred vendor
           <select value={form.preferredVendorId} onChange={e => setForm(f => ({ ...f, preferredVendorId: e.target.value }))}
@@ -101,8 +113,8 @@ export default function RawMaterialsConfigPage() {
           </select></label>
         <p className="text-xs font-medium text-gray-500 pt-1">Thresholds &amp; reorder</p>
         <div className="grid grid-cols-4 gap-2">
-          {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple'] as const).map(k => (
-            <label key={k} className="text-xs text-gray-500">{k}
+          {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const).map(k => (
+            <label key={k} className="text-xs text-gray-500">{THRESHOLD_LABELS[k]}
               <input type="number" min={0} value={form[k]} onChange={e => setForm(f => ({ ...f, [k]: Number(e.target.value) }))}
                 className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
           ))}
@@ -121,14 +133,25 @@ export default function RawMaterialsConfigPage() {
               {editing === m._id ? (
                 <div className="space-y-2">
                   <div className="grid grid-cols-3 gap-2">
-                    <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
-                      placeholder="Name" className="border border-gray-200 rounded-lg px-2 py-2 text-sm col-span-3" />
-                    <input type="number" value={editForm.unitCost ?? 0} onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
-                      placeholder="Unit cost" className="border border-gray-200 rounded-lg px-2 py-2 text-sm" />
-                    <input value={editForm.hsn ?? ''} onChange={e => setEditForm(f => ({ ...f, hsn: e.target.value }))}
-                      placeholder="HSN" className="border border-gray-200 rounded-lg px-2 py-2 text-sm" />
-                    <input type="number" value={editForm.gstRate ?? 0} onChange={e => setEditForm(f => ({ ...f, gstRate: Number(e.target.value) }))}
-                      placeholder="GST %" className="border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+                    <label className="text-xs text-gray-500 col-span-3">Name
+                      <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    <label className="text-xs text-gray-500">Unit cost ₹
+                      <input type="number" value={editForm.unitCost ?? 0} onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    <label className="text-xs text-gray-500">HSN
+                      <input value={editForm.hsn ?? ''} onChange={e => setEditForm(f => ({ ...f, hsn: e.target.value }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    <label className="text-xs text-gray-500">GST %
+                      <input type="number" value={editForm.gstRate ?? 0} onChange={e => setEditForm(f => ({ ...f, gstRate: Number(e.target.value) }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const).map(k => (
+                      <label key={k} className="text-xs text-gray-500">{THRESHOLD_LABELS[k]}
+                        <input type="number" min={0} value={editForm[k] ?? 0} onChange={e => setEditForm(f => ({ ...f, [k]: Number(e.target.value) }))}
+                          className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    ))}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button onClick={() => saveEdit(m._id)} className="bg-blue-600 text-white rounded-lg py-2 text-sm">Save</button>
@@ -140,9 +163,9 @@ export default function RawMaterialsConfigPage() {
                   <div>
                     <p className="text-sm font-medium text-gray-900">{m.name} <span className="text-xs text-gray-400">{m.varietyKey}</span></p>
                     <p className="text-xs text-gray-500">{m.category} · {m.unit}{m.unitCost != null && ` · ₹${m.unitCost}`}{m.gstRate != null && ` · ${m.gstRate}% GST`}{m.hsn && ` · HSN ${m.hsn}`}</p>
-                    <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple}{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
+                    <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
                   </div>
-                  <button onClick={() => { setEditing(m._id); setEditForm({ name: m.name, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple }) }}
+                  <button onClick={() => { setEditing(m._id); setEditForm({ name: m.name, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
                     className="text-xs text-blue-600 shrink-0 ml-2">Edit</button>
                 </div>
               )}
