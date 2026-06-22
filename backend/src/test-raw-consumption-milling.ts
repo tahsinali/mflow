@@ -1,5 +1,6 @@
 import { test } from 'vitest'
 import assert from 'assert'
+import mongoose from 'mongoose'
 import { connectDB } from './db'
 import RawMaterial from './models/RawMaterial'
 import GrainLot from './models/GrainLot'
@@ -7,8 +8,10 @@ import RawMaterialLedger from './models/RawMaterialLedger'
 import ProductConfig from './models/ProductConfig'
 import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
+import MillRun from './models/MillRun'
 import SystemFlag from './models/SystemFlag'
 import { consumeInHouseMilling } from './services/rawConsumption'
+import { completeTask } from './services/taskEngine'
 
 // Helper: seed a raw material + an open lot with a receipt ledger row of `qty` kg.
 async function seedLot(orgId: string, varietyKey: string, lotId: string, qty: number) {
@@ -128,4 +131,42 @@ test('non-in_house (outsourced): consumeInHouseMilling is a no-op — zero consu
 
   const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
   assert.equal(rows.length, 0)
+})
+
+test('completing miller_milling triggers consumption end-to-end', async () => {
+  await connectDB()
+  const orgId = 'qa-c5-e2e'
+  const rmId = await seedLot(orgId, 'ragi', 'GRN-E2E-1', 100)
+  const job = await ProductionJob.create({
+    orgId, product: 'ragi', grainVariety: 'ragi', productionMode: 'in_house',
+    createdBy: 'qa', productCategory: 'flour', qty: 80,
+    deliveryDeadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+  })
+  await Task.create({
+    orgId, jobId: job._id, taskType: 'qm_grain_inspection', roleRequired: 'quality_manager',
+    sequence: 2, status: 'done',
+    completionData: { declaredLots: [{ lotId: 'GRN-E2E-1', rawMaterialId: String(rmId) }] },
+  })
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 70, updatedBy: 'qa' })
+  // MillRun: status must be 'done' so completeTask passes the mill-runs guard.
+  // hopperLoads entries require sacks + kgPerSack + kg per the schema.
+  const fakeEquipmentId = new mongoose.Types.ObjectId()
+  await MillRun.create({
+    orgId, jobId: job._id, equipmentId: fakeEquipmentId, millNumber: 1,
+    status: 'done', createdBy: 'miller-uid',
+    hopperLoads: [{ sacks: 4, kgPerSack: 20, kg: 80 }],
+  })
+  // completeTask signature: (taskId, completionData, userId, userName)
+  // Task must be in_progress + assignedTo matching userId.
+  const milling = await Task.create({
+    orgId, jobId: job._id, taskType: 'miller_milling', roleRequired: 'miller',
+    sequence: 10, status: 'in_progress', assignedTo: 'miller-uid', assignedToName: 'Miller Name',
+    startedAt: new Date(),
+  })
+
+  await completeTask(String(milling._id), { result: 'pass' }, 'miller-uid', 'Miller Name')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].delta, -80)
 })

@@ -9,6 +9,7 @@ import StockAdjustment from '../models/StockAdjustment'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { expectedMinutesFor, loadDurationOverrides } from './durations'
 import { maybeCompletePo } from './poExpiry'
+import { consumeInHouseMilling } from './rawConsumption'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import { emitFlag } from './flags'
@@ -193,6 +194,8 @@ async function applyCompletionEffects(
       0
     )
     await ProductionJob.findByIdAndUpdate(task.jobId, { milledTotalKg })
+    try { await consumeInHouseMilling(task.orgId, String(task.jobId), userId) }
+    catch (err) { console.error('[consumeInHouseMilling] non-fatal:', err) }
   }
 
   // Box & Carton: finished-goods rollup from this job's carton tally entries.
