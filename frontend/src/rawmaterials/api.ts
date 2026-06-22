@@ -22,6 +22,7 @@ export const getVendors = () => apiGet<{ vendors: Vendor[] }>('/materials/vendor
 
 export interface InwardingBody {
   rawMaterialId: string; qtyReceived: number; vendorId?: string; supplierBatchRef?: string
+  unitCost?: number
   qc?: { moisture?: number; foreignMatter?: number; result: 'pass' | 'hold' }
   poId?: string; lineIndex?: number
 }

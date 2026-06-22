@@ -11,6 +11,7 @@ const PackingMaterialSchema = new mongoose.Schema({
   productSku: { type: String },    // printed_pouch + labels link to a product-SKU
   tracking: { type: String, enum: ['derived', 'manual'], required: true },
   unit: { type: String, default: 'pieces' },
+  unitCost: { type: Number },                        // standard cost per unit (INR); for inventory valuation
   preferredVendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
   parLevel: { type: Number, default: 0 },
   amberThreshold: { type: Number, default: 0 },

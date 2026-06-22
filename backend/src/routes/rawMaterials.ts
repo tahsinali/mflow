@@ -308,6 +308,7 @@ router.post('/inwarding', requireAuth, async (req, res) => {
       orgId: res.locals.orgId, createdBy: res.locals.uid,
       rawMaterialId: String(b.rawMaterialId || ''), qtyReceived: Number(b.qtyReceived),
       vendorId: b.vendorId || undefined, supplierBatchRef: b.supplierBatchRef || undefined,
+      unitCost: b.unitCost != null && Number(b.unitCost) > 0 ? Number(b.unitCost) : undefined,
       qc: b.qc ? { moisture: b.qc.moisture != null ? Number(b.qc.moisture) : undefined,
         foreignMatter: b.qc.foreignMatter != null ? Number(b.qc.foreignMatter) : undefined,
         result: b.qc.result === 'hold' ? 'hold' : 'pass' } : undefined,

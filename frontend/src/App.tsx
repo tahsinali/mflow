@@ -31,6 +31,7 @@ import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import TracePage from './trace/TracePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DurationConfigPage from './watchtower/DurationConfigPage'
+import InventoryValuationPage from './inventory/InventoryValuationPage'
 import FlagsPage from './flags/FlagsPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
@@ -76,6 +77,7 @@ export default function App() {
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />
             <Route path="/raw-materials/invoices" element={<VendorInvoiceUploadPage />} />
             <Route path="/raw-materials/invoices/review/:id" element={<VendorInvoiceReviewPage />} />
+            <Route path="/inventory/valuation" element={<InventoryValuationPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
             <Route path="/challans/new" element={<CreateChallanPage />} />
             <Route path="/challans/discrepancies" element={<DiscrepanciesPage />} />

@@ -1,0 +1,94 @@
+// Inventory Valuation v1 — on-demand "cash tied up in stock" by category (read-only; no snapshots).
+// Raw materials at ACTUAL lot cost (Σ remaining × lot.unitCost); packing at STANDARD catalog cost
+// (on-hand × PackingMaterial.unitCost). Produced categories (intermediate/finished) are out of v1.
+import RawMaterialLedger from '../models/RawMaterialLedger'
+import GrainLot from '../models/GrainLot'
+import RawMaterial from '../models/RawMaterial'
+import MaterialLedger from '../models/MaterialLedger'
+import PackingMaterial from '../models/PackingMaterial'
+import { computeRemainingByLot } from './rawStock'
+import { computeOnHand } from './materials'
+
+export interface ValuationItem {
+  materialId: string; name: string; onHand: number; value: number; unitCost?: number
+}
+export interface MissingCost { category: 'raw' | 'packing'; name: string; onHand: number }
+export interface Valuation {
+  asOf: Date
+  grandTotal: number
+  categories: {
+    raw: { total: number; items: ValuationItem[] }
+    packing: { total: number; items: ValuationItem[] }
+  }
+  missingCost: MissingCost[]
+}
+
+export async function computeInventoryValuation(orgId: string): Promise<Valuation> {
+  const missingCost: MissingCost[] = []
+
+  // ── Raw materials: actual lot cost. Only open lots have ledger rows, so quarantined stock is
+  // naturally excluded. A lot with no unitCost contributes 0 to value and surfaces as missing. ──
+  const [rawDeltas, lots, rawMaterials] = await Promise.all([
+    RawMaterialLedger.find({ orgId }).select('lotId delta').lean(),
+    GrainLot.find({ orgId }).select('lotId rawMaterialId unitCost').lean(),
+    RawMaterial.find({ orgId }).select('name').lean(),
+  ])
+  const remainingByLot = computeRemainingByLot(rawDeltas.map(d => ({ lotId: d.lotId as string, delta: d.delta as number })))
+  const rmName = new Map(rawMaterials.map(m => [String(m._id), m.name as string]))
+
+  // Accumulate per material: total on-hand, valued portion, and on-hand whose lots lack a cost.
+  const rawAcc = new Map<string, { onHand: number; value: number; missingOnHand: number }>()
+  for (const lot of lots) {
+    const remaining = remainingByLot[lot.lotId as string] ?? 0
+    if (remaining <= 0) continue
+    const matId = String(lot.rawMaterialId)
+    const acc = rawAcc.get(matId) ?? { onHand: 0, value: 0, missingOnHand: 0 }
+    acc.onHand += remaining
+    const cost = Number(lot.unitCost)
+    if (Number.isFinite(cost) && cost > 0) acc.value += remaining * cost
+    else acc.missingOnHand += remaining
+    rawAcc.set(matId, acc)
+  }
+  const rawItems: ValuationItem[] = []
+  let rawTotal = 0
+  for (const [matId, acc] of rawAcc) {
+    const name = rmName.get(matId) ?? matId
+    rawItems.push({ materialId: matId, name, onHand: acc.onHand, value: acc.value })
+    rawTotal += acc.value
+    if (acc.missingOnHand > 0) missingCost.push({ category: 'raw', name, onHand: acc.missingOnHand })
+  }
+  rawItems.sort((a, b) => b.value - a.value)
+
+  // ── Packing materials: standard cost (no lots). ──
+  const [packDeltas, packMaterials] = await Promise.all([
+    MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+    PackingMaterial.find({ orgId, active: true }).select('name unitCost').lean(),
+  ])
+  const onHandByMat = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
+  const packItems: ValuationItem[] = []
+  let packTotal = 0
+  for (const m of packMaterials) {
+    const onHand = onHandByMat[String(m._id)] ?? 0
+    if (onHand <= 0) continue
+    const cost = Number(m.unitCost)
+    if (Number.isFinite(cost) && cost > 0) {
+      const value = onHand * cost
+      packItems.push({ materialId: String(m._id), name: m.name as string, onHand, unitCost: cost, value })
+      packTotal += value
+    } else {
+      packItems.push({ materialId: String(m._id), name: m.name as string, onHand, unitCost: 0, value: 0 })
+      missingCost.push({ category: 'packing', name: m.name as string, onHand })
+    }
+  }
+  packItems.sort((a, b) => b.value - a.value)
+
+  return {
+    asOf: new Date(),
+    grandTotal: rawTotal + packTotal,
+    categories: {
+      raw: { total: rawTotal, items: rawItems },
+      packing: { total: packTotal, items: packItems },
+    },
+    missingCost,
+  }
+}

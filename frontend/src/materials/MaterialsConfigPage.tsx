@@ -16,6 +16,7 @@ interface Material {
   redThreshold: number
   orderMultiple: number
   leadTimeDays: number
+  unitCost?: number
   preferredVendorId?: string
 }
 
@@ -59,6 +60,7 @@ const EMPTY_MATERIAL = {
   redThreshold: 0,
   orderMultiple: 1,
   leadTimeDays: 0,
+  unitCost: 0,
 }
 
 const EMPTY_VENDOR = {
@@ -156,6 +158,7 @@ export default function MaterialsConfigPage() {
         redThreshold: Number(matForm.redThreshold),
         orderMultiple: Number(matForm.orderMultiple),
         leadTimeDays: Number(matForm.leadTimeDays),
+        unitCost: Number(matForm.unitCost),
       })
       setMatForm({ ...EMPTY_MATERIAL })
       await load()
@@ -177,6 +180,7 @@ export default function MaterialsConfigPage() {
       redThreshold: m.redThreshold,
       orderMultiple: m.orderMultiple,
       leadTimeDays: m.leadTimeDays,
+      unitCost: m.unitCost ?? 0,
     })
     setEditErr(null)
   }
@@ -195,6 +199,7 @@ export default function MaterialsConfigPage() {
         redThreshold: Number(editForm.redThreshold),
         orderMultiple: Number(editForm.orderMultiple),
         leadTimeDays: Number(editForm.leadTimeDays),
+        unitCost: Number(editForm.unitCost),
       })
       setEditing(null)
       setEditForm({})
@@ -357,6 +362,15 @@ export default function MaterialsConfigPage() {
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
             />
           </label>
+          <label className="text-xs text-gray-500">
+            Unit cost (₹) <span className="text-gray-400">— for valuation</span>
+            <input
+              type="number" min={0} step="0.01"
+              value={matForm.unitCost}
+              onChange={e => setMatForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
+              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
         </div>
 
         {matErr && <p className="text-xs text-red-600">{matErr}</p>}
@@ -432,6 +446,12 @@ export default function MaterialsConfigPage() {
                       Lead time (days)
                       <input type="number" min={0} value={editForm.leadTimeDays ?? 0}
                         onChange={e => setEditForm(f => ({ ...f, leadTimeDays: Number(e.target.value) }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                    </label>
+                    <label className="text-xs text-gray-500">
+                      Unit cost (₹)
+                      <input type="number" min={0} step="0.01" value={editForm.unitCost ?? 0}
+                        onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
                         className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
                     </label>
                   </div>

@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   ScanSearch,
   Gauge,
+  Wallet,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -54,6 +55,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Packing Material POs', path: '/materials/po', icon: Truck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Raw Materials Stock', path: '/raw-materials', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Vendor Invoices', path: '/raw-materials/invoices', icon: ClipboardList, section: 'Inventory', roles: ['inventory_manager', 'plant_manager'] },
+  { label: 'Inventory Valuation', path: '/inventory/valuation', icon: Wallet, section: 'Inventory', roles: ['plant_manager', 'ops_manager'] },
 
   // Quality
   { label: 'Traceability', path: '/trace', icon: ScanSearch, section: 'Quality', roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },

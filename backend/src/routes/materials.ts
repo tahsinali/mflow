@@ -49,6 +49,7 @@ router.post('/', requireAuth, async (req, res) => {
       parLevel: b.parLevel, amberThreshold: b.amberThreshold, redThreshold: b.redThreshold,
       orderMultiple: b.orderMultiple ?? 1,
       leadTimeDays: Number(b.leadTimeDays) || 0,
+      unitCost: Number.isFinite(Number(b.unitCost)) && Number(b.unitCost) > 0 ? Number(b.unitCost) : undefined,
     })
     res.json({ id: m._id })
   } catch (err) {
@@ -69,6 +70,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
       'redThreshold', 'orderMultiple', 'active', 'unit'])
       if (k in b) allow[k] = b[k]
     if ('leadTimeDays' in b) allow.leadTimeDays = Number(b.leadTimeDays)
+    if ('unitCost' in b) allow.unitCost = Number(b.unitCost) > 0 ? Number(b.unitCost) : undefined
     const updated = await PackingMaterial.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId }, allow)
     if (updated === null) return res.status(404).json({ error: 'materials_not_found' })

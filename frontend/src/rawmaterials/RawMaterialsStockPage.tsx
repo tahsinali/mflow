@@ -24,7 +24,7 @@ export default function RawMaterialsStockPage() {
   const [lots, setLots] = useState<GrainLot[]>([])
   const [err, setErr] = useState<string | null>(null)
   const [vendors, setVendors] = useState<Vendor[]>([])
-  const [form, setForm] = useState({ rawMaterialId: '', qtyReceived: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' as 'pass' | 'hold' })
+  const [form, setForm] = useState({ rawMaterialId: '', qtyReceived: '', unitCost: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' as 'pass' | 'hold' })
   const [saving, setSaving] = useState(false)
 
   const load = async () => {
@@ -42,11 +42,12 @@ export default function RawMaterialsStockPage() {
     try {
       await recordInwarding({
         rawMaterialId: form.rawMaterialId, qtyReceived: Number(form.qtyReceived),
+        unitCost: form.unitCost === '' ? undefined : Number(form.unitCost),
         vendorId: form.vendorId || undefined, supplierBatchRef: form.supplierBatchRef.trim() || undefined,
         qc: { moisture: form.moisture === '' ? undefined : Number(form.moisture),
           foreignMatter: form.foreignMatter === '' ? undefined : Number(form.foreignMatter), result: form.result },
       })
-      setForm({ rawMaterialId: '', qtyReceived: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' })
+      setForm({ rawMaterialId: '', qtyReceived: '', unitCost: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' })
       await load()
     } catch { setErr("Couldn't record inwarding — check your permissions.") } finally { setSaving(false) }
   }
@@ -90,6 +91,8 @@ export default function RawMaterialsStockPage() {
         <div className="grid grid-cols-2 gap-2">
           <input type="number" min={0} value={form.qtyReceived} onChange={e => setForm(f => ({ ...f, qtyReceived: e.target.value }))}
             placeholder="Qty received" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <input type="number" min={0} step="0.01" value={form.unitCost} onChange={e => setForm(f => ({ ...f, unitCost: e.target.value }))}
+            placeholder="₹/unit cost" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           <input value={form.supplierBatchRef} onChange={e => setForm(f => ({ ...f, supplierBatchRef: e.target.value }))}
             placeholder="Supplier batch ref" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         </div>

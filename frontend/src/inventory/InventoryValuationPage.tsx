@@ -1,0 +1,110 @@
+import { useEffect, useState } from 'react'
+import { apiGet } from '../api/client'
+
+// Inventory Valuation report (manager-only) — "cash tied up in stock" by category. Raw materials at
+// actual lot cost, packing at standard catalog cost. Read-only; computed live each open.
+
+interface ValuationItem { materialId: string; name: string; onHand: number; value: number; unitCost?: number }
+interface MissingCost { category: 'raw' | 'packing'; name: string; onHand: number }
+interface Valuation {
+  asOf: string
+  grandTotal: number
+  categories: {
+    raw: { total: number; items: ValuationItem[] }
+    packing: { total: number; items: ValuationItem[] }
+  }
+  missingCost: MissingCost[]
+}
+
+const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
+const qty = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+
+export default function InventoryValuationPage() {
+  const [data, setData] = useState<Valuation | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  const load = () => {
+    setLoading(true)
+    apiGet<Valuation>('/inventory/valuation')
+      .then(setData)
+      .catch(() => setError('Could not load valuation.'))
+      .finally(() => setLoading(false))
+  }
+  useEffect(load, [])
+
+  if (loading) return <div className="p-4 text-sm text-gray-500">Loading valuation…</div>
+  if (error) return <div className="p-4 text-sm text-red-600">{error}</div>
+  if (!data) return null
+
+  return (
+    <div className="max-w-4xl mx-auto p-4 space-y-5">
+      <div className="flex items-baseline justify-between">
+        <h1 className="text-lg font-semibold text-gray-900">Inventory Valuation</h1>
+        <span className="text-xs text-gray-400">as of {new Date(data.asOf).toLocaleString('en-IN')}</span>
+      </div>
+
+      {/* Category + grand-total cards */}
+      <div className="grid grid-cols-3 gap-3">
+        <Card label="Raw materials" sub="actual lot cost" value={data.categories.raw.total} />
+        <Card label="Packing materials" sub="at standard cost" value={data.categories.packing.total} />
+        <Card label="Total on hand" sub="cash tied up" value={data.grandTotal} accent />
+      </div>
+
+      {data.missingCost.length > 0 && (
+        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+          <span className="font-medium">{data.missingCost.length} item(s) missing cost</span> — not counted in value:{' '}
+          {data.missingCost.map(m => `${m.name} (${qty(m.onHand)})`).join(', ')}.
+        </div>
+      )}
+
+      <CategoryTable title="Raw materials" note="Valued at each lot's actual purchase cost." items={data.categories.raw.items} showUnitCost={false} />
+      <CategoryTable title="Packing materials" note="Valued at standard catalog cost." items={data.categories.packing.items} showUnitCost />
+    </div>
+  )
+}
+
+function Card({ label, sub, value, accent }: { label: string; sub: string; value: number; accent?: boolean }) {
+  return (
+    <div className={`rounded-xl border p-3 ${accent ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-white'}`}>
+      <div className="text-xs text-gray-500">{label}</div>
+      <div className={`text-xl font-semibold ${accent ? 'text-green-700' : 'text-gray-900'}`}>{inr(value)}</div>
+      <div className="text-[11px] text-gray-400">{sub}</div>
+    </div>
+  )
+}
+
+function CategoryTable({ title, note, items, showUnitCost }: { title: string; note: string; items: ValuationItem[]; showUnitCost: boolean }) {
+  return (
+    <div>
+      <div className="flex items-baseline gap-2 mb-1">
+        <h2 className="text-sm font-medium text-gray-800">{title}</h2>
+        <span className="text-[11px] text-gray-400">{note}</span>
+      </div>
+      {items.length === 0 ? (
+        <p className="text-xs text-gray-400">No stock on hand.</p>
+      ) : (
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
+              <th className="py-1.5 font-normal">Material</th>
+              <th className="py-1.5 font-normal text-right">On hand</th>
+              {showUnitCost && <th className="py-1.5 font-normal text-right">Unit cost</th>}
+              <th className="py-1.5 font-normal text-right">Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map(i => (
+              <tr key={i.materialId} className="border-b border-gray-50">
+                <td className="py-1.5 text-gray-800">{i.name}</td>
+                <td className="py-1.5 text-right text-gray-600">{qty(i.onHand)}</td>
+                {showUnitCost && <td className="py-1.5 text-right text-gray-600">{i.unitCost ? inr(i.unitCost) : '—'}</td>}
+                <td className="py-1.5 text-right text-gray-900">{i.value ? inr(i.value) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
