@@ -10,6 +10,7 @@ const GrainLotSchema = new mongoose.Schema({
   supplierBatchRef: { type: String },
   vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
   qtyReceived: { type: Number, required: true },
+  unitCost: { type: Number },                       // purchase cost per unit at receipt (INR); for valuation
   status: { type: String, enum: ['open', 'exhausted', 'closed', 'quarantined'], default: 'open' },
   qc: {
     moisture: { type: Number },
