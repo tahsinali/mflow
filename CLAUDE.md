@@ -24,7 +24,7 @@ Rule of thumb: if it describes *how to build the code*, it belongs in this repo.
 - **Backend:** Express 5 + TypeScript + Mongoose (MongoDB) + **Firebase Admin v14** (modular imports only — `import { initializeApp } from 'firebase-admin/app'`, NOT `import admin from 'firebase-admin'`)
 - **Auth:** Firebase Auth (Email/Password) with custom claims (role, orgId, displayName)
 - **Database:** MongoDB Atlas M0 (Mumbai) + Firebase RTDB (Singapore) for real-time features
-- **Hosting:** Firebase Hosting (frontend) + Cloud Run `mflow-api` (backend, region `asia-south1`) — **LIVE in prod** at `mflow-millstory.web.app` / `mflow.web.app`
+- **Hosting:** Firebase Hosting (frontend) + Cloud Run `mflow-api` (backend, region `asia-south1`) — **LIVE in prod** at `mflow.web.app` (the `mflow-millstory.web.app` site was retired 2026-06-22; `mflow.web.app` is the single canonical URL)
 
 ## Starting Dev Servers
 
