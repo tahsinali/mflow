@@ -9,6 +9,10 @@ interface RawMaterial {
 interface Vendor { _id: string; name: string }
 
 const CATEGORIES = ['grain', 'additive', 'other'] as const
+const THRESHOLD_LABELS: Record<string, string> = {
+  parLevel: 'Par level', amberThreshold: 'Amber threshold', redThreshold: 'Red threshold',
+  orderMultiple: 'Order multiple', leadTimeDays: 'Lead time (days)',
+}
 const EMPTY = {
   name: '', varietyKey: '', category: 'grain' as typeof CATEGORIES[number], unit: 'kg',
   unitCost: '', hsn: '', gstRate: '', countryOfOrigin: 'India', preferredVendorId: '',
@@ -74,26 +78,32 @@ export default function RawMaterialsConfigPage() {
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold text-sm">Add raw material</p>
         <div className="grid grid-cols-2 gap-2">
-          <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-            placeholder="Name (e.g. Wheat Sharbati)" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input value={form.varietyKey} onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
-            placeholder="Variety key (e.g. wheat)" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <label className="text-xs text-gray-500">Name
+            <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+              placeholder="e.g. Wheat Sharbati" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="text-xs text-gray-500">Variety key
+            <input value={form.varietyKey} onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
+              placeholder="e.g. wheat" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="text-xs text-gray-500">Category
             <select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value as typeof CATEGORIES[number] }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
               {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
             </select></label>
-          <input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
-            placeholder="Unit (kg)" className="border border-gray-200 rounded-lg px-3 py-2 text-sm self-end" />
+          <label className="text-xs text-gray-500">Unit
+            <input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
+              placeholder="kg" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
         </div>
         <p className="text-xs font-medium text-gray-500 pt-1">Price catalogue</p>
         <div className="grid grid-cols-3 gap-2">
-          <input type="number" min={0} value={form.unitCost} onChange={e => setForm(f => ({ ...f, unitCost: e.target.value }))}
-            placeholder="Unit cost ₹" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input value={form.hsn} onChange={e => setForm(f => ({ ...f, hsn: e.target.value }))}
-            placeholder="HSN" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input type="number" min={0} value={form.gstRate} onChange={e => setForm(f => ({ ...f, gstRate: e.target.value }))}
-            placeholder="GST %" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <label className="text-xs text-gray-500">Unit cost ₹
+            <input type="number" min={0} value={form.unitCost} onChange={e => setForm(f => ({ ...f, unitCost: e.target.value }))}
+              placeholder="0" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="text-xs text-gray-500">HSN
+            <input value={form.hsn} onChange={e => setForm(f => ({ ...f, hsn: e.target.value }))}
+              placeholder="HSN code" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="text-xs text-gray-500">GST %
+            <input type="number" min={0} value={form.gstRate} onChange={e => setForm(f => ({ ...f, gstRate: e.target.value }))}
+              placeholder="0" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
         </div>
         <label className="text-xs text-gray-500">Preferred vendor
           <select value={form.preferredVendorId} onChange={e => setForm(f => ({ ...f, preferredVendorId: e.target.value }))}
@@ -104,7 +114,7 @@ export default function RawMaterialsConfigPage() {
         <p className="text-xs font-medium text-gray-500 pt-1">Thresholds &amp; reorder</p>
         <div className="grid grid-cols-4 gap-2">
           {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const).map(k => (
-            <label key={k} className="text-xs text-gray-500">{k}
+            <label key={k} className="text-xs text-gray-500">{THRESHOLD_LABELS[k]}
               <input type="number" min={0} value={form[k]} onChange={e => setForm(f => ({ ...f, [k]: Number(e.target.value) }))}
                 className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
           ))}

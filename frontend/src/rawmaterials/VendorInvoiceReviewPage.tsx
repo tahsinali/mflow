@@ -137,32 +137,40 @@ export default function VendorInvoiceReviewPage() {
           {/* New-material fields */}
           {l.isNewMaterial && (
             <div className="grid grid-cols-1 gap-1 mt-1">
-              <input className={`${inp} w-full`} value={l.proposedName} disabled={locked}
-                onChange={e => editLine(i, { proposedName: e.target.value })} placeholder="Material name" />
-              <input className={`${inp} w-full`} value={l.proposedVarietyKey} disabled={locked}
-                onChange={e => editLine(i, { proposedVarietyKey: e.target.value })} placeholder="Variety key (e.g. ragi_fine)" />
-              <select className={`${inp} w-full`} value={l.proposedCategory} disabled={locked}
-                onChange={e => editLine(i, { proposedCategory: e.target.value as InvoiceLine['proposedCategory'] })}>
-                {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
+              <label className="text-[10px] text-gray-500">New material name
+                <input className={`${inp} w-full mt-0.5`} value={l.proposedName} disabled={locked}
+                  onChange={e => editLine(i, { proposedName: e.target.value })} placeholder="e.g. Ragi Fine" /></label>
+              <label className="text-[10px] text-gray-500">Variety key
+                <input className={`${inp} w-full mt-0.5`} value={l.proposedVarietyKey} disabled={locked}
+                  onChange={e => editLine(i, { proposedVarietyKey: e.target.value })} placeholder="e.g. ragi_fine" /></label>
+              <label className="text-[10px] text-gray-500">Category
+                <select className={`${inp} w-full mt-0.5`} value={l.proposedCategory} disabled={locked}
+                  onChange={e => editLine(i, { proposedCategory: e.target.value as InvoiceLine['proposedCategory'] })}>
+                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                </select></label>
             </div>
           )}
 
           {/* Editable line fields */}
           <div className="grid grid-cols-2 gap-2 mt-1">
-            <input className={inp} type="number" step="0.001" value={l.qty} disabled={locked}
-              onChange={e => editLine(i, { qty: Number(e.target.value) })} placeholder="Qty" />
-            <input className={inp} type="number" step="0.01" value={l.unitCost ?? ''} disabled={locked}
-              onChange={e => editLine(i, { unitCost: e.target.value === '' ? null : Number(e.target.value) })} placeholder="₹ unit cost" />
-            <input className={inp} value={l.hsn ?? ''} disabled={locked}
-              onChange={e => editLine(i, { hsn: e.target.value || undefined })} placeholder="HSN" />
-            <select className={inp} value={l.gstRate ?? ''} disabled={locked}
-              onChange={e => editLine(i, { gstRate: e.target.value === '' ? null : Number(e.target.value) })}>
-              <option value="">GST %</option>
-              {GST_RATES.map(r => <option key={r} value={r}>{r}%</option>)}
-            </select>
-            <input className={`${inp} col-span-2`} value={l.batchRef ?? ''} disabled={locked}
-              onChange={e => editLine(i, { batchRef: e.target.value || null })} placeholder="Supplier batch ref" />
+            <label className="text-[10px] text-gray-500">Qty
+              <input className={`${inp} w-full mt-0.5`} type="number" step="0.001" value={l.qty} disabled={locked}
+                onChange={e => editLine(i, { qty: Number(e.target.value) })} placeholder="0" /></label>
+            <label className="text-[10px] text-gray-500">Unit cost ₹
+              <input className={`${inp} w-full mt-0.5`} type="number" step="0.01" value={l.unitCost ?? ''} disabled={locked}
+                onChange={e => editLine(i, { unitCost: e.target.value === '' ? null : Number(e.target.value) })} placeholder="0" /></label>
+            <label className="text-[10px] text-gray-500">HSN
+              <input className={`${inp} w-full mt-0.5`} value={l.hsn ?? ''} disabled={locked}
+                onChange={e => editLine(i, { hsn: e.target.value || undefined })} placeholder="HSN code" /></label>
+            <label className="text-[10px] text-gray-500">GST %
+              <select className={`${inp} w-full mt-0.5`} value={l.gstRate ?? ''} disabled={locked}
+                onChange={e => editLine(i, { gstRate: e.target.value === '' ? null : Number(e.target.value) })}>
+                <option value="">—</option>
+                {GST_RATES.map(r => <option key={r} value={r}>{r}%</option>)}
+              </select></label>
+            <label className="text-[10px] text-gray-500 col-span-2">Supplier batch ref
+              <input className={`${inp} w-full mt-0.5`} value={l.batchRef ?? ''} disabled={locked}
+                onChange={e => editLine(i, { batchRef: e.target.value || null })} placeholder="Vendor's batch / lot no. (optional)" /></label>
           </div>
 
           {!locked && (

@@ -372,6 +372,13 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   Needs brainstorm → spec → plan (run-out math, amber lead-days threshold, alert surfacing + dedupe).
 
 ### UI / UX gaps
+- [ ] **Form-field labels across data-entry pages (consistency pass).** Many config/data-entry forms rely on
+  placeholder-only inputs (no visible labels), which makes it hard to tell which box is which — especially once
+  a value is typed and the placeholder disappears. Labeled the **Raw Materials Config** add-form + thresholds
+  (friendly labels, not camelCase keys) and the **Vendor Invoice review** per-line fields (2026-06-22, M5 Slice 3
+  branch). Replicate the same `<label>`-wrapping pattern across the other forms: **Packing Materials Config**
+  (`MaterialsConfigPage.tsx` — incl. its own `leadTimeDays`), **Product/SKU config**, the inline-edit grids, and
+  any PO / vendor / stock-adjustment forms with bare placeholders. Audit all `placeholder=`-only inputs.
 - [x] **User accounts + role-assignment UI — SHIPPED 2026-06-19/20 (see §0).** Went beyond the original
   one-role-per-person scope to **many-to-many** (a person holds 1+ of the fixed 9 roles), with create /
   edit-roles / deactivate / password-reset, self-lockout guards, and membership gating throughout.
