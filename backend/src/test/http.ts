@@ -4,6 +4,7 @@ import { createApp } from '../app'
 import RawMaterial from '../models/RawMaterial'
 import MaterialPO from '../models/MaterialPO'
 import PoDraft from '../models/PoDraft'
+import Task from '../models/Task'
 
 // L2 route-contract harness. Drives the real Express app via supertest; identity is injected through
 // the global `firebase-admin/auth` mock in setup.ts, so the genuine `requireAuth` + `makeLocals`
@@ -62,5 +63,18 @@ export function makeMaterialPo(orgId: string, overrides: Record<string, unknown>
 export function makePoDraft(orgId: string, overrides: Record<string, unknown> = {}) {
   return PoDraft.create({
     orgId, clientName: 'Acme', status: 'review', lines: [], createdBy: 'seed', ...overrides,
+  })
+}
+
+let taskSeq = 0
+export function makeTask(orgId: string, overrides: Record<string, unknown> = {}) {
+  return Task.create({
+    orgId,
+    jobId: new mongoose.Types.ObjectId(), // overridden by ...overrides when a caller passes jobId
+    taskType: 'generic_step',
+    roleRequired: 'miller',
+    status: 'ready',
+    sequence: taskSeq++,
+    ...overrides,
   })
 }

@@ -1,0 +1,111 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import mongoose from 'mongoose'
+import { connectDB } from './db'
+import Task from './models/Task'
+import { anon, as, makeTask } from './test/http'
+
+// L2 route-contract tests for the task-engine routes — strategy-doc risk #1. The 28-task workflow
+// hands off via atomic findOneAndUpdate; these lock the boundary invariants the floor depends on:
+// role gating on BOTH start and complete, multi-tenant isolation, the legal/illegal state machine,
+// and the concurrent-claim race (two operators, one task, exactly one winner).
+
+const ORG_A = 'org-a'
+const ORG_B = 'org-b'
+const millerA = { roles: ['miller'], orgId: ORG_A, uid: 'miller-a' }
+const packerA = { roles: ['packer'], orgId: ORG_A, uid: 'packer-a' }
+const dispatcherA = { roles: ['dispatcher'], orgId: ORG_A, uid: 'dispatcher-a' }
+
+beforeAll(async () => {
+  await connectDB()
+})
+
+describe('task routes — auth & multi-tenant isolation', () => {
+  it('rejects unauthenticated start with 401', async () => {
+    const t = await makeTask(ORG_A)
+    const res = await anon().post(`/api/tasks/${t._id}/start`)
+    expect(res.status).toBe(401)
+  })
+
+  it('org A cannot start a task owned by org B (404, not 403)', async () => {
+    const tB = await makeTask(ORG_B)
+    const res = await as(millerA).post(`/api/tasks/${tB._id}/start`)
+    expect(res.status).toBe(404) // scoped findOne misses → "Task not found", no role leak
+    const reloaded = await Task.findById(tB._id).lean()
+    expect(reloaded!.status).toBe('ready') // untouched
+  })
+
+  it('org A cannot read org B job tasks via /job/:jobId (tenant-scoped)', async () => {
+    const jobId = new mongoose.Types.ObjectId()
+    await makeTask(ORG_B, { jobId })
+    const res = await as(millerA).get(`/api/tasks/job/${jobId}`)
+    expect(res.status).toBe(200)
+    expect(res.body).toHaveLength(0)
+  })
+})
+
+describe('task routes — role gating on start AND complete', () => {
+  it('rejects start by a role that does not own the task (403)', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'miller' })
+    const res = await as(packerA).post(`/api/tasks/${t._id}/start`)
+    expect(res.status).toBe(403)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('ready') // not started
+  })
+
+  it('rejects complete by a wrong role even when the task is in progress (403)', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'miller', status: 'in_progress', assignedTo: 'miller-a' })
+    const res = await as(packerA).post(`/api/tasks/${t._id}/complete`)
+    expect(res.status).toBe(403)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('in_progress') // not completed by the wrong role
+  })
+
+  it('lets a packer claim a dispatcher_dispatch task (cross-role dispatch rule)', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' })
+    const res = await as(packerA).post(`/api/tasks/${t._id}/start`)
+    expect(res.status).toBe(200)
+  })
+})
+
+describe('task routes — state machine (legal/illegal transitions)', () => {
+  it('starts a ready task and assigns it to the caller', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'miller' })
+    const res = await as(millerA).post(`/api/tasks/${t._id}/start`)
+    expect(res.status).toBe(200)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('in_progress')
+    expect(reloaded!.assignedTo).toBe('miller-a')
+  })
+
+  it('refuses to start a locked task (illegal transition)', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'miller', status: 'locked' })
+    const res = await as(millerA).post(`/api/tasks/${t._id}/start`)
+    expect(res.status).toBe(400)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('locked')
+  })
+
+  it('refuses to complete a task that is not in progress (illegal transition)', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'miller', status: 'ready' })
+    const res = await as(millerA).post(`/api/tasks/${t._id}/complete`)
+    expect(res.status).toBe(400)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('ready')
+  })
+})
+
+describe('task routes — concurrent claim is atomic (one winner)', () => {
+  it('two operators racing to start the same ready task: exactly one succeeds', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'miller' })
+    const millerA2 = { roles: ['miller'], orgId: ORG_A, uid: 'miller-a2' }
+    const [r1, r2] = await Promise.all([
+      as(millerA).post(`/api/tasks/${t._id}/start`),
+      as(millerA2).post(`/api/tasks/${t._id}/start`),
+    ])
+    const codes = [r1.status, r2.status].sort()
+    expect(codes).toEqual([200, 400]) // one claim wins, the other is rejected
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('in_progress')
+    expect(['miller-a', 'miller-a2']).toContain(reloaded!.assignedTo) // a single, consistent owner
+  })
+})
