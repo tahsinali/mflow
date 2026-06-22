@@ -170,3 +170,75 @@ test('completing miller_milling triggers consumption end-to-end', async () => {
   assert.equal(rows.length, 1)
   assert.equal(rows[0].delta, -80)
 })
+
+// ── Slice 4b carried-in hardening: validate declared lots; derive material from the DB lot ──
+
+test('single: a declared lot that does not exist is rejected — flag, no debit', async () => {
+  await connectDB()
+  const orgId = 'qa-h-missing'
+  await seedLot(orgId, 'ragi', 'GRN-REAL', 100)
+  const job = await seedJob(orgId, 'ragi', 100, [{ lotId: 'GRN-GHOST', rawMaterialId: String(new mongoose.Types.ObjectId()) }])
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  assert.equal(rows.length, 0)
+  const flag = await SystemFlag.findOne({ orgId, type: 'stock_discrepancy', 'payload.jobId': String(job._id) }).lean()
+  assert.ok(flag, 'expected a discrepancy flag for the unknown lot')
+})
+
+test('single: a declared lot that is not open is rejected — flag, no debit', async () => {
+  await connectDB()
+  const orgId = 'qa-h-closed'
+  const rmId = await seedLot(orgId, 'ragi', 'GRN-CLOSED', 100)
+  await GrainLot.findOneAndUpdate({ orgId, lotId: 'GRN-CLOSED' }, { $set: { status: 'closed' } })
+  const job = await seedJob(orgId, 'ragi', 100, [{ lotId: 'GRN-CLOSED', rawMaterialId: String(rmId) }])
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  assert.equal(rows.length, 0)
+  const flag = await SystemFlag.findOne({ orgId, type: 'stock_discrepancy', 'payload.jobId': String(job._id) }).lean()
+  assert.ok(flag, 'expected a discrepancy flag for the non-open lot')
+})
+
+test('single: debit uses the DB lot rawMaterialId, not the client-sent one', async () => {
+  await connectDB()
+  const orgId = 'qa-h-trust'
+  const rmId = await seedLot(orgId, 'ragi', 'GRN-TRUST', 100)
+  // Client sends a bogus rawMaterialId in completionData; the debit must use the real lot's material.
+  const job = await seedJob(orgId, 'ragi', 100, [{ lotId: 'GRN-TRUST', rawMaterialId: String(new mongoose.Types.ObjectId()) }])
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  assert.equal(rows.length, 1)
+  assert.equal(String(rows[0].rawMaterialId), String(rmId))
+})
+
+test('blend: a declared lot whose material is not in the recipe is flagged and not debited', async () => {
+  await connectDB()
+  const orgId = 'qa-h-offrecipe'
+  const a = await seedLot(orgId, 'wheat', 'GRN-W', 100)
+  const b = await seedLot(orgId, 'ragi', 'GRN-R', 100)
+  const c = await seedLot(orgId, 'oats', 'GRN-O', 100)   // not in the recipe
+  const job = await seedJob(orgId, 'multigrain', 100, [
+    { lotId: 'GRN-W', rawMaterialId: String(a) },
+    { lotId: 'GRN-O', rawMaterialId: String(c) },   // off-recipe
+  ])
+  await ProductConfig.create({ orgId, productKey: 'multigrain', kgPerDrum: 70, updatedBy: 'qa',
+    grainRecipe: [{ rawMaterialId: a, fraction: 0.6 }, { rawMaterialId: b, fraction: 0.4 }] })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  // Only the in-recipe wheat lot is debited; oats (off-recipe) is not.
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].lotId, 'GRN-W')
+  assert.equal(rows[0].delta, -60)
+  const flag = await SystemFlag.findOne({ orgId, type: 'stock_discrepancy', 'payload.jobId': String(job._id) }).lean()
+  assert.ok(flag, 'expected a discrepancy flag (off-recipe lot and/or missing ragi portion)')
+})

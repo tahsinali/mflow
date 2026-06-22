@@ -11,6 +11,7 @@ import PackingMaterial from './models/PackingMaterial'
 import MaterialBom from './models/MaterialBom'
 import MaterialLedger from './models/MaterialLedger'
 import RawMaterialLedger from './models/RawMaterialLedger'
+import GrainLot from './models/GrainLot'
 import Vendor from './models/Vendor'
 import StockAdjustment from './models/StockAdjustment'
 import SystemFlag from './models/SystemFlag'
@@ -132,4 +133,45 @@ test('purge isolation: test production run swept, master/config + real data surv
   assert.equal(await ProductionJob.countDocuments({ orgId: ORG, _id: realJob._id }), 1, 'real job survives')
   assert.equal(await Task.countDocuments({ orgId: ORG, jobId: realJob._id }), 1, 'real task survives')
   assert.equal(await RawMaterialLedger.countDocuments({ orgId: ORG, _id: survRawLedger._id }), 1, 'real-job rawLedger survives')
+})
+
+test('purge sweeps a test job\'s flow-through receipt lot; a standing lot it consumed survives', async () => {
+  await connectDB()
+  const ORG2 = 'qa-purge-flow'
+  await Promise.all([
+    ProductionJob.deleteMany({ orgId: ORG2 }), GrainLot.deleteMany({ orgId: ORG2 }),
+    RawMaterialLedger.deleteMany({ orgId: ORG2 }),
+  ])
+  const rmId = new mongoose.Types.ObjectId()
+
+  // TEST repack job: the receipt auto-created a per-job flow-through lot (receivedLotId). Its receipt
+  // ledger row carries NO jobId — the gap this fix closes — while the consumption row carries jobId.
+  const tj = await ProductionJob.create({ orgId: ORG2, product: 'Masala', productCategory: 'spice',
+    qty: 50, deliveryDeadline: new Date(), productionMode: 'repack', grainVariety: 'masala',
+    receivedLotId: 'GRN-FLOW-1', createdBy: 'qa', isTest: true })
+  await GrainLot.create({ orgId: ORG2, rawMaterialId: rmId, lotId: 'GRN-FLOW-1', qtyReceived: 50, status: 'exhausted', receivedBy: 'qa' })
+  await RawMaterialLedger.create({ orgId: ORG2, rawMaterialId: rmId, lotId: 'GRN-FLOW-1', delta: 50, reason: 'receipt', createdBy: 'qa' })
+  await RawMaterialLedger.create({ orgId: ORG2, rawMaterialId: rmId, lotId: 'GRN-FLOW-1', delta: -50, reason: 'consumption', jobId: tj._id, createdBy: 'qa' })
+
+  // A STANDING grain lot an in_house TEST job merely CONSUMED from — shared inventory, MUST survive.
+  const inhouse = await ProductionJob.create({ orgId: ORG2, product: 'Ragi', productCategory: 'flour',
+    qty: 100, deliveryDeadline: new Date(), productionMode: 'in_house', grainVariety: 'ragi', createdBy: 'qa', isTest: true })
+  await GrainLot.create({ orgId: ORG2, rawMaterialId: rmId, lotId: 'GRN-STANDING', qtyReceived: 200, status: 'open', receivedBy: 'qa' })
+  await RawMaterialLedger.create({ orgId: ORG2, rawMaterialId: rmId, lotId: 'GRN-STANDING', delta: 200, reason: 'receipt', createdBy: 'qa' })
+  await RawMaterialLedger.create({ orgId: ORG2, rawMaterialId: rmId, lotId: 'GRN-STANDING', delta: -30, reason: 'consumption', jobId: inhouse._id, createdBy: 'qa' })
+
+  const stats = await getTestDataStats(ORG2)
+  assert.equal(stats.rawLots, 1, 'only the flow-through lot is counted (not the standing lot)')
+
+  const { counts } = await purgeTestData(ORG2)
+  assert.equal(counts.rawLots, 1, 'flow-through lot purged')
+
+  // Flow-through lot + ALL its ledger rows (receipt by lotId, consumption by jobId) gone.
+  assert.equal(await GrainLot.countDocuments({ orgId: ORG2, lotId: 'GRN-FLOW-1' }), 0, 'flow-through lot gone')
+  assert.equal(await RawMaterialLedger.countDocuments({ orgId: ORG2, lotId: 'GRN-FLOW-1' }), 0, 'flow-through ledger rows gone')
+
+  // Standing lot survives; only its test-job consumption row is removed (restoring true on-hand).
+  assert.equal(await GrainLot.countDocuments({ orgId: ORG2, lotId: 'GRN-STANDING' }), 1, 'standing lot survives')
+  assert.equal(await RawMaterialLedger.countDocuments({ orgId: ORG2, lotId: 'GRN-STANDING', reason: 'receipt' }), 1, 'standing receipt survives')
+  assert.equal(await RawMaterialLedger.countDocuments({ orgId: ORG2, lotId: 'GRN-STANDING', reason: 'consumption' }), 0, 'test-job consumption against standing lot removed')
 })

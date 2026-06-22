@@ -82,15 +82,40 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
   const mapping = resolveMapping(cfg as { rawMaterialId?: unknown; grainRecipe?: { rawMaterialId: unknown; fraction: number }[] } | null, 'in_house')
   const declared = await declaredLotsForJob(orgId, jobId)
 
+  // Hardening (4b): validate each declared lot against the DB — it must exist, be in this org, and be
+  // open. The trusted rawMaterialId is the lot doc's, NOT the client-sent completionData value (so a
+  // bad grain-inspection payload can't debit the wrong material). Unknown/closed lots are flagged.
+  const declaredLotIds = [...new Set(declared.map(d => d.lotId))]
+  const lotDocs = declaredLotIds.length
+    ? await GrainLot.find({ orgId, lotId: { $in: declaredLotIds } }).select('lotId rawMaterialId status').lean()
+    : []
+  const lotById = new Map(lotDocs.map(l => [l.lotId as string, l]))
+  const validDeclared: DeclaredLot[] = []
+  const badLots: string[] = []
+  for (const d of declared) {
+    const lot = lotById.get(d.lotId)
+    if (!lot || lot.status !== 'open') { badLots.push(d.lotId); continue }
+    validDeclared.push({ lotId: d.lotId, rawMaterialId: String(lot.rawMaterialId) })
+  }
+  if (badLots.length > 0) {
+    await flagDiscrepancy(orgId, jobId, userId, `Declared lot(s) ${badLots.join(', ')} are unknown, not in this org, or not open — they were skipped (no deduction).`)
+  }
+
   let debits: Debit[] = []
   if (mapping.kind === 'single') {
-    if (declared.length !== 1) {
-      await flagDiscrepancy(orgId, jobId, userId, `In-house milling consumed ${milledTotalKg} kg but ${declared.length} lot(s) were declared at grain inspection — expected exactly 1. No stock was deducted.`)
+    if (validDeclared.length !== 1) {
+      await flagDiscrepancy(orgId, jobId, userId, `In-house milling consumed ${milledTotalKg} kg but ${validDeclared.length} valid open lot(s) were declared at grain inspection — expected exactly 1. No stock was deducted.`)
       return
     }
-    debits = [{ lotId: declared[0].lotId, rawMaterialId: declared[0].rawMaterialId, qty: milledTotalKg }]
+    debits = [{ lotId: validDeclared[0].lotId, rawMaterialId: validDeclared[0].rawMaterialId, qty: milledTotalKg }]
   } else if (mapping.kind === 'blend') {
-    const r = splitBlend(milledTotalKg, mapping.components, declared)
+    // Flag declared lots whose material isn't in the recipe (splitBlend would silently ignore them).
+    const recipeMatIds = new Set(mapping.components.map(c => c.rawMaterialId))
+    const offRecipe = validDeclared.filter(d => !recipeMatIds.has(d.rawMaterialId)).map(d => d.lotId)
+    if (offRecipe.length > 0) {
+      await flagDiscrepancy(orgId, jobId, userId, `Declared lot(s) ${offRecipe.join(', ')} are not in this product's recipe — they were not deducted.`)
+    }
+    const r = splitBlend(milledTotalKg, mapping.components, validDeclared)
     debits = r.debits
     if (r.missing.length > 0) {
       await flagDiscrepancy(orgId, jobId, userId, `Blend milling: no lot declared for material(s) ${r.missing.join(', ')} — those portions were not deducted.`)
