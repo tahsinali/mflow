@@ -15,6 +15,7 @@ interface Material {
   amberThreshold: number
   redThreshold: number
   orderMultiple: number
+  leadTimeDays: number
   preferredVendorId?: string
 }
 
@@ -57,6 +58,7 @@ const EMPTY_MATERIAL = {
   amberThreshold: 0,
   redThreshold: 0,
   orderMultiple: 1,
+  leadTimeDays: 0,
 }
 
 const EMPTY_VENDOR = {
@@ -153,6 +155,7 @@ export default function MaterialsConfigPage() {
         amberThreshold: Number(matForm.amberThreshold),
         redThreshold: Number(matForm.redThreshold),
         orderMultiple: Number(matForm.orderMultiple),
+        leadTimeDays: Number(matForm.leadTimeDays),
       })
       setMatForm({ ...EMPTY_MATERIAL })
       await load()
@@ -173,6 +176,7 @@ export default function MaterialsConfigPage() {
       amberThreshold: m.amberThreshold,
       redThreshold: m.redThreshold,
       orderMultiple: m.orderMultiple,
+      leadTimeDays: m.leadTimeDays,
     })
     setEditErr(null)
   }
@@ -190,6 +194,7 @@ export default function MaterialsConfigPage() {
         amberThreshold: Number(editForm.amberThreshold),
         redThreshold: Number(editForm.redThreshold),
         orderMultiple: Number(editForm.orderMultiple),
+        leadTimeDays: Number(editForm.leadTimeDays),
       })
       setEditing(null)
       setEditForm({})
@@ -335,6 +340,15 @@ export default function MaterialsConfigPage() {
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
             />
           </label>
+          <label className="text-xs text-gray-500">
+            Lead time (days)
+            <input
+              type="number" min={0}
+              value={matForm.leadTimeDays}
+              onChange={e => setMatForm(f => ({ ...f, leadTimeDays: Number(e.target.value) }))}
+              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
         </div>
 
         {matErr && <p className="text-xs text-red-600">{matErr}</p>}
@@ -402,6 +416,12 @@ export default function MaterialsConfigPage() {
                         onChange={e => setEditForm(f => ({ ...f, orderMultiple: Number(e.target.value) }))}
                         className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
                     </label>
+                    <label className="text-xs text-gray-500">
+                      Lead time (days)
+                      <input type="number" min={0} value={editForm.leadTimeDays ?? 0}
+                        onChange={e => setEditForm(f => ({ ...f, leadTimeDays: Number(e.target.value) }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                    </label>
                   </div>
                   {editErr && <p className="text-xs text-red-600">{editErr}</p>}
                   <div className="grid grid-cols-2 gap-2">
@@ -424,7 +444,7 @@ export default function MaterialsConfigPage() {
                     </p>
                     <p className="text-xs text-gray-500">{CATEGORY_LABELS[m.category as typeof CATEGORIES[number]] ?? m.category} · {m.tracking} · {m.unit}</p>
                     <p className="text-xs text-gray-400">
-                      par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple}
+                      par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d
                       {m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}
                     </p>
                   </div>

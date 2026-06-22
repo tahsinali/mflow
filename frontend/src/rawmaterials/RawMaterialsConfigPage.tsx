@@ -4,7 +4,7 @@ import { apiGet, apiPost, apiPatch } from '../api/client'
 interface RawMaterial {
   _id: string; name: string; varietyKey: string; category: string; unit: string
   unitCost?: number; hsn?: string; gstRate?: number; countryOfOrigin?: string
-  preferredVendorId?: string; parLevel: number; amberThreshold: number; redThreshold: number; orderMultiple: number
+  preferredVendorId?: string; parLevel: number; amberThreshold: number; redThreshold: number; orderMultiple: number; leadTimeDays: number
 }
 interface Vendor { _id: string; name: string }
 
@@ -12,7 +12,7 @@ const CATEGORIES = ['grain', 'additive', 'other'] as const
 const EMPTY = {
   name: '', varietyKey: '', category: 'grain' as typeof CATEGORIES[number], unit: 'kg',
   unitCost: '', hsn: '', gstRate: '', countryOfOrigin: 'India', preferredVendorId: '',
-  parLevel: 0, amberThreshold: 0, redThreshold: 0, orderMultiple: 1,
+  parLevel: 0, amberThreshold: 0, redThreshold: 0, orderMultiple: 1, leadTimeDays: 0,
 }
 
 export default function RawMaterialsConfigPage() {
@@ -45,6 +45,7 @@ export default function RawMaterialsConfigPage() {
         countryOfOrigin: form.countryOfOrigin.trim() || undefined, preferredVendorId: form.preferredVendorId || undefined,
         parLevel: Number(form.parLevel), amberThreshold: Number(form.amberThreshold),
         redThreshold: Number(form.redThreshold), orderMultiple: Number(form.orderMultiple),
+        leadTimeDays: Number(form.leadTimeDays),
       })
       setForm({ ...EMPTY }); await load()
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to save.') } finally { setSaving(false) }
@@ -57,6 +58,7 @@ export default function RawMaterialsConfigPage() {
         countryOfOrigin: editForm.countryOfOrigin, preferredVendorId: editForm.preferredVendorId || undefined,
         parLevel: editForm.parLevel, amberThreshold: editForm.amberThreshold,
         redThreshold: editForm.redThreshold, orderMultiple: editForm.orderMultiple,
+        leadTimeDays: editForm.leadTimeDays,
       })
       setEditing(null); setEditForm({}); await load()
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to update.') }
@@ -101,7 +103,7 @@ export default function RawMaterialsConfigPage() {
           </select></label>
         <p className="text-xs font-medium text-gray-500 pt-1">Thresholds &amp; reorder</p>
         <div className="grid grid-cols-4 gap-2">
-          {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple'] as const).map(k => (
+          {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const).map(k => (
             <label key={k} className="text-xs text-gray-500">{k}
               <input type="number" min={0} value={form[k]} onChange={e => setForm(f => ({ ...f, [k]: Number(e.target.value) }))}
                 className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
@@ -140,9 +142,9 @@ export default function RawMaterialsConfigPage() {
                   <div>
                     <p className="text-sm font-medium text-gray-900">{m.name} <span className="text-xs text-gray-400">{m.varietyKey}</span></p>
                     <p className="text-xs text-gray-500">{m.category} · {m.unit}{m.unitCost != null && ` · ₹${m.unitCost}`}{m.gstRate != null && ` · ${m.gstRate}% GST`}{m.hsn && ` · HSN ${m.hsn}`}</p>
-                    <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple}{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
+                    <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
                   </div>
-                  <button onClick={() => { setEditing(m._id); setEditForm({ name: m.name, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple }) }}
+                  <button onClick={() => { setEditing(m._id); setEditForm({ name: m.name, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
                     className="text-xs text-blue-600 shrink-0 ml-2">Edit</button>
                 </div>
               )}
