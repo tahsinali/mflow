@@ -1,9 +1,11 @@
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import VendorInvoiceDraft from '../models/VendorInvoiceDraft'
+import RawMaterial from '../models/RawMaterial'
 import { pdfHash } from '../services/poDedup'
 import { parseVendorInvoice } from '../services/vendorInvoiceParse'
 import { determineRawMaterialLine, ensureVendor } from '../services/rawMaterialDetermination'
+import { recordInwarding } from '../services/rawInwarding'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -96,6 +98,45 @@ router.post('/:id/discard', requireAuth, async (req, res) => {
     { _id: req.params.id, orgId: res.locals.orgId, status: 'review' }, { status: 'discarded' })
   if (!draft) return res.status(404).json({ error: 'not_found' })
   res.json({ ok: true })
+})
+
+// Confirm: upsert each line's RawMaterial + price, create a pending-QC (quarantined) lot carrying
+// its purchase cost. Idempotent via the status:'review' guard (a confirmed draft can't re-run).
+router.post('/:id/confirm', requireAuth, async (req, res) => {
+  if (!isInv(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const draft = await VendorInvoiceDraft.findOne({ _id: req.params.id, orgId, status: 'review' })
+    if (!draft) return res.status(404).json({ error: 'not_found' })
+    const lines = draft.get('lines') as any[]
+    let lots = 0
+    for (const line of lines) {
+      // 1) Resolve/Upsert the RawMaterial (by varietyKey) + write price.
+      const priceSet = { unitCost: line.unitCost ?? undefined, hsn: line.hsn ?? undefined, gstRate: line.gstRate ?? undefined }
+      const mat = await RawMaterial.findOneAndUpdate(
+        { orgId, varietyKey: line.proposedVarietyKey },
+        { $set: { ...priceSet, name: line.proposedName, category: line.proposedCategory },
+          $setOnInsert: { orgId, varietyKey: line.proposedVarietyKey, createdBy: res.locals.uid } },
+        { upsert: true, new: true },
+      )
+      // 2) Create the received pending-QC lot (quarantined → no ledger row), carrying unitCost.
+      const r = await recordInwarding({
+        orgId, createdBy: res.locals.uid, rawMaterialId: String(mat!._id),
+        qtyReceived: line.qty, unitCost: line.unitCost ?? undefined,
+        vendorId: draft.get('vendorId') ? String(draft.get('vendorId')) : undefined,
+        supplierBatchRef: line.batchRef || undefined, qc: { result: 'hold' },
+      })
+      line.lotId = r.lotId
+      lots++
+    }
+    draft.set('status', 'confirmed')
+    draft.markModified('lines')
+    await draft.save()
+    res.json({ ok: true, materials: lines.length, lots })
+  } catch (err) {
+    console.error('[invoice confirm]', err)
+    res.status(400).json({ error: 'invoice_confirm_failed' })
+  }
 })
 
 export default router
