@@ -17,6 +17,7 @@ import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import MaterialPoPage from './materials/MaterialPoPage'
 import RawMaterialsConfigPage from './rawmaterials/RawMaterialsConfigPage'
+import RawMaterialsStockPage from './rawmaterials/RawMaterialsStockPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import CompanyProfilePage from './company/CompanyProfilePage'
@@ -69,6 +70,7 @@ export default function App() {
             <Route path="/materials" element={<MaterialsView />} />
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/materials/po" element={<MaterialPoPage />} />
+            <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
             <Route path="/challans/new" element={<CreateChallanPage />} />

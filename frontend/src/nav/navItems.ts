@@ -52,6 +52,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Intermediate Goods Stock', path: '/stock', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Packing Materials Stock', path: '/materials', icon: Package, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Packing Material POs', path: '/materials/po', icon: Truck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
+  { label: 'Raw Materials Stock', path: '/raw-materials', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
 
   // Quality
   { label: 'Traceability', path: '/trace', icon: ScanSearch, section: 'Quality', roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },

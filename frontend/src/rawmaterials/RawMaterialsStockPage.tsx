@@ -1,0 +1,166 @@
+import { useEffect, useState } from 'react'
+import {
+  getRawStock, getLots, getVendors, recordInwarding, closeLot, disposeQuarantine,
+  type RawMaterialStock, type GrainLot, type StockStatus, type LotStatus, type Vendor,
+} from './api'
+
+function StatusPill({ status }: { status: StockStatus }) {
+  const map: Record<StockStatus, string> = {
+    ok: 'bg-gray-100 text-gray-600', amber: 'bg-amber-100 text-amber-700',
+    red: 'bg-red-100 text-red-700', out: 'bg-red-100 text-red-700 font-bold',
+  }
+  return <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${map[status]}`}>{status}</span>
+}
+function LotPill({ status }: { status: LotStatus }) {
+  const map: Record<LotStatus, string> = {
+    open: 'bg-green-100 text-green-700', exhausted: 'bg-gray-100 text-gray-500',
+    closed: 'bg-gray-100 text-gray-400', quarantined: 'bg-amber-100 text-amber-700',
+  }
+  return <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${map[status]}`}>{status}</span>
+}
+
+export default function RawMaterialsStockPage() {
+  const [materials, setMaterials] = useState<RawMaterialStock[]>([])
+  const [lots, setLots] = useState<GrainLot[]>([])
+  const [err, setErr] = useState<string | null>(null)
+  const [vendors, setVendors] = useState<Vendor[]>([])
+  const [form, setForm] = useState({ rawMaterialId: '', qtyReceived: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' as 'pass' | 'hold' })
+  const [saving, setSaving] = useState(false)
+
+  const load = async () => {
+    try {
+      const [s, l, v] = await Promise.all([getRawStock(), getLots(), getVendors()])
+      setMaterials(s.items); setLots(l.items); setVendors(v.vendors)
+    } catch { setErr("Couldn't load raw-material stock.") }
+  }
+  useEffect(() => { load() }, [])
+
+  const submitInwarding = async () => {
+    setErr(null)
+    if (!form.rawMaterialId || !(Number(form.qtyReceived) > 0)) { setErr('Pick a material and a positive qty.'); return }
+    setSaving(true)
+    try {
+      await recordInwarding({
+        rawMaterialId: form.rawMaterialId, qtyReceived: Number(form.qtyReceived),
+        vendorId: form.vendorId || undefined, supplierBatchRef: form.supplierBatchRef.trim() || undefined,
+        qc: { moisture: form.moisture === '' ? undefined : Number(form.moisture),
+          foreignMatter: form.foreignMatter === '' ? undefined : Number(form.foreignMatter), result: form.result },
+      })
+      setForm({ rawMaterialId: '', qtyReceived: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' })
+      await load()
+    } catch { setErr("Couldn't record inwarding — check your permissions.") } finally { setSaving(false) }
+  }
+  const onClose = async (id: string) => {
+    setErr(null)
+    setSaving(true)
+    try {
+      await closeLot(id, 'manual close')
+      await load()
+    } catch {
+      setErr("Couldn't close lot.")
+    } finally {
+      setSaving(false)
+    }
+  }
+  const onDispose = async (id: string, d: 'release' | 'reject') => {
+    setErr(null)
+    setSaving(true)
+    try {
+      await disposeQuarantine(id, d)
+      await load()
+    } catch {
+      setErr("Couldn't update lot.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
+      <h1 className="font-semibold text-gray-900">Raw Materials Stock</h1>
+      {err && <p className="text-xs text-red-600">{err}</p>}
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="font-semibold text-sm">Record inwarding</p>
+        <select value={form.rawMaterialId} onChange={e => setForm(f => ({ ...f, rawMaterialId: e.target.value }))}
+          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+          <option value="">Select raw material…</option>
+          {materials.map(m => <option key={m._id} value={m._id}>{m.name} ({m.varietyKey})</option>)}
+        </select>
+        <div className="grid grid-cols-2 gap-2">
+          <input type="number" min={0} value={form.qtyReceived} onChange={e => setForm(f => ({ ...f, qtyReceived: e.target.value }))}
+            placeholder="Qty received" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <input value={form.supplierBatchRef} onChange={e => setForm(f => ({ ...f, supplierBatchRef: e.target.value }))}
+            placeholder="Supplier batch ref" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <select value={form.vendorId} onChange={e => setForm(f => ({ ...f, vendorId: e.target.value }))}
+          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+          <option value="">Vendor (optional)…</option>
+          {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
+        </select>
+        <p className="text-xs font-medium text-gray-500 pt-1">QC</p>
+        <div className="grid grid-cols-3 gap-2">
+          <input type="number" min={0} value={form.moisture} onChange={e => setForm(f => ({ ...f, moisture: e.target.value }))}
+            placeholder="Moisture %" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <input type="number" min={0} value={form.foreignMatter} onChange={e => setForm(f => ({ ...f, foreignMatter: e.target.value }))}
+            placeholder="Foreign %" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <select value={form.result} onChange={e => setForm(f => ({ ...f, result: e.target.value as 'pass' | 'hold' }))}
+            className="border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <option value="pass">Pass</option>
+            <option value="hold">Hold (quarantine)</option>
+          </select>
+        </div>
+        <button onClick={submitInwarding} disabled={saving}
+          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+          {saving ? 'Saving…' : 'Record inwarding'}</button>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="text-xs font-medium text-gray-500">On hand</p>
+        {materials.length === 0 && <p className="text-sm text-gray-400">No raw materials yet.</p>}
+        {materials.map(m => (
+          <div key={m._id} className="flex justify-between items-center py-2 border-t first:border-t-0">
+            <div>
+              <p className="text-sm font-medium text-gray-900">{m.name} <span className="text-xs text-gray-400">{m.varietyKey}</span></p>
+              <p className="text-[11px] text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-lg font-bold">{Math.round(m.onHand)}</span>
+              <span className="text-xs text-gray-400">{m.unit}</span>
+              <StatusPill status={m.status} />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="text-xs font-medium text-gray-500">Lots</p>
+        {lots.length === 0 && <p className="text-sm text-gray-400">No lots yet.</p>}
+        {lots.map(l => (
+          <div key={l._id} className="flex justify-between items-center py-2 border-t first:border-t-0">
+            <div>
+              <p className="text-sm font-medium text-gray-900">{l.lotId} <span className="text-xs text-gray-400">{l.materialName}</span></p>
+              <p className="text-[11px] text-gray-400">
+                recv {Math.round(l.qtyReceived)} · remaining {Math.round(l.remaining)}
+                {l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
+                {l.qc?.moisture != null ? ` · moist ${l.qc.moisture}` : ''}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <LotPill status={l.status} />
+              {l.status === 'open' && (
+                <button onClick={() => onClose(l._id)} disabled={saving} className="text-xs text-red-600 disabled:opacity-40">Close</button>
+              )}
+              {l.status === 'quarantined' && (
+                <>
+                  <button onClick={() => onDispose(l._id, 'release')} disabled={saving} className="text-xs text-green-700 disabled:opacity-40">Release</button>
+                  <button onClick={() => onDispose(l._id, 'reject')} disabled={saving} className="text-xs text-red-600 disabled:opacity-40">Reject</button>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

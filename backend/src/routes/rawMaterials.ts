@@ -6,17 +6,30 @@ import MaterialPO from '../models/MaterialPO'
 import Organization from '../models/Organization'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
+import GrainLot from '../models/GrainLot'
+import RawMaterialLedger from '../models/RawMaterialLedger'
+import { evaluateStatus } from '../services/materials'
+import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
+import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
 const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
-// Catalog list (Slice 2 will attach derived on-hand + status).
 router.get('/', requireAuth, async (_req, res) => {
   if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const items = await RawMaterial.find({ orgId: res.locals.orgId, active: true }).sort({ name: 1 }).lean()
+    const orgId = res.locals.orgId
+    const [materials, deltas] = await Promise.all([
+      RawMaterial.find({ orgId, active: true }).sort({ name: 1 }).lean(),
+      RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+    ])
+    const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
+    const items = materials.map(m => {
+      const oh = onHand[String(m._id)] ?? 0
+      return { ...m, onHand: oh, status: evaluateStatus(oh, m.amberThreshold, m.redThreshold) }
+    })
     res.json({ items })
   } catch (err) {
     console.error('[raw-materials get]', err)
@@ -190,6 +203,88 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[raw po pdf]', err)
     res.status(400).json({ error: 'raw_po_pdf_failed' })
+  }
+})
+
+// List lots with derived remaining + material name. Optional ?status= filter.
+router.get('/lots', requireAuth, async (req, res) => {
+  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const q: Record<string, unknown> = { orgId }
+    const status = String(req.query.status || '')
+    if (['open', 'exhausted', 'closed', 'quarantined'].includes(status)) q.status = status
+    const [lots, deltas, materials] = await Promise.all([
+      GrainLot.find(q).sort({ createdAt: -1 }).lean(),
+      RawMaterialLedger.find({ orgId }).select('lotId delta').lean(),
+      RawMaterial.find({ orgId }).select('name').lean(),
+    ])
+    const remaining = computeRemainingByLot(deltas.map(d => ({ lotId: d.lotId, delta: d.delta })))
+    const nameById = new Map(materials.map(m => [String(m._id), m.name as string]))
+    const items = lots.map(l => ({
+      ...l,
+      materialName: nameById.get(String(l.rawMaterialId)) ?? '—',
+      remaining: remaining[l.lotId] ?? 0,
+    }))
+    res.json({ items })
+  } catch (err) {
+    console.error('[raw lots list]', err)
+    res.status(400).json({ error: 'raw_lots_failed' })
+  }
+})
+
+// Record a delivery (standalone or PO-linked). Creates a lot (+ receipt row when open).
+router.post('/inwarding', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const b = req.body ?? {}
+    const result = await recordInwarding({
+      orgId: res.locals.orgId, createdBy: res.locals.uid,
+      rawMaterialId: String(b.rawMaterialId || ''), qtyReceived: Number(b.qtyReceived),
+      vendorId: b.vendorId || undefined, supplierBatchRef: b.supplierBatchRef || undefined,
+      qc: b.qc ? { moisture: b.qc.moisture != null ? Number(b.qc.moisture) : undefined,
+        foreignMatter: b.qc.foreignMatter != null ? Number(b.qc.foreignMatter) : undefined,
+        result: b.qc.result === 'hold' ? 'hold' : 'pass' } : undefined,
+      poId: b.poId || undefined, lineIndex: b.lineIndex != null ? Number(b.lineIndex) : undefined,
+    })
+    res.json(result)
+  } catch (err: any) {
+    const code = err?.message
+    if (['invalid_value', 'raw_material_not_found', 'po_not_receivable'].includes(code))
+      return res.status(code === 'invalid_value' ? 400 : 409).json({ error: code })
+    console.error('[raw inwarding]', err)
+    res.status(400).json({ error: 'raw_inwarding_failed' })
+  }
+})
+
+router.post('/lots/:id/close', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    await closeLot({ orgId: res.locals.orgId, lotDocId: String(req.params.id),
+      closedReason: req.body?.closedReason || undefined, closedBy: res.locals.uid })
+    res.json({ ok: true })
+  } catch (err: any) {
+    const code = err?.message
+    if (code === 'lot_not_found') return res.status(404).json({ error: code })
+    if (code === 'lot_not_open') return res.status(409).json({ error: code })
+    console.error('[raw lot close]', err)
+    res.status(400).json({ error: 'raw_lot_close_failed' })
+  }
+})
+
+router.post('/lots/:id/quarantine', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const decision = req.body?.decision
+  if (decision !== 'release' && decision !== 'reject') return res.status(400).json({ error: 'invalid_value' })
+  try {
+    await disposeQuarantine({ orgId: res.locals.orgId, lotDocId: String(req.params.id), decision, by: res.locals.uid })
+    res.json({ ok: true })
+  } catch (err: any) {
+    const code = err?.message
+    if (code === 'lot_not_found') return res.status(404).json({ error: code })
+    if (code === 'lot_not_quarantined') return res.status(409).json({ error: code })
+    console.error('[raw lot quarantine]', err)
+    res.status(400).json({ error: 'raw_lot_quarantine_failed' })
   }
 })
 
