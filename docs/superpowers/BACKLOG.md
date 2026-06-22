@@ -347,6 +347,19 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   (raw + packing + conversion, traced through yield) → product profitability. Builds on the
   roll-forward costing above. Deferred from valuation v1 (Tahsin, 2026-06-22 — "B later").
 
+### Procurement / inventory alerts (added 2026-06-22)
+- [ ] **Lead-time-aware low-stock alert engine.** Each catalog item (raw + packing) now carries a
+  `leadTimeDays` field (**field shipped in M5 Slice 3, Tasks 9–10**; the engine itself is here).
+  Track **trailing-30-day usage** per material → project a **run-out date** from the burn rate →
+  subtract `leadTimeDays` to get the **order-by date**: emit a **red** alert on/after that date and an
+  **amber** a few days earlier. Surface alerts in the manager view (candidate: extend **Watchtower**'s
+  existing buffer-burn/constraint panel, or per-item badges on the stock pages). Both models already
+  hold `parLevel`/`amberThreshold`/`redThreshold`/`orderMultiple` to build on. **Blocked on Slice 4a**
+  (raw-material *consumption* ledger debits) — there is no usage rate to project from until 4a lands;
+  packing-material usage history already exists. Examples (Tahsin, 2026-06-22): Sharbati ~next-day,
+  Turmeric ~4 days, Rajgira ~10 days → same projected run-out date yields very different alert dates.
+  Needs brainstorm → spec → plan (run-out math, amber lead-days threshold, alert surfacing + dedupe).
+
 ### UI / UX gaps
 - [x] **User accounts + role-assignment UI — SHIPPED 2026-06-19/20 (see §0).** Went beyond the original
   one-role-per-person scope to **many-to-many** (a person holds 1+ of the fixed 9 roles), with create /
