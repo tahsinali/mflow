@@ -109,16 +109,43 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
     const draft = await VendorInvoiceDraft.findOne({ _id: req.params.id, orgId, status: 'review' })
     if (!draft) return res.status(404).json({ error: 'not_found' })
     const lines = draft.get('lines') as any[]
+
+    // Fix #3 — pre-validation pass: validate all lines before writing anything (all-or-nothing).
+    for (const line of lines) {
+      if (line.rawMaterialId) {
+        // Fix #1 — reviewed rawMaterialId must resolve in-org.
+        const exists = await RawMaterial.exists({ _id: line.rawMaterialId, orgId })
+        if (!exists) return res.status(400).json({ error: 'raw_material_not_found' })
+      } else {
+        // Fix #3 — new-material line must have a non-blank varietyKey.
+        if (!line.proposedVarietyKey || !String(line.proposedVarietyKey).trim()) {
+          return res.status(400).json({ error: 'variety_key_required' })
+        }
+      }
+    }
+
+    // Write loop — only reached after all lines pass validation.
     let lots = 0
     for (const line of lines) {
-      // 1) Resolve/Upsert the RawMaterial (by varietyKey) + write price.
       const priceSet = { unitCost: line.unitCost ?? undefined, hsn: line.hsn ?? undefined, gstRate: line.gstRate ?? undefined }
-      const mat = await RawMaterial.findOneAndUpdate(
-        { orgId, varietyKey: line.proposedVarietyKey },
-        { $set: { ...priceSet, name: line.proposedName, category: line.proposedCategory },
-          $setOnInsert: { orgId, varietyKey: line.proposedVarietyKey, createdBy: res.locals.uid } },
-        { upsert: true, new: true },
-      )
+      let mat: any
+      if (line.rawMaterialId) {
+        // Fix #1 — reviewer's explicit rawMaterialId is authoritative: update price on that material only.
+        mat = await RawMaterial.findOneAndUpdate(
+          { _id: line.rawMaterialId, orgId },
+          { $set: priceSet },
+          { new: true },
+        )
+      } else {
+        // Fix #2 — new-material upsert: name/category only on insert, never clobber existing identity.
+        const vk = String(line.proposedVarietyKey).trim().toLowerCase()
+        mat = await RawMaterial.findOneAndUpdate(
+          { orgId, varietyKey: vk },
+          { $set: priceSet,
+            $setOnInsert: { orgId, varietyKey: vk, name: line.proposedName, category: line.proposedCategory, createdBy: res.locals.uid } },
+          { upsert: true, new: true },
+        )
+      }
       // 2) Create the received pending-QC lot (quarantined → no ledger row), carrying unitCost.
       const r = await recordInwarding({
         orgId, createdBy: res.locals.uid, rawMaterialId: String(mat!._id),
