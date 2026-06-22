@@ -9,6 +9,13 @@ const ProductConfigSchema = new mongoose.Schema({
   psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },
   lotSizeDrums: { type: Number, default: 2 },
   needsReview: { type: Boolean, default: false },   // true on auto-created stubs until an admin saves real kgPerDrum
+  // M5 Slice 4 — product→raw mapping (at most one populated; both absent = in_house single-grain).
+  rawMaterialId: { type: mongoose.Schema.Types.ObjectId, ref: 'RawMaterial' }, // repack/outsourced 1:1
+  grainRecipe: [{
+    _id: false,
+    rawMaterialId: { type: mongoose.Schema.Types.ObjectId, ref: 'RawMaterial', required: true },
+    fraction: { type: Number, required: true },                                // in_house blend; Σ ≈ 1
+  }],
   updatedBy: { type: String, required: true },
 }, { timestamps: true })
 
