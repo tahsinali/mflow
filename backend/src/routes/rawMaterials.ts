@@ -14,7 +14,7 @@ import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInw
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
-const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
+const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
 router.get('/', requireAuth, async (_req, res) => {

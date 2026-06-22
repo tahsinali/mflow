@@ -39,12 +39,15 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
 
   // Lot declaration state
   const [openLots, setOpenLots] = useState<GrainLot[]>([])
+  const [lotsStatus, setLotsStatus] = useState<'loading' | 'ok' | 'error'>('loading')
   const [lotRows, setLotRows] = useState<LotRow[]>(() => restoreLotRows(prior))
   const fetchedRef = useRef(false)
   useEffect(() => {
     if (fetchedRef.current) return
     fetchedRef.current = true
-    getLots('open').then(r => setOpenLots(r.items)).catch(() => { /* non-blocking */ })
+    getLots('open')
+      .then(r => { setOpenLots(r.items); setLotsStatus('ok') })
+      .catch(() => setLotsStatus('error'))
   }, [])
 
   const fields: [string, string][] = [
@@ -115,6 +118,12 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
       </div>
       <div>
         <p className="text-xs text-gray-600 mb-1">Lots milled</p>
+        {lotsStatus === 'error' && (
+          <p className="text-xs text-red-500 mb-1">Couldn't load open lots — try refreshing.</p>
+        )}
+        {lotsStatus === 'ok' && openLots.length === 0 && (
+          <p className="text-xs text-amber-600 mb-1">No open lots available.</p>
+        )}
         <div className="space-y-1.5">
           {lotRows.map((row, idx) => (
             <div key={row.id} className="flex items-center gap-2">
