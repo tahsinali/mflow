@@ -74,3 +74,20 @@ test('invalid qty and unknown material throw', async () => {
   await assert.rejects(recordInwarding({ orgId: 'qa', createdBy: 'qa',
     rawMaterialId: String(new mongoose.Types.ObjectId()), qtyReceived: 100 }), /raw_material_not_found/)
 })
+
+test('PO-linked inwarding to a non-receivable PO throws and creates NO lot/ledger', async () => {
+  await connectDB()
+  const m = await makeMaterial()
+  const po = await MaterialPO.create({ orgId: 'qa', vendorId: new mongoose.Types.ObjectId(),
+    kind: 'raw', poNumber: 'RM-CLOSED', createdBy: 'qa', status: 'closed',
+    lines: [{ materialId: m._id, qtyOrdered: 500 }] })
+  await assert.rejects(
+    recordInwarding({ orgId: 'qa', createdBy: 'qa', rawMaterialId: String(m._id),
+      qtyReceived: 200, qc: { result: 'pass' }, poId: String(po._id), lineIndex: 0 }),
+    /po_not_receivable/
+  )
+  const lots = await GrainLot.find({ orgId: 'qa' }).lean()
+  assert.equal(lots.length, 0, 'expected no orphan lot after po_not_receivable throw')
+  const ledgerRows = await RawMaterialLedger.find({ orgId: 'qa' }).lean()
+  assert.equal(ledgerRows.length, 0, 'expected no orphan ledger row after po_not_receivable throw')
+})

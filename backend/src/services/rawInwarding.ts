@@ -29,6 +29,13 @@ export async function recordInwarding(input: InwardingInput): Promise<InwardingR
   const status = lotStatusFromQc(result)
   const lotId = await assignLotId(input.orgId, (material as any).varietyKey)
 
+  // PO-linked: validate receivability BEFORE any writes to avoid orphan lots/ledger rows.
+  let po: Awaited<ReturnType<typeof MaterialPO.findOne>> | null = null
+  if (input.poId != null && input.lineIndex != null) {
+    po = await MaterialPO.findOne({ _id: input.poId, orgId: input.orgId, kind: 'raw' })
+    if (!po || !RECEIVABLE.includes(po.get('status'))) throw new Error('po_not_receivable')
+  }
+
   const lot = await GrainLot.create({
     orgId: input.orgId, rawMaterialId: input.rawMaterialId, lotId,
     supplierBatchRef: input.supplierBatchRef || undefined,
@@ -48,9 +55,8 @@ export async function recordInwarding(input: InwardingInput): Promise<InwardingR
   }
 
   // PO-linked: advance the line (physical receipt regardless of QC) + recompute PO status.
-  if (input.poId && input.lineIndex != null) {
-    const po = await MaterialPO.findOne({ _id: input.poId, orgId: input.orgId, kind: 'raw' })
-    if (!po || !RECEIVABLE.includes(po.get('status'))) throw new Error('po_not_receivable')
+  // `po` is already loaded and validated above — no second DB hit.
+  if (po) {
     const lines = (po.get('lines') as any[]).map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived }))
     const applied = applyReceipt(lines, { [Number(input.lineIndex)]: qty })
     ;(po.get('lines') as any[]).forEach((l, i) => { l.qtyReceived = applied.lines[i].qtyReceived })
