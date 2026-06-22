@@ -333,6 +333,20 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   best-before; **no** staff names / internal flags / notes / PII) on an unauthenticated, rate-limited,
   opaque-code endpoint — depends on this internal trace being the source of truth.
 
+### Costing / inventory valuation (added 2026-06-22)
+- [ ] **Inventory-on-hand valuation — v1 (being designed now).** Periodic "cash tied up in stock"
+  view, value broken out **by category**. **v1 scope = the two PURCHASED categories only**, at actual
+  purchase cost: **raw materials** (grain + bulk **spices** + **makhana** — the latter two now modeled
+  as cost-bearing `RawMaterial`s, not quantity-only intermediate-goods `StockAdjustment`s; see the M5
+  reversal) and **packing materials** (`MaterialLedger` × cost). Spec → `specs/…inventory-valuation…`.
+- [ ] **Inventory valuation — produced categories ("C later").** Value **intermediate goods**
+  (in-house milled/sieved flour) and **finished goods** (packed-not-dispatched) via a **cost
+  roll-forward** (grain + packing cost through yield). Needs a standard/actual costing basis per
+  variety. Deferred from valuation v1 (Tahsin, 2026-06-22 — "A now, C later").
+- [ ] **Per-product / per-batch COGS & margin ("B later").** What each batch actually cost to make
+  (raw + packing + conversion, traced through yield) → product profitability. Builds on the
+  roll-forward costing above. Deferred from valuation v1 (Tahsin, 2026-06-22 — "B later").
+
 ### UI / UX gaps
 - [x] **User accounts + role-assignment UI — SHIPPED 2026-06-19/20 (see §0).** Went beyond the original
   one-role-per-person scope to **many-to-many** (a person holds 1+ of the fixed 9 roles), with create /
