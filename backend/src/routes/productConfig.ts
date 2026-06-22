@@ -1,5 +1,7 @@
 import { Router } from 'express'
+import mongoose from 'mongoose'
 import ProductConfig from '../models/ProductConfig'
+import RawMaterial from '../models/RawMaterial'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { PSD_KEYS } from '../constants/psd'
@@ -8,10 +10,25 @@ const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'quality_manager']   // PSD spec + lot size (quality-owned specs)
 const KG_DRUM_ROLES = ['plant_manager', 'ops_manager']       // kg/drum + needsReview clear (ops-owned, matches SKU-confirm roles)
 
-// List all product configs for the org
+// List all product configs for the org (bare array — callers include CreateJobPage; shape must not change)
 router.get('/', requireAuth, async (_req, res) => {
   const configs = await ProductConfig.find({ orgId: res.locals.orgId }).sort({ productKey: 1 })
   res.json(configs)
+})
+
+// ⚠️ Literal single-segment routes like GET /unmatched MUST be declared BEFORE '/:productKey' to
+// avoid being matched as productKey="unmatched". Same pattern as the shadowing bug in millRuns.ts.
+
+// Compute unmatchedVarieties: productKeys with no grainRecipe, no rawMaterialId, and no RawMaterial
+// whose varietyKey === productKey. Separate endpoint to avoid breaking bare-array list callers.
+router.get('/unmatched', requireAuth, async (_req, res) => {
+  const configs = await ProductConfig.find({ orgId: res.locals.orgId }).sort({ productKey: 1 })
+  const materials = await RawMaterial.find({ orgId: res.locals.orgId, active: true }).select('varietyKey').lean()
+  const varietyKeys = new Set(materials.map(m => m.varietyKey))
+  const unmatchedVarieties = configs
+    .filter(c => !c.grainRecipe?.length && !c.rawMaterialId && !varietyKeys.has(c.productKey))
+    .map(c => c.productKey)
+  res.json({ unmatchedVarieties })
 })
 
 // ⚠️ '/:productKey' (here + the POST below) captures ANY single-segment GET/POST (/<x>). Declare any
@@ -50,6 +67,60 @@ router.post('/:productKey', requireAuth, async (req, res) => {
     res.json({ ok: true })
   } catch (err) {
     console.error('[product-config update]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
+// Save raw-material mapping for a product (plant/ops manager only).
+// Body is exactly one of: { rawMaterialId } (1:1), { grainRecipe: [{rawMaterialId, fraction}] } (blend),
+// or {} / { clear: true } to unset both. Setting one clears the other.
+router.post('/:productKey/raw-mapping', requireAuth, async (req, res) => {
+  if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const body = req.body ?? {}
+
+  try {
+    let update: Record<string, unknown>
+
+    if (body.grainRecipe !== undefined) {
+      // Blend mode: validate each entry then check sum
+      const raw: unknown = body.grainRecipe
+      if (!Array.isArray(raw) || raw.length === 0) return res.status(400).json({ error: 'invalid_value' })
+      const recipe: { rawMaterialId: mongoose.Types.ObjectId; fraction: number }[] = []
+      for (const entry of raw) {
+        if (!entry || typeof entry !== 'object') return res.status(400).json({ error: 'invalid_value' })
+        const fraction = Number(entry.fraction)
+        if (!Number.isFinite(fraction) || fraction <= 0) return res.status(400).json({ error: 'invalid_value' })
+        if (!mongoose.Types.ObjectId.isValid(entry.rawMaterialId)) return res.status(400).json({ error: 'invalid_value' })
+        recipe.push({ rawMaterialId: new mongoose.Types.ObjectId(String(entry.rawMaterialId)), fraction })
+      }
+      const sum = recipe.reduce((acc, r) => acc + r.fraction, 0)
+      if (Math.abs(sum - 1) > 0.01) return res.status(400).json({ error: 'invalid_value' })
+      update = { $set: { grainRecipe: recipe, updatedBy: res.locals.uid }, $unset: { rawMaterialId: '' } }
+    } else if (body.rawMaterialId !== undefined) {
+      // 1:1 direct mode
+      if (!mongoose.Types.ObjectId.isValid(body.rawMaterialId)) return res.status(400).json({ error: 'invalid_value' })
+      const rawMaterialId = new mongoose.Types.ObjectId(String(body.rawMaterialId))
+      update = { $set: { rawMaterialId, updatedBy: res.locals.uid }, $unset: { grainRecipe: '' } }
+    } else {
+      // Clear both (empty body or { clear: true })
+      update = { $set: { updatedBy: res.locals.uid }, $unset: { rawMaterialId: '', grainRecipe: '' } }
+    }
+
+    await ProductConfig.findOneAndUpdate(
+      { orgId: res.locals.orgId, productKey: req.params.productKey },
+      update,
+      { new: true }
+    )
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
+      param: 'raw_mapping',
+      oldValue: null,
+      newValue: body.grainRecipe !== undefined ? 'blend' : (body.rawMaterialId !== undefined ? String(body.rawMaterialId) : null),
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[product-config raw-mapping]', err)
     res.status(400).json({ error: 'config_update_failed' })
   }
 })
