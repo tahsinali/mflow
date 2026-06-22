@@ -1,0 +1,30 @@
+import mongoose from 'mongoose'
+
+// One received batch of a raw material ("lot"). qtyReceived is the physical delivery;
+// remaining is DERIVED from RawMaterialLedger (Σ delta for this lotId), never stored.
+// A QC-hold lot is created `quarantined` with no receipt ledger row until released.
+const GrainLotSchema = new mongoose.Schema({
+  orgId: { type: String, required: true, index: true },
+  rawMaterialId: { type: mongoose.Schema.Types.ObjectId, ref: 'RawMaterial', required: true, index: true },
+  lotId: { type: String, required: true },          // human/internal id e.g. 'GRN-WH-001'
+  supplierBatchRef: { type: String },
+  vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
+  qtyReceived: { type: Number, required: true },
+  status: { type: String, enum: ['open', 'exhausted', 'closed', 'quarantined'], default: 'open' },
+  qc: {
+    moisture: { type: Number },
+    foreignMatter: { type: Number },
+    result: { type: String, enum: ['pass', 'hold'], default: 'pass' },
+    photoPath: { type: String },                    // M4 upload widget lands later; field only for now
+  },
+  poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
+  receivedAt: { type: Date, default: Date.now },
+  receivedBy: { type: String, required: true },
+  closedReason: { type: String },
+  closedBy: { type: String },
+  isTest: { type: Boolean, default: false, index: true },
+}, { timestamps: true })
+
+GrainLotSchema.index({ orgId: 1, rawMaterialId: 1 })
+GrainLotSchema.index({ orgId: 1, status: 1 })
+export default mongoose.model('GrainLot', GrainLotSchema)
