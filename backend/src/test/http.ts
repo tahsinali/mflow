@@ -1,10 +1,12 @@
 import request from 'supertest'
 import mongoose from 'mongoose'
+import { expect } from 'vitest'
 import { createApp } from '../app'
 import RawMaterial from '../models/RawMaterial'
 import MaterialPO from '../models/MaterialPO'
 import PoDraft from '../models/PoDraft'
 import Task from '../models/Task'
+import ProductionJob from '../models/ProductionJob'
 
 // L2 route-contract harness. Drives the real Express app via supertest; identity is injected through
 // the global `firebase-admin/auth` mock in setup.ts, so the genuine `requireAuth` + `makeLocals`
@@ -36,6 +38,12 @@ export function as(identity: Identity) {
 /** Unauthenticated request (no Authorization header) — for 401 cases. */
 export const anon = () => request(app)
 
+/** Assert a response is a denial (never a 2xx), with a body-aware message on failure. */
+export function expectDenied(res: request.Response, codes: number[] = [401, 403, 404, 409]) {
+  expect(codes, `expected denial ${JSON.stringify(codes)}, got ${res.status}: ${JSON.stringify(res.body)}`)
+    .toContain(res.status)
+}
+
 // ---- factories: seed cross-org data straight through Mongoose (bypassing routes) ----
 
 let poSeq = 0
@@ -63,6 +71,18 @@ export function makeMaterialPo(orgId: string, overrides: Record<string, unknown>
 export function makePoDraft(orgId: string, overrides: Record<string, unknown> = {}) {
   return PoDraft.create({
     orgId, clientName: 'Acme', status: 'review', lines: [], createdBy: 'seed', ...overrides,
+  })
+}
+
+export function makeJob(orgId: string, overrides: Record<string, unknown> = {}) {
+  return ProductionJob.create({
+    orgId,
+    product: 'Ragi Flour',
+    productCategory: 'flour',
+    qty: 100,
+    deliveryDeadline: new Date('2026-07-01'),
+    createdBy: 'seed',
+    ...overrides,
   })
 }
 
