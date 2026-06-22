@@ -103,6 +103,41 @@ describe('POST /api/product-config/:productKey/raw-mapping — role gating', () 
       .send({})
     expect(res.status).toBe(200)
   })
+
+  it('ops_manager is allowed (200)', async () => {
+    await ProductConfig.create({ orgId: 'qa-c6-blend', productKey: 'sorghum-om', kgPerDrum: 55, updatedBy: 'qa' })
+    const rmId = String(new mongoose.Types.ObjectId())
+    const res = await as(omA)
+      .post('/api/product-config/sorghum-om/raw-mapping')
+      .send({ rawMaterialId: rmId })
+    expect(res.status).toBe(200)
+    const cfg = await ProductConfig.findOne({ orgId: 'qa-c6-blend', productKey: 'sorghum-om' }).lean()
+    expect(String(cfg!.rawMaterialId)).toBe(rmId)
+  })
+
+  it('unknown productKey → 404', async () => {
+    const res = await as(pmRole)
+      .post('/api/product-config/no-such-product/raw-mapping')
+      .send({})
+    expect(res.status).toBe(404)
+  })
+})
+
+describe('POST /api/product-config/:productKey/raw-mapping — clear: true', () => {
+  it('{ clear: true } on a config with a mapping unsets rawMaterialId and grainRecipe (200)', async () => {
+    const rmId = new mongoose.Types.ObjectId()
+    await ProductConfig.create({
+      orgId: 'qa-c6-blend', productKey: 'barley-clear-explicit', kgPerDrum: 60, updatedBy: 'qa',
+      rawMaterialId: rmId,
+    })
+    const res = await as(pmA)
+      .post('/api/product-config/barley-clear-explicit/raw-mapping')
+      .send({ clear: true })
+    expect(res.status).toBe(200)
+    const cfg = await ProductConfig.findOne({ orgId: 'qa-c6-blend', productKey: 'barley-clear-explicit' }).lean()
+    expect(cfg!.rawMaterialId).toBeUndefined()
+    expect(cfg!.grainRecipe ?? []).toHaveLength(0)
+  })
 })
 
 describe('GET /api/product-config/unmatched — unmatchedVarieties', () => {

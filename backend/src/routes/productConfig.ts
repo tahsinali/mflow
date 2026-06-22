@@ -106,6 +106,10 @@ router.post('/:productKey/raw-mapping', requireAuth, async (req, res) => {
       update = { $set: { updatedBy: res.locals.uid }, $unset: { rawMaterialId: '', grainRecipe: '' } }
     }
 
+    // Pre-fetch to capture oldValue for audit and to guard against ghost-config writes (Fix 1 + Fix 2)
+    const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
+    if (!existing) return res.status(404).json({ error: 'not_found' })
+
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
       update,
@@ -114,7 +118,9 @@ router.post('/:productKey/raw-mapping', requireAuth, async (req, res) => {
     await ConfigAuditLog.create({
       orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
       param: 'raw_mapping',
-      oldValue: null,
+      oldValue: existing.rawMaterialId !== undefined
+        ? { rawMaterialId: existing.rawMaterialId }
+        : (existing.grainRecipe?.length ? { grainRecipe: existing.grainRecipe } : null),
       newValue: body.grainRecipe !== undefined ? 'blend' : (body.rawMaterialId !== undefined ? String(body.rawMaterialId) : null),
       changedBy: (res.locals.displayName || res.locals.uid) as string,
     })
