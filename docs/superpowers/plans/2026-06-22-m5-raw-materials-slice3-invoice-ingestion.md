@@ -775,6 +775,8 @@ git add backend/src/routes/vendorInvoices.ts backend/src/test-vendor-invoice-con
 git commit -m "feat(m5): vendor-invoice confirm — upsert materials+price + pending-QC lots with cost"
 ```
 
+> **Correction applied post-final-review (commit `a08adef`).** The Step-3 upsert above had three data-integrity bugs (caught by the whole-branch review): it (a) `$set` the `name`/`category` from the invoice on **every** confirm, clobbering an existing material's curated identity; (b) keyed the upsert off the free-text `proposedVarietyKey`, ignoring the reviewer's explicit `rawMaterialId`; (c) could upsert an empty/junk `varietyKey`. The shipped confirm route instead: when `line.rawMaterialId` is set, updates **that** material's price by `{_id, orgId}` (no upsert, no varietyKey keying); only new-material lines upsert by `{orgId, varietyKey}` with `name`/`category`/identity in **`$setOnInsert`** (price stays in `$set`, latest-invoice-wins); and a validate-before-write pre-pass returns 400 (`raw_material_not_found` / `variety_key_required`) so a rejected confirm writes nothing (all-or-nothing). Three regression tests lock this in. A `unique` `{orgId, varietyKey}` index is a BACKLOG follow-up (needs a duplicate-data check first).
+
 ---
 
 ### Task 7: Frontend API client + Vendor-Invoice upload page

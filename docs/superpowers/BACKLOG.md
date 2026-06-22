@@ -347,6 +347,17 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   (raw + packing + conversion, traced through yield) → product profitability. Builds on the
   roll-forward costing above. Deferred from valuation v1 (Tahsin, 2026-06-22 — "B later").
 
+### Raw-material catalog hardening (added 2026-06-22)
+- [ ] **Unique `{orgId, varietyKey}` index on `RawMaterial`.** The vendor-invoice confirm route upserts new
+  materials by `{orgId, varietyKey}`; the index is currently non-unique, so a concurrent/duplicate confirm
+  can race two catalog rows for the same key (after which determination's `findOne` is ambiguous). Add a
+  `unique` compound index — but FIRST check no existing org already holds two materials sharing a
+  `varietyKey` (the index build fails otherwise; may need a dedupe migration). Surfaced by the M5 Slice 3
+  final review (the empty-`varietyKey` and identity-clobber halves were already fixed in `a08adef`).
+- [ ] **Confirm-loop retry safety.** A mid-loop throw in vendor-invoice confirm leaves orphan quarantined
+  lots for already-processed lines (draft stays `review`, so a retry re-creates lots for those lines). On
+  retry, skip lines that already have `line.lotId` set. Low impact (quarantined = no ledger, no stock leak).
+
 ### Procurement / inventory alerts (added 2026-06-22)
 - [ ] **Lead-time-aware low-stock alert engine.** Each catalog item (raw + packing) now carries a
   `leadTimeDays` field (**field shipped in M5 Slice 3, Tasks 9–10**; the engine itself is here).
