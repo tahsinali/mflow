@@ -22,6 +22,7 @@ const EMPTY = {
 export default function RawMaterialsConfigPage() {
   const [items, setItems] = useState<RawMaterial[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
+  const [productKeys, setProductKeys] = useState<string[]>([])
   const [form, setForm] = useState({ ...EMPTY })
   const [err, setErr] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -29,11 +30,14 @@ export default function RawMaterialsConfigPage() {
   const [editForm, setEditForm] = useState<Partial<RawMaterial>>({})
 
   const load = async () => {
-    const [r, v] = await Promise.all([
+    const [r, v, p] = await Promise.all([
       apiGet<{ items: RawMaterial[] }>('/raw-materials'),
       apiGet<{ vendors: Vendor[] }>('/materials/vendors'),
+      apiGet<{ productKey: string }[]>('/product-config'),
     ])
     setItems(r.items); setVendors(v.vendors)
+    const keys = [...new Set(p.map(c => c.productKey))].sort()
+    setProductKeys(keys)
   }
   useEffect(() => { load() }, [])
 
@@ -82,8 +86,11 @@ export default function RawMaterialsConfigPage() {
             <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
               placeholder="e.g. Wheat Sharbati" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="text-xs text-gray-500">Variety key
-            <input value={form.varietyKey} onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
-              placeholder="e.g. wheat" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+            <select value={form.varietyKey} onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
+              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <option value="">Select a product</option>
+              {productKeys.map(k => <option key={k} value={k}>{k}</option>)}
+            </select></label>
           <label className="text-xs text-gray-500">Category
             <select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value as typeof CATEGORIES[number] }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
