@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiDelete } from '../../api/client'
+import { useAuth } from '../../auth/AuthContext'
 
 interface Tally { _id: string; count: number; loggedByName?: string; createdAt: string }
 
@@ -24,8 +25,8 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hou
 // When productSku is provided, pre-fills materialsUsed from the BOM default and lets the
 // packer swap a picked item. Also exposes a "Waste labels" control (records misprint waste).
 export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange, productSku, categories }: Props) {
+  const { user } = useAuth()
   const [tallies, setTallies] = useState<Tally[]>([])
-  const [roster, setRoster] = useState<string[]>([])
   const [count, setCount] = useState<number | ''>('')
   const [busy, setBusy] = useState(false)
 
@@ -41,7 +42,6 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=${taskType}`).then(setTallies).catch(() => {})
   useEffect(() => {
     load()
-    apiGet<string[]>('/users/roster').then(setRoster).catch(() => setRoster([]))
     if (productSku) {
       Promise.all([
         apiGet<{ lines: BomLine[] }>(`/materials/bom/${encodeURIComponent(productSku)}`),
@@ -176,13 +176,11 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           </div>
         )}
 
-        <p className="text-[11px] text-gray-500">Who logged this? Tap your name:</p>
-        <div className="flex flex-wrap gap-2">
-          {(roster.length ? roster : ['Me']).map(n => (
-            <button key={n} type="button" onClick={() => add(n)} disabled={busy || count === ''}
-              className="text-xs border border-gray-200 bg-white rounded-full px-3 py-1 text-gray-700 disabled:opacity-40">{n}</button>
-          ))}
-        </div>
+        <button type="button" onClick={() => add(user?.displayName || 'Unknown')}
+          disabled={busy || count === ''}
+          className="w-full bg-gray-800 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+          Add count
+        </button>
       </div>
 
       {productSku && materialCatalog.length > 0 && (

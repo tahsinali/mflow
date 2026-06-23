@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet, apiPost, apiDelete } from '../../api/client'
 import { confirmOnTargetMismatch } from './targetWarn'
+import { useAuth } from '../../auth/AuthContext'
 
 interface Tally { _id: string; count: number; cartons?: number; unitsPerCarton?: number; loggedByName?: string; createdAt: string }
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -13,8 +14,9 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   const jobId = task.jobId?._id ?? ''
   const target = task.jobId?.targetUnits ?? null
   const packG = task.jobId?.packSizeGrams ?? 0
+  const { user } = useAuth()
   const [tallies, setTallies] = useState<Tally[]>([])
-  const [roster, setRoster] = useState<string[]>([])
+  const [sealedUnits, setSealedUnits] = useState<number | null>(null)
   const [cartons, setCartons] = useState<number | ''>('')
   const [upc, setUpc] = useState<number | ''>('')
   const [busy, setBusy] = useState(false)
@@ -22,7 +24,9 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=packer_box_and_carton`).then(setTallies).catch(() => {})
   useEffect(() => {
     load()
-    apiGet<string[]>('/users/roster').then(setRoster).catch(() => setRoster([]))
+    apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=packer_seal_pouches`)
+      .then(rows => setSealedUnits(rows.reduce((s, t) => s + t.count, 0)))
+      .catch(() => setSealedUnits(null))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId])
 
@@ -60,6 +64,9 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden"><div className={`h-full ${over ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} /></div>
           </>
         )}
+        {sealedUnits != null && (
+          <p className="text-[11px] text-gray-500 mt-1.5">Packed &amp; sealed: <b className="text-gray-800">{sealedUnits.toLocaleString()}</b> units available to carton</p>
+        )}
         <div className="grid grid-cols-2 gap-2 mt-3 text-center">
           <div><p className="text-[10px] text-gray-400 uppercase">Cartons</p><p className="text-base font-semibold text-gray-900">{totalCartons}</p></div>
           <div><p className="text-[10px] text-gray-400 uppercase">Total weight</p><p className="text-base font-semibold text-gray-900">{totalKg.toFixed(0)} kg</p></div>
@@ -82,12 +89,11 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
           <label className="block text-xs font-medium text-gray-600">Cartons<input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="block text-xs font-medium text-gray-600">Units / carton<input type="number" min="1" value={upc} onChange={e => setUpc(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
         </div>
-        <p className="text-[11px] text-gray-500">Who logged this? Tap your name:</p>
-        <div className="flex flex-wrap gap-2">
-          {(roster.length ? roster : ['Me']).map(n => (
-            <button key={n} type="button" onClick={() => add(n)} disabled={busy || cartons === '' || upc === ''} className="text-xs border border-gray-200 bg-white rounded-full px-3 py-1 text-gray-700 disabled:opacity-40">{n}</button>
-          ))}
-        </div>
+        <button type="button" onClick={() => add(user?.displayName || 'Unknown')}
+          disabled={busy || cartons === '' || upc === ''}
+          className="w-full bg-gray-800 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+          Add cartons
+        </button>
       </div>
 
       <button onClick={() => { if (!confirmOnTargetMismatch(totalUnits, target)) return; onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' }) }} disabled={loading}
