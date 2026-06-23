@@ -61,8 +61,11 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const removeLotRow = (id: string) => setLotRows(prev => prev.length > 1 ? prev.filter(r => r.id !== id) : prev)
   const setLotRowValue = (id: string, lotId: string) => setLotRows(prev => prev.map(r => r.id === id ? { ...r, lotId } : r))
 
+  const hasLot = lotRows.some(r => r.lotId)
+  const ready = !!result && hasLot
+
   const submit = () => {
-    if (!result) return
+    if (!ready) return
     const nums = Object.fromEntries(Object.entries(v).map(([k, val]) => [k, val === '' ? null : val]))
     const lotMap = new Map(openLots.map(l => [l.lotId, l]))
     const declaredLots = lotRows
@@ -153,7 +156,8 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         <p className="text-xs text-gray-400 mt-1">Single-grain milling: one lot. Blend: one per component. Unmatched lots are flagged.</p>
       </div>
       {result === 'fail' && <p className="text-xs text-red-600">Submitting will quarantine the lot (qc_hold) and halt the chain.</p>}
-      <button onClick={submit} disabled={loading || !result}
+      {!!result && !hasLot && <p className="text-xs text-amber-600">Select at least one lot milled before submitting.</p>}
+      <button onClick={submit} disabled={loading || !ready}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit Inspection'}
       </button>
