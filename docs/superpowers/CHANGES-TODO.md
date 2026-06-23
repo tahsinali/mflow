@@ -75,6 +75,8 @@ phone onto the Challan creation form and make it optional**. Implement as part o
 
 ## 5. Make lot entry mandatory in grain inspection step
 
+**✅ SHIPPED 2026-06-23 → prod** (WS-0, commit `f94c75f`).
+
 In the grain inspection step, lot entry should be mandatory. Right now it appears to be optional.
 
 ## 6. Release Batch Code: shelf life instead of expiry date, add packing date
@@ -93,10 +95,16 @@ batch code (these are released by the QM in the Release Batch Code step, see #6)
 
 ## 8. Remove "who logged this" inputs — auto-capture the logged-in user
 
+**✅ SHIPPED 2026-06-23 → prod** (WS-0, commit `9aa9c17`). Done for `BoxCartonForm` +
+`IncrementalCountLogger` (fill/coding). Other manual loggers, if any surface, follow the same pattern.
+
 Many tasks currently ask "who logged this" as a manual field. Remove these inputs and have the
 system record the logged-in user's name automatically in their place (across all tasks that ask it).
 
 ## 9. Box & Carton task: also show total packed-and-sealed quantity
+
+**✅ SHIPPED 2026-06-23 → prod** (WS-0, commit `9aa9c17`). Shows the sealed total
+(`packer_seal_pouches` tally) as "packed & sealed: N units available to carton".
 
 In the Box & Carton task, the system shows the total quantity expected per the PO, but it should
 *also* show the total quantity packed and sealed. Without it, there may be confusion on the floor.
@@ -167,9 +175,14 @@ In the menu, consolidate raising POs into **one link**. Inside the link, ask wha
 
 ## 14. Rename menu item "Ingest Purchase Orders" → "Review Purchase Orders"
 
+**✅ SHIPPED 2026-06-23 → prod** (WS-0, commit `da22b09`).
+
 Relabel the menu item **Ingest Purchase Orders** to **Review Purchase Orders**.
 
 ## 15. Include originating PO number in job names
+
+**✅ SHIPPED 2026-06-23 → prod** (WS-0, commit `9aa648e`). PO number shown on single-job task cards;
+merged miller/siever run cards (multi-PO) intentionally excluded.
 
 Job names should include the **PO number** they emanate from. Without it, jobs are hard to identify
 in My Tasks — especially when many POs and jobs are active simultaneously.

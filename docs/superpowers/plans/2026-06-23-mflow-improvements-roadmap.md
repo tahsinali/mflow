@@ -37,7 +37,7 @@
 
 | WS | Theme | Items | Risk | Size | Depends on |
 |----|-------|-------|------|------|-----------|
-| **WS-0** | Quick form/label fixes | #5, #8, #9, #14, #15 | low | S | — |
+| **WS-0** ✅ | Quick form/label fixes — **SHIPPED 2026-06-23** | #5, #8, #9, #14, #15 | low | S | — |
 | **WS-1** | Siever card bug | #3 | low | S | — |
 | **WS-2** | Workflow restructure + dispatch→challan | #10, #2, #4, #1 | **high** | M | — |
 | **WS-3** | Batch-code data & display | #6, #7 | med | M | WS-2 (#1 touches release task) |
