@@ -9,6 +9,7 @@ export interface Task {
     _id: string; product: string; shortId?: string; grainVariety?: string; qty?: number; unit?: string
     clientName?: string; expiryDate?: string; deliveryDeadline?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
+    packingDate?: string; shelfLifeDays?: number; mrp?: number  // batch-code label fields (WS-3)
     clientSku?: string
     poNumber?: string  // originating PO number, shown on cards to disambiguate jobs
     skuShortLabel?: string  // curated short name from ClientSkuMapping; preferred over `product` on cards

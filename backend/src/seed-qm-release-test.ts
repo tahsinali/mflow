@@ -5,11 +5,12 @@ import Task from './models/Task'
 import { createTasksForJob } from './services/taskEngine'
 
 // Throwaway test seed: one job parked at the QM batch-code RELEASE step
-// (qm_release_batch_code = ready, batch code NOT yet set) so the new
-// mfg-date / expiry-date / MRP fields on ReleaseBatchCodeForm can be seen in the browser.
+// (qm_release_batch_code = ready, batch code NOT yet set) so the WS-3 fields on
+// ReleaseBatchCodeForm can be seen in the browser — Batch code + Packing date +
+// Shelf life (days) + read-only derived Expiry + MRP.
 //   Run:  cd backend && npx ts-node src/seed-qm-release-test.ts
 //   Then: log in as the quality manager (vedika@millstory.in) → My Tasks →
-//         open "Release batch code" → you should see Batch code + Mfg date + Expiry date + MRP.
+//         open "Release batch code".
 // isTest/jobId-linked → clears via /admin "Purge test data". Self-cleans its own prior runs.
 
 const ORG = 'millstory-bangalore'
@@ -54,7 +55,8 @@ async function seed() {
   console.log('\nQM batch-code release test job ready.')
   console.log(`  Job: ${job._id}  ·  SKU QM-REL-500  ·  client ${CLIENT}`)
   console.log('  Log in as the quality manager (vedika@millstory.in) → My Tasks →')
-  console.log('  open "Release batch code" → expect Batch code + Mfg date + Expiry date + MRP fields.\n')
+  console.log('  open "Release batch code" → expect Batch code, Packing date,')
+  console.log('  Shelf life (days), auto-derived Expiry, and MRP.\n')
   process.exit(0)
 }
 

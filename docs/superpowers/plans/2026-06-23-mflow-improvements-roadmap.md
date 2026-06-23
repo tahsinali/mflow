@@ -239,9 +239,13 @@ early win.
 
 - **21b Ranking in `/tasks/my`.** Today the queue order is incidental
   (`routes/tasks.ts:/my` + `TaskQueue.tsx` render). Replace with a **deterministic** comparator,
-  precedence locked 2026-06-23:
+  precedence locked 2026-06-23 (amended 2026-06-23 to add the fresh-arrival layer — see 21d):
+  0. **Fresh arrival (21d)** — a task that just dropped from an upstream step sits **above everything,
+     including the engaged job** (Tahsin's call: a new handoff interrupts current flow rather than
+     waiting below it). Outermost layer.
   1. **Engaged-job pin (stability)** — the job the user is actively progressing (in-progress task /
-     recent action) is grouped and pinned at top so its cards don't reorder mid-flow. Outermost layer.
+     recent action) is grouped and pinned so its cards don't reorder mid-flow. Was outermost; now
+     sits just under fresh arrivals.
   2. **Skill match trumps urgency** — among the rest, taskType ∈ user's skills sorts ahead of
      non-skill tasks.
   3. **Due date** — earlier first within a tier.
@@ -266,6 +270,28 @@ early win.
     with a slide-in? How does this interact with the consolidated `VarietyRunCard` runs (siever/
     miller) whose completed steps fan out? Keep the 2s dwell + exact copy fixed; the travel
     mechanism is the implementation choice.
+
+- **21d Fresh-arrival badge + top-sort (card lifecycle).** *(Spec'd 2026-06-23; build WITH 21b — it is
+  the outermost layer of the same comparator, so it must not be a separate ad-hoc rule.)* When a task
+  **just dropped from a prior step**, surface it loudly so handoff latency can't hide it.
+  - **What "fresh" means:** a `ready`, not-yet-started task the user **hasn't seen before** — keyed off
+    `task.readyAt` (already on the Task model; no backend change). Client-side only.
+  - **Don't badge the whole queue on first load:** on first-ever mount, seed a baseline (acknowledge all
+    currently-visible task IDs / max `readyAt`) in `localStorage` per user, so only tasks arriving *after*
+    you've looked get badged.
+  - **Sort:** fresh arrivals pinned **above everything incl. the engaged job** (layer 0 of 21b). Multiple
+    simultaneous arrivals: newest `readyAt` first.
+  - **Clear on engage:** the badge + top-pin persist across the 30s polls until the user **starts/opens**
+    the task (it leaves `ready` on start, so this is largely automatic; persist an acknowledged-IDs set in
+    `localStorage` to survive reloads). Decision: clear on *engage*, not on mere view — a glance shouldn't
+    kill the cue.
+  - **Just-landed only — NOT aging.** This badge means "newly arrived." A task **sitting ignored too long**
+    (buffer-burn / SLA risk) is a *different* signal owned by the **watch-tower** (`poMonitor`); do not
+    conflate them under one color. An aging treatment on My Tasks, if wanted, is a separate amber pass.
+  - **Copy:** punchy primary badge (e.g. **"⚡ Your move"**) with the full **"Act now to avoid delaying the
+    workflow"** as one-line subtext. No sound/vibration (audio-suppression precedent — pings wear thin).
+  - **Timeliness:** bounded by the existing 30s `/tasks/my` poll (up to ~30s late). Real-time push is a
+    bigger lift, not worth it now.
 
 **Decisions settled (2026-06-23):** within-role specialization is the intent; skills are
 **affinity/soft-boost only** (never touch `canDoTask`); **skill > due date** (no debate); engaged-job

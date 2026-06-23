@@ -4,8 +4,15 @@ import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
 import MillingProgressBar from '../miller/MillingProgressBar'
 import PackerStockBar from '../stock/PackerStockBar'
+import BatchCodeInfo from './forms/BatchCodeInfo'
 import { varietyStyle } from './varietyStyle'
 import type { Task } from './types'
+
+// Batch-code action steps (post-release): the packer/QM need the released code + label details
+// (packing date, expiry, MRP) to apply to the sample, photograph for approval, then mass-code.
+const BATCH_CODE_STEPS = new Set([
+  'packer_print_sample_pouches', 'packer_upload_sample_photo', 'qm_review_batch_code_photo',
+])
 
 // Role → team label for the "next step forwarded to …" confirmation on completion.
 const ROLE_LABELS: Record<string, string> = {
@@ -195,6 +202,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
           {TASK_NOTES[task.taskType] && (
             <p className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">{TASK_NOTES[task.taskType]}</p>
           )}
+          {BATCH_CODE_STEPS.has(task.taskType) && <BatchCodeInfo job={job} />}
           {task.status === 'ready' && (
             <button onClick={handleStart} disabled={loading}
               className="w-full bg-blue-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">

@@ -50,23 +50,27 @@ async function material(
 // Build one batch-coding-ready job for the given SKU + BOM lines.
 async function jobAtBatchcode(
   clientSku: string, batchCode: string, bomLines: { materialId: unknown; qty: number }[],
+  stageAt: string = 'packer_code_all_pouches',
 ) {
   const now = Date.now()
+  const packingDate = new Date(now)
+  const shelfLifeDays = 180
   const job = await ProductionJob.create({
     orgId: ORG,
     product: `Ragi Flour (${clientSku})`,
     productCategory: 'flour',
     qty: 50, unit: 'kg',
     deliveryDeadline: new Date(now + 7 * 86400_000),
-    expiryDate: new Date(now + 180 * 86400_000),
     clientName: CLIENT,
     grainVariety: 'ragi',
     clientSku,
     packSizeGrams: 500,
     targetUnits: 100,
     packForm: 'pouch',
-    // Batch code already "released" by QM so the coding card shows it.
-    batchCode, mfgDate: new Date(), batchCodeReleasedBy: BY,
+    // Batch code + WS-3 label fields already "released" by QM so the coding/photo cards show them.
+    batchCode, packingDate, shelfLifeDays,
+    expiryDate: new Date(packingDate.getTime() + shelfLifeDays * 86400_000),
+    mrp: 199, batchCodeReleasedBy: BY,
     batchCodeReleasedAt: new Date(), batchCodeApproved: true,
     isTest: true,
     createdBy: BY,
@@ -80,14 +84,14 @@ async function jobAtBatchcode(
 
   await createTasksForJob(job._id.toString(), ORG, 'flour')
 
-  // Advance: everything before batch-coding → done; the coding task itself → ready.
+  // Advance: everything before the target step → done; the target step itself → ready.
   const tasks = await Task.find({ jobId: job._id })
-  const codeTask = tasks.find(t => t.get('taskType') === 'packer_code_all_pouches')
-  const codeSeq = codeTask?.get('sequence') as number
+  const target = tasks.find(t => t.get('taskType') === stageAt)
+  const targetSeq = target?.get('sequence') as number
   for (const t of tasks) {
     const seq = t.get('sequence') as number
-    if (seq < codeSeq) await Task.findByIdAndUpdate(t._id, { status: 'done', completedAt: new Date() })
-    else if (t._id.equals(codeTask!._id)) await Task.findByIdAndUpdate(t._id, { status: 'ready', readyAt: new Date() })
+    if (seq < targetSeq) await Task.findByIdAndUpdate(t._id, { status: 'done', completedAt: new Date() })
+    else if (t._id.equals(target!._id)) await Task.findByIdAndUpdate(t._id, { status: 'ready', readyAt: new Date() })
   }
   return job._id
 }
@@ -121,10 +125,17 @@ async function seed() {
   const printedJob = await jobAtBatchcode('RAGI-500-PRINTED', 'RG-260619-P',
     [{ materialId: printed, qty: 1 }])
 
+  // Sample-photo approval step (WS-3 #7): parked at Print Sample Pouches so the packer can confirm
+  // the released code + label details (Packed / Expiry / MRP) show on the FIRST batch-code step.
+  const sampleJob = await jobAtBatchcode('RAGI-500-STICKER', 'RG-260619-X',
+    [{ materialId: front, qty: 1 }, { materialId: back, qty: 1 }, { materialId: blank, qty: 1 }],
+    'packer_print_sample_pouches')
+
   console.log('Batch-coding test jobs ready (login as packer@millstory.in → /tasks):')
-  console.log(`  STICKER  job ${stickerJob}  (SKU RAGI-500-STICKER, batch RG-260619-S)`)
-  console.log(`  PRINTED  job ${printedJob}  (SKU RAGI-500-PRINTED, batch RG-260619-P)`)
-  console.log('Both have a "Batchcode all labels/pouches" card ready. Target = 100 units.')
+  console.log(`  STICKER  job ${stickerJob}  (SKU RAGI-500-STICKER, batch RG-260619-S) — at "Batchcode all labels/pouches"`)
+  console.log(`  PRINTED  job ${printedJob}  (SKU RAGI-500-PRINTED, batch RG-260619-P) — at "Batchcode all labels/pouches"`)
+  console.log(`  SAMPLE   job ${sampleJob}  (batch RG-260619-X) — at "Print Sample Pouches" (first batch-code step)`)
+  console.log('Coding cards target = 100 units. All show code + Packed / Expiry / MRP.')
   process.exit(0)
 }
 

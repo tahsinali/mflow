@@ -21,7 +21,11 @@ const ProductionJobSchema = new mongoose.Schema({
   plannedDate: Date,
   plannedEquipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },
   batchCode: String,
-  mfgDate: Date,
+  mfgDate: Date,   // legacy; no longer captured at release (WS-3 dropped the mfg-date field)
+  // WS-3 (#6): QM enters packing date + shelf life (days); expiry is DERIVED (packingDate +
+  // shelfLifeDays), never entered directly. expiryDate is the computed value persisted for label/display.
+  packingDate: Date,
+  shelfLifeDays: Number,
   expiryDate: Date,
   mrp: Number,            // ₹ printed on the pack alongside the batch code; entered by QM at release
 
