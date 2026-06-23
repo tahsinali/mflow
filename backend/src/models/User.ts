@@ -12,6 +12,13 @@ const UserSchema = new mongoose.Schema({
     required: true,
     validate: { validator: (v: string[]) => Array.isArray(v) && v.length > 0, message: 'at least one role' },
   },
+  // WS-6 21a: within-role specialization. Affinity only — boosts My Tasks ordering, never gates access.
+  // Optional (a worker may have none). Enum mirrors services/skills.ts SKILLS.
+  skills: {
+    type: [String],
+    enum: ['milling','sieving','batch_coding','filling','sealing','cartoning','cleaning'],
+    default: [],
+  },
   wageType: { type: String, enum: ['daily','hourly','monthly'] },
   wageRate: Number,
   isActive: { type: Boolean, default: true },

@@ -29,6 +29,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const [tallies, setTallies] = useState<Tally[]>([])
   const [count, setCount] = useState<number | ''>('')
   const [busy, setBusy] = useState(false)
+  const [logMore, setLogMore] = useState(false) // reveal the count form after the target is met (over-runs/corrections)
 
   // Material tracking state (only used when productSku is provided)
   const [materialsUsed, setMaterialsUsed] = useState<MaterialUsed[]>([])
@@ -97,6 +98,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   }
 
   const over = target != null && total > target
+  const targetMet = target != null && total >= target
   const barPct = target && target > 0 ? Math.min(100, (total / target) * 100) : 0
 
   return (
@@ -128,6 +130,14 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         </div>
       )}
 
+      {targetMet && !logMore ? (
+        // Target reached — hide the add form (showing it once everything's logged is confusing).
+        // A small escape hatch remains for over-runs/corrections.
+        <div className="bg-white rounded-lg p-3 shadow-sm flex items-center justify-between">
+          <span className="text-sm font-medium text-green-700">✓ All {target!.toLocaleString()} units logged</span>
+          <button type="button" onClick={() => setLogMore(true)} className="text-xs text-blue-600 underline">Log more</button>
+        </div>
+      ) : (
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
         <label className="block text-xs font-medium text-gray-600">Add count
           <input type="number" min="1" value={count} placeholder="new this round"
@@ -182,10 +192,11 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           Add count
         </button>
       </div>
+      )}
 
       {productSku && materialCatalog.length > 0 && (
         <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-600">Waste labels</p>
+          <p className="text-xs font-medium text-gray-600">Any packing material wasted? Add here</p>
           <div className="flex items-end gap-2">
             <div className="flex-1 space-y-1">
               <label className="text-[11px] text-gray-500">Material</label>

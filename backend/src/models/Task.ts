@@ -23,6 +23,7 @@ const TaskSchema = new mongoose.Schema({
   dueDate: Date, // backward-scheduled stage due date; absent on legacy tasks
   readyAt: Date,
   startedAt: Date,
+  releasedAt: Date,   // last time an owner released this back to the pool (drives the "incomplete task" ribbon)
   completedAt: Date,
   durationMinutes: Number,
   // Watch tower: baseline expected duration, snapshotted at creation so later config edits

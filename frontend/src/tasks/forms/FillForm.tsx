@@ -2,7 +2,6 @@ import { useState } from 'react'
 import type { TaskFormProps } from '../types'
 import IncrementalCountLogger from './IncrementalCountLogger'
 import { confirmOnTargetMismatch } from './targetWarn'
-import ConsumableFlagButton from './ConsumableFlagButton'
 
 export default function FillForm({ task, onSubmit, loading }: TaskFormProps) {
   const jobId = task.jobId?._id ?? ''
@@ -19,7 +18,6 @@ export default function FillForm({ task, onSubmit, loading }: TaskFormProps) {
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Filling'}
       </button>
-      <ConsumableFlagButton />
     </div>
   )
 }

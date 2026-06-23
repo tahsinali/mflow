@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
 import MillingProgressBar from '../miller/MillingProgressBar'
 import PackerStockBar from '../stock/PackerStockBar'
 import BatchCodeInfo from './forms/BatchCodeInfo'
+import HelpButton from './HelpButton'
+import { fmtWeight } from '../lib/format'
 import { varietyStyle } from './varietyStyle'
 import type { Task } from './types'
 
@@ -13,23 +15,6 @@ import type { Task } from './types'
 const BATCH_CODE_STEPS = new Set([
   'packer_print_sample_pouches', 'packer_upload_sample_photo', 'qm_review_batch_code_photo',
 ])
-
-// Role → team label for the "next step forwarded to …" confirmation on completion.
-const ROLE_LABELS: Record<string, string> = {
-  plant_manager: 'Plant Manager', ops_manager: 'Ops Manager', quality_manager: 'Quality',
-  supervisor: 'Supervisor', inventory_manager: 'Inventory', miller: 'Miller',
-  siever: 'Siever', packer: 'Packer', dispatcher: 'Dispatch',
-}
-
-// "Where did this go next?" confirmation. No unlocked step = end of line; a same-role next step
-// stays with you; otherwise name the team(s) the next step was forwarded to.
-function nextStepMessage(completedRole?: string, nextRoles?: string[]): string {
-  const roles = [...new Set(nextRoles ?? [])]
-  if (roles.length === 0) return 'Job complete ✓'
-  const others = roles.filter(r => r !== completedRole)
-  if (others.length === 0) return 'Next step ready for you'
-  return `Forwarded to ${others.map(r => ROLE_LABELS[r] ?? r).join(' & ')}`
-}
 
 export const TASK_DISPLAY: Record<string, string> = {
   qm_grain_inspection: 'Grain Inspection',
@@ -80,40 +65,79 @@ const PACK_TASK_TYPES = new Set([
 // `onComplete` runs after a task is completed (callers may animate the card away). `onStart` runs
 // after a task is *started* — it must be a plain refetch, NOT the completion animation. When omitted
 // it falls back to `onComplete` (fine for the non-merged queue, where onComplete is just a refetch).
-export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds }: { task: Task; onComplete: () => void; onStart?: () => void; merged?: boolean; mergedJobIds?: string[] }) {
+export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds, reopenable = false, onReopen, onCompletingChange, initialExpanded = false }: { task: Task; onComplete: (jobId?: string) => void; onStart?: (jobId?: string) => void; merged?: boolean; mergedJobIds?: string[]; reopenable?: boolean; onReopen?: () => void; onCompletingChange?: (delta: number) => void; initialExpanded?: boolean }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(initialExpanded)
+  // Entrance fade+slide — only for a just-opened ribbon card, so it eases in instead of snapping.
+  const [entered, setEntered] = useState(!initialExpanded)
+  useEffect(() => {
+    if (entered) return
+    const id = requestAnimationFrame(() => setEntered(true))
+    return () => cancelAnimationFrame(id)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [phase, setPhase] = useState<'idle' | 'done' | 'removing'>('idle')
-  const [nextMsg, setNextMsg] = useState<string | null>(null)
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
+  // Box & Carton is the terminal production step (WS-2 #10): on completion, prompt the floor to get
+  // the Challan from the supervisor (dispatch is the Challan action) alongside the standard dwell.
+  const isTerminal = task.taskType === 'packer_box_and_carton'
 
   const job = task.jobId
   const vs = varietyStyle(job?.grainVariety)
+
+  // WS-6 status colour system. Two independent signals on separate channels so they don't collide:
+  // variety stays on the left border; STATE is the pill; LATENESS is a subtle full-card background
+  // tint (completed overrides — a done task is blue regardless of former lateness).
+  const dueIso = task.dueDate ?? job?.deliveryDeadline ?? job?.expiryDate
+  const overdueMs = dueIso ? Date.now() - Date.parse(dueIso) : -Infinity
+  const lateness: 'none' | 'late' | 'very_late' =
+    overdueMs >= 864e5 ? 'very_late' : overdueMs > 0 ? 'late' : 'none'
+  const overdueDays = overdueMs > 0 ? Math.floor(overdueMs / 864e5) : 0
+  // Completed/completing cards stay blue (terminal) even if the task was overdue — but the OVERDUE
+  // pill below still shows, so the lateness history isn't lost.
+  const bgColor = reopenable || phase !== 'idle' ? '#eff6ff'   // blue-50: completed / completing
+    : lateness === 'very_late' ? '#fef2f2'                     // red-50: very late
+    : lateness === 'late' ? '#fffbeb'                          // amber-50: late
+    : '#fff'                                                   // white: not started / on-time
   const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
   // Packing/dispatch tasks are unit-based (pouches/jars), not kg — show "N units of <product> · <size> g".
   const isPackTask = PACK_TASK_TYPES.has(task.taskType)
+  // Client name intentionally omitted — the SKU short label (e.g. "NOICE Sharbati") already carries
+  // the trade name (NOICE = Moksh), so showing clientName too just duplicates it.
   const jobMeta = !job ? '' : (isPackTask && job.targetUnits != null
     ? [
         `${job.targetUnits} units of ${product}`,
-        job.packSizeGrams != null ? `${job.packSizeGrams} g` : '',
-        job.clientName || '',
+        fmtWeight(job.packSizeGrams),
       ].filter(Boolean).join(' · ')
     : [
         job.qty != null ? `${job.qty} ${job.unit ?? 'kg'}` : '',
         job.expiryDate ? `exp ${fmtDate(job.expiryDate)}` : '',
-        job.clientName || '',
       ].filter(Boolean).join(' · '))
 
   const handleStart = async () => {
     setLoading(true)
     try {
       await apiPost(`/tasks/${task._id}/start`, { userName: user?.displayName })
-      ;(onStart ?? onComplete)()
+      ;(onStart ?? onComplete)(task.jobId?._id)
     } catch (err) {
       console.error('Failed to start task', err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // Release an in-progress task back to the pool (emergency / pulled away). Progress is saved; any
+  // same-role worker can pick it up from the "incomplete task" ribbon.
+  const handleRelease = async () => {
+    if (!window.confirm('Release this task back to the pool? Your progress so far is saved, and anyone with your role can pick it up.')) return
+    setLoading(true)
+    try {
+      await apiPost(`/tasks/${task._id}/release`, {})
+      onComplete(task.jobId?._id)
+    } catch (err) {
+      console.error('Failed to release task', err)
     } finally {
       setLoading(false)
     }
@@ -123,22 +147,19 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
     setLoading(true)
     try {
       const completePath = merged ? `/tasks/${task._id}/merged-complete` : `/tasks/${task._id}/complete`
-      const res = await apiPost<{ ok: boolean; completedRole?: string; nextRoles?: string[] }>(completePath, {
+      await apiPost<{ ok: boolean }>(completePath, {
         completionData, userName: user?.displayName,
         ...(merged ? { snapshotJobIds: mergedJobIds } : {}),
       })
       if (merged) { onComplete(); return }
-      // Box & Carton is the terminal production step (WS-2 #10): dispatch is now the Challan action,
-      // so prompt the floor to get a challan from the supervisor instead of showing a generic done.
-      const isTerminal = task.taskType === 'packer_box_and_carton'
-      setNextMsg(isTerminal
-        ? 'Job completed — ask your supervisor for the Challan to dispatch'
-        : nextStepMessage(res?.completedRole, res?.nextRoles))
+      // WS-6 21c: the completed card dwells in place (the queue doesn't reorder until the refetch),
+      // showing "Task Completed — moved to the end", then collapses and reappears in the tap-to-reopen
+      // block. Completion is the ONLY time a card moves. Terminal step dwells longer for the challan prompt.
       setPhase('done')
-      // The terminal "get a challan" prompt dwells longer so the floor can actually read it.
-      const dwell = isTerminal ? 3000 : 1300
+      onCompletingChange?.(1)  // pause the parent's 30s poll so it can't yank the card mid-dwell
+      const dwell = isTerminal ? 4200 : 3200
       setTimeout(() => setPhase('removing'), dwell)
-      setTimeout(() => onComplete(), dwell + 480)
+      setTimeout(() => { onCompletingChange?.(-1); onComplete(task.jobId?._id) }, dwell + 480)
     } catch (err) {
       console.error('Failed to complete task', err)
     } finally {
@@ -147,27 +168,34 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
   }
 
   return (
+    <div style={{
+      transition: 'opacity 3s ease, transform 3s ease',
+      opacity: entered ? 1 : 0,
+      transform: entered ? 'none' : 'translateY(-8px)',
+    }}>
     <div className="border-l-4 rounded-lg p-4 shadow-sm" style={{
       borderLeftColor: vs.bar,
       overflow: 'hidden',
       transition: 'max-height .45s ease, opacity .35s ease, margin .45s ease, padding .45s ease, background-color .3s ease',
       maxHeight: phase === 'removing' ? 0 : 1000,
       opacity: phase === 'removing' ? 0 : 1,
-      backgroundColor: phase === 'idle' ? '#fff' : '#ecfdf5',
+      backgroundColor: bgColor,
     }}>
       {phase !== 'idle' && (
         <div className="mb-1">
-          <p className="text-sm font-extrabold text-emerald-700">Done ✓</p>
-          {nextMsg && <p className="text-sm font-semibold text-emerald-800 mt-0.5">{nextMsg}</p>}
+          <p className="text-sm font-extrabold text-blue-700">Task Completed ✓</p>
+          <p className="text-xs font-medium text-blue-800 mt-0.5">It will be moved to the end of your list</p>
+          {isTerminal && <p className="text-sm font-semibold text-blue-800 mt-1">Ask your supervisor for the Challan to dispatch</p>}
         </div>
       )}
-      <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
+      <div className={`flex items-start justify-between ${reopenable ? '' : 'cursor-pointer'}`}
+        onClick={() => { if (!reopenable) setExpanded(!expanded) }}>
         <div>
           <div className="flex items-center gap-2 mb-0.5">
             {job?.shortId && (
               <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{job.shortId}</span>
             )}
-            <span className="text-xs text-gray-400">{job?.skuShortLabel || product}{job?.clientName ? ` ${job.clientName}` : ''}{job?.poNumber ? ` · ${job.poNumber}` : ''}</span>
+            <span className="text-xs text-gray-400">{job?.skuShortLabel || product}{job?.poNumber ? ` · ${job.poNumber}` : ''}</span>
           </div>
           {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>
@@ -180,24 +208,41 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
           {job?.productionMode === 'repack' && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">REPACK</span>
           )}
-          <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
-            task.status === 'in_progress' ? 'bg-orange-100 text-orange-700' : 'bg-blue-100 text-blue-700'
-          }`}>
-            {task.status === 'in_progress' ? 'In Progress' : 'Ready'}
-          </span>
+          {/* OVERDUE persists on completed cards too — the lateness history shouldn't vanish. */}
+          {lateness !== 'none' && (
+            <span className={`inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full ${
+              lateness === 'very_late' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
+            }`}>
+              {overdueDays >= 1 ? `OVERDUE ${overdueDays}d` : 'OVERDUE'}
+            </span>
+          )}
+          {reopenable ? (
+            <span className="inline-flex items-center gap-2 mt-1">
+              <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">Completed</span>
+              {onReopen && (
+                <button onClick={onReopen} className="text-xs font-medium text-blue-600">Reopen</button>
+              )}
+            </span>
+          ) : (
+            <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
+              task.status === 'in_progress' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
+            }`}>
+              {task.status === 'in_progress' ? 'In Progress' : 'To do'}
+            </span>
+          )}
         </div>
-        <span className="text-gray-300 text-lg ml-2">{expanded ? '▲' : '▼'}</span>
+        {!reopenable && <span className="text-gray-300 text-lg ml-2">{expanded ? '▲' : '▼'}</span>}
       </div>
 
-      {task.taskType === 'miller_milling' && task.jobId && (
+      {!reopenable && task.taskType === 'miller_milling' && task.jobId && (
         <MillingProgressBar jobId={task.jobId._id} targetQty={task.jobId.qty} />
       )}
 
-      {task.taskType === 'packer_fill_pouches' && job?.grainVariety && (
+      {!reopenable && task.taskType === 'packer_fill_pouches' && job?.grainVariety && (
         <PackerStockBar grainVariety={job.grainVariety} />
       )}
 
-      {expanded && (
+      {!reopenable && expanded && (
         <div className="mt-4 space-y-2">
           {TASK_NOTES[task.taskType] && (
             <p className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">{TASK_NOTES[task.taskType]}</p>
@@ -221,8 +266,16 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
               </button>
             )
           })()}
+          {task.status === 'in_progress' && (
+            <button onClick={handleRelease} disabled={loading}
+              className="w-full text-xs font-medium text-gray-500 underline py-1">
+              Release task — I can’t finish this now
+            </button>
+          )}
+          <HelpButton jobId={job?._id} context={`${job?.shortId ? job.shortId + ' · ' : ''}${displayName}`} />
         </div>
       )}
+    </div>
     </div>
   )
 }

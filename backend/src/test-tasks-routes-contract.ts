@@ -105,6 +105,41 @@ describe('task routes — /my surfaces the job poNumber (#15 contract guard)', (
   })
 })
 
+describe('task routes — /my hides in-progress tasks another worker started', () => {
+  it('shows ready + my own in-progress, but not a peer’s claimed in-progress task', async () => {
+    const ready = await makeTask(ORG_A, { roleRequired: 'miller', status: 'ready' })
+    const mine = await makeTask(ORG_A, { roleRequired: 'miller', status: 'in_progress', assignedTo: 'miller-a' })
+    const peers = await makeTask(ORG_A, { roleRequired: 'miller', status: 'in_progress', assignedTo: 'miller-other' })
+    const res = await as(millerA).get('/api/tasks/my')
+    expect(res.status).toBe(200)
+    const ids = res.body.map((x: any) => String(x._id))
+    expect(ids).toContain(String(ready._id))   // unclaimed ready → visible to all role-holders
+    expect(ids).toContain(String(mine._id))    // my own in-progress → visible to me
+    expect(ids).not.toContain(String(peers._id)) // peer’s in-progress → hidden from me
+  })
+})
+
+describe('task routes — release returns a task to the pool (owner-only)', () => {
+  it('the owner releases an in-progress task back to ready/unassigned', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'miller', status: 'in_progress', assignedTo: 'miller-a', assignedToName: 'Miller A' })
+    const res = await as(millerA).post(`/api/tasks/${t._id}/release`)
+    expect(res.status).toBe(200)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('ready')
+    expect(reloaded!.assignedTo).toBeUndefined()
+    expect(reloaded!.releasedAt).toBeTruthy()
+  })
+
+  it('a peer cannot release a task they do not own (400)', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'miller', status: 'in_progress', assignedTo: 'miller-a' })
+    const millerA2 = { roles: ['miller'], orgId: ORG_A, uid: 'miller-a2' }
+    const res = await as(millerA2).post(`/api/tasks/${t._id}/release`)
+    expect(res.status).toBe(400)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('in_progress') // unchanged — still the owner's
+  })
+})
+
 describe('task routes — concurrent claim is atomic (one winner)', () => {
   it('two operators racing to start the same ready task: exactly one succeeds', async () => {
     const t = await makeTask(ORG_A, { roleRequired: 'miller' })

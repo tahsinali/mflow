@@ -31,65 +31,26 @@ export function canDoTask(roles: string[], task: { roleRequired: string; taskTyp
   return false
 }
 
-// My tasks — ready and in-progress tasks for my roles (+ dispatch for packer/dispatcher)
+// My tasks — ready tasks for my roles, plus in-progress tasks *I* started (+ dispatch for
+// packer/dispatcher). A task another worker has already started is theirs: it drops off everyone
+// else's list to cut clutter and prevent two people grabbing the same job.
 router.get('/my', requireAuth, async (req, res) => {
   const roles = res.locals.roles as string[]
   const canDispatch = roles.some(r => DISPATCH_ROLES.includes(r))
   const roleFilter = canDispatch
     ? { $or: [{ roleRequired: { $in: roles } }, { taskType: 'dispatcher_dispatch' }] }
     : { roleRequired: { $in: roles } }
+  const statusFilter = {
+    $or: [
+      { status: 'ready' },
+      { status: 'in_progress', assignedTo: res.locals.uid },
+    ],
+  }
   const tasks = await Task.find({
     orgId: res.locals.orgId,
-    status: { $in: ['ready', 'in_progress'] },
-    ...roleFilter,
+    $and: [roleFilter, statusFilter],
   } as any).populate('jobId').sort({ sequence: 1 })
   res.json(await withSkuShortLabel(res.locals.orgId, tasks))
-})
-
-// Jobs where my role has upcoming (locked) work but nothing actionable yet —
-// surfaces "Waiting for <role>" instead of an empty queue. Workflow is linear by
-// sequence, so the lowest-sequence ready/in_progress task is who we're waiting on.
-router.get('/waiting', requireAuth, async (req, res) => {
-  const { orgId } = res.locals
-  const mine = await Task.find({
-    orgId,
-    roleRequired: { $in: res.locals.roles },
-    status: { $in: ['locked', 'ready', 'in_progress'] },
-  } as any).select('jobId status')
-
-  const actionable = new Set<string>()
-  const blocked = new Set<string>()
-  for (const t of mine) {
-    const jid = String(t.jobId)
-    if (t.status === 'ready' || t.status === 'in_progress') actionable.add(jid)
-    else blocked.add(jid)
-  }
-  const waitingJobIds = [...blocked].filter(jid => !actionable.has(jid))
-
-  const out = []
-  for (const jid of waitingJobIds) {
-    const job = await ProductionJob.findOne({
-      _id: jid,
-      orgId,
-      status: { $in: ['pending', 'in_progress', 'qc_hold'] },
-    }).select('product status')
-    if (!job) continue
-    // The next pending step — lowest-sequence not-done task (incl. still-locked ones), so we can
-    // always name the team we're waiting on (role as proxy) instead of falling back to "another team".
-    const front = await Task.findOne({
-      orgId,
-      jobId: jid,
-      status: { $nin: ['done', 'expired'] },
-    }).sort({ sequence: 1 }).select('roleRequired taskType')
-    out.push({
-      jobId: jid,
-      product: job.get('product'),
-      jobStatus: job.get('status'),
-      waitingForRole: front?.roleRequired ?? null,
-      waitingForTask: front?.taskType ?? null,
-    })
-  }
-  res.json(out)
 })
 
 // My completed tasks that can still be reopened (no dependent has started)
@@ -161,6 +122,25 @@ router.post('/:id/merged-complete', requireAuth, async (req, res) => {
   } catch (err: any) {
     console.error('[task merged-complete]', err)
     res.status(400).json({ error: 'task_complete_failed' })
+  }
+})
+
+// Release an in-progress task back to the pool (abandonment: emergency, pulled away, etc.). Atomic +
+// owner-scoped: only the worker who claimed it can release it. Partial work (pack tallies, etc.) is
+// keyed by job/taskType, not the owner, so it survives — the next worker continues where this one left
+// off. The task returns to `ready` and resurfaces to same-role peers as an "incomplete task" ribbon.
+router.post('/:id/release', requireAuth, async (req, res) => {
+  try {
+    const now = new Date()
+    const updated = await Task.findOneAndUpdate(
+      { _id: req.params.id, orgId: res.locals.orgId, status: 'in_progress', assignedTo: res.locals.uid } as any,
+      { $set: { status: 'ready', readyAt: now, releasedAt: now }, $unset: { assignedTo: '', assignedToName: '', startedAt: '' } },
+    )
+    if (!updated) return res.status(400).json({ error: 'not_releasable' }) // not yours / not in progress
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[task release]', err)
+    res.status(400).json({ error: 'task_release_failed' })
   }
 })
 

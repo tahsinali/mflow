@@ -20,6 +20,7 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   const [cartons, setCartons] = useState<number | ''>('')
   const [upc, setUpc] = useState<number | ''>('')
   const [busy, setBusy] = useState(false)
+  const [logMore, setLogMore] = useState(false) // reveal the add form again after the target is met
 
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=packer_box_and_carton`).then(setTallies).catch(() => {})
   useEffect(() => {
@@ -34,6 +35,7 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   const totalCartons = tallies.reduce((s, t) => s + (t.cartons || 0), 0)
   const totalKg = packG ? (totalUnits * packG) / 1000 : 0
   const over = target != null && totalUnits > target
+  const targetMet = target != null && totalUnits >= target
   const barPct = target && target > 0 ? Math.min(100, (totalUnits / target) * 100) : 0
 
   const add = async (name: string) => {
@@ -84,6 +86,12 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
         </div>
       )}
 
+      {targetMet && !logMore ? (
+        <div className="bg-white rounded-lg p-3 shadow-sm flex items-center justify-between">
+          <span className="text-sm font-medium text-green-700">✓ All {target!.toLocaleString()} units cartoned</span>
+          <button type="button" onClick={() => setLogMore(true)} className="text-xs text-blue-600 underline">Log more</button>
+        </div>
+      ) : (
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
         <div className="grid grid-cols-2 gap-2">
           <label className="block text-xs font-medium text-gray-600">Cartons<input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
@@ -95,6 +103,7 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
           Add cartons
         </button>
       </div>
+      )}
 
       <button onClick={() => { if (!confirmOnTargetMismatch(totalUnits, target)) return; onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' }) }} disabled={loading}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">

@@ -5,6 +5,37 @@ import { flagVisibleToRole } from '../services/flags'
 
 const router = Router()
 
+// Floor help request: any worker can raise a free-text "need help" message that lands on the Live
+// Alarms board for managers + supervisors. Routed as a SystemFlag so the future notification bus
+// (PA/WhatsApp/push) can subscribe without changing this. Identity comes from the token, never the body.
+router.post('/help', requireAuth, async (req, res) => {
+  try {
+    const text = String(req.body?.message ?? '').trim()
+    if (!text || text.length > 500) return res.status(400).json({ error: 'invalid_message' })
+    const who = (res.locals.displayName as string) || 'A worker'
+    const context = typeof req.body?.context === 'string' ? req.body.context.slice(0, 80) : ''
+    const payload: Record<string, unknown> = {}
+    if (typeof req.body?.jobId === 'string') payload.jobId = req.body.jobId
+    if (typeof req.body?.category === 'string') payload.category = req.body.category
+    if (context) payload.context = context
+    await SystemFlag.create({
+      orgId: res.locals.orgId,
+      type: 'help_request',
+      // Critical for now (re-evaluate in a few weeks) — every floor help request should command attention.
+      severity: 'critical',
+      audience: ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager'],
+      message: context ? `${who} — ${context}: ${text}` : `${who}: ${text}`,
+      source: 'floor_help',
+      payload,
+      createdBy: res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[flags help]', err)
+    res.status(400).json({ error: 'help_failed' })
+  }
+})
+
 // Open flags for this org, filtered to what the caller's role should see (managers see all).
 router.get('/', requireAuth, async (_req, res) => {
   try {
