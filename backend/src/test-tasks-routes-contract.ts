@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Task from './models/Task'
-import { anon, as, makeTask } from './test/http'
+import { anon, as, makeTask, makeJob } from './test/http'
 
 // L2 route-contract tests for the task-engine routes — strategy-doc risk #1. The 28-task workflow
 // hands off via atomic findOneAndUpdate; these lock the boundary invariants the floor depends on:
@@ -91,6 +91,17 @@ describe('task routes — state machine (legal/illegal transitions)', () => {
     expect(res.status).toBe(400)
     const reloaded = await Task.findById(t._id).lean()
     expect(reloaded!.status).toBe('ready')
+  })
+})
+
+describe('task routes — /my surfaces the job poNumber (#15 contract guard)', () => {
+  it('returns the originating PO number on the populated job', async () => {
+    const job = await makeJob(ORG_A, { poNumber: 'PO-TEST-1' })
+    await makeTask(ORG_A, { jobId: job._id, roleRequired: 'miller', status: 'ready' })
+    const res = await as(millerA).get('/api/tasks/my')
+    expect(res.status).toBe(200)
+    const t = res.body.find((x: any) => String(x.jobId?._id) === String(job._id))
+    expect(t?.jobId?.poNumber).toBe('PO-TEST-1')
   })
 })
 
