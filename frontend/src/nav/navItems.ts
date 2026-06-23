@@ -44,7 +44,7 @@ export const NAV_ITEMS: NavItem[] = [
 
   // Production
   { label: 'Create Ad-hoc Jobs', path: '/jobs/new', icon: Factory, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
-  { label: 'Ingest Purchase Orders', path: '/po/list', icon: ClipboardList, section: 'Production', roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+  { label: 'Review Purchase Orders', path: '/po/list', icon: ClipboardList, section: 'Production', roles: ['ops_manager', 'plant_manager', 'supervisor'] },
   { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, section: 'Production', roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
   { label: 'Create Challan', path: '/challans/new', icon: Truck, section: 'Production', roles: ['dispatcher', 'packer', 'ops_manager', 'plant_manager'] },
   { label: 'Discrepancies', path: '/challans/discrepancies', icon: AlertTriangle, section: 'Production', roles: ['ops_manager', 'plant_manager'] },
