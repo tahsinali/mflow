@@ -38,8 +38,8 @@
 | WS | Theme | Items | Risk | Size | Depends on |
 |----|-------|-------|------|------|-----------|
 | **WS-0** ✅ | Quick form/label fixes — **SHIPPED 2026-06-23** | #5, #8, #9, #14, #15 | low | S | — |
-| **WS-1** | Siever card bug | #3 | low | S | — |
-| **WS-2** | Workflow restructure + dispatch→challan | #10, #2, #4, #1 | **high** | M | — |
+| **WS-1** ✅ | Siever card bug — **SHIPPED 2026-06-23** | #3 | low | S | — |
+| **WS-2** ✅ | Workflow restructure + dispatch→challan — **SHIPPED 2026-06-23** | #10, #2, #4, #1 | **high** | M | — |
 | **WS-3** | Batch-code data & display | #6, #7 | med | M | WS-2 (#1 touches release task) |
 | **WS-4** | Stock adjustment + invoice ingestion + nav | #12, #17, #18, #19, #13 | med | L | — |
 | **WS-5** | PO overhaul + progress tracking | #11, #16 | **high** | L | WS-0 (#15) |
@@ -246,6 +246,26 @@ early win.
      non-skill tasks.
   3. **Due date** — earlier first within a tier.
   4. **Deterministic tie-break** (jobId + sequence) so the order is reproducible across 30s polls.
+
+- **21c Completion dwell → move-to-bottom (card lifecycle).** *(Added 2026-06-23; supersedes the
+  WS-2 box&carton flash-message attempt — generalize the dwell message to ALL task completions, not
+  just the terminal step.)* On completing a task, the card must:
+  1. **Dwell in place for 2s, pinned at the top** (consistent with the 21b engaged-job pin — the
+     just-finished card is the most-engaged, so it stays put during the dwell), showing the message
+     **"Task Completed. It will be moved to the end of your list"**.
+  2. After the 2s dwell, **slide down to the bottom of the list** in the normal reorder animation,
+     landing as a **tap-to-reopen** entry (today's "Completed — tap to reopen" section, `reopenable`).
+  - **Current state to change:** `TaskCard.tsx` plays a `phase: idle→done→removing` animation
+    (~1.3–1.8s) that **fades the card out** (`maxHeight:0`), then `TaskQueue.fetchTasks()` drops it
+    from `/tasks/my` and it reappears in the separate `reopenable` block (`/tasks/reopenable`,
+    rendered at `TaskQueue.tsx:195–225`). The new behavior replaces fade-out-then-reappear with
+    **dwell-in-place → animate to bottom of the same list**, so the card visibly travels to its
+    reopen position rather than blinking out and showing up elsewhere.
+  - **Open design qs (resolve at build via brainstorming):** does the completed card animate as a
+    single continuous list-reorder (e.g. FLIP/`layout` animation) or dwell→remove→insert-at-bottom
+    with a slide-in? How does this interact with the consolidated `VarietyRunCard` runs (siever/
+    miller) whose completed steps fan out? Keep the 2s dwell + exact copy fixed; the travel
+    mechanism is the implementation choice.
 
 **Decisions settled (2026-06-23):** within-role specialization is the intent; skills are
 **affinity/soft-boost only** (never touch `canDoTask`); **skill > due date** (no debate); engaged-job

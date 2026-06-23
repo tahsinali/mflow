@@ -174,7 +174,9 @@ export async function seedDemoData() {
     isTest: false,
   })
   await createTasksForJob(String(d4._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(d4._id), 'dispatcher_dispatch', 'done')
+  // Box & Carton is the terminal production step (WS-2 #10); the job's dispatched status is set
+  // explicitly above and its challan is built below, so the narrative dispatched-job is preserved.
+  await stageJobToStep(String(d4._id), 'packer_box_and_carton', 'done')
 
   // Build SH-D4 challan + reconciled GRN (mirroring routes/challans.ts reconcile handler)
   const d4ChallanLine = {
@@ -361,7 +363,13 @@ export async function seedDemoData() {
     isTest: false,
   })
   await createTasksForJob(String(live1._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(live1._id), 'dispatcher_dispatch', 'ready')   // DISPATCH stage — ready to dispatch
+  // "Ready to dispatch" is now: Box & Carton done + status:'completed' → shows in the challan
+  // eligibility queue (WS-2 #10; dispatch is the Challan action). stageJobToStep bypasses the
+  // completion handler, so set the terminal job state explicitly.
+  await stageJobToStep(String(live1._id), 'packer_box_and_carton', 'done')
+  await ProductionJob.findByIdAndUpdate(live1._id, {
+    status: 'completed', packedUnits: 500, cartonCount: 50, packedTotalKg: 500,
+  })
 
   const live2 = await ProductionJob.create({
     orgId: DEMO_ORG,

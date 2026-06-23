@@ -208,9 +208,13 @@ async function applyCompletionEffects(
     const cartonCount = tallies.reduce((s, t) => s + ((t.get('cartons') as number) || 0), 0)
     const job = await ProductionJob.findById(task.jobId)
     const packSizeGrams = (job?.get('packSizeGrams') as number) || 0
+    // Box & Carton is now the TERMINAL production step (WS-2 #10): mark the job `completed` so it
+    // becomes challan-eligible (routes/challans.ts `/eligible` filters on status:'completed').
+    // Dispatch + PO finalization + flow-through consumption happen at the Challan dispatch action.
     await ProductionJob.findByIdAndUpdate(task.jobId, {
       packedUnits,
       cartonCount,
+      status: 'completed',
       ...(packSizeGrams ? { packedTotalKg: (packedUnits * packSizeGrams) / 1000 } : {}),
     })
   }
@@ -257,20 +261,9 @@ async function applyCompletionEffects(
     catch (err) { console.error('[consumeReceivedLot:fill] non-fatal:', err) }
   }
 
-  // Dispatch: logistics + the dispatched totals are now owned by the M6 Challan (see
-  // services/challans). Completing the task just marks the job dispatched + finalizes the PO.
-  if (task.taskType === 'dispatcher_dispatch') {
-    await ProductionJob.findByIdAndUpdate(task.jobId, { status: 'dispatched' })
-    try {
-      await maybeCompletePo(task.orgId, String(task.jobId))
-    } catch (err) {
-      console.error('[maybeCompletePo] non-fatal:', err)
-    }
-    // Outsourced flow-through: the received finished goods are consumed whole at dispatch. Idempotent
-    // (repack already consumed at fill → no-op here). No-op for in_house. Non-fatal.
-    try { await consumeReceivedLot(task.orgId, String(task.jobId), userId) }
-    catch (err) { console.error('[consumeReceivedLot:dispatch] non-fatal:', err) }
-  }
+  // (WS-2 #10) The dispatch task is removed: dispatch is now the Challan action. Job dispatch
+  // status, PO finalization, and outsourced flow-through consumption are all owned by challan
+  // finalization (see completeDispatchTask, called from routes/challans.ts).
 
   // QM releases the manually-assigned batch code; record it on the job so the packer
   // batch-coding track can reference it.

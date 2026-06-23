@@ -1,0 +1,130 @@
+import { test } from 'vitest'
+import assert from 'assert'
+import { connectDB } from './db'
+import ProductionJob from './models/ProductionJob'
+import Task from './models/Task'
+import { createTasksForJob, completeTask } from './services/taskEngine'
+import { flourWorkflow, outsourcedWorkflow, repackWorkflow } from './workflows/flour'
+import { as } from './test/http'
+
+const ORG = 'millstory-bangalore'
+
+// ---- #10: production graph ends at Box & Carton (no dispatch task) across all modes ----
+
+test('flour workflow ends at Box & Carton — dispatcher_dispatch removed', () => {
+  const types = flourWorkflow.map(t => t.taskType)
+  assert.ok(!types.includes('dispatcher_dispatch'), 'no dispatch task in flour graph')
+  assert.equal(types[types.length - 1], 'packer_box_and_carton', 'Box & Carton is terminal')
+})
+
+test('outsourced + repack workflows also end at Box & Carton', () => {
+  for (const [name, wf] of [['outsourced', outsourcedWorkflow], ['repack', repackWorkflow]] as const) {
+    const types = wf.map(t => t.taskType)
+    assert.ok(!types.includes('dispatcher_dispatch'), `${name} has no dispatch task`)
+    assert.equal(types[types.length - 1], 'packer_box_and_carton', `${name} ends at Box & Carton`)
+  }
+})
+
+// ---- #1: batch-code track parallelized ----
+
+test('qm_release_batch_code is a root task (parallel to grain inspection)', () => {
+  const release = flourWorkflow.find(t => t.taskType === 'qm_release_batch_code')!
+  assert.deepEqual(release.dependsOn, [], 'release batch code no longer waits on moisture QC')
+})
+
+test('packer_fill_pouches converges on coding-complete AND flour-ready', () => {
+  const fill = flourWorkflow.find(t => t.taskType === 'packer_fill_pouches')!
+  assert.deepEqual(
+    [...fill.dependsOn].sort(),
+    ['packer_code_all_pouches', 'qm_flour_moisture_test'].sort(),
+    'fill waits on both coding and the moisture gate',
+  )
+})
+
+// ---- #1 (engine): the batch-code root is actionable at job creation ----
+
+test('release batch code is ready immediately on a fresh flour job', async () => {
+  await connectDB()
+  const job = await ProductionJob.create({
+    orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
+    deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
+    createdBy: 'test-ws2', isTest: true,
+  })
+  await createTasksForJob(job._id.toString(), ORG, 'flour')
+  const release = await Task.findOne({ jobId: job._id, taskType: 'qm_release_batch_code' })
+  assert.equal(release!.status, 'ready', 'release batch code starts ready (root, parallel track)')
+})
+
+// ---- #1 (engine): fill stays locked until BOTH convergence deps are done ----
+
+test('fill unlocks only after both coding and moisture QC complete', async () => {
+  await connectDB()
+  const job = await ProductionJob.create({
+    orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
+    deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
+    createdBy: 'test-ws2', isTest: true,
+  })
+  await createTasksForJob(job._id.toString(), ORG, 'flour')
+
+  const complete = async (taskType: string, data: Record<string, unknown> = {}) => {
+    const t = await Task.findOne({ jobId: job._id, taskType })
+    await Task.findByIdAndUpdate(t!._id, { status: 'in_progress', assignedTo: 'u1', startedAt: new Date() })
+    await completeTask(t!._id.toString(), data, 'u1', 'U1')
+  }
+
+  // Finish coding only — fill must remain locked (flour not yet released by the moisture gate).
+  await complete('packer_code_all_pouches')
+  let fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  assert.equal(fill!.status, 'locked', 'fill stays locked with only coding done')
+
+  // Finish the moisture QC — now both deps are done, fill unlocks.
+  await complete('qm_flour_moisture_test', { result: 'pass' })
+  fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  assert.equal(fill!.status, 'ready', 'fill unlocks once both coding and moisture QC are done')
+})
+
+// ---- repack safety: fill converges on coding alone (no moisture task to wait on) ----
+
+test('repack fill unlocks after coding alone (missing moisture dep dropped at wiring)', async () => {
+  await connectDB()
+  const job = await ProductionJob.create({
+    orgId: ORG, product: 'Loose Spice', productCategory: 'spice', qty: 10, unit: 'kg',
+    productionMode: 'repack', deliveryDeadline: new Date(Date.now() + 7 * 864e5),
+    createdBy: 'test-ws2', isTest: true,
+  })
+  await createTasksForJob(job._id.toString(), ORG, 'spice')
+  // No qm_flour_moisture_test task exists in repack.
+  assert.equal(await Task.countDocuments({ jobId: job._id, taskType: 'qm_flour_moisture_test' }), 0)
+
+  const complete = async (taskType: string, data: Record<string, unknown> = {}) => {
+    const t = await Task.findOne({ jobId: job._id, taskType })
+    await Task.findByIdAndUpdate(t!._id, { status: 'in_progress', assignedTo: 'u1', startedAt: new Date() })
+    await completeTask(t!._id.toString(), data, 'u1', 'U1')
+  }
+  await complete('packer_code_all_pouches')
+  const fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  assert.equal(fill!.status, 'ready', 'repack fill unlocks on coding alone')
+})
+
+// ---- #10 + #2: Box & Carton sets terminal status, making the job challan-eligible ----
+
+test('completing Box & Carton marks the job completed and challan-eligible', async () => {
+  await connectDB()
+  const job = await ProductionJob.create({
+    orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
+    deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
+    clientGstin: '29AAAAA0000A1Z5', clientName: 'Acme', createdBy: 'test-ws2', isTest: true,
+  })
+  await createTasksForJob(job._id.toString(), ORG, 'flour')
+  const bc = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })
+  await Task.findByIdAndUpdate(bc!._id, { status: 'in_progress', assignedTo: 'u1', startedAt: new Date() })
+  await completeTask(bc!._id.toString(), {}, 'u1', 'U1')
+
+  const after = await ProductionJob.findById(job._id)
+  assert.equal(after!.status, 'completed', 'Box & Carton completion sets job.status = completed')
+
+  const res = await as({ roles: ['ops_manager'], orgId: ORG }).get('/api/challans/eligible')
+  assert.equal(res.status, 200)
+  const ids = (res.body as Array<{ _id: string }>).map(j => j._id)
+  assert.ok(ids.includes(job._id.toString()), 'completed job appears in challan eligibility')
+})

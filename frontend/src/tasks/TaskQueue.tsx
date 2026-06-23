@@ -165,7 +165,11 @@ export default function TaskQueue() {
           const render = (e: Entry) => {
             if (e.kind === 'run') {
               prevJob = null
-              out.push(<VarietyRunCard key={`${e.role}-${e.run.variety}`} run={e.run} role={e.role} onComplete={fetchTasks} />)
+              // Key by the lead sub-step id (not just variety): when a sub-step completes and the
+              // next one becomes lead, this mounts a FRESH card (clean animation state) while the
+              // old one finishes its removal animation. Keying by variety alone reused the same
+              // instance — leaving it stuck at phase:'removing' (invisible) for the next sub-step.
+              out.push(<VarietyRunCard key={`${e.role}-${e.run.variety}-${e.run.leadTask._id}`} run={e.run} role={e.role} onComplete={fetchTasks} />)
               return
             }
             const task = e.task

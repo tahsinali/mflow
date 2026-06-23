@@ -121,10 +121,17 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
         ...(merged ? { snapshotJobIds: mergedJobIds } : {}),
       })
       if (merged) { onComplete(); return }
-      setNextMsg(nextStepMessage(res?.completedRole, res?.nextRoles))
+      // Box & Carton is the terminal production step (WS-2 #10): dispatch is now the Challan action,
+      // so prompt the floor to get a challan from the supervisor instead of showing a generic done.
+      const isTerminal = task.taskType === 'packer_box_and_carton'
+      setNextMsg(isTerminal
+        ? 'Job completed — ask your supervisor for the Challan to dispatch'
+        : nextStepMessage(res?.completedRole, res?.nextRoles))
       setPhase('done')
-      setTimeout(() => setPhase('removing'), 1300)
-      setTimeout(() => onComplete(), 1780)
+      // The terminal "get a challan" prompt dwells longer so the floor can actually read it.
+      const dwell = isTerminal ? 3000 : 1300
+      setTimeout(() => setPhase('removing'), dwell)
+      setTimeout(() => onComplete(), dwell + 480)
     } catch (err) {
       console.error('Failed to complete task', err)
     } finally {
@@ -142,9 +149,10 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
       backgroundColor: phase === 'idle' ? '#fff' : '#ecfdf5',
     }}>
       {phase !== 'idle' && (
-        <p className="text-sm font-extrabold text-emerald-700 mb-1">
-          Done ✓{nextMsg ? <span className="font-medium"> · {nextMsg}</span> : ''}
-        </p>
+        <div className="mb-1">
+          <p className="text-sm font-extrabold text-emerald-700">Done ✓</p>
+          {nextMsg && <p className="text-sm font-semibold text-emerald-800 mt-0.5">{nextMsg}</p>}
+        </div>
       )}
       <div className="flex items-start justify-between cursor-pointer" onClick={() => setExpanded(!expanded)}>
         <div>

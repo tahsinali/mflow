@@ -32,22 +32,26 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run'], displayName: 'Log Choker Output', stage: 'sieving' },
   { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Intermediate Goods Quality Check', stage: 'sieving' },
   { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean', stage: 'sieving' },
-  // QM assigns + releases the batch code for this job (not system-generated); the packer
-  // batch-coding track depends on it. Gated by the Intermediate Goods Quality Check (QC Gate 1
-  // removed; the intermediate check is the sole pre-packing quality gate).
-  { taskType: 'qm_release_batch_code', roleRequired: 'quality_manager', sequence: 18, dependsOn: ['qm_flour_moisture_test'], displayName: 'Release Batch Code', stage: 'packing' },
+  // QM assigns + releases the batch code for this job (not system-generated). ROOT task: the
+  // batch-coding track runs early, in PARALLEL with milling/sieving, so coding is ready by the time
+  // flour is. Filling (below) is the convergence point that waits on both coding-done and flour-ready.
+  { taskType: 'qm_release_batch_code', roleRequired: 'quality_manager', sequence: 18, dependsOn: [], displayName: 'Release Batch Code', stage: 'packing' },
   // Batch coding + packing.
   { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print Sample Pouches', stage: 'packing' },
   { taskType: 'packer_upload_sample_photo', roleRequired: 'packer', sequence: 20, dependsOn: ['packer_print_sample_pouches'], displayName: 'Upload Pouch Photo', stage: 'packing' },
   { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_upload_sample_photo'], displayName: 'Review Batch Code Photo', stage: 'packing' },
   { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Batchcode all labels/pouches', stage: 'packing' },
-  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
+  // Convergence point: filling needs both the batch-coding track done AND flour ready (moisture
+  // gate passed). In repack (no moisture task) the missing dep is silently dropped at wiring time,
+  // so fill there waits on coding alone — the correct repack behavior.
+  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'qm_flour_moisture_test'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
   { taskType: 'packer_seal_pouches', roleRequired: 'packer', sequence: 24, dependsOn: ['packer_fill_pouches'], displayName: 'Seal Pouches', stage: 'packing' },
   { taskType: 'qm_metal_detection', roleRequired: 'quality_manager', sequence: 25, dependsOn: ['packer_seal_pouches'], displayName: 'Metal Detection', stage: 'packing' },
   { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['qm_metal_detection'], displayName: 'QC Gate 2', stage: 'packing' },
+  // Box & Carton is the TERMINAL production step (WS-2 #10). The dispatch task is removed —
+  // dispatch is now the Challan action (routes/challans.ts), which finalizes the PO + flow-through
+  // consumption on dispatch. On completion the job is marked `completed` (challan-eligible).
   { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 27, dependsOn: ['qm_qc_gate_2'], displayName: 'Box & Carton', stage: 'packing' },
-  // Dispatch
-  { taskType: 'dispatcher_dispatch', roleRequired: 'dispatcher', sequence: 28, dependsOn: ['packer_box_and_carton'], displayName: 'Dispatch', stage: 'dispatch' },
 ]
 
 // Goods received from a vendor share two inbound steps: a receive (which records the goods into the
@@ -72,18 +76,17 @@ export const repackWorkflow: TaskTemplate[] = [
 ]
 
 // Outsourced: vendor delivers already-packed, sealed FINISHED goods (e.g. makhana) that are only
-// QC'd and resold. Receive + incoming QC at intake, then the final QC Gate 2, then carton +
-// dispatch. No packing line (goods arrive filled & sealed). QC Gate 2 is rewired to follow the
-// incoming check; carton follows QC Gate 2. Dispatch is where the variety stock is drawn down (4b).
+// QC'd and resold. Receive + incoming QC at intake, then the final QC Gate 2, then carton. No
+// packing line (goods arrive filled & sealed). QC Gate 2 is rewired to follow the incoming check;
+// carton (terminal) follows QC Gate 2. Outsourced variety stock is drawn down at the Challan
+// dispatch action (WS-2 #10 removed the dispatch task; flow-through re-homed to challan finalize).
 const QC_GATE_2 = flourWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
 const BOX_CARTON = flourWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
-const DISPATCH_TASK = flourWorkflow.find(t => t.taskType === 'dispatcher_dispatch')!
 
 export const outsourcedWorkflow: TaskTemplate[] = [
   ...INBOUND_STEPS,
   { ...QC_GATE_2, dependsOn: ['qm_incoming_goods_check'] },
   { ...BOX_CARTON, dependsOn: ['qm_qc_gate_2'] },
-  { ...DISPATCH_TASK }, // already depends on packer_box_and_carton
 ]
 
 export type ProductionMode = 'in_house' | 'outsourced' | 'repack'

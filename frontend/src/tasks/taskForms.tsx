@@ -18,7 +18,6 @@ import BatchcodeForm from './forms/BatchcodeForm'
 import FillForm from './forms/FillForm'
 import SealForm from './forms/SealForm'
 import BoxCartonForm from './forms/BoxCartonForm'
-import DispatchForm from './forms/DispatchForm'
 import MetalDetectionForm from './forms/MetalDetectionForm'
 import QCGate2Form from './forms/QCGate2Form'
 import ReceiveGoodsForm from './forms/ReceiveGoodsForm'
@@ -50,5 +49,6 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   qm_metal_detection: MetalDetectionForm,
   qm_qc_gate_2: QCGate2Form,
   packer_box_and_carton: BoxCartonForm,
-  dispatcher_dispatch: DispatchForm,
+  // dispatcher_dispatch removed (WS-2 #10): dispatch is the Challan action. Any legacy stray
+  // dispatch task on a pre-WS-2 job falls back to a plain "Mark Done" button.
 }
