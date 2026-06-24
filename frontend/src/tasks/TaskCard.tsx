@@ -40,7 +40,8 @@ export const TASK_DISPLAY: Record<string, string> = {
   packer_print_sample_pouches: 'Print Sample Pouches',
   packer_upload_sample_photo: 'Upload Pouch Photo',
   qm_review_batch_code_photo: 'Review Batch Code Photo',
-  packer_code_all_pouches: 'Batchcode all labels/pouches',
+  packer_code_all_pouches: 'Apply Batch Code',
+  packer_apply_labels: 'Apply Labels',
   packer_fill_pouches: 'Fill Pouches/Jars',
   packer_seal_pouches: 'Seal Pouches',
   qm_metal_detection: 'Metal Detection',
@@ -57,7 +58,7 @@ const TASK_NOTES: Record<string, string> = {
 // Packing/dispatch tasks: shown with a unit-based meta line (not kg).
 const PACK_TASK_TYPES = new Set([
   'qm_release_batch_code', 'packer_print_sample_pouches', 'packer_upload_sample_photo',
-  'qm_review_batch_code_photo', 'packer_code_all_pouches', 'packer_fill_pouches',
+  'qm_review_batch_code_photo', 'packer_code_all_pouches', 'packer_apply_labels', 'packer_fill_pouches',
   'packer_seal_pouches', 'qm_metal_detection', 'qm_qc_gate_2', 'packer_box_and_carton',
   'dispatcher_dispatch',
 ])

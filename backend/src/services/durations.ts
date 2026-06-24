@@ -18,6 +18,7 @@ export const DEFAULT_EXPECTED_MINUTES: Record<string, number> = {
   packer_upload_sample_photo: 5,
   qm_review_batch_code_photo: 10,
   packer_code_all_pouches: 60,
+  packer_apply_labels: 30,
   packer_fill_pouches: 120,
   packer_seal_pouches: 60,
   qm_metal_detection: 20,

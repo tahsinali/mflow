@@ -19,7 +19,7 @@ test('repack = bulk intermediate goods received + full packing line (incl. fill)
       'inventory_receive_goods', 'qm_incoming_goods_check',
       'qm_release_batch_code',
       'packer_print_sample_pouches', 'packer_upload_sample_photo', 'qm_review_batch_code_photo',
-      'packer_code_all_pouches', 'packer_fill_pouches', 'packer_seal_pouches',
+      'packer_code_all_pouches', 'packer_apply_labels', 'packer_fill_pouches', 'packer_seal_pouches',
       'qm_metal_detection', 'qm_qc_gate_2', 'packer_box_and_carton',
     ],
   )
@@ -27,9 +27,9 @@ test('repack = bulk intermediate goods received + full packing line (incl. fill)
   assert.ok(repackWorkflow.some(t => t.taskType === 'packer_fill_pouches'))
   const code = repackWorkflow.find(t => t.taskType === 'qm_release_batch_code')!
   assert.deepEqual(code.dependsOn, ['qm_incoming_goods_check'])
-  // Repack has no moisture gate; fill therefore converges on coding alone (dropped moisture dep).
+  // Template carries all deps; the missing moisture gate is dropped at wiring time (createTasksForJob).
   const fill = repackWorkflow.find(t => t.taskType === 'packer_fill_pouches')!
-  assert.deepEqual(fill.dependsOn, ['packer_code_all_pouches', 'qm_flour_moisture_test'])
+  assert.deepEqual(fill.dependsOn, ['packer_code_all_pouches', 'packer_apply_labels', 'qm_flour_moisture_test'])
 })
 
 test('outsourced = finished sealed goods received → QC Gate 2 → carton (terminal)', () => {

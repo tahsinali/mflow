@@ -36,8 +36,8 @@ test('packer_fill_pouches converges on coding-complete AND flour-ready', () => {
   const fill = flourWorkflow.find(t => t.taskType === 'packer_fill_pouches')!
   assert.deepEqual(
     [...fill.dependsOn].sort(),
-    ['packer_code_all_pouches', 'qm_flour_moisture_test'].sort(),
-    'fill waits on both coding and the moisture gate',
+    ['packer_apply_labels', 'packer_code_all_pouches', 'qm_flour_moisture_test'].sort(),
+    'fill waits on coding, label application, and the moisture gate',
   )
 })
 
@@ -57,7 +57,7 @@ test('release batch code is ready immediately on a fresh flour job', async () =>
 
 // ---- #1 (engine): fill stays locked until BOTH convergence deps are done ----
 
-test('fill unlocks only after both coding and moisture QC complete', async () => {
+test('fill unlocks only after coding, labels, and moisture QC complete', async () => {
   await connectDB()
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
@@ -72,20 +72,25 @@ test('fill unlocks only after both coding and moisture QC complete', async () =>
     await completeTask(t!._id.toString(), data, 'u1', 'U1')
   }
 
-  // Finish coding only — fill must remain locked (flour not yet released by the moisture gate).
+  // Finish coding only — fill stays locked (labels + moisture still pending).
   await complete('packer_code_all_pouches')
   let fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
   assert.equal(fill!.status, 'locked', 'fill stays locked with only coding done')
 
-  // Finish the moisture QC — now both deps are done, fill unlocks.
+  // Apply labels (a non-printed-pouch job includes the stickering step) — still locked on moisture.
+  await complete('packer_apply_labels')
+  fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  assert.equal(fill!.status, 'locked', 'fill stays locked until the moisture gate passes')
+
+  // Finish the moisture QC — now all deps are done, fill unlocks.
   await complete('qm_flour_moisture_test', { result: 'pass' })
   fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
-  assert.equal(fill!.status, 'ready', 'fill unlocks once both coding and moisture QC are done')
+  assert.equal(fill!.status, 'ready', 'fill unlocks once coding, labels, and moisture QC are done')
 })
 
 // ---- repack safety: fill converges on coding alone (no moisture task to wait on) ----
 
-test('repack fill unlocks after coding alone (missing moisture dep dropped at wiring)', async () => {
+test('repack fill unlocks after coding + labels (missing moisture dep dropped at wiring)', async () => {
   await connectDB()
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Loose Spice', productCategory: 'spice', qty: 10, unit: 'kg',
@@ -101,9 +106,14 @@ test('repack fill unlocks after coding alone (missing moisture dep dropped at wi
     await Task.findByIdAndUpdate(t!._id, { status: 'in_progress', assignedTo: 'u1', startedAt: new Date() })
     await completeTask(t!._id.toString(), data, 'u1', 'U1')
   }
+  // Repack also includes the stickering step (no BOM → treated as non-printed). Fill converges on
+  // coding + labels; the absent moisture gate was dropped at wiring (countDocuments asserted above).
   await complete('packer_code_all_pouches')
-  const fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
-  assert.equal(fill!.status, 'ready', 'repack fill unlocks on coding alone')
+  let fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  assert.equal(fill!.status, 'locked', 'fill still waits on label application')
+  await complete('packer_apply_labels')
+  fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  assert.equal(fill!.status, 'ready', 'repack fill unlocks after coding + labels (no moisture)')
 })
 
 // ---- #10 + #2: Box & Carton sets terminal status, making the job challan-eligible ----

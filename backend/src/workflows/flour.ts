@@ -40,11 +40,16 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print Sample Pouches', stage: 'packing' },
   { taskType: 'packer_upload_sample_photo', roleRequired: 'packer', sequence: 20, dependsOn: ['packer_print_sample_pouches'], displayName: 'Upload Pouch Photo', stage: 'packing' },
   { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_upload_sample_photo'], displayName: 'Review Batch Code Photo', stage: 'packing' },
-  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Batchcode all labels/pouches', stage: 'packing' },
-  // Convergence point: filling needs both the batch-coding track done AND flour ready (moisture
-  // gate passed). In repack (no moisture task) the missing dep is silently dropped at wiring time,
-  // so fill there waits on coding alone — the correct repack behavior.
-  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'qm_flour_moisture_test'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
+  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Apply Batch Code', stage: 'packing' },
+  // Stickering: apply product labels to the pouches. CONDITIONAL — included for every job EXCEPT
+  // printed-pouch jobs (those are pre-printed; the code goes straight on them). createTasksForJob
+  // drops this task when the SKU's BOM uses a printed_pouch; fill's dep on it is then silently
+  // dropped by the .filter(Boolean) wiring (same mechanism repack uses for the missing moisture gate).
+  { taskType: 'packer_apply_labels', roleRequired: 'packer', sequence: 22.5, dependsOn: ['packer_code_all_pouches'], displayName: 'Apply Labels', stage: 'packing' },
+  // Convergence point: filling needs both the batch-coding/label track done AND flour ready (moisture
+  // gate passed). In repack (no moisture task) and printed-pouch jobs (no apply_labels) the missing
+  // dep is silently dropped at wiring time, so fill waits on whatever remains — the correct behavior.
+  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'packer_apply_labels', 'qm_flour_moisture_test'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
   { taskType: 'packer_seal_pouches', roleRequired: 'packer', sequence: 24, dependsOn: ['packer_fill_pouches'], displayName: 'Seal Pouches', stage: 'packing' },
   { taskType: 'qm_metal_detection', roleRequired: 'quality_manager', sequence: 25, dependsOn: ['packer_seal_pouches'], displayName: 'Metal Detection', stage: 'packing' },
   { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['qm_metal_detection'], displayName: 'QC Gate 2', stage: 'packing' },

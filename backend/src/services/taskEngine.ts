@@ -36,6 +36,16 @@ const CONSOLIDATABLE_TASK_TYPES = new Set([
   'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
 ])
 
+// True if the job's SKU is packed in a pre-printed pouch (→ no separate label-application step).
+// Unknown SKU / no BOM → false (include the label step; jars & blank pouches all need labels).
+async function jobUsesPrintedPouch(orgId: string, clientSku?: string | null): Promise<boolean> {
+  if (!clientSku) return false
+  const bom = await MaterialBom.findOne({ orgId, productSku: clientSku }).lean()
+  const matIds = ((bom?.lines ?? []) as { materialId: unknown }[]).map(l => l.materialId)
+  if (!matIds.length) return false
+  return (await PackingMaterial.countDocuments({ orgId, _id: { $in: matIds }, category: 'printed_pouch' })) > 0
+}
+
 export async function createTasksForJob(jobId: string, orgId: string, productCategory: string) {
   // Backward-schedule per-stage due dates from the job's dispatch date (deliveryDeadline).
   const job = await ProductionJob.findById(jobId)
@@ -45,7 +55,12 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   // legacy `outsourced` boolean for any job created before productionMode existed.
   const mode: ProductionMode =
     (job?.get('productionMode') as ProductionMode) ?? (job?.get('outsourced') ? 'outsourced' : 'in_house')
-  const template = workflowFor(mode)
+  let template = workflowFor(mode)
+  // Stickering (packer_apply_labels) applies to every job EXCEPT printed-pouch jobs (pre-printed, so
+  // no separate label step). Drop it here; fill's dep on it is then dropped by the .filter(Boolean) below.
+  if (await jobUsesPrintedPouch(orgId, job?.get('clientSku'))) {
+    template = template.filter(t => t.taskType !== 'packer_apply_labels')
+  }
   const s = org?.get('settings') as any
   let dueByStage: Record<string, Date> | null = null
   let rushClamped = false
