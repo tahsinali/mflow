@@ -3,6 +3,7 @@ import { getAuth } from 'firebase-admin/auth'
 import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { ROLES, primaryRole } from '../services/roles'
+import { validSkills } from '../services/skills'
 
 const router = Router()
 
@@ -23,7 +24,7 @@ router.get('/', requireAuth, async (_req, res) => {
   const users = await User.find({ orgId: res.locals.orgId }).sort({ displayName: 1 })
   res.json(users.map(u => ({
     id: String(u._id), email: u.get('email'), displayName: u.get('displayName'),
-    roles: u.get('roles') ?? [], isActive: u.get('isActive') !== false,
+    roles: u.get('roles') ?? [], skills: u.get('skills') ?? [], isActive: u.get('isActive') !== false,
   })))
 })
 
@@ -34,11 +35,13 @@ router.post('/', requireAuth, async (req, res) => {
   if (typeof email !== 'string' || typeof displayName !== 'string') return res.status(400).json({ error: 'invalid_input' })
   if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'weak_password' })
   if (!validRoles(roles)) return res.status(400).json({ error: 'invalid_roles' })
+  const skills = req.body?.skills
+  if (skills !== undefined && !validSkills(skills)) return res.status(400).json({ error: 'invalid_skills' })
   try {
     const fb = await getAuth().createUser({ email, password, displayName })
     await getAuth().setCustomUserClaims(fb.uid, claimsFor(roles, orgId, displayName))
-    const user = await User.create({ orgId, firebaseUid: fb.uid, email, displayName, roles: roles as any })
-    res.json({ id: String(user._id), email, displayName, roles, isActive: true })
+    const user = await User.create({ orgId, firebaseUid: fb.uid, email, displayName, roles: roles as any, skills: (skills ?? []) as any })
+    res.json({ id: String(user._id), email, displayName, roles, skills: skills ?? [], isActive: true })
   } catch (err: any) {
     console.error('[users POST]', err)
     res.status(400).json({ error: 'user_create_failed' })
@@ -60,6 +63,23 @@ router.patch('/:id/roles', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[users PATCH roles]', err)
     res.status(400).json({ error: 'roles_update_failed' })
+  }
+})
+
+// WS-6 21a: set a user's skills (within-role affinity). Stored in Mongo only — skills never gate
+// access, so they don't belong in the auth token (unlike roles). Plant-manager only.
+router.patch('/:id/skills', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const { skills } = req.body ?? {}
+  if (!validSkills(skills)) return res.status(400).json({ error: 'invalid_skills' })
+  const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+  try {
+    user.set('skills', skills); await user.save()
+    res.json({ id: String(user._id), skills })
+  } catch (err) {
+    console.error('[users PATCH skills]', err)
+    res.status(400).json({ error: 'skills_update_failed' })
   }
 })
 

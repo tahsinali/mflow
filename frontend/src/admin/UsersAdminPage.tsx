@@ -4,7 +4,9 @@ import { useAuth } from '../auth/AuthContext'
 
 const ROLES = ['plant_manager','ops_manager','quality_manager','supervisor',
   'inventory_manager','miller','siever','packer','dispatcher'] as const
-type U = { id: string; email: string; displayName: string; roles: string[]; isActive: boolean }
+// WS-6 21a: within-role specialization (affinity only; mirrors services/skills.ts SKILLS).
+const SKILLS = ['milling','sieving','batch_coding','filling','sealing','cartoning','cleaning'] as const
+type U = { id: string; email: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean }
 type Msg = { ok: boolean; text: string }
 
 export default function UsersAdminPage() {
@@ -14,6 +16,8 @@ export default function UsersAdminPage() {
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState<string[]>([])
+  const [editingSkills, setEditingSkills] = useState<string | null>(null)
+  const [skillDraft, setSkillDraft] = useState<string[]>([])
   const [pwFor, setPwFor] = useState<string | null>(null)
   const [pwDraft, setPwDraft] = useState('')
   const [form, setForm] = useState({ email: '', displayName: '', password: '', roles: [] as string[] })
@@ -47,6 +51,12 @@ export default function UsersAdminPage() {
       `Roles updated for ${u.displayName}`,
       'Roles update failed — can’t remove your own Plant Manager role, or Firebase Auth is unavailable (works in production).')
     if (ok) setEditing(null)
+  }
+
+  const saveSkills = async (u: U) => {
+    const ok = await run(() => apiPatch(`/users/${u.id}/skills`, { skills: skillDraft }),
+      `Skills updated for ${u.displayName}`, 'Skills update failed — is the backend on the latest code?')
+    if (ok) setEditingSkills(null)
   }
 
   const toggleActive = (u: U) => run(() => apiPatch(`/users/${u.id}/active`, { isActive: !u.isActive }),
@@ -132,6 +142,29 @@ export default function UsersAdminPage() {
                 <div className="mt-2 flex flex-wrap gap-1 items-center">
                   {u.roles.map(r => <span key={r} className="text-xs rounded-full px-2 py-0.5 bg-gray-100 text-gray-700">{r}</span>)}
                   <button onClick={() => { setEditing(u.id); setDraft(u.roles); setMsg(null) }} className="text-xs text-blue-600 ml-1">edit</button>
+                </div>
+              )}
+
+              {editingSkills === u.id ? (
+                <div className="mt-2 space-y-2 border-t pt-2">
+                  <p className="text-[11px] text-gray-400">Skills (within-role affinity — optional)</p>
+                  <div className="flex flex-wrap gap-1">
+                    {SKILLS.map(s => (
+                      <button key={s} type="button" onClick={() => setSkillDraft(toggle(skillDraft, s))}
+                        className={`text-xs rounded-full px-2 py-1 border ${skillDraft.includes(s) ? 'bg-teal-600 text-white border-teal-600' : 'border-gray-300 text-gray-600'}`}>{s}</button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => saveSkills(u)} disabled={busy} className="text-xs bg-teal-600 text-white rounded px-3 py-1 disabled:opacity-40">{busy ? 'Saving…' : 'Save skills'}</button>
+                    <button onClick={() => setEditingSkills(null)} className="text-xs border rounded px-3 py-1">Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-1 flex flex-wrap gap-1 items-center">
+                  <span className="text-[11px] text-gray-400 mr-1">skills:</span>
+                  {(u.skills ?? []).length === 0 && <span className="text-xs text-gray-400">none</span>}
+                  {(u.skills ?? []).map(s => <span key={s} className="text-xs rounded-full px-2 py-0.5 bg-teal-50 text-teal-700">{s}</span>)}
+                  <button onClick={() => { setEditingSkills(u.id); setSkillDraft(u.skills ?? []); setMsg(null) }} className="text-xs text-blue-600 ml-1">edit</button>
                 </div>
               )}
             </div>
