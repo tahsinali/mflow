@@ -8,7 +8,7 @@ import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import GrainLot from '../models/GrainLot'
 import RawMaterialLedger from '../models/RawMaterialLedger'
-import { evaluateStatus } from '../services/materials'
+import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
@@ -152,6 +152,39 @@ router.patch('/:id', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[raw-materials patch]', err)
     res.status(400).json({ error: 'raw_materials_update_failed' })
+  }
+})
+
+// Auto-suggest draft raw-material POs: for every active raw material below par with a preferred
+// vendor, suggest a reorder qty and group into one draft PO per vendor. Mirrors /materials/po/draft.
+router.post('/po/draft', requireAuth, async (_req, res) => {
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const [materials, deltas] = await Promise.all([
+      RawMaterial.find({ orgId, active: true, preferredVendorId: { $ne: null } }).lean(),
+      RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+    ])
+    const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
+    const low = materials.map(m => ({
+      materialId: String(m._id), vendorId: String(m.preferredVendorId),
+      qty: suggestOrderQty(m.parLevel ?? 0, onHand[String(m._id)] ?? 0, m.orderMultiple ?? 1),
+    })).filter(x => x.qty > 0)
+    const grouped = groupLowByVendor(low)
+    const created: string[] = []
+    let seq = 0
+    for (const [vendorId, lines] of Object.entries(grouped)) {
+      const po = await MaterialPO.create({
+        orgId, vendorId, kind: 'raw', createdBy: res.locals.uid, status: 'draft',
+        poNumber: `RM-${Date.now()}-${++seq}`,
+        lines: lines.map(l => ({ materialId: l.materialId, qtyOrdered: l.qty })),
+      })
+      created.push(String(po._id))
+    }
+    res.json({ created })
+  } catch (err) {
+    console.error('[raw po draft]', err)
+    res.status(400).json({ error: 'raw_po_draft_failed' })
   }
 })
 

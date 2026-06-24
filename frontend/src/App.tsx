@@ -22,6 +22,7 @@ import VendorInvoiceUploadPage from './rawmaterials/VendorInvoiceUploadPage'
 import VendorInvoiceReviewPage from './rawmaterials/VendorInvoiceReviewPage'
 import PackingInvoiceUploadPage from './materials/PackingInvoiceUploadPage'
 import PackingInvoiceReviewPage from './materials/PackingInvoiceReviewPage'
+import RawPoPage from './rawmaterials/RawPoPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import PoProgressPage from './po/PoProgressPage'
@@ -78,6 +79,7 @@ export default function App() {
             <Route path="/materials" element={<MaterialsView />} />
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/materials/po" element={<MaterialPoPage />} />
+            <Route path="/raw-materials/po" element={<RawPoPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
             <Route path="/finished-goods" element={<FinishedGoodsStockPage />} />
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />
