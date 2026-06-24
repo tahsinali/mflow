@@ -31,6 +31,9 @@ export default function TaskQueue() {
   const [reopenable, setReopenable] = useState<Task[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Org's consolidated-run horizon (settings.runHorizonDays) — how many days of upcoming orders fold
+  // into the miller/siever "to do now" run card. Fetched once; defaults to 3 until it loads.
+  const [runHorizon, setRunHorizon] = useState(3)
   // Count of cards mid-completion-animation; the 30s poll pauses while > 0 so a refetch can't drop a
   // dwelling card before its ~3s "Task Completed" message finishes.
   const completingRef = useRef(0)
@@ -89,6 +92,7 @@ export default function TaskQueue() {
 
   useEffect(() => {
     fetchTasks()
+    apiGet<{ runHorizonDays: number }>('/org/run-config').then(c => setRunHorizon(c.runHorizonDays)).catch(() => {})
     const interval = setInterval(() => { if (completingRef.current === 0) fetchTasks() }, 30000)
     return () => clearInterval(interval)
   }, [])
@@ -165,8 +169,8 @@ export default function TaskQueue() {
 
   // Consolidated runs (miller/siever) keep their own handling, sorted by soonest deadline.
   const runEntries = [
-    ...groupByVariety(millTasks).map(run => ({ sort: run.soonestDeadline, run, role: 'miller' as const })),
-    ...groupByVariety(sieveTasks).map(run => ({ sort: run.soonestDeadline, run, role: 'siever' as const })),
+    ...groupByVariety(millTasks, runHorizon).map(run => ({ sort: run.soonestDeadline, run, role: 'miller' as const })),
+    ...groupByVariety(sieveTasks, runHorizon).map(run => ({ sort: run.soonestDeadline, run, role: 'siever' as const })),
   ].sort((a, b) => a.sort - b.sort)
 
   const isRunUser = isMiller || isSiever
@@ -220,7 +224,7 @@ export default function TaskQueue() {
           <div className="space-y-3 pt-1">
             {divider('Completed')}
             {isRunUser
-              ? groupByVariety(reopenable).map(run => (
+              ? groupByVariety(reopenable, runHorizon).map(run => (
                   <CompletedRunCard key={run.variety} run={run}
                     role={user!.roles.includes('miller') ? 'miller' : 'siever'}
                     onReopen={() => reopenMerged(run.leadTask._id)} />

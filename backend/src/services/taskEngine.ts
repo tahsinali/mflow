@@ -158,7 +158,7 @@ export async function startTask(taskId: string, userId: string, userName: string
   }
 }
 
-export async function completeTask(taskId: string, completionData: Record<string, unknown>, userId: string, userName: string) {
+export async function completeTask(taskId: string, completionData: Record<string, unknown>, userId: string, userName: string, opts: { skipMillRollup?: boolean } = {}) {
   const task = await Task.findById(taskId)
   if (!task) throw new Error('Task not found')
   if (task.assignedTo !== userId) throw new Error('Not assigned to you')
@@ -183,7 +183,7 @@ export async function completeTask(taskId: string, completionData: Record<string
   )
   if (!updated) throw new Error('Task completion failed — state changed concurrently')
 
-  const nextRoles = await applyCompletionEffects(task, completionData, userId, now)
+  const nextRoles = await applyCompletionEffects(task, completionData, userId, now, opts)
   // De-dup roles of the steps this completion unlocked — drives the "forwarded to X" toast.
   return { completedRole: String(task.get('roleRequired')), nextRoles: [...new Set(nextRoles)] }
 }
@@ -210,9 +210,12 @@ type TaskDoc = Awaited<ReturnType<typeof Task.find>>[number]
 // A gating fail returns early (after setting qc_hold) so the unlock loop does not run.
 async function applyCompletionEffects(
   task: TaskDoc, completionData: Record<string, unknown>, userId: string, now: Date,
+  opts: { skipMillRollup?: boolean } = {},
 ): Promise<string[]> {
-  // Milling host task: milled total = sum of all hopper loads across this job's mill-runs.
-  if (task.taskType === 'miller_milling') {
+  // Milling host task: milled total = sum of all hopper loads across this job's mill-runs. Suppressed
+  // for a consolidated run (skipMillRollup) — completeMergedRun apportions the total across the pooled
+  // jobs pro-rata instead, so the lead doesn't record/consume the whole pool.
+  if (task.taskType === 'miller_milling' && !opts.skipMillRollup) {
     const runs = await MillRun.find({ orgId: task.orgId, jobId: task.jobId })
     const milledTotalKg = runs.reduce(
       (sum, r) => sum + (r.get('hopperLoads') as Array<{ kg: number }>).reduce((a, l) => a + l.kg, 0),
@@ -422,8 +425,14 @@ export async function completeMergedRun(
   const variety = leadJob?.get('grainVariety') as string | undefined
   if (!variety) throw new Error('Lead job has no variety')
 
-  // Complete the lead through the normal path (runs MillRun guard + side-effects + unlock).
-  await completeTask(leadTaskId, completionData, userId, userName)
+  // Milling milled the whole pool under the LEAD's mill-runs, so its milledTotalKg rollup + raw
+  // consumption are apportioned across the pooled jobs AFTER the fan-out (below) — suppress the
+  // lead's per-job rollup here so it doesn't record/consume the entire pool. Sieving and the other
+  // consolidated steps have no per-job rollup, so they complete normally.
+  const isMilling = lead.taskType === 'miller_milling'
+
+  // Complete the lead (runs MillRun guard + unlock; milling rollup suppressed when isMilling).
+  await completeTask(leadTaskId, completionData, userId, userName, { skipMillRollup: isMilling })
 
   // Siblings: same taskType + same variety, still actionable, excluding the lead's job —
   // and, when the operator's card snapshot is supplied, restricted to those displayed jobs.
@@ -435,6 +444,7 @@ export async function completeMergedRun(
   }
   const siblingJobs = await ProductionJob.find(jobFilter).select('_id')
   const now = new Date()
+  const pooledJobIds: any[] = [lead.jobId]
   // Best-effort / non-atomic but idempotent: the status-guarded findOneAndUpdate below means
   // a re-invocation after a partial failure safely resumes — siblings already `done` (or still
   // `locked` because their predecessors aren't done) are skipped, only actionable ones advance.
@@ -449,7 +459,34 @@ export async function completeMergedRun(
       { $set: { status: 'done', completedAt: now, durationMinutes: 0,
                 completionData: { merged: true, leadJobId: String(lead.jobId) }, assignedTo: userId, assignedToName: userName } },
     )
-    if (done) await applyCompletionEffects(t, { merged: true }, userId, now)
+    if (done) {
+      await applyCompletionEffects(t, { merged: true }, userId, now, { skipMillRollup: isMilling })
+      pooledJobIds.push(sj._id)
+    }
+  }
+
+  // Milling apportionment: split the actual milled total (logged under the lead's mill-runs) across
+  // the pooled jobs PRO-RATA by ordered qty, so each job records its OWN milledTotalKg and consumes
+  // its OWN declared grain lot its share — instead of the lead consuming the entire pool.
+  if (isMilling) {
+    const jobs = await ProductionJob.find({ orgId: lead.orgId, _id: { $in: pooledJobIds } }).select('qty')
+    const runs = await MillRun.find({ orgId: lead.orgId, jobId: { $in: pooledJobIds } })
+    const totalMilled = runs.reduce(
+      (sum, r) => sum + (r.get('hopperLoads') as Array<{ kg: number }>).reduce((a, l) => a + l.kg, 0), 0)
+    const totalQty = jobs.reduce((s, j) => s + (Number(j.get('qty')) || 0), 0)
+    let assigned = 0
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i]
+      const qty = Number(j.get('qty')) || 0
+      // Last job absorbs the rounding remainder so the shares sum exactly to the milled total.
+      const share = i === jobs.length - 1
+        ? totalMilled - assigned
+        : (totalQty > 0 ? Math.round(totalMilled * qty / totalQty) : 0)
+      assigned += share
+      await ProductionJob.findByIdAndUpdate(j._id, { milledTotalKg: share })
+      try { await consumeInHouseMilling(lead.orgId, String(j._id), userId) }
+      catch (err) { console.error('[consumeInHouseMilling:merged] non-fatal:', err) }
+    }
   }
 }
 

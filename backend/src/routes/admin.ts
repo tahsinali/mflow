@@ -73,6 +73,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     weeklyOffDays: s?.weeklyOffDays ?? [0],
     holidays: s?.holidays ?? [],
     stockHorizonDays: s?.stockHorizonDays ?? 3,
+    runHorizonDays: s?.runHorizonDays ?? 3,
   })
 })
 
@@ -111,6 +112,11 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const h = Number(body.stockHorizonDays)
     if (!Number.isInteger(h) || h < 1 || h > 30) return res.status(400).json({ error: 'invalid_horizon' })
     set['settings.stockHorizonDays'] = h
+  }
+  if (body.runHorizonDays !== undefined) {
+    const h = Number(body.runHorizonDays)
+    if (!Number.isInteger(h) || h < 1 || h > 30) return res.status(400).json({ error: 'invalid_run_horizon' })
+    set['settings.runHorizonDays'] = h
   }
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
 

@@ -18,6 +18,15 @@ function toResponse(company: any) {
   }
 }
 
+// GET /org/run-config — client-readable org settings the floor queue needs (any authed role).
+// Currently just the consolidated-run horizon (how many days of upcoming orders fold into the
+// miller/siever "to do now" run card).
+router.get('/run-config', requireAuth, async (_req, res) => {
+  const org = await Organization.findOne({ slug: res.locals.orgId }).lean()
+  const s = (org as any)?.settings ?? {}
+  res.json({ runHorizonDays: s.runHorizonDays ?? 3 })
+})
+
 // GET /org/company — the editable company profile (plant_manager only).
 router.get('/company', requireAuth, async (_req, res) => {
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })

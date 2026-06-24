@@ -69,7 +69,7 @@ const SKILL_GATE_LABEL: Record<string, string> = {
 // `onComplete` runs after a task is completed (callers may animate the card away). `onStart` runs
 // after a task is *started* — it must be a plain refetch, NOT the completion animation. When omitted
 // it falls back to `onComplete` (fine for the non-merged queue, where onComplete is just a refetch).
-export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds, reopenable = false, onReopen, onCompletingChange, initialExpanded = false }: { task: Task; onComplete: (jobId?: string) => void; onStart?: (jobId?: string) => void; merged?: boolean; mergedJobIds?: string[]; reopenable?: boolean; onReopen?: () => void; onCompletingChange?: (delta: number) => void; initialExpanded?: boolean }) {
+export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds, targetOverride, reopenable = false, onReopen, onCompletingChange, initialExpanded = false }: { task: Task; onComplete: (jobId?: string) => void; onStart?: (jobId?: string) => void; merged?: boolean; mergedJobIds?: string[]; targetOverride?: number; reopenable?: boolean; onReopen?: () => void; onCompletingChange?: (delta: number) => void; initialExpanded?: boolean }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [startErr, setStartErr] = useState<string | null>(null)
@@ -272,7 +272,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
           {task.status === 'in_progress' && (() => {
             const FormComp = TASK_FORMS[task.taskType]
             if (FormComp) {
-              return <FormComp task={task} loading={loading} onSubmit={(data) => handleTapDone(data)} />
+              return <FormComp task={task} loading={loading} targetOverride={targetOverride} onSubmit={(data) => handleTapDone(data)} />
             }
             return (
               <button onClick={() => handleTapDone()} disabled={loading}

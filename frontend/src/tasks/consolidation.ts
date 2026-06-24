@@ -14,6 +14,7 @@ export interface VarietyRun {
   daySplit: { label: string; kg: number }[] // e.g. [{label:'today',kg:80},{label:'tomorrow',kg:50},{label:'+2 days',kg:70}]
   soonestDeadline: number // ms timestamp of the earliest contributing deadline
   orders: { product: string; skuShortLabel?: string; clientName?: string; qty: number; deadline: number; shortId?: string }[] // for the expandable "N orders" list
+  nearJobIds: string[] // job ids within the run horizon (the "to do now" set) — scopes merged completion + attribution to exactly what the headline qty (toNowKg) covers
 }
 
 // Midnight (local) of the day containing `ms`.
@@ -63,8 +64,10 @@ function jobDeadline(task: Task): number {
   return Number.isNaN(ms) ? Infinity : ms
 }
 
-// Group the role's populated /my tasks into one run per variety.
-export function groupByVariety(tasks: Task[]): VarietyRun[] {
+// Group the role's populated /my tasks into one run per variety. `horizonDays` is the org's
+// configurable run horizon (settings.runHorizonDays) — orders due within it fold into the "to do
+// now" headline; later orders show as "Coming up". Defaults to NEAR_DAYS for callers without config.
+export function groupByVariety(tasks: Task[], horizonDays: number = NEAR_DAYS): VarietyRun[] {
   const now = Date.now()
 
   // 1. Group by variety, skipping tasks with no populated job or no variety.
@@ -96,14 +99,17 @@ export function groupByVariety(tasks: Task[]): VarietyRun[] {
     let toNowKg = 0
     let laterKg = 0
     const buckets = new Map<number, number>() // daysFromToday -> kg (near jobs only)
+    const nearJobIds: string[] = []
 
     for (const task of group) {
       const qty = jobQty(task)
       const deadline = jobDeadline(task)
       // Jobs with no usable deadline sort as "later" (defensive; real data has deadlines).
-      const days = deadline === Infinity ? NEAR_DAYS + 1 : daysFromToday(deadline, now)
-      if (days <= NEAR_DAYS) {
+      const days = deadline === Infinity ? horizonDays + 1 : daysFromToday(deadline, now)
+      if (days <= horizonDays) {
         toNowKg += qty
+        const id = task.jobId?._id
+        if (id) nearJobIds.push(id)
         const bucketKey = Math.max(days, 0) // overdue collapses into "today" (0)
         buckets.set(bucketKey, (buckets.get(bucketKey) ?? 0) + qty)
       } else {
@@ -137,6 +143,7 @@ export function groupByVariety(tasks: Task[]): VarietyRun[] {
       daySplit,
       soonestDeadline,
       orders,
+      nearJobIds,
     })
   }
 

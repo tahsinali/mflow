@@ -16,7 +16,7 @@ interface Equip { _id: string; machineNumber: number; name: string }
 const PRECLEAN_ITEMS = ['Hopper emptied', 'Stones brushed', 'Residue cleared']
 const POSTCLEAN_ITEMS = ['Flour swept', 'Hopper emptied', 'Surfaces wiped']
 
-export default function MillingHostForm({ task, onSubmit, loading }: TaskFormProps) {
+export default function MillingHostForm({ task, onSubmit, loading, targetOverride }: TaskFormProps) {
   const { user } = useAuth()
   const orgId = user?.orgId ?? ''
   const jobId = task.jobId?._id ?? ''
@@ -45,8 +45,10 @@ export default function MillingHostForm({ task, onSubmit, loading }: TaskFormPro
   const MILLED_STATUSES = ['stopped', 'post_clean', 'done']
   const milledFlourKg = runs.filter(r => MILLED_STATUSES.includes(r.status)).reduce((s, r) => s + loadKg(r), 0)
   const allDone = runs.length > 0 && runs.every(r => r.status === 'done')
-  // Grain to load ≈ finished-flour target + ~5% loss (the "grain to take" figure).
-  const grainTarget = typeof task.jobId?.qty === 'number' && task.jobId.qty > 0 ? Math.ceil(task.jobId.qty * 1.05) : null
+  // Grain to load ≈ finished-flour target + ~5% loss (the "grain to take" figure). For a consolidated
+  // run, measure against the pooled "to mill now" total (targetOverride), not just the lead job's qty.
+  const targetKg = targetOverride ?? task.jobId?.qty
+  const grainTarget = typeof targetKg === 'number' && targetKg > 0 ? Math.ceil(targetKg * 1.05) : null
   const overTarget = grainTarget !== null && totalLoadedKg > grainTarget
   const barPct = grainTarget ? Math.min(100, (totalLoadedKg / grainTarget) * 100) : 0
 

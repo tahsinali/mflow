@@ -40,6 +40,7 @@ const OrgSchema = new mongoose.Schema({
     weeklyOffDays: { type: [Number], default: [0] }, // JS getDay(): 0=Sun … 6=Sat
     holidays: { type: [String], default: [] },       // ISO 'yyyy-mm-dd'
     stockHorizonDays: { type: Number, default: 3 },  // shortfall look-ahead; set >= outsource lead
+    runHorizonDays: { type: Number, default: 3 },    // miller/siever consolidated-run "to do now" horizon
     psdCheckIntervalHours: { type: Number, default: 2 },
     hygieneCheckIntervalMinutes: { type: Number, default: 90 },
     hygieneEscalationMinutes: { type: Number, default: 30 },

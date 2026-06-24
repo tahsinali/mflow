@@ -29,4 +29,7 @@ export interface TaskFormProps {
   task: Task
   onSubmit: (completionData: Record<string, unknown>) => void
   loading: boolean
+  // For a consolidated run, the pooled "to do now" total (run.toNowKg) the form should measure
+  // against, instead of the lead job's qty alone. Undefined for a normal single-job card.
+  targetOverride?: number
 }

@@ -13,7 +13,7 @@ interface SubLot {
 
 const QUALITIES: Array<'normal' | 'coarse' | 'fine'> = ['normal', 'coarse', 'fine']
 
-export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps) {
+export default function SieveRunForm({ task, onSubmit, loading, targetOverride }: TaskFormProps) {
   const productKey = task.jobId?.grainVariety ?? ''
   const jobId = task.jobId?._id ?? ''
   const [lotSize, setLotSize] = useState(2)
@@ -56,7 +56,9 @@ export default function SieveRunForm({ task, onSubmit, loading }: TaskFormProps)
 
   const totalDrums = lots.reduce((s, l) => s + l.drumCount, 0)
   const sievedKg = totalDrums * kgPerDrum
-  const target = typeof task.jobId?.qty === 'number' ? task.jobId.qty : null
+  // Consolidated run: measure against the pooled "to sieve now" total, not just the lead job's qty.
+  const targetKg = targetOverride ?? task.jobId?.qty
+  const target = typeof targetKg === 'number' ? targetKg : null
   const overTarget = target !== null && sievedKg > target
   const barPct = target && target > 0 ? Math.min(100, (sievedKg / target) * 100) : 0
   const draftKg = drumCount !== '' && kgPerDrum > 0 ? Number(drumCount) * kgPerDrum : null
