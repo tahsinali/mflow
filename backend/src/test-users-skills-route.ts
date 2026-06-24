@@ -16,13 +16,13 @@ beforeAll(async () => { await connectDB() })
 describe('PATCH /users/:id/skills (#21a)', () => {
   it('sets a valid skill set', async () => {
     const u = await mkUser()
-    const res = await as(pm).patch(`/api/users/${u._id}/skills`).send({ skills: ['filling', 'sealing'] })
+    const res = await as(pm).patch(`/api/users/${u._id}/skills`).send({ skills: ['manual_fill', 'sealing'] })
     expect(res.status).toBe(200)
-    expect((await User.findById(u._id).lean())!.skills).toEqual(['filling', 'sealing'])
+    expect((await User.findById(u._id).lean())!.skills).toEqual(['manual_fill', 'sealing'])
   })
 
   it('allows clearing skills to empty', async () => {
-    const u = await mkUser({ skills: ['milling'] })
+    const u = await mkUser({ skills: ['batch_coding'] })
     const res = await as(pm).patch(`/api/users/${u._id}/skills`).send({ skills: [] })
     expect(res.status).toBe(200)
     expect((await User.findById(u._id).lean())!.skills).toEqual([])
@@ -36,7 +36,7 @@ describe('PATCH /users/:id/skills (#21a)', () => {
   it('404s an unknown user and 403s a non-plant-manager', async () => {
     const u = await mkUser()
     expect((await as(pm).patch('/api/users/aaaaaaaaaaaaaaaaaaaaaaaa/skills').send({ skills: [] })).status).toBe(404)
-    expect((await as(miller).patch(`/api/users/${u._id}/skills`).send({ skills: ['filling'] })).status).toBe(403)
+    expect((await as(miller).patch(`/api/users/${u._id}/skills`).send({ skills: ['manual_fill'] })).status).toBe(403)
   })
 
   it('lists skills in GET /users', async () => {
