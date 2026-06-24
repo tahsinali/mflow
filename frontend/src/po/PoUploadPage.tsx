@@ -57,11 +57,11 @@ export default function PoUploadPage() {
           <p className="text-amber-900 font-semibold">Already ingested</p>
           <p className="text-xs text-amber-800 mt-1">
             <b>{blocked.poNumber}</b> was already ingested and {blocked.jobCount} job{blocked.jobCount === 1 ? '' : 's'} created.
-            Re-ingesting will create them <b>again</b> — only do this for a revised PO.
+            Re-ingesting will <b>erase {blocked.jobCount === 1 ? 'that job' : `those ${blocked.jobCount} jobs`} and their progress</b>, then replace this PO with the new upload.
           </p>
           <button onClick={() => pending && upload(pending, true)} disabled={busy}
             className="mt-2 text-xs font-semibold text-white bg-amber-600 rounded px-3 py-1.5 disabled:opacity-50">
-            Re-ingest anyway (revised PO)</button>
+            Overwrite (erase progress)</button>
         </div>
       )}
     </div>

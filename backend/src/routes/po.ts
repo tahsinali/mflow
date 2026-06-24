@@ -46,24 +46,25 @@ router.post('/upload', requireAuth, async (req, res) => {
   })
 
   try {
-    // 1) Identical-file guard (pre-parse, avoids a needless Claude call).
+    // Locate any prior draft for this upload — identical file first (pre-parse, avoids a needless
+    // Claude call), then the same PO number (post-parse). We resolve `existing` regardless of force
+    // because a forced re-ingest OVERWRITES it (#11c) rather than spawning a duplicate.
     const contentHash = pdfHash(dataBase64)
-    const byHash = await PoDraft.findOne({ orgId, contentHash }).sort({ createdAt: -1 })
-    if (byHash) {
-      const act = dedupAction(byHash.get('status'), force)
-      if (act === 'block') return blocked(byHash)
-      if (act === 'use_existing') return res.json(byHash)
+    let existing = await PoDraft.findOne({ orgId, contentHash }).sort({ createdAt: -1 })
+    if (existing && !force) {
+      const act = dedupAction(existing.get('status'), false)
+      if (act === 'block') return blocked(existing)
+      if (act === 'use_existing') return res.json(existing)
     }
 
     const parsed = await parsePoPdf(dataBase64)
 
-    // 2) Same PO-number guard (post-parse — catches the same PO re-exported as a different file).
-    if (parsed.poNumber && !force) {
-      const byPo = await PoDraft.findOne({ orgId, poNumber: parsed.poNumber }).sort({ createdAt: -1 })
-      if (byPo) {
-        const act = dedupAction(byPo.get('status'), false)
-        if (act === 'block') return blocked(byPo)
-        if (act === 'use_existing') return res.json(byPo)
+    if (!existing && parsed.poNumber) {
+      existing = await PoDraft.findOne({ orgId, poNumber: parsed.poNumber }).sort({ createdAt: -1 })
+      if (existing && !force) {
+        const act = dedupAction(existing.get('status'), false)
+        if (act === 'block') return blocked(existing)
+        if (act === 'use_existing') return res.json(existing)
       }
     }
 
@@ -80,6 +81,17 @@ router.post('/upload', requireAuth, async (req, res) => {
         mappingId: mapping._id,
         isNewSku: isNew,
       })
+    }
+
+    // Re-ingest overwrite (#11c): a forced re-upload REPLACES the matching PO — erase the jobs it
+    // created (their progress is lost) and drop the stale draft, so production is never duplicated.
+    if (force && existing) {
+      const jobIds = ((existing.get('createdJobIds') as any[]) ?? []).filter(Boolean)
+      const { taskIds, millRunIds } = await deleteJobsCascade(orgId, jobIds)
+      await existing.deleteOne()
+      const nodeIds = [...taskIds, ...millRunIds]
+      if (millRunIds.length) nodeIds.push('floor-mill-check')
+      if (nodeIds.length) void cleanupTaskTimers(orgId, nodeIds)
     }
 
     // Dates are no longer parsed — the manager enters PO-expiry + dispatch-target in review.
