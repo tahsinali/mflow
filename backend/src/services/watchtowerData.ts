@@ -28,7 +28,6 @@ export async function buildWatchTower(orgId: string, now: Date = new Date()): Pr
   const jobs = await ProductionJob.find({
     orgId,
     status: { $in: OPEN_JOB_STATUSES },
-    isTest: { $ne: true },
   }).select('poNumber clientName deliveryDeadline grainVariety status productionMode outsourced')
 
   const jobInputs: JobInput[] = []

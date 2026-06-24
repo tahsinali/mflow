@@ -48,9 +48,6 @@ const OrgSchema = new mongoose.Schema({
     jobAtRiskHoursBeforeDeadline: { type: Number, default: 4 },
     millTempMaxC: { type: Number, default: 50 },
     poEmailAddress: String,
-    mode: { type: String, enum: ['pilot', 'live'], default: 'pilot' },
-    wentLiveAt: Date,
-    wentLiveBy: String,
   },
   isActive: { type: Boolean, default: true },
 }, { timestamps: true })

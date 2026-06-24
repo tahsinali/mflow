@@ -48,7 +48,7 @@ describe('job routes — body field allowlist (the mass-assignment footgun)', ()
       ...validBody,
       orgId: ORG_B,          // must be ignored — comes from token claim
       createdBy: 'attacker',  // must be ignored — comes from res.locals.uid
-      isTest: false,          // must be ignored — derived from org settings (pilot default → true)
+      isTest: true,           // must be ignored — not an accepted create field; jobs are always real
       status: 'done',         // must be ignored — not an accepted create field
       shortId: 'HACK-1',      // must be ignored — server-assigned
     })
@@ -56,7 +56,7 @@ describe('job routes — body field allowlist (the mass-assignment footgun)', ()
     const job = await ProductionJob.findById(res.body._id).lean()
     expect(job!.orgId).toBe(ORG_A)
     expect(job!.createdBy).toBe('pm-a')
-    expect(job!.isTest).toBe(true) // no org doc → pilot default; body's false ignored
+    expect(job!.isTest).toBe(false) // server default (always real); body's true ignored
     expect(job!.status).not.toBe('done') // not mass-assigned
     expect(job!.shortId).not.toBe('HACK-1')
   })

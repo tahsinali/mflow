@@ -9,12 +9,7 @@ const DEMO_ORG = 'millstory-demo'
 export default function SystemAdminPage() {
   const { user } = useAuth()
   const isDemo = user?.orgId === DEMO_ORG
-  type TestDataCounts = {
-    jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
-    ledgers: number; flags: number; challans: number
-  }
-  const [stats, setStats] = useState<TestDataCounts | null>(null)
-  const [confirm, setConfirm] = useState<'purge' | 'golive' | 'resetdemo' | null>(null)
+  const [confirm, setConfirm] = useState<'resetdemo' | null>(null)
   const [resetting, setResetting] = useState(false)
   const [interval, setIntervalMin] = useState<number | ''>('')
   const [savedInterval, setSavedInterval] = useState<number | null>(null)
@@ -24,7 +19,6 @@ export default function SystemAdminPage() {
   const [newHol, setNewHol] = useState('')
 
   const load = async () => {
-    setStats(await apiGet('/admin/test-data-stats'))
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
@@ -51,8 +45,6 @@ export default function SystemAdminPage() {
     } finally { setSavingInterval(false) }
   }
 
-  const purge = async () => { await apiPost('/admin/purge-test-data'); setConfirm(null); load() }
-  const goLive = async () => { await apiPost('/admin/go-live'); setConfirm(null); alert('Now LIVE — new jobs are real data.') }
   const resetDemo = async () => {
     setResetting(true)
     try {
@@ -81,34 +73,11 @@ export default function SystemAdminPage() {
         </div>
       )}
 
-      <div className="bg-amber-50 border-l-4 border-l-amber-400 rounded-lg p-4">
-        <p className="font-semibold text-amber-800">Mode: PILOT</p>
-        <p className="text-xs text-gray-600">All new jobs are auto-marked as test data.</p>
-        <button onClick={() => setConfirm('golive')} className="mt-2 w-full border border-amber-300 text-amber-800 rounded-lg py-2 text-sm font-medium">Go live (real data) →</button>
-      </div>
-
-      <div className="bg-white rounded-lg p-4 shadow-sm">
-        <p className="font-semibold">Purge test data</p>
-        <p className="text-xs text-gray-600 mt-1">
-          Deletes test production runs ({stats?.jobs ?? '…'} jobs · {stats?.tasks ?? '…'} tasks · {stats?.subLots ?? '…'} sub-lots · {stats?.packTallies ?? '…'} tallies · {stats?.millRuns ?? '…'} mill runs · {stats?.ledgers ?? '…'} ledger entries · {stats?.flags ?? '…'} flags · {stats?.challans ?? '…'} challans) and their timers.
-        </p>
-        <p className="text-xs text-gray-500 mt-1">
-          Master &amp; config data is never touched — vendors, packing materials, BOMs, material POs, ingested POs, stock adjustments, drivers and trucks all survive.
-        </p>
-        <button onClick={() => setConfirm('purge')} className="mt-2 w-full bg-red-600 text-white rounded-lg py-2.5 text-sm font-medium">Purge test data</button>
-      </div>
-
       {confirm && (
         <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm">
-          <p className="text-red-700">{
-            confirm === 'purge' ? `Delete ${stats?.jobs ?? 0} test jobs? Cannot be undone.`
-              : confirm === 'resetdemo' ? 'Reset the demo to baseline? Your current demo progress will be wiped.'
-                : 'Switch to LIVE? New jobs become real & protected. One-way.'
-          }</p>
+          <p className="text-red-700">Reset the demo to baseline? Your current demo progress will be wiped.</p>
           <div className="grid grid-cols-2 gap-2 mt-2">
-            <button
-              onClick={confirm === 'purge' ? purge : confirm === 'resetdemo' ? resetDemo : goLive}
-              disabled={resetting}
+            <button onClick={resetDemo} disabled={resetting}
               className="bg-red-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">
               {resetting ? 'Resetting…' : 'Yes, proceed'}</button>
             <button onClick={() => setConfirm(null)} disabled={resetting} className="border rounded-lg py-2 text-sm disabled:opacity-50">Cancel</button>
