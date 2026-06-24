@@ -8,6 +8,7 @@ const ProductConfigSchema = new mongoose.Schema({
   minStockKg: { type: Number, default: 0 },       // safety-stock floor; projected on-hand below this = "short"
   psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },
   lotSizeDrums: { type: Number, default: 2 },
+  machineFilled: { type: Boolean, default: false }, // WS-6 21b: packed on a filling machine (vs manual) → stamps fill task fillMethod
   needsReview: { type: Boolean, default: false },   // true on auto-created stubs until an admin saves real kgPerDrum
   // M5 Slice 4 — product→raw mapping (at most one populated; both absent = in_house single-grain).
   rawMaterialId: { type: mongoose.Schema.Types.ObjectId, ref: 'RawMaterial' }, // repack/outsourced 1:1

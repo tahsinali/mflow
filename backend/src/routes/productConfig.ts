@@ -196,4 +196,29 @@ router.post('/:productKey/lot-size', requireAuth, async (req, res) => {
   }
 })
 
+// WS-6 21b: toggle whether this product is machine-filled (vs manual). Drives the fill task's
+// fillMethod at job creation, which routes machine-fill / manual-fill packers via skill affinity.
+router.post('/:productKey/machine-filled', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (typeof req.body?.machineFilled !== 'boolean') return res.status(400).json({ error: 'invalid_value' })
+  const machineFilled = req.body.machineFilled as boolean
+  try {
+    const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
+    await ProductConfig.findOneAndUpdate(
+      { orgId: res.locals.orgId, productKey: req.params.productKey },
+      { $set: { machineFilled, updatedBy: res.locals.uid }, $setOnInsert: { kgPerDrum: existing?.kgPerDrum ?? 0 } },
+      { upsert: true }
+    )
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
+      param: 'machineFilled', oldValue: existing?.get('machineFilled') ?? false, newValue: machineFilled,
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[product-config machine-filled update]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
 export default router

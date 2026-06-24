@@ -15,6 +15,7 @@ import PackingMaterial from '../models/PackingMaterial'
 import { emitFlag } from './flags'
 import { categoriesForTask, leftoverDelta } from './materials'
 import { recordProduction } from './finishedGoods'
+import ProductConfig from '../models/ProductConfig'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
@@ -50,6 +51,10 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   // Backward-schedule per-stage due dates from the job's dispatch date (deliveryDeadline).
   const job = await ProductionJob.findById(jobId)
   const org = await Organization.findOne({ slug: orgId })
+  // Fill method (machine|manual) comes from the product config; stamped on the fill task so the
+  // matching fill specialists are ranked to it (WS-6 21b).
+  const pcfg = await ProductConfig.findOne({ orgId, productKey: job?.get('grainVariety') })
+  const fillMethod = pcfg?.get('machineFilled') ? 'machine' : 'manual'
 
   // Production mode selects the task graph (in-house mill / outsourced / repack). Fall back to the
   // legacy `outsourced` boolean for any job created before productionMode existed.
@@ -89,6 +94,7 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
       completionData: {},
       dueDate: dueByStage ? dueByStage[t.stage] : undefined,
       expectedMinutes: expectedMinutesFor(t.taskType, durationOverrides),
+      ...(t.taskType === 'packer_fill_pouches' ? { fillMethod } : {}),
     }))
   )
 

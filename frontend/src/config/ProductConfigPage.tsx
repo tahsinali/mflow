@@ -12,6 +12,7 @@ interface Cfg {
   updatedBy: string
   psdSpec?: PsdSpec
   lotSizeDrums?: number
+  machineFilled?: boolean
   needsReview?: boolean
   rawMaterialId?: string
   grainRecipe?: { rawMaterialId: string; fraction: number }[]
@@ -168,6 +169,13 @@ export default function ProductConfigPage() {
                 </span>
                 <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
               </div>
+
+              {/* WS-6 21b: machine-filled toggle — drives the fill task's method (routes machine vs manual fillers) */}
+              <label className="mt-1 flex items-center gap-1.5 text-xs text-gray-600 w-fit cursor-pointer">
+                <input type="checkbox" checked={!!c.machineFilled}
+                  onChange={async e => { await apiPost(`/product-config/${c.productKey}/machine-filled`, { machineFilled: e.target.checked }); await load() }} />
+                Machine-filled (else manual)
+              </label>
 
               {/* Raw material mapping summary + unmatched warning */}
               <div className="mt-1 flex items-center gap-2 flex-wrap">
