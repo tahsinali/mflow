@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts'
-import { apiGet } from '../api/client'
+import { apiGet, apiDelete } from '../api/client'
 
 interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null }
 interface ListPo {
@@ -37,17 +37,36 @@ export default function PoListPage() {
 
   useEffect(() => { apiGet<string[]>('/po/clients').then(setClients).catch(() => {}) }, [])
 
-  useEffect(() => {
+  const load = useCallback(() => {
     const qs = new URLSearchParams({ status })
     if (client) qs.set('client', client)
     if (from) qs.set('from', from)
     if (to) qs.set('to', to)
     setLoading(true); setErr(null)
-    apiGet<ListPo[]>(`/po/list?${qs.toString()}`)
+    return apiGet<ListPo[]>(`/po/list?${qs.toString()}`)
       .then(setPos)
       .catch(() => setErr("Couldn't load POs — check the backend connection."))
       .finally(() => setLoading(false))
   }, [client, from, to, status])
+  useEffect(() => { load() }, [load])
+
+  // Delete a PO + all jobs it created. Backend returns 409 if any task is already done; we warn and
+  // let the manager force through. Stops row navigation since the trash control is its own button.
+  const del = async (po: ListPo) => {
+    if (!confirm(`Delete PO ${po.poNumber || ''}? Any jobs it created and their progress will be permanently removed.`)) return
+    try {
+      await apiDelete(`/po/${po._id}`); await load()
+    } catch (e) {
+      let parsed: { error?: string; completedCount?: number } = {}
+      try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
+      if (parsed.error === 'tasks_completed') {
+        if (confirm(`⚠ ${parsed.completedCount} task(s) on this PO are already completed. Delete anyway and erase that progress?`)) {
+          try { await apiDelete(`/po/${po._id}?force=true`); await load() }
+          catch { setErr("Couldn't delete PO — check the backend connection.") }
+        }
+      } else { setErr("Couldn't delete PO — check the backend connection.") }
+    }
+  }
 
   // Consolidate every line across the filtered POs by raw client SKU.
   const { unitsData, revenueData, totalUnits, totalRevenue, unpricedUnits } = useMemo(() => {
@@ -121,15 +140,19 @@ export default function PoListPage() {
       {!loading && pos.length === 0 && <p className="text-sm text-gray-400">No POs match these filters.</p>}
       <div className="space-y-2">
         {pos.map(po => (
-          <button key={po._id} onClick={() => nav(`/po/review/${po._id}`)}
-            className="w-full bg-white rounded-lg p-3 shadow-sm text-left hover:bg-gray-50">
-            <div className="flex justify-between items-baseline">
-              <span className="text-sm font-medium text-gray-900">{po.poNumber || '(no PO#)'}</span>
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
-            </div>
-            <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
-            <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
-          </button>
+          <div key={po._id} className="bg-white rounded-lg shadow-sm flex items-stretch overflow-hidden">
+            <button onClick={() => nav(`/po/review/${po._id}`)}
+              className="flex-1 min-w-0 p-3 text-left hover:bg-gray-50">
+              <div className="flex justify-between items-baseline gap-2">
+                <span className="text-sm font-medium text-gray-900 truncate">{po.poNumber || '(no PO#)'}</span>
+                <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
+              </div>
+              <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
+              <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
+            </button>
+            <button onClick={() => del(po)} title="Delete PO"
+              className="shrink-0 px-3 border-l border-gray-100 text-gray-300 hover:text-red-600 hover:bg-red-50">🗑</button>
+          </div>
         ))}
       </div>
     </div>

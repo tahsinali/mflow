@@ -56,18 +56,10 @@ export default function PoReviewPage() {
     finally { setBusy(false) }
   }
 
-  const discard = async () => {
-    if (!confirm('Discard this PO? No jobs will be created. This cannot be undone.')) return
-    setBusy(true); setErr(null)
-    try { await apiPost(`/po/${id}/discard`); nav('/po/list') }
-    catch { setErr("Couldn't discard PO — check the backend connection.") }
-    finally { setBusy(false) }
-  }
-
-  // Delete the PO and any jobs it created. The backend blocks (409) if a task is already done;
-  // we surface that and let the manager force through after an explicit warning.
+  // Delete the PO (any state) and any jobs it created. The backend blocks (409) if a task is already
+  // done; we surface that and let the manager force through after an explicit warning.
   const del = async () => {
-    if (!confirm('Delete this PO and all jobs it created? This permanently erases their progress.')) return
+    if (!confirm('Delete this PO? Any jobs it created and their progress will be permanently removed.')) return
     setBusy(true); setErr(null)
     try {
       await apiDelete(`/po/${id}`); nav('/po/list')
@@ -152,21 +144,19 @@ export default function PoReviewPage() {
       ))}
 
       {err && <p className="text-xs text-red-600">{err}</p>}
-      {!created ? (
-        <div className="space-y-2">
-          <button onClick={create} disabled={busy || !canCreate}
-            className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
-            {busy ? 'Working…' : `Create PO + ${d.lines.length} jobs`}</button>
-          {!canCreate && <p className="text-[10px] text-amber-600 text-center">Enter both dates above before creating jobs.</p>}
-          <button onClick={discard} disabled={busy}
-            className="w-full border border-gray-300 text-gray-600 rounded-lg py-2 text-sm font-medium disabled:opacity-50">
-            Discard PO</button>
-        </div>
-      ) : (
+      <div className="space-y-2">
+        {!created && (
+          <>
+            <button onClick={create} disabled={busy || !canCreate}
+              className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
+              {busy ? 'Working…' : `Create PO + ${d.lines.length} jobs`}</button>
+            {!canCreate && <p className="text-[10px] text-amber-600 text-center">Enter both dates above before creating jobs.</p>}
+          </>
+        )}
         <button onClick={del} disabled={busy}
           className="w-full border border-red-300 text-red-700 rounded-lg py-2 text-sm font-medium disabled:opacity-50">
-          {busy ? 'Working…' : 'Delete PO + jobs'}</button>
-      )}
+          {busy ? 'Working…' : created ? 'Delete PO + jobs' : 'Delete PO'}</button>
+      </div>
     </div>
   )
 }
