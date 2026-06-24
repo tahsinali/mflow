@@ -126,6 +126,7 @@ export default function RawPoPage() {
       <div className="flex flex-wrap gap-3">
         <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
         <a href="/raw-materials" className="text-sm text-blue-600">→ Raw Materials Stock</a>
+        <a href="/raw-materials/invoices" className="text-sm font-medium text-blue-600">+ Ingest Invoice PDF</a>
       </div>
       {err && <p className="text-sm text-red-600">{err}</p>}
 

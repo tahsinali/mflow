@@ -207,12 +207,7 @@ export default function MaterialsView() {
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">Packing Materials</h1>
-        {isInv && (
-          <div className="flex gap-3">
-            <a href="/materials/invoices" className="text-sm text-blue-600">+ Invoice PDF</a>
-            <a href="/materials/config" className="text-sm text-blue-600">+ Config</a>
-          </div>
-        )}
+        {isInv && <a href="/materials/config" className="text-sm text-blue-600">+ Config</a>}
       </div>
       <a href={isInv ? '/admin' : '/tasks'} className="text-sm text-blue-600">← Back</a>
 

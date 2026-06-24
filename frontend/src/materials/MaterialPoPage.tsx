@@ -240,6 +240,7 @@ export default function MaterialPoPage() {
       <div className="flex flex-wrap gap-3">
         <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
         <a href="/materials" className="text-sm text-blue-600">→ Packing Materials</a>
+        <a href="/materials/invoices" className="text-sm font-medium text-blue-600">+ Ingest Invoice PDF</a>
       </div>
 
       {err && <p className="text-sm text-red-600">{err}</p>}
