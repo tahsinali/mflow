@@ -2,8 +2,10 @@ import { Router } from 'express'
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import User from '../models/User'
 import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
+import { requiredSkillFor } from '../services/skills'
 
 const router = Router()
 
@@ -29,6 +31,16 @@ export function canDoTask(roles: string[], task: { roleRequired: string; taskTyp
   if (roles.includes(task.roleRequired)) return true
   if (task.taskType === 'dispatcher_dispatch' && roles.some(r => DISPATCH_ROLES.includes(r))) return true
   return false
+}
+
+// WS-6 21b: sealing/cartoning are hard-gated on a skill (lifting capability). canDoTask stays
+// role-only (skills never widen access); this NARROWS it for gated task types. Returns 'skill_required'
+// if the caller lacks the gate skill, else null. Only hits the DB for gated task types.
+async function skillGateError(uid: string, taskType: string): Promise<string | null> {
+  const gate = requiredSkillFor(taskType)
+  if (!gate) return null
+  const u = await User.findOne({ firebaseUid: uid }).select('skills').lean()
+  return ((u?.skills as string[] | undefined) ?? []).includes(gate) ? null : 'skill_required'
 }
 
 // My tasks — ready tasks for my roles, plus in-progress tasks *I* started (+ dispatch for
@@ -83,6 +95,8 @@ router.post('/:id/start', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
+    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'))
+    if (gateErr) return res.status(403).json({ error: gateErr })
     await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId)
     res.json({ ok: true })
   } catch (err: any) {
@@ -97,6 +111,8 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
+    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'))
+    if (gateErr) return res.status(403).json({ error: gateErr })
     const { completedRole, nextRoles } = await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
     res.json({ ok: true, completedRole, nextRoles })
   } catch (err: any) {
