@@ -4,12 +4,12 @@ import StockAdjustment from '../models/StockAdjustment'
 import StockFlag from '../models/StockFlag'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
+import { ADJUST_REASON_SET } from '../config/adjustReasons'
 
 const router = Router()
 const STOCK_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
 // Floor roles that read on-hand / raise shortfall + declared-empty signals.
 const FLOOR_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'miller', 'siever', 'packer']
-const REASONS = new Set(['found_stock', 'spillage', 'write_off', 'correction'])
 
 // Per-variety on-hand + shortfall projection.
 router.get('/', requireAuth, async (_req, res) => {
@@ -112,11 +112,10 @@ router.post('/adjustments', requireAuth, async (req, res) => {
   const reason = String(req.body?.reason ?? '').trim()
   if (!grainVariety) return res.status(400).json({ error: 'variety_required' })
   if (!Number.isFinite(deltaKg) || deltaKg === 0) return res.status(400).json({ error: 'invalid_delta' })
-  if (!reason) return res.status(400).json({ error: 'reason_required' })
+  if (!ADJUST_REASON_SET.has(reason)) return res.status(400).json({ error: 'invalid_reason' })
   try {
     const adj = await StockAdjustment.create({
-      orgId: res.locals.orgId, grainVariety, deltaKg,
-      reason: REASONS.has(reason) ? reason : reason.slice(0, 120),
+      orgId: res.locals.orgId, grainVariety, deltaKg, reason,
       createdBy: res.locals.uid,
     })
     res.json(adj)

@@ -30,6 +30,8 @@ export const recordInwarding = (body: InwardingBody) =>
   apiPost<{ _id: string; lotId: string; status: LotStatus }>('/raw-materials/inwarding', body)
 export const closeLot = (id: string, closedReason?: string) =>
   apiPost(`/raw-materials/lots/${id}/close`, { closedReason })
+export const adjustLot = (lotId: string, delta: number, reason: string) =>
+  apiPost(`/raw-materials/lots/${lotId}/adjust`, { delta, reason })
 export const disposeQuarantine = (id: string, decision: 'release' | 'reject') =>
   apiPost(`/raw-materials/lots/${id}/quarantine`, { decision })
 

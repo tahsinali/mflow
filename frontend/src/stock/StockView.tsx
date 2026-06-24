@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getStock, addAdjustment, getFlags, resolveFlag, type StockResponse, type StockFlag } from './api'
-
-const REASONS = ['found_stock', 'spillage', 'write_off', 'correction'] as const
+import { ADJUST_REASONS } from '../lib/adjustReasons'
 
 export default function StockView() {
   const [data, setData] = useState<StockResponse | null>(null)
@@ -91,7 +90,7 @@ export default function StockView() {
         <div className="flex gap-2">
           <input type="number" value={delta} onChange={e => setDelta(e.target.value)} placeholder="± kg" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           <select value={reason} onChange={e => setReason(e.target.value)} className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
-            {REASONS.map(r => <option key={r} value={r}>{r}</option>)}
+            {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
           </select>
         </div>
         {err && <p className="text-xs text-red-600">{err}</p>}

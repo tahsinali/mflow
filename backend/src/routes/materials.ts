@@ -11,6 +11,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, reuseCreditDeltas } from '../services/materials'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
+import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -78,6 +79,28 @@ router.patch('/:id', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[materials patch]', err)
     res.status(400).json({ error: 'materials_update_failed' })
+  }
+})
+
+// Signed-delta manual adjustment of a packing material's on-hand (WS-4 #12). Append-only ledger
+// row, reason ∈ the 5 shared adjustment reasons (stored in note for reporting).
+router.post('/:id/adjust', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const delta = Number(req.body?.delta)
+  const reason = String(req.body?.reason ?? '').trim()
+  if (!Number.isFinite(delta) || delta === 0) return res.status(400).json({ error: 'invalid_delta' })
+  if (!ADJUST_REASON_SET.has(reason)) return res.status(400).json({ error: 'invalid_reason' })
+  try {
+    const mat = await PackingMaterial.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!mat) return res.status(404).json({ error: 'materials_not_found' })
+    await MaterialLedger.create({
+      orgId: res.locals.orgId, materialId: mat._id, delta, reason: 'adjustment',
+      note: `${reason}: ${ADJUST_REASON_LABELS[reason as AdjustReason]}`, createdBy: res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[materials adjust]', err)
+    res.status(400).json({ error: 'materials_adjust_failed' })
   }
 })
 

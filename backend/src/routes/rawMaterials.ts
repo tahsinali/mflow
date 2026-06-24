@@ -11,6 +11,7 @@ import RawMaterialLedger from '../models/RawMaterialLedger'
 import { evaluateStatus } from '../services/materials'
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
+import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -296,6 +297,29 @@ router.get('/lots', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[raw lots list]', err)
     res.status(400).json({ error: 'raw_lots_failed' })
+  }
+})
+
+// Signed-delta manual adjustment of a specific lot's remaining (WS-4 #12). Append-only ledger row,
+// reason ∈ the 5 shared adjustment reasons (stored in note for reporting).
+router.post('/lots/:lotId/adjust', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const delta = Number(req.body?.delta)
+  const reason = String(req.body?.reason ?? '').trim()
+  if (!Number.isFinite(delta) || delta === 0) return res.status(400).json({ error: 'invalid_delta' })
+  if (!ADJUST_REASON_SET.has(reason)) return res.status(400).json({ error: 'invalid_reason' })
+  try {
+    const lot = await GrainLot.findOne({ orgId: res.locals.orgId, lotId: req.params.lotId })
+    if (!lot) return res.status(404).json({ error: 'not_found' })
+    await RawMaterialLedger.create({
+      orgId: res.locals.orgId, rawMaterialId: lot.get('rawMaterialId'), lotId: lot.get('lotId'),
+      delta, reason: 'adjustment', note: `${reason}: ${ADJUST_REASON_LABELS[reason as AdjustReason]}`,
+      createdBy: res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[raw lot adjust]', err)
+    res.status(400).json({ error: 'raw_adjust_failed' })
   }
 })
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
+import { ADJUST_REASONS } from '../lib/adjustReasons'
 import { useAuth } from '../auth/AuthContext'
 
 interface Material {
@@ -76,6 +77,9 @@ export default function MaterialsView() {
   const [writeOffBusy, setWriteOffBusy] = useState(false)
   const [stockInErr, setStockInErr] = useState<string | null>(null)
   const [writeOffErr, setWriteOffErr] = useState<string | null>(null)
+  const [adjForm, setAdjForm] = useState({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
+  const [adjBusy, setAdjBusy] = useState(false)
+  const [adjErr, setAdjErr] = useState<string | null>(null)
 
   const load = async () => {
     try {
@@ -174,6 +178,26 @@ export default function MaterialsView() {
       setWriteOffErr(e instanceof Error ? e.message : 'Write-off failed.')
     } finally {
       setWriteOffBusy(false)
+    }
+  }
+
+  const submitAdjust = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setAdjErr(null)
+    const delta = Number(adjForm.delta)
+    if (!adjForm.materialId || !Number.isFinite(delta) || delta === 0) {
+      setAdjErr('Select a material and a non-zero ± qty.')
+      return
+    }
+    setAdjBusy(true)
+    try {
+      await apiPost(`/materials/${adjForm.materialId}/adjust`, { delta, reason: adjForm.reason })
+      setAdjForm({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key })
+      await load()
+    } catch (e: unknown) {
+      setAdjErr(e instanceof Error ? e.message : 'Adjustment failed.')
+    } finally {
+      setAdjBusy(false)
     }
   }
 
@@ -362,6 +386,49 @@ export default function MaterialsView() {
             className="w-full bg-red-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
           >
             {writeOffBusy ? 'Saving…' : 'Write off'}
+          </button>
+        </form>
+      </div>
+      )}
+
+      {/* Adjust form (signed delta, 5 unified reasons) */}
+      {isInv && (
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <p className="text-sm font-semibold text-gray-700">Adjust stock</p>
+        <form onSubmit={submitAdjust} className="space-y-2">
+          <select
+            value={adjForm.materialId}
+            onChange={e => setAdjForm(f => ({ ...f, materialId: e.target.value }))}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
+          >
+            <option value="">— select material —</option>
+            {items.map(m => (
+              <option key={m._id} value={m._id}>{m.name}{m.size ? ` ${m.size}` : ''}</option>
+            ))}
+          </select>
+          <div className="flex gap-2">
+            <input
+              type="number"
+              placeholder="± qty"
+              value={adjForm.delta}
+              onChange={e => setAdjForm(f => ({ ...f, delta: e.target.value }))}
+              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums"
+            />
+            <select
+              value={adjForm.reason}
+              onChange={e => setAdjForm(f => ({ ...f, reason: e.target.value }))}
+              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white"
+            >
+              {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
+            </select>
+          </div>
+          {adjErr && <p className="text-xs text-red-600">{adjErr}</p>}
+          <button
+            type="submit"
+            disabled={adjBusy}
+            className="w-full bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
+          >
+            {adjBusy ? 'Saving…' : 'Record adjustment'}
           </button>
         </form>
       </div>

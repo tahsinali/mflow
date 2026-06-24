@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import {
-  getRawStock, getLots, getVendors, recordInwarding, closeLot, disposeQuarantine,
+  getRawStock, getLots, getVendors, recordInwarding, closeLot, adjustLot, disposeQuarantine,
   type RawMaterialStock, type GrainLot, type StockStatus, type LotStatus, type Vendor,
 } from './api'
+import { ADJUST_REASONS } from '../lib/adjustReasons'
 
 function StatusPill({ status }: { status: StockStatus }) {
   const map: Record<StockStatus, string> = {
@@ -26,6 +27,7 @@ export default function RawMaterialsStockPage() {
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [form, setForm] = useState({ rawMaterialId: '', qtyReceived: '', unitCost: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' as 'pass' | 'hold' })
   const [saving, setSaving] = useState(false)
+  const [adj, setAdj] = useState({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
 
   const load = async () => {
     try {
@@ -50,6 +52,17 @@ export default function RawMaterialsStockPage() {
       setForm({ rawMaterialId: '', qtyReceived: '', unitCost: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' })
       await load()
     } catch { setErr("Couldn't record inwarding — check your permissions.") } finally { setSaving(false) }
+  }
+  const submitAdjust = async () => {
+    setErr(null)
+    const d = Number(adj.delta)
+    if (!adj.lotId || !Number.isFinite(d) || d === 0) { setErr('Pick a lot and a non-zero ± qty.'); return }
+    setSaving(true)
+    try {
+      await adjustLot(adj.lotId, d, adj.reason)
+      setAdj({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key })
+      await load()
+    } catch { setErr("Couldn't adjust lot — check your permissions.") } finally { setSaving(false) }
   }
   const onClose = async (id: string) => {
     setErr(null)
@@ -163,6 +176,28 @@ export default function RawMaterialsStockPage() {
             </div>
           </div>
         ))}
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="font-semibold text-sm">Adjust lot stock</p>
+        <select value={adj.lotId} onChange={e => setAdj(a => ({ ...a, lotId: e.target.value }))}
+          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+          <option value="">Select lot…</option>
+          {lots.filter(l => l.status === 'open').map(l => (
+            <option key={l._id} value={l.lotId}>{l.lotId} · {l.materialName} (rem {Math.round(l.remaining)})</option>
+          ))}
+        </select>
+        <div className="flex gap-2">
+          <input type="number" value={adj.delta} onChange={e => setAdj(a => ({ ...a, delta: e.target.value }))}
+            placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <select value={adj.reason} onChange={e => setAdj(a => ({ ...a, reason: e.target.value }))}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
+          </select>
+        </div>
+        <button onClick={submitAdjust} disabled={saving}
+          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+          {saving ? 'Saving…' : 'Record adjustment'}</button>
       </div>
     </div>
   )
