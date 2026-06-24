@@ -5,13 +5,14 @@ import { apiGet } from '../api/client'
 // actual lot cost, packing at standard catalog cost. Read-only; computed live each open.
 
 interface ValuationItem { materialId: string; name: string; onHand: number; value: number; unitCost?: number }
-interface MissingCost { category: 'raw' | 'packing'; name: string; onHand: number }
+interface MissingCost { category: 'raw' | 'packing' | 'finished'; name: string; onHand: number }
 interface Valuation {
   asOf: string
   grandTotal: number
   categories: {
     raw: { total: number; items: ValuationItem[] }
     packing: { total: number; items: ValuationItem[] }
+    finished: { total: number; items: ValuationItem[] }
   }
   missingCost: MissingCost[]
 }
@@ -45,9 +46,10 @@ export default function InventoryValuationPage() {
       </div>
 
       {/* Category + grand-total cards */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Card label="Raw materials" sub="actual lot cost" value={data.categories.raw.total} />
         <Card label="Packing materials" sub="at standard cost" value={data.categories.packing.total} />
+        <Card label="Finished goods" sub="at sell price" value={data.categories.finished.total} />
         <Card label="Total on hand" sub="cash tied up" value={data.grandTotal} accent />
       </div>
 
@@ -60,6 +62,7 @@ export default function InventoryValuationPage() {
 
       <CategoryTable title="Raw materials" note="Valued at each lot's actual purchase cost." items={data.categories.raw.items} showUnitCost={false} />
       <CategoryTable title="Packing materials" note="Valued at standard catalog cost." items={data.categories.packing.items} showUnitCost />
+      <CategoryTable title="Finished goods" note="On-hand units valued at unit sell price (by SKU)." items={data.categories.finished.items} showUnitCost={false} />
     </div>
   )
 }

@@ -6,6 +6,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { assignChallanNo, assignInvoiceNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
+import { recordDispatch } from '../services/finishedGoods'
 import { streamChallanPdf } from '../services/challanPdf'
 import { streamInvoicePdf } from '../services/invoicePdf'
 import { parseGrnPdf } from '../services/grnParse'
@@ -136,6 +137,9 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
       dispatchState: full ? 'dispatched' : 'partially_dispatched',
       challanId: c._id, ...(full ? { status: 'dispatched' } : {}),
     })
+    // Finished-goods OUT: decrement the job's FG lot by the dispatched units (no-op if no FG lot).
+    try { await recordDispatch(orgId, ln.jobId, Number(ln.dispatchedUnits) || 0, c._id, res.locals.uid) }
+    catch (err) { console.error('[recordDispatch] non-fatal:', err) }
     await completeDispatchTask(orgId, String(ln.jobId), res.locals.uid)
   }
   res.json(c)

@@ -1,0 +1,65 @@
+import { Router } from 'express'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
+import { requireAuth, hasRole } from '../middleware/auth'
+import { computeOnHandByLot } from '../services/finishedGoods'
+import { ADJUST_REASON_SET } from '../config/adjustReasons'
+
+const router = Router()
+const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
+const ADJUST_ROLES = ['plant_manager', 'inventory_manager']
+
+// Finished-goods stock: every lot with its derived on-hand, batch/expiry/mrp, and value. Optional
+// ?inStock=1 to hide fully-dispatched lots.
+router.get('/', requireAuth, async (req, res) => {
+  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const [lots, deltas] = await Promise.all([
+      FinishedGoodsLot.find({ orgId }).sort({ createdAt: -1 }).lean(),
+      FinishedGoodsLedger.find({ orgId }).select('lotId delta').lean(),
+    ])
+    const onHand = computeOnHandByLot(deltas.map(d => ({ lotId: String(d.lotId), delta: d.delta })))
+    let items = lots.map(l => {
+      const oh = onHand[String(l._id)] ?? 0
+      return {
+        _id: String(l._id), jobId: String(l.jobId), batchCode: l.batchCode ?? null,
+        clientSku: l.clientSku ?? null, productLabel: l.productLabel ?? null,
+        grainVariety: l.grainVariety ?? null, packSizeGrams: l.packSizeGrams ?? null,
+        packForm: l.packForm ?? null, producedQty: l.producedQty ?? 0, onHand: oh,
+        dispatched: (l.producedQty ?? 0) - oh, expiryDate: l.expiryDate ?? null, mrp: l.mrp ?? null,
+        unitSellPrice: l.unitSellPrice ?? null, unitCost: l.unitCost ?? null,
+        value: oh * (l.unitSellPrice ?? 0),
+      }
+    })
+    if (req.query.inStock === '1') items = items.filter(i => i.onHand > 0)
+    res.json({ items })
+  } catch (err) {
+    console.error('[fg list]', err)
+    res.status(400).json({ error: 'fg_failed' })
+  }
+})
+
+// Signed-delta manual adjustment of a finished-goods lot's on-hand (WS-4 #12 reasons).
+router.post('/lots/:lotId/adjust', requireAuth, async (req, res) => {
+  if (!ADJUST_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const delta = Number(req.body?.delta)
+  const reason = String(req.body?.reason ?? '').trim()
+  if (!Number.isFinite(delta) || delta === 0) return res.status(400).json({ error: 'invalid_delta' })
+  if (!ADJUST_REASON_SET.has(reason)) return res.status(400).json({ error: 'invalid_reason' })
+  try {
+    const lot = await FinishedGoodsLot.findOne({ _id: req.params.lotId, orgId: res.locals.orgId })
+    if (!lot) return res.status(404).json({ error: 'not_found' })
+    await FinishedGoodsLedger.create({
+      orgId: res.locals.orgId, lotId: lot._id, jobId: lot.get('jobId'), delta,
+      reason: 'adjustment', adjustReason: reason, createdBy: res.locals.uid,
+      isTest: lot.get('isTest') === true,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[fg adjust]', err)
+    res.status(400).json({ error: 'fg_adjust_failed' })
+  }
+})
+
+export default router

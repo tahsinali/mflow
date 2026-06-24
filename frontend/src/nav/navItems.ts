@@ -16,6 +16,7 @@ import {
   Gauge,
   Wallet,
   BarChart3,
+  PackageCheck,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -56,6 +57,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Packing Materials Stock', path: '/materials', icon: Package, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Packing Material POs', path: '/materials/po', icon: Truck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Raw Materials Stock', path: '/raw-materials', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
+  { label: 'Finished Goods Stock', path: '/finished-goods', icon: PackageCheck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager', 'ops_manager'] },
   { label: 'Vendor Invoices', path: '/raw-materials/invoices', icon: ClipboardList, section: 'Inventory', roles: ['inventory_manager', 'plant_manager'] },
   { label: 'Inventory Valuation', path: '/inventory/valuation', icon: Wallet, section: 'Inventory', roles: ['plant_manager', 'ops_manager'] },
 

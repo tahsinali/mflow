@@ -22,6 +22,7 @@ import traceRouter from './routes/trace'
 import watchtowerRouter from './routes/watchtower'
 import vendorInvoicesRouter from './routes/vendorInvoices'
 import inventoryRouter from './routes/inventory'
+import finishedGoodsRouter from './routes/finishedGoods'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -68,6 +69,7 @@ export function createApp() {
   app.use('/api/watchtower', watchtowerRouter)
   app.use('/api/vendor-invoices', vendorInvoicesRouter)
   app.use('/api/inventory', inventoryRouter)
+  app.use('/api/finished-goods', finishedGoodsRouter)
 
   return app
 }

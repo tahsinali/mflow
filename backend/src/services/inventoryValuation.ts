@@ -6,19 +6,23 @@ import GrainLot from '../models/GrainLot'
 import RawMaterial from '../models/RawMaterial'
 import MaterialLedger from '../models/MaterialLedger'
 import PackingMaterial from '../models/PackingMaterial'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import { computeRemainingByLot } from './rawStock'
 import { computeOnHand } from './materials'
+import { computeOnHandByLot } from './finishedGoods'
 
 export interface ValuationItem {
   materialId: string; name: string; onHand: number; value: number; unitCost?: number
 }
-export interface MissingCost { category: 'raw' | 'packing'; name: string; onHand: number }
+export interface MissingCost { category: 'raw' | 'packing' | 'finished'; name: string; onHand: number }
 export interface Valuation {
   asOf: Date
   grandTotal: number
   categories: {
     raw: { total: number; items: ValuationItem[] }
     packing: { total: number; items: ValuationItem[] }
+    finished: { total: number; items: ValuationItem[] }
   }
   missingCost: MissingCost[]
 }
@@ -82,12 +86,41 @@ export async function computeInventoryValuation(orgId: string): Promise<Valuatio
   }
   packItems.sort((a, b) => b.value - a.value)
 
+  // ── Finished goods: on-hand units per SKU at unit SELL price (FG cost isn't tracked; sell price
+  // is the realizable value). On-hand(lot) = Σ ledger delta; aggregate lots by clientSku. ──
+  const [fgLots, fgDeltas] = await Promise.all([
+    FinishedGoodsLot.find({ orgId }).select('clientSku productLabel unitSellPrice').lean(),
+    FinishedGoodsLedger.find({ orgId }).select('lotId delta').lean(),
+  ])
+  const fgOnHand = computeOnHandByLot(fgDeltas.map(d => ({ lotId: String(d.lotId), delta: d.delta as number })))
+  const fgAcc = new Map<string, { name: string; onHand: number; value: number; missingOnHand: number }>()
+  for (const lot of fgLots) {
+    const onHand = fgOnHand[String(lot._id)] ?? 0
+    if (onHand <= 0) continue
+    const key = (lot.clientSku as string) || (lot.productLabel as string) || String(lot._id)
+    const acc = fgAcc.get(key) ?? { name: (lot.productLabel as string) || key, onHand: 0, value: 0, missingOnHand: 0 }
+    acc.onHand += onHand
+    const price = Number(lot.unitSellPrice)
+    if (Number.isFinite(price) && price > 0) acc.value += onHand * price
+    else acc.missingOnHand += onHand
+    fgAcc.set(key, acc)
+  }
+  const finishedItems: ValuationItem[] = []
+  let finishedTotal = 0
+  for (const [key, acc] of fgAcc) {
+    finishedItems.push({ materialId: key, name: acc.name, onHand: acc.onHand, value: acc.value })
+    finishedTotal += acc.value
+    if (acc.missingOnHand > 0) missingCost.push({ category: 'finished', name: acc.name, onHand: acc.missingOnHand })
+  }
+  finishedItems.sort((a, b) => b.value - a.value)
+
   return {
     asOf: new Date(),
-    grandTotal: rawTotal + packTotal,
+    grandTotal: rawTotal + packTotal + finishedTotal,
     categories: {
       raw: { total: rawTotal, items: rawItems },
       packing: { total: packTotal, items: packItems },
+      finished: { total: finishedTotal, items: finishedItems },
     },
     missingCost,
   }

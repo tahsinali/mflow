@@ -1,0 +1,56 @@
+import mongoose from 'mongoose'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
+
+type ObjId = mongoose.Types.ObjectId | string
+
+// On-hand per lot = Σ ledger delta for that lotId. Mirrors rawStock/materials.
+export function computeOnHandByLot(deltas: { lotId: string; delta: number }[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const d of deltas) out[d.lotId] = (out[d.lotId] ?? 0) + d.delta
+  return out
+}
+
+// Create the FG lot + '+produced' ledger row when a job finishes its Box & Carton step. Idempotent:
+// the unique {orgId, jobId} index means a reopen/redo of the terminal step won't double-count.
+export async function recordProduction(
+  job: {
+    _id: ObjId; orgId: string; packedUnits?: number | null; batchCode?: string | null; clientSku?: string | null;
+    product?: string | null; grainVariety?: string | null; packSizeGrams?: number | null; packForm?: string | null;
+    expiryDate?: Date | null; mrp?: number | null; unitSellPrice?: number | null; isTest?: boolean;
+  },
+  createdBy: string,
+): Promise<void> {
+  const producedQty = Number(job.packedUnits) || 0
+  if (producedQty <= 0) return
+  if (await FinishedGoodsLot.findOne({ orgId: job.orgId, jobId: job._id })) return
+  let lot
+  try {
+    lot = await FinishedGoodsLot.create({
+      orgId: job.orgId, jobId: job._id, batchCode: job.batchCode, clientSku: job.clientSku,
+      productLabel: job.product, grainVariety: job.grainVariety, packSizeGrams: job.packSizeGrams,
+      packForm: job.packForm, producedQty, expiryDate: job.expiryDate, mrp: job.mrp,
+      unitSellPrice: job.unitSellPrice, createdBy, isTest: job.isTest === true,
+    })
+  } catch {
+    return // unique-index race — another path already created it
+  }
+  await FinishedGoodsLedger.create({
+    orgId: job.orgId, lotId: lot._id, jobId: job._id, delta: producedQty, reason: 'produced',
+    createdBy, isTest: job.isTest === true,
+  })
+}
+
+// Decrement FG when a job's units ship on a challan. No-op if the job never produced an FG lot
+// (e.g. outsourced flow-through jobs that don't pass through Box & Carton).
+export async function recordDispatch(
+  orgId: string, jobId: ObjId, units: number, challanId: ObjId, createdBy: string,
+): Promise<void> {
+  if (!(units > 0)) return
+  const lot = await FinishedGoodsLot.findOne({ orgId, jobId })
+  if (!lot) return
+  await FinishedGoodsLedger.create({
+    orgId, lotId: lot._id, jobId, challanId, delta: -units, reason: 'dispatched',
+    createdBy, isTest: lot.get('isTest') === true,
+  })
+}

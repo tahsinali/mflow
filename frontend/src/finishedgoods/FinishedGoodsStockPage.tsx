@@ -1,0 +1,108 @@
+import { useEffect, useState } from 'react'
+import { getFinishedGoods, adjustFinishedGoodsLot, type FinishedGoodsLot } from './api'
+import { ADJUST_REASONS } from '../lib/adjustReasons'
+
+const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
+const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
+
+// Days until expiry; null if no expiry. Negative = already expired.
+const daysToExpiry = (iso?: string | null) => {
+  if (!iso) return null
+  return Math.round((new Date(iso.slice(0, 10) + 'T00:00:00Z').getTime() - Date.now()) / 86_400_000)
+}
+
+export default function FinishedGoodsStockPage() {
+  const [items, setItems] = useState<FinishedGoodsLot[]>([])
+  const [inStock, setInStock] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+  const [adj, setAdj] = useState({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
+  const [saving, setSaving] = useState(false)
+
+  const load = async () => {
+    try { setItems((await getFinishedGoods(inStock)).items) }
+    catch { setErr("Couldn't load finished-goods stock.") }
+  }
+  useEffect(() => { load() }, [inStock])
+
+  const submitAdjust = async () => {
+    setErr(null)
+    const d = Number(adj.delta)
+    if (!adj.lotId || !Number.isFinite(d) || d === 0) { setErr('Pick a lot and a non-zero ± qty.'); return }
+    setSaving(true)
+    try {
+      await adjustFinishedGoodsLot(adj.lotId, d, adj.reason)
+      setAdj({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key })
+      await load()
+    } catch { setErr("Couldn't adjust — check your permissions.") } finally { setSaving(false) }
+  }
+
+  const totalUnits = items.reduce((s, i) => s + i.onHand, 0)
+  const totalValue = items.reduce((s, i) => s + i.value, 0)
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
+      <div className="flex justify-between items-baseline">
+        <h1 className="font-semibold text-gray-900">Finished Goods Stock</h1>
+        <label className="text-xs text-gray-500 flex items-center gap-1">
+          <input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> in-stock only
+        </label>
+      </div>
+      {err && <p className="text-xs text-red-600">{err}</p>}
+
+      <div className="bg-white rounded-lg p-3 shadow-sm flex justify-around text-center">
+        <div><p className="text-lg font-semibold text-gray-900">{items.length}</p><p className="text-[11px] text-gray-400">lots</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">units on hand</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{inr(totalValue)}</p><p className="text-[11px] text-gray-400">value @ sell</p></div>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="text-xs font-medium text-gray-500">Lots</p>
+        {items.length === 0 && <p className="text-sm text-gray-400">No finished-goods lots.</p>}
+        {items.map(l => {
+          const dte = daysToExpiry(l.expiryDate)
+          const expCls = dte == null ? 'text-gray-400' : dte < 0 ? 'text-red-600 font-semibold' : dte <= 30 ? 'text-amber-600' : 'text-gray-400'
+          return (
+            <div key={l._id} className="flex justify-between items-center py-2 border-t first:border-t-0">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-gray-900 truncate">
+                  {l.productLabel || l.clientSku || '—'}
+                  {l.packSizeGrams ? <span className="text-xs text-gray-400"> {l.packSizeGrams}g</span> : null}
+                </p>
+                <p className="text-[11px] text-gray-400">
+                  {l.batchCode ? `batch ${l.batchCode} · ` : ''}produced {l.producedQty} · dispatched {l.dispatched}
+                  {l.expiryDate ? <span className={expCls}> · exp {dateVal(l.expiryDate)}{dte != null && dte < 0 ? ' (EXPIRED)' : ''}</span> : ''}
+                </p>
+              </div>
+              <div className="text-right shrink-0 ml-2">
+                <p className="text-lg font-bold leading-none">{l.onHand}</p>
+                <p className="text-[11px] text-gray-400">{inr(l.value)}</p>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="font-semibold text-sm">Adjust finished-goods stock</p>
+        <select value={adj.lotId} onChange={e => setAdj(a => ({ ...a, lotId: e.target.value }))}
+          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+          <option value="">Select lot…</option>
+          {items.filter(i => i.onHand > 0).map(l => (
+            <option key={l._id} value={l._id}>{l.productLabel || l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''} (on-hand {l.onHand})</option>
+          ))}
+        </select>
+        <div className="flex gap-2">
+          <input type="number" value={adj.delta} onChange={e => setAdj(a => ({ ...a, delta: e.target.value }))}
+            placeholder="± units" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <select value={adj.reason} onChange={e => setAdj(a => ({ ...a, reason: e.target.value }))}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
+          </select>
+        </div>
+        <button onClick={submitAdjust} disabled={saving}
+          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+          {saving ? 'Saving…' : 'Record adjustment'}</button>
+      </div>
+    </div>
+  )
+}

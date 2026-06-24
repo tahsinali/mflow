@@ -14,6 +14,7 @@ import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import { emitFlag } from './flags'
 import { categoriesForTask, leftoverDelta } from './materials'
+import { recordProduction } from './finishedGoods'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
@@ -217,6 +218,18 @@ async function applyCompletionEffects(
       status: 'completed',
       ...(packSizeGrams ? { packedTotalKg: (packedUnits * packSizeGrams) / 1000 } : {}),
     })
+    // Finished-goods receipt: book the produced units into FG inventory (idempotent per job).
+    if (job) {
+      try {
+        await recordProduction({
+          _id: job._id, orgId: task.orgId, packedUnits,
+          batchCode: job.get('batchCode'), clientSku: job.get('clientSku'), product: job.get('product'),
+          grainVariety: job.get('grainVariety'), packSizeGrams, packForm: job.get('packForm'),
+          expiryDate: job.get('expiryDate'), mrp: job.get('mrp'), unitSellPrice: job.get('unitSellPrice'),
+          isTest: job.get('isTest') === true,
+        }, userId)
+      } catch (err) { console.error('[recordProduction] non-fatal:', err) }
+    }
   }
 
   // Fill completion: coded-but-unfilled articles (partial fulfillment) → leftover flag for the

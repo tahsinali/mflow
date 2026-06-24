@@ -9,6 +9,8 @@ import RawMaterialLedger from '../models/RawMaterialLedger'
 import GrainLot from '../models/GrainLot'
 import SystemFlag from '../models/SystemFlag'
 import Challan from '../models/Challan'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 
 // "Test data" = a pilot/test PRODUCTION RUN and the operational rows hanging off it. Purge sweeps
 // the test jobs plus their tasks, sub-lots, tallies, mill runs, the ledger consumption + flags they
@@ -18,6 +20,7 @@ import Challan from '../models/Challan'
 export type TestDataCounts = {
   jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
   ledgers: number; rawLedgers: number; rawLots: number; flags: number; challans: number
+  fgLots: number; fgLedgers: number
 }
 
 // Ids of this org's test jobs — the spine the whole purge hangs off.
@@ -43,7 +46,7 @@ export async function deleteJobsCascade(
   orgId: string, jobIds: mongoose.Types.ObjectId[],
 ): Promise<{ counts: TestDataCounts; taskIds: string[]; millRunIds: string[] }> {
   if (!jobIds.length) {
-    return { counts: { jobs: 0, tasks: 0, subLots: 0, packTallies: 0, millRuns: 0, ledgers: 0, rawLedgers: 0, rawLots: 0, flags: 0, challans: 0 }, taskIds: [], millRunIds: [] }
+    return { counts: { jobs: 0, tasks: 0, subLots: 0, packTallies: 0, millRuns: 0, ledgers: 0, rawLedgers: 0, rawLots: 0, flags: 0, challans: 0, fgLots: 0, fgLedgers: 0 }, taskIds: [], millRunIds: [] }
   }
   const jobIdStrings = jobIds.map(String)
   const lotIds = await testReceivedLotIds(orgId, jobIds)
@@ -54,7 +57,7 @@ export async function deleteJobsCascade(
   const taskIds = tasks.map(t => String(t._id))
   const millRunIds = millRuns.map(m => String(m._id))
 
-  const [jobR, taskR, subLotR, tallyR, millRunR, ledgerR, rawLedgerR, rawLotR, flagR, challanR] = await Promise.all([
+  const [jobR, taskR, subLotR, tallyR, millRunR, ledgerR, rawLedgerR, rawLotR, flagR, challanR, fgLotR, fgLedgerR] = await Promise.all([
     ProductionJob.deleteMany({ orgId, _id: { $in: jobIds } }),
     Task.deleteMany({ orgId, jobId: { $in: jobIds } }),
     SubLot.deleteMany({ orgId, jobId: { $in: jobIds } }),
@@ -65,6 +68,8 @@ export async function deleteJobsCascade(
     GrainLot.deleteMany({ orgId, lotId: { $in: lotIds } }),
     SystemFlag.deleteMany({ orgId, 'payload.jobId': { $in: jobIdStrings } }),
     Challan.deleteMany({ orgId, 'lines.jobId': { $in: jobIds } }),
+    FinishedGoodsLot.deleteMany({ orgId, jobId: { $in: jobIds } }),
+    FinishedGoodsLedger.deleteMany({ orgId, jobId: { $in: jobIds } }),
   ])
 
   const counts: TestDataCounts = {
@@ -74,6 +79,7 @@ export async function deleteJobsCascade(
     ledgers: ledgerR.deletedCount ?? 0, rawLedgers: rawLedgerR.deletedCount ?? 0,
     rawLots: rawLotR.deletedCount ?? 0,
     flags: flagR.deletedCount ?? 0, challans: challanR.deletedCount ?? 0,
+    fgLots: fgLotR.deletedCount ?? 0, fgLedgers: fgLedgerR.deletedCount ?? 0,
   }
   return { counts, taskIds, millRunIds }
 }
@@ -82,7 +88,7 @@ export async function getTestDataStats(orgId: string): Promise<TestDataCounts> {
   const jobIds = await testJobIds(orgId)
   const jobIdStrings = jobIds.map(String)
   const lotIds = await testReceivedLotIds(orgId, jobIds)
-  const [jobs, tasks, subLots, packTallies, millRuns, ledgers, rawLedgers, rawLots, flags, challans] =
+  const [jobs, tasks, subLots, packTallies, millRuns, ledgers, rawLedgers, rawLots, flags, challans, fgLots, fgLedgers] =
     await Promise.all([
       ProductionJob.countDocuments({ orgId, isTest: true }),
       Task.countDocuments({ orgId, jobId: { $in: jobIds } }),
@@ -95,8 +101,10 @@ export async function getTestDataStats(orgId: string): Promise<TestDataCounts> {
       GrainLot.countDocuments({ orgId, lotId: { $in: lotIds } }),
       SystemFlag.countDocuments({ orgId, 'payload.jobId': { $in: jobIdStrings } }),
       Challan.countDocuments({ orgId, 'lines.jobId': { $in: jobIds } }),
+      FinishedGoodsLot.countDocuments({ orgId, jobId: { $in: jobIds } }),
+      FinishedGoodsLedger.countDocuments({ orgId, jobId: { $in: jobIds } }),
     ])
-  return { jobs, tasks, subLots, packTallies, millRuns, ledgers, rawLedgers, rawLots, flags, challans }
+  return { jobs, tasks, subLots, packTallies, millRuns, ledgers, rawLedgers, rawLots, flags, challans, fgLots, fgLedgers }
 }
 
 export async function purgeTestData(
@@ -118,7 +126,7 @@ export async function purgeTestData(
   // jobIds are already captured, so deletion order does not affect correctness. Everything below is
   // hard-scoped to test jobs (by _id/jobId/payload.jobId/lines.jobId) — master/config data is never
   // in scope. A ledger/flag/challan only goes if it belongs to a test job.
-  const [jobR, taskR, subLotR, tallyR, millRunR, ledgerR, rawLedgerR, rawLotR, flagR, challanR] = await Promise.all([
+  const [jobR, taskR, subLotR, tallyR, millRunR, ledgerR, rawLedgerR, rawLotR, flagR, challanR, fgLotR, fgLedgerR] = await Promise.all([
     ProductionJob.deleteMany({ orgId, _id: { $in: jobIds }, isTest: true }),
     Task.deleteMany({ orgId, jobId: { $in: jobIds } }),
     SubLot.deleteMany({ orgId, jobId: { $in: jobIds } }),
@@ -130,6 +138,8 @@ export async function purgeTestData(
     GrainLot.deleteMany({ orgId, lotId: { $in: lotIds } }),
     SystemFlag.deleteMany({ orgId, 'payload.jobId': { $in: jobIdStrings } }),
     Challan.deleteMany({ orgId, 'lines.jobId': { $in: jobIds } }),
+    FinishedGoodsLot.deleteMany({ orgId, jobId: { $in: jobIds } }),
+    FinishedGoodsLedger.deleteMany({ orgId, jobId: { $in: jobIds } }),
   ])
 
   const counts: TestDataCounts = {
@@ -139,6 +149,7 @@ export async function purgeTestData(
     ledgers: ledgerR.deletedCount ?? 0, rawLedgers: rawLedgerR.deletedCount ?? 0,
     rawLots: rawLotR.deletedCount ?? 0,
     flags: flagR.deletedCount ?? 0, challans: challanR.deletedCount ?? 0,
+    fgLots: fgLotR.deletedCount ?? 0, fgLedgers: fgLedgerR.deletedCount ?? 0,
   }
   return { counts, taskIds, millRunIds }
 }
