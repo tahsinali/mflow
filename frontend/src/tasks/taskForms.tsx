@@ -15,6 +15,7 @@ import SieveRunForm from './forms/SieveRunForm'
 import MillingHostForm from './forms/MillingHostForm'
 import ReleaseBatchCodeForm from './forms/ReleaseBatchCodeForm'
 import BatchcodeForm from './forms/BatchcodeForm'
+import ApplyLabelsForm from './forms/ApplyLabelsForm'
 import FillForm from './forms/FillForm'
 import SealForm from './forms/SealForm'
 import BoxCartonForm from './forms/BoxCartonForm'
@@ -44,6 +45,7 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   qm_incoming_goods_check: IncomingGoodsCheckForm,
   qm_release_batch_code: ReleaseBatchCodeForm,
   packer_code_all_pouches: BatchcodeForm,
+  packer_apply_labels: ApplyLabelsForm,
   packer_fill_pouches: FillForm,
   packer_seal_pouches: SealForm,
   qm_metal_detection: MetalDetectionForm,

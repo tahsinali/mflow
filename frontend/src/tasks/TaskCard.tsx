@@ -63,12 +63,19 @@ const PACK_TASK_TYPES = new Set([
   'dispatcher_dispatch',
 ])
 
+// Skill-gated task types (WS-6 21b) → friendly skill name, for the "you need X skill" start error.
+const SKILL_GATE_LABEL: Record<string, string> = {
+  packer_seal_pouches: 'Sealing',
+  packer_box_and_carton: 'Cartoning',
+}
+
 // `onComplete` runs after a task is completed (callers may animate the card away). `onStart` runs
 // after a task is *started* — it must be a plain refetch, NOT the completion animation. When omitted
 // it falls back to `onComplete` (fine for the non-merged queue, where onComplete is just a refetch).
 export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds, reopenable = false, onReopen, onCompletingChange, initialExpanded = false }: { task: Task; onComplete: (jobId?: string) => void; onStart?: (jobId?: string) => void; merged?: boolean; mergedJobIds?: string[]; reopenable?: boolean; onReopen?: () => void; onCompletingChange?: (delta: number) => void; initialExpanded?: boolean }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
+  const [startErr, setStartErr] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(initialExpanded)
   // Entrance fade+slide — only for a just-opened ribbon card, so it eases in instead of snapping.
   const [entered, setEntered] = useState(!initialExpanded)
@@ -119,11 +126,20 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
 
   const handleStart = async () => {
     setLoading(true)
+    setStartErr(null)
     try {
       await apiPost(`/tasks/${task._id}/start`, { userName: user?.displayName })
       ;(onStart ?? onComplete)(task.jobId?._id)
     } catch (err) {
       console.error('Failed to start task', err)
+      let code = ''
+      try { code = JSON.parse((err as Error).message)?.error ?? '' } catch { /* non-JSON */ }
+      const gateSkill = SKILL_GATE_LABEL[task.taskType]
+      setStartErr(
+        code === 'skill_required' && gateSkill
+          ? `You need the "${gateSkill}" skill to do this — ask a manager to assign it.`
+          : "Couldn't start this task — check your connection or permissions.",
+      )
     } finally {
       setLoading(false)
     }
@@ -255,6 +271,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
               {loading ? 'Starting…' : 'Start Task'}
             </button>
           )}
+          {startErr && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2">{startErr}</p>}
           {task.status === 'in_progress' && (() => {
             const FormComp = TASK_FORMS[task.taskType]
             if (FormComp) {

@@ -12,6 +12,7 @@ const router = Router()
 // The poolable packing tasks that accept incremental count entries.
 const PACK_TASK_TYPES = [
   'packer_code_all_pouches',
+  'packer_apply_labels',
   'packer_fill_pouches',
   'packer_seal_pouches',
   'packer_box_and_carton',
