@@ -12,6 +12,9 @@ import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind } from '../services/poExpiry'
 import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
+import { deleteJobsCascade } from '../services/testData'
+import { cleanupTaskTimers } from '../services/timerCleanup'
+import Task from '../models/Task'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -270,6 +273,9 @@ router.post('/:id/create', requireAuth, async (req, res) => {
   try {
     const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
     if (!draft) return res.status(404).json({ error: 'not_found' })
+    // The dispatch target date is what the whole job schedule is built backward from — refuse to
+    // create jobs until the manager has entered it in review (#11a).
+    if (!draft.get('dispatchTargetDate')) return res.status(400).json({ error: 'dispatch_date_required' })
     const org = await Organization.findOne({ slug: res.locals.orgId })
     const isTest = (org?.get('settings')?.mode ?? 'pilot') === 'pilot'
 
@@ -313,6 +319,48 @@ router.post('/:id/create', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[po create]', err)
     res.status(400).json({ error: 'po_create_failed' })
+  }
+})
+
+// Discard a still-in-review draft (no jobs were ever created) — the explicit alternative to Create.
+router.post('/:id/discard', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const draft = await PoDraft.findOneAndUpdate(
+    { _id: req.params.id, orgId: res.locals.orgId, status: 'review' },
+    { $set: { status: 'discarded' } }, { new: true },
+  )
+  if (!draft) return res.status(404).json({ error: 'not_found' })
+  res.json({ ok: true })
+})
+
+// Delete a PO and every job/task it created. Guarded: if any task is already done, require an
+// explicit { force: true } so a manager can't silently erase real production progress.
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!draft) return res.status(404).json({ error: 'not_found' })
+    const jobIds = ((draft.get('createdJobIds') as any[]) ?? []).filter(Boolean)
+
+    const completed = jobIds.length
+      ? await Task.countDocuments({ orgId: res.locals.orgId, jobId: { $in: jobIds }, status: 'done' })
+      : 0
+    const force = req.body?.force === true || req.query.force === 'true'
+    if (completed > 0 && !force) {
+      return res.status(409).json({ error: 'tasks_completed', completedCount: completed })
+    }
+
+    const { counts, taskIds, millRunIds } = await deleteJobsCascade(res.locals.orgId, jobIds)
+    await draft.deleteOne()
+    res.json({ ok: true, deleted: counts })
+
+    // Best-effort RTDB timer cleanup after responding (mirrors the purge route).
+    const nodeIds = [...taskIds, ...millRunIds]
+    if (millRunIds.length) nodeIds.push('floor-mill-check')
+    if (nodeIds.length) void cleanupTaskTimers(res.locals.orgId, nodeIds)
+  } catch (err) {
+    console.error('[po delete]', err)
+    res.status(400).json({ error: 'po_delete_failed' })
   }
 })
 
