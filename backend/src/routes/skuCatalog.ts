@@ -29,6 +29,12 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) set.packSizeGrams = n }
   if (FORMS.includes(b.packForm)) set.packForm = b.packForm
   if (MODES.includes(b.productionMode)) set.productionMode = b.productionMode
+  // Price master (₹/unit). Empty string / null clears a price; non-negative numbers set it.
+  for (const k of ['nlc', 'mrp', 'sellingPrice'] as const) {
+    if (b[k] === '' || b[k] === null) set[k] = null
+    else if (b[k] !== undefined) { const n = Number(b[k]); if (Number.isFinite(n) && n >= 0) set[k] = n }
+  }
+  if (b.gstRate !== undefined) { const n = Number(b.gstRate); if (Number.isFinite(n) && n >= 0 && n <= 100) set.gstRate = n }
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
   try {
     const m = await ClientSkuMapping.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId }, { $set: set }, { new: true })

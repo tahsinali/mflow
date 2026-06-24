@@ -14,6 +14,13 @@ const ClientSkuMappingSchema = new mongoose.Schema({
   packSizeGrams: { type: Number },
   packForm: { type: String, enum: ['pouch', 'jar', 'carton'], default: 'pouch' },
   productionMode: { type: String, enum: ['in_house', 'outsourced', 'repack'], default: 'in_house' },
+  // Per-SKU price master (₹/unit). Source of truth for value reporting; reports fall back to the
+  // job/lot snapshot (unitSellPrice/mrp) when a price is blank here. nlc = Net Landing Cost to the
+  // channel (net billing price after trade discounts) — a price point, not a production cost.
+  nlc: { type: Number, default: null },
+  mrp: { type: Number, default: null },
+  sellingPrice: { type: Number, default: null },
+  gstRate: { type: Number, default: 5 }, // % GST; prices above are GST-exclusive (tax added on top)
   status: { type: String, enum: ['pending', 'confirmed'], default: 'pending' }, // pending = LLM-proposed
   confirmedBy: { type: String },
   confirmedAt: { type: Date },

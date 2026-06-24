@@ -27,6 +27,7 @@ import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import PoProgressPage from './po/PoProgressPage'
 import FinishedGoodsStockPage from './finishedgoods/FinishedGoodsStockPage'
+import FinishedGoodsValuePage from './finishedgoods/FinishedGoodsValuePage'
 import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
@@ -82,6 +83,7 @@ export default function App() {
             <Route path="/raw-materials/po" element={<RawPoPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
             <Route path="/finished-goods" element={<FinishedGoodsStockPage />} />
+            <Route path="/finished-goods/value" element={<FinishedGoodsValuePage />} />
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />
             <Route path="/raw-materials/invoices" element={<VendorInvoiceUploadPage />} />
             <Route path="/raw-materials/invoices/review/:id" element={<VendorInvoiceReviewPage />} />

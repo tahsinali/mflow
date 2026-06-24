@@ -13,11 +13,16 @@ interface Mapping {
   packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'
   productionMode: 'in_house' | 'outsourced' | 'repack'
+  nlc?: number | null
+  mrp?: number | null
+  sellingPrice?: number | null
+  gstRate?: number | null
   status: 'pending' | 'confirmed'
 }
 
 const MODES = ['in_house', 'outsourced', 'repack'] as const
 const FORMS = ['pouch', 'jar', 'carton'] as const
+const PRICE_LABEL = { nlc: 'NLC', mrp: 'MRP', sellingPrice: 'Selling' } as const
 
 export default function SkuCatalogPage() {
   const nav = useNavigate()
@@ -83,7 +88,22 @@ export default function SkuCatalogPage() {
             {MODES.map(md => <option key={md} value={md}>{md}</option>)}
           </select>
         </div>
-        <div className="flex gap-2 mt-2 items-center">
+        <p className="text-[10px] uppercase tracking-wide text-gray-400 mt-3">Prices (₹/unit, GST-exclusive)</p>
+        <div className="grid grid-cols-4 gap-2 mt-1">
+          {(['nlc', 'sellingPrice', 'mrp'] as const).map(k => (
+            <label key={k} className="flex flex-col">
+              <span className="text-[10px] text-gray-500 mb-0.5">{PRICE_LABEL[k]}</span>
+              <input className={inp} type="number" min="0" value={v[k] ?? ''}
+                onChange={e => edit(m._id, { [k]: e.target.value === '' ? null : Number(e.target.value) })} placeholder="—" />
+            </label>
+          ))}
+          <label className="flex flex-col">
+            <span className="text-[10px] text-gray-500 mb-0.5">GST %</span>
+            <input className={inp} type="number" min="0" max="100" value={v.gstRate ?? ''}
+              onChange={e => edit(m._id, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} placeholder="5" />
+          </label>
+        </div>
+        <div className="flex gap-2 mt-3 items-center">
           <button onClick={() => save(m)} disabled={!draft[m._id] || busy?.id === m._id} className="text-xs text-blue-600 disabled:opacity-40">
             {busy?.id === m._id && busy.action === 'save' ? 'Saving…' : 'Save'}</button>
           {savedId === m._id && !busy && <span className="text-xs text-green-600">✓ Saved</span>}

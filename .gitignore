@@ -12,3 +12,7 @@ wireframes/
 
 # git worktrees created under the repo (e.g. m6-dispatch)
 .claude/worktrees/
+
+# macOS + local session handoff (canonical handoff lives at ~/.remember/, not here)
+.DS_Store
+.remember/

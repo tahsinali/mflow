@@ -60,6 +60,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Raw Materials Stock', path: '/raw-materials', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Finished Goods Stock', path: '/finished-goods', icon: PackageCheck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager', 'ops_manager'] },
   { label: 'Inventory Valuation', path: '/inventory/valuation', icon: Wallet, section: 'Inventory', roles: ['plant_manager', 'ops_manager'] },
+  { label: 'Finished Goods Value', path: '/finished-goods/value', icon: BarChart3, section: 'Inventory', roles: ['plant_manager', 'ops_manager'] },
 
   // Quality
   { label: 'Traceability', path: '/trace', icon: ScanSearch, section: 'Quality', roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },

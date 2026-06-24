@@ -96,3 +96,22 @@ describe('FG stock route + adjustment', () => {
     expect((await as(pm).post(`/api/finished-goods/lots/${lot!._id}/adjust`).send({ delta: 1, reason: 'found_stock' })).status).toBe(404)
   })
 })
+
+describe('FG value report route', () => {
+  it('returns on-hand value and today flows; managers only', async () => {
+    const job = jobLike({ clientSku: 'FG-VAL', mrp: 80, unitSellPrice: 60, packedUnits: 100 })
+    await recordProduction(job, 'uid-pm')
+    await recordDispatch(ORG, job._id, 30, new mongoose.Types.ObjectId(), 'uid-pm')
+
+    const res = await as(pm).get('/api/finished-goods/value-report')
+    expect(res.status).toBe(200)
+    expect(res.body.onHand.units).toBeGreaterThanOrEqual(70)
+    const today = res.body.windows.find((w: any) => w.key === 'today')
+    expect(today.sealed.units).toBeGreaterThanOrEqual(100)
+    expect(today.sealed.selling).toBeGreaterThanOrEqual(100 * 60) // fallback to lot sell price
+    expect(today.dispatched.units).toBeGreaterThanOrEqual(30)
+    // supervisor can read FG stock but not value/price data
+    const sup = { roles: ['supervisor'], orgId: ORG, uid: 'uid-sup' }
+    expect((await as(sup).get('/api/finished-goods/value-report')).status).toBe(403)
+  })
+})

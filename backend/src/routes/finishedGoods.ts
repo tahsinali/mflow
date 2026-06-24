@@ -3,11 +3,20 @@ import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeOnHandByLot } from '../services/finishedGoods'
+import { computeFgValueReport } from '../services/fgValueReport'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 
 const router = Router()
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
+const VALUE_ROLES = ['plant_manager', 'ops_manager'] // price/value data — managers only
 const ADJUST_ROLES = ['plant_manager', 'inventory_manager']
+
+// Parse a YYYY-MM-DD query param into a Date (interpreted as an IST calendar day downstream).
+function parseDay(s: unknown): Date | null {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null
+  const d = new Date(`${s}T00:00:00Z`)
+  return Number.isNaN(d.getTime()) ? null : d
+}
 
 // Finished-goods stock: every lot with its derived on-hand, batch/expiry/mrp, and value. Optional
 // ?inStock=1 to hide fully-dispatched lots.
@@ -37,6 +46,21 @@ router.get('/', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[fg list]', err)
     res.status(400).json({ error: 'fg_failed' })
+  }
+})
+
+// FG value report: on-hand value + per-window (today/yesterday/7/15/30/90 + optional custom)
+// sealed & dispatched flows, each at NLC / MRP / Selling price. Optional ?from=&to= (YYYY-MM-DD).
+router.get('/value-report', requireAuth, async (req, res) => {
+  if (!VALUE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const from = parseDay(req.query.from)
+    const to = parseDay(req.query.to)
+    const custom = from && to && from.getTime() <= to.getTime() ? { from, to } : null
+    res.json(await computeFgValueReport(res.locals.orgId, { custom }))
+  } catch (err) {
+    console.error('[fg value-report]', err)
+    res.status(400).json({ error: 'fg_value_report_failed' })
   }
 })
 
