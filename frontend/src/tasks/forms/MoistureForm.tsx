@@ -19,7 +19,9 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
   const [gluten, setGluten] = useState<number | ''>(priorNum(prior, 'gluten'))
   const [spec, setSpec] = useState<PsdSpec | null>(null)
   const [psdValues, setPsdValues] = useState<PsdValues>(priorPsdValues(prior))
-  const [sensory, setSensory] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'sensory', ['pass', 'fail'] as const))
+  // Sensory defaults to OK (clean case) so the QM taps only if it's off; the overall result gate
+  // below stays explicit. Marking it Off makes a "pass" require an override note (see needsOverrideNote).
+  const [sensory, setSensory] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'sensory', ['pass', 'fail'] as const) ?? 'pass')
   const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
   const [notes, setNotes] = useState<string>(priorStr(prior, 'notes'))
 

@@ -9,6 +9,21 @@ test('workflow selection', () => {
   assert.strictEqual(workflowFor('repack'), repackWorkflow)
 })
 
+test('flour sieve-prep merged into one Sieve Setup; sample print+photo merged into one step', () => {
+  const types = flourWorkflow.map(t => t.taskType)
+  // The two pre-run sieve steps were folded into Sieve Setup (clicks-saving pass).
+  assert.ok(!types.includes('siever_confirm_mesh_fitted'), 'confirm-mesh task should be merged away')
+  assert.ok(!types.includes('siever_clean_sieve_pre_run'), 'pre-run-clean task should be merged away')
+  const run = flourWorkflow.find(t => t.taskType === 'siever_sieve_run')!
+  assert.deepEqual(run.dependsOn, ['siever_sieve_setup'], 'sieve run now depends directly on sieve setup')
+  // Post-run clean is untouched (it follows the run).
+  assert.ok(types.includes('siever_clean_sieve_post_run'))
+  // The upload-photo task was folded into print-sample; review depends directly on it.
+  assert.ok(!types.includes('packer_upload_sample_photo'), 'upload-photo task should be merged away')
+  const review = flourWorkflow.find(t => t.taskType === 'qm_review_batch_code_photo')!
+  assert.deepEqual(review.dependsOn, ['packer_print_sample_pouches'])
+})
+
 test('repack = bulk intermediate goods received + full packing line (incl. fill)', () => {
   // Receive + incoming QC, then the full packing line (batch code → fill → seal → metal → QC2 →
   // carton). No grain inspection / milling / sieving. Carton is terminal (WS-2 #10 removed the
@@ -18,7 +33,7 @@ test('repack = bulk intermediate goods received + full packing line (incl. fill)
     [
       'inventory_receive_goods', 'qm_incoming_goods_check',
       'qm_release_batch_code',
-      'packer_print_sample_pouches', 'packer_upload_sample_photo', 'qm_review_batch_code_photo',
+      'packer_print_sample_pouches', 'qm_review_batch_code_photo',
       'packer_code_all_pouches', 'packer_apply_labels', 'packer_fill_pouches', 'packer_seal_pouches',
       'qm_metal_detection', 'qm_qc_gate_2', 'packer_box_and_carton',
     ],

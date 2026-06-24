@@ -71,11 +71,14 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
     if (pick) setScrapMaterialId(pick.materialId)
   }, [materialsUsed, materialCatalog]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const add = async (name: string) => {
-    if (count === '' || Number(count) <= 0) return
+  // explicitCount lets the one-tap "Log all remaining" path bypass the count input and log exactly
+  // the to-target remainder in a single tap (the common "I packed the whole order" case).
+  const add = async (name: string, explicitCount?: number) => {
+    const n = explicitCount ?? (count === '' ? 0 : Number(count))
+    if (!Number.isFinite(n) || n <= 0) return
     setBusy(true)
     try {
-      const body: Record<string, unknown> = { jobId, taskType, count: Number(count), loggedByName: name }
+      const body: Record<string, unknown> = { jobId, taskType, count: n, loggedByName: name }
       if (productSku && materialsUsed.length > 0) body.materialsUsed = materialsUsed
       await apiPost('/pack-tally', body)
       setCount('')
@@ -99,6 +102,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
 
   const over = target != null && total > target
   const targetMet = target != null && total >= target
+  const remaining = target != null ? Math.max(0, target - total) : 0
   const barPct = target && target > 0 ? Math.min(100, (total / target) * 100) : 0
 
   return (
@@ -139,6 +143,18 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         </div>
       ) : (
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+        {/* One-tap fast path: log the whole remaining order at once. Falls back to the manual
+            count entry below for partial rounds, over-runs, or per-worker incremental logging. */}
+        {remaining > 0 && (
+          <>
+            <button type="button" onClick={() => add(user?.displayName || 'Unknown', remaining)}
+              disabled={busy}
+              className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+              Log all {remaining.toLocaleString()} remaining
+            </button>
+            <p className="text-[11px] text-gray-400 text-center">— or log a partial amount —</p>
+          </>
+        )}
         <label className="block text-xs font-medium text-gray-600">Add count
           <input type="number" min="1" value={count} placeholder="new this round"
             onChange={e => setCount(e.target.value === '' ? '' : Number(e.target.value))}

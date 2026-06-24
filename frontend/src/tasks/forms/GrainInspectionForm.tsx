@@ -29,10 +29,12 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const prior = priorBag(task)
   const [v, setV] = useState<Record<string, Num>>(() =>
     Object.fromEntries(NUM_KEYS.map(k => [k, priorNum(prior, k)])) as Record<string, Num>)
-  const [odour, setOdour] = useState<'normal' | 'musty' | null>(priorEnum(prior, 'odour', ['normal', 'musty'] as const))
+  // Sensory/odour default to the clean/nominal case so the QM taps only the exceptions; the overall
+  // Pass/Reject result below stays unset (an explicit gate decision is still required to submit).
+  const [odour, setOdour] = useState<'normal' | 'musty' | null>(priorEnum(prior, 'odour', ['normal', 'musty'] as const) ?? 'normal')
   const priorSensory = (prior.sensory ?? {}) as Record<string, unknown>
   const [sensory, setSensory] = useState<Record<string, boolean | null>>(() =>
-    Object.fromEntries(SENSORY.map(([k]) => [k, typeof priorSensory[k] === 'boolean' ? priorSensory[k] as boolean : null])))
+    Object.fromEntries(SENSORY.map(([k]) => [k, typeof priorSensory[k] === 'boolean' ? priorSensory[k] as boolean : false])))
   const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
   const set = (k: string) => (val: Num) => setV(prev => ({ ...prev, [k]: val }))
   const setSens = (k: string, val: boolean) => setSensory(prev => ({ ...prev, [k]: val }))

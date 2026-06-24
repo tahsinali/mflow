@@ -6,16 +6,13 @@ export const DEFAULT_EXPECTED_MINUTES: Record<string, number> = {
   qm_grain_inspection: 20,
   miller_milling: 180,
   qm_trial_psd_check: 15,
-  siever_sieve_setup: 20,
-  siever_confirm_mesh_fitted: 5,
-  siever_clean_sieve_pre_run: 15,
+  siever_sieve_setup: 30,  // mesh select + integrity + pre-run clean (absorbed those two steps)
   siever_sieve_run: 120,
   siever_log_choker: 10,
   qm_flour_moisture_test: 20,
   siever_clean_sieve_post_run: 15,
   qm_release_batch_code: 15,
-  packer_print_sample_pouches: 15,
-  packer_upload_sample_photo: 5,
+  packer_print_sample_pouches: 20,  // print + photograph the sample (absorbed the upload-photo step)
   qm_review_batch_code_photo: 10,
   packer_code_all_pouches: 60,
   packer_apply_labels: 30,

@@ -21,7 +21,7 @@ type Task = BaseTask & {
 // renders as a normal card — and only normal cards participate in the ribbon / frozen-order model.
 const MILL_TYPES = new Set(['miller_milling'])
 const SIEVE_TYPES = new Set([
-  'siever_sieve_setup', 'siever_confirm_mesh_fitted', 'siever_clean_sieve_pre_run',
+  'siever_sieve_setup',
   'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
 ])
 

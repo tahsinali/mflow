@@ -33,7 +33,7 @@ const GATING_TASK_TYPES = new Set([
 // (MillRun/SubLot), not from per-task completionData, so a force-completed sibling is safe.
 const CONSOLIDATABLE_TASK_TYPES = new Set([
   'miller_milling',
-  'siever_sieve_setup', 'siever_confirm_mesh_fitted', 'siever_clean_sieve_pre_run',
+  'siever_sieve_setup',
   'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
 ])
 

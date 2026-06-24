@@ -37,16 +37,25 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   const over = target != null && totalUnits > target
   const targetMet = target != null && totalUnits >= target
   const barPct = target && target > 0 ? Math.min(100, (totalUnits / target) * 100) : 0
+  // One-tap fast path: once units/carton is entered, if the remaining units divide evenly into
+  // whole cartons, offer to log them all at once (the common "carton the rest of the order" case).
+  const upcNum = upc === '' ? 0 : Number(upc)
+  const remaining = target != null ? Math.max(0, target - totalUnits) : 0
+  const cleanCartons = upcNum > 0 && remaining > 0 && remaining % upcNum === 0 ? remaining / upcNum : 0
 
-  const add = async (name: string) => {
-    if (cartons === '' || upc === '' || Number(cartons) <= 0 || Number(upc) <= 0) return
+  // c/u let the one-tap "Carton all remaining" path supply the figures directly. Units/carton stays
+  // sticky across rounds (only `cartons` is cleared) so the packer types it once per job, not per round.
+  const add = async (name: string, c?: number, u?: number) => {
+    const cn = c ?? (cartons === '' ? 0 : Number(cartons))
+    const un = u ?? (upc === '' ? 0 : Number(upc))
+    if (cn <= 0 || un <= 0) return
     setBusy(true)
     try {
       await apiPost('/pack-tally', {
         jobId, taskType: 'packer_box_and_carton',
-        count: Number(cartons) * Number(upc), cartons: Number(cartons), unitsPerCarton: Number(upc), loggedByName: name,
+        count: cn * un, cartons: cn, unitsPerCarton: un, loggedByName: name,
       })
-      setCartons(''); setUpc(''); await load()
+      setCartons(''); await load()
     } catch (e) { console.error(e) } finally { setBusy(false) }
   }
   const del = async (id: string) => {
@@ -97,6 +106,13 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
           <label className="block text-xs font-medium text-gray-600">Cartons<input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="block text-xs font-medium text-gray-600">Units / carton<input type="number" min="1" value={upc} onChange={e => setUpc(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
         </div>
+        {cleanCartons > 0 && (
+          <button type="button" onClick={() => add(user?.displayName || 'Unknown', cleanCartons, upcNum)}
+            disabled={busy}
+            className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+            Carton all remaining ({cleanCartons} × {upcNum})
+          </button>
+        )}
         <button type="button" onClick={() => add(user?.displayName || 'Unknown')}
           disabled={busy || cartons === '' || upc === ''}
           className="w-full bg-gray-800 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">

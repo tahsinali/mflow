@@ -24,10 +24,12 @@ export const flourWorkflow: TaskTemplate[] = [
   // It does NOT wait for milling to finish, but it stays hidden until milling *starts* (startsAfter),
   // so the siever doesn't pick up a variety with nothing yet to sieve. Milled-vs-sieved variance is
   // reconciled afterward by the ops manager, not gated here.
+  // Sieve Setup combines mesh-grade selection, mesh-integrity check, and the pre-run clean into one
+  // card (all three facts still recorded in completionData) — they're one physical "ready the sieve"
+  // act done back-to-back by the same siever, so the separate confirm-mesh + pre-run-clean tasks were
+  // merged in to cut clicks. Post-run clean stays its own task (it follows the run).
   { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['qm_grain_inspection'], startsAfter: 'miller_milling', displayName: 'Sieve Setup', stage: 'sieving' },
-  { taskType: 'siever_confirm_mesh_fitted', roleRequired: 'siever', sequence: 11, dependsOn: ['siever_sieve_setup'], displayName: 'Confirm Mesh Fitted', stage: 'sieving' },
-  { taskType: 'siever_clean_sieve_pre_run', roleRequired: 'siever', sequence: 12, dependsOn: ['siever_confirm_mesh_fitted'], displayName: 'Pre-Run Sieve Clean', stage: 'sieving' },
-  { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_clean_sieve_pre_run'], displayName: 'Sieve Run', stage: 'sieving' },
+  { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_sieve_setup'], displayName: 'Sieve Run', stage: 'sieving' },
   // Sieved-flour kg comes from the sub-lots logged during the run (Label Flour Drums removed).
   { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run'], displayName: 'Log Choker Output', stage: 'sieving' },
   { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Intermediate Goods Quality Check', stage: 'sieving' },
@@ -37,9 +39,10 @@ export const flourWorkflow: TaskTemplate[] = [
   // flour is. Filling (below) is the convergence point that waits on both coding-done and flour-ready.
   { taskType: 'qm_release_batch_code', roleRequired: 'quality_manager', sequence: 18, dependsOn: [], displayName: 'Release Batch Code', stage: 'packing' },
   // Batch coding + packing.
-  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print Sample Pouches', stage: 'packing' },
-  { taskType: 'packer_upload_sample_photo', roleRequired: 'packer', sequence: 20, dependsOn: ['packer_print_sample_pouches'], displayName: 'Upload Pouch Photo', stage: 'packing' },
-  { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_upload_sample_photo'], displayName: 'Review Batch Code Photo', stage: 'packing' },
+  // Print the sample pouch AND photograph it for QM review — one packer step (the upload-photo task
+  // was merged in: same packer, back-to-back, both were tap-done with no data between them).
+  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print & Photograph Sample', stage: 'packing' },
+  { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_print_sample_pouches'], displayName: 'Review Batch Code Photo', stage: 'packing' },
   { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Apply Batch Code', stage: 'packing' },
   // Stickering: apply product labels to the pouches. CONDITIONAL — included for every job EXCEPT
   // printed-pouch jobs (those are pre-printed; the code goes straight on them). createTasksForJob

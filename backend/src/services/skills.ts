@@ -10,7 +10,7 @@ export type Skill = (typeof SKILLS)[number]
 // skill → the task types it makes a worker a good fit for. Manual/machine fill share the single
 // packer_fill_pouches task type — they're disambiguated by the task's fillMethod (see skillMatchesTask).
 export const SKILL_TASK_TYPES: Record<Skill, string[]> = {
-  batch_coding: ['packer_print_sample_pouches', 'packer_upload_sample_photo', 'packer_code_all_pouches'],
+  batch_coding: ['packer_print_sample_pouches', 'packer_code_all_pouches'],
   stickering: ['packer_apply_labels'],
   manual_fill: ['packer_fill_pouches'],
   machine_fill: ['packer_fill_pouches'],
