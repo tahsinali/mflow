@@ -2,7 +2,6 @@ import { Router } from 'express'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductionJob from '../models/ProductionJob'
-import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { pdfHash, dedupAction } from '../services/poDedup'
@@ -288,8 +287,6 @@ router.post('/:id/create', requireAuth, async (req, res) => {
     // The dispatch target date is what the whole job schedule is built backward from — refuse to
     // create jobs until the manager has entered it in review (#11a).
     if (!draft.get('dispatchTargetDate')) return res.status(400).json({ error: 'dispatch_date_required' })
-    const org = await Organization.findOne({ slug: res.locals.orgId })
-    const isTest = (org?.get('settings')?.mode ?? 'pilot') === 'pilot'
 
     const lines = draft.get('lines') as any[]
     const jobIds: any[] = []
@@ -318,7 +315,7 @@ router.post('/:id/create', requireAuth, async (req, res) => {
         packSizeGrams: packG, targetUnits: Number(line.qty), packForm: line.packForm,
         productionMode: line.productionMode,
         outsourced: line.productionMode === 'outsourced',
-        createdBy: res.locals.uid, isTest,
+        createdBy: res.locals.uid,
       })
       await createTasksForJob(job._id.toString(), res.locals.orgId, 'flour')
       line.jobId = job._id

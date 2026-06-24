@@ -1,7 +1,6 @@
 import { Router } from 'express'
 import mongoose from 'mongoose'
 import ProductionJob from '../models/ProductionJob'
-import Organization from '../models/Organization'
 import Equipment from '../models/Equipment'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { createTasksForJob } from '../services/taskEngine'
@@ -62,9 +61,6 @@ router.post('/', requireAuth, async (req, res) => {
       if (!equip) return res.status(400).json({ error: 'Equipment not found' })
     }
 
-    const org = await Organization.findOne({ slug: res.locals.orgId })
-    const isTest = (org?.settings?.mode ?? 'pilot') === 'pilot'
-
     // Resolve production mode: explicit productionMode wins; else the legacy outsourced boolean;
     // else default by category (spice → repack (bulk spice repacked in-house), flour/mix → in-house).
     const resolvedMode: 'in_house' | 'outsourced' | 'repack' =
@@ -93,7 +89,6 @@ router.post('/', requireAuth, async (req, res) => {
       outsourced: resolvedMode === 'outsourced', // back-compat mirror
       orgId: res.locals.orgId,
       createdBy: res.locals.uid,
-      isTest,
     })
     await createTasksForJob(job._id.toString(), res.locals.orgId, job.productCategory)
     res.json(job)

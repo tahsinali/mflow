@@ -2,50 +2,10 @@ import { Router } from 'express'
 import Organization from '../models/Organization'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { cleanupTaskTimers } from '../services/timerCleanup'
-import { getTestDataStats, purgeTestData } from '../services/testData'
 import { seedDemo, DEMO_ORG } from '../demo/seedDemo'
 
 const router = Router()
 const requirePlantManager = (res: any) => hasRole(res, 'plant_manager')
-
-router.get('/test-data-stats', requireAuth, async (_req, res) => {
-  if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
-  res.json(await getTestDataStats(res.locals.orgId))
-})
-
-router.post('/go-live', requireAuth, async (_req, res) => {
-  if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
-  const org = await Organization.findOne({ slug: res.locals.orgId })
-  const old = org?.settings?.mode ?? 'pilot'
-  await Organization.findOneAndUpdate({ slug: res.locals.orgId },
-    { $set: { 'settings.mode': 'live', 'settings.wentLiveAt': new Date(), 'settings.wentLiveBy': res.locals.uid } })
-  await ConfigAuditLog.create({ orgId: res.locals.orgId, scope: 'system_mode', param: 'mode',
-    oldValue: old, newValue: 'live', changedBy: res.locals.displayName || res.locals.uid })
-  res.json({ ok: true })
-})
-
-router.post('/purge-test-data', requireAuth, async (_req, res) => {
-  if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const orgId = res.locals.orgId
-    // SAFETY: every delete inside is hard-filtered to isTest:true rows or children of
-    // isTest:true jobs — real data can never be deleted here. See services/testData.ts.
-    const { counts, taskIds, millRunIds } = await purgeTestData(orgId)
-    res.json(counts)
-
-    // Best-effort RTDB node cleanup AFTER responding — time-bounded so a broken/slow
-    // RTDB (e.g. expired ADC credentials) can never hang or fail the purge. Covers task
-    // timers (timers/{orgId}/{taskId}) and per-mill nodes (timers/{orgId}/{millRunId});
-    // when any mill run was purged, also drop the single floor-mill-check countdown node.
-    const nodeIds = [...taskIds, ...millRunIds]
-    if (millRunIds.length) nodeIds.push('floor-mill-check')
-    void cleanupTaskTimers(orgId, nodeIds)
-  } catch (err) {
-    console.error('[purge]', err)
-    res.status(400).json({ error: 'purge_failed' })
-  }
-})
 
 // Reset the demo tenant to its scripted baseline (wipe + reseed). Used mid-demo when task
 // states have been clicked around. Hard-scoped to millstory-demo by seedDemo/purgeDemo, AND
