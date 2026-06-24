@@ -4,8 +4,8 @@ import { useAuth } from '../auth/AuthContext'
 
 const ROLES = ['plant_manager','ops_manager','quality_manager','supervisor',
   'inventory_manager','miller','siever','packer','dispatcher'] as const
-// WS-6 21a: within-role specialization (affinity only; mirrors services/skills.ts SKILLS).
-const SKILLS = ['milling','sieving','batch_coding','filling','sealing','cartoning','cleaning'] as const
+// WS-6 21a/21b: packer specializations (mirrors services/skills.ts SKILLS). sealing/cartoning gate.
+const SKILLS = ['batch_coding','stickering','manual_fill','machine_fill','sealing','cartoning'] as const
 type U = { id: string; email: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean }
 type Msg = { ok: boolean; text: string }
 
