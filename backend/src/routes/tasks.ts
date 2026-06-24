@@ -5,7 +5,7 @@ import ClientSkuMapping from '../models/ClientSkuMapping'
 import User from '../models/User'
 import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
-import { requiredSkillFor } from '../services/skills'
+import { requiredSkillFor, skillMatchesTask } from '../services/skills'
 
 const router = Router()
 
@@ -62,7 +62,27 @@ router.get('/my', requireAuth, async (req, res) => {
     orgId: res.locals.orgId,
     $and: [roleFilter, statusFilter],
   } as any).populate('jobId').sort({ sequence: 1 })
-  res.json(await withSkuShortLabel(res.locals.orgId, tasks))
+
+  // Personalized load-time ranking (WS-6 21b): skill affinity first, then urgency, then sequence.
+  // Only packers have skills, so other roles fall through to urgency/sequence unchanged. The client
+  // (TaskQueue) sorts newly-arriving cards by this `rank`; the frozen order is set per page load.
+  const u = await User.findOne({ firebaseUid: res.locals.uid }).select('skills').lean()
+  const skills = (u?.skills as string[] | undefined) ?? []
+  const out = await withSkuShortLabel(res.locals.orgId, tasks)
+  const dueMs = (o: any) => {
+    const d = o.dueDate ?? o.jobId?.deliveryDeadline ?? o.jobId?.expiryDate
+    return d ? new Date(d).getTime() : Infinity
+  }
+  out.sort((a, b) => {
+    const am = skillMatchesTask(skills, { taskType: a.taskType, fillMethod: a.fillMethod }) ? 0 : 1
+    const bm = skillMatchesTask(skills, { taskType: b.taskType, fillMethod: b.fillMethod }) ? 0 : 1
+    if (am !== bm) return am - bm
+    const ad = dueMs(a), bd = dueMs(b)
+    if (ad !== bd) return ad - bd
+    return (a.sequence ?? 0) - (b.sequence ?? 0)
+  })
+  out.forEach((o, i) => { o.rank = i })
+  res.json(out)
 })
 
 // My completed tasks that can still be reopened (no dependent has started)

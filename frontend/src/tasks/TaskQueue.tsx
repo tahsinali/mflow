@@ -124,13 +124,15 @@ export default function TaskQueue() {
   // Reconcile the frozen order: keep existing positions, prepend just-opened ribbons, append the rest
   // (initial load) in due order. Runs on every task/seen change but never reorders kept cards.
   useEffect(() => {
-    const dueById = new Map(mainRegular.map(t => [t._id, effDue(t)]))
+    // Server provides a per-task `rank` (skill affinity → urgency → sequence). Fall back to due date
+    // for any task missing a rank (legacy / non-/my sources).
+    const rankById = new Map(mainRegular.map(t => [t._id, t.rank ?? effDue(t)]))
     const mainIds = mainRegular.map(t => t._id)
     setOrder(prev => {
       const kept = prev.filter(id => mainIds.includes(id))
       const added = mainIds.filter(id => !kept.includes(id))
       const opened = openedRef.current.filter(id => added.includes(id))
-      const rest = added.filter(id => !opened.includes(id)).sort((a, b) => (dueById.get(a)! - dueById.get(b)!))
+      const rest = added.filter(id => !opened.includes(id)).sort((a, b) => (rankById.get(a)! - rankById.get(b)!))
       return [...opened, ...kept, ...rest]
     })
   }, [tasks, seen]) // eslint-disable-line react-hooks/exhaustive-deps

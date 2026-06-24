@@ -5,6 +5,8 @@ export interface Task {
   status: string
   sequence: number
   dueDate?: string // backward-scheduled stage due date (ISO); absent on legacy tasks
+  fillMethod?: 'machine' | 'manual' // packer_fill_pouches only — drives fill-skill affinity
+  rank?: number // server-computed load-time rank (skill affinity → urgency → sequence); lower = higher
   releasedAt?: string // set when an owner released this back to the pool — drives the "incomplete task" ribbon
   jobId: {
     _id: string; product: string; shortId?: string; grainVariety?: string; qty?: number; unit?: string
