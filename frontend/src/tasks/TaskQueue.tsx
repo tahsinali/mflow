@@ -223,15 +223,20 @@ export default function TaskQueue() {
         {!error && reopenable.length > 0 && (
           <div className="space-y-3 pt-1">
             {divider('Completed')}
-            {isRunUser
-              ? groupByVariety(reopenable, runHorizon).map(run => (
-                  <CompletedRunCard key={run.variety} run={run}
-                    role={user!.roles.includes('miller') ? 'miller' : 'siever'}
-                    onReopen={() => reopenMerged(run.leadTask._id)} />
-                ))
-              : reopenable.map(t => (
-                  <TaskCard key={t._id} task={t} reopenable onReopen={() => reopen(t._id)} onComplete={fetchTasks} />
-                ))}
+            {/* Completed runs are labelled by their own TASK TYPE, not the viewer's roles — a
+                multi-role user (e.g. miller+siever) must see "Mill run" vs "Sieve run" correctly,
+                and their completed packer/QM tasks render as normal individual cards, not run-cards. */}
+            {groupByVariety(reopenable.filter(t => MILL_TYPES.has(t.taskType)), runHorizon).map(run => (
+              <CompletedRunCard key={`mill-${run.variety}`} run={run} role="miller"
+                onReopen={() => reopenMerged(run.leadTask._id)} />
+            ))}
+            {groupByVariety(reopenable.filter(t => SIEVE_TYPES.has(t.taskType)), runHorizon).map(run => (
+              <CompletedRunCard key={`sieve-${run.variety}`} run={run} role="siever"
+                onReopen={() => reopenMerged(run.leadTask._id)} />
+            ))}
+            {reopenable.filter(t => !MILL_TYPES.has(t.taskType) && !SIEVE_TYPES.has(t.taskType)).map(t => (
+              <TaskCard key={t._id} task={t} reopenable onReopen={() => reopen(t._id)} onComplete={fetchTasks} />
+            ))}
           </div>
         )}
 
