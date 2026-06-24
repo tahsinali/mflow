@@ -22,6 +22,7 @@ import VendorInvoiceUploadPage from './rawmaterials/VendorInvoiceUploadPage'
 import VendorInvoiceReviewPage from './rawmaterials/VendorInvoiceReviewPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
+import PoProgressPage from './po/PoProgressPage'
 import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
@@ -70,6 +71,7 @@ export default function App() {
             <Route path="/po/review/:id" element={<PoReviewPage />} />
             <Route path="/po/expired" element={<ExpiredPosPage />} />
             <Route path="/po/monitor" element={<PoMonitorPage />} />
+            <Route path="/po/progress" element={<PoProgressPage />} />
             <Route path="/materials" element={<MaterialsView />} />
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/materials/po" element={<MaterialPoPage />} />

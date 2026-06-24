@@ -1,0 +1,89 @@
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { apiGet } from '../api/client'
+
+// Read-only per-active-PO completion view (#16). Reuses the /po/monitor payload (buildMonitorRows)
+// — same per-PO job/task state the monitor uses — and derives a completion % from task statuses.
+interface TaskRow { taskType: string; status: string }
+interface JobRow { jobId: string; variety: string | null; status: string; tasks: TaskRow[] }
+interface MonitorRow {
+  _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; riskLevel: string
+  jobs: JobRow[]
+}
+
+const RISK: Record<string, { label: string; tag: string; bar: string }> = {
+  behind: { label: 'BEHIND', tag: 'bg-red-100 text-red-700', bar: 'bg-red-500' },
+  at_risk: { label: 'AT RISK', tag: 'bg-amber-100 text-amber-700', bar: 'bg-amber-500' },
+  on_track: { label: 'ON TRACK', tag: 'bg-green-100 text-green-700', bar: 'bg-green-500' },
+}
+const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
+const pctOf = (tasks: TaskRow[]) => {
+  if (!tasks.length) return 0
+  return Math.round((tasks.filter(t => t.status === 'done').length / tasks.length) * 100)
+}
+
+function Bar({ pct, cls }: { pct: number; cls: string }) {
+  return (
+    <div className="h-2 w-full rounded-full bg-gray-200 overflow-hidden">
+      <div className={`h-full rounded-full ${cls}`} style={{ width: `${pct}%` }} />
+    </div>
+  )
+}
+
+export default function PoProgressPage() {
+  const nav = useNavigate()
+  const [rows, setRows] = useState<MonitorRow[]>([])
+  const [open, setOpen] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => { apiGet<MonitorRow[]>('/po/monitor').then(r => { setRows(r); setLoaded(true) }) }, [])
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
+      <div className="flex justify-between items-baseline">
+        <h1 className="font-semibold text-gray-900">PO Progress</h1>
+        <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
+      </div>
+      {loaded && rows.length === 0 && <p className="text-sm text-gray-400">No active POs.</p>}
+      {rows.map(po => {
+        const risk = RISK[po.riskLevel] ?? RISK.on_track
+        const allTasks = po.jobs.flatMap(j => j.tasks)
+        const total = allTasks.length
+        const done = allTasks.filter(t => t.status === 'done').length
+        const pct = pctOf(allTasks)
+        return (
+          <div key={po._id} className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+            <div className="flex justify-between items-baseline">
+              <button onClick={() => setOpen(open === po._id ? null : po._id)} className="text-sm font-medium text-gray-900 text-left">
+                {po.poNumber || '(no PO#)'} <span className="text-gray-400">▾</span>
+              </button>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.tag}`}>{risk.label}</span>
+            </div>
+            <p className="text-xs text-gray-400">{po.clientName} · dispatch by {dateVal(po.dispatchTargetDate)}</p>
+            <div className="flex items-center gap-2">
+              <div className="flex-1"><Bar pct={pct} cls={risk.bar} /></div>
+              <span className="text-xs font-semibold text-gray-700 tabular-nums w-9 text-right">{pct}%</span>
+            </div>
+            <p className="text-[11px] text-gray-400">{done}/{total} tasks done · {po.jobs.length} job{po.jobs.length === 1 ? '' : 's'}</p>
+            {open === po._id && (
+              <div className="pt-1 space-y-2 border-t">
+                {po.jobs.map(j => {
+                  const jp = pctOf(j.tasks)
+                  return (
+                    <div key={j.jobId} className="pt-2 space-y-1">
+                      <div className="flex justify-between items-baseline">
+                        <p className="text-xs text-gray-700">{j.variety ?? '—'} · {j.status}</p>
+                        <span className="text-[11px] text-gray-500 tabular-nums">{jp}%</span>
+                      </div>
+                      <Bar pct={jp} cls={risk.bar} />
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
