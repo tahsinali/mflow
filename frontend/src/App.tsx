@@ -20,6 +20,8 @@ import RawMaterialsConfigPage from './rawmaterials/RawMaterialsConfigPage'
 import RawMaterialsStockPage from './rawmaterials/RawMaterialsStockPage'
 import VendorInvoiceUploadPage from './rawmaterials/VendorInvoiceUploadPage'
 import VendorInvoiceReviewPage from './rawmaterials/VendorInvoiceReviewPage'
+import PackingInvoiceUploadPage from './materials/PackingInvoiceUploadPage'
+import PackingInvoiceReviewPage from './materials/PackingInvoiceReviewPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import PoProgressPage from './po/PoProgressPage'
@@ -81,6 +83,8 @@ export default function App() {
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />
             <Route path="/raw-materials/invoices" element={<VendorInvoiceUploadPage />} />
             <Route path="/raw-materials/invoices/review/:id" element={<VendorInvoiceReviewPage />} />
+            <Route path="/materials/invoices" element={<PackingInvoiceUploadPage />} />
+            <Route path="/materials/invoices/review/:id" element={<PackingInvoiceReviewPage />} />
             <Route path="/inventory/valuation" element={<InventoryValuationPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
             <Route path="/challans/new" element={<CreateChallanPage />} />
