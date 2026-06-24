@@ -26,8 +26,8 @@ const PoDraftSchema = new mongoose.Schema({
   poNumber: { type: String },
   clientName: { type: String },
   clientGstin: { type: String },
-  deliveryDate: { type: Date },   // dispatch date — editable, drives scheduling
-  poExpiryDate: { type: Date },   // editable
+  dispatchTargetDate: { type: Date }, // user-entered in review — the ONLY date that drives scheduling + display
+  poExpiryDate: { type: Date },       // user-entered in review — when the PO lapses (drives the expiry sweep)
   rush: { type: Boolean, default: false },
   status: { type: String, enum: ['review', 'created', 'discarded', 'expired', 'completed'], default: 'review' },
   expiredAt: { type: Date },   // set on expiry, cleared on reopen

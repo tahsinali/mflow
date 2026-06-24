@@ -10,7 +10,7 @@ interface Line {
   isNewSku?: boolean
 }
 interface Draft {
-  _id: string; poNumber?: string; clientName?: string; deliveryDate?: string; poExpiryDate?: string
+  _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; poExpiryDate?: string
   rush?: boolean; status: string; lines: Line[]
 }
 
@@ -30,7 +30,7 @@ export default function PoReviewPage() {
   const load = async () => setD(await apiGet<Draft>(`/po/${id}`))
   useEffect(() => { load() }, [id])
 
-  const saveDates = async (patch: { deliveryDate?: string; poExpiryDate?: string }) => {
+  const saveDates = async (patch: { dispatchTargetDate?: string; poExpiryDate?: string }) => {
     await apiPatch(`/po/${id}`, patch); await load()
   }
   const saveLine = async (idx: number, line: Line) => {
@@ -69,16 +69,16 @@ export default function PoReviewPage() {
       {d.rush && <div className="bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-xs text-red-800 font-semibold">⚠ RUSH — delivery today/tomorrow; upstream stages will clamp to today.</div>}
 
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-        <p className="text-xs font-medium text-gray-500">Dates (verify — POs aren't trusted)</p>
+        <p className="text-xs font-medium text-gray-500">Dates (enter both — not read from the PO)</p>
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs font-medium text-gray-700">Plan dispatch (PO expiry)
+          <label className="text-xs font-medium text-gray-700">Dispatch target
+            <input type="date" className={`${inp} w-full`} value={dateVal(d.dispatchTargetDate)} disabled={created}
+              onChange={e => saveDates({ dispatchTargetDate: e.target.value })} /></label>
+          <label className="text-xs font-medium text-gray-700">PO expiry
             <input type="date" className={`${inp} w-full`} value={dateVal(d.poExpiryDate)} disabled={created}
               onChange={e => saveDates({ poExpiryDate: e.target.value })} /></label>
-          <label className="text-xs text-gray-400">Expected delivery (ref)
-            <input type="date" className={`${inp} w-full`} value={dateVal(d.deliveryDate)} disabled={created}
-              onChange={e => saveDates({ deliveryDate: e.target.value })} /></label>
         </div>
-        <p className="text-[10px] text-gray-400">Scheduling works backward from the PO-expiry dispatch date; expected delivery is reference only.</p>
+        <p className="text-[10px] text-gray-400">Scheduling works backward from the dispatch target date; PO expiry drives the auto-expiry sweep.</p>
       </div>
 
       {d.lines.map((l, i) => (

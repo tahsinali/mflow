@@ -272,7 +272,7 @@ export async function seedDemoData() {
     poNumber: 'ACME-002',
     clientName: 'Acme Foods',
     clientGstin: '29AAAAA0000A1Z5',
-    deliveryDate: day(1),
+    dispatchTargetDate: day(1),
     poExpiryDate: day(1),
     rush: true,
     status: 'review',
@@ -324,6 +324,7 @@ export async function seedDemoData() {
   await PoDraft.create({
     orgId: DEMO_ORG,
     poNumber: 'ACME-001',
+    dispatchTargetDate: future,
     poExpiryDate: future,
     status: 'created',
     createdJobIds: [d1._id, d2._id, d3._id, d5._id],
@@ -332,6 +333,7 @@ export async function seedDemoData() {
   await PoDraft.create({
     orgId: DEMO_ORG,
     poNumber: 'GLOBEX-001',
+    dispatchTargetDate: future,
     poExpiryDate: future,
     status: 'created',
     createdJobIds: [d4._id],

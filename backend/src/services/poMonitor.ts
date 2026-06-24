@@ -36,7 +36,7 @@ export function stateSignature(tasks: TaskLite[]): string {
 }
 
 export interface MonitorRow {
-  _id: string; poNumber?: string; clientName?: string; poExpiryDate?: Date; riskLevel: RiskLevel
+  _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: Date; riskLevel: RiskLevel
   jobs: Array<{ jobId: string; variety: string | null; status: string;
     tasks: Array<{ taskType: string; dueDate: Date | null; status: string; flag: string }> }>
   recommendation: any | null; recommendationStale: boolean
@@ -60,7 +60,7 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
     const hasRec = !!(rec && rec.generatedAt)
     rows.push({
       _id: String(po._id), poNumber: po.get('poNumber') ?? undefined, clientName: po.get('clientName') ?? undefined,
-      poExpiryDate: po.get('poExpiryDate') ?? undefined, riskLevel: classifyPoRisk(allTasks, now),
+      dispatchTargetDate: po.get('dispatchTargetDate') ?? undefined, riskLevel: classifyPoRisk(allTasks, now),
       jobs: jobs.map(job => ({
         jobId: String(job._id), variety: (job.get('grainVariety') as string | null) ?? null, status: job.get('status'),
         tasks: (tasksByJob.get(String(job._id)) ?? []).map(t => ({
@@ -80,7 +80,7 @@ export interface RecResult { riskLevel: RiskLevel; summary: string; actions: { t
 
 function buildSnapshot(po: any, jobs: any[], tasksByJob: Map<string, any[]>, risk: RiskLevel, now: Date) {
   return {
-    poNumber: po.get('poNumber'), dispatchBy: po.get('poExpiryDate'), today: now.toISOString(), riskLevel: risk,
+    poNumber: po.get('poNumber'), dispatchBy: po.get('dispatchTargetDate'), today: now.toISOString(), riskLevel: risk,
     jobs: jobs.map(j => ({
       variety: j.get('grainVariety'), status: j.get('status'),
       tasks: (tasksByJob.get(String(j._id)) ?? []).map((t: any) => ({

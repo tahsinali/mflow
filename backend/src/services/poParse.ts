@@ -5,8 +5,7 @@ export interface ParsedPo {
   poNumber: string
   clientName: string   // the BUYER (FirstClub / NOICE), not the vendor (MillStory/Rainier)
   clientGstin: string
-  deliveryDate: string | null   // 'YYYY-MM-DD'
-  poExpiryDate: string | null
+  // Dates are NOT extracted — the user enters PO-expiry + dispatch-target dates in review (POs aren't trusted).
   lines: ParsedPoLine[]
 }
 
@@ -21,15 +20,13 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
 {"poNumber": string,
  "clientName": string,        // the BUYER's brand/company (e.g. FirstClub, NOICE/Moksh) — NOT the vendor MillStory / Rainier Foods
  "clientGstin": string,       // the BUYER's GSTIN
- "deliveryDate": "YYYY-MM-DD"|null,   // the Expected Delivery Date
- "poExpiryDate": "YYYY-MM-DD"|null,
  "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
             "unitPrice": number|null, // per-UNIT price the buyer pays (the "Unit Price"/"Unit Cost"/"Rate"/"MRP" column), exclusive of tax if both shown; null if absent. NOT the line total.
             "hsn": string|null,
             "gstRate": number|null}]}  // the line's GST rate as a percent (e.g. 5, 12, 18) — sum of CGST%+SGST%, or the IGST%; null if absent
-Dates may be ISO ("2026-06-15") or like "Jun 17, 2026" — normalise to YYYY-MM-DD. Extract unitPrice as a plain number (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
+Do NOT extract any dates. Extract unitPrice as a plain number (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
 
   const resp = await client.messages.create({
     model: 'claude-opus-4-8',

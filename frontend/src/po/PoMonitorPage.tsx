@@ -6,7 +6,7 @@ interface TaskRow { taskType: string; dueDate: string | null; status: string; fl
 interface JobRow { jobId: string; variety: string | null; status: string; tasks: TaskRow[] }
 interface Rec { generatedAt?: string; riskLevel?: string; summary?: string; actions?: { text: string; urgency: string }[] }
 interface MonitorRow {
-  _id: string; poNumber?: string; clientName?: string; poExpiryDate?: string; riskLevel: string
+  _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; riskLevel: string
   jobs: JobRow[]; recommendation: Rec | null; recommendationStale: boolean
 }
 
@@ -53,7 +53,7 @@ export default function PoMonitorPage() {
               </button>
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.cls}`}>{risk.label}</span>
             </div>
-            <p className="text-xs text-gray-400">{po.clientName} · dispatch by {dateVal(po.poExpiryDate)}</p>
+            <p className="text-xs text-gray-400">{po.clientName} · dispatch by {dateVal(po.dispatchTargetDate)}</p>
             {open === po._id && (
               <div className="pt-1 space-y-2">
                 {po.jobs.map(j => (

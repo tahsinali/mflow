@@ -6,7 +6,7 @@ import { apiGet } from '../api/client'
 interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null }
 interface ListPo {
   _id: string; poNumber?: string; clientName?: string; status: string
-  poExpiryDate?: string | null; deliveryDate?: string | null; createdAt?: string
+  dispatchTargetDate?: string | null; poExpiryDate?: string | null; createdAt?: string
   lineCount: number; totalUnits: number; totalRevenue: number; lines: ListLine[]
 }
 
@@ -127,7 +127,7 @@ export default function PoListPage() {
               <span className="text-sm font-medium text-gray-900">{po.poNumber || '(no PO#)'}</span>
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
             </div>
-            <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.poExpiryDate)}</p>
+            <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
             <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
           </button>
         ))}

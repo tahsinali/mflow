@@ -79,29 +79,17 @@ router.post('/upload', requireAuth, async (req, res) => {
       })
     }
 
-    const deliveryDate = parsed.deliveryDate ? new Date(parsed.deliveryDate) : null
-    const poExpiryDate = parsed.poExpiryDate ? new Date(parsed.poExpiryDate) : null
-    // We plan to dispatch on the PO expiry date (latest allowable → max lead time), falling back to
-    // the expected-delivery date if the PO has no expiry. Rush keys off that planned dispatch.
-    const dispatch = poExpiryDate ?? deliveryDate
-    const rush = isRush(dispatch)
+    // Dates are no longer parsed — the manager enters PO-expiry + dispatch-target in review.
+    // Rush is unknown until then, so it stays false here and is recomputed on the date PATCH.
     const draft = await PoDraft.create({
       orgId, contentHash, poNumber: parsed.poNumber, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
-      deliveryDate, poExpiryDate, rush, lines, createdBy: res.locals.uid,
+      rush: false, lines, createdBy: res.locals.uid,
     })
 
-    if (rush) {
-      await emitFlag({
-        orgId, type: 'rush_po', severity: 'critical', source: 'po_ingestion',
-        audience: ['ops_manager', 'plant_manager'],
-        message: `Rush PO ${parsed.poNumber} (${parsed.clientName}) — delivery ${parsed.deliveryDate}`,
-        payload: { poDraftId: String(draft._id) },
-      })
-    }
     await emitFlag({
       orgId, type: 'untrusted_po_date', severity: 'info', source: 'po_ingestion',
       audience: ['ops_manager', 'plant_manager'],
-      message: `Review dates before creating jobs for PO ${parsed.poNumber}`,
+      message: `Enter dispatch + expiry dates before creating jobs for PO ${parsed.poNumber}`,
       payload: { poDraftId: String(draft._id) },
     })
 
@@ -127,7 +115,7 @@ router.get('/clients', requireAuth, async (_req, res) => {
   res.json(names)
 })
 
-// Browse/consolidate POs for analytics. Filter by client, dispatch-date range (poExpiryDate),
+// Browse/consolidate POs for analytics. Filter by client, dispatch-date range (dispatchTargetDate),
 // and status group (active = review+created, expired, completed, or all). Returns lines so the
 // client can aggregate the two pie charts (units & revenue) by raw clientSku.
 const STATUS_GROUPS: Record<string, string[]> = {
@@ -144,11 +132,11 @@ router.get('/list', requireAuth, async (req, res) => {
   const from = req.query.from ? new Date(String(req.query.from)) : null
   const to = req.query.to ? new Date(String(req.query.to)) : null
   if (from || to) {
-    q.poExpiryDate = {}
-    if (from && !isNaN(from.getTime())) q.poExpiryDate.$gte = from
-    if (to && !isNaN(to.getTime())) { to.setHours(23, 59, 59, 999); q.poExpiryDate.$lte = to }
+    q.dispatchTargetDate = {}
+    if (from && !isNaN(from.getTime())) q.dispatchTargetDate.$gte = from
+    if (to && !isNaN(to.getTime())) { to.setHours(23, 59, 59, 999); q.dispatchTargetDate.$lte = to }
   }
-  const drafts = await PoDraft.find(q).sort({ poExpiryDate: -1, createdAt: -1 }).limit(200)
+  const drafts = await PoDraft.find(q).sort({ dispatchTargetDate: -1, createdAt: -1 }).limit(200)
 
   // Join the curated floor-facing short labels (ClientSkuMapping.shortLabel) keyed by clientSku.
   const skus = [...new Set(drafts.flatMap(d => (d.get('lines') as any[]).map(l => l.clientSku)))]
@@ -165,7 +153,7 @@ router.get('/list', requireAuth, async (req, res) => {
     const totalRevenue = lines.reduce((s, l) => s + (l.qty || 0) * (l.unitPrice || 0), 0)
     return {
       _id: String(d._id), poNumber: d.get('poNumber'), clientName: d.get('clientName'),
-      status: d.get('status'), poExpiryDate: d.get('poExpiryDate'), deliveryDate: d.get('deliveryDate'),
+      status: d.get('status'), dispatchTargetDate: d.get('dispatchTargetDate'), poExpiryDate: d.get('poExpiryDate'),
       createdAt: d.get('createdAt'), lineCount: lines.length, totalUnits, totalRevenue, lines,
     }
   }))
@@ -211,16 +199,26 @@ router.get('/:id', requireAuth, async (req, res) => {
   res.json(draft)
 })
 
-// Edit the (untrusted) PO dates. Planned dispatch = PO expiry (fallback delivery); rush recomputed.
+// Edit the (untrusted) PO dates entered in review. Scheduling + rush key off dispatchTargetDate;
+// poExpiryDate independently governs the expiry sweep.
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
   if (!draft) return res.status(404).json({ error: 'not_found' })
-  if (req.body?.deliveryDate) draft.set('deliveryDate', new Date(req.body.deliveryDate))
+  if (req.body?.dispatchTargetDate) draft.set('dispatchTargetDate', new Date(req.body.dispatchTargetDate))
   if (req.body?.poExpiryDate) draft.set('poExpiryDate', new Date(req.body.poExpiryDate))
-  const dispatch = (draft.get('poExpiryDate') as Date) ?? (draft.get('deliveryDate') as Date)
-  draft.set('rush', isRush(dispatch))
+  const wasRush = draft.get('rush') === true
+  const nowRush = isRush((draft.get('dispatchTargetDate') as Date) ?? null)
+  draft.set('rush', nowRush)
   await draft.save()
+  if (nowRush && !wasRush) {
+    await emitFlag({
+      orgId: res.locals.orgId, type: 'rush_po', severity: 'critical', source: 'po_ingestion',
+      audience: ['ops_manager', 'plant_manager'],
+      message: `Rush PO ${draft.get('poNumber')} (${draft.get('clientName')}) — dispatch today/tomorrow`,
+      payload: { poDraftId: String(draft._id) },
+    })
+  }
   res.json(draft)
 })
 
@@ -288,8 +286,8 @@ router.post('/:id/create', requireAuth, async (req, res) => {
         productCategory: 'flour',
         qty: qtyKg, unit: 'kg',
         priority: draft.get('rush') ? 'urgent' : 'normal',
-        // Plan to dispatch on the PO expiry date (fallback to expected delivery).
-        deliveryDeadline: (draft.get('poExpiryDate') ?? draft.get('deliveryDate')) as Date,
+        // Schedule backward from the user-entered dispatch target date.
+        deliveryDeadline: draft.get('dispatchTargetDate') as Date,
         clientName: draft.get('clientName'),
         poNumber: draft.get('poNumber'),
         clientSku: line.clientSku,
