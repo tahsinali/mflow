@@ -3,7 +3,8 @@ import mongoose from 'mongoose'
 import ProductionJob from '../models/ProductionJob'
 import Equipment from '../models/Equipment'
 import ConfigAuditLog from '../models/ConfigAuditLog'
-import { createTasksForJob } from '../services/taskEngine'
+import SystemFlag from '../models/SystemFlag'
+import { createTasksForJob, releaseHeldJob } from '../services/taskEngine'
 import { assignShortId } from '../services/shortId'
 import { requireAuth, hasRole } from '../middleware/auth'
 
@@ -130,10 +131,35 @@ router.post('/:id/close', requireAuth, async (req, res) => {
       orgId: res.locals.orgId, scope: 'job', key: String(job._id), param: 'status',
       oldValue: 'qc_hold', newValue: 'cancelled', changedBy: res.locals.displayName || res.locals.uid, reason,
     })
+    // Clear the standing qc_hold alarm — the hold is resolved by scrapping the job.
+    await SystemFlag.updateMany(
+      { orgId: res.locals.orgId, type: 'qc_hold', status: { $in: ['open', 'acknowledged'] }, 'payload.jobId': String(job._id) },
+      { $set: { status: 'resolved', resolvedBy: res.locals.uid, resolvedAt: new Date() } },
+    )
     res.json({ ok: true })
   } catch (err) {
     console.error('[job close]', err)
     res.status(400).json({ error: 'job_close_failed' })
+  }
+})
+
+// Release a held job back into the flow for re-inspection (managers). Re-opens the failed quality
+// gate so the quality owner can re-test; a pass resumes the chain normally. Unlike close (scrap),
+// this recovers the lot. plant/ops/quality managers — the same set that can review held jobs.
+router.post('/:id/release', requireAuth, async (req, res) => {
+  if (!['plant_manager', 'ops_manager', 'quality_manager'].some(r => hasRole(res, r))) {
+    return res.status(403).json({ error: 'forbidden' })
+  }
+  try {
+    await releaseHeldJob(String(req.params.id), res.locals.orgId, String(res.locals.displayName || res.locals.uid))
+    res.json({ ok: true })
+  } catch (err: any) {
+    if (err?.message === 'Job not found') return res.status(404).json({ error: 'job_not_found' })
+    if (['Job not held', 'No held task to re-inspect', 'Held task is not re-openable'].includes(err?.message)) {
+      return res.status(409).json({ error: 'job_not_releasable' })
+    }
+    console.error('[job release]', err)
+    res.status(400).json({ error: 'job_release_failed' })
   }
 })
 

@@ -13,6 +13,7 @@ import { recordInwarding } from './rawInwarding'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import { emitFlag } from './flags'
+import SystemFlag from '../models/SystemFlag'
 import { categoriesForTask, leftoverDelta } from './materials'
 import { recordProduction } from './finishedGoods'
 import ProductConfig from '../models/ProductConfig'
@@ -363,12 +364,25 @@ async function applyCompletionEffects(
 
   // Quality gate: a failing gating task quarantines the job and halts the chain.
   if (GATING_TASK_TYPES.has(task.taskType) && completionData.result === 'fail') {
-    await ProductionJob.findByIdAndUpdate(task.jobId, {
+    const held = await ProductionJob.findByIdAndUpdate(task.jobId, {
       status: 'qc_hold',
       holdReason: `${task.taskType} failed`,
       heldByTask: task._id,
       heldAt: now,
-    })
+    }, { new: true })
+    // Standing alarm so a quarantined job can't silently fall off the floor: it leaves every task
+    // queue (its next step stays `locked`), so without this it's invisible outside the Held Jobs
+    // page. Lands on the managers' Live Alarms board; cleared when the job is released or closed.
+    const gateLabel = task.taskType.replace(/^qm_/, '').replace(/_/g, ' ')
+    try {
+      await emitFlag({
+        orgId: task.orgId, type: 'qc_hold', severity: 'critical', source: 'quality_gate',
+        audience: ['quality_manager', 'supervisor', 'ops_manager', 'plant_manager'],
+        message: `${held?.get('shortId') ?? 'A job'} quarantined — ${gateLabel} failed`,
+        payload: { jobId: String(task.jobId), shortId: held?.get('shortId') ?? null, taskType: task.taskType },
+        createdBy: userId,
+      })
+    } catch (err) { console.error('[qc_hold flag] non-fatal:', err) }
     return []
   }
 
@@ -518,6 +532,40 @@ async function reopenOneTask(task: TaskDoc, uid: string): Promise<boolean> {
     oldValue: task.completionData ?? null, newValue: null, changedBy: uid,
   })
   return true
+}
+
+// Recover a quarantined (qc_hold) job: re-open the failed quality gate for re-inspection and put
+// the job back into the flow. The gate task goes `done(fail)` → `ready` (owner + prior result
+// cleared, so any quality owner can re-test fresh), and the job `qc_hold` → `in_progress`. The
+// downstream steps stayed `locked` (the fail skipped the unlock loop), so a passing re-test flows
+// forward normally. Clears the standing qc_hold alarm. Caller owns the manager role guard.
+export async function releaseHeldJob(jobId: string, orgId: string, uid: string): Promise<void> {
+  const job = await ProductionJob.findOne({ _id: jobId, orgId })
+  if (!job) throw new Error('Job not found')
+  if (job.get('status') !== 'qc_hold') throw new Error('Job not held')
+  const heldTaskId = job.get('heldByTask')
+  if (!heldTaskId) throw new Error('No held task to re-inspect')
+
+  const now = new Date()
+  const reopened = await Task.findOneAndUpdate(
+    { _id: heldTaskId, jobId: job._id, status: 'done' },
+    { $set: { status: 'ready', readyAt: now }, $unset: { assignedTo: '', completedAt: '', durationMinutes: '', completionData: '' } },
+  )
+  if (!reopened) throw new Error('Held task is not re-openable')
+
+  await ProductionJob.findByIdAndUpdate(job._id, {
+    $set: { status: 'in_progress' },
+    $unset: { holdReason: '', heldByTask: '', heldAt: '' },
+  })
+  await ConfigAuditLog.create({
+    orgId, scope: 'job', key: String(job._id), param: 'status',
+    oldValue: 'qc_hold', newValue: 'in_progress (released for re-inspection)', changedBy: uid,
+  })
+  // Clear the standing qc_hold alarm(s) for this job — the hold is being actioned.
+  await SystemFlag.updateMany(
+    { orgId, type: 'qc_hold', status: { $in: ['open', 'acknowledged'] }, 'payload.jobId': String(job._id) },
+    { $set: { status: 'resolved', resolvedBy: uid, resolvedAt: now } },
+  )
 }
 
 // Reopen a completed task so its owner can fix a mistake. Only allowed while no

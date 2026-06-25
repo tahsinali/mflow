@@ -12,6 +12,7 @@ const ORG_A = 'org-a'
 const ORG_B = 'org-b'
 const pmA = { roles: ['plant_manager'], orgId: ORG_A, uid: 'pm-a' }
 const opsA = { roles: ['ops_manager'], orgId: ORG_A, uid: 'ops-a' }
+const qmA = { roles: ['quality_manager'], orgId: ORG_A, uid: 'qm-a' }
 const supA = { roles: ['supervisor'], orgId: ORG_A, uid: 'sup-a' }
 
 const validBody = {
@@ -92,5 +93,27 @@ describe('job routes — close is plant_manager-only', () => {
     expectDenied(res, [403])
     const reloaded = await ProductionJob.findById(jobA._id).lean()
     expect(reloaded!.status).toBe('qc_hold')
+  })
+})
+
+describe('job routes — release for re-inspection', () => {
+  it('rejects release by a non-manager role (403)', async () => {
+    const jobA = await makeJob(ORG_A, { status: 'qc_hold' })
+    const res = await as(supA).post(`/api/jobs/${jobA._id}/release`).send({})
+    expectDenied(res, [403])
+  })
+
+  it('quality_manager can release; a non-held job is rejected (409)', async () => {
+    const open = await makeJob(ORG_A, { status: 'in_progress' })
+    const res = await as(qmA).post(`/api/jobs/${open._id}/release`).send({})
+    expect(res.status).toBe(409)
+  })
+
+  it('org A cannot release an org B held job (404)', async () => {
+    const jobB = await makeJob(ORG_B, { status: 'qc_hold' })
+    const res = await as(pmA).post(`/api/jobs/${jobB._id}/release`).send({})
+    expect(res.status).toBe(404)
+    const reloaded = await ProductionJob.findById(jobB._id).lean()
+    expect(reloaded!.status).toBe('qc_hold') // org B job untouched
   })
 })
