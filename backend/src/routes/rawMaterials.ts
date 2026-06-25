@@ -8,6 +8,7 @@ import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import GrainLot from '../models/GrainLot'
 import RawMaterialLedger from '../models/RawMaterialLedger'
+import ProductConfig from '../models/ProductConfig'
 import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
@@ -18,12 +19,14 @@ const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
-router.get('/', requireAuth, async (_req, res) => {
+router.get('/', requireAuth, async (req, res) => {
   if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
+    const matQuery: Record<string, unknown> = { orgId }
+    if (!req.query.includeInactive) matQuery.active = { $ne: false }
     const [materials, deltas] = await Promise.all([
-      RawMaterial.find({ orgId, active: true }).sort({ name: 1 }).lean(),
+      RawMaterial.find(matQuery).sort({ name: 1 }).lean(),
       RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
     ])
     const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
@@ -152,6 +155,54 @@ router.patch('/:id', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[raw-materials patch]', err)
     res.status(400).json({ error: 'raw_materials_update_failed' })
+  }
+})
+
+// Guarded delete for a raw material. Hard-deletes only when fully unreferenced (no grain lots, no
+// ledger movements, not used in any ProductConfig mapping). Otherwise soft-deactivates (active:false)
+// to hide it from active lists while preserving procurement + stock history.
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const id = req.params.id
+    const orgId = res.locals.orgId
+    const mat = await RawMaterial.findOne({ _id: id, orgId })
+    if (!mat) return res.status(404).json({ error: 'not_found' })
+    const [lots, ledger, configs] = await Promise.all([
+      GrainLot.countDocuments({ orgId, rawMaterialId: id }),
+      RawMaterialLedger.countDocuments({ orgId, rawMaterialId: id }),
+      ProductConfig.countDocuments({ orgId, $or: [
+        { rawMaterialId: id },
+        { 'grainRecipe.rawMaterialId': id },
+        { blendRecipe: { $elemMatch: { kind: 'additive', ref: String(id) } } },
+      ] } as Record<string, unknown>),
+    ])
+    if (lots + ledger + configs === 0) {
+      await RawMaterial.deleteOne({ _id: id, orgId })
+      return res.json({ ok: true, deleted: true })
+    }
+    mat.set('active', false)
+    await mat.save()
+    res.json({ ok: true, deleted: false, deactivated: true, refs: { lots, ledger, configs } })
+  } catch (err) {
+    console.error('[raw-materials delete]', err)
+    res.status(400).json({ error: 'raw_materials_delete_failed' })
+  }
+})
+
+// Reactivate a previously deactivated raw material (sets active:true).
+// ⚠️ Declare before any generic POST /:id to avoid route-order bugs (none exist here, but keep rule).
+router.post('/:id/reactivate', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const mat = await RawMaterial.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!mat) return res.status(404).json({ error: 'not_found' })
+    mat.set('active', true)
+    await mat.save()
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[raw-materials reactivate]', err)
+    res.status(400).json({ error: 'raw_materials_reactivate_failed' })
   }
 })
 
