@@ -11,6 +11,15 @@ import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import { computeRemainingByLot } from './rawStock'
 import { computeOnHand } from './materials'
 import { computeOnHandByLot } from './finishedGoods'
+import { startOfIstDay } from './fgValueReport'
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// Exclusive upper bound for an as-of date: the end of the IST calendar day containing `asOf`
+// (i.e. start of the next IST day). A ledger row with createdAt < this is "as of" that day.
+export function istEndOfDay(asOf: Date): Date {
+  return new Date(startOfIstDay(asOf).getTime() + DAY_MS)
+}
 
 export interface ValuationItem {
   materialId: string; name: string; onHand: number; value: number; unitCost?: number
@@ -27,13 +36,18 @@ export interface Valuation {
   missingCost: MissingCost[]
 }
 
-export async function computeInventoryValuation(orgId: string): Promise<Valuation> {
+// `asOf` (optional) reconstructs on-hand as of the END of that IST calendar day by bounding every
+// ledger query at createdAt < istEndOfDay(asOf). Quantities are exact point-in-time; costs use the
+// current master/lot cost (raw lot cost is frozen at receipt; packing standard cost is mutable).
+export async function computeInventoryValuation(orgId: string, asOf?: Date): Promise<Valuation> {
   const missingCost: MissingCost[] = []
+  const cutoff = asOf ? istEndOfDay(asOf) : undefined
+  const ledgerFilter = cutoff ? { createdAt: { $lt: cutoff } } : {}
 
   // ── Raw materials: actual lot cost. Only open lots have ledger rows, so quarantined stock is
   // naturally excluded. A lot with no unitCost contributes 0 to value and surfaces as missing. ──
   const [rawDeltas, lots, rawMaterials] = await Promise.all([
-    RawMaterialLedger.find({ orgId }).select('lotId delta').lean(),
+    RawMaterialLedger.find({ orgId, ...ledgerFilter }).select('lotId delta').lean(),
     GrainLot.find({ orgId }).select('lotId rawMaterialId unitCost').lean(),
     RawMaterial.find({ orgId }).select('name').lean(),
   ])
@@ -65,7 +79,7 @@ export async function computeInventoryValuation(orgId: string): Promise<Valuatio
 
   // ── Packing materials: standard cost (no lots). ──
   const [packDeltas, packMaterials] = await Promise.all([
-    MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+    MaterialLedger.find({ orgId, ...ledgerFilter }).select('materialId delta').lean(),
     PackingMaterial.find({ orgId, active: true }).select('name unitCost').lean(),
   ])
   const onHandByMat = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
@@ -90,7 +104,7 @@ export async function computeInventoryValuation(orgId: string): Promise<Valuatio
   // is the realizable value). On-hand(lot) = Σ ledger delta; aggregate lots by clientSku. ──
   const [fgLots, fgDeltas] = await Promise.all([
     FinishedGoodsLot.find({ orgId }).select('clientSku productLabel unitSellPrice').lean(),
-    FinishedGoodsLedger.find({ orgId }).select('lotId delta').lean(),
+    FinishedGoodsLedger.find({ orgId, ...ledgerFilter }).select('lotId delta').lean(),
   ])
   const fgOnHand = computeOnHandByLot(fgDeltas.map(d => ({ lotId: String(d.lotId), delta: d.delta as number })))
   const fgAcc = new Map<string, { name: string; onHand: number; value: number; missingOnHand: number }>()
@@ -115,7 +129,8 @@ export async function computeInventoryValuation(orgId: string): Promise<Valuatio
   finishedItems.sort((a, b) => b.value - a.value)
 
   return {
-    asOf: new Date(),
+    // Last instant of the as-of IST day (cutoff is exclusive), else now.
+    asOf: cutoff ? new Date(cutoff.getTime() - 1) : new Date(),
     grandTotal: rawTotal + packTotal + finishedTotal,
     categories: {
       raw: { total: rawTotal, items: rawItems },

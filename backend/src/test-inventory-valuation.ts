@@ -12,6 +12,11 @@ import MaterialLedger from './models/MaterialLedger'
 import { computeInventoryValuation } from './services/inventoryValuation'
 import { as, anon, expectDenied } from './test/http'
 
+// Backdate a ledger row's createdAt past mongoose's timestamps default (set to "now" on insert).
+async function backdate(model: any, id: any, date: Date) {
+  await model.collection.updateOne({ _id: id }, { $set: { createdAt: date } })
+}
+
 async function seedRawLot(orgId: string, rmId: any, lotId: string, qty: number, unitCost: number | undefined, consume = 0, status: 'open' | 'exhausted' | 'closed' | 'quarantined' = 'open') {
   await GrainLot.create({ orgId, rawMaterialId: rmId, lotId, qtyReceived: qty, unitCost, status, receivedBy: 'qa' })
   if (status === 'open') {
@@ -89,6 +94,54 @@ test('tenancy: another org\'s stock never appears', async () => {
   assert.ok(!v.categories.raw.items.some(i => i.name === 'B-grain'))
 })
 
+// ── asOf: point-in-time reconstruction ──
+
+test('asOf reconstructs on-hand as of a past IST day (later movements excluded)', async () => {
+  await connectDB()
+  const orgId = 'val-asof'
+  const wheat = await RawMaterial.create({ orgId, name: 'Wheat', varietyKey: 'wheat', createdBy: 'qa' })
+  await GrainLot.create({ orgId, rawMaterialId: wheat._id, lotId: 'L1', qtyReceived: 100, unitCost: 50, status: 'open', receivedBy: 'qa' })
+  const receipt = await RawMaterialLedger.create({ orgId, rawMaterialId: wheat._id, lotId: 'L1', delta: 100, reason: 'receipt', createdBy: 'qa' })
+  await backdate(RawMaterialLedger, receipt._id, new Date('2026-06-10T04:00:00Z'))   // IST Jun 10
+  const consume = await RawMaterialLedger.create({ orgId, rawMaterialId: wheat._id, lotId: 'L1', delta: -40, reason: 'consumption', createdBy: 'qa' })
+  await backdate(RawMaterialLedger, consume._id, new Date('2026-06-15T04:00:00Z'))   // IST Jun 15
+
+  // As of Jun 12 → only the receipt has happened → 100 @ 50 = 5000.
+  const v1 = await computeInventoryValuation(orgId, new Date('2026-06-12T12:00:00Z'))
+  assert.equal(v1.categories.raw.total, 5000)
+  assert.equal(v1.categories.raw.items.find(i => i.name === 'Wheat')!.onHand, 100)
+
+  // As of Jun 20 → receipt + consumption → 60 @ 50 = 3000.
+  const v2 = await computeInventoryValuation(orgId, new Date('2026-06-20T12:00:00Z'))
+  assert.equal(v2.categories.raw.total, 3000)
+  assert.equal(v2.categories.raw.items.find(i => i.name === 'Wheat')!.onHand, 60)
+})
+
+test('asOf IST end-of-day boundary is inclusive of that IST calendar day', async () => {
+  await connectDB()
+  const orgId = 'val-ist'
+  const pouch = await PackingMaterial.create({ orgId, category: 'blank_pouch', name: 'P', tracking: 'derived', unitCost: 2, createdBy: 'qa' })
+  // 22:30 IST on Jun 20 (17:00Z) → within IST Jun 20 → included for asOf=Jun 20.
+  const inDay = await MaterialLedger.create({ orgId, materialId: pouch._id, delta: 100, reason: 'stock_in', createdBy: 'qa' })
+  await backdate(MaterialLedger, inDay._id, new Date('2026-06-20T17:00:00Z'))
+  // 01:30 IST on Jun 21 (20:00Z) → already next IST day → excluded for asOf=Jun 20.
+  const nextDay = await MaterialLedger.create({ orgId, materialId: pouch._id, delta: 50, reason: 'stock_in', createdBy: 'qa' })
+  await backdate(MaterialLedger, nextDay._id, new Date('2026-06-20T20:00:00Z'))
+
+  const v = await computeInventoryValuation(orgId, new Date('2026-06-20T12:00:00Z'))
+  assert.equal(v.categories.packing.items.find(i => i.name === 'P')!.onHand, 100)
+})
+
+test('no asOf → values as of now (all movements counted, asOf returned)', async () => {
+  await connectDB()
+  const orgId = 'val-now'
+  const pouch = await PackingMaterial.create({ orgId, category: 'blank_pouch', name: 'P', tracking: 'derived', unitCost: 2, createdBy: 'qa' })
+  await MaterialLedger.create({ orgId, materialId: pouch._id, delta: 100, reason: 'stock_in', createdBy: 'qa' })
+  const v = await computeInventoryValuation(orgId)
+  assert.equal(v.categories.packing.total, 200)
+  assert.ok(v.asOf instanceof Date)
+})
+
 // ── L2 route contract ──
 const MGR = { roles: ['plant_manager'], orgId: 'val-route' }
 
@@ -107,4 +160,20 @@ test('GET /inventory/valuation returns the computed shape for a manager', async 
   assert.equal(res.status, 200)
   assert.equal(res.body.categories.raw.total, 1200)
   assert.ok('grandTotal' in res.body && 'missingCost' in res.body && 'asOf' in res.body)
+})
+
+test('GET /inventory/valuation?asOf=YYYY-MM-DD date-bounds the result', async () => {
+  await connectDB()
+  const pouch = await PackingMaterial.create({ orgId: 'val-route', category: 'blank_pouch', name: 'RoutePouch', tracking: 'derived', unitCost: 2, createdBy: 'qa' })
+  const old = await MaterialLedger.create({ orgId: 'val-route', materialId: pouch._id, delta: 100, reason: 'stock_in', createdBy: 'qa' })
+  await backdate(MaterialLedger, old._id, new Date('2026-06-10T04:00:00Z'))
+  const recent = await MaterialLedger.create({ orgId: 'val-route', materialId: pouch._id, delta: 50, reason: 'stock_in', createdBy: 'qa' })
+  await backdate(MaterialLedger, recent._id, new Date('2026-06-18T04:00:00Z'))
+
+  const res = await as(MGR).get('/api/inventory/valuation?asOf=2026-06-12')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.categories.packing.total, 200)   // only the Jun 10 stock_in (100 × 2)
+
+  const bad = await as(MGR).get('/api/inventory/valuation?asOf=not-a-date')
+  assert.equal(bad.status, 400)
 })

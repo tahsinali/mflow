@@ -20,30 +20,56 @@ interface Valuation {
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
 const qty = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 })
 
+// Today's date (YYYY-MM-DD) in IST, used as the picker default and max (no future valuation).
+const IST_MS = 5.5 * 60 * 60 * 1000
+const istToday = () => new Date(Date.now() + IST_MS).toISOString().slice(0, 10)
+
 export default function InventoryValuationPage() {
   const [data, setData] = useState<Valuation | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const [asOf, setAsOf] = useState(istToday())
 
-  const load = () => {
+  useEffect(() => {
     setLoading(true)
-    apiGet<Valuation>('/inventory/valuation')
+    setError('')
+    apiGet<Valuation>(`/inventory/valuation?asOf=${asOf}`)
       .then(setData)
       .catch(() => setError('Could not load valuation.'))
       .finally(() => setLoading(false))
-  }
-  useEffect(load, [])
+  }, [asOf])
 
-  if (loading) return <div className="p-4 text-sm text-gray-500">Loading valuation…</div>
-  if (error) return <div className="p-4 text-sm text-red-600">{error}</div>
+  if (loading && !data) return <div className="p-4 text-sm text-gray-500">Loading valuation…</div>
+  if (error && !data) return <div className="p-4 text-sm text-red-600">{error}</div>
   if (!data) return null
 
   return (
     <div className="max-w-4xl mx-auto p-4 space-y-5">
-      <div className="flex items-baseline justify-between">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-lg font-semibold text-gray-900">Inventory Valuation</h1>
-        <span className="text-xs text-gray-400">as of {new Date(data.asOf).toLocaleString('en-IN')}</span>
+        <div className="flex items-center gap-2">
+          <label className="text-xs text-gray-500">As of</label>
+          <input
+            type="date"
+            value={asOf}
+            max={istToday()}
+            onChange={e => setAsOf(e.target.value || istToday())}
+            className="rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-700"
+          />
+          {asOf !== istToday() && (
+            <button onClick={() => setAsOf(istToday())} className="text-xs text-blue-600 hover:underline">Today</button>
+          )}
+          {loading && <span className="text-xs text-gray-400">updating…</span>}
+        </div>
       </div>
+      <p className="-mt-3 text-xs text-gray-400">End-of-day on-hand (IST) · {new Date(data.asOf).toLocaleString('en-IN')}</p>
+
+      {asOf !== istToday() && (
+        <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-xs text-blue-800">
+          Quantities are exact as of this date. Raw materials use each lot's actual purchase cost (frozen at receipt);
+          packing & finished goods use today's standard/sell price, not the price on that date.
+        </div>
+      )}
 
       {/* Category + grand-total cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
