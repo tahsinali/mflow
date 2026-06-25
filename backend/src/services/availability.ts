@@ -34,6 +34,7 @@ import RawMaterial from '../models/RawMaterial'
 import RawMaterialLedger from '../models/RawMaterialLedger'
 import ProductionJob from '../models/ProductionJob'
 import ProductConfig from '../models/ProductConfig'
+import SubLot from '../models/SubLot'
 import Organization from '../models/Organization'
 import { computeOnHand, categoriesForTask, evaluateStatus, expandBomDemand } from './materials'
 import { computeOnHandByMaterial } from './rawStock'
@@ -187,4 +188,55 @@ export async function scanInventory(orgId: string): Promise<ItemStatus[]> {
   }
 
   return out
+}
+
+export interface BlendAvailability {
+  maxKg: number
+  remaining: number
+  shortages: { kind: 'intermediate' | 'additive'; refId: string; name: string; required: number; onHand: number; deficit: number }[]
+}
+
+// Capacity for a blend (assembly) step in KG. To make 1 kg of blend you need `fraction` kg of each
+// component, so maxKg = min over components of floor(onHand / fraction). Intermediate components read
+// the derived flour pool (computeStock); additive components read raw on-hand (Σ ledger delta).
+export async function evaluateBlend(
+  orgId: string, job: { _id: mongoose.Types.ObjectId | string; grainVariety?: string | null; qty?: number | null },
+): Promise<BlendAvailability> {
+  const variety = job.grainVariety ?? undefined
+  if (!variety) return { maxKg: 0, remaining: 0, shortages: [] }
+  const cfg = await ProductConfig.findOne({ orgId, productKey: variety }).select('blendRecipe kgPerDrum').lean() as
+    { blendRecipe?: { kind: string; ref: string; fraction: number }[]; kgPerDrum?: number } | null
+  const recipe = cfg?.blendRecipe ?? []
+  const kgPerDrum = Number(cfg?.kgPerDrum) || 0
+
+  // remaining = target kg − this job's already-produced output (its sub-lots × kgPerDrum)
+  const subs = await SubLot.find({ orgId, jobId: job._id }).select('drumCount').lean()
+  const producedKg = subs.reduce((s, sl) => s + (Number(sl.drumCount) || 0) * kgPerDrum, 0)
+  const remaining = Math.max(0, (Number(job.qty) || 0) - producedKg)
+
+  if (!recipe.length) return { maxKg: remaining, remaining, shortages: [] }
+
+  const stock = await computeStock(orgId)
+  const inputs: { kind: 'intermediate' | 'additive'; ref: string; perKg: number; onHand: number }[] = []
+  for (const c of recipe) {
+    if (c.kind === 'intermediate') {
+      inputs.push({ kind: 'intermediate', ref: c.ref, perKg: c.fraction, onHand: stock[c.ref]?.onHand ?? 0 })
+    } else {
+      const rows = await RawMaterialLedger.find({ orgId, rawMaterialId: c.ref }).select('delta').lean()
+      const onHand = rows.reduce((s, r) => s + (r.delta as number), 0)
+      inputs.push({ kind: 'additive', ref: c.ref, perKg: c.fraction, onHand })
+    }
+  }
+
+  const maxKg = inputs.length
+    ? Math.min(...inputs.map(i => (i.perKg > 0 ? Math.floor(i.onHand / i.perKg) : 0)))
+    : remaining
+  const shortages: BlendAvailability['shortages'] = []
+  for (const i of inputs) {
+    const required = remaining * i.perKg
+    if (i.onHand < required) {
+      shortages.push({ kind: i.kind, refId: i.ref, name: i.ref, required, onHand: i.onHand, deficit: required - i.onHand })
+    }
+  }
+  return { maxKg, remaining, shortages }
 }
