@@ -73,6 +73,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [startErr, setStartErr] = useState<string | null>(null)
+  const [completeErr, setCompleteErr] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(initialExpanded)
   // Entrance fade+slide — only for a just-opened ribbon card, so it eases in instead of snapping.
   const [entered, setEntered] = useState(!initialExpanded)
@@ -159,6 +160,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
 
   const handleTapDone = async (completionData: Record<string, unknown> = { method: 'tap_done' }) => {
     setLoading(true)
+    setCompleteErr(null)
     try {
       const completePath = merged ? `/tasks/${task._id}/merged-complete` : `/tasks/${task._id}/complete`
       await apiPost<{ ok: boolean }>(completePath, {
@@ -176,6 +178,13 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
       setTimeout(() => { onCompletingChange?.(-1); onComplete(task.jobId?._id) }, dwell + 480)
     } catch (err) {
       console.error('Failed to complete task', err)
+      let code = ''
+      try { code = JSON.parse((err as Error).message)?.error ?? '' } catch { /* non-JSON */ }
+      setCompleteErr(
+        code === 'task_blocked_insufficient_material'
+          ? 'Blocked — not enough material on hand to pack any units. A supervisor has been alerted; this clears automatically once stock is added.'
+          : "Couldn't complete this task — check your connection.",
+      )
     } finally {
       setLoading(false)
     }
@@ -269,6 +278,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
             </button>
           )}
           {startErr && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2">{startErr}</p>}
+          {completeErr && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2">{completeErr}</p>}
           {task.status === 'in_progress' && (() => {
             const FormComp = TASK_FORMS[task.taskType]
             if (FormComp) {

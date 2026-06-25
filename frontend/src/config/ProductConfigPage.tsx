@@ -9,6 +9,7 @@ interface Cfg {
   productKey: string
   kgPerDrum: number
   minStockKg?: number
+  yieldPct?: number
   updatedBy: string
   psdSpec?: PsdSpec
   lotSizeDrums?: number
@@ -62,7 +63,8 @@ export default function ProductConfigPage() {
   const [productKey, setProductKey] = useState('')
   const [kg, setKg] = useState<number | ''>('')
   const [min, setMin] = useState<number | ''>('')
-  const [pending, setPending] = useState<{ key: string; kgPerDrum: number; minStockKg: number } | null>(null)
+  const [yieldP, setYieldP] = useState<number | ''>('')
+  const [pending, setPending] = useState<{ key: string; kgPerDrum: number; minStockKg: number; yieldPct: number } | null>(null)
   const [audit, setAudit] = useState<Audit[]>([])
   const [expandedMapping, setExpandedMapping] = useState<string | null>(null)
   const [editors, setEditors] = useState<Record<string, MappingEditor>>({})
@@ -81,8 +83,8 @@ export default function ProductConfigPage() {
 
   const save = async () => {
     if (!pending) return
-    await apiPost(`/product-config/${pending.key}`, { kgPerDrum: pending.kgPerDrum, minStockKg: pending.minStockKg })
-    setPending(null); setProductKey(''); setKg(''); setMin(''); load()
+    await apiPost(`/product-config/${pending.key}`, { kgPerDrum: pending.kgPerDrum, minStockKg: pending.minStockKg, yieldPct: pending.yieldPct })
+    setPending(null); setProductKey(''); setKg(''); setMin(''); setYieldP(''); load()
   }
   const showAudit = async (key: string) => setAudit(await apiGet<Audit[]>(`/product-config/${key}/audit`))
 
@@ -136,11 +138,13 @@ export default function ProductConfigPage() {
           placeholder="kg per full drum" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         <input type="number" min={0} value={min} onChange={e => setMin(e.target.value === '' ? '' : Number(e.target.value))}
           placeholder="min stock (kg) — safety floor for shortfall alerts" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-        <button onClick={() => productKey && kg !== '' && setPending({ key: productKey, kgPerDrum: Number(kg), minStockKg: min === '' ? 0 : Number(min) })}
+        <input type="number" min={1} max={100} value={yieldP} onChange={e => setYieldP(e.target.value === '' ? '' : Number(e.target.value))}
+          placeholder="extraction yield % (default 92) — grain load = flour ÷ yield" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        <button onClick={() => productKey && kg !== '' && setPending({ key: productKey, kgPerDrum: Number(kg), minStockKg: min === '' ? 0 : Number(min), yieldPct: yieldP === '' ? 0.92 : Number(yieldP) / 100 })}
           className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium">Save change</button>
         {pending && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm">
-            <p className="text-amber-800">Set {pending.key} → {pending.kgPerDrum} kg/drum, min {pending.minStockKg} kg? Affects future drum→kg calcs and stock alerts.</p>
+            <p className="text-amber-800">Set {pending.key} → {pending.kgPerDrum} kg/drum, min {pending.minStockKg} kg, yield {Math.round(pending.yieldPct * 100)}%? Affects future drum→kg calcs, stock alerts, and grain load targets.</p>
             <div className="grid grid-cols-2 gap-2 mt-2">
               <button onClick={save} className="bg-amber-600 text-white rounded-lg py-2 text-sm">Yes, change it</button>
               <button onClick={() => setPending(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
@@ -160,7 +164,7 @@ export default function ProductConfigPage() {
             <div key={c._id} className="py-2 text-sm border-t first:border-t-0">
               <div className="flex justify-between items-center">
                 <span>
-                  {c.productKey} · <b>{c.kgPerDrum} kg/drum</b> · min {c.minStockKg ?? 0} kg
+                  {c.productKey} · <b>{c.kgPerDrum} kg/drum</b> · min {c.minStockKg ?? 0} kg · yield {Math.round((c.yieldPct ?? 0.92) * 100)}%
                   {c.needsReview && (
                     <span className="ml-2 inline-block rounded bg-amber-100 text-amber-800 text-[10px] font-medium px-1.5 py-0.5 align-middle">
                       Needs review

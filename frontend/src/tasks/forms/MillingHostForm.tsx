@@ -29,12 +29,18 @@ export default function MillingHostForm({ task, onSubmit, loading, targetOverrid
   const [rpm, setRpm] = useState<Record<string, number | ''>>({})
   const [sacks, setSacks] = useState<Record<string, number | ''>>({})
   const [kgPerSack, setKgPerSack] = useState<Record<string, number | ''>>({})
+  const [yieldPct, setYieldPct] = useState(0.92)   // configured extraction yield for this variety
 
   const load = () => {
     if (!jobId) return
     apiGet<MillRun[]>(`/mill-runs?jobId=${jobId}`).then(setRuns).catch(() => {})
     apiGet<Equip[]>(`/mill-runs/equipment/available?jobId=${jobId}`).then(setAvail).catch(() => {})
   }
+  useEffect(() => {
+    apiGet<{ productKey: string; yieldPct?: number }[]>('/product-config')
+      .then(cfgs => { const c = cfgs.find(c => c.productKey === grain); if (c?.yieldPct) setYieldPct(c.yieldPct) })
+      .catch(() => {})
+  }, [grain])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [jobId])
 
@@ -45,10 +51,11 @@ export default function MillingHostForm({ task, onSubmit, loading, targetOverrid
   const MILLED_STATUSES = ['stopped', 'post_clean', 'done']
   const milledFlourKg = runs.filter(r => MILLED_STATUSES.includes(r.status)).reduce((s, r) => s + loadKg(r), 0)
   const allDone = runs.length > 0 && runs.every(r => r.status === 'done')
-  // Grain to load ≈ finished-flour target + ~5% loss (the "grain to take" figure). For a consolidated
-  // run, measure against the pooled "to mill now" total (targetOverride), not just the lead job's qty.
+  // Grain to load ≈ finished-flour target marked up by the milling loss (1 − yield); at 92% yield a
+  // 1000 kg flour target needs ~1080 kg grain. For a consolidated run, measure against the pooled
+  // "to mill now" total (targetOverride), not just the lead job's qty.
   const targetKg = targetOverride ?? task.jobId?.qty
-  const grainTarget = typeof targetKg === 'number' && targetKg > 0 ? Math.ceil(targetKg * 1.05) : null
+  const grainTarget = typeof targetKg === 'number' && targetKg > 0 ? Math.ceil(targetKg * (2 - yieldPct)) : null
   const overTarget = grainTarget !== null && totalLoadedKg > grainTarget
   const barPct = grainTarget ? Math.min(100, (totalLoadedKg / grainTarget) * 100) : 0
 
@@ -124,7 +131,7 @@ export default function MillingHostForm({ task, onSubmit, loading, targetOverrid
       {grainTarget ? (
         <div className="bg-white rounded-lg p-3 shadow-sm">
           <div className="flex justify-between text-xs text-gray-600 mb-1">
-            <span>Loaded <b className="text-gray-900">{totalLoadedKg} kg</b> of ~{grainTarget} kg grain</span>
+            <span>Loaded <b className="text-gray-900">{totalLoadedKg} kg</b> of ~{grainTarget} kg grain <span className="text-gray-400">({Math.round(yieldPct * 100)}% yield)</span></span>
             <span className={overTarget ? 'text-amber-700 font-medium' : 'text-gray-500'}>
               {overTarget ? `over by ${totalLoadedKg - grainTarget} kg` : `${grainTarget - totalLoadedKg} kg to go`}
             </span>
