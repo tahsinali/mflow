@@ -105,6 +105,9 @@ export default function ProductConfigPage() {
   const [editors, setEditors] = useState<Record<string, MappingEditor>>({})
   const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null)
   const [recipeEditors, setRecipeEditors] = useState<Record<string, BlendRecipeEditor>>({})
+  const [deactivatedRefs, setDeactivatedRefs] = useState<Record<string, { jobs: number; adjustments: number; blendUses: number }>>({})
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [reactivateError, setReactivateError] = useState<string | null>(null)
 
   const load = async () => {
     const [cfgs, unmatched, rms] = await Promise.all([
@@ -209,15 +212,28 @@ export default function ProductConfigPage() {
   // Delete / deactivate / reactivate
   const deleteConfig = async (pk: string) => {
     if (!window.confirm(`Delete "${pk}" product config? This may deactivate it instead if it has existing references.`)) return
-    const result = await apiDelete<{ deleted?: boolean; deactivated?: boolean; refs?: { jobs: number; adjustments: number; blendUses: number } }>(`/product-config/${pk}`)
-    if (result.deleted || result.deactivated) {
-      await load()
+    setDeleteError(null)
+    try {
+      const result = await apiDelete<{ deleted?: boolean; deactivated?: boolean; refs?: { jobs: number; adjustments: number; blendUses: number } }>(`/product-config/${pk}`)
+      if (result.deactivated && result.refs) {
+        setDeactivatedRefs(prev => ({ ...prev, [pk]: result.refs! }))
+      }
+      if (result.deleted || result.deactivated) {
+        await load()
+      }
+    } catch {
+      setDeleteError(`Failed to delete "${pk}". Check your permissions or try again.`)
     }
   }
 
   const reactivateConfig = async (pk: string) => {
-    await apiPost(`/product-config/${pk}/reactivate`, {})
-    await load()
+    setReactivateError(null)
+    try {
+      await apiPost(`/product-config/${pk}/reactivate`, {})
+      await load()
+    } catch {
+      setReactivateError(`Failed to reactivate "${pk}". Check your permissions or try again.`)
+    }
   }
 
   // Active configs for use in blend recipe intermediate picker (excludes inactive)
@@ -227,6 +243,13 @@ export default function ProductConfigPage() {
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-gray-900">Intermediate Goods Config — Kg per drum</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
+
+      {deleteError && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">{deleteError}</div>
+      )}
+      {reactivateError && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">{reactivateError}</div>
+      )}
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <input value={productKey} onChange={e => setProductKey(e.target.value)} placeholder="Intermediate goods (e.g. ragi)"
@@ -284,9 +307,15 @@ export default function ProductConfigPage() {
               {/* Deactivated banner */}
               {isInactive && (
                 <div className="mt-1 flex items-center gap-2 flex-wrap">
-                  <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">
-                    Deactivated — {c.deactivatedRefs?.jobs ?? 0} jobs / {c.deactivatedRefs?.adjustments ?? 0} adjustments / {c.deactivatedRefs?.blendUses ?? 0} blend uses reference it
-                  </span>
+                  {deactivatedRefs[c.productKey] ? (
+                    <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">
+                      Deactivated — {deactivatedRefs[c.productKey].jobs} jobs / {deactivatedRefs[c.productKey].adjustments} adjustments / {deactivatedRefs[c.productKey].blendUses} blend uses reference it
+                    </span>
+                  ) : (
+                    <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">
+                      Deactivated — referenced by existing data
+                    </span>
+                  )}
                   <button
                     onClick={() => reactivateConfig(c.productKey)}
                     className="text-xs text-blue-600 font-medium"
@@ -300,11 +329,9 @@ export default function ProductConfigPage() {
                   <div className="mt-1.5 flex gap-1 items-center">
                     <span className="text-xs text-gray-500 mr-1">Type:</span>
                     <button
-                      onClick={async () => {
-                        if (isBlend) return // already milled direction: switching back is handled via raw-mapping
-                        // already milled, no-op
-                      }}
-                      className={`px-2 py-0.5 rounded text-xs font-medium ${!isBlend ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-600'}`}
+                      disabled={isBlend}
+                      title={isBlend ? 'To change type, deactivate/delete and re-create' : undefined}
+                      className={`px-2 py-0.5 rounded text-xs font-medium ${!isBlend ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-400 cursor-not-allowed opacity-50'}`}
                     >
                       Milled
                     </button>
