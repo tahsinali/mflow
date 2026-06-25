@@ -97,6 +97,18 @@ export const outsourcedWorkflow: TaskTemplate[] = [
   { ...BOX_CARTON, dependsOn: ['qm_qc_gate_2'] },
 ]
 
+// Assembly-blend (Option A2): a finished SKU mixed from existing intermediate flours + non-milled
+// additives (e.g. pancake mix). The blend step REPLACES milling+sieving — it consumes the components
+// and produces the output variety's sub-lots — then the normal packing line runs unchanged. The
+// intermediate-goods moisture gate is kept (rewired onto the blend output). The blend step's
+// component consumption is wired in taskEngine (consumeBlend); selection is by ProductConfig.productType.
+const MOISTURE_GATE = flourWorkflow.find(t => t.taskType === 'qm_flour_moisture_test')!
+export const blendWorkflow: TaskTemplate[] = [
+  { taskType: 'blender_blend_mix', roleRequired: 'miller', sequence: 4, dependsOn: [], displayName: 'Blend & Mix', stage: 'milling' },
+  { ...MOISTURE_GATE, dependsOn: ['blender_blend_mix'] },
+  ...PACKING_AND_DISPATCH,
+]
+
 export type ProductionMode = 'in_house' | 'outsourced' | 'repack'
 
 // Pick the task-graph template for a job's production mode. In-house milling is the same workflow
