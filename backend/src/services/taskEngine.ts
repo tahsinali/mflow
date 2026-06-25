@@ -503,6 +503,65 @@ export async function completeMergedRun(
   }
 }
 
+// Claim a whole consolidated run for one worker so peers (and other shifts) stop seeing it —
+// the run-card analogue of startTask. Starting the lead alone left every sibling `ready`, so a
+// second miller/siever's queue rebuilt the same variety run from those siblings. Here we start the
+// lead normally (atomic ready→in_progress + its own start-gate unlock) and then claim each
+// near-horizon sibling (same taskType + variety, snapshot-scoped) as in_progress for this worker.
+// Siblings are claimed WITHOUT running their start-gate unlock: as today, their downstream unlocks
+// at merged completion (applyCompletionEffects), so this changes visibility only, not the workflow.
+export async function startMergedRun(
+  leadTaskId: string, userId: string, userName: string, orgId: string,
+  snapshotJobIds?: string[],
+) {
+  const lead = await Task.findById(leadTaskId)
+  if (!lead) throw new Error('Lead task not found')
+  if (!CONSOLIDATABLE_TASK_TYPES.has(lead.taskType)) throw new Error('Task type is not consolidatable')
+  const leadJob = await ProductionJob.findById(lead.jobId)
+  const variety = leadJob?.get('grainVariety') as string | undefined
+  if (!variety) throw new Error('Lead job has no variety')
+
+  // Lead: same atomic claim + start-gate unlock a solo start would do (throws if already claimed).
+  await startTask(leadTaskId, userId, userName, orgId)
+
+  // Siblings: same taskType + variety, still `ready`, excluding the lead's job — and, when supplied,
+  // restricted to the operator's card snapshot (the near-horizon set). Each claim is status-guarded
+  // so a sibling another worker grabbed first is simply skipped, never stolen.
+  const jobFilter: Record<string, unknown> = { orgId, grainVariety: variety, _id: { $ne: lead.jobId } }
+  if (snapshotJobIds) jobFilter._id = { $ne: lead.jobId, $in: snapshotJobIds }
+  const siblingJobs = await ProductionJob.find(jobFilter).select('_id')
+  const now = new Date()
+  for (const sj of siblingJobs) {
+    await Task.findOneAndUpdate(
+      { orgId, jobId: sj._id, taskType: lead.taskType, status: 'ready', assignedTo: { $exists: false } } as any,
+      { $set: { status: 'in_progress', assignedTo: userId, assignedToName: userName, startedAt: now } },
+    )
+  }
+}
+
+// Release a whole consolidated run back to the pool (run-card analogue of the single-task release).
+// Owner-scoped + status-guarded: returns the lead and every sibling THIS worker claimed for the
+// variety+taskType to `ready` (bumping readyAt so they re-surface as fresh to peers / the next
+// shift). Partial work (mill runs, sub-lots) is keyed by job/taskType, not the owner, so it survives.
+export async function releaseMergedRun(leadTaskId: string, userId: string, orgId: string) {
+  const lead = await Task.findById(leadTaskId)
+  if (!lead) throw new Error('Lead task not found')
+  if (lead.assignedTo !== userId) throw new Error('Not assigned to you')
+  if (lead.status !== 'in_progress') throw new Error('Lead task is not in progress')
+  const leadJob = await ProductionJob.findById(lead.jobId)
+  const variety = leadJob?.get('grainVariety') as string | undefined
+  if (!variety) throw new Error('Lead job has no variety')
+
+  const now = new Date()
+  const jobs = await ProductionJob.find({ orgId, grainVariety: variety }).select('_id')
+  for (const j of jobs) {
+    await Task.findOneAndUpdate(
+      { orgId, jobId: j._id, taskType: lead.taskType, status: 'in_progress', assignedTo: userId } as any,
+      { $set: { status: 'ready', readyAt: now, releasedAt: now }, $unset: { assignedTo: '', assignedToName: '', startedAt: '' } },
+    )
+  }
+}
+
 // Per-task reopen body shared by reopenTask and the merged-run fan-out: re-checks that no
 // dependent has started, atomically transitions the (still-`done`) task back to `in_progress`,
 // re-locks the `ready` dependents this completion had unlocked, and writes the reopen audit.

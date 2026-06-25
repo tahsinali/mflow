@@ -3,9 +3,9 @@ import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import User from '../models/User'
-import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun } from '../services/taskEngine'
+import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun, startMergedRun, releaseMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
-import { requiredSkillFor, skillMatchesTask } from '../services/skills'
+import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask } from '../services/availability'
 import { recordCompletionVariance } from '../services/completionVariance'
 
@@ -39,14 +39,17 @@ export function canDoTask(roles: string[], task: { roleRequired: string; taskTyp
   return false
 }
 
-// WS-6 21b: sealing/cartoning are hard-gated on a skill (lifting capability). canDoTask stays
-// role-only (skills never widen access); this NARROWS it for gated task types. Returns 'skill_required'
-// if the caller lacks the gate skill, else null. Only hits the DB for gated task types.
-async function skillGateError(uid: string, taskType: string): Promise<string | null> {
-  const gate = requiredSkillFor(taskType)
-  if (!gate) return null
+// Skill gate: every skill-mapped packer task type is hard-gated on holding a matching skill — the
+// server-side mirror of the /my visibility filter (a worker only sees task types they're skilled
+// for; this rejects a direct/stale start of one they aren't). canDoTask stays role-only (skills
+// never widen access); this NARROWS it. Returns 'skill_required' if the caller lacks the skill, else
+// null. Task types with no skill mapping (miller/siever/QM/dispatch) are never gated. Only hits the
+// DB for skill-mapped task types. Fill is one task type split by method (machine vs manual).
+async function skillGateError(uid: string, taskType: string, fillMethod?: 'machine' | 'manual' | null): Promise<string | null> {
+  if (!TASK_TYPE_SKILLS[taskType]) return null
   const u = await User.findOne({ firebaseUid: uid }).select('skills').lean()
-  return ((u?.skills as string[] | undefined) ?? []).includes(gate) ? null : 'skill_required'
+  const skills = (u?.skills as string[] | undefined) ?? []
+  return skillMatchesTask(skills, { taskType, fillMethod }) ? null : 'skill_required'
 }
 
 // My tasks — ready tasks for my roles, plus in-progress tasks *I* started (+ dispatch for
@@ -102,7 +105,12 @@ router.get('/my', requireAuth, async (req, res) => {
   // (TaskQueue) sorts newly-arriving cards by this `rank`; the frozen order is set per page load.
   const u = await User.findOne({ firebaseUid: res.locals.uid }).select('skills').lean()
   const skills = (u?.skills as string[] | undefined) ?? []
-  const out = await withSkuShortLabel(res.locals.orgId, tasks)
+  // Skill visibility gate: a worker sees a skill-mapped task type only if they hold a matching skill
+  // (don't-have-the-skill → don't see the card, rather than seeing it and erroring on start). Task
+  // types with no skill mapping (miller/siever/QM/dispatch) pass through untouched; a packer with no
+  // skills therefore sees nothing skill-mapped. Fill is one type split by method (machine vs manual).
+  const all = await withSkuShortLabel(res.locals.orgId, tasks)
+  const out = all.filter(o => !TASK_TYPE_SKILLS[o.taskType] || skillMatchesTask(skills, { taskType: o.taskType, fillMethod: o.fillMethod }))
   const dueMs = (o: any) => {
     const d = o.dueDate ?? o.jobId?.deliveryDeadline ?? o.jobId?.expiryDate
     return d ? new Date(d).getTime() : Infinity
@@ -149,7 +157,7 @@ router.post('/:id/start', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
-    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'))
+    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'))
     if (gateErr) return res.status(403).json({ error: gateErr })
     await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId)
     res.json({ ok: true })
@@ -165,7 +173,7 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
-    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'))
+    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'))
     if (gateErr) return res.status(403).json({ error: gateErr })
     // Material capacity gate: a gated packing task with zero capacity and units still owed cannot be
     // completed (the "0 of N" block). Derived live from stock; a stocked task passes straight through.
@@ -197,6 +205,26 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   } catch (err: any) {
     console.error('[task complete]', err)
     res.status(400).json({ error: 'task_complete_failed' })
+  }
+})
+
+// Start a consolidated per-variety run (miller/siever queues only): claims the lead AND its
+// near-horizon siblings for this worker, so the run drops off every other worker's (and shift's)
+// list — the run-card analogue of /start. snapshotJobIds scopes the claim to the jobs shown on the
+// card (same validation as merged-complete); absent/malformed falls back to the broad variety sweep.
+router.post('/:id/merged-start', requireAuth, async (req, res) => {
+  try {
+    const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!task) return res.status(404).json({ error: 'Task not found' })
+    if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
+    const snap = req.body.snapshotJobIds
+    const snapshotJobIds = Array.isArray(snap) && snap.every((id: unknown) => typeof id === 'string')
+      ? (snap as string[]) : undefined
+    await startMergedRun(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId, snapshotJobIds)
+    res.json({ ok: true })
+  } catch (err: any) {
+    console.error('[task merged-start]', err)
+    res.status(400).json({ error: 'task_start_failed' })
   }
 })
 
@@ -235,6 +263,18 @@ router.post('/:id/release', requireAuth, async (req, res) => {
     res.json({ ok: true })
   } catch (err) {
     console.error('[task release]', err)
+    res.status(400).json({ error: 'task_release_failed' })
+  }
+})
+
+// Release a whole consolidated run back to the pool (run-card analogue of /release). Owner-scoped:
+// returns the lead + every sibling this worker claimed for the variety to `ready` for peers/next shift.
+router.post('/:id/merged-release', requireAuth, async (req, res) => {
+  try {
+    await releaseMergedRun(req.params.id as string, res.locals.uid, res.locals.orgId)
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[task merged-release]', err)
     res.status(400).json({ error: 'task_release_failed' })
   }
 })

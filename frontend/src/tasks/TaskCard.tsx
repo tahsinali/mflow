@@ -60,8 +60,13 @@ const PACK_TASK_TYPES = new Set([
   'dispatcher_dispatch',
 ])
 
-// Skill-gated task types (WS-6 21b) → friendly skill name, for the "you need X skill" start error.
+// Skill-gated task types → friendly skill name, for the "you need X skill" start error. Cards for
+// unheld skills are now hidden from the queue, so this only shows on a stale/direct start attempt.
 const SKILL_GATE_LABEL: Record<string, string> = {
+  packer_print_sample_pouches: 'Batch coding',
+  packer_code_all_pouches: 'Batch coding',
+  packer_apply_labels: 'Stickering',
+  packer_fill_pouches: 'Pouch filling',
   packer_seal_pouches: 'Sealing',
   packer_box_and_carton: 'Cartoning',
 }
@@ -126,7 +131,10 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
     setLoading(true)
     setStartErr(null)
     try {
-      await apiPost(`/tasks/${task._id}/start`, { userName: user?.displayName })
+      // Merged runs claim the whole run (lead + near-horizon siblings) so peers/other shifts stop
+      // seeing it; the snapshot scopes the claim to exactly the jobs shown on this card.
+      if (merged) await apiPost(`/tasks/${task._id}/merged-start`, { snapshotJobIds: mergedJobIds })
+      else await apiPost(`/tasks/${task._id}/start`, { userName: user?.displayName })
       ;(onStart ?? onComplete)(task.jobId?._id)
     } catch (err) {
       console.error('Failed to start task', err)
@@ -146,10 +154,12 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
   // Release an in-progress task back to the pool (emergency / pulled away). Progress is saved; any
   // same-role worker can pick it up from the "incomplete task" ribbon.
   const handleRelease = async () => {
-    if (!window.confirm('Release this task back to the pool? Your progress so far is saved, and anyone with your role can pick it up.')) return
+    if (!window.confirm(`Release this ${merged ? 'run' : 'task'} back to the pool? Your progress so far is saved, and anyone with your role can pick it up.`)) return
     setLoading(true)
     try {
-      await apiPost(`/tasks/${task._id}/release`, {})
+      // A merged run releases the whole claimed run (lead + siblings), not just the lead task.
+      if (merged) await apiPost(`/tasks/${task._id}/merged-release`, {})
+      else await apiPost(`/tasks/${task._id}/release`, {})
       onComplete(task.jobId?._id)
     } catch (err) {
       console.error('Failed to release task', err)
