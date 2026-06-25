@@ -1,8 +1,27 @@
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeInventoryValuation } from '../services/inventoryValuation'
+import { runInventorySweep, runInventorySweepAllOrgs } from '../services/inventorySweep'
 
 const router = Router()
+
+// Procurement shortage sweep — raises/resolves low_stock alarms. Two auth paths (mirrors watchtower):
+//   1. Cron: Cloud Scheduler sends `x-cron-secret: <CRON_SECRET>` → sweep all orgs.
+//   2. Manager: valid Firebase token + plant/ops manager → sweep this org.
+router.post('/shortage-sweep', async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
+    res.json(await runInventorySweepAllOrgs())
+    return
+  }
+  requireAuth(req, res, async () => {
+    if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) {
+      res.status(403).json({ error: 'forbidden' })
+      return
+    }
+    res.json(await runInventorySweep(res.locals.orgId))
+  })
+})
 
 // Inventory valuation report — "cash tied up in stock" by category. Plant + ops managers only.
 // Read-only; org-scoped; computed live from the ledgers each call (no snapshots).
