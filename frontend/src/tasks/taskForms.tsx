@@ -11,6 +11,7 @@ import LogChokerForm from './forms/LogChokerForm'
 import TrialPSDForm from './forms/TrialPSDForm'
 import MillPostCleanForm from './forms/MillPostCleanForm'
 import SieveRunForm from './forms/SieveRunForm'
+import BlendRunForm from './forms/BlendRunForm'
 import MillingHostForm from './forms/MillingHostForm'
 import ReleaseBatchCodeForm from './forms/ReleaseBatchCodeForm'
 import BatchcodeForm from './forms/BatchcodeForm'
@@ -38,6 +39,7 @@ export const TASK_FORMS: Record<string, ComponentType<TaskFormProps>> = {
   siever_clean_sieve_post_run: CleaningChecklistForm,
   siever_log_choker: LogChokerForm,
   siever_sieve_run: SieveRunForm,
+  blender_blend_mix: BlendRunForm,
   inventory_receive_goods: ReceiveGoodsForm,
   qm_incoming_goods_check: IncomingGoodsCheckForm,
   qm_release_batch_code: ReleaseBatchCodeForm,
