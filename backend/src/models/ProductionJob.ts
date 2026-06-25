@@ -59,9 +59,6 @@ const ProductionJobSchema = new mongoose.Schema({
   cartonCount: Number,
   packedTotalKg: Number,
   createdBy: { type: String, required: true },
-  // Vestigial: the pilot/live-mode + test-data-purge features were removed; all jobs are real now.
-  // Kept (default false) only so legacy rows and the propagation onto challan/FG ledgers still read.
-  isTest: { type: Boolean, default: false, index: true },
   holdReason: String,
   heldByTask: { type: mongoose.Schema.Types.ObjectId, ref: 'Task' },
   heldAt: Date,

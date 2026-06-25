@@ -250,7 +250,6 @@ async function applyCompletionEffects(
           batchCode: job.get('batchCode'), clientSku: job.get('clientSku'), product: job.get('product'),
           grainVariety: job.get('grainVariety'), packSizeGrams, packForm: job.get('packForm'),
           expiryDate: job.get('expiryDate'), mrp: job.get('mrp'), unitSellPrice: job.get('unitSellPrice'),
-          isTest: job.get('isTest') === true,
         }, userId)
       } catch (err) { console.error('[recordProduction] non-fatal:', err) }
     }

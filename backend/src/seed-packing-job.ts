@@ -38,7 +38,6 @@ async function seed() {
     targetUnits: 1000,
     packForm: 'pouch',
     milledTotalKg: 510, // as if milling completed
-    isTest: true,
     createdBy: 'seed-script',
   })
 

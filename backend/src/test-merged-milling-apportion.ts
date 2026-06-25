@@ -17,7 +17,7 @@ async function makeJob(label: string, qty: number, status: 'in_progress' | 'read
   const job = await ProductionJob.create({
     orgId: ORG, product: `${VARIETY} (${label})`, productCategory: 'flour', qty, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 2 * 864e5), grainVariety: VARIETY,
-    productionMode: 'in_house', createdBy: TAG, isTest: true,
+    productionMode: 'in_house', createdBy: TAG,
   })
   const task = await Task.create({
     orgId: ORG, jobId: job._id, taskType: 'miller_milling', roleRequired: 'miller', sequence: 1, status,

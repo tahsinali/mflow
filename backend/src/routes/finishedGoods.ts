@@ -77,7 +77,6 @@ router.post('/lots/:lotId/adjust', requireAuth, async (req, res) => {
     await FinishedGoodsLedger.create({
       orgId: res.locals.orgId, lotId: lot._id, jobId: lot.get('jobId'), delta,
       reason: 'adjustment', adjustReason: reason, createdBy: res.locals.uid,
-      isTest: lot.get('isTest') === true,
     })
     res.json({ ok: true })
   } catch (err) {

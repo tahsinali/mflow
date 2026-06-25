@@ -18,7 +18,6 @@ const FinishedGoodsLotSchema = new mongoose.Schema({
   unitSellPrice: { type: Number },             // ₹/unit the buyer pays — FG value at sell price
   unitCost: { type: Number },                  // ₹/unit produced cost (optional; for cost-basis valuation)
   createdBy: { type: String, required: true },
-  isTest: { type: Boolean, default: false, index: true },
 }, { timestamps: true })
 
 FinishedGoodsLotSchema.index({ orgId: 1, clientSku: 1 })

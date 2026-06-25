@@ -15,7 +15,7 @@ const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'uid-pm' }
 const jobLike = (over: Record<string, unknown> = {}) => ({
   _id: new mongoose.Types.ObjectId(), orgId: ORG, packedUnits: 100, batchCode: 'FG-B1',
   clientSku: 'FG-SKU', product: 'Ragi Flour 1kg', grainVariety: 'ragi', packSizeGrams: 1000,
-  packForm: 'pouch', mrp: 80, unitSellPrice: 60, isTest: false, ...over,
+  packForm: 'pouch', mrp: 80, unitSellPrice: 60, ...over,
 })
 
 beforeAll(async () => {

@@ -41,7 +41,6 @@ const PoDraftSchema = new mongoose.Schema({
   lines: { type: [PoLineSchema], default: [] },
   createdJobIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' }],
   createdBy: { type: String, required: true },
-  isTest: { type: Boolean, default: false }, // pilot-mode drafts; swept by admin purge (also via created-job link)
 }, { timestamps: true })
 
 export default mongoose.model('PoDraft', PoDraftSchema)

@@ -59,8 +59,9 @@ async function setTaskDone(jobId: mongoose.Types.ObjectId, taskType: string) {
 async function main() {
   await mongoose.connect(process.env.MONGODB_URI as string)
 
-  // Clean prior test data for a fresh slate.
-  const old = await ProductionJob.find({ orgId: ORG, isTest: true }).select('_id')
+  // Clean THIS seed's own prior jobs for a fresh slate. Scoped to createdBy: 'seed-stock' so a run
+  // against a real org never deletes genuine production jobs (this seed stamps all its jobs so).
+  const old = await ProductionJob.find({ orgId: ORG, createdBy: 'seed-stock' }).select('_id')
   const oldIds = old.map(j => j._id)
   await Promise.all([
     Task.deleteMany({ orgId: ORG, jobId: { $in: oldIds } }),
@@ -96,7 +97,6 @@ async function main() {
       packForm: 'pouch',
       outsourced: spec.outsourced ?? false,
       createdBy: 'seed-stock',
-      isTest: true,
     })
     await createTasksForJob(String(job._id), ORG, 'flour')
 
@@ -122,7 +122,7 @@ async function main() {
   // Simulate one prior outsourced receipt already in the Sharbati pool (tagged outsourced).
   await StockAdjustment.create({
     orgId: ORG, grainVariety: 'sharbati', deltaKg: 60,
-    reason: 'outsourced_receipt', source: 'outsourced', createdBy: 'seed-stock', isTest: true,
+    reason: 'outsourced_receipt', source: 'outsourced', createdBy: 'seed-stock',
   })
 
   // Report the resulting stock + projection.

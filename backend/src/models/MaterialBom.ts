@@ -11,7 +11,6 @@ const MaterialBomSchema = new mongoose.Schema({
     isDefault: { type: Boolean, default: true },
   }],
   updatedBy: { type: String, required: true },
-  isTest: { type: Boolean, default: false, index: true },
 }, { timestamps: true })
 
 MaterialBomSchema.index({ orgId: 1, productSku: 1 }, { unique: true })

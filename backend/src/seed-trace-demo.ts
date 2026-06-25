@@ -13,7 +13,7 @@ import { createTasksForJob } from './services/taskEngine'
 import { assignShortId } from './services/shortId'
 
 // Seeds ONE fully-run job so every traceability section has data.
-// All test data (isTest / payload.jobId) → purgeable via the admin "Purge test data" button.
+// A re-run is not self-cleaning; use reset-org.ts <orgId> to clear seeded rows.
 // Idempotent: wipes the prior demo (by batchCode) and recreates. Look it up in the
 // Traceability page by batch code TRACE-DEMO-001 (or the printed short ID).
 
@@ -58,7 +58,7 @@ async function seed() {
     batchCodeApproved: true, batchCodeReleasedBy: ASSIGNEE.quality_manager, batchCodeReleasedAt: new Date(now - 1 * day),
     packSizeGrams: 500, targetUnits: 1000, packForm: 'pouch',
     milledTotalKg: 500, packedUnits: 1000, cartonCount: 50, packedTotalKg: 500,
-    createdBy: 'seed-trace-demo', // isTest defaults true
+    createdBy: 'seed-trace-demo',
   })
   const jobId = job._id
 
@@ -112,14 +112,14 @@ async function seed() {
   // Packing materials used
   const mat = await PackingMaterial.create({
     orgId: ORG, category: 'printed_pouch', name: MAT_NAME, size: '500g', productSku: 'FC-SHB-500',
-    tracking: 'manual', unit: 'pieces', createdBy: 'seed-trace-demo', isTest: true,
+    tracking: 'manual', unit: 'pieces', createdBy: 'seed-trace-demo',
   })
   await MaterialLedger.create([
-    { orgId: ORG, materialId: mat._id, delta: -1000, reason: 'consumption', jobId, note: 'Packed 1000 units', createdBy: 'seed-trace-demo', isTest: true },
-    { orgId: ORG, materialId: mat._id, delta: -15, reason: 'misprint', jobId, note: 'Printer jam', createdBy: 'seed-trace-demo', isTest: true },
+    { orgId: ORG, materialId: mat._id, delta: -1000, reason: 'consumption', jobId, note: 'Packed 1000 units', createdBy: 'seed-trace-demo' },
+    { orgId: ORG, materialId: mat._id, delta: -15, reason: 'misprint', jobId, note: 'Printer jam', createdBy: 'seed-trace-demo' },
   ])
 
-  // Flags raised against the batch (purged via payload.jobId)
+  // Flags raised against the batch
   await SystemFlag.create([
     { orgId: ORG, type: 'mill_temp_high', severity: 'warning', audience: ['plant_manager', 'ops_manager'], message: 'Mill temperature hit 48°C mid-run; cooled and corrected.', source: 'mill_check', payload: { jobId: String(jobId) }, status: 'resolved', createdBy: 'seed-trace-demo' },
     { orgId: ORG, type: 'qc_review', severity: 'info', audience: ['quality_manager'], message: 'QC passed; moisture 11.8%, PSD within spec.', source: 'qc', payload: { jobId: String(jobId) }, status: 'acknowledged', createdBy: 'seed-trace-demo' },
@@ -132,7 +132,7 @@ async function seed() {
     driverName: 'Suresh K', driverPhone: '98450 12345', truckPlate: 'KA-01-AB-1234',
     insuranceNo: 'INS-88210', receiverPhone: '90000 11122', gstMode: 'intra', status: 'dispatched',
     lines: [{ jobId, clientSku: 'FC-SHB-500', productLabel: 'Sharbati Atta', batchCode: BATCH, packSizeGrams: 500, dispatchedUnits: 1000, dispatchedCartons: 50, dispatchedWeightKg: 500, unitSellPrice: 199 }],
-    dispatchedBy: ASSIGNEE.dispatcher, dispatchedAt: new Date(now), createdBy: 'seed-trace-demo', isTest: true,
+    dispatchedBy: ASSIGNEE.dispatcher, dispatchedAt: new Date(now), createdBy: 'seed-trace-demo',
   })
 
   console.log(`\nTraceability demo seeded.`)
@@ -140,7 +140,7 @@ async function seed() {
   console.log(`  Short ID:   ${shortId}`)
   console.log(`  Job:        ${jobId}`)
   console.log(`  ${tasks.length} steps, mill run, 2 sub-lots, packing usage, 2 flags, dispatch.`)
-  console.log(`Search either identifier in Quality → Traceability. Purgeable via admin "Purge test data".\n`)
+  console.log(`Search either identifier in Quality → Traceability.\n`)
   process.exit(0)
 }
 

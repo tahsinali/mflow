@@ -3,7 +3,7 @@ import { connectDB } from './db'
 import ProductionJob from './models/ProductionJob'
 
 // Dev seed: packed jobs ready for the M6 challan flow (run: `npm run seed:m6`). Idempotent —
-// re-deletes its own shortIds first. All rows isTest:true → clear via the admin "Purge test data".
+// re-deletes its own shortIds first, so a re-run starts clean.
 // Mix is intentional: same-client priced jobs, one partial-pack, one unpriced (inline-price
 // fallback), and a different-client/state job (cross-client lock + IGST invoice).
 const ORG = 'millstory-bangalore'
@@ -15,7 +15,7 @@ async function seed() {
     orgId: ORG, productCategory: 'flour', unit: 'kg', status: 'completed' as const,
     dispatchState: 'not_dispatched' as const, packForm: 'pouch' as const,
     deliveryDeadline: new Date(now + 3 * 24 * 60 * 60 * 1000),
-    createdBy: 'seed-m6', isTest: true,
+    createdBy: 'seed-m6',
   }
 
   const rows = [
@@ -39,7 +39,7 @@ async function seed() {
       unitSellPrice: 48, hsn: '1103', gstRate: 5, coo: 'India' },
   ]
 
-  await ProductionJob.deleteMany({ orgId: ORG, shortId: { $in: rows.map(r => r.shortId) }, isTest: true })
+  await ProductionJob.deleteMany({ orgId: ORG, shortId: { $in: rows.map(r => r.shortId) } })
   // qty (kg) is required on the model; mirror the packed weight.
   const created = await ProductionJob.insertMany(rows.map(r => ({ ...r, qty: r.packedTotalKg })))
   console.log(`Seeded ${created.length} packed jobs ready for dispatch:`)

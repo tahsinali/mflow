@@ -13,7 +13,7 @@ import { createTasksForJob } from './services/taskEngine'
 // with packing materials + opening stock + BOMs + a released batch code — so the seq-22
 // article-type branch and the per-task deduction can be tested in the browser.
 //   Run:  cd backend && npx ts-node src/seed-batchcode-test.ts
-// All rows are isTest/seed-marked so the /admin "Purge test data" path can clear them.
+// Self-cleaning: a re-run clears its own prior rows (scoped to clientName) before seeding.
 
 const ORG = 'millstory-bangalore'
 const BY = 'seed-script'
@@ -30,7 +30,7 @@ async function material(
       $setOnInsert: {
         orgId: ORG, name, category, tracking, unit: 'pieces',
         parLevel: 500, amberThreshold: 200, redThreshold: 100, orderMultiple: 100,
-        active: true, createdBy: BY, isTest: true,
+        active: true, createdBy: BY,
       },
     },
     { upsert: true, new: true },
@@ -41,7 +41,7 @@ async function material(
     await MaterialLedger.deleteMany({ orgId: ORG, materialId: m._id })
     await MaterialLedger.create({
       orgId: ORG, materialId: m._id, delta: opts.stock, reason: 'stock_in',
-      note: 'seed opening stock', createdBy: BY, isTest: true,
+      note: 'seed opening stock', createdBy: BY,
     })
   }
   return m._id
@@ -72,13 +72,12 @@ async function jobAtBatchcode(
     expiryDate: new Date(packingDate.getTime() + shelfLifeDays * 86400_000),
     mrp: 199, batchCodeReleasedBy: BY,
     batchCodeReleasedAt: new Date(), batchCodeApproved: true,
-    isTest: true,
     createdBy: BY,
   })
 
   await MaterialBom.findOneAndUpdate(
     { orgId: ORG, productSku: clientSku },
-    { $set: { lines: bomLines.map(l => ({ materialId: l.materialId, qty: l.qty, isDefault: true })), updatedBy: BY, isTest: true } },
+    { $set: { lines: bomLines.map(l => ({ materialId: l.materialId, qty: l.qty, isDefault: true })), updatedBy: BY } },
     { upsert: true },
   )
 
@@ -100,7 +99,7 @@ async function seed() {
   await connectDB()
 
   // Self-clean: remove this seed's OWN prior jobs (+ their tasks and leftover flags) so each run
-  // starts fresh. Scoped to clientName so unrelated test data is never touched (unlike global purge).
+  // starts fresh. Scoped to clientName so unrelated data is never touched.
   const priorJobs = await ProductionJob.find({ orgId: ORG, clientName: CLIENT }).select('_id').lean()
   if (priorJobs.length) {
     const ids = priorJobs.map(j => j._id)

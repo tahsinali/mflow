@@ -23,7 +23,6 @@ const GrainLotSchema = new mongoose.Schema({
   receivedBy: { type: String, required: true },
   closedReason: { type: String },
   closedBy: { type: String },
-  isTest: { type: Boolean, default: false, index: true },
 }, { timestamps: true })
 
 GrainLotSchema.index({ orgId: 1, rawMaterialId: 1 })

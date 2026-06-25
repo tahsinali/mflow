@@ -11,7 +11,7 @@ import { createTasksForJob } from './services/taskEngine'
 //   Run:  cd backend && npx ts-node src/seed-qm-release-test.ts
 //   Then: log in as the quality manager (vedika@millstory.in) → My Tasks →
 //         open "Release batch code".
-// isTest/jobId-linked → clears via /admin "Purge test data". Self-cleans its own prior runs.
+// Self-cleans its own prior runs before re-seeding.
 
 const ORG = 'millstory-bangalore'
 const CLIENT = 'QMReleaseTest'   // self-clean tag
@@ -36,7 +36,7 @@ async function seed() {
     clientName: CLIENT, grainVariety: 'sharbati', clientSku: 'QM-REL-500',
     packSizeGrams: 500, targetUnits: 100, packForm: 'pouch',
     // No batchCode / mfgDate / expiryDate / mrp — that's exactly what QM fills at release.
-    isTest: true, createdBy: BY,
+    createdBy: BY,
   })
 
   await createTasksForJob(job._id.toString(), ORG, 'flour')

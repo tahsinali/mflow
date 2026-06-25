@@ -29,7 +29,6 @@ const VendorInvoiceDraftSchema = new mongoose.Schema({
   status: { type: String, enum: ['review', 'confirmed', 'discarded'], default: 'review' },
   lines: { type: [InvoiceLineSchema], default: [] },
   createdBy: { type: String, required: true },
-  isTest: { type: Boolean, default: false },
 }, { timestamps: true })
 
 export default mongoose.model('VendorInvoiceDraft', VendorInvoiceDraftSchema)

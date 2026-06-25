@@ -84,7 +84,6 @@ export async function seedDemoData() {
     unitSellPrice: 62,
     deliveryDeadline: day(5),
     createdBy: 'seed-demo',
-    isTest: false,
   })
   await createTasksForJob(String(d1._id), DEMO_ORG, 'flour')
   await stageJobToStep(String(d1._id), 'miller_milling', 'ready')   // MILLING stage
@@ -111,7 +110,6 @@ export async function seedDemoData() {
     unitSellPrice: 95,
     deliveryDeadline: day(4),
     createdBy: 'seed-demo',
-    isTest: false,
   })
   await createTasksForJob(String(d2._id), DEMO_ORG, 'flour')
   await stageJobToStep(String(d2._id), 'siever_sieve_run', 'ready')   // SIEVING stage
@@ -138,7 +136,6 @@ export async function seedDemoData() {
     unitSellPrice: 58,
     deliveryDeadline: day(2),
     createdBy: 'seed-demo',
-    isTest: false,
   })
   await createTasksForJob(String(d3._id), DEMO_ORG, 'flour')
   await stageJobToStep(String(d3._id), 'packer_fill_pouches', 'ready')   // PACKING stage
@@ -171,7 +168,6 @@ export async function seedDemoData() {
     dispatchState: 'dispatched',
     deliveryDeadline: future,
     createdBy: 'seed-demo',
-    isTest: false,
   })
   await createTasksForJob(String(d4._id), DEMO_ORG, 'flour')
   // Box & Carton is the terminal production step (WS-2 #10); the job's dispatched status is set
@@ -229,7 +225,6 @@ export async function seedDemoData() {
     dispatchedBy: 'seed-demo',
     dispatchedAt: now,
     createdBy: 'seed-demo',
-    isTest: false,
   })
 
   // SH-D5: Acme · Sharbati Atta 500g · traceability job with 2 flags
@@ -260,7 +255,6 @@ export async function seedDemoData() {
     unitSellPrice: 52,
     deliveryDeadline: future,
     createdBy: 'seed-demo',
-    isTest: false,
   })
   await createTasksForJob(String(d5._id), DEMO_ORG, 'flour')
   await stageJobToStep(String(d5._id), 'qm_release_batch_code', 'done')
@@ -362,7 +356,6 @@ export async function seedDemoData() {
     unitSellPrice: 62,
     deliveryDeadline: day(1),
     createdBy: 'seed-demo',
-    isTest: false,
   })
   await createTasksForJob(String(live1._id), DEMO_ORG, 'flour')
   // "Ready to dispatch" is now: Box & Carton done + status:'completed' → shows in the challan
@@ -393,7 +386,6 @@ export async function seedDemoData() {
     unitSellPrice: 48,
     deliveryDeadline: day(6),
     createdBy: 'seed-demo',
-    isTest: false,
   })
   await createTasksForJob(String(live2._id), DEMO_ORG, 'flour')
 
@@ -411,7 +403,7 @@ export async function seedDemoData() {
     )
     await StockAdjustment.create({
       orgId: DEMO_ORG, grainVariety, deltaKg: randKg(),
-      reason: 'found_stock', createdBy: 'seed-demo', isTest: false,
+      reason: 'found_stock', createdBy: 'seed-demo',
     })
   }
 }

@@ -17,7 +17,7 @@ const TASK_TYPE = 'siever_clean_sieve_post_run' // consolidatable, no completion
 async function makeMember(label: string, status: 'in_progress' | 'ready') {
   const job = await ProductionJob.create({
     orgId: ORG, product: `${VARIETY} (${label})`, productCategory: 'flour', qty: 10, unit: 'kg',
-    deliveryDeadline: new Date(Date.now() + 2 * 864e5), grainVariety: VARIETY, createdBy: TAG, isTest: true,
+    deliveryDeadline: new Date(Date.now() + 2 * 864e5), grainVariety: VARIETY, createdBy: TAG,
   })
   const task = await Task.create({
     orgId: ORG, jobId: job._id, taskType: TASK_TYPE, roleRequired: 'siever', sequence: 1, status,

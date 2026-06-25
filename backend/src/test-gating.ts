@@ -12,7 +12,7 @@ test('job enters qc_hold and miller_milling remains locked when grain inspection
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
-    createdBy: 'test-gating', isTest: true,
+    createdBy: 'test-gating',
   })
   await createTasksForJob(job._id.toString(), ORG, 'flour')
 

@@ -54,7 +54,7 @@ router.post('/', requireAuth, async (req, res) => {
     const c = await Challan.create({
       orgId, clientGstin: String(jobs[0].get('clientGstin') ?? ''), clientName: jobs[0].get('clientName'),
       challanNo: await assignChallanNo(orgId),
-      lines, createdBy: res.locals.uid, isTest: jobs[0].get('isTest') ?? true,
+      lines, createdBy: res.locals.uid,
     })
     res.json(c)
   } catch (err) {

@@ -14,17 +14,17 @@ import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 
 // Counts of the job + child rows a delete removed. Returned by deleteJobsCascade so the PO-delete
 // route can report what it removed.
-export type TestDataCounts = {
+export type JobCascadeCounts = {
   jobs: number; tasks: number; subLots: number; packTallies: number; millRuns: number
   ledgers: number; rawLedgers: number; rawLots: number; flags: number; challans: number
   fgLots: number; fgLedgers: number
 }
 
-// Lot ids of the per-job flow-through receipt lots a test repack/outsourced job auto-created at
-// receipt (ProductionJob.receivedLotId). These GrainLots + their receipt ledger rows are test data
-// (the receipt row carries no jobId, so it can't be swept by jobId). Standing grain lots an in_house
-// test job merely *consumed* from are never here — those are shared inventory, not per-job test data.
-async function testReceivedLotIds(orgId: string, jobIds: mongoose.Types.ObjectId[]): Promise<string[]> {
+// Lot ids of the per-job flow-through receipt lots a repack/outsourced job auto-created at receipt
+// (ProductionJob.receivedLotId). These GrainLots + their receipt ledger rows belong to the job (the
+// receipt row carries no jobId, so it can't be swept by jobId alone). Standing grain lots an in_house
+// job merely *consumed* from are never here — those are shared inventory, not per-job data.
+async function jobReceivedLotIds(orgId: string, jobIds: mongoose.Types.ObjectId[]): Promise<string[]> {
   const jobs = await ProductionJob.find({ orgId, _id: { $in: jobIds }, receivedLotId: { $exists: true, $ne: null } })
     .select('receivedLotId').lean()
   return jobs.map(j => String((j as { receivedLotId?: unknown }).receivedLotId)).filter(Boolean)
@@ -36,12 +36,12 @@ async function testReceivedLotIds(orgId: string, jobIds: mongoose.Types.ObjectId
 // ids for the route's RTDB timer cleanup.
 export async function deleteJobsCascade(
   orgId: string, jobIds: mongoose.Types.ObjectId[],
-): Promise<{ counts: TestDataCounts; taskIds: string[]; millRunIds: string[] }> {
+): Promise<{ counts: JobCascadeCounts; taskIds: string[]; millRunIds: string[] }> {
   if (!jobIds.length) {
     return { counts: { jobs: 0, tasks: 0, subLots: 0, packTallies: 0, millRuns: 0, ledgers: 0, rawLedgers: 0, rawLots: 0, flags: 0, challans: 0, fgLots: 0, fgLedgers: 0 }, taskIds: [], millRunIds: [] }
   }
   const jobIdStrings = jobIds.map(String)
-  const lotIds = await testReceivedLotIds(orgId, jobIds)
+  const lotIds = await jobReceivedLotIds(orgId, jobIds)
   const [tasks, millRuns] = await Promise.all([
     Task.find({ orgId, jobId: { $in: jobIds } }).select('_id'),
     MillRun.find({ orgId, jobId: { $in: jobIds } }).select('_id'),
@@ -64,7 +64,7 @@ export async function deleteJobsCascade(
     FinishedGoodsLedger.deleteMany({ orgId, jobId: { $in: jobIds } }),
   ])
 
-  const counts: TestDataCounts = {
+  const counts: JobCascadeCounts = {
     jobs: jobR.deletedCount ?? 0, tasks: taskR.deletedCount ?? 0,
     subLots: subLotR.deletedCount ?? 0, packTallies: tallyR.deletedCount ?? 0,
     millRuns: millRunR.deletedCount ?? 0,

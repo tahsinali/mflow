@@ -13,7 +13,7 @@ test('sieve setup stays locked until milling starts (start-gate)', async () => {
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour (startgate test)', productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
-    createdBy: 'test-startgate', isTest: true,
+    createdBy: 'test-startgate',
   })
   await createTasksForJob(job._id.toString(), ORG, 'flour')
 

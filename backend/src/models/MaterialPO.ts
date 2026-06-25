@@ -19,7 +19,6 @@ const MaterialPOSchema = new mongoose.Schema({
   approvedBy: { type: String },
   approvedAt: { type: Date },
   pdfGeneratedAt: { type: Date },
-  isTest: { type: Boolean, default: false }, // master/config — not swept by purge
 }, { timestamps: true })
 
 MaterialPOSchema.index({ orgId: 1, status: 1 })

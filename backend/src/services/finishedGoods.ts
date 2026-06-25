@@ -17,7 +17,7 @@ export async function recordProduction(
   job: {
     _id: ObjId; orgId: string; packedUnits?: number | null; batchCode?: string | null; clientSku?: string | null;
     product?: string | null; grainVariety?: string | null; packSizeGrams?: number | null; packForm?: string | null;
-    expiryDate?: Date | null; mrp?: number | null; unitSellPrice?: number | null; isTest?: boolean;
+    expiryDate?: Date | null; mrp?: number | null; unitSellPrice?: number | null;
   },
   createdBy: string,
 ): Promise<void> {
@@ -30,14 +30,14 @@ export async function recordProduction(
       orgId: job.orgId, jobId: job._id, batchCode: job.batchCode, clientSku: job.clientSku,
       productLabel: job.product, grainVariety: job.grainVariety, packSizeGrams: job.packSizeGrams,
       packForm: job.packForm, producedQty, expiryDate: job.expiryDate, mrp: job.mrp,
-      unitSellPrice: job.unitSellPrice, createdBy, isTest: job.isTest === true,
+      unitSellPrice: job.unitSellPrice, createdBy,
     })
   } catch {
     return // unique-index race — another path already created it
   }
   await FinishedGoodsLedger.create({
     orgId: job.orgId, lotId: lot._id, jobId: job._id, delta: producedQty, reason: 'produced',
-    createdBy, isTest: job.isTest === true,
+    createdBy,
   })
 }
 
@@ -51,6 +51,6 @@ export async function recordDispatch(
   if (!lot) return
   await FinishedGoodsLedger.create({
     orgId, lotId: lot._id, jobId, challanId, delta: -units, reason: 'dispatched',
-    createdBy, isTest: lot.get('isTest') === true,
+    createdBy,
   })
 }

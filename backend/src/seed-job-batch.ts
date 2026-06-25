@@ -56,7 +56,6 @@ async function seed() {
       packSizeGrams: s.packSizeGrams,
       targetUnits: s.targetUnits,
       packForm: 'pouch',
-      isTest: true,
       createdBy: 'seed-script',
     })
     const tasks = await createTasksForJob(job._id.toString(), ORG, 'flour')

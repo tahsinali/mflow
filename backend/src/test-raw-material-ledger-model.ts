@@ -4,7 +4,7 @@ import mongoose from 'mongoose'
 import { connectDB } from './db'
 import RawMaterialLedger from './models/RawMaterialLedger'
 
-test('RawMaterialLedger: required fields, isTest false default', async () => {
+test('RawMaterialLedger: required fields', async () => {
   await connectDB()
   const row = await RawMaterialLedger.create({
     orgId: 'qa', rawMaterialId: new mongoose.Types.ObjectId(), lotId: 'GRN-WH-001',
@@ -12,5 +12,4 @@ test('RawMaterialLedger: required fields, isTest false default', async () => {
   })
   assert.equal(row.get('delta'), 500)
   assert.equal(row.get('reason'), 'receipt')
-  assert.equal(row.get('isTest'), false)
 })

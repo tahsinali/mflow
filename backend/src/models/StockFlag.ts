@@ -11,7 +11,6 @@ const StockFlagSchema = new mongoose.Schema({
   status: { type: String, enum: ['open', 'resolved'], default: 'open' },
   resolvedBy: { type: String },
   resolvedAt: { type: Date },
-  isTest: { type: Boolean, default: false }, // pilot-mode rows; swept by admin purge
 }, { timestamps: true })
 
 StockFlagSchema.index({ orgId: 1, status: 1 })

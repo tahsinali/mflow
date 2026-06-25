@@ -5,8 +5,8 @@ import Task from './models/Task'
 import { anon, as, expectDenied, makeJob } from './test/http'
 
 // L2 route-contract tests for the job routes. Headline: the documented mass-assignment footgun —
-// orgId/createdBy/isTest are server-derived (CLAUDE.md security rules), and a job created without
-// explicit isTest inherits the schema default. A POST must NOT let the body spoof any of these.
+// orgId/createdBy are server-derived (CLAUDE.md security rules). A POST must NOT let the body spoof
+// these or other server-assigned fields.
 
 const ORG_A = 'org-a'
 const ORG_B = 'org-b'
@@ -43,12 +43,11 @@ describe('job routes — auth & role gating', () => {
 })
 
 describe('job routes — body field allowlist (the mass-assignment footgun)', () => {
-  it('derives orgId/createdBy/isTest from the server, ignoring spoofed body fields', async () => {
+  it('derives orgId/createdBy from the server, ignoring spoofed body fields', async () => {
     const res = await as(pmA).post('/api/jobs').send({
       ...validBody,
       orgId: ORG_B,          // must be ignored — comes from token claim
       createdBy: 'attacker',  // must be ignored — comes from res.locals.uid
-      isTest: true,           // must be ignored — not an accepted create field; jobs are always real
       status: 'done',         // must be ignored — not an accepted create field
       shortId: 'HACK-1',      // must be ignored — server-assigned
     })
@@ -56,7 +55,6 @@ describe('job routes — body field allowlist (the mass-assignment footgun)', ()
     const job = await ProductionJob.findById(res.body._id).lean()
     expect(job!.orgId).toBe(ORG_A)
     expect(job!.createdBy).toBe('pm-a')
-    expect(job!.isTest).toBe(false) // server default (always real); body's true ignored
     expect(job!.status).not.toBe('done') // not mass-assigned
     expect(job!.shortId).not.toBe('HACK-1')
   })

@@ -80,7 +80,7 @@ describe('raw-material routes — body field allowlist (no mass-assignment)', ()
   it('derives orgId/createdBy from token claims, ignoring spoofed body fields', async () => {
     const res = await as(invA).post('/api/raw-materials').send({
       name: 'Spoof Grain', varietyKey: 'spoof',
-      orgId: ORG_B, createdBy: 'attacker', isTest: true, // all must be ignored
+      orgId: ORG_B, createdBy: 'attacker', // all must be ignored
     })
     expect(res.status).toBe(200)
     const created = await RawMaterial.findById(res.body.id).lean()

@@ -48,7 +48,7 @@ test('release batch code is ready immediately on a fresh flour job', async () =>
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
-    createdBy: 'test-ws2', isTest: true,
+    createdBy: 'test-ws2',
   })
   await createTasksForJob(job._id.toString(), ORG, 'flour')
   const release = await Task.findOne({ jobId: job._id, taskType: 'qm_release_batch_code' })
@@ -62,7 +62,7 @@ test('fill unlocks only after coding, labels, and moisture QC complete', async (
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
-    createdBy: 'test-ws2', isTest: true,
+    createdBy: 'test-ws2',
   })
   await createTasksForJob(job._id.toString(), ORG, 'flour')
 
@@ -95,7 +95,7 @@ test('repack fill unlocks after coding + labels (missing moisture dep dropped at
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Loose Spice', productCategory: 'spice', qty: 10, unit: 'kg',
     productionMode: 'repack', deliveryDeadline: new Date(Date.now() + 7 * 864e5),
-    createdBy: 'test-ws2', isTest: true,
+    createdBy: 'test-ws2',
   })
   await createTasksForJob(job._id.toString(), ORG, 'spice')
   // No qm_flour_moisture_test task exists in repack.
@@ -123,7 +123,7 @@ test('completing Box & Carton marks the job completed and challan-eligible', asy
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
-    clientGstin: '29AAAAA0000A1Z5', clientName: 'Acme', createdBy: 'test-ws2', isTest: true,
+    clientGstin: '29AAAAA0000A1Z5', clientName: 'Acme', createdBy: 'test-ws2',
   })
   await createTasksForJob(job._id.toString(), ORG, 'flour')
   const bc = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })

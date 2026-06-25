@@ -11,7 +11,6 @@ const MaterialLedgerSchema = new mongoose.Schema({
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
   note: { type: String },
   createdBy: { type: String, required: true },
-  isTest: { type: Boolean, default: false, index: true },
 }, { timestamps: true })
 
 MaterialLedgerSchema.index({ orgId: 1, materialId: 1 })

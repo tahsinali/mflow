@@ -20,7 +20,6 @@ const PackingMaterialSchema = new mongoose.Schema({
   leadTimeDays: { type: Number, default: 0 },        // supplier lead time (days); drives the future low-stock alert lookahead
   active: { type: Boolean, default: true },
   createdBy: { type: String, required: true },
-  isTest: { type: Boolean, default: false, index: true },
 }, { timestamps: true })
 
 PackingMaterialSchema.index({ orgId: 1, active: 1 })

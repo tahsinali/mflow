@@ -31,7 +31,6 @@ const PackingInvoiceDraftSchema = new mongoose.Schema({
   status: { type: String, enum: ['review', 'confirmed', 'discarded'], default: 'review' },
   lines: { type: [PackingInvoiceLineSchema], default: [] },
   createdBy: { type: String, required: true },
-  isTest: { type: Boolean, default: false },
 }, { timestamps: true })
 
 export default mongoose.model('PackingInvoiceDraft', PackingInvoiceDraftSchema)

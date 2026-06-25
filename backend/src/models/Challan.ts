@@ -53,7 +53,6 @@ const ChallanSchema = new mongoose.Schema({
   dispatchedBy: String,
   dispatchedAt: Date,
   createdBy: { type: String, required: true },
-  isTest: { type: Boolean, default: true, index: true },
 }, { timestamps: true })
 
 ChallanSchema.index({ orgId: 1, status: 1 })
