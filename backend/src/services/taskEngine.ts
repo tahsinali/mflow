@@ -8,7 +8,7 @@ import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { expectedMinutesFor, loadDurationOverrides } from './durations'
 import { maybeCompletePo } from './poExpiry'
-import { consumeInHouseMilling, consumeReceivedLot, findOrCreateRawMaterialForVariety } from './rawConsumption'
+import { consumeInHouseMilling, consumeReceivedLot, findOrCreateRawMaterialForVariety, consumeBlend } from './rawConsumption'
 import { recordInwarding } from './rawInwarding'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
@@ -227,6 +227,13 @@ async function applyCompletionEffects(
     await ProductionJob.findByIdAndUpdate(task.jobId, { milledTotalKg })
     try { await consumeInHouseMilling(task.orgId, String(task.jobId), userId) }
     catch (err) { console.error('[consumeInHouseMilling] non-fatal:', err) }
+  }
+
+  // Assembly-blend step: draw the additive components from raw stock (intermediate draw is derived in
+  // computeStock). Non-fatal — a consumption fault can't block the blend's completion.
+  if (task.taskType === 'blender_blend_mix') {
+    try { await consumeBlend(task.orgId, String(task.jobId), userId) }
+    catch (err) { console.error('[consumeBlend] non-fatal:', err) }
   }
 
   // Box & Carton: finished-goods rollup from this job's carton tally entries.

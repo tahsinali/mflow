@@ -6,7 +6,7 @@ import User from '../models/User'
 import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun, startMergedRun, releaseMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
-import { evaluateTask } from '../services/availability'
+import { evaluateTask, evaluateBlend } from '../services/availability'
 import { recordCompletionVariance } from '../services/completionVariance'
 
 // Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
@@ -159,6 +159,17 @@ router.post('/:id/start', requireAuth, async (req, res) => {
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
     const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'))
     if (gateErr) return res.status(403).json({ error: gateErr })
+    // Assembly-blend start gate: don't let a blend begin with no component stock (kg-based, mirrors
+    // the packing material gate). Surfaces the scarce component as a shortage list.
+    if (task.get('taskType') === 'blender_blend_mix') {
+      const job = await ProductionJob.findById(task.get('jobId'))
+      if (job) {
+        const a = await evaluateBlend(res.locals.orgId, { _id: job._id, grainVariety: job.get('grainVariety'), qty: job.get('qty') })
+        if (a.maxKg === 0 && a.remaining > 0) {
+          return res.status(409).json({ error: 'task_blocked_insufficient_material', shortages: a.shortages })
+        }
+      }
+    }
     await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId)
     res.json({ ok: true })
   } catch (err: any) {
