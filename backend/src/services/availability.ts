@@ -89,7 +89,13 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
   const packedSoFar = tallies.reduce((s, t) => s + (Number(t.count) || 0), 0)
   const remaining = Math.max(0, targetUnits - packedSoFar)
 
-  const maxUnits = capacityUnits(inputs.map(i => ({ onHand: i.onHand, perUnit: i.perUnit })))
+  // No tracked inputs at all (e.g. the SKU has no BOM and this step binds no flour) means there's
+  // nothing to gate on — the step is unconstrained, not zero-capacity. Returning 0 here would falsely
+  // drop the card into "Waiting on materials" and hard-block completion. Treat it as able to make the
+  // full remainder so the gate only ever fires on a *known* shortage.
+  const maxUnits = inputs.length
+    ? capacityUnits(inputs.map(i => ({ onHand: i.onHand, perUnit: i.perUnit })))
+    : remaining
   const shortages: Shortage[] = []
   for (const i of inputs) {
     const required = remaining * i.perUnit

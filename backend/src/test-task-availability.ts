@@ -36,6 +36,21 @@ test('GET /tasks/availability returns blocked=false when stocked', async () => {
   assert.equal(res.body[String(t._id)].maxUnits, 500)   // capacity from 500 pouches (not capped at target)
 })
 
+test('code-pouches task on a SKU with no BOM is unconstrained, not blocked', async () => {
+  await connectDB()
+  const orgId = 'av-nobom'
+  // No PackingMaterial / MaterialBom for this SKU at all — nothing to gate on.
+  const job = await makeJob(orgId, { clientSku: 'NO-BOM-SKU', targetUnits: 300, packSizeGrams: 1000 })
+  const t = await makeTask(orgId, { jobId: job._id, taskType: 'packer_code_all_pouches', roleRequired: 'packer', status: 'ready' })
+  const res = await as({ roles: ['packer'], orgId, uid: 'p' }).get(`/api/tasks/availability?taskIds=${t._id}`)
+  assert.equal(res.status, 200)
+  const a = res.body[String(t._id)]
+  assert.ok(a, 'entry present')
+  assert.equal(a.blocked, false)
+  assert.equal(a.maxUnits, 300)        // unconstrained → full remainder
+  assert.deepEqual(a.shortages, [])
+})
+
 test('GET /tasks/availability requires auth', async () => {
   await connectDB()
   expectDenied(await anon().get('/api/tasks/availability?taskIds=x'))
