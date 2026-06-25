@@ -20,6 +20,7 @@ type Task = BaseTask & {
 // Only these task types fold into a consolidated per-variety run (miller/siever). Everything else
 // renders as a normal card — and only normal cards participate in the ribbon / frozen-order model.
 const MILL_TYPES = new Set(['miller_milling'])
+const GATED_PACKING = new Set(['packer_fill_pouches', 'packer_code_all_pouches'])
 const SIEVE_TYPES = new Set([
   'siever_sieve_setup',
   'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
@@ -34,6 +35,10 @@ export default function TaskQueue() {
   // Org's consolidated-run horizon (settings.runHorizonDays) — how many days of upcoming orders fold
   // into the miller/siever "to do now" run card. Fetched once; defaults to 3 until it loads.
   const [runHorizon, setRunHorizon] = useState(3)
+  // Live material availability for gated packing tasks → 0-capacity ones drop into "Waiting on materials".
+  type Avail = { blocked: boolean; maxUnits: number; remaining: number; shortages: { name: string }[] }
+  const [availability, setAvailability] = useState<Record<string, Avail>>({})
+  const [showWaiting, setShowWaiting] = useState(false)
   // Count of cards mid-completion-animation; the 30s poll pauses while > 0 so a refetch can't drop a
   // dwelling card before its ~3s "Task Completed" message finishes.
   const completingRef = useRef(0)
@@ -90,6 +95,13 @@ export default function TaskQueue() {
     catch (err) { console.error(err) }
   }
 
+  // Refresh capacity for the visible gated tasks whenever the task list changes (and on each poll).
+  useEffect(() => {
+    const ids = tasks.filter(t => GATED_PACKING.has(t.taskType)).map(t => t._id)
+    if (!ids.length) { setAvailability({}); return }
+    apiGet<Record<string, Avail>>(`/tasks/availability?taskIds=${ids.join(',')}`).then(setAvailability).catch(() => {})
+  }, [tasks]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     fetchTasks()
     apiGet<{ runHorizonDays: number }>('/org/run-config').then(c => setRunHorizon(c.runHorizonDays)).catch(() => {})
@@ -103,7 +115,10 @@ export default function TaskQueue() {
   const millTasks = isMiller ? tasks.filter(t => MILL_TYPES.has(t.taskType)) : []
   const sieveTasks = isSiever ? tasks.filter(t => SIEVE_TYPES.has(t.taskType)) : []
   const consolidatedIds = new Set([...millTasks, ...sieveTasks].map(t => t._id))
-  const regularTasks = tasks.filter(t => !consolidatedIds.has(t._id))
+  // 0-capacity gated tasks leave the active lane for the collapsed "Waiting on materials" section.
+  const blockedIds = new Set(Object.keys(availability).filter(id => availability[id]?.blocked))
+  const waitingTasks = tasks.filter(t => blockedIds.has(t._id))
+  const regularTasks = tasks.filter(t => !consolidatedIds.has(t._id) && !blockedIds.has(t._id))
   const isFresh = (t: Task) => t.status === 'ready' && readyMs(t) > (seen.get(t._id) ?? -Infinity)
   const freshTasks = regularTasks.filter(isFresh)
   const mainRegular = regularTasks.filter(t => !isFresh(t))
@@ -219,6 +234,29 @@ export default function TaskQueue() {
             </div>
           )
         })}
+
+        {/* Waiting on materials — 0-capacity gated tasks, out of the active lane (collapsed). */}
+        {waitingTasks.length > 0 && (
+          <div className="rounded-lg border border-red-200 bg-red-50/60">
+            <button onClick={() => setShowWaiting(s => !s)}
+              className="w-full flex items-center justify-between px-3 py-2 text-sm font-medium text-red-800">
+              <span>⏳ Waiting on materials ({waitingTasks.length})</span>
+              <span className="text-xs">{showWaiting ? '▲ hide' : '▼ show'}</span>
+            </button>
+            {showWaiting && (
+              <div className="px-3 pb-3 space-y-2">
+                {waitingTasks.map(t => (
+                  <div key={t._id} className="rounded-lg bg-white border border-red-200 px-3 py-2">
+                    <div className="text-sm font-medium text-gray-800">{t.jobId?.skuShortLabel || t.jobId?.product}</div>
+                    <div className="text-xs text-red-700 mt-0.5">
+                      Blocked — out of {(availability[t._id]?.shortages ?? []).map(s => s.name).join(', ') || 'required material'}. Supervisor alerted; clears automatically once stock is added.
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-3 pt-1">
