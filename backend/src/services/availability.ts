@@ -2,6 +2,9 @@
 // materials. Pure helpers (below) are unit-tested without a DB; the async orchestrators (Task 3)
 // compose them with the existing on-hand derivations.
 
+// Stock-shortage alarms (low_stock + task_blocked) notify the whole management chain.
+export const STOCK_ALARM_AUDIENCE = ['inventory_manager', 'supervisor', 'ops_manager', 'plant_manager']
+
 // Grain needed to yield `flourTargetKg`, markup form: add the loss fraction (1 − yield) as markup.
 // 0.92 yield → ×1.08 → 1000 kg flour needs 1080 kg grain.
 export function requiredGrainKg(flourTargetKg: number, yieldPct: number): number {

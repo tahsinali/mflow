@@ -1,6 +1,6 @@
 import SystemFlag from '../models/SystemFlag'
 import Organization from '../models/Organization'
-import { scanInventory, ItemStatus } from './availability'
+import { scanInventory, ItemStatus, STOCK_ALARM_AUDIENCE } from './availability'
 import { syncBlockedTaskFlags } from './taskBlocked'
 
 // Procurement shortage sweep: turns scanInventory's per-item status into persisted, self-resolving
@@ -36,7 +36,7 @@ export async function runInventorySweep(orgId: string): Promise<{ raised: number
       } else {
         await SystemFlag.create({
           orgId, type: 'low_stock', severity: 'warning', source: SOURCE,
-          audience: ['inventory_manager', 'plant_manager'], message, payload, createdBy: 'system',
+          audience: STOCK_ALARM_AUDIENCE, message, payload, createdBy: 'system',
         })
         raised++
       }

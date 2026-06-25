@@ -1,7 +1,7 @@
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import SystemFlag from '../models/SystemFlag'
-import { evaluateTask } from './availability'
+import { evaluateTask, STOCK_ALARM_AUDIENCE } from './availability'
 
 // Raises/resolves `task_blocked` SystemFlags for gated packing tasks that currently have zero material
 // capacity (maxUnits === 0 with units still owed). Deduped by payload.taskId; auto-resolves when a
@@ -43,7 +43,7 @@ export async function syncBlockedTaskFlags(orgId: string): Promise<{ raised: num
       } else {
         await SystemFlag.create({
           orgId, type: 'task_blocked', severity: 'warning', source: SOURCE,
-          audience: ['supervisor', 'plant_manager'], message, payload, createdBy: 'system',
+          audience: STOCK_ALARM_AUDIENCE, message, payload, createdBy: 'system',
         })
         raised++
       }
