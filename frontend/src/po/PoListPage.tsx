@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts'
 import { apiGet, apiDelete } from '../api/client'
+import { ChartCard } from './poCharts'
 
-interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null }
+interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null; packSizeGrams?: number | null }
 interface ListPo {
   _id: string; poNumber?: string; clientName?: string; status: string
   dispatchTargetDate?: string | null; poExpiryDate?: string | null; createdAt?: string
@@ -19,8 +19,6 @@ const STATUS_CLS: Record<string, string> = {
   review: 'bg-blue-100 text-blue-700', created: 'bg-green-100 text-green-700',
   expired: 'bg-red-100 text-red-700', completed: 'bg-gray-200 text-gray-600',
 }
-// Distinct, readable palette cycled across SKU slices.
-const COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#0d9488', '#9333ea', '#ca8a04']
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
 
@@ -69,21 +67,26 @@ export default function PoListPage() {
   }
 
   // Consolidate every line across the filtered POs by raw client SKU.
-  const { unitsData, revenueData, totalUnits, totalRevenue, unpricedUnits } = useMemo(() => {
-    const agg = new Map<string, { name: string; units: number; revenue: number; priced: number }>()
+  const { unitsData, revenueData, weightData, totalUnits, totalRevenue, totalWeightKg, unpricedUnits, unweighedUnits } = useMemo(() => {
+    const agg = new Map<string, { name: string; units: number; revenue: number; priced: number; weightKg: number; weighed: number }>()
     for (const po of pos) for (const l of po.lines) {
-      const e = agg.get(l.clientSku) ?? { name: l.shortLabel?.trim() || l.productLabel?.trim() || l.clientSku, units: 0, revenue: 0, priced: 0 }
+      const e = agg.get(l.clientSku) ?? { name: l.shortLabel?.trim() || l.productLabel?.trim() || l.clientSku, units: 0, revenue: 0, priced: 0, weightKg: 0, weighed: 0 }
       e.units += l.qty || 0
       if (typeof l.unitPrice === 'number') { e.revenue += (l.qty || 0) * l.unitPrice; e.priced += l.qty || 0 }
+      // packSizeGrams is grams per unit (chilli 100 g, atta 5000 g) → ÷1000 for kg. Always.
+      if (typeof l.packSizeGrams === 'number' && l.packSizeGrams > 0) { e.weightKg += ((l.qty || 0) * l.packSizeGrams) / 1000; e.weighed += l.qty || 0 }
       agg.set(l.clientSku, e)
     }
     const rows = [...agg.values()]
     return {
       unitsData: rows.filter(r => r.units > 0).map(r => ({ name: r.name, value: r.units })).sort((a, b) => b.value - a.value),
       revenueData: rows.filter(r => r.revenue > 0).map(r => ({ name: r.name, value: Math.round(r.revenue) })).sort((a, b) => b.value - a.value),
+      weightData: rows.filter(r => r.weightKg > 0).map(r => ({ name: r.name, value: Math.round(r.weightKg * 10) / 10 })).sort((a, b) => b.value - a.value),
       totalUnits: rows.reduce((s, r) => s + r.units, 0),
       totalRevenue: rows.reduce((s, r) => s + r.revenue, 0),
+      totalWeightKg: rows.reduce((s, r) => s + r.weightKg, 0),
       unpricedUnits: rows.reduce((s, r) => s + (r.units - r.priced), 0),
+      unweighedUnits: rows.reduce((s, r) => s + (r.units - r.weighed), 0),
     }
   }, [pos])
 
@@ -123,6 +126,7 @@ export default function PoListPage() {
       <div className="bg-white rounded-lg p-3 shadow-sm flex justify-around text-center">
         <div><p className="text-lg font-semibold text-gray-900">{pos.length}</p><p className="text-[11px] text-gray-400">POs</p></div>
         <div><p className="text-lg font-semibold text-gray-900">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">units</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">kg</p></div>
         <div><p className="text-lg font-semibold text-gray-900">{inr(totalRevenue)}</p><p className="text-[11px] text-gray-400">value</p></div>
       </div>
 
@@ -132,6 +136,8 @@ export default function PoListPage() {
           <ChartCard title="By units (SKU mix)" data={unitsData} fmt={v => `${v.toLocaleString('en-IN')} units`} />
           <ChartCard title="By selling value" data={revenueData} fmt={v => inr(v)}
             footer={unpricedUnits > 0 ? `${unpricedUnits.toLocaleString('en-IN')} units have no price — excluded` : undefined} />
+          <ChartCard title="By weight (kg)" data={weightData} fmt={v => `${v.toLocaleString('en-IN')} kg`}
+            footer={unweighedUnits > 0 ? `${unweighedUnits.toLocaleString('en-IN')} units have no pack size — excluded` : undefined} />
         </div>
       )}
 
@@ -159,43 +165,3 @@ export default function PoListPage() {
   )
 }
 
-// Slice labels (product name + share) on the pie itself — replaces the cluttered legend.
-// Tiny slices are skipped so labels don't collide.
-const RAD = Math.PI / 180
-function sliceLabel({ cx, cy, midAngle, outerRadius, name, percent }: any) {
-  if (percent < 0.04) return null
-  const r = outerRadius + 12
-  const x = cx + r * Math.cos(-midAngle * RAD)
-  const y = cy + r * Math.sin(-midAngle * RAD)
-  return (
-    <text x={x} y={y} fill="#374151" fontSize={10} textAnchor={x > cx ? 'start' : 'end'} dominantBaseline="central">
-      {name} {(percent * 100).toFixed(0)}%
-    </text>
-  )
-}
-
-function ChartCard({ title, data, fmt, footer }: {
-  title: string; data: { name: string; value: number }[]; fmt: (v: number) => string; footer?: string
-}) {
-  return (
-    <div className="bg-white rounded-lg p-3 shadow-sm">
-      <p className="text-xs font-medium text-gray-500 mb-1">{title}</p>
-      {data.length === 0 ? (
-        <p className="text-xs text-gray-400 py-8 text-center">No data.</p>
-      ) : (
-        <div>
-          <ResponsiveContainer width="100%" height={300} minHeight={300}>
-            <PieChart>
-              <Pie data={data} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90}
-                paddingAngle={1} label={sliceLabel} labelLine={{ stroke: '#d1d5db' }} isAnimationActive={false}>
-                {data.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-              </Pie>
-              <Tooltip formatter={(v) => fmt(Number(v))} />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-      {footer && <p className="text-[10px] text-amber-600 mt-1">{footer}</p>}
-    </div>
-  )
-}

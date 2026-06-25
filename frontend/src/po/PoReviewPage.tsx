@@ -1,10 +1,59 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost, apiDelete } from '../api/client'
+import { ChartCard } from './poCharts'
+
+const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
+
+// The same three donuts as /po/list, scoped to this one PO and grouped BY SKU (clientSku), so the
+// detailed view matches the list page exactly. Weight = qty × packSizeGrams ÷ 1000 (packSizeGrams is
+// grams — chilli 100 g, atta 5000 g — so the ÷1000 is mandatory). Lines missing a price / pack size
+// can't contribute to value / weight and are reported as excluded.
+function PoMixCharts({ lines }: { lines: Line[] }) {
+  const { unitsData, revenueData, weightData, skuCount, totalUnits, totalRevenue, totalWeightKg, unpricedUnits, unweighedUnits } = useMemo(() => {
+    const agg = new Map<string, { name: string; units: number; revenue: number; priced: number; weightKg: number; weighed: number }>()
+    for (const l of lines) {
+      const e = agg.get(l.clientSku) ?? { name: l.shortLabel?.trim() || l.productLabel?.trim() || l.clientSku, units: 0, revenue: 0, priced: 0, weightKg: 0, weighed: 0 }
+      const qty = Number(l.qty) || 0
+      e.units += qty
+      if (typeof l.unitPrice === 'number') { e.revenue += qty * l.unitPrice; e.priced += qty }
+      if (typeof l.packSizeGrams === 'number' && l.packSizeGrams > 0) { e.weightKg += (qty * l.packSizeGrams) / 1000; e.weighed += qty }
+      agg.set(l.clientSku, e)
+    }
+    const rows = [...agg.values()]
+    return {
+      unitsData: rows.filter(r => r.units > 0).map(r => ({ name: r.name, value: r.units })).sort((a, b) => b.value - a.value),
+      revenueData: rows.filter(r => r.revenue > 0).map(r => ({ name: r.name, value: Math.round(r.revenue) })).sort((a, b) => b.value - a.value),
+      weightData: rows.filter(r => r.weightKg > 0).map(r => ({ name: r.name, value: Math.round(r.weightKg * 10) / 10 })).sort((a, b) => b.value - a.value),
+      skuCount: rows.length,
+      totalUnits: rows.reduce((s, r) => s + r.units, 0),
+      totalRevenue: rows.reduce((s, r) => s + r.revenue, 0),
+      totalWeightKg: rows.reduce((s, r) => s + r.weightKg, 0),
+      unpricedUnits: rows.reduce((s, r) => s + (r.units - r.priced), 0),
+      unweighedUnits: rows.reduce((s, r) => s + (r.units - r.weighed), 0),
+    }
+  }, [lines])
+
+  return (
+    <div className="space-y-3">
+      <div className="bg-white rounded-lg p-3 shadow-sm flex justify-around text-center">
+        <div><p className="text-lg font-semibold text-gray-900">{skuCount.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">SKUs</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">units</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">kg</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{inr(totalRevenue)}</p><p className="text-[11px] text-gray-400">value</p></div>
+      </div>
+      <ChartCard title="By units (SKU mix)" data={unitsData} fmt={v => `${v.toLocaleString('en-IN')} units`} />
+      <ChartCard title="By selling value" data={revenueData} fmt={v => inr(v)}
+        footer={unpricedUnits > 0 ? `${unpricedUnits.toLocaleString('en-IN')} units have no price — excluded` : undefined} />
+      <ChartCard title="By weight (kg)" data={weightData} fmt={v => `${v.toLocaleString('en-IN')} kg`}
+        footer={unweighedUnits > 0 ? `${unweighedUnits.toLocaleString('en-IN')} units have no pack size — excluded` : undefined} />
+    </div>
+  )
+}
 
 interface Line {
   clientSku: string; description?: string; qty: number; unitPrice?: number | null
-  hsn?: string | null; gstRate?: number | null
+  hsn?: string | null; gstRate?: number | null; shortLabel?: string | null
   grainVariety: string | null; productLabel?: string; packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'; productionMode: 'in_house' | 'outsourced' | 'repack'
   isNewSku?: boolean
@@ -91,6 +140,8 @@ export default function PoReviewPage() {
       <p className="text-xs text-gray-400">{d.clientName} · {d.lines.length} lines{created && ' · jobs created'}</p>
 
       {d.rush && <div className="bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-xs text-red-800 font-semibold">⚠ RUSH — dispatch today/tomorrow; upstream stages will clamp to today.</div>}
+
+      <PoMixCharts lines={d.lines} />
 
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
         <p className="text-xs font-medium text-gray-500">Dates (enter both — not read from the PO)</p>

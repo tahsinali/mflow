@@ -161,7 +161,7 @@ router.get('/list', requireAuth, async (req, res) => {
   res.json(drafts.map(d => {
     const lines = (d.get('lines') as any[]).map(l => ({
       clientSku: l.clientSku, productLabel: l.productLabel, shortLabel: shortBySku.get(l.clientSku) ?? null,
-      grainVariety: l.grainVariety, qty: l.qty, unitPrice: l.unitPrice ?? null,
+      grainVariety: l.grainVariety, qty: l.qty, unitPrice: l.unitPrice ?? null, packSizeGrams: l.packSizeGrams ?? null,
     }))
     const totalUnits = lines.reduce((s, l) => s + (l.qty || 0), 0)
     const totalRevenue = lines.reduce((s, l) => s + (l.qty || 0) * (l.unitPrice || 0), 0)
@@ -208,9 +208,16 @@ router.post('/:id/recommend', requireAuth, async (req, res) => {
 
 router.get('/:id', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean()
   if (!draft) return res.status(404).json({ error: 'not_found' })
-  res.json(draft)
+  // Join the curated floor-facing short labels (ClientSkuMapping.shortLabel) keyed by clientSku, so
+  // the detail view's SKU donuts read the same names as /po/list (e.g. "NOICE Sharbati 400g").
+  const lines = (draft.lines as any[]) ?? []
+  const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
+  const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel')
+  const shortBySku = new Map<string, string>()
+  for (const m of maps) { const s = m.get('shortLabel'); if (s) shortBySku.set(m.get('clientSku'), s) }
+  res.json({ ...draft, lines: lines.map(l => ({ ...l, shortLabel: shortBySku.get(l.clientSku) ?? null })) })
 })
 
 // Edit the (untrusted) PO dates entered in review. Scheduling + rush key off dispatchTargetDate;
