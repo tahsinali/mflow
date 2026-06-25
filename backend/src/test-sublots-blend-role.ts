@@ -76,3 +76,66 @@ test('siever + blend job → 403 (siever not allowed for blend)', async () => {
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(403)
   expect(res.body.error).toBe('forbidden')
 })
+
+test('miller + blend job → 200 (PATCH pending SubLot)', async () => {
+  await connectDB()
+  const blendJobId = await seedBlendJob()
+  const SubLot = (await import('./models/SubLot')).default
+  const subLot = await SubLot.create({
+    orgId: ORG, jobId: blendJobId, index: 1,
+    drumCount: 1, quality: 'normal', notes: '',
+    status: 'pending', createdBy: 'seed',
+  })
+  const res = await as(MILLER)
+    .patch(`/api/sublots/${subLot._id}`)
+    .send({ drumCount: 5, quality: 'coarse', notes: 'updated' })
+  expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(200)
+  expect(res.body.drumCount).toBe(5)
+  expect(res.body.quality).toBe('coarse')
+})
+
+test('siever + blend job → 403 (PATCH SubLot)', async () => {
+  await connectDB()
+  const blendJobId = await seedBlendJob()
+  const SubLot = (await import('./models/SubLot')).default
+  const subLot = await SubLot.create({
+    orgId: ORG, jobId: blendJobId, index: 1,
+    drumCount: 1, quality: 'normal', notes: '',
+    status: 'pending', createdBy: 'seed',
+  })
+  const res = await as(SIEVER)
+    .patch(`/api/sublots/${subLot._id}`)
+    .send({ drumCount: 2, quality: 'fine' })
+  expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(403)
+  expect(res.body.error).toBe('forbidden')
+})
+
+test('miller + blend job → 200 (DELETE pending SubLot)', async () => {
+  await connectDB()
+  const blendJobId = await seedBlendJob()
+  const SubLot = (await import('./models/SubLot')).default
+  const subLot = await SubLot.create({
+    orgId: ORG, jobId: blendJobId, index: 1,
+    drumCount: 1, quality: 'normal', notes: '',
+    status: 'pending', createdBy: 'seed',
+  })
+  const res = await as(MILLER)
+    .delete(`/api/sublots/${subLot._id}`)
+  expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(200)
+  expect(res.body.ok).toBe(true)
+})
+
+test('siever + blend job → 403 (DELETE SubLot)', async () => {
+  await connectDB()
+  const blendJobId = await seedBlendJob()
+  const SubLot = (await import('./models/SubLot')).default
+  const subLot = await SubLot.create({
+    orgId: ORG, jobId: blendJobId, index: 1,
+    drumCount: 1, quality: 'normal', notes: '',
+    status: 'pending', createdBy: 'seed',
+  })
+  const res = await as(SIEVER)
+    .delete(`/api/sublots/${subLot._id}`)
+  expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(403)
+  expect(res.body.error).toBe('forbidden')
+})

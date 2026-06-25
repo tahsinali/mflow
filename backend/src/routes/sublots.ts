@@ -58,9 +58,8 @@ router.patch('/:id', requireAuth, async (req, res) => {
     const subLot = await SubLot.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!subLot) return res.status(404).json({ error: 'not_found_or_locked' })
     const job = await ProductionJob.findOne({ _id: subLot.jobId, orgId: res.locals.orgId })
-    const cfg = job
-      ? await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
-      : null
+    if (!job) return res.status(404).json({ error: 'job_not_found' })
+    const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
     const requiredRole = cfg?.productType === 'blend' ? 'miller' : 'siever'
     if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
     if (subLot.status !== 'pending') return res.status(404).json({ error: 'not_found_or_locked' })
@@ -83,9 +82,8 @@ router.delete('/:id', requireAuth, async (req, res) => {
     const subLot = await SubLot.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!subLot) return res.status(404).json({ error: 'not_found_or_locked' })
     const job = await ProductionJob.findOne({ _id: subLot.jobId, orgId: res.locals.orgId })
-    const cfg = job
-      ? await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
-      : null
+    if (!job) return res.status(404).json({ error: 'job_not_found' })
+    const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
     const requiredRole = cfg?.productType === 'blend' ? 'miller' : 'siever'
     if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
     if (subLot.status !== 'pending') return res.status(404).json({ error: 'not_found_or_locked' })
