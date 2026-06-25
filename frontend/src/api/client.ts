@@ -16,7 +16,8 @@ async function getToken(): Promise<string> {
 export async function apiGet<T>(path: string): Promise<T> {
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {
-    headers: { Authorization: `Bearer ${token}` }
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store', // API data is live (e.g. /tasks/availability) — never serve a stale cached GET
   })
   if (!res.ok) throw new Error(await res.text())
   return res.json()
