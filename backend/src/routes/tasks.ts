@@ -50,6 +50,34 @@ async function skillGateError(uid: string, taskType: string): Promise<string | n
 }
 
 // My tasks — ready tasks for my roles, plus in-progress tasks *I* started (+ dispatch for
+// Live material availability for a set of gated packing tasks the queue is showing. Returns, per
+// task, the capacity (maxUnits), units still owed (remaining), a derived `blocked` flag (0 capacity
+// with units owed → goes to the "Waiting on materials" section), and the short inputs. Cheap: only
+// the caller's handful of visible gated tasks.
+router.get('/availability', requireAuth, async (req, res) => {
+  const ids = String(req.query.taskIds ?? '').split(',').map(s => s.trim()).filter(Boolean)
+  if (!ids.length) return res.json({})
+  const tasks = await Task.find({
+    _id: { $in: ids }, orgId: res.locals.orgId, taskType: { $in: [...MATERIAL_GATED] },
+  }).select('jobId taskType').lean()
+  const jobIds = [...new Set(tasks.map(t => String(t.jobId)))]
+  const jobs = jobIds.length
+    ? await ProductionJob.find({ _id: { $in: jobIds } }).select('clientSku targetUnits grainVariety packSizeGrams').lean()
+    : []
+  const jobById = new Map(jobs.map(j => [String(j._id), j]))
+  const out: Record<string, { maxUnits: number; remaining: number; blocked: boolean; shortages: unknown[] }> = {}
+  for (const t of tasks) {
+    const job = jobById.get(String(t.jobId))
+    if (!job) continue
+    const a = await evaluateTask(res.locals.orgId, {
+      _id: job._id, clientSku: job.clientSku as string | null, targetUnits: job.targetUnits as number | null,
+      grainVariety: job.grainVariety as string | null, packSizeGrams: job.packSizeGrams as number | null,
+    }, t.taskType as string)
+    out[String(t._id)] = { maxUnits: a.maxUnits, remaining: a.remaining, blocked: a.maxUnits === 0 && a.remaining > 0, shortages: a.shortages }
+  }
+  res.json(out)
+})
+
 // packer/dispatcher). A task another worker has already started is theirs: it drops off everyone
 // else's list to cut clutter and prevent two people grabbing the same job.
 router.get('/my', requireAuth, async (req, res) => {
