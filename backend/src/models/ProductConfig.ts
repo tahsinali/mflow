@@ -6,6 +6,7 @@ const ProductConfigSchema = new mongoose.Schema({
   productKey: { type: String, required: true },   // grainVariety, e.g. 'ragi'
   kgPerDrum: { type: Number, required: true },
   minStockKg: { type: Number, default: 0 },       // safety-stock floor; projected on-hand below this = "short"
+  yieldPct: { type: Number, default: 0.92 },       // extraction/yield; raw grain required = flour × (1 + (1 − yieldPct))
   psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },
   lotSizeDrums: { type: Number, default: 2 },
   machineFilled: { type: Boolean, default: false }, // WS-6 21b: packed on a filling machine (vs manual) → stamps fill task fillMethod

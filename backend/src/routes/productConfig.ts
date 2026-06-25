@@ -52,11 +52,17 @@ router.post('/:productKey', requireAuth, async (req, res) => {
     minStockKg = Number(req.body.minStockKg)
     if (!Number.isFinite(minStockKg) || minStockKg < 0) return res.status(400).json({ error: 'invalid_value' })
   }
+  // Optional extraction/yield fraction (0–1); only applied when supplied.
+  let yieldPct: number | undefined
+  if (req.body?.yieldPct !== undefined && req.body?.yieldPct !== '') {
+    yieldPct = Number(req.body.yieldPct)
+    if (!Number.isFinite(yieldPct) || yieldPct <= 0 || yieldPct > 1) return res.status(400).json({ error: 'invalid_value' })
+  }
   try {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { kgPerDrum, needsReview: false, updatedBy: res.locals.uid, ...(minStockKg !== undefined ? { minStockKg } : {}) } },
+      { $set: { kgPerDrum, needsReview: false, updatedBy: res.locals.uid, ...(minStockKg !== undefined ? { minStockKg } : {}), ...(yieldPct !== undefined ? { yieldPct } : {}) } },
       { upsert: true }
     )
     await ConfigAuditLog.create({

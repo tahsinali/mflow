@@ -1,6 +1,8 @@
 import { test } from 'vitest'
 import assert from 'assert'
 import { requiredGrainKg, requiredFlourKg, capacityUnits } from './services/availability'
+import ProductConfig from './models/ProductConfig'
+import { connectDB } from './db'
 
 test('requiredGrainKg uses markup form (0.92 yield → ×1.08)', () => {
   assert.equal(requiredGrainKg(1000, 0.92), 1080)
@@ -18,4 +20,10 @@ test('capacityUnits is the binding constraint (floor per input, min across)', ()
   assert.equal(capacityUnits([{ onHand: 5, perUnit: 2 }]), 2)   // floor(5/2)
   assert.equal(capacityUnits([]), 0)
   assert.equal(capacityUnits([{ onHand: 0, perUnit: 1 }]), 0)
+})
+
+test('ProductConfig.yieldPct defaults to 0.92', async () => {
+  await connectDB()
+  const c = await ProductConfig.create({ orgId: 'yp', productKey: 'sharbati', kgPerDrum: 25, updatedBy: 'qa' })
+  assert.equal(c.get('yieldPct'), 0.92)
 })
