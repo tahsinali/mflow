@@ -1,7 +1,8 @@
 import { test } from 'vitest'
 import assert from 'assert'
 import mongoose from 'mongoose'
-import { requiredGrainKg, requiredFlourKg, capacityUnits, evaluateTask } from './services/availability'
+import { requiredGrainKg, requiredFlourKg, capacityUnits, evaluateTask, scanInventory } from './services/availability'
+import ProductionJob from './models/ProductionJob'
 import ProductConfig from './models/ProductConfig'
 import PackingMaterial from './models/PackingMaterial'
 import MaterialBom from './models/MaterialBom'
@@ -66,4 +67,35 @@ test('evaluateTask: fully stocked → maxUnits ≥ remaining, no shortages', asy
   const a = await evaluateTask(orgId, job, 'packer_fill_pouches')
   assert.ok(a.maxUnits >= a.remaining)
   assert.equal(a.shortages.length, 0)
+})
+
+test('scanInventory: packing reactive (≤ amber) + projected (demand > on-hand)', async () => {
+  await connectDB()
+  const orgId = 'scan-pack'
+  const SKU = 'SCAN-1KG'
+  // amber threshold 100, on-hand 50 → reactive. Upcoming job needs 300 → projected.
+  const pouch = await PackingMaterial.create({ orgId, category: 'blank_pouch', name: 'p', tracking: 'derived', amberThreshold: 100, redThreshold: 40, createdBy: 'qa' })
+  await MaterialBom.create({ orgId, productSku: SKU, lines: [{ materialId: pouch._id, qty: 1, isDefault: true }], updatedBy: 'qa' })
+  await MaterialLedger.create({ orgId, materialId: pouch._id, delta: 50, reason: 'stock_in', createdBy: 'qa' })
+  await ProductionJob.create({ orgId, product: 'P', productCategory: 'flour', qty: 300, clientSku: SKU, targetUnits: 300, grainVariety: 'sharbati', packSizeGrams: 1000, deliveryDeadline: new Date(Date.now() + 864e5), createdBy: 'qa' })
+
+  const items = await scanInventory(orgId)
+  const p = items.find(i => i.kind === 'packing' && i.refId === String(pouch._id))
+  assert.ok(p, 'packing item present')
+  assert.equal(p!.onHand, 50)
+  assert.equal(p!.reactiveShort, true)   // 50 ≤ amber 100
+  assert.equal(p!.projectedShort, true)  // demand 300 > 50
+})
+
+test('scanInventory: intermediate flour reactive below minStockKg floor', async () => {
+  await connectDB()
+  const orgId = 'scan-int'
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 25, minStockKg: 100, updatedBy: 'qa' })
+  await StockAdjustment.create({ orgId, grainVariety: 'ragi', deltaKg: 30, reason: 'found_stock', createdBy: 'qa' }) // 30 < 100
+
+  const items = await scanInventory(orgId)
+  const v = items.find(i => i.kind === 'intermediate' && i.refId === 'ragi')
+  assert.ok(v, 'intermediate ragi present')
+  assert.equal(v!.onHand, 30)
+  assert.equal(v!.reactiveShort, true)
 })

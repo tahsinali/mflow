@@ -27,7 +27,13 @@ import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import MaterialLedger from '../models/MaterialLedger'
 import PackTally from '../models/PackTally'
-import { computeOnHand, categoriesForTask } from './materials'
+import RawMaterial from '../models/RawMaterial'
+import RawMaterialLedger from '../models/RawMaterialLedger'
+import ProductionJob from '../models/ProductionJob'
+import ProductConfig from '../models/ProductConfig'
+import Organization from '../models/Organization'
+import { computeOnHand, categoriesForTask, evaluateStatus, expandBomDemand } from './materials'
+import { computeOnHandByMaterial } from './rawStock'
 import { computeStock } from './stock'
 
 export type Shortage = {
@@ -89,4 +95,87 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
     }
   }
   return { maxUnits, remaining, shortages }
+}
+
+export type InventoryKind = 'packing' | 'raw' | 'intermediate'
+export interface ItemStatus {
+  kind: InventoryKind; refId: string; name: string
+  onHand: number; reactiveShort: boolean; projectedShort: boolean
+}
+
+// Portfolio-level shortage scan for the procurement sweep. Per material/variety: reactiveShort =
+// on-hand at/below its reorder threshold (packing/raw) or safety floor (intermediate); projectedShort
+// = committed upcoming-job demand within the horizon exceeds on-hand. Read-only; no persistence here.
+export async function scanInventory(orgId: string): Promise<ItemStatus[]> {
+  const org = await Organization.findOne({ slug: orgId }).lean()
+  const horizonDays = ((org?.settings as { stockHorizonDays?: number } | undefined)?.stockHorizonDays) ?? 3
+  const until = new Date(); until.setDate(until.getDate() + horizonDays)
+
+  const upcoming = await ProductionJob.find({
+    orgId,
+    deliveryDeadline: { $lte: until },
+    status: { $nin: ['completed', 'dispatched', 'cancelled', 'expired'] },
+  }).select('clientSku targetUnits grainVariety packSizeGrams').lean()
+
+  const out: ItemStatus[] = []
+
+  // ── Packing materials ──
+  const [packMats, packDeltas, boms] = await Promise.all([
+    PackingMaterial.find({ orgId, active: true }).select('name amberThreshold redThreshold').lean(),
+    MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+    MaterialBom.find({ orgId }).select('productSku lines').lean(),
+  ])
+  const packOnHand = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
+  const packDemand = expandBomDemand(
+    boms.map(b => ({ sku: b.productSku as string, lines: (b.lines as Array<{ materialId: unknown; qty: number; isDefault: boolean }>).map(l => ({ materialId: String(l.materialId), qty: l.qty, isDefault: l.isDefault })) })),
+    upcoming.filter(j => j.clientSku).map(j => ({ sku: String(j.clientSku), units: Number(j.targetUnits) || 0 })),
+  )
+  for (const m of packMats) {
+    const onHand = packOnHand[String(m._id)] ?? 0
+    out.push({
+      kind: 'packing', refId: String(m._id), name: m.name as string, onHand,
+      reactiveShort: evaluateStatus(onHand, m.amberThreshold as number, m.redThreshold as number) !== 'ok',
+      projectedShort: (packDemand[String(m._id)] ?? 0) > onHand,
+    })
+  }
+
+  // ── Raw materials (grain), reorder thresholds + grain demand by varietyKey ──
+  const [rawMats, rawDeltas] = await Promise.all([
+    RawMaterial.find({ orgId, active: true }).select('name varietyKey amberThreshold redThreshold').lean(),
+    RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+  ])
+  const rawOnHand = computeOnHandByMaterial(rawDeltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
+  // Grain (kg) demanded per variety = Σ requiredGrainKg(job flour target, yield) over upcoming jobs.
+  const cfgs = await ProductConfig.find({ orgId }).select('productKey yieldPct minStockKg').lean()
+  const yieldByVariety = new Map(cfgs.map(c => [String(c.productKey), (c.yieldPct as number) ?? 0.92]))
+  const grainDemandByVariety: Record<string, number> = {}
+  for (const j of upcoming) {
+    const v = j.grainVariety as string | undefined
+    if (!v) continue
+    const flourKg = requiredFlourKg(Number(j.targetUnits) || 0, Number(j.packSizeGrams) || 0)
+    grainDemandByVariety[v] = (grainDemandByVariety[v] ?? 0) + requiredGrainKg(flourKg, yieldByVariety.get(v) ?? 0.92)
+  }
+  for (const m of rawMats) {
+    const onHand = rawOnHand[String(m._id)] ?? 0
+    out.push({
+      kind: 'raw', refId: String(m._id), name: m.name as string, onHand,
+      reactiveShort: evaluateStatus(onHand, m.amberThreshold as number, m.redThreshold as number) !== 'ok',
+      projectedShort: (grainDemandByVariety[String(m.varietyKey)] ?? 0) > onHand,
+    })
+  }
+
+  // ── Intermediate goods (flour) per variety: safety floor (minStockKg) ──
+  const stock = await computeStock(orgId)
+  const minByVariety = new Map(cfgs.map(c => [String(c.productKey), (c.minStockKg as number) ?? 0]))
+  for (const [variety, s] of Object.entries(stock)) {
+    const onHand = s.onHand
+    const floor = minByVariety.get(variety) ?? 0
+    out.push({
+      kind: 'intermediate', refId: variety, name: variety, onHand,
+      reactiveShort: onHand <= floor && floor > 0,
+      projectedShort: false, // projected flour shortfall is surfaced by the existing /stock/alerts banner
+    })
+  }
+
+  return out
 }
