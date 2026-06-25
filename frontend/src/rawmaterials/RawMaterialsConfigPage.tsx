@@ -31,7 +31,7 @@ export default function RawMaterialsConfigPage() {
   const [editForm, setEditForm] = useState<Partial<RawMaterial>>({})
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [reactivateError, setReactivateError] = useState<string | null>(null)
-  const [deactivatedRefs, setDeactivatedRefs] = useState<Record<string, { jobs: number; adjustments: number; blendUses: number }>>({})
+  const [deactivatedRefs, setDeactivatedRefs] = useState<Record<string, { lots: number; ledger: number; configs: number }>>({})
 
   const load = async () => {
     const [r, v, p] = await Promise.all([
@@ -80,7 +80,7 @@ export default function RawMaterialsConfigPage() {
     if (!window.confirm(`Delete "${name}"? If it has any stock or PO history it will be deactivated (hidden but kept for records) instead of removed.`)) return
     setDeleteError(null)
     try {
-      const res = await apiDelete<{ deleted?: boolean; deactivated?: boolean; refs?: { jobs: number; adjustments: number; blendUses: number } }>(`/raw-materials/${id}`)
+      const res = await apiDelete<{ deleted?: boolean; deactivated?: boolean; refs?: { lots: number; ledger: number; configs: number } }>(`/raw-materials/${id}`)
       if (res.deactivated && res.refs) {
         setDeactivatedRefs(prev => ({ ...prev, [id]: res.refs! }))
       }
@@ -184,7 +184,7 @@ export default function RawMaterialsConfigPage() {
                       <div className="mt-1 flex items-center gap-2 flex-wrap">
                         {deactivatedRefs[m._id] ? (
                           <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">
-                            Deactivated — {deactivatedRefs[m._id].jobs} jobs / {deactivatedRefs[m._id].adjustments} adjustments / {deactivatedRefs[m._id].blendUses} blend uses reference it
+                            Deactivated — {deactivatedRefs[m._id].lots} lots · {deactivatedRefs[m._id].ledger} ledger entries · {deactivatedRefs[m._id].configs} product configs
                           </span>
                         ) : (
                           <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">

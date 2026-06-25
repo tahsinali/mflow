@@ -32,7 +32,7 @@ export default function SkuCatalogPage() {
   const [busy, setBusy] = useState<{ id: string; action: 'save' | 'confirm' | 'delete' | 'reactivate' } | null>(null)
   const [savedId, setSavedId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [deactivatedRefs, setDeactivatedRefs] = useState<Record<string, { jobs: number; orders: number }>>({})
+  const [deactivatedRefs, setDeactivatedRefs] = useState<Record<string, { jobs: number; fgLots: number; boms: number }>>({})
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [reactivateError, setReactivateError] = useState<string | null>(null)
 
@@ -71,7 +71,7 @@ export default function SkuCatalogPage() {
     setDeleteError(null)
     setBusy({ id: m._id, action: 'delete' })
     try {
-      const res = await apiDelete<{ deleted?: boolean; deactivated?: boolean; refs?: { jobs: number; orders: number } }>(`/sku-catalog/${m._id}`)
+      const res = await apiDelete<{ deleted?: boolean; deactivated?: boolean; refs?: { jobs: number; fgLots: number; boms: number } }>(`/sku-catalog/${m._id}`)
       if (res.deactivated && res.refs) {
         setDeactivatedRefs(prev => ({ ...prev, [m._id]: res.refs! }))
       }
@@ -122,7 +122,7 @@ export default function SkuCatalogPage() {
           <div className="mt-1 flex items-center gap-2 flex-wrap">
             {deactivatedRefs[m._id] ? (
               <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">
-                Deactivated — {deactivatedRefs[m._id].jobs} jobs / {deactivatedRefs[m._id].orders} orders reference it
+                Deactivated — {deactivatedRefs[m._id].jobs} jobs · {deactivatedRefs[m._id].fgLots} finished-goods lots · {deactivatedRefs[m._id].boms} BOMs
               </span>
             ) : (
               <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">

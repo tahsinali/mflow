@@ -213,7 +213,7 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
   try {
     const orgId = res.locals.orgId
     const [materials, deltas] = await Promise.all([
-      RawMaterial.find({ orgId, active: true, preferredVendorId: { $ne: null } }).lean(),
+      RawMaterial.find({ orgId, active: { $ne: false }, preferredVendorId: { $ne: null } }).lean(),
       RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
     ])
     const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
