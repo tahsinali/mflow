@@ -82,6 +82,34 @@ router.patch('/:id', requireAuth, async (req, res) => {
   }
 })
 
+// Delete a packing material. Hard-deletes only when it has NO history (no ledger movements, and not
+// referenced by any BOM or PO) — i.e. created by mistake. Otherwise deactivates it (active:false),
+// which drops it from active lists and new BOM/PO picks while preserving stock/valuation history.
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const id = req.params.id
+    const orgId = res.locals.orgId
+    const mat = await PackingMaterial.findOne({ _id: id, orgId })
+    if (!mat) return res.status(404).json({ error: 'materials_not_found' })
+    const [ledger, boms, pos] = await Promise.all([
+      MaterialLedger.countDocuments({ orgId, materialId: id }),
+      MaterialBom.countDocuments({ orgId, 'lines.materialId': id }),
+      MaterialPO.countDocuments({ orgId, 'lines.materialId': id }),
+    ])
+    if (ledger + boms + pos === 0) {
+      await PackingMaterial.deleteOne({ _id: id, orgId })
+      return res.json({ ok: true, deleted: true })
+    }
+    mat.set('active', false)
+    await mat.save()
+    res.json({ ok: true, deleted: false, deactivated: true, refs: { ledger, boms, pos } })
+  } catch (err) {
+    console.error('[materials delete]', err)
+    res.status(400).json({ error: 'materials_delete_failed' })
+  }
+})
+
 // Signed-delta manual adjustment of a packing material's on-hand (WS-4 #12). Append-only ledger
 // row, reason ∈ the 5 shared adjustment reasons (stored in note for reporting).
 router.post('/:id/adjust', requireAuth, async (req, res) => {

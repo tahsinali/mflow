@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiPatch, apiPut } from '../api/client'
+import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api/client'
 
 interface Material {
   _id: string
@@ -206,6 +206,24 @@ export default function MaterialsConfigPage() {
       await load()
     } catch (e: unknown) {
       setEditErr(e instanceof Error ? e.message : 'Failed to update material.')
+    } finally {
+      setEditSaving(false)
+    }
+  }
+
+  // Delete a material: the backend hard-deletes it only if unused, else deactivates it (keeps history).
+  const deleteMaterial = async (id: string, name: string) => {
+    if (!window.confirm(`Delete "${name}"? If it has any stock, BOM, or PO history it will be deactivated (hidden but kept for records) instead of removed.`)) return
+    setEditErr(null)
+    setEditSaving(true)
+    try {
+      const res = await apiDelete<{ deleted: boolean; deactivated?: boolean }>(`/materials/${id}`)
+      setEditing(null)
+      setEditForm({})
+      await load()
+      window.alert(res.deleted ? `"${name}" deleted.` : `"${name}" had history, so it was deactivated (removed from active lists, records preserved).`)
+    } catch (e: unknown) {
+      setEditErr(e instanceof Error ? e.message : 'Failed to delete material.')
     } finally {
       setEditSaving(false)
     }
@@ -466,6 +484,13 @@ export default function MaterialsConfigPage() {
                     </button>
                     <button onClick={() => { setEditing(null); setEditForm({}) }} className="border rounded-lg py-2 text-sm">Cancel</button>
                   </div>
+                  <button
+                    onClick={() => deleteMaterial(m._id, m.name)}
+                    disabled={editSaving}
+                    className="w-full border border-red-300 text-red-600 rounded-lg py-2 text-sm disabled:opacity-40"
+                  >
+                    Delete material
+                  </button>
                 </div>
               ) : (
                 <div className="flex justify-between items-start">
