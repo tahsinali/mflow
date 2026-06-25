@@ -6,6 +6,10 @@ import User from '../models/User'
 import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 import { requiredSkillFor, skillMatchesTask } from '../services/skills'
+import { evaluateTask } from '../services/availability'
+
+// Packing steps whose completion is gated on live material capacity (the "0 of N units" block).
+const MATERIAL_GATED = new Set(['packer_fill_pouches', 'packer_code_all_pouches'])
 
 const router = Router()
 
@@ -133,6 +137,20 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
     const gateErr = await skillGateError(res.locals.uid, task.get('taskType'))
     if (gateErr) return res.status(403).json({ error: gateErr })
+    // Material capacity gate: a gated packing task with zero capacity and units still owed cannot be
+    // completed (the "0 of N" block). Derived live from stock; a stocked task passes straight through.
+    if (MATERIAL_GATED.has(task.get('taskType') as string)) {
+      const job = await ProductionJob.findById(task.get('jobId'))
+      if (job) {
+        const avail = await evaluateTask(res.locals.orgId, {
+          _id: job._id, clientSku: job.get('clientSku'), targetUnits: job.get('targetUnits'),
+          grainVariety: job.get('grainVariety'), packSizeGrams: job.get('packSizeGrams'),
+        }, task.get('taskType') as string)
+        if (avail.maxUnits === 0 && avail.remaining > 0) {
+          return res.status(409).json({ error: 'task_blocked_insufficient_material', shortages: avail.shortages })
+        }
+      }
+    }
     const { completedRole, nextRoles } = await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
     res.json({ ok: true, completedRole, nextRoles })
   } catch (err: any) {
