@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiPatch } from '../api/client'
+import { apiGet, apiPost, apiPatch, apiDelete } from '../api/client'
 
 interface RawMaterial {
   _id: string; name: string; varietyKey: string; category: string; unit: string
   unitCost?: number; hsn?: string; gstRate?: number; countryOfOrigin?: string
   preferredVendorId?: string; parLevel: number; amberThreshold: number; redThreshold: number; orderMultiple: number; leadTimeDays: number
+  active?: boolean
 }
 interface Vendor { _id: string; name: string }
 
@@ -28,10 +29,13 @@ export default function RawMaterialsConfigPage() {
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [editForm, setEditForm] = useState<Partial<RawMaterial>>({})
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [reactivateError, setReactivateError] = useState<string | null>(null)
+  const [deactivatedRefs, setDeactivatedRefs] = useState<Record<string, { jobs: number; adjustments: number; blendUses: number }>>({})
 
   const load = async () => {
     const [r, v, p] = await Promise.all([
-      apiGet<{ items: RawMaterial[] }>('/raw-materials'),
+      apiGet<{ items: RawMaterial[] }>('/raw-materials?includeInactive=1'),
       apiGet<{ vendors: Vendor[] }>('/materials/vendors'),
       apiGet<{ productKey: string }[]>('/product-config'),
     ])
@@ -72,12 +76,45 @@ export default function RawMaterialsConfigPage() {
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to update.') }
   }
 
+  const deleteRawMaterial = async (id: string, name: string) => {
+    if (!window.confirm(`Delete "${name}"? If it has any stock or PO history it will be deactivated (hidden but kept for records) instead of removed.`)) return
+    setDeleteError(null)
+    try {
+      const res = await apiDelete<{ deleted?: boolean; deactivated?: boolean; refs?: { jobs: number; adjustments: number; blendUses: number } }>(`/raw-materials/${id}`)
+      if (res.deactivated && res.refs) {
+        setDeactivatedRefs(prev => ({ ...prev, [id]: res.refs! }))
+      }
+      setEditing(null); setEditForm({})
+      await load()
+      if (res.deleted) window.alert(`"${name}" deleted.`)
+    } catch {
+      setDeleteError(`Failed to delete "${name}". Check your permissions or try again.`)
+    }
+  }
+
+  const reactivateRawMaterial = async (id: string, name: string) => {
+    setReactivateError(null)
+    try {
+      await apiPost(`/raw-materials/${id}/reactivate`, {})
+      await load()
+    } catch {
+      setReactivateError(`Failed to reactivate "${name}". Check your permissions or try again.`)
+    }
+  }
+
   const vendorName = (id?: string) => vendors.find(v => v._id === id)?.name ?? '—'
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
       <h1 className="font-semibold text-gray-900">Raw Materials Config</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
+
+      {deleteError && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">{deleteError}</div>
+      )}
+      {reactivateError && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">{reactivateError}</div>
+      )}
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold text-sm">Add raw material</p>
@@ -135,49 +172,80 @@ export default function RawMaterialsConfigPage() {
       {items.length > 0 && (
         <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
           <p className="text-xs font-medium text-gray-500">Configured raw materials</p>
-          {items.map(m => (
-            <div key={m._id} className="py-2 border-t first:border-t-0">
-              {editing === m._id ? (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="text-xs text-gray-500 col-span-3">Name
-                      <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
-                    <label className="text-xs text-gray-500">Unit cost ₹
-                      <input type="number" value={editForm.unitCost ?? 0} onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
-                    <label className="text-xs text-gray-500">HSN
-                      <input value={editForm.hsn ?? ''} onChange={e => setEditForm(f => ({ ...f, hsn: e.target.value }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
-                    <label className="text-xs text-gray-500">GST %
-                      <input type="number" value={editForm.gstRate ?? 0} onChange={e => setEditForm(f => ({ ...f, gstRate: Number(e.target.value) }))}
-                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+          {items.map(m => {
+            const isInactive = m.active === false
+            return (
+              <div key={m._id} className={`py-2 border-t first:border-t-0 ${isInactive ? 'opacity-60' : ''}`}>
+                {/* Inactive: show deactivated banner + reactivate only */}
+                {isInactive ? (
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <p className="text-sm font-medium text-gray-400">{m.name} <span className="text-xs text-gray-400">{m.varietyKey}</span></p>
+                      <div className="mt-1 flex items-center gap-2 flex-wrap">
+                        {deactivatedRefs[m._id] ? (
+                          <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">
+                            Deactivated — {deactivatedRefs[m._id].jobs} jobs / {deactivatedRefs[m._id].adjustments} adjustments / {deactivatedRefs[m._id].blendUses} blend uses reference it
+                          </span>
+                        ) : (
+                          <span className="inline-block rounded bg-gray-100 text-gray-600 text-[10px] font-medium px-1.5 py-0.5">
+                            Deactivated — referenced by existing data
+                          </span>
+                        )}
+                        <button
+                          onClick={() => reactivateRawMaterial(m._id, m.name)}
+                          className="text-xs text-blue-600 font-medium"
+                        >Reactivate</button>
+                      </div>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const).map(k => (
-                      <label key={k} className="text-xs text-gray-500">{THRESHOLD_LABELS[k]}
-                        <input type="number" min={0} value={editForm[k] ?? 0} onChange={e => setEditForm(f => ({ ...f, [k]: Number(e.target.value) }))}
+                ) : editing === m._id ? (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="text-xs text-gray-500 col-span-3">Name
+                        <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
                           className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
-                    ))}
+                      <label className="text-xs text-gray-500">Unit cost ₹
+                        <input type="number" value={editForm.unitCost ?? 0} onChange={e => setEditForm(f => ({ ...f, unitCost: Number(e.target.value) }))}
+                          className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                      <label className="text-xs text-gray-500">HSN
+                        <input value={editForm.hsn ?? ''} onChange={e => setEditForm(f => ({ ...f, hsn: e.target.value }))}
+                          className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                      <label className="text-xs text-gray-500">GST %
+                        <input type="number" value={editForm.gstRate ?? 0} onChange={e => setEditForm(f => ({ ...f, gstRate: Number(e.target.value) }))}
+                          className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'] as const).map(k => (
+                        <label key={k} className="text-xs text-gray-500">{THRESHOLD_LABELS[k]}
+                          <input type="number" min={0} value={editForm[k] ?? 0} onChange={e => setEditForm(f => ({ ...f, [k]: Number(e.target.value) }))}
+                            className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button onClick={() => saveEdit(m._id)} className="bg-blue-600 text-white rounded-lg py-2 text-sm">Save</button>
+                      <button onClick={() => { setEditing(null); setEditForm({}) }} className="border rounded-lg py-2 text-sm">Cancel</button>
+                    </div>
+                    <button
+                      onClick={() => deleteRawMaterial(m._id, m.name)}
+                      className="w-full border border-red-300 text-red-600 rounded-lg py-2 text-sm"
+                    >
+                      Delete raw material
+                    </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => saveEdit(m._id)} className="bg-blue-600 text-white rounded-lg py-2 text-sm">Save</button>
-                    <button onClick={() => { setEditing(null); setEditForm({}) }} className="border rounded-lg py-2 text-sm">Cancel</button>
+                ) : (
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <p className="text-sm font-medium text-gray-900">{m.name} <span className="text-xs text-gray-400">{m.varietyKey}</span></p>
+                      <p className="text-xs text-gray-500">{m.category} · {m.unit}{m.unitCost != null && ` · ₹${m.unitCost}`}{m.gstRate != null && ` · ${m.gstRate}% GST`}{m.hsn && ` · HSN ${m.hsn}`}</p>
+                      <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
+                    </div>
+                    <button onClick={() => { setEditing(m._id); setEditForm({ name: m.name, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
+                      className="text-xs text-blue-600 shrink-0 ml-2">Edit</button>
                   </div>
-                </div>
-              ) : (
-                <div className="flex justify-between items-start">
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">{m.name} <span className="text-xs text-gray-400">{m.varietyKey}</span></p>
-                    <p className="text-xs text-gray-500">{m.category} · {m.unit}{m.unitCost != null && ` · ₹${m.unitCost}`}{m.gstRate != null && ` · ${m.gstRate}% GST`}{m.hsn && ` · HSN ${m.hsn}`}</p>
-                    <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
-                  </div>
-                  <button onClick={() => { setEditing(m._id); setEditForm({ name: m.name, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
-                    className="text-xs text-blue-600 shrink-0 ml-2">Edit</button>
-                </div>
-              )}
-            </div>
-          ))}
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
       {items.length === 0 && <p className="text-sm text-gray-400">No raw materials yet.</p>}
