@@ -7,8 +7,10 @@ import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun
 import { requireAuth } from '../middleware/auth'
 import { requiredSkillFor, skillMatchesTask } from '../services/skills'
 import { evaluateTask } from '../services/availability'
+import { recordCompletionVariance } from '../services/completionVariance'
 
-// Packing steps whose completion is gated on live material capacity (the "0 of N units" block).
+// Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
+// reconciled against target on completion (under/over variance alarm).
 const MATERIAL_GATED = new Set(['packer_fill_pouches', 'packer_code_all_pouches'])
 
 const router = Router()
@@ -139,19 +141,30 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     if (gateErr) return res.status(403).json({ error: gateErr })
     // Material capacity gate: a gated packing task with zero capacity and units still owed cannot be
     // completed (the "0 of N" block). Derived live from stock; a stocked task passes straight through.
-    if (MATERIAL_GATED.has(task.get('taskType') as string)) {
+    const taskType = task.get('taskType') as string
+    let varianceCtx: { jobId: string; target: number; label: string } | null = null
+    if (MATERIAL_GATED.has(taskType)) {
       const job = await ProductionJob.findById(task.get('jobId'))
       if (job) {
         const avail = await evaluateTask(res.locals.orgId, {
           _id: job._id, clientSku: job.get('clientSku'), targetUnits: job.get('targetUnits'),
           grainVariety: job.get('grainVariety'), packSizeGrams: job.get('packSizeGrams'),
-        }, task.get('taskType') as string)
+        }, taskType)
         if (avail.maxUnits === 0 && avail.remaining > 0) {
           return res.status(409).json({ error: 'task_blocked_insufficient_material', shortages: avail.shortages })
+        }
+        varianceCtx = {
+          jobId: String(job._id), target: Number(job.get('targetUnits')) || 0,
+          label: (job.get('shortId') as string) || (job.get('clientSku') as string) || 'job',
         }
       }
     }
     const { completedRole, nextRoles } = await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
+    // Partial/over completions advance the job but raise a variance alarm for management.
+    if (varianceCtx) {
+      await recordCompletionVariance(res.locals.orgId, varianceCtx.jobId, req.params.id as string, taskType, varianceCtx.target, varianceCtx.label)
+        .catch(e => console.error('[completion variance]', e))
+    }
     res.json({ ok: true, completedRole, nextRoles })
   } catch (err: any) {
     console.error('[task complete]', err)

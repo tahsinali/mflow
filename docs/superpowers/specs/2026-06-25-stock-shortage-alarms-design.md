@@ -20,9 +20,19 @@ The real-world pain: **packers regularly don't have the materials to finish a jo
 3. **Yield config** — a per-variety extraction/yield rate that both gates raw-grain availability and tells the miller how much grain to load.
 4. **Keep the floor page clean** — blocked (0-capacity) tasks leave the active lane into a collapsed "Waiting on materials" section; long-term, PO expiry ages out unfinished jobs while preserving fulfillment data.
 
+## Revision (2026-06-25, post-build) — tally-driven completion
+
+After grounding in the real `FillForm` flow, the completion model was refined (supersedes the "stays open / incremental" model below):
+
+- Packers log counts via `/pack-tally` (bulk, usually at the end). On completion the **job advances** with whatever was tallied — partial does **not** keep the task open.
+- Completion is **tally-vs-target**: `tally = target` → Fully Complete (no alarm); `0 < tally < target` → Partially Complete (advances) + **under-variance alarm**; `tally > target` → advances + **over-variance alarm**; `tally = 0` with no capacity → blocked (409).
+- The variance alarm (`completion_variance` SystemFlag, audience = full management chain) is **packing-scoped** here. The user wants this universally across **all** task types — that is a **separate spec** (each task type needs a defined required + actual first).
+- Alarm audiences: `low_stock`, `task_blocked`, `completion_variance` all notify `inventory_manager + supervisor + ops_manager + plant_manager`.
+
 ## Non-goals (explicit)
 
-- **Partial dispatch / job-splitting.** A partial completion keeps the job open with a remainder; the packed portion does **not** flow downstream separately. No backorders, no partial challans/invoices.
+- **Universal completion-variance alarm across all task types** — separate spec (this project does the packing fill/code steps only).
+- **Partial dispatch / job-splitting.** Partial completion advances the job; the unfilled remainder is a recorded fulfilment gap (+ alarm), not separate downstream work. No backorders, no partial challans/invoices.
 - **PO-fulfillment analytics report** (ordered vs shipped %). The data is preserved (see PO expiry below); the report itself is a separate future spec.
 - **Milling completion gate.** Milling is continuous kg, not discrete units, so "0 of N" doesn't apply. Milling gets the yield-based load hint + the procurement alarm only — no completion gate.
 - **Consumable gating.** Consumables remain manual-flag-only, as today.
