@@ -1,6 +1,7 @@
 import SystemFlag from '../models/SystemFlag'
 import Organization from '../models/Organization'
 import { scanInventory, ItemStatus } from './availability'
+import { syncBlockedTaskFlags } from './taskBlocked'
 
 // Procurement shortage sweep: turns scanInventory's per-item status into persisted, self-resolving
 // `low_stock` SystemFlags (one open flag per material/variety, deduped by payload.kind+refId). Owns
@@ -47,6 +48,8 @@ export async function runInventorySweep(orgId: string): Promise<{ raised: number
       resolved++
     }
   }
+  // Same cadence: raise/resolve per-task block alarms for the floor.
+  await syncBlockedTaskFlags(orgId)
   return { raised, resolved }
 }
 
