@@ -24,6 +24,7 @@ const ClientSkuMappingSchema = new mongoose.Schema({
   status: { type: String, enum: ['pending', 'confirmed'], default: 'pending' }, // pending = LLM-proposed
   confirmedBy: { type: String },
   confirmedAt: { type: Date },
+  active: { type: Boolean, default: true }, // false = soft-deleted (deactivated); excluded from active lists
 }, { timestamps: true })
 
 ClientSkuMappingSchema.index({ orgId: 1, clientGstin: 1, clientSku: 1 }, { unique: true })

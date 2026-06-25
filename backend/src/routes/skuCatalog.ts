@@ -1,5 +1,8 @@
 import { Router } from 'express'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import ProductionJob from '../models/ProductionJob'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import MaterialBom from '../models/MaterialBom'
 import { ensureProductConfig } from '../services/skuDetermination'
 import { requireAuth, hasRole } from '../middleware/auth'
 
@@ -9,9 +12,11 @@ const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
 
 // List mappings (optionally filter by status / client). Pending ones surface first.
+// Excludes active:false by default; pass ?includeInactive=1 to return all.
 router.get('/', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const filter: Record<string, unknown> = { orgId: res.locals.orgId }
+  if (!req.query.includeInactive) filter.active = { $ne: false }
   if (req.query.status) filter.status = String(req.query.status)
   if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
   const items = await ClientSkuMapping.find(filter).sort({ status: 1, updatedAt: -1 }).limit(500)
@@ -57,6 +62,53 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
   if (!m) return res.status(404).json({ error: 'not_found' })
   await ensureProductConfig(res.locals.orgId, m.get('grainVariety') ?? null, m.get('productionMode'), res.locals.uid)
   res.json(m)
+})
+
+// Reactivate a previously deactivated SKU mapping (sets active:true).
+router.post('/:id/reactivate', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const m = await ClientSkuMapping.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!m) return res.status(404).json({ error: 'not_found' })
+    m.set('active', true)
+    await m.save()
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[sku-catalog reactivate]', err)
+    res.status(400).json({ error: 'sku_reactivate_failed' })
+  }
+})
+
+// Guarded delete for a SKU mapping. Hard-deletes only when fully unreferenced (no production jobs,
+// no finished-goods lots, and not used as a BOM productSku). Otherwise soft-deactivates (active:false)
+// so it is hidden from active lists while preserving history.
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const id = req.params.id
+    const orgId = res.locals.orgId as string
+    const m = await ClientSkuMapping.findOne({ _id: id, orgId })
+    if (!m) return res.status(404).json({ error: 'not_found' })
+    const clientSku = m.get('clientSku') as string
+
+    const [jobs, fgLots, boms] = await Promise.all([
+      ProductionJob.countDocuments({ orgId, clientSku }),
+      FinishedGoodsLot.countDocuments({ orgId, clientSku }),
+      MaterialBom.countDocuments({ orgId, productSku: clientSku }),
+    ])
+
+    if (jobs + fgLots + boms === 0) {
+      await ClientSkuMapping.deleteOne({ _id: id, orgId })
+      return res.json({ ok: true, deleted: true })
+    }
+
+    m.set('active', false)
+    await m.save()
+    res.json({ ok: true, deleted: false, deactivated: true, refs: { jobs, fgLots, boms } })
+  } catch (err) {
+    console.error('[sku-catalog delete]', err)
+    res.status(400).json({ error: 'sku_delete_failed' })
+  }
 })
 
 export default router
