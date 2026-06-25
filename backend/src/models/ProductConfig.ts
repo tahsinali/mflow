@@ -11,6 +11,7 @@ const ProductConfigSchema = new mongoose.Schema({
   lotSizeDrums: { type: Number, default: 2 },
   machineFilled: { type: Boolean, default: false }, // WS-6 21b: packed on a filling machine (vs manual) → stamps fill task fillMethod
   needsReview: { type: Boolean, default: false },   // true on auto-created stubs until an admin saves real kgPerDrum
+  active: { type: Boolean, default: true },         // false = soft-deleted (still referenced by jobs/adjustments)
   // M5 Slice 4 — product→raw mapping (at most one populated; both absent = in_house single-grain).
   rawMaterialId: { type: mongoose.Schema.Types.ObjectId, ref: 'RawMaterial' }, // repack/outsourced 1:1
   grainRecipe: [{

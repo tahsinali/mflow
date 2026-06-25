@@ -2,6 +2,8 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import ProductConfig from '../models/ProductConfig'
 import RawMaterial from '../models/RawMaterial'
+import ProductionJob from '../models/ProductionJob'
+import StockAdjustment from '../models/StockAdjustment'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { PSD_KEYS } from '../constants/psd'
@@ -10,9 +12,12 @@ const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'quality_manager']   // PSD spec + lot size (quality-owned specs)
 const KG_DRUM_ROLES = ['plant_manager', 'ops_manager']       // kg/drum + needsReview clear (ops-owned, matches SKU-confirm roles)
 
-// List all product configs for the org (bare array — callers include CreateJobPage; shape must not change)
-router.get('/', requireAuth, async (_req, res) => {
-  const configs = await ProductConfig.find({ orgId: res.locals.orgId }).sort({ productKey: 1 })
+// List all product configs for the org (bare array — callers include CreateJobPage; shape must not change).
+// Excludes active:false by default; pass ?includeInactive=1 to return all (e.g. the config admin page).
+router.get('/', requireAuth, async (req, res) => {
+  const query: Record<string, unknown> = { orgId: res.locals.orgId }
+  if (!req.query.includeInactive) query.active = { $ne: false }
+  const configs = await ProductConfig.find(query).sort({ productKey: 1 })
   res.json(configs)
 })
 
@@ -187,6 +192,70 @@ router.post('/:productKey/blend-recipe', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[product-config blend-recipe]', err)
     res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
+// Guarded delete for a product variety. Hard-deletes only when fully unreferenced (no jobs, no stock
+// adjustments, and not used as a blend component). Otherwise soft-deactivates (active:false) so it is
+// hidden from active lists + new job creation while preserving history.
+router.delete('/:productKey', requireAuth, async (req, res) => {
+  if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const productKey = req.params.productKey as string
+    const orgId = res.locals.orgId as string
+    const cfg = await ProductConfig.findOne({ orgId, productKey })
+    if (!cfg) return res.status(404).json({ error: 'not_found' })
+
+    const [jobs, adjustments, blendUses] = await Promise.all([
+      ProductionJob.countDocuments({ orgId, grainVariety: productKey }),
+      StockAdjustment.countDocuments({ orgId, grainVariety: productKey }),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ProductConfig.countDocuments({ orgId, blendRecipe: { $elemMatch: { kind: 'intermediate', ref: productKey } } } as any),
+    ])
+
+    if (jobs + adjustments + blendUses === 0) {
+      await ProductConfig.deleteOne({ orgId, productKey })
+      await ConfigAuditLog.create({
+        orgId, scope: 'product_config', key: productKey,
+        param: 'delete', oldValue: null, newValue: 'hard_deleted',
+        changedBy: (res.locals.displayName || res.locals.uid) as string,
+      })
+      return res.json({ ok: true, deleted: true })
+    }
+
+    cfg.set('active', false)
+    await cfg.save()
+    await ConfigAuditLog.create({
+      orgId, scope: 'product_config', key: productKey,
+      param: 'delete', oldValue: null, newValue: 'deactivated',
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true, deleted: false, deactivated: true, refs: { jobs, adjustments, blendUses } })
+  } catch (err) {
+    console.error('[product-config delete]', err)
+    res.status(400).json({ error: 'config_delete_failed' })
+  }
+})
+
+// Reactivate a previously deactivated variety (sets active:true).
+router.post('/:productKey/reactivate', requireAuth, async (req, res) => {
+  if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const productKey = req.params.productKey as string
+    const orgId = res.locals.orgId as string
+    const cfg = await ProductConfig.findOne({ orgId, productKey })
+    if (!cfg) return res.status(404).json({ error: 'not_found' })
+    cfg.set('active', true)
+    await cfg.save()
+    await ConfigAuditLog.create({
+      orgId, scope: 'product_config', key: productKey,
+      param: 'reactivate', oldValue: false, newValue: true,
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[product-config reactivate]', err)
+    res.status(400).json({ error: 'config_reactivate_failed' })
   }
 })
 
