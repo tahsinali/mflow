@@ -239,12 +239,31 @@ async function applyCompletionEffects(
     // Box & Carton is now the TERMINAL production step (WS-2 #10): mark the job `completed` so it
     // becomes challan-eligible (routes/challans.ts `/eligible` filters on status:'completed').
     // Dispatch + PO finalization + flow-through consumption happen at the Challan dispatch action.
+    // #15: quantity-aware completion. The job still completes on the terminal task (sometimes you
+    // genuinely ship short), but a shortfall is recorded + flagged rather than silently swallowed — and
+    // packedUnits===0 (no carton tally) is the loudest case (it also produces no FG lot below).
+    const targetUnits = Number(job?.get('targetUnits')) || 0
+    const shortfallUnits = targetUnits > 0 ? Math.max(0, targetUnits - packedUnits) : 0
     await ProductionJob.findByIdAndUpdate(task.jobId, {
       packedUnits,
       cartonCount,
       status: 'completed',
+      shortfallUnits,
       ...(packSizeGrams ? { packedTotalKg: (packedUnits * packSizeGrams) / 1000 } : {}),
     })
+    if (shortfallUnits > 0) {
+      try {
+        await emitFlag({
+          orgId: task.orgId, type: 'production_shortfall', severity: packedUnits === 0 ? 'critical' : 'warning',
+          audience: ['plant_manager', 'ops_manager'], source: 'packing',
+          message: packedUnits === 0
+            ? `${job?.get('shortId') ?? 'Job'} cartoned with NO units recorded — target ${targetUnits}. No finished goods were produced.`
+            : `${job?.get('shortId') ?? 'Job'} produced ${packedUnits}/${targetUnits} — ${shortfallUnits} short. Produce the remainder or close the order short.`,
+          payload: { jobId: String(task.jobId), poNumber: job?.get('poNumber') ?? null, targetUnits, packedUnits, shortfallUnits },
+          createdBy: userId,
+        })
+      } catch (err) { console.error('[production_shortfall flag] non-fatal:', err) }
+    }
     // Finished-goods receipt: book the produced units into FG inventory (idempotent per job).
     if (job) {
       try {

@@ -4,6 +4,7 @@ import ProductionJob from '../models/ProductionJob'
 import Equipment from '../models/Equipment'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import SystemFlag from '../models/SystemFlag'
+import PoDraft from '../models/PoDraft'
 import { createTasksForJob, releaseHeldJob } from '../services/taskEngine'
 import { assignShortId } from '../services/shortId'
 import { requireAuth, hasRole } from '../middleware/auth'
@@ -160,6 +161,69 @@ router.post('/:id/release', requireAuth, async (req, res) => {
     }
     console.error('[job release]', err)
     res.status(400).json({ error: 'job_release_failed' })
+  }
+})
+
+// #15: spawn a backorder CHILD job for a completed job's unproduced remainder. We never reopen the
+// completed parent (it may already hold FG lots / challan refs); the remainder is a fresh job linked
+// back via parentJobId, scheduled to the same dispatch deadline, and pushed onto the parent PO so it
+// surfaces on the PO tracker. Managers only.
+router.post('/:id/produce-remainder', requireAuth, async (req, res) => {
+  if (!['plant_manager', 'ops_manager'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const parent = await ProductionJob.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!parent) return res.status(404).json({ error: 'not_found' })
+    if (!['completed', 'dispatched'].includes(parent.get('status') as string)) {
+      return res.status(409).json({ error: 'job_not_completed' })
+    }
+    const shortfall = Number(parent.get('shortfallUnits')) || 0
+    if (shortfall <= 0) return res.status(409).json({ error: 'no_shortfall' })
+    if (parent.get('remainderJobId')) return res.status(409).json({ error: 'remainder_exists' })
+
+    const packG = Number(parent.get('packSizeGrams')) || 0
+    const shortId = await assignShortId(res.locals.orgId, parent.get('grainVariety'))
+    const child = await ProductionJob.create({
+      shortId,
+      orgId: res.locals.orgId,
+      product: parent.get('product'),
+      productCategory: parent.get('productCategory'),
+      qty: packG ? (shortfall * packG) / 1000 : shortfall, unit: parent.get('unit'),
+      priority: parent.get('priority'),
+      deliveryDeadline: parent.get('deliveryDeadline'),
+      clientName: parent.get('clientName'),
+      poNumber: parent.get('poNumber'),
+      clientSku: parent.get('clientSku'),
+      clientGstin: parent.get('clientGstin'),
+      unitSellPrice: parent.get('unitSellPrice') ?? undefined,
+      hsn: parent.get('hsn') ?? undefined,
+      gstRate: parent.get('gstRate') ?? undefined,
+      coo: parent.get('coo'),
+      grainVariety: parent.get('grainVariety'),
+      packSizeGrams: packG, targetUnits: shortfall, packForm: parent.get('packForm'),
+      productionMode: parent.get('productionMode'),
+      outsourced: parent.get('outsourced'),
+      parentJobId: parent._id,
+      createdBy: res.locals.uid,
+    })
+    await createTasksForJob(child._id.toString(), res.locals.orgId, child.get('productCategory') as string)
+    await ProductionJob.findByIdAndUpdate(parent._id, { remainderJobId: child._id })
+    // Surface the child on the parent PO's tracker (buildMonitorRows reads createdJobIds).
+    const poNumber = parent.get('poNumber')
+    if (poNumber) {
+      await PoDraft.findOneAndUpdate(
+        { orgId: res.locals.orgId, poNumber, status: 'created' },
+        { $push: { createdJobIds: child._id } },
+      )
+    }
+    // Resolve the standing shortfall flag for the parent — the remainder is now in production.
+    await SystemFlag.updateMany(
+      { orgId: res.locals.orgId, type: 'production_shortfall', status: { $in: ['open', 'acknowledged'] }, 'payload.jobId': String(parent._id) },
+      { $set: { status: 'resolved', resolvedBy: res.locals.uid, resolvedAt: new Date() } },
+    )
+    res.json({ ok: true, childJobId: child._id, shortId })
+  } catch (err) {
+    console.error('[produce remainder]', err)
+    res.status(400).json({ error: 'produce_remainder_failed' })
   }
 })
 

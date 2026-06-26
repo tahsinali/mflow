@@ -37,7 +37,9 @@ export function stateSignature(tasks: TaskLite[]): string {
 
 export interface MonitorRow {
   _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: Date; riskLevel: RiskLevel
-  jobs: Array<{ jobId: string; variety: string | null; status: string;
+  jobs: Array<{ jobId: string; shortId: string | null; variety: string | null; status: string;
+    targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null;
+    hasRemainder: boolean;
     tasks: Array<{ taskType: string; dueDate: Date | null; status: string; flag: string }> }>
   recommendation: any | null; recommendationStale: boolean
 }
@@ -47,7 +49,7 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
   const rows: MonitorRow[] = []
   for (const po of pos) {
     const jobIds = (po.get('createdJobIds') as any[]) ?? []
-    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status') : []
+    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status shortId targetUnits packedUnits shortfallUnits remainderJobId') : []
     const tasksByJob = new Map<string, any[]>()
     const allTasks: TaskLite[] = []
     for (const job of jobs) {
@@ -62,7 +64,12 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
       _id: String(po._id), poNumber: po.get('poNumber') ?? undefined, clientName: po.get('clientName') ?? undefined,
       dispatchTargetDate: po.get('dispatchTargetDate') ?? undefined, riskLevel: classifyPoRisk(allTasks, now),
       jobs: jobs.map(job => ({
-        jobId: String(job._id), variety: (job.get('grainVariety') as string | null) ?? null, status: job.get('status'),
+        jobId: String(job._id), shortId: (job.get('shortId') as string | null) ?? null,
+        variety: (job.get('grainVariety') as string | null) ?? null, status: job.get('status'),
+        targetUnits: (job.get('targetUnits') as number | null) ?? null,
+        packedUnits: (job.get('packedUnits') as number | null) ?? null,
+        shortfallUnits: (job.get('shortfallUnits') as number | null) ?? null,
+        hasRemainder: !!job.get('remainderJobId'),
         tasks: (tasksByJob.get(String(job._id)) ?? []).map(t => ({
           taskType: t.get('taskType'), dueDate: (t.get('dueDate') as Date) ?? null, status: t.get('status'),
           flag: classifyTask({ status: t.get('status'), dueDate: t.get('dueDate') }, now),

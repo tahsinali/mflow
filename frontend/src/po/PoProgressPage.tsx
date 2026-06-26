@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 
 // Read-only per-active-PO completion view (#16). Reuses the /po/monitor payload (buildMonitorRows)
 // — same per-PO job/task state the monitor uses — and derives a completion % from task statuses.
 interface TaskRow { taskType: string; status: string }
-interface JobRow { jobId: string; variety: string | null; status: string; tasks: TaskRow[] }
+interface JobRow {
+  jobId: string; shortId: string | null; variety: string | null; status: string
+  targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null; hasRemainder: boolean
+  tasks: TaskRow[]
+}
 interface MonitorRow {
   _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; riskLevel: string
   jobs: JobRow[]
@@ -32,11 +37,22 @@ function Bar({ pct, cls }: { pct: number; cls: string }) {
 
 export default function PoProgressPage() {
   const nav = useNavigate()
+  const { user } = useAuth()
+  const isManager = !!user?.roles.some(r => r === 'plant_manager' || r === 'ops_manager')
   const [rows, setRows] = useState<MonitorRow[]>([])
   const [open, setOpen] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
 
-  useEffect(() => { apiGet<MonitorRow[]>('/po/monitor').then(r => { setRows(r); setLoaded(true) }) }, [])
+  const load = () => apiGet<MonitorRow[]>('/po/monitor').then(r => { setRows(r); setLoaded(true) })
+  useEffect(() => { load() }, [])
+
+  const produceRemainder = async (jobId: string) => {
+    setBusy(jobId)
+    try { await apiPost(`/jobs/${jobId}/produce-remainder`); await load() }
+    catch { /* surfaced server-side; keep the view stable */ }
+    finally { setBusy(null) }
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
@@ -69,13 +85,32 @@ export default function PoProgressPage() {
               <div className="pt-1 space-y-2 border-t">
                 {po.jobs.map(j => {
                   const jp = pctOf(j.tasks)
+                  const short = j.shortfallUnits ?? 0
                   return (
                     <div key={j.jobId} className="pt-2 space-y-1">
                       <div className="flex justify-between items-baseline">
-                        <p className="text-xs text-gray-700">{j.variety ?? '—'} · {j.status}</p>
+                        <p className="text-xs text-gray-700">{j.shortId ? `${j.shortId} · ` : ''}{j.variety ?? '—'} · {j.status}</p>
                         <span className="text-[11px] text-gray-500 tabular-nums">{jp}%</span>
                       </div>
                       <Bar pct={jp} cls={risk.bar} />
+                      {short > 0 && (
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+                            SHORT {short} ({j.packedUnits ?? 0}/{j.targetUnits ?? 0})
+                          </span>
+                          {j.hasRemainder ? (
+                            <span className="text-[10px] text-gray-400">remainder job created</span>
+                          ) : isManager ? (
+                            <button
+                              onClick={() => produceRemainder(j.jobId)}
+                              disabled={busy === j.jobId}
+                              className="text-[11px] font-medium text-blue-600 disabled:text-gray-300"
+                            >
+                              {busy === j.jobId ? 'Creating…' : 'Produce remainder →'}
+                            </button>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
                   )
                 })}

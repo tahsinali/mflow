@@ -58,6 +58,12 @@ const ProductionJobSchema = new mongoose.Schema({
   packedUnits: Number,
   cartonCount: Number,
   packedTotalKg: Number,
+  // #15: production shortfall — set at Box & Carton when packedUnits < targetUnits. The remainder can
+  // be produced via a backorder CHILD job (we never reopen this completed job). parentJobId links a
+  // remainder child back to its origin; remainderJobId on the origin guards against double-spawn.
+  shortfallUnits: Number,
+  parentJobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
+  remainderJobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   createdBy: { type: String, required: true },
   holdReason: String,
   heldByTask: { type: mongoose.Schema.Types.ObjectId, ref: 'Task' },
