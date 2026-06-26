@@ -87,7 +87,7 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
   // bad grain-inspection payload can't debit the wrong material). Unknown/closed lots are flagged.
   const declaredLotIds = [...new Set(declared.map(d => d.lotId))]
   const lotDocs = declaredLotIds.length
-    ? await GrainLot.find({ orgId, lotId: { $in: declaredLotIds } }).select('lotId rawMaterialId status').lean()
+    ? await GrainLot.find({ orgId, lotId: { $in: declaredLotIds } }).select('lotId rawMaterialId status receivedAt createdAt').lean()
     : []
   const lotById = new Map(lotDocs.map(l => [l.lotId as string, l]))
   const validDeclared: DeclaredLot[] = []
@@ -103,20 +103,33 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
 
   let debits: Debit[] = []
   if (mapping.kind === 'single' || mapping.kind === 'direct') {
-    // 'single'  = in_house grain, material inferred from the (sole) declared lot.
-    // 'direct'  = in_house grain with an explicit 1:1 product→raw mapping (set in the mapping editor).
-    //             Same debit as single (one declared lot, by milled total); the configured material is
-    //             an advisory cross-check, NOT a gate — we never silently skip the debit (that was the
-    //             2026-06-26 regression where 'direct' fell through and consumed nothing).
-    if (validDeclared.length !== 1) {
-      await flagDiscrepancy(orgId, jobId, userId, `In-house milling consumed ${milledTotalKg} kg but ${validDeclared.length} valid open lot(s) were declared at grain inspection — expected exactly 1. No stock was deducted.`)
+    // 'single' = in_house grain, material inferred from the declared lot(s).
+    // 'direct'  = in_house grain with an explicit 1:1 product→raw mapping (advisory cross-check below).
+    // One OR MORE lots may be declared: when the order needs more than one lot's worth, the QM picks
+    // several. We FIFO-allocate milledTotalKg across them — oldest receipt first, depleting each down
+    // to its remaining before moving on; the last declared lot absorbs any overflow (→ negative +
+    // over-consumption flag below) so a deliberate short-pick is surfaced, never silently swallowed.
+    if (validDeclared.length === 0) {
+      await flagDiscrepancy(orgId, jobId, userId, `In-house milling consumed ${milledTotalKg} kg but no valid open lot was declared at grain inspection. No stock was deducted.`)
       return
     }
-    const d = validDeclared[0]
-    if (mapping.kind === 'direct' && d.rawMaterialId !== mapping.rawMaterialId) {
-      await flagDiscrepancy(orgId, jobId, userId, `Declared lot ${d.lotId} is not the raw material configured for this product — it was deducted as declared; verify the grain actually milled.`)
+    if (mapping.kind === 'direct') {
+      const off = validDeclared.filter(d => d.rawMaterialId !== mapping.rawMaterialId).map(d => d.lotId)
+      if (off.length) await flagDiscrepancy(orgId, jobId, userId, `Declared lot(s) ${off.join(', ')} are not the raw material configured for this product — deducted as declared; verify the grain milled.`)
     }
-    debits = [{ lotId: d.lotId, rawMaterialId: d.rawMaterialId, qty: milledTotalKg }]
+    const receivedAt = (lotId: string) => {
+      const l = lotById.get(lotId) as { receivedAt?: Date; createdAt?: Date } | undefined
+      return new Date((l?.receivedAt ?? l?.createdAt ?? 0) as Date).getTime()
+    }
+    const ordered = [...validDeclared].sort((a, b) => receivedAt(a.lotId) - receivedAt(b.lotId))
+    let left = milledTotalKg
+    for (let i = 0; i < ordered.length && left > 0; i++) {
+      const d = ordered[i]
+      const isLast = i === ordered.length - 1
+      const rem = await lotRemaining(orgId, d.lotId)
+      const take = isLast ? left : Math.max(0, Math.min(left, rem)) // last lot absorbs the overflow
+      if (take > 0) { debits.push({ lotId: d.lotId, rawMaterialId: d.rawMaterialId, qty: take }); left -= take }
+    }
   } else if (mapping.kind === 'blend') {
     // Flag declared lots whose material isn't in the recipe (splitBlend would silently ignore them).
     const recipeMatIds = new Set(mapping.components.map(c => c.rawMaterialId))

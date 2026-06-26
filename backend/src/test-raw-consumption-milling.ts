@@ -47,6 +47,54 @@ test('single-grain in_house: debits the one declared lot by milled total, exhaus
   assert.equal(lot!.status, 'exhausted')
 })
 
+// Helper: a second lot for the SAME material (multi-lot FIFO tests).
+async function seedLotFor(orgId: string, rawMaterialId: any, lotId: string, qty: number, receivedAt: Date) {
+  await GrainLot.create({ orgId, rawMaterialId, lotId, qtyReceived: qty, status: 'open', receivedBy: 'qa', receivedAt })
+  await RawMaterialLedger.create({ orgId, rawMaterialId, lotId, delta: qty, reason: 'receipt', createdBy: 'qa' })
+}
+
+test('single-grain MULTI-LOT: FIFO splits the milled total across declared lots, oldest first', async () => {
+  await connectDB()
+  const orgId = 'qa-c4-fifo'
+  const rm = await RawMaterial.create({ orgId, name: 'ragi', varietyKey: 'ragi', createdBy: 'qa' })
+  await seedLotFor(orgId, rm._id, 'LOT-A', 100, new Date('2026-06-01')) // older
+  await seedLotFor(orgId, rm._id, 'LOT-B', 200, new Date('2026-06-10')) // newer
+  const job = await seedJob(orgId, 'ragi', 250, [
+    { lotId: 'LOT-A', rawMaterialId: String(rm._id) }, { lotId: 'LOT-B', rawMaterialId: String(rm._id) }])
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  const byLot = Object.fromEntries(rows.map(r => [r.lotId, r.delta]))
+  assert.equal(byLot['LOT-A'], -100) // older lot fully drawn first
+  assert.equal(byLot['LOT-B'], -150) // newer lot takes the remainder (250 − 100)
+  const a = await GrainLot.findOne({ orgId, lotId: 'LOT-A' }).lean()
+  const b = await GrainLot.findOne({ orgId, lotId: 'LOT-B' }).lean()
+  assert.equal(a!.status, 'exhausted') // depleted to 0
+  assert.equal(b!.status, 'open')      // 50 kg left
+})
+
+test('single-grain MULTI-LOT: declared lots short of the milled total — last lot goes negative + flags', async () => {
+  await connectDB()
+  const orgId = 'qa-c4-fifo-short'
+  const rm = await RawMaterial.create({ orgId, name: 'ragi', varietyKey: 'ragi', createdBy: 'qa' })
+  await seedLotFor(orgId, rm._id, 'LOT-A', 100, new Date('2026-06-01'))
+  await seedLotFor(orgId, rm._id, 'LOT-B', 200, new Date('2026-06-10'))
+  const job = await seedJob(orgId, 'ragi', 350, [ // 350 > 100 + 200
+    { lotId: 'LOT-A', rawMaterialId: String(rm._id) }, { lotId: 'LOT-B', rawMaterialId: String(rm._id) }])
+  await ProductConfig.create({ orgId, productKey: 'ragi', kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  const byLot = Object.fromEntries(rows.map(r => [r.lotId, r.delta]))
+  assert.equal(byLot['LOT-A'], -100)
+  assert.equal(byLot['LOT-B'], -250) // absorbs the overflow → 200 − 250 = −50 on hand
+  const flag = await SystemFlag.findOne({ orgId, type: 'stock_discrepancy', 'payload.jobId': String(job._id) }).lean()
+  assert.ok(flag, 'expected an over-consumption flag when declared lots fall short')
+})
+
 test('direct mapping (config has rawMaterialId 1:1): in_house single-grain still debits the declared lot', async () => {
   // REGRESSION (2026-06-26): the product→raw mapping editor sets ProductConfig.rawMaterialId, which
   // resolveMapping ranks as 'direct' ABOVE in_house 'single'. consumeInHouseMilling had no 'direct'

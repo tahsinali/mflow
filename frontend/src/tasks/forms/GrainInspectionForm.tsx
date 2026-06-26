@@ -71,6 +71,11 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const fifoLots = [...openLots].sort((a, b) => new Date(a.receivedAt ?? 0).getTime() - new Date(b.receivedAt ?? 0).getTime())
   const estGrainKg = Number(task.jobId?.qty) || 0
   const remainingFor = (lotId: string): number | null => fifoLots.find(l => l.lotId === lotId)?.remaining ?? null
+  // Aggregate across the selected lots: if their combined available kg can't cover the job, prompt the
+  // QM to add another lot (consumption draws them FIFO). Distinct lots only (don't double-count).
+  const selectedRemaining = [...new Set(lotRows.map(r => r.lotId).filter(Boolean))]
+    .reduce((s, id) => s + (remainingFor(id) ?? 0), 0)
+  const shortKg = hasLot && estGrainKg > 0 ? Math.max(0, estGrainKg - selectedRemaining) : 0
 
   const submit = () => {
     if (!ready) return
@@ -136,40 +141,37 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
           <p className="text-xs text-amber-600 mb-1">No open lots available.</p>
         )}
         <div className="space-y-1.5">
-          {lotRows.map((row, idx) => {
-            const rem = row.lotId ? remainingFor(row.lotId) : null
-            const low = rem != null && estGrainKg > 0 && rem < estGrainKg
-            return (
-            <div key={row.id}>
-              <div className="flex items-center gap-2">
-                <select
-                  value={row.lotId}
-                  onChange={e => setLotRowValue(row.id, e.target.value)}
-                  className={`flex-1 border rounded-lg px-2 py-1.5 text-sm bg-white ${low ? 'border-amber-400' : 'border-gray-200'}`}
-                >
-                  <option value="">— select lot (oldest first) —</option>
-                  {fifoLots.map((l, i) => (
-                    <option key={l._id} value={l.lotId}>
-                      {i === 0 ? '▶ ' : ''}{l.lotId} · {l.remaining.toLocaleString()} kg{l.materialName && l.materialName !== '—' ? ` · ${l.materialName}` : ''}{l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
-                    </option>
-                  ))}
-                </select>
-                {lotRows.length > 1 && (
-                  <button type="button" onClick={() => removeLotRow(row.id)}
-                    className="text-gray-400 hover:text-red-500 text-lg leading-none shrink-0">×</button>
-                )}
-                {idx === lotRows.length - 1 && (
-                  <button type="button" onClick={addLotRow}
-                    className="text-green-600 hover:text-green-700 text-lg leading-none shrink-0">+</button>
-                )}
-              </div>
-              {low && (
-                <p className="text-[11px] text-amber-600 mt-0.5">⚠ Only {rem!.toLocaleString()} kg in this lot — this job needs ~{estGrainKg.toLocaleString()} kg. Pick a fuller lot or add another below.</p>
+          {lotRows.map((row, idx) => (
+            <div key={row.id} className="flex items-center gap-2">
+              <select
+                value={row.lotId}
+                onChange={e => setLotRowValue(row.id, e.target.value)}
+                className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+              >
+                <option value="">— select lot (oldest first) —</option>
+                {fifoLots.map((l, i) => (
+                  <option key={l._id} value={l.lotId}>
+                    {i === 0 ? '▶ ' : ''}{l.lotId} · {l.remaining.toLocaleString()} kg{l.materialName && l.materialName !== '—' ? ` · ${l.materialName}` : ''}{l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
+                  </option>
+                ))}
+              </select>
+              {lotRows.length > 1 && (
+                <button type="button" onClick={() => removeLotRow(row.id)}
+                  className="text-gray-400 hover:text-red-500 text-lg leading-none shrink-0">×</button>
+              )}
+              {idx === lotRows.length - 1 && (
+                <button type="button" onClick={addLotRow}
+                  className="text-green-600 hover:text-green-700 text-lg leading-none shrink-0">+</button>
               )}
             </div>
-          )})}
+          ))}
         </div>
-        <p className="text-xs text-gray-400 mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. Single-grain: one lot. Blend: one per component. Unmatched lots are flagged.</p>
+        {shortKg > 0 && (
+          <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mt-1">
+            ⚠ Selected lots total <b>{selectedRemaining.toLocaleString()} kg</b> — this job needs ~<b>{estGrainKg.toLocaleString()} kg</b> ({shortKg.toLocaleString()} kg short). Add another lot with the <b>+</b>.
+          </p>
+        )}
+        <p className="text-xs text-gray-400 mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. Add more than one lot (+) if the order needs it — milling draws them oldest-first.</p>
       </div>
       {result === 'fail' && <p className="text-xs text-red-600">Submitting will quarantine the lot (qc_hold) and halt the chain.</p>}
       {!!result && !hasLot && <p className="text-xs text-amber-600">Select at least one lot milled before submitting.</p>}
