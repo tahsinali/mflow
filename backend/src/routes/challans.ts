@@ -91,9 +91,11 @@ router.patch('/:id', requireAuth, async (req, res) => {
   const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'draft' })
   if (!c) return res.status(404).json({ error: 'not_found' })
   const b = req.body ?? {}
-  for (const f of ['driverName', 'driverPhone', 'truckPlate', 'insuranceNo', 'receiverPhone', 'attn'] as const) {
+  for (const f of ['driverName', 'driverPhone', 'truckPlate', 'insuranceNo', 'receiverPhone', 'attn', 'vehicleStorageNote'] as const) {
     if (typeof b[f] === 'string') c.set(f, b[f].trim())
   }
+  // #6: vehicle storage condition — enum-validated on save.
+  if (b.vehicleStorageCondition === 'ok' || b.vehicleStorageCondition === 'not_ok') c.set('vehicleStorageCondition', b.vehicleStorageCondition)
   if (Array.isArray(b.lines)) {
     const lines = c.get('lines')
     for (const patch of b.lines) {

@@ -18,6 +18,7 @@ interface Grn {
 interface Challan {
   _id: string; clientName?: string; clientGstin?: string; challanNo?: string; invoiceNo?: string
   driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string; attn?: string
+  vehicleStorageCondition?: 'ok' | 'not_ok'; vehicleStorageNote?: string
   status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]; grn?: Grn
   createdAt?: string; dispatchedAt?: string
 }
@@ -47,6 +48,7 @@ export default function ChallanDetailPage() {
       const body = {
         driverName: c.driverName, driverPhone: c.driverPhone, truckPlate: c.truckPlate,
         insuranceNo: c.insuranceNo, receiverPhone: c.receiverPhone, attn: c.attn,
+        vehicleStorageCondition: c.vehicleStorageCondition, vehicleStorageNote: c.vehicleStorageNote,
         lines: c.lines.map((l, index) => ({ index, dispatchedUnits: l.dispatchedUnits, dispatchedCartons: l.dispatchedCartons, unitSellPrice: l.unitSellPrice, hsn: l.hsn, gstRate: l.gstRate })),
       }
       const updated = await apiPatch<Challan>(`/challans/${id}`, body); setC(updated)
@@ -110,6 +112,19 @@ export default function ChallanDetailPage() {
           <input className={inp} value={c.insuranceNo ?? ''} onChange={e => setField('insuranceNo', e.target.value)} placeholder="Insurance no" />
           <input className={inp} value={c.receiverPhone ?? ''} onChange={e => setField('receiverPhone', e.target.value)} placeholder="Receiver phone" />
           <input className={`${inp} col-span-2`} value={c.attn ?? ''} onChange={e => setField('attn', e.target.value)} placeholder="ATTN (consignee contact)" />
+          {/* #6: vehicle storage condition at loading (HACCP) */}
+          <div className="col-span-2 border-t border-gray-100 pt-2">
+            <p className="text-xs font-medium text-gray-600 mb-1">Vehicle storage condition</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setC({ ...c, vehicleStorageCondition: 'ok' })}
+                className={`flex-1 rounded-lg py-1.5 text-sm border ${c.vehicleStorageCondition === 'ok' ? 'bg-green-600 text-white border-green-600' : 'border-gray-200'}`}>OK</button>
+              <button type="button" onClick={() => setC({ ...c, vehicleStorageCondition: 'not_ok' })}
+                className={`flex-1 rounded-lg py-1.5 text-sm border ${c.vehicleStorageCondition === 'not_ok' ? 'bg-red-600 text-white border-red-600' : 'border-gray-200'}`}>Not OK</button>
+            </div>
+            <input className={`${inp} w-full mt-2`} value={c.vehicleStorageNote ?? ''}
+              onChange={e => setField('vehicleStorageNote', e.target.value)}
+              placeholder={c.vehicleStorageCondition === 'not_ok' ? 'Note (what was wrong?)' : 'Notes (optional)'} />
+          </div>
         </div>
       )}
 
