@@ -40,8 +40,22 @@ export interface MonitorRow {
   jobs: Array<{ jobId: string; shortId: string | null; variety: string | null; status: string;
     targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null;
     hasRemainder: boolean;
+    currentTask: { taskType: string; status: string; since: Date | null } | null;
     tasks: Array<{ taskType: string; dueDate: Date | null; status: string; flag: string }> }>
   recommendation: any | null; recommendationStale: boolean
+}
+
+// #9: the job's current open step = the first not-done task in sequence order, plus when it opened
+// (started > became ready > created) so the tracker can show how long it's been sitting.
+export function pickCurrentTask(tasks: any[]): { taskType: string; status: string; since: Date | null } | null {
+  const open = tasks
+    .filter(t => t.get('status') !== 'done')
+    .sort((a, b) => (Number(a.get('sequence')) || 0) - (Number(b.get('sequence')) || 0))
+  if (!open.length) return null
+  // Prefer an in-progress task as "current"; otherwise the earliest not-done (ready/locked/qc_hold).
+  const t = open.find(x => x.get('status') === 'in_progress') ?? open[0]
+  const since = (t.get('startedAt') as Date) ?? (t.get('readyAt') as Date) ?? (t.get('createdAt') as Date) ?? null
+  return { taskType: t.get('taskType'), status: t.get('status'), since }
 }
 
 export async function buildMonitorRows(orgId: string, now: Date = new Date()): Promise<MonitorRow[]> {
@@ -53,7 +67,7 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
     const tasksByJob = new Map<string, any[]>()
     const allTasks: TaskLite[] = []
     for (const job of jobs) {
-      const ts = await Task.find({ jobId: job._id }).select('taskType dueDate status')
+      const ts = await Task.find({ jobId: job._id }).select('taskType dueDate status sequence readyAt startedAt createdAt')
       tasksByJob.set(String(job._id), ts)
       for (const t of ts) allTasks.push({ status: t.get('status'), dueDate: t.get('dueDate') })
     }
@@ -70,6 +84,7 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
         packedUnits: (job.get('packedUnits') as number | null) ?? null,
         shortfallUnits: (job.get('shortfallUnits') as number | null) ?? null,
         hasRemainder: !!job.get('remainderJobId'),
+        currentTask: pickCurrentTask(tasksByJob.get(String(job._id)) ?? []),
         tasks: (tasksByJob.get(String(job._id)) ?? []).map(t => ({
           taskType: t.get('taskType'), dueDate: (t.get('dueDate') as Date) ?? null, status: t.get('status'),
           flag: classifyTask({ status: t.get('status'), dueDate: t.get('dueDate') }, now),

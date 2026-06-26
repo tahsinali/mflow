@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import { TASK_DISPLAY } from '../tasks/TaskCard'
 
 // Read-only per-active-PO completion view (#16). Reuses the /po/monitor payload (buildMonitorRows)
 // — same per-PO job/task state the monitor uses — and derives a completion % from task statuses.
@@ -9,6 +10,7 @@ interface TaskRow { taskType: string; status: string }
 interface JobRow {
   jobId: string; shortId: string | null; variety: string | null; status: string
   targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null; hasRemainder: boolean
+  currentTask: { taskType: string; status: string; since: string | null } | null
   tasks: TaskRow[]
 }
 interface MonitorRow {
@@ -22,6 +24,16 @@ const RISK: Record<string, { label: string; tag: string; bar: string }> = {
   on_track: { label: 'ON TRACK', tag: 'bg-green-100 text-green-700', bar: 'bg-green-500' },
 }
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
+// #9: how long the current open task has been sitting, e.g. "open 2h 15m".
+const ageOf = (since?: string | null) => {
+  if (!since) return 'just opened'
+  const mins = Math.floor((Date.now() - new Date(since).getTime()) / 60000)
+  if (mins < 1) return 'just opened'
+  if (mins < 60) return `open ${mins}m`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `open ${hrs}h ${mins % 60}m`
+  return `open ${Math.floor(hrs / 24)}d ${hrs % 24}h`
+}
 const pctOf = (tasks: TaskRow[]) => {
   if (!tasks.length) return 0
   return Math.round((tasks.filter(t => t.status === 'done').length / tasks.length) * 100)
@@ -89,10 +101,18 @@ export default function PoProgressPage() {
                   return (
                     <div key={j.jobId} className="pt-2 space-y-1">
                       <div className="flex justify-between items-baseline">
-                        <p className="text-xs text-gray-700">{j.shortId ? `${j.shortId} · ` : ''}{j.variety ?? '—'} · {j.status}</p>
+                        <p className="text-xs text-gray-700">{j.shortId ? `${j.shortId} · ` : ''}{j.variety ?? '—'}</p>
                         <span className="text-[11px] text-gray-500 tabular-nums">{jp}%</span>
                       </div>
                       <Bar pct={jp} cls={risk.bar} />
+                      {j.currentTask ? (
+                        <p className="text-[11px] text-gray-500">
+                          ▸ {TASK_DISPLAY[j.currentTask.taskType] ?? j.currentTask.taskType}
+                          <span className="text-gray-400"> · {ageOf(j.currentTask.since)}</span>
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-gray-400">{j.status}</p>
+                      )}
                       {short > 0 && (
                         <div className="flex items-center justify-between gap-2 pt-0.5">
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">
