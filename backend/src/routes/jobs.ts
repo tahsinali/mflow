@@ -6,6 +6,9 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 import SystemFlag from '../models/SystemFlag'
 import PoDraft from '../models/PoDraft'
 import { createTasksForJob, releaseHeldJob } from '../services/taskEngine'
+import { stageJobToStep } from '../demo/stageJob'
+import { workflowFor } from '../workflows/flour'
+import { computeStock } from '../services/stock'
 import { assignShortId } from '../services/shortId'
 import { requireAuth, hasRole } from '../middleware/auth'
 
@@ -206,6 +209,25 @@ router.post('/:id/produce-remainder', requireAuth, async (req, res) => {
       createdBy: res.locals.uid,
     })
     await createTasksForJob(child._id.toString(), res.locals.orgId, child.get('productCategory') as string)
+    // #15: where does the makeup start? If the leftover intermediate flour covers the shortfall — the
+    // shortage was packing-side (pouches ran out, or the shift ended) — skip straight to PACKING so we
+    // don't re-mill grain that was already milled (which would double-consume it); the Fill step then
+    // draws the leftover flour (and waits there via the stock gate if pouches are still short). But if
+    // the FLOUR itself was short, leave the full milling→packing graph so the makeup makes more flour.
+    const variety = parent.get('grainVariety') as string | undefined
+    const needFlourKg = packG > 0 ? (shortfall * packG) / 1000 : 0
+    let flourOnHandKg = Infinity // on any lookup error, fall back to the (common) packing-start path
+    if (variety && needFlourKg > 0) {
+      try { flourOnHandKg = (await computeStock(res.locals.orgId))[variety]?.onHand ?? 0 }
+      catch (err) { console.error('[produce-remainder stock] non-fatal:', err); flourOnHandKg = Infinity }
+    }
+    const flourShort = needFlourKg > 0 && flourOnHandKg < needFlourKg - 0.01
+    const mode = (parent.get('productionMode') as 'in_house' | 'outsourced' | 'repack') ?? 'in_house'
+    const packingEntry = workflowFor(mode).find(t => t.stage === 'packing')?.taskType
+    if (packingEntry && !flourShort) {
+      try { await stageJobToStep(child._id.toString(), packingEntry, 'ready') }
+      catch (err) { console.error('[produce-remainder stage] non-fatal:', err) }
+    }
     await ProductionJob.findByIdAndUpdate(parent._id, { remainderJobId: child._id })
     // Surface the child on the parent PO's tracker (buildMonitorRows reads createdJobIds).
     const poNumber = parent.get('poNumber')
@@ -220,7 +242,7 @@ router.post('/:id/produce-remainder', requireAuth, async (req, res) => {
       { orgId: res.locals.orgId, type: 'production_shortfall', status: { $in: ['open', 'acknowledged'] }, 'payload.jobId': String(parent._id) },
       { $set: { status: 'resolved', resolvedBy: res.locals.uid, resolvedAt: new Date() } },
     )
-    res.json({ ok: true, childJobId: child._id, shortId })
+    res.json({ ok: true, childJobId: child._id, shortId, startStage: flourShort ? 'milling' : 'packing' })
   } catch (err) {
     console.error('[produce remainder]', err)
     res.status(400).json({ error: 'produce_remainder_failed' })
