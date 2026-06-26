@@ -132,7 +132,11 @@ router.get('/my', requireAuth, async (req, res) => {
   res.json(out)
 })
 
-// My completed tasks that can still be reopened (no dependent has started)
+// My completed tasks that show in the "Completed" section. Two kinds:
+//  • in-flight jobs (pending/in_progress): reopenable if no dependent has started.
+//  • the TERMINAL cartoning task of a completed-but-not-yet-dispatched job: surfaced too (#2) so the
+//    last step lands in the Completed section instead of vanishing — but NOT reopenable (FG already
+//    booked). Marked `canReopen:false` so the card hides the Reopen button + shows the challan note.
 router.get('/reopenable', requireAuth, async (req, res) => {
   const { orgId, uid } = res.locals
   const done = await Task.find({ orgId, assignedTo: uid, status: 'done' })
@@ -140,11 +144,20 @@ router.get('/reopenable', requireAuth, async (req, res) => {
   const out = []
   for (const t of done) {
     const job = t.jobId as unknown as { status?: string } | null
-    if (!job || !['pending', 'in_progress'].includes(job.status ?? '')) continue
-    const started = await Task.exists({
-      jobId: t.jobId, dependsOn: t._id, status: { $in: ['in_progress', 'done'] },
-    })
-    if (!started) out.push(t)
+    if (!job) continue
+    const jobStatus = job.status ?? ''
+    const inFlight = ['pending', 'in_progress'].includes(jobStatus)
+    const terminalCompleted = t.taskType === 'packer_box_and_carton' && jobStatus === 'completed'
+    if (!inFlight && !terminalCompleted) continue
+    if (inFlight) {
+      const started = await Task.exists({
+        jobId: t.jobId, dependsOn: t._id, status: { $in: ['in_progress', 'done'] },
+      })
+      if (started) continue
+    }
+    const o = t.toObject() as any
+    o.canReopen = !terminalCompleted
+    out.push(o)
   }
   res.json(out)
 })

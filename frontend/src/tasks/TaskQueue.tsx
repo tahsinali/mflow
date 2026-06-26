@@ -168,11 +168,12 @@ export default function TaskQueue() {
     </div>
   )
 
-  const divider = (label: string) => (
-    <div className="flex items-center gap-2 pt-2 pb-1" key={`divider-${label}`}>
-      <div className="flex-1 border-t border-dashed border-gray-300" />
-      <span className="text-[11px] font-bold uppercase tracking-wide text-gray-400">{label}</span>
-      <div className="flex-1 border-t border-dashed border-gray-300" />
+  // #3: `strong` gives a section (Completed) a more pronounced separation — solid blue rule + chip.
+  const divider = (label: string, strong = false) => (
+    <div className={`flex items-center gap-2 ${strong ? 'pt-4 pb-2' : 'pt-2 pb-1'}`} key={`divider-${label}`}>
+      <div className={`flex-1 border-t ${strong ? 'border-solid border-blue-300' : 'border-dashed border-gray-300'}`} />
+      <span className={`text-[11px] font-bold uppercase tracking-wide ${strong ? 'text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full' : 'text-gray-400'}`}>{label}</span>
+      <div className={`flex-1 border-t ${strong ? 'border-solid border-blue-300' : 'border-dashed border-gray-300'}`} />
     </div>
   )
 
@@ -260,7 +261,7 @@ export default function TaskQueue() {
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-3 pt-1">
-            {divider('Completed')}
+            {divider('Completed', true)}
             {/* Completed runs are labelled by their own TASK TYPE, not the viewer's roles — a
                 multi-role user (e.g. miller+siever) must see "Mill run" vs "Sieve run" correctly,
                 and their completed packer/QM tasks render as normal individual cards, not run-cards. */}
@@ -273,7 +274,8 @@ export default function TaskQueue() {
                 onReopen={() => reopenMerged(run.leadTask._id)} />
             ))}
             {reopenable.filter(t => !MILL_TYPES.has(t.taskType) && !SIEVE_TYPES.has(t.taskType)).map(t => (
-              <TaskCard key={t._id} task={t} reopenable onReopen={() => reopen(t._id)} onComplete={fetchTasks} />
+              <TaskCard key={t._id} task={t} reopenable
+                onReopen={t.canReopen === false ? undefined : () => reopen(t._id)} onComplete={fetchTasks} />
             ))}
           </div>
         )}

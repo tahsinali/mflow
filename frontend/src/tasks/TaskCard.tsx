@@ -108,7 +108,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
   const overdueDays = overdueMs > 0 ? Math.floor(overdueMs / 864e5) : 0
   // Completed/completing cards stay blue (terminal) even if the task was overdue — but the OVERDUE
   // pill below still shows, so the lateness history isn't lost.
-  const bgColor = reopenable || phase !== 'idle' ? '#eff6ff'   // blue-50: completed / completing
+  const bgColor = reopenable || phase !== 'idle' ? '#dbeafe'   // blue-100: completed / completing (#3: darker, easier to spot)
     : lateness === 'very_late' ? '#fef2f2'                     // red-50: very late
     : lateness === 'late' ? '#fffbeb'                          // amber-50: late
     : '#fff'                                                   // white: not started / on-time
@@ -124,8 +124,10 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
       ].filter(Boolean).join(' · ')
     : [
         job.qty != null ? `${job.qty} ${job.unit ?? 'kg'}` : '',
-        job.expiryDate ? `exp ${fmtDate(job.expiryDate)}` : '',
       ].filter(Boolean).join(' · '))
+  // #1/#12: the PO dispatch-by date is the single unifying goal on every card. job.deliveryDeadline
+  // IS the dispatch target (jobs schedule backward from it). Expiry is no longer shown on worker cards.
+  const dispatchBy = job?.deliveryDeadline
 
   const handleStart = async () => {
     setLoading(true)
@@ -230,6 +232,9 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
             )}
             <span className="text-xs text-gray-400">{job?.skuShortLabel || product}{job?.poNumber ? ` · ${job.poNumber}` : ''}</span>
           </div>
+          {dispatchBy && (
+            <p className="text-[11px] font-semibold text-gray-600 mb-0.5">🚚 Ship by {fmtDate(dispatchBy)}</p>
+          )}
           {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
           <p className="font-semibold text-gray-900">{displayName}</p>
           {job?.rushClamped && (
@@ -250,12 +255,18 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
             </span>
           )}
           {reopenable ? (
-            <span className="inline-flex items-center gap-2 mt-1">
-              <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">Completed</span>
-              {onReopen && (
-                <button onClick={onReopen} className="text-xs font-medium text-blue-600">Reopen</button>
+            <>
+              <span className="inline-flex items-center gap-2 mt-1">
+                <span className="text-xs px-2 py-0.5 rounded-full bg-blue-200 text-blue-800">Completed</span>
+                {onReopen && (
+                  <button onClick={onReopen} className="text-xs font-medium text-blue-600">Reopen</button>
+                )}
+              </span>
+              {/* #2: terminal cartoning lands here like any task; the challan handoff is a trimmed line. */}
+              {isTerminal && (
+                <p className="text-[11px] font-medium text-blue-800 mt-1">→ Hand to supervisor for the Challan</p>
               )}
-            </span>
+            </>
           ) : (
             <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
               task.status === 'in_progress' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
