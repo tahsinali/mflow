@@ -210,7 +210,7 @@ export default function TaskQueue() {
         <div className="space-y-2 min-h-[2.5rem]">
           {freshTasks.length === 0
             ? <p className="text-[11px] text-gray-300 text-center py-2.5">New tasks appear here</p>
-            : freshTasks.map(t => <IncomingRibbon key={t._id} task={t} onOpen={() => openRibbon(t)} />)}
+            : freshTasks.map(t => <IncomingRibbon key={t._id} task={t} onOpen={() => openRibbon(t)} onQuickDone={fetchTasks} />)}
         </div>
 
         {/* Consolidated miller/siever runs */}

@@ -1,22 +1,80 @@
+import { useState } from 'react'
 import { TASK_DISPLAY } from './TaskCard'
 import { varietyStyle } from './varietyStyle'
+import { apiPost } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import { getLots } from '../rawmaterials/api'
 import type { Task } from './types'
+
+// Repetitive checks that support a 1-click "Quick Pass" straight from the ribbon (#10). PASS is cheap;
+// a FAIL (or anything non-nominal) must go through the full form (Open). Grain inspection additionally
+// needs a declared lot for raw-stock consumption — quick-pass only when exactly ONE open lot exists,
+// else it falls back to opening the form (never a blind, lot-less pass — that would break consumption).
+const QUICK_PASS = new Set(['qm_trial_psd_check', 'qm_grain_inspection'])
+
+const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : ''
 
 // A freshly-dropped task shows as a thin ribbon in the reserved top slot — never as a full card —
 // so it can't shove the worker's current cards around. "Open" turns it into a real (expanded) card.
-export default function IncomingRibbon({ task, onOpen }: { task: Task; onOpen: () => void }) {
+export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Task; onOpen: () => void; onQuickDone?: () => void }) {
+  const { user } = useAuth()
   const job = task.jobId
   const vs = varietyStyle(job?.grainVariety)
   const label = TASK_DISPLAY[task.taskType] ?? task.taskType
-  // A released task (someone started then handed it back) reads differently from a brand-new one.
   const released = !!task.releasedAt
   const badge = released ? '↩ Task released back to pool' : '⚡ New task dropped!'
+  const isUrgent = job?.priority === 'urgent'
+  const dispatchBy = job?.deliveryDeadline
+  const canQuickPass = QUICK_PASS.has(task.taskType)
+  const [busy, setBusy] = useState(false)
+
+  // Default PASS payloads — marked quickPass so the audit trail distinguishes a one-tap pass from a
+  // full-form pass (lets us spot rubber-stamping later).
+  const quickPayload = async (): Promise<Record<string, unknown> | 'open'> => {
+    if (task.taskType === 'qm_trial_psd_check') {
+      return { result: 'pass', psdConfigured: false, notes: '', method: 'quick_pass', quickPass: true }
+    }
+    // grain inspection: declare the single open lot, else send the operator to the full form.
+    const lots = await getLots('open').then(r => r.items).catch(() => [])
+    if (lots.length !== 1) return 'open'
+    const l = lots[0]
+    return {
+      moisture: null, foreignMatter: null, broken: null, liveInsects: null, weevilled: null,
+      admixture: null, discoloured: null, bulkDensity: null,
+      odour: 'normal', sensory: { mold: false, weevils: false, infestation: false, chalkage: false, brokenKernels: false, tunneling: false },
+      result: 'pass', declaredLots: [{ lotId: l.lotId, rawMaterialId: String(l.rawMaterialId) }],
+      method: 'quick_pass', quickPass: true,
+    }
+  }
+
+  const handleQuickPass = async () => {
+    setBusy(true)
+    try {
+      const payload = await quickPayload()
+      if (payload === 'open') { setBusy(false); onOpen(); return }
+      if (task.status === 'ready') await apiPost(`/tasks/${task._id}/start`, { userName: user?.displayName })
+      await apiPost(`/tasks/${task._id}/complete`, { completionData: payload, userName: user?.displayName })
+      onQuickDone?.()
+    } catch {
+      setBusy(false)
+      onOpen() // anything unexpected → fall back to the full form rather than silently failing
+    }
+  }
+
   return (
     <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5">
       <span className="text-[10px] font-bold uppercase tracking-wide bg-amber-500 text-white rounded-full px-2 py-0.5 whitespace-nowrap">{badge}</span>
+      {isUrgent && <span className="text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white rounded-full px-2 py-0.5 whitespace-nowrap">Urgent</span>}
       <span className="flex-1 min-w-0 truncate text-xs text-gray-700">
         {job?.shortId && <b className="font-mono" style={{ color: vs.idText }}>{job.shortId}</b>}{job?.shortId ? ' · ' : ''}{label}
+        {dispatchBy && <span className="text-gray-400"> · 🚚 {fmtDate(dispatchBy)}</span>}
       </span>
+      {canQuickPass && (
+        <button onClick={handleQuickPass} disabled={busy}
+          className="text-xs font-semibold text-green-700 border border-green-300 bg-white rounded-md px-3 py-1 whitespace-nowrap active:bg-green-100 disabled:opacity-50">
+          {busy ? '…' : '✓ Pass'}
+        </button>
+      )}
       <button onClick={onOpen}
         className="text-xs font-semibold text-amber-800 border border-amber-300 bg-white rounded-md px-3 py-1 whitespace-nowrap active:bg-amber-100">
         Open

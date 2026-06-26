@@ -10,7 +10,7 @@ export interface Task {
   canReopen?: boolean // #2: false for a terminal completed task shown in Completed (no Reopen button)
   releasedAt?: string // set when an owner released this back to the pool — drives the "incomplete task" ribbon
   jobId: {
-    _id: string; product: string; shortId?: string; grainVariety?: string; qty?: number; unit?: string
+    _id: string; product: string; shortId?: string; grainVariety?: string; qty?: number; unit?: string; priority?: 'urgent' | 'normal' | 'low'
     clientName?: string; expiryDate?: string; deliveryDeadline?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
     packingDate?: string; shelfLifeDays?: number; mrp?: number  // batch-code label fields (WS-3)
