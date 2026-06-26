@@ -20,6 +20,15 @@ const STATUS_CLS: Record<string, string> = {
   expired: 'bg-red-100 text-red-700', completed: 'bg-gray-200 text-gray-600',
 }
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
+// Created stamp in IST, e.g. "26 Jun 2026, 1:20 pm" — when the PO entered the system.
+const createdVal = (d?: string | null) => {
+  if (!d) return null
+  const t = new Date(d)
+  if (isNaN(t.getTime())) return null
+  return t.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
+  })
+}
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
 
 export default function PoListPage() {
@@ -155,6 +164,7 @@ export default function PoListPage() {
               </div>
               <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
               <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
+              {createdVal(po.createdAt) && <p className="text-[11px] text-gray-300 mt-0.5">created {createdVal(po.createdAt)}</p>}
             </button>
             <button onClick={() => del(po)} title="Delete PO"
               className="shrink-0 px-3 border-l border-gray-100 text-gray-300 hover:text-red-600 hover:bg-red-50">🗑</button>
