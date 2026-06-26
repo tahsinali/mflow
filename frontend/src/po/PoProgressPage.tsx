@@ -9,10 +9,12 @@ import { TASK_DISPLAY } from '../tasks/TaskCard'
 interface TaskRow { taskType: string; status: string }
 interface JobRow {
   jobId: string; shortId: string | null; variety: string | null; status: string
+  skuLabel: string | null; packSizeGrams: number | null
   targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null; hasRemainder: boolean
   currentTask: { taskType: string; status: string; since: string | null } | null
   tasks: TaskRow[]
 }
+const fmtPack = (g?: number | null) => g == null ? '' : g >= 1000 ? `${g / 1000} kg` : `${g} g`
 interface MonitorRow {
   _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; riskLevel: string
   jobs: JobRow[]
@@ -112,7 +114,7 @@ export default function PoProgressPage() {
                   return (
                     <div key={j.jobId} className="pt-2 space-y-1">
                       <div className="flex justify-between items-baseline">
-                        <p className="text-xs text-gray-700">{j.shortId ? `${j.shortId} · ` : ''}{j.variety ?? '—'}</p>
+                        <p className="text-xs text-gray-700">{j.shortId ? `${j.shortId} · ` : ''}{j.skuLabel ?? j.variety ?? '—'}{j.packSizeGrams ? ` · ${fmtPack(j.packSizeGrams)}` : ''}</p>
                         <span className="text-[11px] text-gray-500 tabular-nums">{jp}%</span>
                       </div>
                       <Bar pct={jp} cls={risk.bar} />

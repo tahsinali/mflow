@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
+import ClientSkuMapping from '../models/ClientSkuMapping'
 import { startOfTodayIST } from './poExpiry'
 
 export type RiskLevel = 'on_track' | 'at_risk' | 'behind'
@@ -38,6 +39,7 @@ export function stateSignature(tasks: TaskLite[]): string {
 export interface MonitorRow {
   _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: Date; riskLevel: RiskLevel
   jobs: Array<{ jobId: string; shortId: string | null; variety: string | null; status: string;
+    skuLabel: string | null; packSizeGrams: number | null;
     targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null;
     hasRemainder: boolean;
     currentTask: { taskType: string; status: string; since: Date | null } | null;
@@ -63,7 +65,12 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
   const rows: MonitorRow[] = []
   for (const po of pos) {
     const jobIds = (po.get('createdJobIds') as any[]) ?? []
-    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status shortId targetUnits packedUnits shortfallUnits remainderJobId') : []
+    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status shortId targetUnits packedUnits shortfallUnits remainderJobId clientSku product packSizeGrams') : []
+    // SKU short label (e.g. "NOICE Sharbati") for the tracker, preferred over the bare grain variety.
+    const skus = [...new Set(jobs.map(j => j.get('clientSku') as string).filter(Boolean))]
+    const skuMaps = skus.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel') : []
+    const labelBySku = new Map<string, string>()
+    for (const m of skuMaps) { const s = m.get('shortLabel'); if (s) labelBySku.set(m.get('clientSku') as string, s as string) }
     const tasksByJob = new Map<string, any[]>()
     const allTasks: TaskLite[] = []
     for (const job of jobs) {
@@ -80,6 +87,8 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
       jobs: jobs.map(job => ({
         jobId: String(job._id), shortId: (job.get('shortId') as string | null) ?? null,
         variety: (job.get('grainVariety') as string | null) ?? null, status: job.get('status'),
+        skuLabel: labelBySku.get(job.get('clientSku') as string) ?? (job.get('product') as string | null) ?? null,
+        packSizeGrams: (job.get('packSizeGrams') as number | null) ?? null,
         targetUnits: (job.get('targetUnits') as number | null) ?? null,
         packedUnits: (job.get('packedUnits') as number | null) ?? null,
         shortfallUnits: (job.get('shortfallUnits') as number | null) ?? null,
