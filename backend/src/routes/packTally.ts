@@ -18,6 +18,14 @@ const PACK_TASK_TYPES = [
   'packer_box_and_carton',
 ]
 
+// Physical-quantity flow: a step can't tally more units than the step it flows from produced.
+// (Only the unambiguous physical links — seal←fill, carton←seal. Code/label↔fill is article-type-
+// dependent and uses the leftover mechanism, so it's intentionally not capped here.)
+const QTY_PREDECESSOR: Record<string, string> = {
+  packer_seal_pouches: 'packer_fill_pouches',
+  packer_box_and_carton: 'packer_seal_pouches',
+}
+
 interface Fields {
   taskType: string
   count: number
@@ -62,6 +70,21 @@ router.post('/', requireAuth, async (req, res) => {
     const jobId = new mongoose.Types.ObjectId(String((req.body as Record<string, unknown>)?.jobId))
     const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
+
+    // Integrity: a downstream packing count can't exceed the upstream physical quantity it flows from
+    // — you can't seal more than you filled, or carton more than you sealed. (The code/label↔fill
+    // links are article-type-dependent and use the leftover mechanism instead, so they're not capped.)
+    const predTask = QTY_PREDECESSOR[fields.taskType]
+    if (predTask) {
+      const sumOf = async (tt: string) => {
+        const rows = await PackTally.find({ orgId: res.locals.orgId, jobId: job._id, taskType: tt }).select('count').lean()
+        return rows.reduce((s, r) => s + (r.count as number), 0)
+      }
+      const [doneSoFar, upstream] = await Promise.all([sumOf(fields.taskType), sumOf(predTask)])
+      if (doneSoFar + fields.count > upstream) {
+        return res.status(400).json({ error: 'exceeds_upstream', cap: upstream, done: doneSoFar, want: fields.count, upstreamTask: predTask })
+      }
+    }
 
     const used = Array.isArray(req.body.materialsUsed) ? req.body.materialsUsed : []
     const allowedCats = categoriesForTask(fields.taskType)

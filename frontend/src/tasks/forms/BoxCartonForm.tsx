@@ -21,6 +21,7 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   const [upc, setUpc] = useState<number | ''>('')
   const [busy, setBusy] = useState(false)
   const [logMore, setLogMore] = useState(false) // reveal the add form again after the target is met
+  const [err, setErr] = useState('')
 
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=packer_box_and_carton`).then(setTallies).catch(() => {})
   useEffect(() => {
@@ -34,13 +35,16 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   const totalUnits = tallies.reduce((s, t) => s + t.count, 0)
   const totalCartons = tallies.reduce((s, t) => s + (t.cartons || 0), 0)
   const totalKg = packG ? (totalUnits * packG) / 1000 : 0
-  const over = target != null && totalUnits > target
-  const targetMet = target != null && totalUnits >= target
-  const barPct = target && target > 0 ? Math.min(100, (totalUnits / target) * 100) : 0
+  // Effective target = the smaller of the job target and what was actually SEALED upstream — can't
+  // carton more than was sealed (backend enforces this too).
+  const effTarget = sealedUnits != null ? Math.min(target ?? sealedUnits, sealedUnits) : target
+  const over = effTarget != null && totalUnits > effTarget
+  const targetMet = effTarget != null && totalUnits >= effTarget
+  const barPct = effTarget && effTarget > 0 ? Math.min(100, (totalUnits / effTarget) * 100) : 0
   // One-tap fast path: once units/carton is entered, if the remaining units divide evenly into
   // whole cartons, offer to log them all at once (the common "carton the rest of the order" case).
   const upcNum = upc === '' ? 0 : Number(upc)
-  const remaining = target != null ? Math.max(0, target - totalUnits) : 0
+  const remaining = effTarget != null ? Math.max(0, effTarget - totalUnits) : 0
   const cleanCartons = upcNum > 0 && remaining > 0 && remaining % upcNum === 0 ? remaining / upcNum : 0
 
   // c/u let the one-tap "Carton all remaining" path supply the figures directly. Units/carton stays
@@ -51,12 +55,20 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
     if (cn <= 0 || un <= 0) return
     setBusy(true)
     try {
+      setErr('')
       await apiPost('/pack-tally', {
         jobId, taskType: 'packer_box_and_carton',
         count: cn * un, cartons: cn, unitsPerCarton: un, loggedByName: name,
       })
       setCartons(''); await load()
-    } catch (e) { console.error(e) } finally { setBusy(false) }
+    } catch (e) {
+      let msg = 'Could not log — try again.'
+      try {
+        const j = JSON.parse((e as Error).message)
+        if (j.error === 'exceeds_upstream') msg = `Can't carton ${cn * un} — only ${j.cap} sealed and ${j.done} already cartoned (${Math.max(0, j.cap - j.done)} left).`
+      } catch { /* non-JSON */ }
+      setErr(msg)
+    } finally { setBusy(false) }
   }
   const del = async (id: string) => {
     setBusy(true)
@@ -66,11 +78,11 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   return (
     <div className="space-y-3 mt-2">
       <div className="bg-white rounded-lg p-3 shadow-sm">
-        {target != null && (
+        {effTarget != null && (
           <>
             <div className="flex justify-between text-xs text-gray-600 mb-1">
-              <span>Cartoned <b className="text-gray-900">{totalUnits.toLocaleString()}</b> of {target.toLocaleString()} units</span>
-              <span className={over ? 'text-amber-700 font-medium' : 'text-gray-500'}>{over ? `over by ${totalUnits - target}` : `${target - totalUnits} to go`}</span>
+              <span>Cartoned <b className="text-gray-900">{totalUnits.toLocaleString()}</b> of {effTarget.toLocaleString()} units</span>
+              <span className={over ? 'text-amber-700 font-medium' : 'text-gray-500'}>{over ? `over by ${totalUnits - effTarget}` : `${effTarget - totalUnits} to go`}</span>
             </div>
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden"><div className={`h-full ${over ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} /></div>
           </>
@@ -97,14 +109,14 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
 
       {targetMet && !logMore ? (
         <div className="bg-white rounded-lg p-3 shadow-sm flex items-center justify-between">
-          <span className="text-sm font-medium text-green-700">✓ All {target!.toLocaleString()} units cartoned</span>
+          <span className="text-sm font-medium text-green-700">✓ All {effTarget!.toLocaleString()} units cartoned</span>
           <button type="button" onClick={() => setLogMore(true)} className="text-xs text-blue-600 underline">Log more</button>
         </div>
       ) : (
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
         <div className="grid grid-cols-2 gap-2">
-          <label className="block text-xs font-medium text-gray-600">Cartons<input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="block text-xs font-medium text-gray-600">Units / carton<input type="number" min="1" value={upc} onChange={e => setUpc(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
+          <label className="block text-xs font-medium text-gray-600">Cartons<input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
         </div>
         {cleanCartons > 0 && (
           <button type="button" onClick={() => add(user?.displayName || 'Unknown', cleanCartons, upcNum)}
@@ -121,7 +133,8 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
       </div>
       )}
 
-      <button onClick={() => { if (!confirmOnTargetMismatch(totalUnits, target)) return; onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' }) }} disabled={loading}
+      {err && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
+      <button onClick={() => { if (!confirmOnTargetMismatch(totalUnits, effTarget)) return; onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' }) }} disabled={loading}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Cartoning'}
       </button>

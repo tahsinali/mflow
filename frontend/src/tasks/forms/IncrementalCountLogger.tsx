@@ -15,6 +15,10 @@ interface Props {
   onTotalChange?: (total: number) => void
   productSku?: string
   categories?: string[]
+  // When set, this step can't exceed the upstream step's produced total (seal≤filled, carton≤sealed).
+  // The effective target becomes min(job target, upstream total) and is reported via onTargetChange.
+  upstreamTaskType?: string
+  onTargetChange?: (effTarget: number | null) => void
 }
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -24,12 +28,14 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hou
 // PackTally so progress survives reloads and the intermittent (hourly) logging cadence.
 // When productSku is provided, pre-fills materialsUsed from the BOM default and lets the
 // packer swap a picked item. Also exposes a "Waste labels" control (records misprint waste).
-export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange, productSku, categories }: Props) {
+export default function IncrementalCountLogger({ jobId, taskType, target, onTotalChange, productSku, categories, upstreamTaskType, onTargetChange }: Props) {
   const { user } = useAuth()
   const [tallies, setTallies] = useState<Tally[]>([])
   const [count, setCount] = useState<number | ''>('')
   const [busy, setBusy] = useState(false)
   const [logMore, setLogMore] = useState(false) // reveal the count form after the target is met (over-runs/corrections)
+  const [upstreamTotal, setUpstreamTotal] = useState<number | null>(null)
+  const [err, setErr] = useState('')
 
   // Material tracking state (only used when productSku is provided)
   const [materialsUsed, setMaterialsUsed] = useState<MaterialUsed[]>([])
@@ -61,6 +67,21 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const total = tallies.reduce((s, t) => s + t.count, 0)
   useEffect(() => { onTotalChange?.(total) }, [total]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Upstream cap (seal≤filled, carton≤sealed): fetch the upstream step's produced total.
+  useEffect(() => {
+    if (!upstreamTaskType) { setUpstreamTotal(null); return }
+    apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=${upstreamTaskType}`)
+      .then(rows => setUpstreamTotal(rows.reduce((s, r) => s + r.count, 0)))
+      .catch(() => setUpstreamTotal(null))
+  }, [jobId, upstreamTaskType])
+
+  // Effective target = the smaller of the job target and what the previous step actually produced.
+  const effTarget = (upstreamTaskType != null && upstreamTotal != null)
+    ? Math.min(target ?? upstreamTotal, upstreamTotal)
+    : target
+  const cappedByUpstream = upstreamTotal != null && effTarget != null && (target == null || effTarget < target)
+  useEffect(() => { onTargetChange?.(effTarget) }, [effTarget]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Default the waste target to this SKU's back label (then front label, then first BOM item).
   useEffect(() => {
     if (scrapMaterialId || materialsUsed.length === 0 || materialCatalog.length === 0) return
@@ -76,7 +97,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const add = async (name: string, explicitCount?: number) => {
     const n = explicitCount ?? (count === '' ? 0 : Number(count))
     if (!Number.isFinite(n) || n <= 0) return
-    setBusy(true)
+    setBusy(true); setErr('')
     try {
       const body: Record<string, unknown> = { jobId, taskType, count: n, loggedByName: name }
       if (productSku && materialsUsed.length > 0) body.materialsUsed = materialsUsed
@@ -84,7 +105,15 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
       setCount('')
       await load()
     }
-    catch (e) { console.error(e) } finally { setBusy(false) }
+    catch (e) {
+      // Surface the upstream-cap guard (can't log more than the previous step produced).
+      let msg = 'Could not log — try again.'
+      try {
+        const j = JSON.parse((e as Error).message)
+        if (j.error === 'exceeds_upstream') msg = `Can't log ${n} — only ${j.cap} produced upstream and ${j.done} already logged here (${Math.max(0, j.cap - j.done)} left).`
+      } catch { /* non-JSON */ }
+      setErr(msg)
+    } finally { setBusy(false) }
   }
   const del = async (id: string) => {
     setBusy(true)
@@ -100,28 +129,32 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
     } catch (e) { console.error(e) } finally { setScrapBusy(false) }
   }
 
-  const over = target != null && total > target
-  const targetMet = target != null && total >= target
-  const remaining = target != null ? Math.max(0, target - total) : 0
-  const barPct = target && target > 0 ? Math.min(100, (total / target) * 100) : 0
+  const over = effTarget != null && total > effTarget
+  const targetMet = effTarget != null && total >= effTarget
+  const remaining = effTarget != null ? Math.max(0, effTarget - total) : 0
+  const barPct = effTarget && effTarget > 0 ? Math.min(100, (total / effTarget) * 100) : 0
 
   return (
     <div className="space-y-3">
-      {target != null ? (
+      {effTarget != null ? (
         <div className="bg-white rounded-lg p-3 shadow-sm">
           <div className="flex justify-between text-xs text-gray-600 mb-1">
-            <span>Logged <b className="text-gray-900">{total.toLocaleString()}</b> of {target.toLocaleString()} units</span>
+            <span>Logged <b className="text-gray-900">{total.toLocaleString()}</b> of {effTarget.toLocaleString()} units</span>
             <span className={over ? 'text-amber-700 font-medium' : 'text-gray-500'}>
-              {over ? `over by ${total - target}` : `${target - total} to go`}
+              {over ? `over by ${total - effTarget}` : `${effTarget - total} to go`}
             </span>
           </div>
           <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
             <div className={`h-full ${over ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${barPct}%` }} />
           </div>
+          {cappedByUpstream && (
+            <p className="text-[11px] text-amber-600 mt-1">Capped at {upstreamTotal!.toLocaleString()} — the previous step only produced that many.</p>
+          )}
         </div>
       ) : (
         <p className="text-xs text-gray-400">No unit target set for this job.</p>
       )}
+      {err && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
 
       {tallies.length > 0 && (
         <div className="space-y-1">
@@ -138,7 +171,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         // Target reached — hide the add form (showing it once everything's logged is confusing).
         // A small escape hatch remains for over-runs/corrections.
         <div className="bg-white rounded-lg p-3 shadow-sm flex items-center justify-between">
-          <span className="text-sm font-medium text-green-700">✓ All {target!.toLocaleString()} units logged</span>
+          <span className="text-sm font-medium text-green-700">✓ All {effTarget!.toLocaleString()} units logged</span>
           <button type="button" onClick={() => setLogMore(true)} className="text-xs text-blue-600 underline">Log more</button>
         </div>
       ) : (
