@@ -79,13 +79,24 @@ export default function PoProgressPage() {
         const total = allTasks.length
         const done = allTasks.filter(t => t.status === 'done').length
         const pct = pctOf(allTasks)
+        // PO-level partial-fulfilment flag: any job short of target. Orange = still needs a makeup
+        // (click in to produce remainder); muted once a makeup child has been spawned.
+        const anyPartial = po.jobs.some(j => (j.shortfallUnits ?? 0) > 0)
+        const needsMakeup = po.jobs.some(j => (j.shortfallUnits ?? 0) > 0 && !j.hasRemainder)
         return (
           <div key={po._id} className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-            <div className="flex justify-between items-baseline">
+            <div className="flex justify-between items-baseline gap-2">
               <button onClick={() => setOpen(open === po._id ? null : po._id)} className="text-sm font-medium text-gray-900 text-left">
                 {po.poNumber || '(no PO#)'} <span className="text-gray-400">▾</span>
               </button>
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.tag}`}>{risk.label}</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {anyPartial && (
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${needsMakeup ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-500'}`}>
+                    {needsMakeup ? 'PARTIAL ⚠' : 'PARTIAL · More jobs created'}
+                  </span>
+                )}
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.tag}`}>{risk.label}</span>
+              </div>
             </div>
             <p className="text-xs text-gray-400">{po.clientName} · dispatch by {dateVal(po.dispatchTargetDate)}</p>
             <div className="flex items-center gap-2">

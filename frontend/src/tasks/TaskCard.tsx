@@ -204,7 +204,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
 
   return (
     <div style={{
-      transition: 'opacity 2.25s ease, transform 2.25s ease',
+      transition: 'opacity 1s ease, transform 1s ease',
       opacity: entered ? 1 : 0,
       transform: entered ? 'none' : 'translateY(-8px)',
     }}>
@@ -245,6 +245,10 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
           )}
           {job?.productionMode === 'repack' && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">REPACK</span>
+          )}
+          {/* #15: a makeup/backorder child produced for a PO's unfulfilled remainder. */}
+          {job?.parentJobId && (
+            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">PARTIAL PO MAKEUP</span>
           )}
           {/* OVERDUE persists on completed cards too — the lateness history shouldn't vanish. */}
           {lateness !== 'none' && (

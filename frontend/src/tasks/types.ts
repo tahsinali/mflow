@@ -20,6 +20,7 @@ export interface Task {
     skuMrp?: number  // #13: per-SKU master MRP, pre-fills the release-batch-code form
     milledTotalKg?: number
     packedUnits?: number; cartonCount?: number; packedTotalKg?: number
+    parentJobId?: string  // #15: set on a backorder/makeup child spawned for a PO's unproduced remainder
     rushClamped?: boolean
     outsourced?: boolean
     productionMode?: 'in_house' | 'outsourced' | 'repack'
