@@ -35,7 +35,7 @@ export const TASK_DISPLAY: Record<string, string> = {
   siever_clean_sieve_post_run: 'Post-Run Sieve Clean',
   qm_qc_gate_1: 'QC Gate 1',
   qm_release_batch_code: 'Release Batch Code',
-  packer_print_sample_pouches: 'Print & Photograph Sample',
+  packer_print_sample_pouches: 'Ask QM to verify Batch Code',
   qm_review_batch_code_photo: 'Review Batch Code Photo',
   packer_code_all_pouches: 'Apply Batch Code',
   packer_apply_labels: 'Apply Labels',
@@ -204,14 +204,14 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
 
   return (
     <div style={{
-      transition: 'opacity 3s ease, transform 3s ease',
+      transition: 'opacity 2.25s ease, transform 2.25s ease',
       opacity: entered ? 1 : 0,
       transform: entered ? 'none' : 'translateY(-8px)',
     }}>
     <div className="border-l-4 rounded-lg p-4 shadow-sm" style={{
       borderLeftColor: vs.bar,
       overflow: 'hidden',
-      transition: 'max-height .45s ease, opacity .35s ease, margin .45s ease, padding .45s ease, background-color .3s ease',
+      transition: 'max-height .34s ease, opacity .26s ease, margin .34s ease, padding .34s ease, background-color .23s ease',
       maxHeight: phase === 'removing' ? 0 : 1000,
       opacity: phase === 'removing' ? 0 : 1,
       backgroundColor: bgColor,

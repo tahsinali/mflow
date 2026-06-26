@@ -7,11 +7,17 @@ import { useAuth } from '../auth/AuthContext'
 import { getLots } from '../rawmaterials/api'
 import type { Task } from './types'
 
-// Repetitive checks that support a 1-click "Quick Pass" straight from the ribbon (#10). PASS is cheap;
-// a FAIL (or anything non-nominal) must go through the full form (Open). Grain inspection additionally
-// needs a declared lot for raw-stock consumption — quick-pass only when exactly ONE open lot exists,
-// else it falls back to opening the form (never a blind, lot-less pass — that would break consumption).
-const QUICK_PASS = new Set(['qm_trial_psd_check', 'qm_grain_inspection'])
+// Repetitive checks that support a 1-click action straight from the ribbon (#10). PASS/approve is
+// cheap; a FAIL (or anything non-nominal) must go through the full form (Open). Each maps to its own
+// button label. Grain inspection additionally needs a declared lot for raw-stock consumption —
+// quick-pass only when exactly ONE open lot exists, else it falls back to opening the form (never a
+// blind, lot-less pass — that would break consumption).
+const QUICK_PASS: Record<string, string> = {
+  qm_trial_psd_check: '✓ Pass',
+  qm_grain_inspection: '✓ Pass',
+  packer_print_sample_pouches: '✓ Send to QM',   // packer asks the QM to verify the batch code
+  qm_review_batch_code_photo: '✓ Approve',       // QM one-tap approve (fail → full form)
+}
 
 const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : ''
 
@@ -29,7 +35,8 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
   const badgeTitle = released ? 'Task released back to pool' : 'New task dropped'
   const isUrgent = job?.priority === 'urgent'
   const dispatchBy = job?.deliveryDeadline
-  const canQuickPass = QUICK_PASS.has(task.taskType)
+  const quickLabel = QUICK_PASS[task.taskType]
+  const canQuickPass = !!quickLabel
   const [busy, setBusy] = useState(false)
 
   // Default PASS payloads — marked quickPass so the audit trail distinguishes a one-tap pass from a
@@ -37,6 +44,11 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
   const quickPayload = async (): Promise<Record<string, unknown> | 'open'> => {
     if (task.taskType === 'qm_trial_psd_check') {
       return { result: 'pass', psdConfigured: false, notes: '', method: 'quick_pass', quickPass: true }
+    }
+    // Print-sample handoff ("ask QM to verify") + QM batch-code approval — no data/gating, just a
+    // marked one-tap completion (quickPass:true keeps it distinguishable in the audit trail).
+    if (task.taskType === 'packer_print_sample_pouches' || task.taskType === 'qm_review_batch_code_photo') {
+      return { result: 'pass', method: 'quick_pass', quickPass: true }
     }
     // grain inspection: declare the single open lot, else send the operator to the full form.
     const lots = await getLots('open').then(r => r.items).catch(() => [])
@@ -80,7 +92,7 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
       {canQuickPass && (
         <button onClick={handleQuickPass} disabled={busy}
           className="text-xs font-semibold text-green-700 border border-green-300 bg-white rounded-md px-3 py-1 whitespace-nowrap active:bg-green-100 disabled:opacity-50">
-          {busy ? '…' : '✓ Pass'}
+          {busy ? '…' : quickLabel}
         </button>
       )}
       <button onClick={onOpen}
