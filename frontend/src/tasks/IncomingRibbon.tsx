@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Zap, RotateCcw } from 'lucide-react'
 import { TASK_DISPLAY } from './TaskCard'
 import { varietyStyle } from './varietyStyle'
 import { apiPost } from '../api/client'
@@ -22,7 +23,10 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
   const vs = varietyStyle(job?.grainVariety)
   const label = TASK_DISPLAY[task.taskType] ?? task.taskType
   const released = !!task.releasedAt
-  const badge = released ? '↩ Task released back to pool' : '⚡ New task dropped!'
+  // Icon-only badge — frees horizontal space for the urgent pill + ship date + Quick Pass, especially
+  // on mobile. A crisp glowing/pulsing lightning bolt for a new drop (↩ for a released task); full
+  // text on hover. No background blob — the bolt itself is the signal.
+  const badgeTitle = released ? 'Task released back to pool' : 'New task dropped'
   const isUrgent = job?.priority === 'urgent'
   const dispatchBy = job?.deliveryDeadline
   const canQuickPass = QUICK_PASS.has(task.taskType)
@@ -63,7 +67,11 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
 
   return (
     <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5">
-      <span className="text-[10px] font-bold uppercase tracking-wide bg-amber-500 text-white rounded-full px-2 py-0.5 whitespace-nowrap">{badge}</span>
+      <span title={badgeTitle} aria-label={badgeTitle} className="shrink-0 flex items-center">
+        {released
+          ? <RotateCcw className="w-4 h-4 text-gray-400" />
+          : <Zap className="w-5 h-5 animate-pulse" strokeWidth={2} style={{ color: '#1e90ff', filter: 'drop-shadow(0 0 4px rgba(30,144,255,0.9))' }} />}
+      </span>
       {isUrgent && <span className="text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white rounded-full px-2 py-0.5 whitespace-nowrap">Urgent</span>}
       <span className="flex-1 min-w-0 truncate text-xs text-gray-700">
         {job?.shortId && <b className="font-mono" style={{ color: vs.idText }}>{job.shortId}</b>}{job?.shortId ? ' · ' : ''}{label}
