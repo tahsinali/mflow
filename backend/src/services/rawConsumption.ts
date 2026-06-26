@@ -102,12 +102,21 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
   }
 
   let debits: Debit[] = []
-  if (mapping.kind === 'single') {
+  if (mapping.kind === 'single' || mapping.kind === 'direct') {
+    // 'single'  = in_house grain, material inferred from the (sole) declared lot.
+    // 'direct'  = in_house grain with an explicit 1:1 product→raw mapping (set in the mapping editor).
+    //             Same debit as single (one declared lot, by milled total); the configured material is
+    //             an advisory cross-check, NOT a gate — we never silently skip the debit (that was the
+    //             2026-06-26 regression where 'direct' fell through and consumed nothing).
     if (validDeclared.length !== 1) {
       await flagDiscrepancy(orgId, jobId, userId, `In-house milling consumed ${milledTotalKg} kg but ${validDeclared.length} valid open lot(s) were declared at grain inspection — expected exactly 1. No stock was deducted.`)
       return
     }
-    debits = [{ lotId: validDeclared[0].lotId, rawMaterialId: validDeclared[0].rawMaterialId, qty: milledTotalKg }]
+    const d = validDeclared[0]
+    if (mapping.kind === 'direct' && d.rawMaterialId !== mapping.rawMaterialId) {
+      await flagDiscrepancy(orgId, jobId, userId, `Declared lot ${d.lotId} is not the raw material configured for this product — it was deducted as declared; verify the grain actually milled.`)
+    }
+    debits = [{ lotId: d.lotId, rawMaterialId: d.rawMaterialId, qty: milledTotalKg }]
   } else if (mapping.kind === 'blend') {
     // Flag declared lots whose material isn't in the recipe (splitBlend would silently ignore them).
     const recipeMatIds = new Set(mapping.components.map(c => c.rawMaterialId))
@@ -121,7 +130,7 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
       await flagDiscrepancy(orgId, jobId, userId, `Blend milling: no lot declared for material(s) ${r.missing.join(', ')} — those portions were not deducted.`)
     }
   } else {
-    return // direct / unconfigured → Slice 4b
+    return // unconfigured → no mapping to debit against
   }
 
   for (const d of debits) {
@@ -141,6 +150,20 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
       await flagDiscrepancy(orgId, jobId, userId, `Lot ${lotId} over-consumed by ${Math.abs(remaining)} kg — on-hand is negative. Verify declared lots / milled quantity.`)
     }
   }
+}
+
+// Defense-in-depth (2026-06-26): an in_house job that milled grain but reached dispatch with NO
+// consumption ledger row means raw stock silently never moved — the failure mode that let the
+// 'direct'-mapping bug hide. Flag it LOUDLY at dispatch rather than auto-consuming (a silent self-heal
+// would just re-hide a broken milling-time consume). Only fires for in_house jobs that actually milled.
+export async function reconcileInHouseConsumption(orgId: string, jobId: string, userId: string): Promise<void> {
+  const job = await ProductionJob.findOne({ _id: jobId, orgId }).select('milledTotalKg productionMode').lean()
+  if (!job || (job.productionMode as string) !== 'in_house') return
+  const milled = Number(job.milledTotalKg)
+  if (!Number.isFinite(milled) || milled <= 0) return
+  const consumed = await RawMaterialLedger.exists({ orgId, jobId, reason: 'consumption' })
+  if (consumed) return
+  await flagDiscrepancy(orgId, String(jobId), userId, `In-house job milled ${milled} kg but dispatched with NO grain consumption recorded — raw stock was not deducted. Check the product→raw mapping + declared lot, then backfill.`)
 }
 
 // ── Slice 4b: repack/outsourced flow-through consumption ──────────────────────────────────────────

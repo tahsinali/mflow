@@ -47,6 +47,46 @@ test('single-grain in_house: debits the one declared lot by milled total, exhaus
   assert.equal(lot!.status, 'exhausted')
 })
 
+test('direct mapping (config has rawMaterialId 1:1): in_house single-grain still debits the declared lot', async () => {
+  // REGRESSION (2026-06-26): the product→raw mapping editor sets ProductConfig.rawMaterialId, which
+  // resolveMapping ranks as 'direct' ABOVE in_house 'single'. consumeInHouseMilling had no 'direct'
+  // branch and returned silently — so every in_house variety with a configured 1:1 mapping (sharbati,
+  // ragi, jowar, …) stopped consuming grain, with no flag. This locks 'direct' to consume.
+  await connectDB()
+  const orgId = 'qa-c4-direct'
+  const rmId = await seedLot(orgId, 'sharbati', 'GRN-SH-1', 300)
+  const job = await seedJob(orgId, 'sharbati', 214, [{ lotId: 'GRN-SH-1', rawMaterialId: String(rmId) }])
+  await ProductConfig.create({ orgId, productKey: 'sharbati', rawMaterialId: rmId, kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].delta, -214)
+  assert.equal(rows[0].lotId, 'GRN-SH-1')
+  assert.equal(String(rows[0].rawMaterialId), String(rmId))
+})
+
+test('direct mapping: declared lot whose material ≠ configured material is debited but flagged (advisory)', async () => {
+  await connectDB()
+  const orgId = 'qa-c4-direct-mismatch'
+  const configuredRm = await seedLot(orgId, 'sharbati', 'GRN-SH-CFG', 1) // configured material
+  const declaredRm = await seedLot(orgId, 'lokwan', 'GRN-LOK-1', 300)    // actually-used material
+  const job = await seedJob(orgId, 'sharbati', 100, [{ lotId: 'GRN-LOK-1', rawMaterialId: String(declaredRm) }])
+  await ProductConfig.create({ orgId, productKey: 'sharbati', rawMaterialId: configuredRm, kgPerDrum: 70, updatedBy: 'qa' })
+
+  await consumeInHouseMilling(orgId, String(job._id), 'qa')
+
+  // Inventory accuracy first: the declared lot IS debited (never silently skipped) …
+  const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].lotId, 'GRN-LOK-1')
+  assert.equal(rows[0].delta, -100)
+  // … but the material mismatch raises an advisory discrepancy flag.
+  const flag = await SystemFlag.findOne({ orgId, type: 'stock_discrepancy', 'payload.jobId': String(job._id) }).lean()
+  assert.ok(flag, 'expected an advisory discrepancy flag for the material mismatch')
+})
+
 test('idempotent: a second call writes no new consumption rows', async () => {
   await connectDB()
   const orgId = 'qa-c4-idem'

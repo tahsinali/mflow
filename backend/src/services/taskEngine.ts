@@ -8,7 +8,7 @@ import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { expectedMinutesFor, loadDurationOverrides } from './durations'
 import { maybeCompletePo } from './poExpiry'
-import { consumeInHouseMilling, consumeReceivedLot, findOrCreateRawMaterialForVariety } from './rawConsumption'
+import { consumeInHouseMilling, consumeReceivedLot, findOrCreateRawMaterialForVariety, reconcileInHouseConsumption } from './rawConsumption'
 import { recordInwarding } from './rawInwarding'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
@@ -200,6 +200,8 @@ export async function completeDispatchTask(orgId: string, jobId: string, userId:
   // The Challan dispatch action skips applyCompletionEffects, so fire outsourced flow-through
   // consumption here too (idempotent — no double-debit if the task path already ran). Non-fatal.
   try { await consumeReceivedLot(orgId, jobId, userId) } catch (err) { console.error('[consumeReceivedLot:challan] non-fatal:', err) }
+  // Defense-in-depth: surface any in_house job that dispatched without recording grain consumption.
+  try { await reconcileInHouseConsumption(orgId, jobId, userId) } catch (err) { console.error('[reconcileInHouseConsumption] non-fatal:', err) }
 }
 
 // Mongoose document type for a Task (inferred from the model's query results).
