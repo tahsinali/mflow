@@ -24,7 +24,9 @@ export default function ReleaseBatchCodeForm({ task, onSubmit, loading }: TaskFo
   const [batchCode, setBatchCode] = useState(priorStr(bag, 'batchCode'))
   const [packingDate, setPackingDate] = useState(priorStr(bag, 'packingDate') || dateOnly(job?.packingDate) || today)
   const [shelfLifeDays, setShelfLifeDays] = useState<number | ''>(priorNum(bag, 'shelfLifeDays') || (job?.shelfLifeDays ?? ''))
-  const [mrp, setMrp] = useState<number | ''>(priorNum(bag, 'mrp'))
+  // #13: pre-fill MRP from the per-SKU price master (job.skuMrp, joined in /tasks/my) so QM doesn't
+  // re-type it; falls back to a prior edited value or the job's own mrp. Editable for one-off overrides.
+  const [mrp, setMrp] = useState<number | ''>(priorNum(bag, 'mrp') || (job?.skuMrp ?? job?.mrp ?? ''))
 
   const expiryDate = packingDate && shelfLifeDays !== '' && shelfLifeDays > 0
     ? addDays(packingDate, Number(shelfLifeDays)) : ''

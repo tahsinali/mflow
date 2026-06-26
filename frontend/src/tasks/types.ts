@@ -16,6 +16,7 @@ export interface Task {
     clientSku?: string
     poNumber?: string  // originating PO number, shown on cards to disambiguate jobs
     skuShortLabel?: string  // curated short name from ClientSkuMapping; preferred over `product` on cards
+    skuMrp?: number  // #13: per-SKU master MRP, pre-fills the release-batch-code form
     milledTotalKg?: number
     packedUnits?: number; cartonCount?: number; packedTotalKg?: number
     rushClamped?: boolean

@@ -24,12 +24,17 @@ const DISPATCH_ROLES = ['packer', 'dispatcher']
 export async function withSkuShortLabel(orgId: string, tasks: any[]): Promise<any[]> {
   const skus = [...new Set(tasks.map(t => t.jobId?.clientSku).filter(Boolean))]
   if (!skus.length) return tasks.map(t => t.toObject())
-  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel')
+  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp')
   const bySku = new Map<string, string>()
-  for (const m of maps) { const s = m.get('shortLabel'); if (s) bySku.set(m.get('clientSku'), s) }
+  const mrpBySku = new Map<string, number>()
+  for (const m of maps) {
+    const s = m.get('shortLabel'); if (s) bySku.set(m.get('clientSku'), s)
+    const mr = m.get('mrp'); if (mr != null) mrpBySku.set(m.get('clientSku'), Number(mr)) // #13: pre-fill release MRP
+  }
   return tasks.map(t => {
     const o = t.toObject()
     if (o.jobId?.clientSku && bySku.has(o.jobId.clientSku)) o.jobId.skuShortLabel = bySku.get(o.jobId.clientSku)
+    if (o.jobId?.clientSku && mrpBySku.has(o.jobId.clientSku)) o.jobId.skuMrp = mrpBySku.get(o.jobId.clientSku)
     return o
   })
 }
