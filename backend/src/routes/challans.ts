@@ -10,7 +10,7 @@ import { recordDispatch } from '../services/finishedGoods'
 import { streamChallanPdf } from '../services/challanPdf'
 import { streamInvoicePdf } from '../services/invoicePdf'
 import { parseGrnPdf } from '../services/grnParse'
-import { reconcile, challanDispatchedValue } from '../services/grnReconcile'
+import { reconcile, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
 import { pdfHash } from '../services/poDedup'
 
 const router = Router()
@@ -238,7 +238,8 @@ router.post('/:id/grn', requireAuth, async (req, res) => {
     }
     const lite = c.get('lines').map((l: any) => ({ clientSku: l.clientSku, batchCode: l.batchCode,
       dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 }))
-    const recon = reconcile(lite, parsed.lines.map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty })), c.get('gstMode') ?? 'inter')
+    // Per-client match strategy: NOICE/Moksh GRNs use their own lot numbers → match on SKU only.
+    const recon = reconcile(lite, parsed.lines.map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty })), c.get('gstMode') ?? 'inter', grnMatchStrategy(c.get('clientGstin')))
     c.set({ grn: { uploadedAt: new Date(), fileHash, parsedLines: parsed.lines, reconciliation: recon },
             status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled' })
     await c.save()

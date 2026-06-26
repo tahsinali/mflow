@@ -16,12 +16,24 @@ export function challanDispatchedValue(lines: ChallanLineLite[], mode: 'intra' |
   return r2(lines.reduce((s, ln) => s + lineValue(ln.dispatchedUnits, ln.unitSellPrice, ln.gstRate, mode), 0))
 }
 
-// Match GRN lines to challan lines by clientSku (+ batchCode when both present); classify qty + value.
-export function reconcile(lines: ChallanLineLite[], grn: GrnLineLite[], mode: 'intra' | 'inter') {
+export type GrnMatchBy = 'sku' | 'sku_batch'
+
+// Per-client GRN match strategy. Default is strict SKU **+ batch code**. Some clients' GRNs carry
+// their OWN lot numbers, which never match our internal batch codes — for them we match on the
+// item/SKU code ALONE. NOICE / Moksh (GSTIN 29AAPCM0407K1Z7) is SKU-only; FirstClub & others stay
+// strict until their own rules are written.
+const SKU_ONLY_GSTINS = new Set<string>(['29AAPCM0407K1Z7']) // NOICE / Moksh Enterprises
+export function grnMatchStrategy(clientGstin?: string | null): GrnMatchBy {
+  return clientGstin && SKU_ONLY_GSTINS.has(clientGstin) ? 'sku' : 'sku_batch'
+}
+
+// Match GRN lines to challan lines by clientSku (+ batchCode when both present, unless matchBy='sku');
+// classify qty + value.
+export function reconcile(lines: ChallanLineLite[], grn: GrnLineLite[], mode: 'intra' | 'inter', matchBy: GrnMatchBy = 'sku_batch') {
   const used = new Set<number>()
   const out = lines.map((ln, i) => {
     const gi = grn.findIndex((g, j) => !used.has(j) && g.clientSku === ln.clientSku &&
-      (!ln.batchCode || !g.batchCode || g.batchCode === ln.batchCode))
+      (matchBy === 'sku' || !ln.batchCode || !g.batchCode || g.batchCode === ln.batchCode))
     const received = gi >= 0 ? (used.add(gi), grn[gi].receivedQty) : 0
     let qtyStatus: 'match' | 'short' | 'excess' | 'not_received'
     if (received === 0) qtyStatus = 'not_received'
