@@ -54,8 +54,11 @@ export const flourWorkflow: TaskTemplate[] = [
   // dep is silently dropped at wiring time, so fill waits on whatever remains — the correct behavior.
   { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'packer_apply_labels', 'qm_flour_moisture_test'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
   { taskType: 'packer_seal_pouches', roleRequired: 'packer', sequence: 24, dependsOn: ['packer_fill_pouches'], displayName: 'Seal Pouches', stage: 'packing' },
-  { taskType: 'qm_metal_detection', roleRequired: 'quality_manager', sequence: 25, dependsOn: ['packer_seal_pouches'], displayName: 'Metal Detection', stage: 'packing' },
-  { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['qm_metal_detection'], displayName: 'QC Gate 2', stage: 'packing' },
+  // #7/#8: Metal Detection is merged INTO the QC Gate as a discrete logged CCP checkbox (saves a
+  // click) — there is no longer a standalone qm_metal_detection task in new jobs. The QC Gate form
+  // records `metalDetection` pass/fail separately so the CCP audit trail survives. (In-flight jobs
+  // created before this change keep their own qm_metal_detection task — its handlers stay registered.)
+  { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['packer_seal_pouches'], displayName: 'QC Gate', stage: 'packing' },
   // Box & Carton is the TERMINAL production step (WS-2 #10). The dispatch task is removed —
   // dispatch is now the Challan action (routes/challans.ts), which finalizes the PO + flow-through
   // consumption on dispatch. On completion the job is marked `completed` (challan-eligible).

@@ -24,6 +24,14 @@ test('flour sieve-prep merged into one Sieve Setup; sample print+photo merged in
   assert.deepEqual(review.dependsOn, ['packer_print_sample_pouches'])
 })
 
+test('#7: metal detection merged into the QC Gate (no standalone task; gate follows sealing)', () => {
+  const types = flourWorkflow.map(t => t.taskType)
+  assert.ok(!types.includes('qm_metal_detection'), 'standalone metal-detection task should be merged away')
+  const gate = flourWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
+  assert.deepEqual(gate.dependsOn, ['packer_seal_pouches'], 'QC Gate now follows sealing directly')
+  assert.strictEqual(gate.displayName, 'QC Gate') // #8: renamed from "QC Gate 2"
+})
+
 test('repack = bulk intermediate goods received + full packing line (incl. fill)', () => {
   // Receive + incoming QC, then the full packing line (batch code → fill → seal → metal → QC2 →
   // carton). No grain inspection / milling / sieving. Carton is terminal (WS-2 #10 removed the
@@ -35,9 +43,13 @@ test('repack = bulk intermediate goods received + full packing line (incl. fill)
       'qm_release_batch_code',
       'packer_print_sample_pouches', 'qm_review_batch_code_photo',
       'packer_code_all_pouches', 'packer_apply_labels', 'packer_fill_pouches', 'packer_seal_pouches',
-      'qm_metal_detection', 'qm_qc_gate_2', 'packer_box_and_carton',
+      'qm_qc_gate_2', 'packer_box_and_carton',  // #7: metal detection merged into the QC Gate (no standalone task)
     ],
   )
+  // QC Gate now follows sealing directly (metal detection folded in as a discrete CCP check).
+  const gate = repackWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
+  assert.deepEqual(gate.dependsOn, ['packer_seal_pouches'])
+  assert.ok(!repackWorkflow.some(t => t.taskType === 'qm_metal_detection'))
   // Filling exists (the whole point of repack) and batch code follows the incoming-goods check.
   assert.ok(repackWorkflow.some(t => t.taskType === 'packer_fill_pouches'))
   const code = repackWorkflow.find(t => t.taskType === 'qm_release_batch_code')!

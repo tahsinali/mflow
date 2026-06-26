@@ -41,8 +41,8 @@ export const TASK_DISPLAY: Record<string, string> = {
   packer_apply_labels: 'Apply Labels',
   packer_fill_pouches: 'Fill Pouches/Jars',
   packer_seal_pouches: 'Seal Pouches',
-  qm_metal_detection: 'Metal Detection',
-  qm_qc_gate_2: 'QC Gate 2',
+  qm_metal_detection: 'Metal Detection',  // legacy: only on in-flight jobs created before the QC-Gate merge
+  qm_qc_gate_2: 'QC Gate',  // #8: renamed from "QC Gate 2"; now also covers metal detection (#7)
   packer_box_and_carton: 'Box & Carton',
   dispatcher_dispatch: 'Dispatch',
 }

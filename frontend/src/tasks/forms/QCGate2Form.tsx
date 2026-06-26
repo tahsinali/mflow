@@ -7,25 +7,39 @@ import { priorBag, priorChecks, priorStr, priorEnum } from './prior'
 const CHECKS = ['Correct label & batch code', 'Seal integrity', 'Fill weight in spec', 'No foreign matter']
 
 // Final release gate before cartoning. A hold quarantines the job (qc_hold).
+// #7/#8: Metal Detection (a HACCP CCP) is merged in here as the LAST check — its own discrete
+// pass/fail (recorded as `metalDetection`, NOT folded into the generic checklist) so the CCP audit
+// survives, while saving the operator a separate task/card. A MD fail forces the gate to Hold.
 export default function QCGate2Form({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
   const [checks, setChecks] = useState<Record<string, boolean>>(priorChecks(prior))
+  const [metalDetection, setMetalDetection] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'metalDetection', ['pass', 'fail'] as const))
   const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
   const [note, setNote] = useState(priorStr(prior, 'note'))
-  const needsNote = result === 'fail'
-  const canSubmit = !!result && (!needsNote || note.trim().length > 0)
+
+  // A metal-detection fail can never release: the effective gate result is a hold.
+  const effectiveResult: 'pass' | 'fail' | null =
+    metalDetection === 'fail' ? 'fail' : result
+  const needsNote = effectiveResult === 'fail'
+  const canSubmit = !!metalDetection && !!result && (!needsNote || note.trim().length > 0)
 
   const submit = () => {
-    if (!canSubmit || !result) return
-    onSubmit({ checks, result, note: note.trim(), method: 'qc_gate_2_form' })
+    if (!canSubmit || !effectiveResult) return
+    onSubmit({ checks, metalDetection, result: effectiveResult, note: note.trim(), method: 'qc_gate_form' })
   }
 
   return (
     <div className="space-y-3 mt-2">
       <p className="text-xs font-medium text-gray-500">Final release check</p>
       <ChecklistField items={CHECKS} checked={checks} onChange={setChecks} />
+      {/* Metal detection — discrete CCP, last in the list. */}
+      <div className="border-t border-gray-100 pt-2">
+        <p className="text-xs font-medium text-gray-600 mb-1">Metal detection <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded-full">CCP</span></p>
+        <PassFailToggle value={metalDetection} onChange={setMetalDetection} passLabel="✓ Pass" failLabel="✕ Fail" />
+        {metalDetection === 'fail' && <p className="text-xs text-red-600 mt-1">A metal-detection fail will quarantine the job (qc_hold).</p>}
+      </div>
       <PassFailToggle value={result} onChange={setResult} passLabel="✓ Release" failLabel="✕ Hold" />
-      {result === 'fail' && <p className="text-xs text-red-600">Holding will quarantine the job (qc_hold).</p>}
+      {effectiveResult === 'fail' && <p className="text-xs text-red-600">Holding will quarantine the job (qc_hold).</p>}
       <label className={`block text-xs ${needsNote ? 'text-amber-700' : 'text-gray-600'}`}>
         {needsNote ? 'Reason (required)' : 'Notes (optional)'}
         <input value={note} onChange={e => setNote(e.target.value)}
@@ -33,7 +47,7 @@ export default function QCGate2Form({ task, onSubmit, loading }: TaskFormProps) 
       </label>
       <button onClick={submit} disabled={loading || !canSubmit}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
-        {loading ? 'Saving…' : 'Submit QC Gate 2'}
+        {loading ? 'Saving…' : 'Submit QC Gate'}
       </button>
     </div>
   )
