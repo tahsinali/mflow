@@ -2,6 +2,91 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
+## 0. Team-usage feedback — 2026-06-26 (1-day pilot; triaged via brainstorm, NOT yet built)
+
+15 items from the team's first day on the system, captured with Tahsin. Triaged below; **lead with
+the two confirmed data-integrity bugs** — they corrupt inventory/FG records that are painful to
+reconstruct later. Numbering is the brainstorm order (stable references). Cross-refs point at existing
+line-items so we don't double-track. (Original brainstorm #10 — batch-code correction/reissue — was
+**dropped**; Tahsin will fold it into a future "automate batch-code creation" design.)
+
+### Tier 1 — Data-integrity bugs (fix first)
+- [ ] **#14 — Multi-mill consolidation skips raw-grain consumption (BUG, confirmed live).** The
+  consolidated-milling path (`method: 'milling_host'` lead job + `merged:true` followers) never calls
+  `consumeInHouseMilling`, so **no grain is deducted for the whole merge group, and no discrepancy flag
+  is raised**. Standalone milling consumes correctly (proven by live ledger rows), so it's specifically
+  the merge path. *Confirmed on prod (`millstory-bangalore`):* PO `MBFPO150419` (jobs SH-10/11/12) +
+  lead SH-4 (`BLRPO118169`) — host run milled **2,580 kg sharbati**, `rawmaterialledgers` consumption
+  rows = **0**; declared lot `GRN-WH-001` still full/open. Hook lives at `taskEngine.ts:221-229`
+  (`miller_milling && !skipMillRollup`). **Fix:** (a) run consumption on the merge path, debiting each
+  member job's declared lot for that job's milled share; (b) add a reconcile/flag for any dispatched
+  in_house job with an empty grain ledger (defense-in-depth, so the next missed path screams instead of
+  drifting); (c) **one-off correction** for batches already milled/shipped un-consumed. Relates to M5
+  Slice 4a (shipped `consumeInHouseMilling`).
+- [ ] **#4 — FG marked dispatched before the challan step (BUG).** Finished-goods qty **and** value
+  appear to leave inventory at carton/box completion instead of at challan dispatch — contradicts the FG
+  design intent (`produced@Box&Carton`, `dispatched@challan`). Fix: post the FG on-hand decrement **and**
+  the value-out-the-door at challan completion only. Verify exact firing point in `finishedGoods.ts` /
+  `taskEngine.ts` carton rollup.
+- [ ] **#15 — Quantity-aware completion + remainder flow.** Job completion is purely task-graph-driven:
+  `packer_box_and_carton` sets `status:'completed'` with **no check that `packedUnits >= targetUnits`**
+  (`taskEngine.ts:239-266`), and a completed job **can't be reopened** (`reopenTask` throws "Job not
+  editable" for non pending/in_progress — `taskEngine.ts:642-659`). So short-fills complete silently and
+  the remainder is effectively lost. **Partial _dispatch_ of fully-produced goods already works**
+  (`dispatchState ∈ {not_dispatched, partially_dispatched, dispatched}`, multi-challan via
+  `Challan.lines[].dispatchedUnits`) — this is specifically partial _production_. Fix: (a) flag the
+  shortfall at box&carton + surface on the PO tracker so the PO isn't silently "fulfilled"; (b) add a
+  **"produce remainder"** action that spawns a backorder child job for `target − packed` linked to the
+  same PO — **don't** reopen completed/dispatched jobs (preserves FG/challan audit integrity).
+
+### Tier 2 — Features
+- [ ] **#5 — GRN reconciliation as a standalone Production page (per-challan).** Today GRN only lives on
+  the challan screen and **vanishes after dispatch** (M6 shipped it there). Make it a persistent last menu
+  item under Production: table of all challans, **paginated 25**, search bar. Columns: *Challan# · PO# ·
+  Dispatch date · Dispatched value · Upload GRN · GRN value · Discrepancy (dispatched − GRN)*. **Per-challan**
+  (a PO has multiple dispatches). **Hard PO-match guard:** refuse upload if the GRN's PO ≠ the challan's PO.
+  Cross-ref M6 (Dispatch Documents & GRN Reconciliation).
+- [ ] **#7 — Merge Metal Detection into the QC Gate card.** Kill the click tax — fold MD in as the last
+  checkbox alongside seal check / foreign particles on the final QC card. **Guardrail:** keep MD as its own
+  **discrete logged pass/fail result** (it's a HACCP CCP — don't let it dissolve into a soft checkbox; the
+  audit trail must still show a distinct MD verdict). Cross-ref "Packing → dispatch tail (c)".
+- [ ] **#10 — Enrich the task drop-strip + 1-click submit for repetitive tasks.** Strip shows the urgent
+  pill + dispatch-by date + an inline action button (don't let it resize/jump — floor stability rule).
+  **1-click "pass with defaults"** for **grain inspection** (default pass) and **trial PSD** (default
+  normal/pass), "open full form" always available. **Guardrails:** make PASS cheap but **FAIL forces the
+  full form**; record it as a distinct **quick-pass** (honest audit trail, lets us spot rubber-stamping);
+  soft sensory checks only — never metal detection / QC gate.
+
+### Tier 3 — UX / display (cheap, high daily payoff)
+- [ ] **#1 — Task goal = PO dispatch-by date** (+ SKU name + PO#) on every task card. *Decided:* dispatch
+  date unifies everyone toward one goal. Tradeoff accepted: individual stages won't headline their own
+  backward-scheduled due date (revisit a secondary "you owe it by" line only if workers pace to ship-date
+  and squeeze a downstream stage).
+- [ ] **#12 — Drop expiry date from worker cards, show dispatch-by instead** (trial-PSD card showed expiry).
+  Generalize: **sweep all worker cards** for stray expiry-date displays → standardize on dispatch-by.
+  (Same theme as #1 — do as one sweep.)
+- [ ] **#2 — Cartoning completes like any task.** The terminal task currently vanishes into an ephemeral
+  "ask your supervisor for challan" toast; instead push it into the **Completed** section like every other
+  task, with the handoff cue trimmed onto the card ("→ Hand to supervisor for challan").
+- [ ] **#3 — Darker Completed-card color + stronger section separation.** Current light blue is too faint.
+  Keep it a non-urgency cool tone (color = urgency on the floor) and lean on a divider/header for the split.
+- [ ] **#9 — PO Tracker card expansion: add current open task + its age.** Keep "X of Y steps done"; drop
+  the redundant product-status line; add the **current open job task and how long it's been open** (the
+  actionable "where's the holdup, for how long"). Needs a task ready/start timestamp — verify it exists.
+- [ ] **#11 — Show PO created date/time on the PO cards** under the donuts (`createdAt`, IST).
+- [ ] **#13 — Auto-populate MRP in the release-batch-code card** from the per-SKU price master
+  (`ClientSkuMapping`) — pre-fill, leave editable for one-off overrides.
+
+### Tier 4 — Compliance / trivial
+- [ ] **#6 — Challan form: vehicle storage condition** — OK / Not OK / Notes + a **required photo**
+  (HACCP evidence: vehicle cleanliness / cold-chain).
+- [x] **#8 — Rename "QC Gate 2" → "QC Gate".** *(name confirmed; trivial, pair with #7.)*
+
+> **Grouping notes for execution:** #7 + #8 are the same card (do together). #1 + #12 are one
+> dispatch-by sweep. Tier-1 bugs (service-layer + a data backfill) should NOT share a branch with the
+> Tier-3 frontend polish.
+
+
 ## 0. Shipped 2026-06-20 (on `main`, pushed)
 - **🚀 DEPLOYED TO PRODUCTION — live at https://mflow.web.app** (also `mflow-millstory.web.app`).
   Frontend → Firebase Hosting (multi-site); backend → **Cloud Run** `mflow-api` (asia-south1,
