@@ -10,6 +10,12 @@ function lineValue(units: number, price: number, gstRate: number, mode: 'intra' 
   return r2(taxable + t.cgst + t.sgst + t.igst)
 }
 
+// Total dispatched (invoiced) value of a challan's lines, GST-inclusive — used by the GRN
+// reconciliation list (#5) to show dispatched value before any GRN is uploaded.
+export function challanDispatchedValue(lines: ChallanLineLite[], mode: 'intra' | 'inter'): number {
+  return r2(lines.reduce((s, ln) => s + lineValue(ln.dispatchedUnits, ln.unitSellPrice, ln.gstRate, mode), 0))
+}
+
 // Match GRN lines to challan lines by clientSku (+ batchCode when both present); classify qty + value.
 export function reconcile(lines: ChallanLineLite[], grn: GrnLineLite[], mode: 'intra' | 'inter') {
   const used = new Set<number>()

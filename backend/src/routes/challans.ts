@@ -10,7 +10,7 @@ import { recordDispatch } from '../services/finishedGoods'
 import { streamChallanPdf } from '../services/challanPdf'
 import { streamInvoicePdf } from '../services/invoicePdf'
 import { parseGrnPdf } from '../services/grnParse'
-import { reconcile } from '../services/grnReconcile'
+import { reconcile, challanDispatchedValue } from '../services/grnReconcile'
 import { pdfHash } from '../services/poDedup'
 
 const router = Router()
@@ -51,8 +51,10 @@ router.post('/', requireAuth, async (req, res) => {
     gstRate: j.get('gstRate'), coo: j.get('coo') ?? 'India',
   }))
   try {
+    const poNumbers = [...new Set(jobs.map(j => j.get('poNumber') as string).filter(Boolean))]
     const c = await Challan.create({
       orgId, clientGstin: String(jobs[0].get('clientGstin') ?? ''), clientName: jobs[0].get('clientName'),
+      poNumbers,
       challanNo: await assignChallanNo(orgId),
       lines, createdBy: res.locals.uid,
     })
@@ -75,6 +77,55 @@ router.get('/discrepancies', requireAuth, async (_req, res) => {
   if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const items = await Challan.find({ orgId: res.locals.orgId, status: 'discrepancy' }).sort({ dispatchedAt: -1 }).limit(200)
   res.json(items)
+})
+
+// #5: GRN reconciliation list — every dispatched challan (past draft), paginated (25/page) with
+// search by challan no / PO number. Each row carries dispatched value, GRN value, and the variance,
+// so reconciliation has a persistent home (not just the ephemeral challan screen). Managers + operators.
+router.get('/grn-list', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const PAGE_SIZE = 25
+  const page = Math.max(1, Number(req.query.page) || 1)
+  const q = String(req.query.q ?? '').trim()
+  const filter: Record<string, unknown> = { orgId, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } }
+  if (q) {
+    const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+    filter.$or = [{ challanNo: rx }, { poNumbers: rx }, { invoiceNo: rx }]
+  }
+  const total = await Challan.countDocuments(filter)
+  const challans = await Challan.find(filter).sort({ dispatchedAt: -1 })
+    .skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)
+
+  // Backfill PO numbers for legacy challans (created before poNumbers was stored) via their jobs.
+  const needPo = challans.filter(c => !((c.get('poNumbers') as string[])?.length))
+  const jobIds = needPo.flatMap(c => (c.get('lines') as any[]).map(l => l.jobId))
+  const poByJob = new Map<string, string>()
+  if (jobIds.length) {
+    const jobs = await ProductionJob.find({ _id: { $in: jobIds } }).select('poNumber').lean()
+    for (const j of jobs) poByJob.set(String(j._id), j.poNumber as string)
+  }
+
+  const rows = challans.map(c => {
+    const lines = c.get('lines') as any[]
+    const mode = (c.get('gstMode') as 'intra' | 'inter') ?? 'inter'
+    const dispatchedValue = challanDispatchedValue(
+      lines.map(l => ({ clientSku: l.clientSku, dispatchedUnits: Number(l.dispatchedUnits) || 0, unitSellPrice: Number(l.unitSellPrice) || 0, gstRate: Number(l.gstRate) || 0 })),
+      mode,
+    )
+    const recon = c.get('grn')?.reconciliation
+    const grnValue = recon ? Number(recon.totalReceivedValue) : null
+    let poNumbers = (c.get('poNumbers') as string[]) ?? []
+    if (!poNumbers.length) poNumbers = [...new Set(lines.map(l => poByJob.get(String(l.jobId))).filter(Boolean) as string[])]
+    return {
+      _id: String(c._id), challanNo: c.get('challanNo'), poNumbers,
+      dispatchedAt: c.get('dispatchedAt'), status: c.get('status'),
+      dispatchedValue, grnValue,
+      discrepancy: grnValue == null ? null : Math.round((dispatchedValue - grnValue) * 100) / 100,
+      grnUploaded: !!c.get('grn')?.uploadedAt,
+    }
+  })
+  res.json({ rows, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) })
 })
 
 // One challan.
@@ -176,6 +227,15 @@ router.post('/:id/grn', requireAuth, async (req, res) => {
   try {
     const fileHash = pdfHash(dataBase64)
     const parsed = await parseGrnPdf(dataBase64)
+    // #5: PO-match guard — refuse a GRN that names a PO not on this challan.
+    let challanPos = (c.get('poNumbers') as string[]) ?? []
+    if (!challanPos.length) {
+      const jobs = await ProductionJob.find({ _id: { $in: (c.get('lines') as any[]).map(l => l.jobId) } }).select('poNumber').lean()
+      challanPos = [...new Set(jobs.map(j => j.poNumber as string).filter(Boolean))]
+    }
+    if (parsed.poNumber && challanPos.length && !challanPos.some(p => p.toUpperCase() === parsed.poNumber!.toUpperCase())) {
+      return res.status(400).json({ error: 'po_mismatch', grnPo: parsed.poNumber, challanPos })
+    }
     const lite = c.get('lines').map((l: any) => ({ clientSku: l.clientSku, batchCode: l.batchCode,
       dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 }))
     const recon = reconcile(lite, parsed.lines.map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty })), c.get('gstMode') ?? 'inter')

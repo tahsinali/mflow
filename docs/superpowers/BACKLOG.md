@@ -2,13 +2,17 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
-## 0. Team-usage feedback — 2026-06-26 (1-day pilot; triaged via brainstorm, NOT yet built)
+## 0. Team-usage feedback — 2026-06-26 (1-day pilot — ALL SHIPPED to branch `feat/team-feedback-2026-06-26`)
 
-15 items from the team's first day on the system, captured with Tahsin. Triaged below; **lead with
-the two confirmed data-integrity bugs** — they corrupt inventory/FG records that are painful to
-reconstruct later. Numbering is the brainstorm order (stable references). Cross-refs point at existing
-line-items so we don't double-track. (Original brainstorm #10 — batch-code correction/reissue — was
-**dropped**; Tahsin will fold it into a future "automate batch-code creation" design.)
+15 items from the team's first day on the system, captured with Tahsin. **STATUS: all built + committed
+on branch `feat/team-feedback-2026-06-26` (off `main`), backend 292 tests green + frontend builds clean
+throughout. NOT yet deployed or browser-tested — that's the next gate.** Commit refs noted per item.
+#4 was investigated and PARKED (not reproducible — see below). Original brainstorm #10 (batch-code
+correction/reissue) was dropped; Tahsin folds it into a future "automate batch-code creation" design.
+Numbering is the brainstorm order. Cross-refs point at existing line-items so we don't double-track.
+
+> Commit map: #14 `b9a7ebe` · #15 `7675f14` · #11 `7289e55` · #13 `d7d431a` · #9 `9b39183` ·
+> #1/#12+#2+#3 `fd47001` · #7/#8 `23bcbd6` · #10 `a3907d0` · #6 `c2aca86` · #5 (this commit).
 
 ### Tier 1 — Data-integrity bugs (fix first)
 - [ ] **#14 — Multi-mill consolidation skips raw-grain consumption (BUG, confirmed live).** The
@@ -23,11 +27,16 @@ line-items so we don't double-track. (Original brainstorm #10 — batch-code cor
   in_house job with an empty grain ledger (defense-in-depth, so the next missed path screams instead of
   drifting); (c) **one-off correction** for batches already milled/shipped un-consumed. Relates to M5
   Slice 4a (shipped `consumeInHouseMilling`).
-- [ ] **#4 — FG marked dispatched before the challan step (BUG).** Finished-goods qty **and** value
-  appear to leave inventory at carton/box completion instead of at challan dispatch — contradicts the FG
-  design intent (`produced@Box&Carton`, `dispatched@challan`). Fix: post the FG on-hand decrement **and**
-  the value-out-the-door at challan completion only. Verify exact firing point in `finishedGoods.ts` /
-  `taskEngine.ts` carton rollup.
+- [~] **#4 — FG marked dispatched before challan — INVESTIGATED, PARKED (not reproducible).** Traced
+  live (2026-06-26): FG qty (`recordDispatch`), job `dispatched` status, and the FG value report's
+  `dispatched` flow are each written in EXACTLY ONE place — the challan `POST /:id/dispatch` action
+  (challans.ts:138-142); every `dispatched` ledger row carries a valid `challanId` to a real dispatched
+  challan with millisecond-matching timestamps. The floor dispatch task was removed (WS-2 #10). Prices
+  are set for the live SKUs. The "value zero before challan" Tahsin saw is consistent with everything
+  having already been dispatched at view time (on-hand correctly 0). **Parked at Tahsin's call** — bring
+  back if reproduced. **One real latent risk noted for #15:** box & carton completing with `packedUnits=0`
+  (no carton tally) creates NO FG lot via `recordProduction` → a job shows zero FG even pre-challan;
+  guard against zero-count cartoning belongs with #15.
 - [ ] **#15 — Quantity-aware completion + remainder flow.** Job completion is purely task-graph-driven:
   `packer_box_and_carton` sets `status:'completed'` with **no check that `packedUnits >= targetUnits`**
   (`taskEngine.ts:239-266`), and a completed job **can't be reopened** (`reopenTask` throws "Job not

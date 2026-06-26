@@ -31,6 +31,7 @@ const ChallanSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   clientGstin: { type: String, required: true },
   clientName: String,
+  poNumbers: { type: [String], default: [] },   // #5: distinct PO numbers of the jobs on this challan (PO-match on GRN upload)
   challanNo: String,   // assigned at dispatch
   invoiceNo: String,   // assigned at dispatch
   driverName: String, driverPhone: String, truckPlate: String, insuranceNo: String, receiverPhone: String,

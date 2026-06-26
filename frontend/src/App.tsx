@@ -34,6 +34,7 @@ import HeldJobsPage from './jobs/HeldJobsPage'
 import CreateChallanPage from './challans/CreateChallanPage'
 import ChallanDetailPage from './challans/ChallanDetailPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
+import GrnReconciliationPage from './challans/GrnReconciliationPage'
 import TracePage from './trace/TracePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DurationConfigPage from './watchtower/DurationConfigPage'
@@ -92,6 +93,7 @@ export default function App() {
             <Route path="/inventory/valuation" element={<InventoryValuationPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
             <Route path="/challans/new" element={<CreateChallanPage />} />
+            <Route path="/grn" element={<GrnReconciliationPage />} />
             <Route path="/challans/discrepancies" element={<DiscrepanciesPage />} />
             <Route path="/challans/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />

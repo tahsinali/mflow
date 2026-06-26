@@ -43,6 +43,43 @@ describe('challan routes — auth & role tiers', () => {
   })
 })
 
+describe('GRN reconciliation list (#5)', () => {
+  it('rejects a non-operator/non-manager (miller → 403)', async () => {
+    const res = await as(millerA).get('/api/challans/grn-list')
+    expectDenied(res, [403])
+  })
+
+  it('lists dispatched challans (not drafts) with computed dispatched value + pagination shape', async () => {
+    const ORG = 'org-grn'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-grn' }
+    await makeChallan(ORG, { status: 'draft', challanNo: 'D-1', lines: [pricedLine(new mongoose.Types.ObjectId())] })
+    await makeChallan(ORG, { status: 'dispatched', challanNo: 'CH-9', dispatchedAt: new Date(), gstMode: 'inter',
+      poNumbers: ['PO-GRN-1'], lines: [pricedLine(new mongoose.Types.ObjectId())] })
+    const res = await as(pm).get('/api/challans/grn-list')
+    expect(res.status).toBe(200)
+    expect(res.body.pageSize).toBe(25)
+    // Only the dispatched challan is listed; the draft is excluded.
+    expect(res.body.rows.length).toBe(1)
+    const row = res.body.rows[0]
+    expect(row.challanNo).toBe('CH-9')
+    expect(row.poNumbers).toEqual(['PO-GRN-1'])
+    expect(row.dispatchedValue).toBe(525) // 10 units × ₹50 + 5% GST
+    expect(row.grnValue).toBeNull()       // no GRN uploaded yet
+    expect(row.discrepancy).toBeNull()
+  })
+
+  it('search filters by PO number', async () => {
+    const ORG = 'org-grn-search'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-grn-s' }
+    await makeChallan(ORG, { status: 'dispatched', challanNo: 'A', dispatchedAt: new Date(), poNumbers: ['PO-AAA'], lines: [pricedLine(new mongoose.Types.ObjectId())] })
+    await makeChallan(ORG, { status: 'dispatched', challanNo: 'B', dispatchedAt: new Date(), poNumbers: ['PO-BBB'], lines: [pricedLine(new mongoose.Types.ObjectId())] })
+    const res = await as(pm).get('/api/challans/grn-list?q=PO-AAA')
+    expect(res.status).toBe(200)
+    expect(res.body.rows.length).toBe(1)
+    expect(res.body.rows[0].challanNo).toBe('A')
+  })
+})
+
 describe('challan routes — multi-tenant isolation', () => {
   it('org A cannot read an org B challan (404)', async () => {
     const cB = await makeChallan(ORG_B)

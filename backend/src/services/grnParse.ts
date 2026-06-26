@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 
 export interface ParsedGrnLine { clientSku: string; batchCode?: string | null; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }
-export interface ParsedGrn { lines: ParsedGrnLine[] }
+export interface ParsedGrn { lines: ParsedGrnLine[]; poNumber?: string | null }
 
 // Parse a Goods Receipt Note (GRN) PDF into received quantities by handing the PDF straight to Claude
 // (native PDF support → tolerant of differing client GRN layouts). Mirrors poParse.
@@ -11,7 +11,8 @@ export async function parseGrnPdf(base64Pdf: string): Promise<ParsedGrn> {
   const client = new Anthropic({ apiKey })
 
   const instruction = `Extract this Goods Receipt Note (GRN). Return ONLY a JSON object, no prose:
-{"lines": [{"clientSku": string,     // the SKU / item code received
+{"poNumber": string|null,            // the purchase-order number this GRN references, if shown
+ "lines": [{"clientSku": string,     // the SKU / item code received
             "batchCode": string|null,
             "receivedQty": number,    // units actually received/accepted (integer)
             "damagedQty": number|null,
@@ -34,5 +35,6 @@ Quantities are integers. Ignore prices. If a column is absent, use null.`
   const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)
   const parsed = JSON.parse(json) as ParsedGrn
   parsed.lines = (parsed.lines ?? []).filter(l => l && l.clientSku && Number.isFinite(l.receivedQty))
+  parsed.poNumber = typeof parsed.poNumber === 'string' && parsed.poNumber.trim() ? parsed.poNumber.trim() : null
   return parsed
 }
