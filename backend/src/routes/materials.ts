@@ -16,6 +16,9 @@ import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'packer']
+// BOM editing now lives in the SKU Catalog (owned by plant/ops managers), so its write gate is wider
+// than the inventory-only INV_ROLES — ops_manager manages the catalog and must be able to set BOMs.
+const BOM_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager']
 const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
 // Catalog with live on-hand + amber/red/out status.
@@ -174,6 +177,18 @@ router.get('/needs-bom', requireAuth, async (_req, res) => {
   }
 })
 
+// GET /materials/boms — productSkus that have a BOM (with line count), for SKU-Catalog highlighting.
+router.get('/boms', requireAuth, async (_req, res) => {
+  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const boms = await MaterialBom.find({ orgId: res.locals.orgId }).select('productSku lines').lean()
+    res.json({ items: boms.map(b => ({ productSku: b.productSku, lineCount: b.lines?.length ?? 0 })) })
+  } catch (err) {
+    console.error('[materials boms]', err)
+    res.status(400).json({ error: 'materials_boms_failed' })
+  }
+})
+
 router.get('/bom/:sku', requireAuth, async (req, res) => {
   if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
@@ -188,7 +203,7 @@ router.get('/bom/:sku', requireAuth, async (req, res) => {
 // PUT /materials/bom/:sku — upsert MaterialBom for clientSku; INV_ROLES only.
 // Also resolves any open needs_bom flag for this sku.
 router.put('/bom/:sku', requireAuth, async (req, res) => {
-  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (!BOM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const lines = (req.body.lines ?? []).map((l: any) =>
       ({ materialId: l.materialId, qty: Number(l.qty) || 0, isDefault: l.isDefault !== false }))

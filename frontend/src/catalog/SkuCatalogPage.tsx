@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiPatch, apiPost } from '../api/client'
+import { apiGet, apiPatch, apiPost, apiPut } from '../api/client'
 
 interface Mapping {
   _id: string
@@ -20,23 +20,57 @@ interface Mapping {
   status: 'pending' | 'confirmed'
 }
 
+interface Material { _id: string; name: string; size?: string; category: string }
+interface BomLine { materialId: string; qty: number; isDefault: boolean }
+
 const MODES = ['in_house', 'outsourced', 'repack'] as const
-const FORMS = ['pouch', 'jar', 'carton'] as const
 const PRICE_LABEL = { nlc: 'NLC', mrp: 'MRP', sellingPrice: 'Selling' } as const
+
+// Friendly text for the BOM-save guard codes the backend can return.
+const bomErrText = (raw: string): string => {
+  let code = ''
+  try { code = JSON.parse(raw)?.error ?? '' } catch { /* non-JSON */ }
+  if (code === 'ambiguous_packaging_mode')
+    return 'A BOM must use EITHER labels + a blank container (pouch/jar), OR a printed pouch — not both, and not neither.'
+  return "Couldn't save the BOM — check the connection."
+}
 
 export default function SkuCatalogPage() {
   const nav = useNavigate()
   const [items, setItems] = useState<Mapping[]>([])
+  const [materials, setMaterials] = useState<Material[]>([])
+  const [bomCount, setBomCount] = useState<Record<string, number>>({}) // productSku → line count
   const [draft, setDraft] = useState<Record<string, Partial<Mapping>>>({})
   const [busy, setBusy] = useState<{ id: string; action: 'save' | 'confirm' } | null>(null)
   const [savedId, setSavedId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
-  const load = async () => { setItems(await apiGet<Mapping[]>('/sku-catalog')); setDraft({}) }
+  // BOM editor (one open at a time, keyed by the card's clientSku)
+  const [openBomSku, setOpenBomSku] = useState<string | null>(null)
+  const [bomLines, setBomLines] = useState<BomLine[]>([])
+  const [bomErr, setBomErr] = useState<string | null>(null)
+  const [bomSaving, setBomSaving] = useState(false)
+
+  const load = async () => {
+    const [cat, mat, boms] = await Promise.all([
+      apiGet<Mapping[]>('/sku-catalog'),
+      apiGet<{ items: Material[] }>('/materials'),
+      apiGet<{ items: { productSku: string; lineCount: number }[] }>('/materials/boms'),
+    ])
+    setItems(cat)
+    setMaterials(mat.items)
+    setBomCount(Object.fromEntries(boms.items.map(b => [b.productSku, b.lineCount])))
+    setDraft({})
+  }
   useEffect(() => { load() }, [])
 
   const field = (m: Mapping) => ({ ...m, ...draft[m._id] })
   const edit = (id: string, patch: Partial<Mapping>) => setDraft(d => ({ ...d, [id]: { ...d[id], ...patch } }))
+
+  // A SKU needs a packing BOM when it's packed in-house (in_house or repack) and has no BOM lines yet.
+  // Outsourced finished goods arrive pre-packed, so they don't consume packing materials here.
+  const hasBom = (m: Mapping) => (bomCount[m.clientSku] ?? 0) > 0
+  const needsBom = (m: Mapping) => m.productionMode !== 'outsourced' && !hasBom(m)
 
   const save = async (m: Mapping) => {
     const d = draft[m._id]; if (!d) return
@@ -62,14 +96,64 @@ export default function SkuCatalogPage() {
     }
   }
 
+  const openBom = async (sku: string) => {
+    setOpenBomSku(sku); setBomErr(null); setBomLines([])
+    try {
+      const res = await apiGet<{ lines: BomLine[] }>(`/materials/bom/${encodeURIComponent(sku)}`)
+      setBomLines(res.lines.map(l => ({ materialId: String(l.materialId), qty: l.qty, isDefault: l.isDefault })))
+    } catch { setBomLines([]) }
+  }
+  const closeBom = () => { setOpenBomSku(null); setBomLines([]); setBomErr(null) }
+  const addBomLine = () => setBomLines(ls => [...ls, { materialId: '', qty: 1, isDefault: true }])
+  const removeBomLine = (i: number) => setBomLines(ls => ls.filter((_, idx) => idx !== i))
+  const editBomLine = (i: number, patch: Partial<BomLine>) =>
+    setBomLines(ls => ls.map((l, idx) => idx === i ? { ...l, ...patch } : l))
+  const saveBom = async (sku: string) => {
+    setBomErr(null); setBomSaving(true)
+    try {
+      // Every line in the builder is a real consumed line (no default/alternative distinction).
+      const lines = bomLines.filter(l => l.materialId && l.qty > 0).map(l => ({ ...l, isDefault: true }))
+      await apiPut(`/materials/bom/${encodeURIComponent(sku)}`, { lines })
+      closeBom(); await load()
+    } catch (e) {
+      setBomErr(bomErrText(e instanceof Error ? e.message : ''))
+    } finally { setBomSaving(false) }
+  }
+
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
   const pending = items.filter(i => i.status === 'pending')
   const confirmed = items.filter(i => i.status === 'confirmed')
+  const missingBom = items.filter(needsBom).length
+
+  const bomEditor = (sku: string) => (
+    <div className="mt-2 space-y-2 bg-gray-50 rounded-lg p-2">
+      {bomLines.map((line, i) => (
+        <div key={i} className="grid grid-cols-[1fr_56px_auto] gap-1.5 items-center">
+          <select className={inp} value={line.materialId} onChange={e => editBomLine(i, { materialId: e.target.value })}>
+            <option value="">Select material</option>
+            {materials.map(mt => <option key={mt._id} value={mt._id}>{mt.name}{mt.size ? ` (${mt.size})` : ''}</option>)}
+          </select>
+          <input className={inp} type="number" min={0} step={1} value={line.qty}
+            onChange={e => editBomLine(i, { qty: Number(e.target.value) })} placeholder="qty" />
+          <button onClick={() => removeBomLine(i)} className="text-red-500 text-xs font-bold px-1" aria-label="Remove line">✕</button>
+        </div>
+      ))}
+      <button onClick={addBomLine} className="text-xs text-blue-600">+ Add material</button>
+      <p className="text-[10px] text-gray-400">qty = pieces per unit packed. Sticker mode = labels + a blank pouch/jar; printed-pouch mode = a printed pouch (no labels).</p>
+      {bomErr && <p className="text-[11px] text-red-600">{bomErr}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => saveBom(sku)} disabled={bomSaving} className="bg-blue-600 text-white rounded py-1.5 text-xs disabled:opacity-40">
+          {bomSaving ? 'Saving…' : 'Save BOM'}</button>
+        <button onClick={closeBom} className="border rounded py-1.5 text-xs">Cancel</button>
+      </div>
+    </div>
+  )
 
   const card = (m: Mapping) => {
     const v = field(m)
+    const need = needsBom(m)
     return (
-      <div key={m._id} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${m.status === 'pending' ? 'border-l-amber-400' : 'border-l-green-500'}`}>
+      <div key={m._id} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${m.status === 'pending' ? 'border-l-amber-400' : 'border-l-green-500'} ${need ? 'ring-2 ring-amber-300' : ''}`}>
         <div className="flex justify-between items-baseline">
           <p className="text-xs text-gray-400">{m.clientName || m.clientGstin} · <span className="font-mono">{m.clientSku}</span></p>
           {m.status === 'pending'
@@ -81,9 +165,6 @@ export default function SkuCatalogPage() {
         <div className="grid grid-cols-2 gap-2 mt-2">
           <input className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })} placeholder="grainVariety (blank = non-milled)" />
           <input className={inp} type="number" value={v.packSizeGrams ?? ''} onChange={e => edit(m._id, { packSizeGrams: Number(e.target.value) })} placeholder="pack size (g)" />
-          <select className={inp} value={v.packForm} onChange={e => edit(m._id, { packForm: e.target.value as Mapping['packForm'] })}>
-            {FORMS.map(f => <option key={f} value={f}>{f}</option>)}
-          </select>
           <select className={inp} value={v.productionMode} onChange={e => edit(m._id, { productionMode: e.target.value as Mapping['productionMode'] })}>
             {MODES.map(md => <option key={md} value={md}>{md}</option>)}
           </select>
@@ -103,6 +184,24 @@ export default function SkuCatalogPage() {
               onChange={e => edit(m._id, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} placeholder="5" />
           </label>
         </div>
+
+        {/* Packing BOM — which materials this SKU consumes + qty per unit. Drives stock auto-deduction. */}
+        <div className="mt-3 border-t pt-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] uppercase tracking-wide text-gray-400">Packing BOM</span>
+            {need
+              ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">⚠ NEEDS BOM</span>
+              : hasBom(m)
+                ? <span className="text-[11px] text-gray-500">{bomCount[m.clientSku]} material{bomCount[m.clientSku] === 1 ? '' : 's'}</span>
+                : <span className="text-[11px] text-gray-400">not packed in-house</span>}
+            {openBomSku !== m.clientSku && (m.productionMode !== 'outsourced' || hasBom(m)) && (
+              <button onClick={() => openBom(m.clientSku)} className="text-xs text-blue-600">
+                {hasBom(m) ? 'Edit' : 'Add BOM'}</button>
+            )}
+          </div>
+          {openBomSku === m.clientSku && bomEditor(m.clientSku)}
+        </div>
+
         <div className="flex gap-2 mt-3 items-center">
           <button onClick={() => save(m)} disabled={!draft[m._id] || busy?.id === m._id} className="text-xs text-blue-600 disabled:opacity-40">
             {busy?.id === m._id && busy.action === 'save' ? 'Saving…' : 'Save'}</button>
@@ -124,6 +223,11 @@ export default function SkuCatalogPage() {
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
+      {missingBom > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
+          ⚠ <b>{missingBom}</b> SKU{missingBom === 1 ? '' : 's'} need a packing BOM — without one, packing materials won't deduct from stock. Look for the highlighted cards below.
+        </div>
+      )}
       {items.length === 0 && <p className="text-sm text-gray-400">No SKU mappings yet — they appear as POs are ingested.</p>}
       {pending.length > 0 && <p className="text-xs font-medium text-amber-700 uppercase tracking-wide">Needs confirmation ({pending.length})</p>}
       {pending.map(card)}
