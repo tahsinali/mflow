@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
@@ -88,6 +88,20 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
     return () => cancelAnimationFrame(id)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [phase, setPhase] = useState<'idle' | 'done' | 'removing'>('idle')
+  // Collapse animation: the open card is uncapped (overflow visible, no max-height) so tall forms —
+  // PSD tables, checklists, the FIFO lot picker — never clip their submit button. We only impose a
+  // max-height while *removing*: pin to the measured pixel height, then drop to 0 on the next frame so
+  // the height transition actually animates (you can't transition from height:auto/none).
+  const cardRef = useRef<HTMLDivElement>(null)
+  const [removalMaxH, setRemovalMaxH] = useState<number | 'none'>('none')
+  useEffect(() => {
+    if (phase !== 'removing') return
+    const el = cardRef.current
+    if (!el) { setRemovalMaxH(0); return }
+    setRemovalMaxH(el.scrollHeight)
+    const id = requestAnimationFrame(() => setRemovalMaxH(0))
+    return () => cancelAnimationFrame(id)
+  }, [phase])
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
@@ -208,11 +222,12 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
       opacity: entered ? 1 : 0,
       transform: entered ? 'none' : 'translateY(-8px)',
     }}>
-    <div className="border-l-4 rounded-lg p-4 shadow-sm" style={{
+    <div ref={cardRef} className="border-l-4 rounded-lg p-4 shadow-sm" style={{
       borderLeftColor: vs.bar,
-      overflow: 'hidden',
+      // Visible (uncapped) when open so content never clips; hidden only during the collapse animation.
+      overflow: phase === 'removing' ? 'hidden' : 'visible',
       transition: 'max-height .34s ease, opacity .26s ease, margin .34s ease, padding .34s ease, background-color .23s ease',
-      maxHeight: phase === 'removing' ? 0 : 1000,
+      maxHeight: phase === 'removing' ? removalMaxH : 'none',
       opacity: phase === 'removing' ? 0 : 1,
       backgroundColor: bgColor,
     }}>
