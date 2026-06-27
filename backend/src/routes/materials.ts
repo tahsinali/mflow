@@ -199,10 +199,10 @@ router.put('/bom/:sku', requireAuth, async (req, res) => {
         _id: { $in: lines.map((l: any) => l.materialId) }, orgId: res.locals.orgId,
       }).select('category').lean()
       const cats = new Set(mats.map(m => m.category as string))
-      const hasLabel = cats.has('front_label') || cats.has('back_label')
+      const hasLabel = cats.has('front_label') || cats.has('back_label') || cats.has('jar_label')
       const hasPrinted = cats.has('printed_pouch')
       if (hasLabel === hasPrinted) return res.status(400).json({ error: 'ambiguous_packaging_mode' })
-      const hasBlank = cats.has('blank_pouch')
+      const hasBlank = cats.has('blank_pouch') || cats.has('jar')
       if (hasPrinted && hasBlank) return res.status(400).json({ error: 'ambiguous_packaging_mode' })
     }
     await MaterialBom.findOneAndUpdate(

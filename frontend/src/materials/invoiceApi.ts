@@ -1,6 +1,6 @@
 import { apiGet, apiPatch, apiPost } from '../api/client'
 
-export type PackingCategory = 'printed_pouch' | 'blank_pouch' | 'front_label' | 'back_label' | 'consumable'
+export type PackingCategory = 'printed_pouch' | 'blank_pouch' | 'jar' | 'front_label' | 'back_label' | 'jar_label' | 'consumable'
 export interface PackingInvoiceLine {
   description: string; qty: number; unit: string; unitCost: number | null
   hsn?: string | null; gstRate: number | null; batchRef?: string | null

@@ -5,7 +5,7 @@ import mongoose from 'mongoose'
 const PackingMaterialSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   category: { type: String, required: true,
-    enum: ['printed_pouch', 'blank_pouch', 'front_label', 'back_label', 'consumable'] },
+    enum: ['printed_pouch', 'blank_pouch', 'jar', 'front_label', 'back_label', 'jar_label', 'consumable'] },
   name: { type: String, required: true },
   size: { type: String },          // pouches: '500g'|'1kg'|'5kg'
   productSku: { type: String },    // printed_pouch + labels link to a product-SKU

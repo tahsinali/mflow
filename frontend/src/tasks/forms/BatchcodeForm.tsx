@@ -15,7 +15,7 @@ export default function BatchcodeForm({ task, onSubmit, loading }: TaskFormProps
       <BatchCodeInfo job={task.jobId} />
       <IncrementalCountLogger jobId={jobId} taskType="packer_code_all_pouches" target={target}
         onTotalChange={setTotal} productSku={task.jobId?.clientSku ?? undefined}
-        categories={['front_label', 'back_label', 'printed_pouch']} />
+        categories={['front_label', 'back_label', 'jar_label', 'printed_pouch']} />
       <button onClick={complete} disabled={loading}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Batch Coding'}

@@ -6,7 +6,7 @@ import {
 } from './invoiceApi'
 
 const GST_RATES = [0, 5, 12, 18, 28]
-const CATEGORIES = ['printed_pouch', 'blank_pouch', 'front_label', 'back_label', 'consumable'] as const
+const CATEGORIES = ['printed_pouch', 'blank_pouch', 'jar', 'front_label', 'back_label', 'jar_label', 'consumable'] as const
 
 export default function PackingInvoiceReviewPage() {
   const { id } = useParams<{ id: string }>()

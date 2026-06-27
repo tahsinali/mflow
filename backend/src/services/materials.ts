@@ -94,11 +94,12 @@ export function applyReceipt(
 }
 
 // Which packing-material categories are physically consumed at each packing task.
-// Labels + printed pouch are coded at seq-22; blank pouch (incl. jars) is filled at seq-23.
-// Consumables are never auto-deducted (manual flag only); seal/carton consume nothing tracked.
+// Labels (pouch front/back or jar) + printed pouch are coded at seq-22; blank containers (pouch or
+// jar) are filled at seq-23. Consumables are never auto-deducted (manual flag only); seal/carton
+// consume nothing tracked.
 const TASK_CATEGORIES: Record<string, string[]> = {
-  packer_code_all_pouches: ['front_label', 'back_label', 'printed_pouch'],
-  packer_fill_pouches: ['blank_pouch'],
+  packer_code_all_pouches: ['front_label', 'back_label', 'jar_label', 'printed_pouch'],
+  packer_fill_pouches: ['blank_pouch', 'jar'],
 }
 
 export function categoriesForTask(taskType: string): string[] {

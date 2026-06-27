@@ -95,10 +95,11 @@ test('materials pure-function assertions', () => {
   assert.equal(full.status, 'received')
   assert.equal(full.lines[0].qtyReceived, 1000)
 
-  // categoriesForTask: coding consumes labels + printed pouch; fill consumes blank pouch; others none.
+  // categoriesForTask: coding consumes labels + printed pouch; fill consumes blank containers
+  // (pouch or jar); others none.
   assert.deepEqual(categoriesForTask('packer_code_all_pouches').sort(),
-    ['back_label', 'front_label', 'printed_pouch'])
-  assert.deepEqual(categoriesForTask('packer_fill_pouches'), ['blank_pouch'])
+    ['back_label', 'front_label', 'jar_label', 'printed_pouch'])
+  assert.deepEqual(categoriesForTask('packer_fill_pouches'), ['blank_pouch', 'jar'])
   assert.deepEqual(categoriesForTask('packer_seal_pouches'), [])
   assert.deepEqual(categoriesForTask('packer_box_and_carton'), [])
 

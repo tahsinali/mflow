@@ -36,12 +36,12 @@ interface BomLine {
   isDefault: boolean
 }
 
-const CATEGORIES = ['printed_pouch', 'blank_pouch', 'front_label', 'back_label', 'consumable'] as const
+const CATEGORIES = ['printed_pouch', 'blank_pouch', 'jar', 'front_label', 'back_label', 'jar_label', 'consumable'] as const
 const TRACKING_OPTS = ['derived', 'manual'] as const
 
 const CATEGORY_LABELS: Record<typeof CATEGORIES[number], string> = {
-  printed_pouch: 'Printed pouch', blank_pouch: 'Blank pouch',
-  front_label: 'Front label', back_label: 'Back label', consumable: 'Consumable',
+  printed_pouch: 'Printed pouch', blank_pouch: 'Blank pouch', jar: 'Jar',
+  front_label: 'Front label', back_label: 'Back label', jar_label: 'Jar label', consumable: 'Consumable',
 }
 const TRACKING_LABELS: Record<typeof TRACKING_OPTS[number], string> = {
   derived: 'Derived (from packing)', manual: 'Manual (staff-flagged)',
