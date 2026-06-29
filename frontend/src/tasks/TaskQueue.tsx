@@ -218,6 +218,29 @@ export default function TaskQueue() {
           <VarietyRunCard key={`${e.role}-${e.run.variety}-${e.run.leadTask._id}`} run={e.run} role={e.role} onComplete={fetchTasks} />
         ))}
 
+        {/* Waiting on materials — 0-capacity gated tasks, surfaced as a top-of-stack alert (above main cards). */}
+        {waitingTasks.length > 0 && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50">
+            <button onClick={() => setShowWaiting(s => !s)}
+              className="w-full flex items-center justify-between px-3 py-2 text-sm font-medium text-amber-800">
+              <span>⏳ Waiting on materials ({waitingTasks.length})</span>
+              <span className="text-xs">{showWaiting ? '▲ hide' : '▼ show'}</span>
+            </button>
+            {showWaiting && (
+              <div className="px-3 pb-3 space-y-2">
+                {waitingTasks.map(t => (
+                  <div key={t._id} className="rounded-lg bg-white border border-amber-200 px-3 py-2">
+                    <p className="text-sm font-medium text-gray-900">{t.jobId?.shortId ? `${t.jobId.shortId} · ` : ''}{t.jobId?.skuShortLabel || t.jobId?.product}</p>
+                    <p className="text-xs text-amber-700 mt-0.5">
+                      Blocked — out of {(availability[t._id]?.shortages ?? []).map(s => s.name).join(', ') || 'required material'}. Stock it to clear.
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Main regular cards — frozen order, grouped by job. */}
         {mainCards.map((task, i) => {
           const showHeader = task.jobId && task.jobId._id !== mainCards[i - 1]?.jobId?._id
@@ -235,29 +258,6 @@ export default function TaskQueue() {
             </div>
           )
         })}
-
-        {/* Waiting on materials — 0-capacity gated tasks, out of the active lane (collapsed). */}
-        {waitingTasks.length > 0 && (
-          <div className="rounded-lg border border-red-200 bg-red-50/60">
-            <button onClick={() => setShowWaiting(s => !s)}
-              className="w-full flex items-center justify-between px-3 py-2 text-sm font-medium text-red-800">
-              <span>⏳ Waiting on materials ({waitingTasks.length})</span>
-              <span className="text-xs">{showWaiting ? '▲ hide' : '▼ show'}</span>
-            </button>
-            {showWaiting && (
-              <div className="px-3 pb-3 space-y-2">
-                {waitingTasks.map(t => (
-                  <div key={t._id} className="rounded-lg bg-white border border-red-200 px-3 py-2">
-                    <div className="text-sm font-medium text-gray-800">{t.jobId?.skuShortLabel || t.jobId?.product}</div>
-                    <div className="text-xs text-red-700 mt-0.5">
-                      Blocked — out of {(availability[t._id]?.shortages ?? []).map(s => s.name).join(', ') || 'required material'}. Supervisor alerted; clears automatically once stock is added.
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
 
         {!error && reopenable.length > 0 && (
           <div className="space-y-3 pt-1">
