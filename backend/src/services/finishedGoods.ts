@@ -1,6 +1,7 @@
 import mongoose from 'mongoose'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
+import ProductionJob from '../models/ProductionJob'
 
 type ObjId = mongoose.Types.ObjectId | string
 
@@ -62,12 +63,45 @@ export async function recordWhiteLabelReceipt(orgId: string, input: {
   return lot
 }
 
-// Decrement FG when a job's units ship on a challan. No-op if the job never produced an FG lot
-// (e.g. outsourced flow-through jobs that don't pass through Box & Carton).
+// Decrement FG when a job's units ship on a challan.
+// - Outsourced jobs: FIFO over white-label lots for the same clientSku (oldest receivedAt first);
+//   the last lot absorbs any shortfall (goes negative). No-op if no white-label lots exist.
+// - Production jobs (in_house/repack): deduct from the job's own production lot.
+//   No-op if the job never produced an FG lot.
 export async function recordDispatch(
   orgId: string, jobId: ObjId, units: number, challanId: ObjId, createdBy: string,
 ): Promise<void> {
   if (!(units > 0)) return
+
+  // Load the job to determine production mode.
+  const job = await ProductionJob.findOne({ _id: jobId, orgId }).select('productionMode clientSku').lean()
+
+  if (job?.productionMode === 'outsourced') {
+    // FIFO over white-label FG stock for this SKU, oldest first.
+    const lots = await FinishedGoodsLot.find({ orgId, source: 'white_label', clientSku: job.clientSku as string })
+      .sort({ receivedAt: 1 })
+      .lean()
+
+    let remaining = units
+    for (let i = 0; i < lots.length && remaining > 0; i++) {
+      const lot = lots[i]
+      const isLast = i === lots.length - 1
+      // On-hand for this lot = Σ delta.
+      const ledgerRows = await FinishedGoodsLedger.find({ orgId, lotId: lot._id }).select('delta').lean()
+      const onHand = ledgerRows.reduce((s, r) => s + (r.delta as number), 0)
+      // Skip exhausted intermediate lots; the last lot always absorbs what remains.
+      if (!isLast && onHand <= 0) continue
+      const take = isLast ? remaining : Math.min(onHand, remaining)
+      if (take <= 0) continue
+      await FinishedGoodsLedger.create({
+        orgId, lotId: lot._id, jobId, challanId, delta: -take, reason: 'dispatched', createdBy,
+      })
+      remaining -= take
+    }
+    return
+  }
+
+  // Production jobs (in_house/repack): deduct from the job's own production lot.
   const lot = await FinishedGoodsLot.findOne({ orgId, jobId })
   if (!lot) return
   await FinishedGoodsLedger.create({
