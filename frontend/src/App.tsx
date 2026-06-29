@@ -40,6 +40,7 @@ import WatchTowerPage from './watchtower/WatchTowerPage'
 import DurationConfigPage from './watchtower/DurationConfigPage'
 import InventoryValuationPage from './inventory/InventoryValuationPage'
 import FlagsPage from './flags/FlagsPage'
+import IntermediateIntakePage from './intake/IntermediateIntakePage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -83,6 +84,7 @@ export default function App() {
             <Route path="/materials/po" element={<MaterialPoPage />} />
             <Route path="/raw-materials/po" element={<RawPoPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
+            <Route path="/intake/intermediate" element={<IntermediateIntakePage />} />
             <Route path="/finished-goods" element={<FinishedGoodsStockPage />} />
             <Route path="/finished-goods/value" element={<FinishedGoodsValuePage />} />
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />
