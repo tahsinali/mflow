@@ -54,6 +54,29 @@ export async function declaredLotsForJob(orgId: string, jobId: string): Promise<
     .filter(d => d.lotId && d.rawMaterialId)
 }
 
+export async function consumeDeclaredForRun(
+  orgId: string, jobId: string, qtyKg: number, userId: string,
+): Promise<{ lotId: string; kg: number }[]> {
+  if (await RawMaterialLedger.exists({ orgId, jobId, reason: 'consumption' })) return []
+  if (!(qtyKg > 0)) return []
+  const declared = await declaredLotsForJob(orgId, jobId)
+  if (!declared.length) { await flagDiscrepancy(orgId, jobId, userId, `No lot declared at inspection — ${qtyKg} kg not deducted.`); return [] }
+  const debits: { lotId: string; kg: number }[] = []
+  let remaining = qtyKg
+  for (let i = 0; i < declared.length && remaining > 0; i++) {
+    const { lotId, rawMaterialId } = declared[i]
+    const avail = await lotRemaining(orgId, lotId)
+    const isLast = i === declared.length - 1
+    const take = isLast ? remaining : Math.min(avail, remaining)
+    if (take <= 0) continue
+    await RawMaterialLedger.create({ orgId, rawMaterialId, lotId, delta: -take, reason: 'consumption', jobId, createdBy: userId })
+    if (take >= avail) await GrainLot.findOneAndUpdate({ orgId, lotId, status: 'open' }, { $set: { status: 'exhausted' } })
+    debits.push({ lotId, kg: take }); remaining -= take
+  }
+  if (remaining > 0.001) await flagDiscrepancy(orgId, jobId, userId, `Declared lots short by ${Math.round(remaining)} kg — drawn anyway; replenish.`)
+  return debits
+}
+
 async function lotRemaining(orgId: string, lotId: string): Promise<number> {
   const rows = await RawMaterialLedger.find({ orgId, lotId }).select('delta').lean()
   return rows.reduce((sum, r) => sum + (r.delta as number), 0)
