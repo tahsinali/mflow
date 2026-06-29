@@ -1,7 +1,6 @@
-// M5 Slice 4b — repack/outsourced flow-through consumption.
-// Auto-link at receipt: inventory_receive_goods creates a cost-bearing RawMaterial lot and stamps
-// it onto the job; the whole lot is consumed at the trigger task (repack → packer_fill_pouches,
-// outsourced → dispatcher_dispatch, incl. the M6 Challan completeDispatchTask path).
+// Repack/outsourced flow-through consumption — declare+draw path (Task 3).
+// Lots are declared at qm_incoming_goods_check; consumed at fill (repack) or challan dispatch (outsourced).
+// The old inventory_receive_goods receipt step and consumeReceivedLot are retired from the engine.
 import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
@@ -12,16 +11,30 @@ import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
 import {
   findOrCreateRawMaterialForVariety,
-  consumeReceivedLot,
+  consumeDeclaredForRun,
 } from './services/rawConsumption'
 import { completeTask, completeDispatchTask } from './services/taskEngine'
 
-// Seed a received lot for a job: RawMaterial + open GrainLot + receipt ledger row, stamped on the job.
-async function seedReceivedLot(orgId: string, variety: string, lotId: string, qty: number, mode: 'in_house' | 'outsourced' | 'repack') {
+// Seed a job with a declared lot on qm_incoming_goods_check (the new declare+draw pattern).
+async function seedWithDeclaredLot(
+  orgId: string, variety: string, lotId: string, qty: number,
+  mode: 'in_house' | 'outsourced' | 'repack',
+  targetUnits: number, packSizeGrams: number,
+) {
   const rm = await RawMaterial.create({ orgId, name: variety, varietyKey: variety, category: 'other', createdBy: 'qa' })
-  await GrainLot.create({ orgId, rawMaterialId: rm._id, lotId, qtyReceived: qty, unitCost: 200, status: 'open', receivedBy: 'qa' })
+  await GrainLot.create({ orgId, rawMaterialId: rm._id, lotId, qtyReceived: qty, status: 'open', receivedBy: 'qa' })
   await RawMaterialLedger.create({ orgId, rawMaterialId: rm._id, lotId, delta: qty, reason: 'receipt', createdBy: 'qa' })
-  const job = await ProductionJob.create({ orgId, product: variety, productCategory: 'spice', qty: qty, deliveryDeadline: new Date('2026-07-01'), grainVariety: variety, productionMode: mode, receivedLotId: lotId, createdBy: 'qa' })
+  const job = await ProductionJob.create({
+    orgId, product: variety, productCategory: 'spice', qty: targetUnits,
+    deliveryDeadline: new Date('2026-07-01'), grainVariety: variety,
+    productionMode: mode, targetUnits, packSizeGrams, createdBy: 'qa',
+  })
+  // Simulate the QM completing the incoming-goods inspection with declared lots.
+  await Task.create({
+    orgId, jobId: job._id, taskType: 'qm_incoming_goods_check',
+    roleRequired: 'quality_manager', sequence: 1, status: 'done',
+    completionData: { declaredLots: [{ lotId, rawMaterialId: String(rm._id) }] },
+  })
   return { rmId: rm._id, job }
 }
 
@@ -35,12 +48,13 @@ test('findOrCreateRawMaterialForVariety creates once, then reuses', async () => 
   assert.equal(count, 1)
 })
 
-test('consumeReceivedLot debits the whole received lot and exhausts it (repack)', async () => {
+test('consumeDeclaredForRun debits the run kg and exhausts the lot (repack)', async () => {
   await connectDB()
   const orgId = 'qa-4b-repack'
-  const { job } = await seedReceivedLot(orgId, 'garam-masala', 'GRN-GM-001', 80, 'repack')
+  // 80 units × 1000 g = 80 kg draw; lot has 80 kg.
+  const { job } = await seedWithDeclaredLot(orgId, 'garam-masala', 'GRN-GM-001', 80, 'repack', 80, 1000)
 
-  await consumeReceivedLot(orgId, String(job._id), 'packer-uid')
+  await consumeDeclaredForRun(orgId, String(job._id), 80, 'packer-uid')
 
   const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
   assert.equal(rows.length, 1)
@@ -50,53 +64,45 @@ test('consumeReceivedLot debits the whole received lot and exhausts it (repack)'
   assert.equal(lot!.status, 'exhausted')
 })
 
-test('consumeReceivedLot is idempotent — a second call writes no new rows', async () => {
+test('consumeDeclaredForRun is idempotent — a second call writes no new rows', async () => {
   await connectDB()
   const orgId = 'qa-4b-idem'
-  const { job } = await seedReceivedLot(orgId, 'makhana', 'GRN-MK-001', 50, 'outsourced')
+  const { job } = await seedWithDeclaredLot(orgId, 'makhana', 'GRN-MK-001', 50, 'outsourced', 50, 1000)
 
-  await consumeReceivedLot(orgId, String(job._id), 'd1')
-  await consumeReceivedLot(orgId, String(job._id), 'd1')
+  await consumeDeclaredForRun(orgId, String(job._id), 50, 'd1')
+  await consumeDeclaredForRun(orgId, String(job._id), 50, 'd1')
 
   const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
   assert.equal(rows.length, 1)
 })
 
-test('consumeReceivedLot no-ops for a job with no received lot (in_house)', async () => {
+test('consumeDeclaredForRun no-ops for in_house job (no declared lots scenario)', async () => {
   await connectDB()
   const orgId = 'qa-4b-inhouse'
-  const job = await ProductionJob.create({ orgId, product: 'ragi', productCategory: 'flour', qty: 100, deliveryDeadline: new Date('2026-07-01'), grainVariety: 'ragi', productionMode: 'in_house', createdBy: 'qa' })
-  await consumeReceivedLot(orgId, String(job._id), 'x')
+  const job = await ProductionJob.create({
+    orgId, product: 'ragi', productCategory: 'flour', qty: 100,
+    deliveryDeadline: new Date('2026-07-01'), grainVariety: 'ragi',
+    productionMode: 'in_house', targetUnits: 100, packSizeGrams: 1000, createdBy: 'qa',
+  })
+  // consumeDeclaredForRun guards on mode — won't deduct for in_house even if called directly.
+  // The engine only calls it when mode === repack || outsourced, so this is defense-in-depth.
+  // (Calling it directly here with 0 qty to verify the short-circuit.)
+  await consumeDeclaredForRun(orgId, String(job._id), 0, 'x')
   const rows = await RawMaterialLedger.find({ orgId, jobId: job._id, reason: 'consumption' }).lean()
   assert.equal(rows.length, 0)
 })
 
-test('completing inventory_receive_goods creates a cost-bearing lot and stamps it on the job', async () => {
-  await connectDB()
-  const orgId = 'qa-4b-receive'
-  const job = await ProductionJob.create({ orgId, product: 'pepper', productCategory: 'spice', qty: 120, deliveryDeadline: new Date('2026-07-01'), grainVariety: 'pepper', productionMode: 'repack', createdBy: 'qa' })
-  const recv = await Task.create({ orgId, jobId: job._id, taskType: 'inventory_receive_goods', roleRequired: 'inventory_manager', sequence: 1, status: 'in_progress', assignedTo: 'inv-uid' })
-
-  await completeTask(String(recv._id), { receivedKg: 120, unitCost: 350, vendorLot: 'VL-9' }, 'inv-uid', 'Inv')
-
-  const lot = await GrainLot.findOne({ orgId }).lean()
-  assert.ok(lot, 'a lot should be created at receipt')
-  assert.equal(lot!.qtyReceived, 120)
-  assert.equal(lot!.unitCost, 350)
-  const rm = await RawMaterial.findOne({ orgId, varietyKey: 'pepper' }).lean()
-  assert.ok(rm, 'raw material auto-created for the variety')
-  const fresh = await ProductionJob.findById(job._id).lean()
-  assert.equal(fresh!.receivedLotId, lot!.lotId)
-  const receipt = await RawMaterialLedger.find({ orgId, lotId: lot!.lotId, reason: 'receipt' }).lean()
-  assert.equal(receipt.length, 1)
-  assert.equal(receipt[0].delta, 120)
-})
-
-test('completing packer_fill_pouches consumes the received lot (repack, end-to-end)', async () => {
+test('completing packer_fill_pouches draws runKg from declared lot (repack, end-to-end)', async () => {
+  // Replaces the old "consumes the received lot" test. The trigger is the same (fill) but the
+  // draw now reads declared lots from qm_incoming_goods_check, not a receivedLotId on the job.
   await connectDB()
   const orgId = 'qa-4b-fill-e2e'
-  const { job } = await seedReceivedLot(orgId, 'chilli', 'GRN-CH-001', 90, 'repack')
-  const fill = await Task.create({ orgId, jobId: job._id, taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, status: 'in_progress', assignedTo: 'pk-uid' })
+  // 90 units × 1000 g = 90 kg; lot has 90 kg.
+  const { job } = await seedWithDeclaredLot(orgId, 'chilli', 'GRN-CH-001', 90, 'repack', 90, 1000)
+  const fill = await Task.create({
+    orgId, jobId: job._id, taskType: 'packer_fill_pouches',
+    roleRequired: 'packer', sequence: 23, status: 'in_progress', assignedTo: 'pk-uid',
+  })
 
   await completeTask(String(fill._id), { count: 0 }, 'pk-uid', 'Pk')
 
@@ -105,10 +111,13 @@ test('completing packer_fill_pouches consumes the received lot (repack, end-to-e
   assert.equal(rows[0].delta, -90)
 })
 
-test('completeDispatchTask consumes the received lot (outsourced, Challan path)', async () => {
+test('completeDispatchTask draws runKg from declared lot (outsourced, Challan path)', async () => {
+  // Replaces the old "consumes the received lot" test. outsourced draws at Challan dispatch,
+  // using targetUnits × packSizeGrams ÷ 1000 as the run kg.
   await connectDB()
   const orgId = 'qa-4b-dispatch'
-  const { job } = await seedReceivedLot(orgId, 'cashew', 'GRN-CW-001', 40, 'outsourced')
+  // 40 units × 1000 g = 40 kg; lot has 40 kg.
+  const { job } = await seedWithDeclaredLot(orgId, 'cashew', 'GRN-CW-001', 40, 'outsourced', 40, 1000)
   await Task.create({ orgId, jobId: job._id, taskType: 'dispatcher_dispatch', roleRequired: 'dispatcher', sequence: 28, status: 'ready' })
 
   await completeDispatchTask(orgId, String(job._id), 'disp-uid')

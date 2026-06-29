@@ -8,8 +8,7 @@ import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { expectedMinutesFor, loadDurationOverrides } from './durations'
 import { maybeCompletePo } from './poExpiry'
-import { consumeInHouseMilling, consumeReceivedLot, findOrCreateRawMaterialForVariety, reconcileInHouseConsumption } from './rawConsumption'
-import { recordInwarding } from './rawInwarding'
+import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption } from './rawConsumption'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import { emitFlag } from './flags'
@@ -197,9 +196,16 @@ export async function completeDispatchTask(orgId: string, jobId: string, userId:
     { $set: { status: 'done', completedBy: userId, completedAt: new Date() } },
   )
   try { await maybeCompletePo(orgId, jobId) } catch (err) { console.error('[maybeCompletePo] non-fatal:', err) }
-  // The Challan dispatch action skips applyCompletionEffects, so fire outsourced flow-through
-  // consumption here too (idempotent — no double-debit if the task path already ran). Non-fatal.
-  try { await consumeReceivedLot(orgId, jobId, userId) } catch (err) { console.error('[consumeReceivedLot:challan] non-fatal:', err) }
+  // The Challan dispatch action skips applyCompletionEffects, so fire repack/outsourced
+  // declare+draw consumption here too (idempotent — consumeDeclaredForRun no-ops if already drawn).
+  // For repack this is a safety net only (fill already consumed); outsourced draws here. Non-fatal.
+  try {
+    const j = await ProductionJob.findById(jobId).select('targetUnits packSizeGrams productionMode').lean()
+    if (j && (j.productionMode === 'repack' || j.productionMode === 'outsourced')) {
+      const runKg = ((Number(j.targetUnits) || 0) * (Number(j.packSizeGrams) || 0)) / 1000
+      await consumeDeclaredForRun(orgId, jobId, runKg, userId)
+    }
+  } catch (err) { console.error('[consumeDeclaredForRun:challan] non-fatal:', err) }
   // Defense-in-depth: surface any in_house job that dispatched without recording grain consumption.
   try { await reconcileInHouseConsumption(orgId, jobId, userId) } catch (err) { console.error('[reconcileInHouseConsumption] non-fatal:', err) }
 }
@@ -313,10 +319,15 @@ async function applyCompletionEffects(
         createdBy: userId,
       })
     }
-    // Repack flow-through: the bulk lot received for this job is consumed whole at the fill step.
-    // No-op for in_house (no receivedLotId). Non-fatal — a consumption fault can't block packing.
-    try { await consumeReceivedLot(task.orgId, String(task.jobId), userId) }
-    catch (err) { console.error('[consumeReceivedLot:fill] non-fatal:', err) }
+    // Repack flow-through: draw runKg from the lots declared at qm_incoming_goods_check.
+    // No-op for in_house (mode guard). Non-fatal — a consumption fault can't block packing.
+    try {
+      const j = await ProductionJob.findById(task.jobId).select('targetUnits packSizeGrams productionMode').lean()
+      if (j && (j.productionMode === 'repack' || j.productionMode === 'outsourced')) {
+        const runKg = ((Number(j.targetUnits) || 0) * (Number(j.packSizeGrams) || 0)) / 1000
+        await consumeDeclaredForRun(task.orgId, String(task.jobId), runKg, userId)
+      }
+    } catch (err) { console.error('[consumeDeclaredForRun:fill] non-fatal:', err) }
   }
 
   // (WS-2 #10) The dispatch task is removed: dispatch is now the Challan action. Job dispatch
@@ -348,39 +359,6 @@ async function applyCompletionEffects(
     const mrp = Number(completionData.mrp)
     if (Number.isFinite(mrp) && mrp >= 0) update.mrp = mrp
     await ProductionJob.findByIdAndUpdate(task.jobId, update)
-  }
-
-  // Repack/outsourced receipt (M5 Slice 4b — valuation reversal): the delivery is recorded as a
-  // cost-bearing RawMaterial lot (not the old quantity-only intermediate-goods StockAdjustment) so
-  // spices/makhana surface in the raw-materials category with a cost. Auto-create the material on
-  // first receipt, stamp the lot onto the job, and it's consumed whole at the mode's trigger task.
-  if (task.taskType === 'inventory_receive_goods') {
-    const cd = completionData as Record<string, unknown>
-    const receivedKg = Number(cd.receivedKg)
-    const unitCost = Number(cd.unitCost)
-    const job = await ProductionJob.findById(task.jobId).select('grainVariety')
-    const variety = job?.get('grainVariety') as string | undefined
-    if (variety && Number.isFinite(receivedKg) && receivedKg > 0) {
-      // Non-fatal: completeTask already marked the task done, so a throw would leave a done-but-no-lot
-      // half-state. Flag instead, so a failed receipt surfaces to the inventory manager rather than
-      // silently losing stock.
-      try {
-        const rawMaterialId = await findOrCreateRawMaterialForVariety(task.orgId, variety, userId)
-        const { lotId } = await recordInwarding({
-          orgId: task.orgId, createdBy: userId, rawMaterialId, qtyReceived: receivedKg,
-          supplierBatchRef: typeof cd.vendorLot === 'string' ? cd.vendorLot : undefined,
-          unitCost: Number.isFinite(unitCost) && unitCost > 0 ? unitCost : undefined,
-        })
-        await ProductionJob.findByIdAndUpdate(task.jobId, { receivedLotId: lotId })
-      } catch (err) {
-        console.error('[receive:createLot] non-fatal:', err)
-        await emitFlag({
-          orgId: task.orgId, type: 'stock_discrepancy', source: 'consumption', severity: 'warning',
-          audience: ['inventory_manager'], message: `Receipt of ${receivedKg} kg ${variety} could not be recorded as a stock lot — verify and inward manually.`,
-          payload: { jobId: String(task.jobId) }, createdBy: userId,
-        })
-      }
-    }
   }
 
   // Quality gate: a failing gating task quarantines the job and halts the chain.

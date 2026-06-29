@@ -32,20 +32,25 @@ test('#7: metal detection merged into the QC Gate (no standalone task; gate foll
   assert.strictEqual(gate.displayName, 'QC Gate') // #8: renamed from "QC Gate 2"
 })
 
-test('repack = bulk intermediate goods received + full packing line (incl. fill)', () => {
-  // Receive + incoming QC, then the full packing line (batch code → fill → seal → metal → QC2 →
-  // carton). No grain inspection / milling / sieving. Carton is terminal (WS-2 #10 removed the
-  // dispatch task; dispatch is the Challan action). Fill is the debit point.
+test('repack = incoming QC (root) + full packing line (incl. fill); no inventory_receive_goods', () => {
+  // Incoming-goods inspection is now the root (lots declared at inspection, drawn at fill).
+  // Then the full packing line (batch code → fill → seal → QC Gate 2 → carton). No grain inspection
+  // / milling / sieving. Carton is terminal (WS-2 #10 removed the dispatch task).
   assert.deepEqual(
     repackWorkflow.map(t => t.taskType),
     [
-      'inventory_receive_goods', 'qm_incoming_goods_check',
+      'qm_incoming_goods_check',
       'qm_release_batch_code',
       'packer_print_sample_pouches', 'qm_review_batch_code_photo',
       'packer_code_all_pouches', 'packer_apply_labels', 'packer_fill_pouches', 'packer_seal_pouches',
       'qm_qc_gate_2', 'packer_box_and_carton',  // #7: metal detection merged into the QC Gate (no standalone task)
     ],
   )
+  // inventory_receive_goods step retired — lots are pre-inwarded and declared at inspection.
+  assert.ok(!repackWorkflow.some(t => t.taskType === 'inventory_receive_goods'))
+  // qm_incoming_goods_check is the root (no dependsOn).
+  const insp = repackWorkflow.find(t => t.taskType === 'qm_incoming_goods_check')!
+  assert.deepEqual(insp.dependsOn, [])
   // QC Gate now follows sealing directly (metal detection folded in as a discrete CCP check).
   const gate = repackWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
   assert.deepEqual(gate.dependsOn, ['packer_seal_pouches'])
@@ -59,13 +64,19 @@ test('repack = bulk intermediate goods received + full packing line (incl. fill)
   assert.deepEqual(fill.dependsOn, ['packer_code_all_pouches', 'packer_apply_labels', 'qm_flour_moisture_test'])
 })
 
-test('outsourced = finished sealed goods received → QC Gate 2 → carton (terminal)', () => {
-  // Receive + incoming QC (catch vendor issues at receipt), final QC Gate 2, then carton (terminal).
-  // No packing line (goods arrive already filled & sealed). Dispatch is the Challan action (WS-2 #10).
+test('outsourced = incoming QC (root) → QC Gate 2 → carton (terminal); no inventory_receive_goods', () => {
+  // Incoming-goods inspection is the root (lots declared at inspection; drawn at challan dispatch).
+  // Then final QC Gate 2, then carton (terminal). No packing line (goods arrive filled & sealed).
+  // Dispatch is the Challan action (WS-2 #10).
   assert.deepEqual(
     outsourcedWorkflow.map(t => t.taskType),
-    ['inventory_receive_goods', 'qm_incoming_goods_check', 'qm_qc_gate_2', 'packer_box_and_carton'],
+    ['qm_incoming_goods_check', 'qm_qc_gate_2', 'packer_box_and_carton'],
   )
+  // inventory_receive_goods step retired.
+  assert.ok(!outsourcedWorkflow.some(t => t.taskType === 'inventory_receive_goods'))
+  // qm_incoming_goods_check is the root (no dependsOn).
+  const insp = outsourcedWorkflow.find(t => t.taskType === 'qm_incoming_goods_check')!
+  assert.deepEqual(insp.dependsOn, [])
   // No filling/milling/sieving on already-finished goods.
   assert.ok(!outsourcedWorkflow.some(t => ['packer_fill_pouches', 'miller_milling', 'siever_sieve_run'].includes(t.taskType)))
   // QC Gate 2 rewired to follow the incoming check; carton follows QC Gate 2.

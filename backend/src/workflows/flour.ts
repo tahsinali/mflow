@@ -65,12 +65,13 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 27, dependsOn: ['qm_qc_gate_2'], displayName: 'Box & Carton', stage: 'packing' },
 ]
 
-// Goods received from a vendor share two inbound steps: a receive (which records the goods into the
-// variety's intermediate-goods stock) + an incoming-goods QC inspection. Catching vendor quality
-// issues AT RECEIPT is deliberate — issues raised later won't be honored by the vendor.
+// Inbound step for vendor-supplied goods: a single incoming-goods QC inspection.
+// Lots are declared at inspection (qm_incoming_goods_check) by the QM; consumption is drawn from
+// those declared lots at the mode's trigger task (fill for repack, dispatch/carton for outsourced).
+// The old inventory_receive_goods receipt step has been retired — lots are pre-inwarded via the
+// Bulk Inwarding flow and declared by the QM rather than created on-the-fly at receipt.
 const INBOUND_STEPS: TaskTemplate[] = [
-  { taskType: 'inventory_receive_goods', roleRequired: 'inventory_manager', sequence: 1, dependsOn: [], displayName: 'Receive Goods', stage: 'inbound' },
-  { taskType: 'qm_incoming_goods_check', roleRequired: 'quality_manager', sequence: 2, dependsOn: ['inventory_receive_goods'], displayName: 'Incoming Goods Inspection', stage: 'inbound' },
+  { taskType: 'qm_incoming_goods_check', roleRequired: 'quality_manager', sequence: 1, dependsOn: [], displayName: 'Incoming Goods Inspection', stage: 'inbound' },
 ]
 
 const PACKING_AND_DISPATCH = flourWorkflow.filter(t => t.stage === 'packing' || t.stage === 'dispatch')
