@@ -26,7 +26,7 @@ router.get('/eligible', requireAuth, async (req, res) => {
   const filter: Record<string, unknown> = { orgId, status: 'completed', dispatchState: { $ne: 'dispatched' } }
   if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
   const jobs = await ProductionJob.find(filter)
-    .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState')
+    .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations')
     .sort({ deliveryDeadline: 1 }).limit(500)
   res.json(jobs)
 })
@@ -51,7 +51,13 @@ router.post('/', requireAuth, async (req, res) => {
     gstRate: j.get('gstRate'), coo: j.get('coo') ?? 'India',
   }))
   try {
-    const poNumbers = [...new Set(jobs.map(j => j.get('poNumber') as string).filter(Boolean))]
+    // Cover every member PO of each job: an aggregated job (a multi-PO run) serves several POs, so we
+    // union its sourceAllocations' PO numbers — falling back to the primary poNumber for legacy jobs.
+    const poNumbers = [...new Set(jobs.flatMap(j => {
+      const allocs = (j.get('sourceAllocations') as any[]) ?? []
+      const fromAllocs = allocs.map(a => a.poNumber as string).filter(Boolean)
+      return fromAllocs.length ? fromAllocs : [j.get('poNumber') as string]
+    }).filter(Boolean))]
     const c = await Challan.create({
       orgId, clientGstin: String(jobs[0].get('clientGstin') ?? ''), clientName: jobs[0].get('clientName'),
       poNumbers,
@@ -62,6 +68,59 @@ router.post('/', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[challan create]', err)
     res.status(400).json({ error: 'challan_create_failed' })
+  }
+})
+
+// Split a run's packed jobs into one DRAFT challan PER source PO (the "both at once" dispatch): each
+// warehouse gets its own challan, pre-filled with that PO's allocated units, then dispatched normally.
+// Falls back to the job's own poNumber for non-aggregated jobs, so a mixed selection still groups by PO.
+router.post('/split', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const jobIds: string[] = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : []
+  if (jobIds.length === 0) return res.status(400).json({ error: 'no_jobs' })
+  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId })
+  if (jobs.length !== jobIds.length) return res.status(400).json({ error: 'job_not_found' })
+  const clients = new Set(jobs.map(j => j.get('clientGstin')))
+  if (clients.size > 1) return res.status(400).json({ error: 'mixed_client' })
+
+  // Group challan lines by source PO. A line's dispatchedUnits is that PO's allocation; weight is
+  // derived from it (per-PO carton counts aren't tracked, so they're left for the dispatcher to set).
+  const linesByPo = new Map<string, any[]>()
+  for (const j of jobs) {
+    const allocs = ((j.get('sourceAllocations') as any[]) ?? [])
+      .filter(a => a.poNumber)
+    const effective = allocs.length ? allocs : [{ poNumber: j.get('poNumber'), units: j.get('packedUnits') ?? 0 }]
+    const packG = Number(j.get('packSizeGrams')) || 0
+    for (const a of effective) {
+      const po = String(a.poNumber ?? '')
+      if (!po) continue
+      const units = Number(a.units) || 0
+      const line = {
+        jobId: j._id, clientSku: j.get('clientSku'), productLabel: j.get('product'),
+        batchCode: j.get('batchCode'), packSizeGrams: j.get('packSizeGrams'),
+        dispatchedUnits: units, dispatchedWeightKg: (units * packG) / 1000,
+        unitSellPrice: j.get('unitSellPrice'), hsn: j.get('hsn'),
+        gstRate: j.get('gstRate'), coo: j.get('coo') ?? 'India',
+      }
+      if (!linesByPo.has(po)) linesByPo.set(po, [])
+      linesByPo.get(po)!.push(line)
+    }
+  }
+
+  try {
+    const challans = []
+    for (const [po, lines] of linesByPo) {
+      challans.push(await Challan.create({
+        orgId, clientGstin: String(jobs[0].get('clientGstin') ?? ''), clientName: jobs[0].get('clientName'),
+        poNumbers: [po], challanNo: await assignChallanNo(orgId),
+        lines, createdBy: res.locals.uid,
+      }))
+    }
+    res.json({ challans })
+  } catch (err) {
+    console.error('[challan split]', err)
+    res.status(400).json({ error: 'challan_split_failed' })
   }
 })
 

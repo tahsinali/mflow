@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 
+interface Allocation { poNumber?: string; units?: number }
 interface EligibleJob {
   _id: string; shortId?: string; clientName?: string; clientGstin?: string; clientSku?: string
   product?: string; batchCode?: string; packedUnits?: number; targetUnits?: number; cartonCount?: number
+  sourceAllocations?: Allocation[]
 }
+interface SplitChallan { _id: string; poNumbers?: string[] }
 
 export default function CreateChallanPage() {
   const nav = useNavigate()
@@ -13,6 +16,7 @@ export default function CreateChallanPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [creating, setCreating] = useState(false)
   const [err, setErr] = useState('')
+  const [splitResult, setSplitResult] = useState<SplitChallan[] | null>(null)
 
   useEffect(() => { apiGet<EligibleJob[]>('/challans/eligible').then(setJobs).catch(e => setErr(String(e.message ?? e))) }, [])
 
@@ -30,6 +34,18 @@ export default function CreateChallanPage() {
     })
   }
 
+  // Distinct source POs across the current selection — >1 means a multi-warehouse run that should be
+  // split into one challan per PO rather than shipped as a single combined challan.
+  const distinctPos = (() => {
+    const pos = new Set<string>()
+    for (const j of jobs) {
+      if (!selected.has(j._id)) continue
+      for (const a of j.sourceAllocations ?? []) if (a.poNumber) pos.add(a.poNumber)
+    }
+    return pos
+  })()
+  const isMultiWarehouse = distinctPos.size > 1
+
   const create = async () => {
     setErr(''); setCreating(true)
     try {
@@ -38,7 +54,33 @@ export default function CreateChallanPage() {
     } catch (e: any) { setErr(String(e.message ?? e)) } finally { setCreating(false) }
   }
 
+  const splitDispatch = async () => {
+    setErr(''); setCreating(true)
+    try {
+      const r = await apiPost<{ challans: SplitChallan[] }>('/challans/split', { jobIds: [...selected] })
+      setSplitResult(r.challans)
+    } catch (e: any) { setErr(String(e.message ?? e)) } finally { setCreating(false) }
+  }
+
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
+
+  if (splitResult) {
+    return (
+      <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
+        <h1 className="font-semibold text-gray-900">Run split into {splitResult.length} challans</h1>
+        <p className="text-xs text-gray-400">One draft challan per warehouse. Open each to add driver/truck and dispatch.</p>
+        <div className="space-y-2">
+          {splitResult.map(c => (
+            <Link key={c._id} to={`/challans/${c._id}`}
+              className="block bg-white rounded border p-3 text-sm text-blue-700 font-medium">
+              {(c.poNumbers ?? []).join(', ') || 'Challan'} →
+            </Link>
+          ))}
+        </div>
+        <button onClick={() => nav('/challans/new')} className={`${inp} w-full`}>Back to dispatch</button>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
@@ -52,6 +94,7 @@ export default function CreateChallanPage() {
         {jobs.map(j => {
           const otherClient = lockedClient !== null && j.clientGstin !== lockedClient && !selected.has(j._id)
           const partial = (j.packedUnits ?? 0) < (j.targetUnits ?? 0)
+          const allocs = (j.sourceAllocations ?? []).filter(a => a.poNumber)
           return (
             <label key={j._id}
               className={`flex items-start gap-2 bg-white rounded border p-2 ${otherClient ? 'opacity-40' : ''}`}>
@@ -60,6 +103,9 @@ export default function CreateChallanPage() {
               <div className="min-w-0">
                 <p className="text-sm text-gray-900">{j.shortId ? `${j.shortId} · ` : ''}{j.product}</p>
                 <p className="text-[11px] text-gray-400 font-mono">{j.clientName} · {j.clientSku} · {j.packedUnits ?? 0} units{j.batchCode ? ` · ${j.batchCode}` : ''}</p>
+                {allocs.length > 1 && (
+                  <p className="text-[11px] text-blue-600">→ {allocs.length} warehouses: {allocs.map(a => `${a.poNumber} ${a.units}`).join(', ')}</p>
+                )}
                 {partial && <p className="text-[11px] text-amber-600">⚠ not all units packed ({j.packedUnits ?? 0}/{j.targetUnits ?? 0}) — ship anyway?</p>}
               </div>
             </label>
@@ -68,9 +114,15 @@ export default function CreateChallanPage() {
         {jobs.length === 0 && !err && <p className="text-xs text-gray-400">No packed jobs awaiting dispatch.</p>}
       </div>
 
+      {isMultiWarehouse && (
+        <button onClick={splitDispatch} disabled={creating}
+          className={`${inp} w-full bg-blue-600 text-white disabled:opacity-50`}>
+          {creating ? 'Splitting…' : `Split into ${distinctPos.size} warehouse challans`}
+        </button>
+      )}
       <button onClick={create} disabled={creating || selected.size === 0}
-        className={`${inp} w-full bg-blue-600 text-white disabled:opacity-50`}>
-        {creating ? 'Creating…' : `Create draft challan (${selected.size})`}
+        className={`${inp} w-full ${isMultiWarehouse ? 'border-gray-300 text-gray-700' : 'bg-blue-600 text-white'} disabled:opacity-50`}>
+        {creating ? 'Creating…' : isMultiWarehouse ? `Ship as one combined challan (${selected.size})` : `Create draft challan (${selected.size})`}
       </button>
     </div>
   )

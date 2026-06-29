@@ -2,20 +2,43 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiPost } from '../api/client'
 
+interface AggLine { clientSku: string; qty: number; productLabel?: string }
+interface SourcePo { poNumber?: string; lines?: { clientSku: string; qty: number }[] }
+interface Run { _id: string; poNumber?: string; clientName?: string; sourcePos?: SourcePo[]; lines?: AggLine[] }
 interface Blocked { poNumber?: string; jobCount?: number }
+
+// Server guard codes when adding a PO to a run → plain-language messages.
+const ADD_ERRORS: Record<string, string> = {
+  mixed_client: 'That PO is for a different client (GSTIN). A run can only combine POs from the same client.',
+  date_mismatch: 'That PO has a different dispatch date. Only POs with the same dispatch date can share one run.',
+  duplicate_po: 'That PO is already part of this run.',
+}
+
+function fileToB64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
+    r.onerror = reject
+    r.readAsDataURL(file)
+  })
+}
 
 export default function PoUploadPage() {
   const nav = useNavigate()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [addErr, setAddErr] = useState<string | null>(null)
   const [blocked, setBlocked] = useState<Blocked | null>(null)
   const [pending, setPending] = useState<string | null>(null) // base64 held for a force re-upload
+  const [run, setRun] = useState<Run | null>(null)             // the in-progress run (PO-A, then PO-B…)
 
+  // First PO of a run (or a forced re-ingest). On success we HOLD the run here so the manager can add
+  // more POs before reviewing — adding is only possible during this upload session.
   const upload = async (dataBase64: string, force: boolean) => {
     setBusy(true); setErr(null); setBlocked(null)
     try {
-      const draft = await apiPost<{ _id: string }>('/po/upload', { dataBase64, force })
-      nav(`/po/review/${draft._id}`)
+      const draft = await apiPost<Run>('/po/upload', { dataBase64, force })
+      setRun(draft)
     } catch (e: any) {
       try {
         const body = JSON.parse(e?.message ?? '{}')
@@ -25,16 +48,27 @@ export default function PoUploadPage() {
     } finally { setBusy(false) }
   }
 
-  const onFile = async (file: File) => {
-    const dataBase64 = await new Promise<string>((resolve, reject) => {
-      const r = new FileReader()
-      r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
-      r.onerror = reject
-      r.readAsDataURL(file)
-    })
-    setPending(dataBase64)
-    upload(dataBase64, false)
+  // Add another PO to the in-progress run — guarded server-side (same client + same dispatch date).
+  const addToRun = async (dataBase64: string) => {
+    if (!run) return
+    setBusy(true); setAddErr(null)
+    try {
+      const updated = await apiPost<Run>('/po/upload', { dataBase64, runId: run._id })
+      setRun(updated)
+    } catch (e: any) {
+      try {
+        const body = JSON.parse(e?.message ?? '{}')
+        if (ADD_ERRORS[body.error]) { setAddErr(ADD_ERRORS[body.error]); return }
+      } catch { /* not JSON */ }
+      setAddErr("Couldn't parse that PO. Check it's a text PDF and try again.")
+    } finally { setBusy(false) }
   }
+
+  const onFirstFile = async (file: File) => { const b = await fileToB64(file); setPending(b); upload(b, false) }
+  const onAddFile = async (file: File) => { addToRun(await fileToB64(file)) }
+
+  const memberCount = run?.sourcePos?.length ?? 0
+  const totalUnits = (run?.lines ?? []).reduce((s, l) => s + (l.qty || 0), 0)
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-4">
@@ -42,15 +76,18 @@ export default function PoUploadPage() {
         <h1 className="font-semibold text-gray-900">Ingest PO</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
-      <div className="bg-white rounded-lg p-6 shadow-sm text-center">
-        <p className="text-sm text-gray-600 mb-3">Upload a purchase-order PDF. Claude parses it (any format) and proposes a mapping for each line — you review before jobs are created.</p>
-        <label className={`inline-block rounded-lg px-5 py-2.5 text-sm font-semibold cursor-pointer ${busy ? 'bg-gray-200 text-gray-400' : 'bg-gray-900 text-white'}`}>
-          {busy ? 'Parsing PO with Claude…' : 'Choose PDF'}
-          <input type="file" accept="application/pdf" className="hidden" disabled={busy}
-            onChange={e => e.target.files?.[0] && onFile(e.target.files[0])} />
-        </label>
-        {err && <p className="text-xs text-red-600 mt-3">{err}</p>}
-      </div>
+
+      {!run && (
+        <div className="bg-white rounded-lg p-6 shadow-sm text-center">
+          <p className="text-sm text-gray-600 mb-3">Upload a purchase-order PDF. Claude parses it (any format) and proposes a mapping for each line — you review before jobs are created.</p>
+          <label className={`inline-block rounded-lg px-5 py-2.5 text-sm font-semibold cursor-pointer ${busy ? 'bg-gray-200 text-gray-400' : 'bg-gray-900 text-white'}`}>
+            {busy ? 'Parsing PO with Claude…' : 'Choose PDF'}
+            <input type="file" accept="application/pdf" className="hidden" disabled={busy}
+              onChange={e => e.target.files?.[0] && onFirstFile(e.target.files[0])} />
+          </label>
+          {err && <p className="text-xs text-red-600 mt-3">{err}</p>}
+        </div>
+      )}
 
       {blocked && (
         <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 text-sm">
@@ -62,6 +99,55 @@ export default function PoUploadPage() {
           <button onClick={() => pending && upload(pending, true)} disabled={busy}
             className="mt-2 text-xs font-semibold text-white bg-amber-600 rounded px-3 py-1.5 disabled:opacity-50">
             Overwrite (erase progress)</button>
+        </div>
+      )}
+
+      {run && (
+        <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+          <div>
+            <p className="font-semibold text-gray-900 text-sm">{run.clientName ?? 'Run'}</p>
+            <p className="text-xs text-gray-500">
+              {memberCount} PO{memberCount === 1 ? '' : 's'} in this run · combined into {run.lines?.length ?? 0} production line{(run.lines?.length ?? 0) === 1 ? '' : 's'} ({totalUnits} units)
+            </p>
+          </div>
+
+          {/* Member POs — each warehouse's PO, kept distinct for the dispatch split. */}
+          <ul className="text-xs text-gray-700 space-y-1">
+            {(run.sourcePos ?? []).map((s, i) => (
+              <li key={i} className="flex justify-between border-b border-gray-100 pb-1">
+                <span className="font-medium">{s.poNumber ?? '—'}</span>
+                <span className="text-gray-500">{s.lines?.length ?? 0} lines · {(s.lines ?? []).reduce((a, l) => a + (l.qty || 0), 0)} units</span>
+              </li>
+            ))}
+          </ul>
+
+          {/* Aggregated production set — what the floor makes ONCE. */}
+          {memberCount > 1 && (
+            <div className="bg-gray-50 rounded p-2 text-xs text-gray-700">
+              <p className="font-semibold text-gray-600 mb-1">Combined production</p>
+              {(run.lines ?? []).map((l, i) => (
+                <div key={i} className="flex justify-between">
+                  <span>{l.productLabel ?? l.clientSku}</span>
+                  <span className="text-gray-500">{l.qty} units</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {addErr && <p className="text-xs text-red-600">{addErr}</p>}
+
+          <div className="flex gap-2">
+            <label className={`flex-1 text-center rounded-lg px-3 py-2 text-sm font-semibold cursor-pointer border ${busy ? 'bg-gray-100 text-gray-400 border-gray-200' : 'bg-white text-gray-900 border-gray-300'}`}>
+              {busy ? 'Parsing…' : '+ Add another PO'}
+              <input type="file" accept="application/pdf" className="hidden" disabled={busy}
+                onChange={e => e.target.files?.[0] && onAddFile(e.target.files[0])} />
+            </label>
+            <button onClick={() => nav(`/po/review/${run._id}`)} disabled={busy}
+              className="flex-1 rounded-lg px-3 py-2 text-sm font-semibold text-white bg-gray-900 disabled:opacity-50">
+              Review &amp; create jobs →
+            </button>
+          </div>
+          <p className="text-[11px] text-gray-400">Add every warehouse's PO for this dispatch date now — you can't attach more once you leave to review.</p>
         </div>
       )}
     </div>

@@ -34,9 +34,13 @@ const ProductionJobSchema = new mongoose.Schema({
   batchCodeApproved: { type: Boolean, default: false },
   batchCodePhotoUrl: String,
   clientName: String,
-  poNumber: String,
+  poNumber: String,             // the run's primary PO (first uploaded); see sourceAllocations for all member POs
   clientSku: String,
   clientGstin: String,          // from the PO header — enables single-client challan filtering (M6)
+  // How this (possibly aggregated) job's ordered units split back across the run's member POs. One
+  // entry for a single-warehouse run; ≥2 when several POs were merged (NOICE's two warehouses). Drives
+  // the dispatch split (one lot → per-warehouse challan) and GRN PO-matching.
+  sourceAllocations: { type: [{ poNumber: String, clientGstin: String, units: Number, _id: false }], default: undefined },
   unitSellPrice: { type: Number },  // from the PO line; null for PO-less manual jobs (M6 invoice)
   hsn: { type: String },
   gstRate: { type: Number },        // percent

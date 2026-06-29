@@ -61,6 +61,7 @@ interface Line {
 interface Draft {
   _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; poExpiryDate?: string
   rush?: boolean; status: string; lines: Line[]
+  sourcePos?: { poNumber?: string }[] // ≥2 when this run combines several POs (e.g. NOICE's two warehouses)
 }
 
 const MODES = ['in_house', 'outsourced', 'repack'] as const
@@ -138,6 +139,13 @@ export default function PoReviewPage() {
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
       <p className="text-xs text-gray-400">{d.clientName} · {d.lines.length} lines{created && ' · jobs created'}</p>
+
+      {(d.sourcePos?.length ?? 0) > 1 && (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-900">
+          <span className="font-semibold">Run of {d.sourcePos!.length} POs</span> — {d.sourcePos!.map(s => s.poNumber ?? '—').join(', ')}.
+          Lines below are the <b>combined</b> quantities, produced once and dispatched per PO.
+        </div>
+      )}
 
       {d.rush && <div className="bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-xs text-red-800 font-semibold">⚠ RUSH — dispatch today/tomorrow; upstream stages will clamp to today.</div>}
 

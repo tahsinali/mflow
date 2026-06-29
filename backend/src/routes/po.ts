@@ -6,6 +6,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { pdfHash, dedupAction } from '../services/poDedup'
 import { determineLine, ensureProductConfig } from '../services/skuDetermination'
+import { aggregatePoLines, allocationsForSku } from '../services/poRun'
 import { assignShortId } from '../services/shortId'
 import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
@@ -20,6 +21,37 @@ const MANAGER_ROLES = ['plant_manager', 'ops_manager']
 const VIEW_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
 const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
+
+// Day-granular key for comparing the (untrusted) parsed dispatch dates of two POs in a run.
+function dayKey(d: Date | string | null | undefined): string | null {
+  if (!d) return null
+  const dt = new Date(d)
+  return isNaN(dt.getTime()) ? null : dt.toISOString().slice(0, 10)
+}
+
+// One member PO's RAW parsed lines, kept verbatim on sourcePos for the later dispatch split.
+function rawLine(l: any) {
+  return { clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null }
+}
+
+// Resolve aggregated raw lines into determined production lines (the run's top-level `lines`).
+async function determineLines(orgId: string, clientGstin: string, clientName: string, aggregated: any[]) {
+  const lines = []
+  for (const l of aggregated) {
+    const { mapping, isNew } = await determineLine(orgId, clientGstin, clientName, l.clientSku, l.description)
+    lines.push({
+      clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null,
+      grainVariety: mapping.get('grainVariety'),
+      productLabel: mapping.get('productLabel'),
+      packSizeGrams: mapping.get('packSizeGrams'),
+      packForm: mapping.get('packForm'),
+      productionMode: mapping.get('productionMode'),
+      mappingId: mapping._id,
+      isNewSku: isNew,
+    })
+  }
+  return lines
+}
 
 // Delivery today or tomorrow → rush (upstream stages will clamp via backward-scheduling).
 function isRush(d: Date | null): boolean {
@@ -44,7 +76,38 @@ router.post('/upload', requireAuth, async (req, res) => {
     createdAt: d.get('updatedAt'), draftId: String(d._id),
   })
 
+  const runId = req.body?.runId ? String(req.body.runId) : null
+
   try {
+    // Add-to-run (#run): attach this PO to an existing in-review run so the floor produces the
+    // combined quantity once. Guarded — every member PO must share the same client (clientGstin) and
+    // the same parsed dispatch date; on mismatch we refuse and leave the run untouched.
+    if (runId) {
+      const run = await PoDraft.findOne({ _id: runId, orgId, status: 'review' })
+      if (!run) return res.status(404).json({ error: 'not_found' })
+      const parsed = await parsePoPdf(dataBase64)
+      if ((parsed.clientGstin || '') !== (run.get('clientGstin') || '')) return res.status(409).json({ error: 'mixed_client' })
+      const runDay = dayKey(run.get('parsedDispatchDate'))
+      const newDay = dayKey(parsed.dispatchDate)
+      if (!runDay || !newDay || runDay !== newDay) return res.status(409).json({ error: 'date_mismatch' })
+
+      // toObject() — the loaded members are Mongoose subdocs; aggregatePoLines spreads each line, which
+      // would drop the schema fields on a subdoc. Plain objects keep clientSku/description/qty intact.
+      const sourcePos = (run.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
+      if (parsed.poNumber && sourcePos.some(s => s.poNumber === parsed.poNumber)) return res.status(409).json({ error: 'duplicate_po' })
+      sourcePos.push({
+        poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
+        parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
+        lines: parsed.lines.map(rawLine),
+      })
+      const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
+      const lines = await determineLines(orgId, parsed.clientGstin, parsed.clientName, aggregated)
+      run.set({ sourcePos, lines })
+      run.markModified('sourcePos'); run.markModified('lines')
+      await run.save()
+      return res.json(run)
+    }
+
     // Locate any prior draft for this upload — identical file first (pre-parse, avoids a needless
     // Claude call), then the same PO number (post-parse). We resolve `existing` regardless of force
     // because a forced re-ingest OVERWRITES it (#11c) rather than spawning a duplicate.
@@ -67,20 +130,14 @@ router.post('/upload', requireAuth, async (req, res) => {
       }
     }
 
-    const lines = []
-    for (const l of parsed.lines) {
-      const { mapping, isNew } = await determineLine(orgId, parsed.clientGstin, parsed.clientName, l.clientSku, l.description)
-      lines.push({
-        clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null,
-        grainVariety: mapping.get('grainVariety'),
-        productLabel: mapping.get('productLabel'),
-        packSizeGrams: mapping.get('packSizeGrams'),
-        packForm: mapping.get('packForm'),
-        productionMode: mapping.get('productionMode'),
-        mappingId: mapping._id,
-        isNewSku: isNew,
-      })
-    }
+    // A new run starts as a run-of-one. Keep the PO's raw lines on sourcePos (for the later dispatch
+    // split) and determine the production lines over the aggregated set (identity for one PO).
+    const sourcePos = [{
+      poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
+      parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
+      lines: parsed.lines.map(rawLine),
+    }]
+    const lines = await determineLines(orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))
 
     // Re-ingest overwrite (#11c): a forced re-upload REPLACES the matching PO — erase the jobs it
     // created (their progress is lost) and drop the stale draft, so production is never duplicated.
@@ -97,7 +154,8 @@ router.post('/upload', requireAuth, async (req, res) => {
     // Rush is unknown until then, so it stays false here and is recomputed on the date PATCH.
     const draft = await PoDraft.create({
       orgId, contentHash, poNumber: parsed.poNumber, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
-      rush: false, lines, createdBy: res.locals.uid,
+      parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : undefined,
+      sourcePos, rush: false, lines, createdBy: res.locals.uid,
     })
 
     await emitFlag({
@@ -296,10 +354,16 @@ router.post('/:id/create', requireAuth, async (req, res) => {
     if (!draft.get('dispatchTargetDate')) return res.status(400).json({ error: 'dispatch_date_required' })
 
     const lines = draft.get('lines') as any[]
+    // The run's member POs (plain objects) — used to stamp each job's per-PO sourceAllocations. Legacy
+    // single-PO drafts predate sourcePos, so fall back to the draft itself as the one source.
+    const sourcePos = (draft.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
     const jobIds: any[] = []
     for (const line of lines) {
       const packG = Number(line.packSizeGrams) || 0
       const qtyKg = (Number(line.qty) * packG) / 1000
+      const allocations = sourcePos.length
+        ? allocationsForSku(line.clientSku, sourcePos)
+        : [{ poNumber: draft.get('poNumber'), clientGstin: draft.get('clientGstin'), units: Number(line.qty) }]
       const shortId = await assignShortId(res.locals.orgId, line.grainVariety)
       const job = await ProductionJob.create({
         shortId,
@@ -312,6 +376,7 @@ router.post('/:id/create', requireAuth, async (req, res) => {
         deliveryDeadline: draft.get('dispatchTargetDate') as Date,
         clientName: draft.get('clientName'),
         poNumber: draft.get('poNumber'),
+        sourceAllocations: allocations,
         clientSku: line.clientSku,
         clientGstin: draft.get('clientGstin'),
         unitSellPrice: line.unitPrice ?? undefined,
