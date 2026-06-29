@@ -41,6 +41,23 @@ export async function recordProduction(
   })
 }
 
+// Mint a white-label FG lot from an external arrival + a '+received' ledger row.
+export async function recordWhiteLabelReceipt(orgId: string, input: {
+  clientSku: string; productLabel: string; grainVariety?: string; packSizeGrams?: number; packForm?: string;
+  qty: number; batchCode: string; vendorId?: string; supplierBatchRef?: string; receivedAt?: Date;
+  unitCost?: number; mrp?: number; unitSellPrice?: number; expiryDate?: Date;
+}, userId: string) {
+  const lot = await FinishedGoodsLot.create({
+    orgId, source: 'white_label', clientSku: input.clientSku, productLabel: input.productLabel,
+    grainVariety: input.grainVariety, packSizeGrams: input.packSizeGrams, packForm: input.packForm,
+    producedQty: input.qty, batchCode: input.batchCode, vendorId: input.vendorId, supplierBatchRef: input.supplierBatchRef,
+    receivedAt: input.receivedAt ?? new Date(), unitCost: input.unitCost, mrp: input.mrp, unitSellPrice: input.unitSellPrice,
+    expiryDate: input.expiryDate, createdBy: userId,
+  })
+  await FinishedGoodsLedger.create({ orgId, lotId: lot._id, delta: input.qty, reason: 'received', createdBy: userId })
+  return lot
+}
+
 // Decrement FG when a job's units ship on a challan. No-op if the job never produced an FG lot
 // (e.g. outsourced flow-through jobs that don't pass through Box & Carton).
 export async function recordDispatch(
