@@ -4,6 +4,8 @@ import MillRun from '../models/MillRun'
 import SubLot from '../models/SubLot'
 import Challan from '../models/Challan'
 import MaterialLedger from '../models/MaterialLedger'
+import RawMaterialLedger from '../models/RawMaterialLedger'
+import GrainLot from '../models/GrainLot'
 import SystemFlag from '../models/SystemFlag'
 import StockFlag from '../models/StockFlag'
 import Organization from '../models/Organization'
@@ -16,10 +18,13 @@ import Organization from '../models/Organization'
 export interface TraceCompany {
   legalName?: string; gstin?: string; logoData?: string
 }
+export interface TraceGrainLot {
+  lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: Date | null
+}
 export interface TraceResult {
   company: TraceCompany
   job: any
-  grain: { variety: string | null; lotTracked: false }
+  grain: { variety: string | null; lotTracked: boolean; lots: TraceGrainLot[] }
   timeline: any[]
   millRuns: any[]
   subLots: any[]
@@ -41,17 +46,37 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   if (!job) return null
   const jobId = job._id
 
-  const [tasks, millRuns, subLots, challan, ledger, systemFlags, org] = await Promise.all([
+  const [tasks, millRuns, subLots, challan, ledger, rawConsumption, systemFlags, org] = await Promise.all([
     Task.find({ orgId, jobId }).sort({ sequence: 1 }).lean(),
     MillRun.find({ orgId, jobId }).sort({ createdAt: 1 }).lean(),
     SubLot.find({ orgId, jobId }).sort({ index: 1 }).lean(),
     // Forward leg: a Challan is a shipment with many job lines; find the one carrying this job.
     Challan.find({ orgId, 'lines.jobId': jobId }).sort({ dispatchedAt: -1, createdAt: -1 }).lean() as any,
     MaterialLedger.find({ orgId, jobId }).populate('materialId', 'name category size unit').sort({ createdAt: 1 }).lean(),
+    // Backward grain leg: the raw-grain lots this job's milling deducted (consumption rows carry jobId + lotId).
+    RawMaterialLedger.find({ orgId, jobId, reason: 'consumption' }).lean() as any,
     // payload.jobId is stored as a string by some emitters, ObjectId by others — match both.
     SystemFlag.find({ orgId, $or: [{ 'payload.jobId': jobId }, { 'payload.jobId': String(jobId) }] }).sort({ createdAt: 1 }).lean(),
     Organization.findOne({ slug: orgId }).lean() as any,
   ])
+
+  // Group consumption by physical lot (kg = −Σdelta) and join GrainLot for the receipt provenance.
+  const consumedByLot = new Map<string, number>()
+  for (const r of rawConsumption as any[]) consumedByLot.set(r.lotId, (consumedByLot.get(r.lotId) ?? 0) - (Number(r.delta) || 0))
+  const lotIds = [...consumedByLot.keys()]
+  const grainLotDocs = lotIds.length
+    ? await GrainLot.find({ orgId, lotId: { $in: lotIds } }).populate('vendorId', 'name').lean() as any[]
+    : []
+  const lotMeta = new Map(grainLotDocs.map(l => [l.lotId as string, l]))
+  const grainLots: TraceGrainLot[] = [...consumedByLot.entries()].map(([lotId, kg]) => {
+    const m = lotMeta.get(lotId)
+    return {
+      lotId, kg: Math.round(kg * 100) / 100,
+      supplierBatchRef: m?.supplierBatchRef ?? null,
+      vendorName: (m?.vendorId as any)?.name ?? null,
+      receivedAt: m?.receivedAt ?? null,
+    }
+  })
 
   // Variety-level stock flags (imprecise — StockFlag is keyed by grainVariety, not jobId).
   const stockVariety = job.grainVariety
@@ -73,7 +98,7 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   return {
     company: { legalName: company.legalName ?? org?.name, gstin: company.gstin, logoData: company.logo?.data },
     job,
-    grain: { variety: job.grainVariety ?? null, lotTracked: false },
+    grain: { variety: job.grainVariety ?? null, lotTracked: grainLots.length > 0, lots: grainLots },
     timeline: tasks,
     millRuns,
     subLots,

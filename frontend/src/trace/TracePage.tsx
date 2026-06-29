@@ -1,10 +1,16 @@
-import { useState } from 'react'
+import { useState, Fragment } from 'react'
+import { Check, FileText } from 'lucide-react'
 import { apiGet, apiGetBlob } from '../api/client'
+import {
+  STAGES, stageById, stageForTask, taskLabel, roleLabel, readingsFrom,
+  formatDuration, formatWhen, formatDateTime, formatDate, statusChip, type StageId,
+} from './traceLabels'
 
+interface GrainLot { lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: string | null }
 interface Trace {
   company: { legalName?: string; gstin?: string }
   job: any
-  grain: { variety: string | null; lotTracked: boolean }
+  grain: { variety: string | null; lotTracked: boolean; lots: GrainLot[] }
   timeline: any[]
   millRuns: any[]
   subLots: any[]
@@ -14,17 +20,10 @@ interface Trace {
 }
 
 const pretty = (s: unknown) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-const dt = (v: unknown) => {
-  if (!v) return '—'
-  const d = new Date(v as any)
-  return isNaN(d.getTime()) ? '—' : d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
-}
-const kvPairs = (o: Record<string, unknown>) =>
-  Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
 
 function Card({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
   return (
-    <section className="bg-white rounded-lg p-3 shadow-sm">
+    <section className="bg-white rounded-lg p-4 shadow-sm">
       <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
         {title}{count !== undefined && <span className="text-gray-400 font-normal"> · {count}</span>}
       </h2>
@@ -32,8 +31,15 @@ function Card({ title, count, children }: { title: string; count?: number; child
     </section>
   )
 }
-function Field({ k, v }: { k: string; v: React.ReactNode }) {
-  return <p className="text-sm text-gray-800"><span className="text-gray-400">{k}: </span>{v ?? '—'}</p>
+
+// One labeled line: fixed-width label column so values align down the card.
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex gap-2 text-sm">
+      <dt className="w-20 shrink-0 text-gray-400">{label}</dt>
+      <dd className="text-gray-800 min-w-0">{children ?? '—'}</dd>
+    </div>
+  )
 }
 
 export default function TracePage() {
@@ -71,6 +77,17 @@ export default function TracePage() {
   }
 
   const job = trace?.job
+  const timeline = trace?.timeline ?? []
+
+  // A stage's progress, derived from its steps: done = all complete, active = some complete/running,
+  // pending = recorded but untouched, absent = no steps of that stage exist for this batch.
+  const stageState = (id: StageId): 'done' | 'active' | 'pending' | 'absent' => {
+    const ts = timeline.filter(t => stageForTask(t.taskType) === id)
+    if (!ts.length) return 'absent'
+    if (ts.every(t => t.status === 'done')) return 'done'
+    if (ts.some(t => t.status === 'in_progress' || t.status === 'done')) return 'active'
+    return 'pending'
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-3">
@@ -89,99 +106,179 @@ export default function TracePage() {
 
       {trace && job && (
         <>
+          {/* Batch identity */}
           <Card title="Batch">
-            <div className="flex justify-between items-start">
-              <div className="space-y-0.5">
-                <Field k="Batch code" v={job.batchCode || <span className="text-gray-400">not released</span>} />
-                <Field k="Short ID" v={job.shortId} />
-                <Field k="Product" v={job.product} />
-                <Field k="Quantity" v={`${job.qty ?? '—'} ${job.unit ?? ''}`} />
-                <Field k="Status" v={pretty(job.status)} />
-                <Field k="Client" v={job.clientName} />
-                <Field k="PO number" v={job.poNumber} />
-                <Field k="Client SKU" v={job.clientSku} />
-                <Field k="Mfg date" v={dt(job.mfgDate)} />
-                <Field k="Expiry date" v={dt(job.expiryDate)} />
-                <Field k="MRP" v={job.mrp != null ? `₹${job.mrp}` : '—'} />
+            <div className="flex justify-between items-start gap-3">
+              <div className="min-w-0">
+                <h3 className="text-lg font-semibold text-gray-900 leading-tight">{job.product || 'Batch'}</h3>
+                <p className="text-sm text-gray-500 mt-0.5">
+                  Batch <span className="font-semibold text-gray-800">{job.batchCode || 'not released'}</span>
+                  <span className="text-gray-300"> · </span>{job.shortId}
+                </p>
               </div>
               <button onClick={downloadPdf} disabled={pdfBusy}
-                className="shrink-0 text-xs font-semibold text-blue-600 border border-blue-200 rounded px-3 py-1.5 disabled:opacity-50">
-                {pdfBusy ? 'Generating…' : '↓ PDF report'}</button>
+                className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-blue-600 border border-blue-200 rounded px-3 py-1.5 disabled:opacity-50">
+                <FileText size={13} />{pdfBusy ? 'Generating…' : 'PDF report'}</button>
             </div>
-            <p className="text-[11px] text-amber-700 bg-amber-50 rounded px-2 py-1 mt-2">
-              Grain: <b>{trace.grain.variety ?? '—'}</b> (variety only). Physical grain-lot tracing is pending the grain inwarding module.
-            </p>
+            <dl className="grid grid-cols-2 gap-x-5 gap-y-1 mt-3">
+              <Row label="Client">{job.clientName || '—'}</Row>
+              <Row label="PO number">{job.poNumber || '—'}</Row>
+              <Row label="Client SKU">{job.clientSku || '—'}</Row>
+              <Row label="Quantity">{`${job.qty ?? '—'} ${job.unit ?? ''}`}</Row>
+              <Row label="Grain">{trace.grain.variety ?? '—'}</Row>
+              <Row label="Status">{pretty(job.status)}</Row>
+              <Row label="Packed">{formatDateTime(job.mfgDate)}</Row>
+              <Row label="Expiry">{formatDateTime(job.expiryDate)}</Row>
+              <Row label="MRP">{job.mrp != null ? `₹${job.mrp}` : '—'}</Row>
+            </dl>
+            {trace.grain.lots.length > 0 ? (
+              <div className="mt-3 border-t border-gray-100 pt-2">
+                <p className="text-xs text-gray-400 mb-1">Grain lots consumed</p>
+                <div className="space-y-1">
+                  {trace.grain.lots.map((l, i) => (
+                    <div key={i} className="text-sm text-gray-800">
+                      <span className="font-semibold">{l.lotId}</span>
+                      <span className="text-gray-500"> · {l.kg.toLocaleString('en-IN')} kg</span>
+                      {(l.vendorName || l.receivedAt || l.supplierBatchRef) && (
+                        <span className="block text-xs text-gray-500">
+                          {[l.vendorName, l.receivedAt ? `received ${formatDate(l.receivedAt)}` : null, l.supplierBatchRef ? `supplier ref ${l.supplierBatchRef}` : null].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-amber-700 bg-amber-50 rounded px-2 py-1 mt-3">
+                No grain lot recorded for this batch — traced by variety only.
+              </p>
+            )}
           </Card>
 
-          <Card title="Process timeline" count={trace.timeline.length}>
-            {trace.timeline.length === 0 && <p className="text-sm text-gray-400">No steps recorded.</p>}
-            <ol className="space-y-2">
-              {trace.timeline.map((s, i) => (
-                <li key={i} className="border-l-2 border-gray-200 pl-3">
-                  <p className="text-sm font-medium text-gray-800">{pretty(s.taskType)} <span className="text-gray-400 font-normal">· {pretty(s.status)}</span></p>
-                  <p className="text-xs text-gray-500">{pretty(s.roleRequired)} · {s.assignedToName || '—'} · {dt(s.startedAt)} → {dt(s.completedAt)}{s.durationMinutes != null ? ` (${s.durationMinutes} min)` : ''}</p>
-                  {s.notes && <p className="text-xs text-gray-600 mt-0.5">{s.notes}</p>}
-                  {kvPairs(s.completionData).length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {kvPairs(s.completionData).map(([k, v]) => (
-                        <span key={k} className="text-[10px] bg-gray-100 text-gray-600 rounded px-1.5 py-0.5">{pretty(k)}: {typeof v === 'object' ? JSON.stringify(v) : String(v)}</span>
-                      ))}
+          {/* Journey ribbon — the batch's path through the floor at a glance */}
+          <Card title="Journey">
+            <div className="flex items-start overflow-x-auto pb-1">
+              {STAGES.map((st, i) => {
+                const state = stageState(st.id)
+                const reached = state === 'done' || state === 'active'
+                return (
+                  <Fragment key={st.id}>
+                    <div className="flex flex-col items-center gap-1 shrink-0 w-14">
+                      <div className={`size-9 rounded-full grid place-items-center ring-1 ${reached ? st.tint : 'bg-gray-50 text-gray-300 ring-gray-200'}`}>
+                        {state === 'done' ? <Check size={17} /> : <st.Icon size={16} />}
+                      </div>
+                      <span className={`text-[10px] text-center leading-tight ${reached ? 'text-gray-600 font-medium' : 'text-gray-300'}`}>{st.label}</span>
                     </div>
-                  )}
-                </li>
-              ))}
+                    {i < STAGES.length - 1 && (
+                      <div className={`h-px flex-1 mt-[18px] min-w-4 ${stageState(st.id) === 'done' ? 'bg-gray-300' : 'bg-gray-200'}`} />
+                    )}
+                  </Fragment>
+                )
+              })}
+            </div>
+          </Card>
+
+          {/* Step-by-step timeline */}
+          <Card title="Process timeline" count={timeline.length}>
+            {timeline.length === 0 && <p className="text-sm text-gray-400">No steps recorded.</p>}
+            <ol className="relative">
+              {timeline.map((s, i) => {
+                const st = stageById(stageForTask(s.taskType))
+                const chip = statusChip(s.status)
+                const readings = readingsFrom(s.completionData)
+                const dur = formatDuration(s.durationMinutes)
+                return (
+                  <li key={i} className="relative pl-11 pb-4 last:pb-0">
+                    {i < timeline.length - 1 && <span className="absolute left-[17px] top-9 bottom-0 w-px bg-gray-200" />}
+                    <span className={`absolute left-0 top-0 size-9 rounded-full grid place-items-center ring-1 ${st.tint}`}>
+                      <st.Icon size={16} />
+                    </span>
+                    <div className="flex items-center justify-between gap-2 min-h-9">
+                      <h3 className="text-sm font-semibold text-gray-900">{taskLabel(s.taskType)}</h3>
+                      <span className={`shrink-0 text-[10px] font-medium px-2 py-0.5 rounded-full ${chip.cls}`}>{chip.text}</span>
+                    </div>
+                    <dl className="mt-1 space-y-0.5">
+                      <Row label="Done by">{roleLabel(s.roleRequired)}{s.assignedToName ? ` · ${s.assignedToName}` : ''}</Row>
+                      <Row label="When">{formatWhen(s.startedAt, s.completedAt)}{dur ? ` · ${dur}` : ''}</Row>
+                      {readings.length > 0 && (
+                        <Row label="Readings">
+                          <span className="flex flex-wrap gap-1">
+                            {readings.map((r, j) => (
+                              <span key={j} className="text-[11px] bg-gray-100 text-gray-700 rounded px-1.5 py-0.5">
+                                <span className="text-gray-400">{r.label}</span> {r.value}
+                              </span>
+                            ))}
+                          </span>
+                        </Row>
+                      )}
+                      {s.notes && <Row label="Note">{s.notes}</Row>}
+                    </dl>
+                  </li>
+                )
+              })}
             </ol>
           </Card>
 
-          <Card title="Mill conditions" count={trace.millRuns.length}>
-            {trace.millRuns.length === 0 && <p className="text-sm text-gray-400">No mill runs recorded.</p>}
-            <div className="space-y-2">
-              {trace.millRuns.map((m, i) => (
-                <div key={i} className="text-xs text-gray-600">
-                  <p className="text-sm font-medium text-gray-800">Mill #{m.millNumber} <span className="text-gray-400 font-normal">· {pretty(m.status)}</span></p>
-                  {m.setup && <p>Setup: {kvPairs(m.setup).map(([k, v]) => `${k}=${v}`).join(', ')}</p>}
-                  {(m.inRunChecks || []).map((c: any, j: number) => (
-                    <p key={j}>In-run {dt(c.at)}: temp {c.temperature}°, {c.fineness}{c.remedied ? `, ${c.action}` : ''}{c.notes ? ` — ${c.notes}` : ''}</p>
-                  ))}
-                  {m.postClean && <p>Post-clean: {m.postClean.cleaned ? 'done' : 'pending'}{m.postClean.note ? ` — ${m.postClean.note}` : ''}</p>}
-                </div>
+          {/* Mill conditions */}
+          {trace.millRuns.length > 0 && (
+            <Card title="Mill conditions" count={trace.millRuns.length}>
+              <div className="space-y-2">
+                {trace.millRuns.map((m, i) => (
+                  <div key={i} className="text-xs text-gray-600">
+                    <p className="text-sm font-medium text-gray-800">Mill #{m.millNumber} <span className="text-gray-400 font-normal">· {pretty(m.status)}</span></p>
+                    {(m.inRunChecks || []).map((c: any, j: number) => (
+                      <p key={j}>{formatDateTime(c.at)} — temp {c.temperature}°C, {c.fineness}{c.remedied ? `, ${c.action}` : ''}{c.notes ? ` — ${c.notes}` : ''}</p>
+                    ))}
+                    {m.postClean && <p>Post-clean: {m.postClean.cleaned ? 'done' : 'pending'}{m.postClean.note ? ` — ${m.postClean.note}` : ''}</p>}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {/* Sub-lots */}
+          {trace.subLots.length > 0 && (
+            <Card title="Sub-lots" count={trace.subLots.length}>
+              {trace.subLots.map((s, i) => (
+                <p key={i} className="text-xs text-gray-600">#{s.index} · {s.drumCount} drum(s) · {s.quality} · {pretty(s.status)}{s.notes ? ` · ${s.notes}` : ''}</p>
               ))}
-            </div>
-          </Card>
+            </Card>
+          )}
 
-          <Card title="Sub-lots" count={trace.subLots.length}>
-            {trace.subLots.length === 0 && <p className="text-sm text-gray-400">None.</p>}
-            {trace.subLots.map((s, i) => (
-              <p key={i} className="text-xs text-gray-600">#{s.index} · {s.drumCount} drum(s) · {s.quality} · {pretty(s.status)}{s.notes ? ` · ${s.notes}` : ''}</p>
-            ))}
-          </Card>
-
+          {/* Packing materials used */}
           <Card title="Packing materials used" count={trace.materialUsage.length}>
             {trace.materialUsage.length === 0 && <p className="text-sm text-gray-400">No movements recorded against this batch.</p>}
             {trace.materialUsage.map((u, i) => (
-              <p key={i} className="text-xs text-gray-600">{u.materialId?.name || '—'}{u.materialId?.size ? ` (${u.materialId.size})` : ''} · {u.delta} {u.materialId?.unit || ''} · {pretty(u.reason)} · {dt(u.createdAt)}</p>
+              <p key={i} className="text-xs text-gray-600">
+                {u.materialId?.name || '—'}{u.materialId?.size ? ` (${u.materialId.size})` : ''} · {u.delta} {u.materialId?.unit || ''} · {pretty(u.reason)} · {formatDateTime(u.createdAt)}
+              </p>
             ))}
           </Card>
 
+          {/* Flags & alerts */}
           <Card title="Flags & alerts" count={trace.flags.system.length + trace.flags.stockVariety.length}>
             {trace.flags.system.length + trace.flags.stockVariety.length === 0 && <p className="text-sm text-gray-400">No flags raised against this batch.</p>}
             {trace.flags.system.map((f, i) => (
-              <p key={i} className="text-xs text-gray-700">[{pretty(f.type)} · {f.severity} · {pretty(f.status)}] {f.message} <span className="text-gray-400">· {dt(f.createdAt)}</span></p>
+              <p key={i} className="text-xs text-gray-700">
+                <span className="font-medium">{pretty(f.type)}</span> <span className="text-gray-400">· {f.severity} · {pretty(f.status)}</span> — {f.message} <span className="text-gray-400">· {formatDateTime(f.createdAt)}</span>
+              </p>
             ))}
             {trace.flags.stockVariety.map((f, i) => (
-              <p key={i} className="text-xs text-gray-400">(variety-level) {f.grainVariety} declared empty by {f.declaredByName || '—'} · {pretty(f.status)} · {dt(f.createdAt)}</p>
+              <p key={i} className="text-xs text-gray-400">(variety-level) {f.grainVariety} declared empty by {f.declaredByName || '—'} · {pretty(f.status)} · {formatDateTime(f.createdAt)}</p>
             ))}
           </Card>
 
-          <Card title="Dispatch (forward leg)">
+          {/* Dispatch */}
+          <Card title="Dispatch">
             {!trace.dispatch ? <p className="text-sm text-gray-400">Not yet dispatched.</p> : (
-              <div className="space-y-0.5">
-                <Field k="Challan / Invoice" v={`${trace.dispatch.challanNo || '—'} / ${trace.dispatch.invoiceNo || '—'}`} />
-                <Field k="Dispatched" v={`${dt(trace.dispatch.dispatchedAt)} · by ${trace.dispatch.dispatchedBy || '—'}`} />
-                <Field k="Driver" v={`${trace.dispatch.driverName || '—'} ${trace.dispatch.driverPhone || ''}`} />
-                <Field k="Truck" v={trace.dispatch.truckPlate} />
-                <Field k="Totals" v={`${trace.dispatch.cartons ?? '—'} cartons · ${trace.dispatch.units ?? '—'} units · ${trace.dispatch.weightKg ?? '—'} kg`} />
-              </div>
+              <dl className="space-y-0.5">
+                <Row label="Challan">{trace.dispatch.challanNo || '—'}</Row>
+                <Row label="Invoice">{trace.dispatch.invoiceNo || '—'}</Row>
+                <Row label="Dispatched">{formatDateTime(trace.dispatch.dispatchedAt)}{trace.dispatch.dispatchedBy ? ` · by ${trace.dispatch.dispatchedBy}` : ''}</Row>
+                <Row label="Driver">{`${trace.dispatch.driverName || '—'} ${trace.dispatch.driverPhone || ''}`.trim()}</Row>
+                <Row label="Truck">{trace.dispatch.truckPlate || '—'}</Row>
+                <Row label="Totals">{`${trace.dispatch.cartons ?? '—'} cartons · ${trace.dispatch.units ?? '—'} units · ${trace.dispatch.weightKg ?? '—'} kg`}</Row>
+              </dl>
             )}
           </Card>
         </>
