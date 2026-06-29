@@ -133,7 +133,7 @@ export default function TracePage() {
             </dl>
             {trace.grain.lots.length > 0 ? (
               <div className="mt-3 border-t border-gray-100 pt-2">
-                <p className="text-xs text-gray-400 mb-1">Grain lots consumed</p>
+                <p className="text-xs text-gray-400 mb-1">{job.productionMode === 'in_house' ? 'Grain lots consumed' : 'Source lots consumed'}</p>
                 <div className="space-y-1">
                   {trace.grain.lots.map((l, i) => (
                     <div key={i} className="text-sm text-gray-800">
