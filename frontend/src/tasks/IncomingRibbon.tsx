@@ -15,6 +15,7 @@ import type { Task } from './types'
 const QUICK_PASS: Record<string, string> = {
   qm_trial_psd_check: '✓ Pass',
   qm_grain_inspection: '✓ Pass',
+  qm_incoming_goods_check: '✓ Pass',             // repack/outsourced: same lot-declare + quick-pass as grain inspection
   packer_print_sample_pouches: '✓ Send to QM',   // packer asks the QM to verify the batch code
   qm_review_batch_code_photo: '✓ Approve',       // QM one-tap approve (fail → full form)
 }
@@ -51,7 +52,7 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
     if (task.taskType === 'packer_print_sample_pouches' || task.taskType === 'qm_review_batch_code_photo') {
       return { result: 'pass', method: 'quick_pass', quickPass: true }
     }
-    // grain inspection: declare the single open lot, else send the operator to the full form.
+    // grain inspection + incoming goods check: declare the single open lot, else send the operator to the full form.
     const lots = await getLots('open').then(r => r.items).catch(() => [])
     if (lots.length !== 1) return 'open'
     const l = lots[0]

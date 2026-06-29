@@ -88,7 +88,8 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         return lot ? { lotId: lot.lotId, rawMaterialId: String(lot.rawMaterialId) } : null
       })
       .filter((d): d is { lotId: string; rawMaterialId: string } => d !== null)
-    onSubmit({ ...nums, odour, sensory, result, method: 'grain_inspection_form', declaredLots })
+    const method = task.taskType === 'qm_incoming_goods_check' ? 'incoming_goods_check_form' : 'grain_inspection_form'
+    onSubmit({ ...nums, odour, sensory, result, method, declaredLots })
   }
 
   const seg = (active: boolean, red?: boolean) =>
@@ -133,7 +134,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         </div>
       </div>
       <div>
-        <p className="text-xs text-gray-600 mb-1">Lots milled</p>
+        <p className="text-xs text-gray-600 mb-1">{task.taskType === 'qm_incoming_goods_check' ? 'Lots received' : 'Lots milled'}</p>
         {lotsStatus === 'error' && (
           <p className="text-xs text-red-500 mb-1">Couldn't load open lots — try refreshing.</p>
         )}
@@ -171,7 +172,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
             ⚠ Selected lots total <b>{selectedRemaining.toLocaleString()} kg</b> — this job needs ~<b>{estGrainKg.toLocaleString()} kg</b> ({shortKg.toLocaleString()} kg short). Add another lot with the <b>+</b>.
           </p>
         )}
-        <p className="text-xs text-gray-400 mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. Add more than one lot (+) if the order needs it — milling draws them oldest-first.</p>
+        <p className="text-xs text-gray-400 mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. Add more than one lot (+) if the order needs it — consumption draws them oldest-first.</p>
       </div>
       {result === 'fail' && <p className="text-xs text-red-600">Submitting will quarantine the lot (qc_hold) and halt the chain.</p>}
       {!!result && !hasLot && <p className="text-xs text-amber-600">Select at least one lot milled before submitting.</p>}
