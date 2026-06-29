@@ -7,7 +7,7 @@ import MaterialBom from './models/MaterialBom'
 async function main() {
   const orgId = process.argv[2] || 'millstory-bangalore'
   await connectDB()
-  const maps = await ClientSkuMapping.find({ orgId, status: { $ne: 'discarded' } }).lean() as any[]
+  const maps = await ClientSkuMapping.find({ orgId, status: { $in: ['pending', 'confirmed'] } }).lean() as any[]
   const rawKeys = new Set((await RawMaterial.find({ orgId }).select('varietyKey').lean() as any[]).map(r => r.varietyKey))
   const bomSkus = new Set((await MaterialBom.find({ orgId }).select('productSku').lean() as any[]).map(b => b.productSku))
   console.log(`\n${maps.length} SKU mappings in ${orgId}:\n`)

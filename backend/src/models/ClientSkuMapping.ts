@@ -21,7 +21,7 @@ const ClientSkuMappingSchema = new mongoose.Schema({
   mrp: { type: Number, default: null },
   sellingPrice: { type: Number, default: null },
   gstRate: { type: Number, default: 5 }, // % GST; prices above are GST-exclusive (tax added on top)
-  status: { type: String, enum: ['pending', 'confirmed', 'discarded'], default: 'pending' }, // pending = LLM-proposed
+  status: { type: String, enum: ['pending', 'confirmed'], default: 'pending' }, // pending = LLM-proposed
   confirmedBy: { type: String },
   confirmedAt: { type: Date },
 }, { timestamps: true })
