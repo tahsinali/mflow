@@ -13,14 +13,18 @@ export function computeOnHandByLot(deltas: { lotId: string; delta: number }[]): 
 
 // Create the FG lot + '+produced' ledger row when a job finishes its Box & Carton step. Idempotent:
 // the unique {orgId, jobId} index means a reopen/redo of the terminal step won't double-count.
+// Outsourced jobs skip lot creation: their FG stock is the white-label lot ingested via receipt flow.
 export async function recordProduction(
   job: {
     _id: ObjId; orgId: string; packedUnits?: number | null; batchCode?: string | null; clientSku?: string | null;
     product?: string | null; grainVariety?: string | null; packSizeGrams?: number | null; packForm?: string | null;
     expiryDate?: Date | null; mrp?: number | null; unitSellPrice?: number | null;
+    productionMode?: string | null;
   },
   createdBy: string,
 ): Promise<void> {
+  // White-label orders must not mint a production lot — their FG stock comes from the receipt flow.
+  if (job.productionMode === 'outsourced') return
   const producedQty = Number(job.packedUnits) || 0
   if (producedQty <= 0) return
   if (await FinishedGoodsLot.findOne({ orgId: job.orgId, jobId: job._id })) return
