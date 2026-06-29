@@ -8,7 +8,7 @@ const FinishedGoodsLedgerSchema = new mongoose.Schema({
   jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob', index: true }, // for job-cascade delete scoping
   challanId: { type: mongoose.Schema.Types.ObjectId, ref: 'Challan' },                 // set on dispatch rows
   delta: { type: Number, required: true },   // +produced, -dispatched, ±adjustment
-  reason: { type: String, required: true, enum: ['produced', 'dispatched', 'adjustment'] },
+  reason: { type: String, required: true, enum: ['produced', 'received', 'dispatched', 'adjustment'] },
   adjustReason: { type: String },            // one of the 5 shared reasons, on adjustment rows
   note: { type: String },
   createdBy: { type: String, required: true },

@@ -5,7 +5,11 @@ import mongoose from 'mongoose'
 // (on-hand = Σ delta for the lot). Mirrors the GrainLot + RawMaterialLedger split for raw materials.
 const FinishedGoodsLotSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
-  jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob', required: true, index: true },
+  jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob', index: true },   // optional: absent for white-label arrivals
+  source: { type: String, enum: ['production', 'white_label'], default: 'production' },
+  vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
+  supplierBatchRef: { type: String },
+  receivedAt: { type: Date },
   batchCode: { type: String, index: true },   // for recall / traceability (FEFO uses expiryDate)
   clientSku: { type: String },
   productLabel: { type: String },
@@ -21,6 +25,6 @@ const FinishedGoodsLotSchema = new mongoose.Schema({
 }, { timestamps: true })
 
 FinishedGoodsLotSchema.index({ orgId: 1, clientSku: 1 })
-FinishedGoodsLotSchema.index({ orgId: 1, jobId: 1 }, { unique: true }) // one FG lot per producing job
+FinishedGoodsLotSchema.index({ orgId: 1, jobId: 1 }, { unique: true, partialFilterExpression: { jobId: { $exists: true } } }) // one FG lot per producing job; white-label lots (no jobId) are excluded from this constraint
 
 export default mongoose.model('FinishedGoodsLot', FinishedGoodsLotSchema)
