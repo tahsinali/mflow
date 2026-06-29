@@ -19,6 +19,10 @@ const EMPTY = {
   parLevel: 0, amberThreshold: 0, redThreshold: 0, orderMultiple: 1, leadTimeDays: 0,
 }
 
+// The stable variety key is always lowercase + hyphenated (e.g. "soy", "roasted-soy"); enforce it so
+// we never create casing/space dupes like "Soy" vs "soy" that silently break the grainVariety match.
+const normalizeKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, '-')
+
 export default function RawMaterialsConfigPage() {
   const [items, setItems] = useState<RawMaterial[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
@@ -44,10 +48,12 @@ export default function RawMaterialsConfigPage() {
   const add = async () => {
     setErr(null)
     if (!form.name.trim() || !form.varietyKey.trim()) { setErr('Name and variety key are required.'); return }
+    const varietyKey = normalizeKey(form.varietyKey)
+    if (items.some(i => i.varietyKey === varietyKey)) { setErr(`Variety key "${varietyKey}" already exists.`); return }
     setSaving(true)
     try {
       await apiPost('/raw-materials', {
-        name: form.name.trim(), varietyKey: form.varietyKey.trim(), category: form.category, unit: form.unit.trim() || 'kg',
+        name: form.name.trim(), varietyKey, category: form.category, unit: form.unit.trim() || 'kg',
         unitCost: form.unitCost === '' ? undefined : Number(form.unitCost),
         hsn: form.hsn.trim() || undefined, gstRate: form.gstRate === '' ? undefined : Number(form.gstRate),
         countryOfOrigin: form.countryOfOrigin.trim() || undefined, preferredVendorId: form.preferredVendorId || undefined,
@@ -74,6 +80,10 @@ export default function RawMaterialsConfigPage() {
 
   const vendorName = (id?: string) => vendors.find(v => v._id === id)?.name ?? '—'
 
+  // Suggest existing keys (raw-material varietyKeys + product keys) so the operator reuses one instead
+  // of coining a near-duplicate — but the field is free text, so a brand-new key (e.g. "soy") is allowed.
+  const keySuggestions = [...new Set([...items.map(i => i.varietyKey), ...productKeys])].filter(Boolean).sort()
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
       <h1 className="font-semibold text-gray-900">Raw Materials Config</h1>
@@ -86,11 +96,16 @@ export default function RawMaterialsConfigPage() {
             <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
               placeholder="e.g. Wheat Sharbati" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="text-xs text-gray-500">Variety key
-            <select value={form.varietyKey} onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-              <option value="">Select a product</option>
-              {productKeys.map(k => <option key={k} value={k}>{k}</option>)}
-            </select></label>
+            <input list="varietyKeySuggestions" value={form.varietyKey}
+              onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
+              placeholder="e.g. soy — type a new key or pick an existing one"
+              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            <datalist id="varietyKeySuggestions">
+              {keySuggestions.map(k => <option key={k} value={k} />)}
+            </datalist>
+            {form.varietyKey.trim() && normalizeKey(form.varietyKey) !== form.varietyKey && (
+              <span className="text-[11px] text-amber-600">saved as “{normalizeKey(form.varietyKey)}”</span>
+            )}</label>
           <label className="text-xs text-gray-500">Category
             <select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value as typeof CATEGORIES[number] }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
