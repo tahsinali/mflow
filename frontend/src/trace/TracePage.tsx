@@ -7,10 +7,12 @@ import {
 } from './traceLabels'
 
 interface GrainLot { lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: string | null }
+interface WhiteLabelSource { batchCode: string | null; vendorName: string | null; receivedAt: string | null; units: number }
 interface Trace {
   company: { legalName?: string; gstin?: string }
   job: any
   grain: { variety: string | null; lotTracked: boolean; lots: GrainLot[] }
+  whiteLabelSource?: WhiteLabelSource[]
   timeline: any[]
   millRuns: any[]
   subLots: any[]
@@ -152,6 +154,24 @@ export default function TracePage() {
               <p className="text-[11px] text-amber-700 bg-amber-50 rounded px-2 py-1 mt-3">
                 No grain lot recorded for this batch — traced by variety only.
               </p>
+            )}
+            {(trace.whiteLabelSource?.length ?? 0) > 0 && (
+              <div className="mt-3 border-t border-gray-100 pt-2">
+                <p className="text-xs text-gray-400 mb-1">Sourced (white-labeled)</p>
+                <div className="space-y-1">
+                  {trace.whiteLabelSource!.map((s, i) => (
+                    <div key={i} className="text-sm text-gray-800">
+                      <span className="font-semibold">{s.batchCode || '—'}</span>
+                      <span className="text-gray-500"> · {s.units.toLocaleString('en-IN')} units</span>
+                      {(s.vendorName || s.receivedAt) && (
+                        <span className="block text-xs text-gray-500">
+                          {[s.vendorName, s.receivedAt ? `received ${formatDate(s.receivedAt)}` : null].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </Card>
 

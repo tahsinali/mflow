@@ -6,6 +6,8 @@ import Challan from '../models/Challan'
 import MaterialLedger from '../models/MaterialLedger'
 import RawMaterialLedger from '../models/RawMaterialLedger'
 import GrainLot from '../models/GrainLot'
+import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import SystemFlag from '../models/SystemFlag'
 import StockFlag from '../models/StockFlag'
 import Organization from '../models/Organization'
@@ -21,10 +23,14 @@ export interface TraceCompany {
 export interface TraceGrainLot {
   lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: Date | null
 }
+export interface TraceWhiteLabelSource {
+  batchCode: string | null; vendorName: string | null; receivedAt: Date | null; units: number
+}
 export interface TraceResult {
   company: TraceCompany
   job: any
   grain: { variety: string | null; lotTracked: boolean; lots: TraceGrainLot[] }
+  whiteLabelSource: TraceWhiteLabelSource[]
   timeline: any[]
   millRuns: any[]
   subLots: any[]
@@ -46,7 +52,7 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   if (!job) return null
   const jobId = job._id
 
-  const [tasks, millRuns, subLots, challan, ledger, rawConsumption, systemFlags, org] = await Promise.all([
+  const [tasks, millRuns, subLots, challan, ledger, rawConsumption, fgDispatchedRows, systemFlags, org] = await Promise.all([
     Task.find({ orgId, jobId }).sort({ sequence: 1 }).lean(),
     MillRun.find({ orgId, jobId }).sort({ createdAt: 1 }).lean(),
     SubLot.find({ orgId, jobId }).sort({ index: 1 }).lean(),
@@ -55,6 +61,8 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     MaterialLedger.find({ orgId, jobId }).populate('materialId', 'name category size unit').sort({ createdAt: 1 }).lean(),
     // Backward grain leg: the raw-grain lots this job's milling deducted (consumption rows carry jobId + lotId).
     RawMaterialLedger.find({ orgId, jobId, reason: 'consumption' }).lean() as any,
+    // Backward white-label leg: FG ledger dispatch rows keyed to this job → white-label lots.
+    FinishedGoodsLedger.find({ orgId, jobId, reason: 'dispatched' }).lean() as any,
     // payload.jobId is stored as a string by some emitters, ObjectId by others — match both.
     SystemFlag.find({ orgId, $or: [{ 'payload.jobId': jobId }, { 'payload.jobId': String(jobId) }] }).sort({ createdAt: 1 }).lean(),
     Organization.findOne({ slug: orgId }).lean() as any,
@@ -78,6 +86,25 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     }
   })
 
+  // White-label source lots: group dispatched FG ledger rows by lotId (units = Σ -delta),
+  // then load the FinishedGoodsLot docs (filter source:'white_label') with vendor name.
+  const wlUnitsByLot = new Map<string, number>()
+  for (const r of fgDispatchedRows as any[]) {
+    const key = String(r.lotId)
+    wlUnitsByLot.set(key, (wlUnitsByLot.get(key) ?? 0) - (Number(r.delta) || 0))
+  }
+  const wlLotIds = [...wlUnitsByLot.keys()]
+  const wlLotDocs = wlLotIds.length
+    ? await FinishedGoodsLot.find({ orgId, _id: { $in: wlLotIds }, source: 'white_label' })
+        .populate('vendorId', 'name').lean() as any[]
+    : []
+  const whiteLabelSource: TraceWhiteLabelSource[] = wlLotDocs.map(l => ({
+    batchCode: l.batchCode ?? null,
+    vendorName: (l.vendorId as any)?.name ?? null,
+    receivedAt: l.receivedAt ?? null,
+    units: Math.round((wlUnitsByLot.get(String(l._id)) ?? 0) * 100) / 100,
+  }))
+
   // Variety-level stock flags (imprecise — StockFlag is keyed by grainVariety, not jobId).
   const stockVariety = job.grainVariety
     ? await StockFlag.find({ orgId, grainVariety: job.grainVariety }).sort({ createdAt: -1 }).lean()
@@ -99,6 +126,7 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     company: { legalName: company.legalName ?? org?.name, gstin: company.gstin, logoData: company.logo?.data },
     job,
     grain: { variety: job.grainVariety ?? null, lotTracked: grainLots.length > 0, lots: grainLots },
+    whiteLabelSource,
     timeline: tasks,
     millRuns,
     subLots,
