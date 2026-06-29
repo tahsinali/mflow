@@ -54,6 +54,18 @@ export function streamTracePdf(res: Response, t: TraceResult): void {
   row(doc, 'Released by', D(job.batchCodeReleasedBy), 'Released at', dt(job.batchCodeReleasedAt), L, W)
   note(doc, 'Grain lot: not tracked yet — only the variety is recorded. Physical grain-lot traceability is pending the grain inwarding module.', L, W)
 
+  // ── Source (white-labeled) — backward leg for outsourced batches ──
+  if (t.whiteLabelSource.length) {
+    section(doc, `Source — White-labeled (${t.whiteLabelSource.length} lot${t.whiteLabelSource.length === 1 ? '' : 's'})`, L, W)
+    note(doc, 'Pre-packed, pre-labelled goods received from a supplier and dispatched as-is — no milling or packing here.', L, W)
+    t.whiteLabelSource.forEach(s => {
+      pageBreak(doc)
+      doc.fontSize(7.5).font('Helvetica').fillColor('#333')
+        .text(`Batch ${D(s.batchCode)}  ·  ${D(s.units)} unit(s)  ·  vendor: ${D(s.vendorName)}  ·  received: ${dt(s.receivedAt)}`, L, doc.y, { width: W })
+      doc.fillColor('#000')
+    })
+  }
+
   // ── Process timeline ──
   section(doc, `Process Timeline (${t.timeline.length} steps)`, L, W)
   if (t.timeline.length === 0) note(doc, 'No steps recorded.', L, W)
