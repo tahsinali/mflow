@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
 
-interface SkuEntry { _id: string; clientSku: string; productLabel: string; productionMode: string }
+interface SkuEntry { _id: string; clientSku: string; productLabel: string }
 interface Vendor { _id: string; name: string }
 
 const EMPTY_FORM = { clientSku: '', productLabel: '', qty: '', batchCode: '', vendorId: '', supplierBatchRef: '', unitCost: '' }
@@ -17,10 +17,10 @@ export default function WhiteLabelIntakePage() {
 
   const load = async () => {
     const [catalog, v] = await Promise.all([
-      apiGet<SkuEntry[]>('/sku-catalog'),
+      apiGet<SkuEntry[]>('/sku-catalog/outsourced'),
       apiGet<{ vendors: Vendor[] }>('/materials/vendors'),
     ])
-    setSkus(catalog.filter(s => s.productionMode === 'outsourced'))
+    setSkus(catalog)
     setVendors(v.vendors)
   }
   useEffect(() => { load() }, [])

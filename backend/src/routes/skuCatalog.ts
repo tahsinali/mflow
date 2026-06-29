@@ -20,6 +20,18 @@ router.get('/', requireAuth, async (req, res) => {
   res.json(items)
 })
 
+// Narrow read for receipt roles — returns ONLY outsourced SKUs with no pricing fields.
+// Must be placed before /:id routes so the literal path is not shadowed.
+const RECEIPT_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager']
+router.get('/outsourced', requireAuth, async (req, res) => {
+  if (!RECEIPT_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const items = await ClientSkuMapping.find(
+    { orgId: res.locals.orgId, productionMode: 'outsourced' },
+    { clientSku: 1, productLabel: 1 },
+  ).lean()
+  res.json(items)
+})
+
 // Edit a mapping's determined fields (corrections from the catalog UI).
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
