@@ -23,6 +23,23 @@ const EMPTY = {
 // we never create casing/space dupes like "Soy" vs "soy" that silently break the grainVariety match.
 const normalizeKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, '-')
 
+// Variety-key combobox: a dropdown of ALL existing keys to pick from + a free-text box to enter a new
+// one. (A plain <datalist> filters to the current value when pre-filled, hiding the rest — no good for
+// the edit form.) Both halves write the same value, so picking fills the box and typing overrides it.
+function VarietyKeyPicker({ value, onChange, keys }: { value: string; onChange: (v: string) => void; keys: string[] }) {
+  return (
+    <div className="mt-0.5 flex gap-1">
+      <select value={keys.includes(value) ? value : ''} onChange={e => onChange(e.target.value)}
+        className="w-1/2 border border-gray-200 rounded-lg px-2 py-2 text-sm">
+        <option value="">— pick existing —</option>
+        {keys.map(k => <option key={k} value={k}>{k}</option>)}
+      </select>
+      <input value={value} onChange={e => onChange(e.target.value)} placeholder="or type a new key"
+        className="w-1/2 border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+    </div>
+  )
+}
+
 export default function RawMaterialsConfigPage() {
   const [items, setItems] = useState<RawMaterial[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
@@ -66,9 +83,16 @@ export default function RawMaterialsConfigPage() {
   }
 
   const saveEdit = async (id: string) => {
+    setErr(null)
+    const varietyKey = editForm.varietyKey ? normalizeKey(editForm.varietyKey) : undefined
+    if (varietyKey !== undefined && !varietyKey) { setErr('Variety key cannot be blank.'); return }
+    if (varietyKey && items.some(i => i._id !== id && i.varietyKey === varietyKey)) {
+      setErr(`Variety key "${varietyKey}" already exists.`); return
+    }
     try {
       await apiPatch(`/raw-materials/${id}`, {
-        name: editForm.name?.trim(), unitCost: editForm.unitCost, hsn: editForm.hsn, gstRate: editForm.gstRate,
+        name: editForm.name?.trim(), varietyKey, category: editForm.category, unit: editForm.unit?.trim() || 'kg',
+        unitCost: editForm.unitCost, hsn: editForm.hsn, gstRate: editForm.gstRate,
         countryOfOrigin: editForm.countryOfOrigin, preferredVendorId: editForm.preferredVendorId || undefined,
         parLevel: editForm.parLevel, amberThreshold: editForm.amberThreshold,
         redThreshold: editForm.redThreshold, orderMultiple: editForm.orderMultiple,
@@ -96,13 +120,7 @@ export default function RawMaterialsConfigPage() {
             <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
               placeholder="e.g. Wheat Sharbati" className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" /></label>
           <label className="text-xs text-gray-500">Variety key
-            <input list="varietyKeySuggestions" value={form.varietyKey}
-              onChange={e => setForm(f => ({ ...f, varietyKey: e.target.value }))}
-              placeholder="e.g. soy — type a new key or pick an existing one"
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-            <datalist id="varietyKeySuggestions">
-              {keySuggestions.map(k => <option key={k} value={k} />)}
-            </datalist>
+            <VarietyKeyPicker value={form.varietyKey} onChange={v => setForm(f => ({ ...f, varietyKey: v }))} keys={keySuggestions} />
             {form.varietyKey.trim() && normalizeKey(form.varietyKey) !== form.varietyKey && (
               <span className="text-[11px] text-amber-600">saved as “{normalizeKey(form.varietyKey)}”</span>
             )}</label>
@@ -155,6 +173,22 @@ export default function RawMaterialsConfigPage() {
               {editing === m._id ? (
                 <div className="space-y-2">
                   <div className="grid grid-cols-3 gap-2">
+                    <label className="text-xs text-gray-500 col-span-3">Variety key
+                      <VarietyKeyPicker value={editForm.varietyKey ?? ''} onChange={v => setEditForm(f => ({ ...f, varietyKey: v }))} keys={keySuggestions} />
+                      {editForm.varietyKey?.trim() && normalizeKey(editForm.varietyKey) !== editForm.varietyKey && (
+                        <span className="text-[11px] text-amber-600">saved as “{normalizeKey(editForm.varietyKey)}”</span>
+                      )}
+                      <span className="block text-[11px] text-gray-400">the link to products — rename only if no product relies on this key</span></label>
+                    <label className="text-xs text-gray-500">Category
+                      <select value={editForm.category ?? 'grain'} onChange={e => setEditForm(f => ({ ...f, category: e.target.value }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm">
+                        {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                      </select></label>
+                    <label className="text-xs text-gray-500 col-span-2">Unit
+                      <input value={editForm.unit ?? ''} onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}
+                        placeholder="kg" className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
                     <label className="text-xs text-gray-500 col-span-3">Name
                       <input value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
                         className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
@@ -176,6 +210,18 @@ export default function RawMaterialsConfigPage() {
                     ))}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
+                    <label className="text-xs text-gray-500">Country of origin
+                      <input value={editForm.countryOfOrigin ?? ''} onChange={e => setEditForm(f => ({ ...f, countryOfOrigin: e.target.value }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                    <label className="text-xs text-gray-500">Preferred vendor
+                      <select value={editForm.preferredVendorId ?? ''} onChange={e => setEditForm(f => ({ ...f, preferredVendorId: e.target.value }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm">
+                        <option value="">None</option>
+                        {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
+                      </select></label>
+                  </div>
+                  {err && <p className="text-xs text-red-600">{err}</p>}
+                  <div className="grid grid-cols-2 gap-2">
                     <button onClick={() => saveEdit(m._id)} className="bg-blue-600 text-white rounded-lg py-2 text-sm">Save</button>
                     <button onClick={() => { setEditing(null); setEditForm({}) }} className="border rounded-lg py-2 text-sm">Cancel</button>
                   </div>
@@ -187,7 +233,7 @@ export default function RawMaterialsConfigPage() {
                     <p className="text-xs text-gray-500">{m.category} · {m.unit}{m.unitCost != null && ` · ₹${m.unitCost}`}{m.gstRate != null && ` · ${m.gstRate}% GST`}{m.hsn && ` · HSN ${m.hsn}`}</p>
                     <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
                   </div>
-                  <button onClick={() => { setEditing(m._id); setEditForm({ name: m.name, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
+                  <button onClick={() => { setEditing(m._id); setErr(null); setEditForm({ name: m.name, varietyKey: m.varietyKey, category: m.category, unit: m.unit, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
                     className="text-xs text-blue-600 shrink-0 ml-2">Edit</button>
                 </div>
               )}
