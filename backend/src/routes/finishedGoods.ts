@@ -33,7 +33,7 @@ router.get('/', requireAuth, async (req, res) => {
     let items = lots.map(l => {
       const oh = onHand[String(l._id)] ?? 0
       return {
-        _id: String(l._id), jobId: String(l.jobId), batchCode: l.batchCode ?? null,
+        _id: String(l._id), jobId: l.jobId ? String(l.jobId) : null, batchCode: l.batchCode ?? null,
         clientSku: l.clientSku ?? null, productLabel: l.productLabel ?? null,
         grainVariety: l.grainVariety ?? null, packSizeGrams: l.packSizeGrams ?? null,
         packForm: l.packForm ?? null, producedQty: l.producedQty ?? 0, onHand: oh,

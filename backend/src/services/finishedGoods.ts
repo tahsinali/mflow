@@ -2,6 +2,8 @@ import mongoose from 'mongoose'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import ProductionJob from '../models/ProductionJob'
+import Vendor from '../models/Vendor'
+import { emitFlag } from './flags'
 
 type ObjId = mongoose.Types.ObjectId | string
 
@@ -52,10 +54,15 @@ export async function recordWhiteLabelReceipt(orgId: string, input: {
   qty: number; batchCode: string; vendorId?: string; supplierBatchRef?: string; receivedAt?: Date;
   unitCost?: number; mrp?: number; unitSellPrice?: number; expiryDate?: Date;
 }, userId: string) {
+  let vendorId = input.vendorId
+  if (vendorId) {
+    const v = await Vendor.findOne({ _id: vendorId, orgId }).select('_id').lean()
+    if (!v) vendorId = undefined
+  }
   const lot = await FinishedGoodsLot.create({
     orgId, source: 'white_label', clientSku: input.clientSku, productLabel: input.productLabel,
     grainVariety: input.grainVariety, packSizeGrams: input.packSizeGrams, packForm: input.packForm,
-    producedQty: input.qty, batchCode: input.batchCode, vendorId: input.vendorId, supplierBatchRef: input.supplierBatchRef,
+    producedQty: input.qty, batchCode: input.batchCode, vendorId, supplierBatchRef: input.supplierBatchRef,
     receivedAt: input.receivedAt ?? new Date(), unitCost: input.unitCost, mrp: input.mrp, unitSellPrice: input.unitSellPrice,
     expiryDate: input.expiryDate, createdBy: userId,
   })
@@ -65,7 +72,8 @@ export async function recordWhiteLabelReceipt(orgId: string, input: {
 
 // Decrement FG when a job's units ship on a challan.
 // - Outsourced jobs: FIFO over white-label lots for the same clientSku (oldest receivedAt first);
-//   the last lot absorbs any shortfall (goes negative). No-op if no white-label lots exist.
+//   the last lot absorbs any shortfall (goes negative). Raises an fg_dispatch_no_stock flag instead
+//   of silently no-op'ing when no white-label lots exist for the SKU.
 // - Production jobs (in_house/repack): deduct from the job's own production lot.
 //   No-op if the job never produced an FG lot.
 export async function recordDispatch(
@@ -97,6 +105,20 @@ export async function recordDispatch(
         orgId, lotId: lot._id, jobId, challanId, delta: -take, reason: 'dispatched', createdBy,
       })
       remaining -= take
+    }
+    if (remaining > 0) {
+      // No (or insufficient) white-label stock received for this SKU, yet the goods shipped.
+      // The loop wrote no negative row for the uncovered units, so raise a visible alarm.
+      await emitFlag({
+        orgId,
+        type: 'fg_dispatch_no_stock',
+        source: 'finished_goods',
+        severity: 'critical',
+        audience: ['common'],
+        message: `Dispatched ${units} unit(s) of white-label SKU ${job.clientSku} but only ${units - remaining} were covered by received stock (${remaining} uncovered). Receive the arrival or check the SKU mapping.`,
+        payload: { jobId: String(jobId), clientSku: job.clientSku, units, uncovered: remaining },
+        createdBy,
+      })
     }
     return
   }

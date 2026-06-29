@@ -2,6 +2,7 @@
 import { beforeAll, expect, it } from 'vitest'
 import { connectDB } from './db'
 import FinishedGoodsLedger from './models/FinishedGoodsLedger'
+import SystemFlag from './models/SystemFlag'
 import { recordWhiteLabelReceipt, recordDispatch } from './services/finishedGoods'
 import { makeJob } from './test/http'
 
@@ -27,6 +28,21 @@ it('outsourced dispatch FIFO exhausts older lots first, then draws from newer', 
   const newerOnHand = (await FinishedGoodsLedger.find({ orgId: ORG2, lotId: newer._id }).lean()).reduce((s, r) => s + (r.delta as number), 0)
   expect(olderOnHand).toBe(0)   // 300 received − 300 taken
   expect(newerOnHand).toBe(400) // 500 received − 100 taken
+})
+
+it('outsourced dispatch with no white-label stock emits fg_dispatch_no_stock flag and writes no ledger row', async () => {
+  const ORG4 = 'org-wl-dispatch-nostock'
+  const job = await makeJob(ORG4, { productionMode: 'outsourced', clientSku: 'MISSING-SKU' })
+  // No white-label lot received for MISSING-SKU in ORG4
+  await recordDispatch(ORG4, String(job._id), 50, undefined as any, 'seed')
+  // (a) a critical fg_dispatch_no_stock flag must exist
+  const flag = await SystemFlag.findOne({ orgId: ORG4, type: 'fg_dispatch_no_stock' }).lean()
+  expect(flag).not.toBeNull()
+  expect(flag!.severity).toBe('critical')
+  expect((flag!.payload as any).uncovered).toBe(50)
+  // (b) no dispatched ledger row for this job
+  const dispatched = await FinishedGoodsLedger.findOne({ orgId: ORG4, jobId: job._id, reason: 'dispatched' }).lean()
+  expect(dispatched).toBeNull()
 })
 
 it('production job dispatch (in_house) is unchanged — draws from job lot', async () => {
