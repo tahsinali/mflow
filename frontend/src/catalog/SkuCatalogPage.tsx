@@ -24,6 +24,11 @@ interface Material { _id: string; name: string; size?: string; category: string 
 interface BomLine { materialId: string; qty: number; isDefault: boolean }
 
 const MODES = ['in_house', 'outsourced', 'repack'] as const
+const MODE_LABEL: Record<typeof MODES[number], string> = {
+  in_house: 'In-house — we mill & pack',
+  repack: 'We pack it (arrives pre-made / loose)',
+  outsourced: 'Dispatch only (arrives packed & labelled)',
+} as const
 const PRICE_LABEL = { nlc: 'NLC', mrp: 'MRP', sellingPrice: 'Selling' } as const
 
 // Friendly text for the BOM-save guard codes the backend can return.
@@ -184,7 +189,7 @@ export default function SkuCatalogPage() {
           <input className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })} placeholder="grainVariety (blank = non-milled)" />
           <input className={inp} type="number" value={v.packSizeGrams ?? ''} onChange={e => edit(m._id, { packSizeGrams: Number(e.target.value) })} placeholder="pack size (g)" />
           <select className={inp} value={v.productionMode} onChange={e => edit(m._id, { productionMode: e.target.value as Mapping['productionMode'] })}>
-            {MODES.map(md => <option key={md} value={md}>{md}</option>)}
+            {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
           </select>
         </div>
         <p className="text-[10px] uppercase tracking-wide text-gray-400 mt-3">Prices (₹/unit, GST-exclusive)</p>
