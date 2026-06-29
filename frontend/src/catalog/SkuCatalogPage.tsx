@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiPatch, apiPost, apiPut } from '../api/client'
+import { apiGet, apiPatch, apiPost, apiPut, apiDelete } from '../api/client'
 
 interface Mapping {
   _id: string
@@ -82,6 +82,24 @@ export default function SkuCatalogPage() {
       setErr(`Couldn't save ${m.clientSku} — check the backend connection.`)
     } finally {
       setBusy(null)
+    }
+  }
+  // Delete a SKU mapping. Server returns 409 in_use if jobs/POs reference the clientSku; we surface
+  // the counts and offer to force. Uses window.confirm because `confirm` is the confirm-mapping action.
+  const del = async (m: Mapping) => {
+    if (!window.confirm(`Delete the mapping for ${m.clientSku}? Future POs will simply re-propose it.`)) return
+    setErr(null)
+    try {
+      await apiDelete(`/sku-catalog/${m._id}`); await load()
+    } catch (e) {
+      let body: { error?: string; refs?: { jobs?: number; pos?: number } } = {}
+      try { body = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
+      if (body.error === 'in_use') {
+        const r = body.refs ?? {}
+        if (window.confirm(`${m.clientSku} is referenced by ${r.jobs ?? 0} job(s) and ${r.pos ?? 0} PO(s). Delete the mapping anyway?`)) {
+          try { await apiDelete(`/sku-catalog/${m._id}?force=true`); await load() } catch { setErr(`Couldn't delete ${m.clientSku}.`) }
+        }
+      } else { setErr(`Couldn't delete ${m.clientSku}.`) }
     }
   }
   const confirm = async (m: Mapping) => {
@@ -206,6 +224,7 @@ export default function SkuCatalogPage() {
           <button onClick={() => save(m)} disabled={!draft[m._id] || busy?.id === m._id} className="text-xs text-blue-600 disabled:opacity-40">
             {busy?.id === m._id && busy.action === 'save' ? 'Saving…' : 'Save'}</button>
           {savedId === m._id && !busy && <span className="text-xs text-green-600">✓ Saved</span>}
+          <button onClick={() => del(m)} className={`text-xs text-red-600 ${m.status === 'pending' ? '' : 'ml-auto'}`}>Delete</button>
           {m.status === 'pending' && (
             <button onClick={() => confirm(m)} disabled={busy?.id === m._id}
               className="ml-auto text-xs font-semibold text-white bg-green-600 rounded px-3 py-1 disabled:opacity-50">

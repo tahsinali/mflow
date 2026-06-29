@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiPatch } from '../api/client'
+import { apiGet, apiPost, apiPatch, apiDelete } from '../api/client'
 
 interface RawMaterial {
   _id: string; name: string; varietyKey: string; category: string; unit: string
@@ -100,6 +100,16 @@ export default function RawMaterialsConfigPage() {
       })
       setEditing(null); setEditForm({}); await load()
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to update.') }
+  }
+
+  const del = async (m: RawMaterial) => {
+    if (!confirm(`Delete "${m.name}"? If it has stock history or is used in a product recipe, it's deactivated (kept) instead.`)) return
+    setErr(null)
+    try {
+      const r = await apiDelete<{ deleted: boolean; deactivated?: boolean }>(`/raw-materials/${m._id}`)
+      if (r.deactivated) alert(`"${m.name}" is in use, so it was deactivated (hidden) rather than deleted — its stock/recipe history is preserved.`)
+      await load()
+    } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Delete failed.') }
   }
 
   const vendorName = (id?: string) => vendors.find(v => v._id === id)?.name ?? '—'
@@ -233,8 +243,11 @@ export default function RawMaterialsConfigPage() {
                     <p className="text-xs text-gray-500">{m.category} · {m.unit}{m.unitCost != null && ` · ₹${m.unitCost}`}{m.gstRate != null && ` · ${m.gstRate}% GST`}{m.hsn && ` · HSN ${m.hsn}`}</p>
                     <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
                   </div>
-                  <button onClick={() => { setEditing(m._id); setErr(null); setEditForm({ name: m.name, varietyKey: m.varietyKey, category: m.category, unit: m.unit, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
-                    className="text-xs text-blue-600 shrink-0 ml-2">Edit</button>
+                  <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
+                    <button onClick={() => { setEditing(m._id); setErr(null); setEditForm({ name: m.name, varietyKey: m.varietyKey, category: m.category, unit: m.unit, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
+                      className="text-xs text-blue-600">Edit</button>
+                    <button onClick={() => del(m)} className="text-xs text-red-600">Delete</button>
+                  </div>
                 </div>
               )}
             </div>

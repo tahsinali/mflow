@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, apiDelete } from '../api/client'
 import PsdSpecEditor from './PsdSpecEditor'
 import LotSizeEditor from './LotSizeEditor'
 import type { PsdSpec } from '../tasks/fields/psdFields'
@@ -88,6 +88,24 @@ export default function ProductConfigPage() {
   }
   const showAudit = async (key: string) => setAudit(await apiGet<Audit[]>(`/product-config/${key}/audit`))
 
+  // Delete a product config. The server refuses (409 in_use) if SKU mappings/jobs reference it; we
+  // surface the counts and let the user force through.
+  const delConfig = async (key: string) => {
+    if (!confirm(`Delete product config "${key}"?`)) return
+    try {
+      await apiDelete(`/product-config/${key}`); await load()
+    } catch (e) {
+      let body: { error?: string; refs?: { skus?: number; jobs?: number } } = {}
+      try { body = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
+      if (body.error === 'in_use') {
+        const r = body.refs ?? {}
+        if (confirm(`"${key}" is used by ${r.skus ?? 0} SKU mapping(s) and ${r.jobs ?? 0} job(s). Delete the config anyway?`)) {
+          try { await apiDelete(`/product-config/${key}?force=true`); await load() } catch { alert('Delete failed.') }
+        }
+      } else { alert('Delete failed.') }
+    }
+  }
+
   const openMappingEditor = (cfg: Cfg) => {
     setExpandedMapping(cfg.productKey)
     setEditors(prev => ({
@@ -171,7 +189,10 @@ export default function ProductConfigPage() {
                     </span>
                   )}
                 </span>
-                <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
+                <span className="flex gap-2 shrink-0">
+                  <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
+                  <button onClick={() => delConfig(c.productKey)} className="text-xs text-red-600">delete</button>
+                </span>
               </div>
 
               {/* WS-6 21b: machine-filled toggle — drives the fill task's method (routes machine vs manual fillers) */}

@@ -2,6 +2,8 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import ProductConfig from '../models/ProductConfig'
 import RawMaterial from '../models/RawMaterial'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import ProductionJob from '../models/ProductionJob'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { PSD_KEYS } from '../constants/psd'
@@ -224,6 +226,35 @@ router.post('/:productKey/machine-filled', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[product-config machine-filled update]', err)
     res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
+// Delete a product config. Blocks with 409 in_use if a SKU mapping or any job still references this
+// productKey (grainVariety), unless ?force=true — there's no soft-delete field, so this is a real
+// removal and the caller must acknowledge the references.
+router.delete('/:productKey', requireAuth, async (req, res) => {
+  if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const productKey = req.params.productKey as string
+    const cfg = await ProductConfig.findOne({ orgId, productKey })
+    if (!cfg) return res.status(404).json({ error: 'not_found' })
+    const force = req.body?.force === true || req.query.force === 'true'
+    const [skus, jobs] = await Promise.all([
+      ClientSkuMapping.countDocuments({ orgId, grainVariety: productKey }),
+      ProductionJob.countDocuments({ orgId, grainVariety: productKey }),
+    ])
+    if (skus + jobs > 0 && !force) return res.status(409).json({ error: 'in_use', refs: { skus, jobs } })
+    await ProductConfig.deleteOne({ orgId, productKey })
+    await ConfigAuditLog.create({
+      orgId, scope: 'product_config', key: productKey, param: 'deleted',
+      oldValue: cfg.get('kgPerDrum') ?? null, newValue: null,
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true, deleted: true })
+  } catch (err) {
+    console.error('[product-config delete]', err)
+    res.status(400).json({ error: 'config_delete_failed' })
   }
 })
 

@@ -8,6 +8,7 @@ import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import GrainLot from '../models/GrainLot'
 import RawMaterialLedger from '../models/RawMaterialLedger'
+import ProductConfig from '../models/ProductConfig'
 import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
@@ -223,6 +224,34 @@ router.get('/po', requireAuth, async (_req, res) => {
   } catch (err) {
     console.error('[raw po list]', err)
     res.status(400).json({ error: 'raw_po_list_failed' })
+  }
+})
+
+// Delete a raw material. Hard-deletes only when nothing references it (stock ledger, grain lots, a
+// product recipe, or a PO line); otherwise deactivates it so that history/recipes stay intact.
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const id = req.params.id
+    const orgId = res.locals.orgId
+    const mat = await RawMaterial.findOne({ _id: id, orgId })
+    if (!mat) return res.status(404).json({ error: 'not_found' })
+    const [ledger, lots, cfgs, pos] = await Promise.all([
+      RawMaterialLedger.countDocuments({ orgId, rawMaterialId: id }),
+      GrainLot.countDocuments({ orgId, rawMaterialId: id }),
+      ProductConfig.countDocuments({ orgId, $or: [{ rawMaterialId: id }, { 'grainRecipe.rawMaterialId': id }] }),
+      MaterialPO.countDocuments({ orgId, 'lines.materialId': id }),
+    ])
+    if (ledger + lots + cfgs + pos === 0) {
+      await RawMaterial.deleteOne({ _id: id, orgId })
+      return res.json({ ok: true, deleted: true })
+    }
+    mat.set('active', false)
+    await mat.save()
+    res.json({ ok: true, deleted: false, deactivated: true, refs: { ledger, lots, recipes: cfgs, pos } })
+  } catch (err) {
+    console.error('[raw-materials delete]', err)
+    res.status(400).json({ error: 'raw_materials_delete_failed' })
   }
 })
 

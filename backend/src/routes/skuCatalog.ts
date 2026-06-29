@@ -1,5 +1,7 @@
 import { Router } from 'express'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import ProductionJob from '../models/ProductionJob'
+import PoDraft from '../models/PoDraft'
 import { ensureProductConfig } from '../services/skuDetermination'
 import { requireAuth, hasRole } from '../middleware/auth'
 
@@ -57,6 +59,29 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
   if (!m) return res.status(404).json({ error: 'not_found' })
   await ensureProductConfig(res.locals.orgId, m.get('grainVariety') ?? null, m.get('productionMode'), res.locals.uid)
   res.json(m)
+})
+
+// Delete a SKU mapping. Blocks with 409 in_use if a job or a live PO draft references this clientSku,
+// unless ?force=true. Deleting only removes the auto-mapping; historical jobs keep their snapshot.
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const map = await ClientSkuMapping.findOne({ _id: req.params.id, orgId })
+    if (!map) return res.status(404).json({ error: 'not_found' })
+    const force = req.body?.force === true || req.query.force === 'true'
+    const clientSku = map.get('clientSku')
+    const [jobs, pos] = await Promise.all([
+      ProductionJob.countDocuments({ orgId, clientSku }),
+      PoDraft.countDocuments({ orgId, 'lines.clientSku': clientSku, status: { $ne: 'discarded' } }),
+    ])
+    if (jobs + pos > 0 && !force) return res.status(409).json({ error: 'in_use', refs: { jobs, pos } })
+    await ClientSkuMapping.deleteOne({ _id: req.params.id, orgId })
+    res.json({ ok: true, deleted: true })
+  } catch (err) {
+    console.error('[sku-catalog delete]', err)
+    res.status(400).json({ error: 'sku_delete_failed' })
+  }
 })
 
 export default router
