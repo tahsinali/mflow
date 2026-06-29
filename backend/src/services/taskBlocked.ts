@@ -15,7 +15,7 @@ export async function syncBlockedTaskFlags(orgId: string): Promise<{ raised: num
     .select('jobId taskType').lean()
   const jobIds = [...new Set(tasks.map(t => String(t.jobId)))]
   const jobs = jobIds.length
-    ? await ProductionJob.find({ _id: { $in: jobIds } }).select('clientSku targetUnits grainVariety packSizeGrams shortId').lean()
+    ? await ProductionJob.find({ _id: { $in: jobIds } }).select('clientSku targetUnits grainVariety packSizeGrams productionMode shortId').lean()
     : []
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
 
@@ -27,6 +27,7 @@ export async function syncBlockedTaskFlags(orgId: string): Promise<{ raised: num
     const a = await evaluateTask(orgId, {
       _id: job._id, clientSku: job.clientSku as string | null, targetUnits: job.targetUnits as number | null,
       grainVariety: job.grainVariety as string | null, packSizeGrams: job.packSizeGrams as number | null,
+      productionMode: job.productionMode as string | null,
     }, t.taskType as string)
     if (a.maxUnits === 0 && a.remaining > 0) {
       const taskId = String(t._id)

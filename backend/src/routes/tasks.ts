@@ -70,7 +70,7 @@ router.get('/availability', requireAuth, async (req, res) => {
   }).select('jobId taskType').lean()
   const jobIds = [...new Set(tasks.map(t => String(t.jobId)))]
   const jobs = jobIds.length
-    ? await ProductionJob.find({ _id: { $in: jobIds } }).select('clientSku targetUnits grainVariety packSizeGrams').lean()
+    ? await ProductionJob.find({ _id: { $in: jobIds } }).select('clientSku targetUnits grainVariety packSizeGrams productionMode').lean()
     : []
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
   const out: Record<string, { maxUnits: number; remaining: number; blocked: boolean; shortages: unknown[] }> = {}
@@ -80,6 +80,7 @@ router.get('/availability', requireAuth, async (req, res) => {
     const a = await evaluateTask(res.locals.orgId, {
       _id: job._id, clientSku: job.clientSku as string | null, targetUnits: job.targetUnits as number | null,
       grainVariety: job.grainVariety as string | null, packSizeGrams: job.packSizeGrams as number | null,
+      productionMode: job.productionMode as string | null,
     }, t.taskType as string)
     out[String(t._id)] = { maxUnits: a.maxUnits, remaining: a.remaining, blocked: a.maxUnits === 0 && a.remaining > 0, shortages: a.shortages }
   }
@@ -203,6 +204,7 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
         const avail = await evaluateTask(res.locals.orgId, {
           _id: job._id, clientSku: job.get('clientSku'), targetUnits: job.get('targetUnits'),
           grainVariety: job.get('grainVariety'), packSizeGrams: job.get('packSizeGrams'),
+          productionMode: job.get('productionMode'),
         }, taskType)
         if (avail.maxUnits === 0 && avail.remaining > 0) {
           return res.status(409).json({ error: 'task_blocked_insufficient_material', shortages: avail.shortages })

@@ -48,6 +48,7 @@ export interface TaskAvailability { maxUnits: number; remaining: number; shortag
 export interface GatedJob {
   _id: unknown; clientSku?: string | null; targetUnits?: number | null
   grainVariety?: string | null; packSizeGrams?: number | null
+  productionMode?: string | null
 }
 
 // Live availability for one gated packing task: how many units can be made now (maxUnits), how many
@@ -78,11 +79,22 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
     }
   }
 
-  // Fill step also consumes intermediate flour of the job's variety.
+  // Fill consumes the variety's material: intermediate flour for in-house, but the RAW material drawn
+  // from shared lots for repack/outsourced (which produce no intermediate flour).
   if (taskType === 'packer_fill_pouches' && job.grainVariety && job.packSizeGrams) {
-    const stock = await computeStock(orgId)
-    const flourOnHand = stock[job.grainVariety]?.onHand ?? 0
-    inputs.push({ kind: 'flour', refId: job.grainVariety, name: job.grainVariety, perUnit: Number(job.packSizeGrams) / 1000, onHand: flourOnHand })
+    const perUnit = Number(job.packSizeGrams) / 1000
+    let onHand = 0
+    if (job.productionMode === 'repack' || job.productionMode === 'outsourced') {
+      const raw = await RawMaterial.findOne({ orgId, varietyKey: job.grainVariety }).select('_id').lean()
+      if (raw) {
+        const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: raw._id }).select('rawMaterialId delta').lean()
+        onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))[String(raw._id)] ?? 0
+      }
+    } else {
+      const stock = await computeStock(orgId)
+      onHand = stock[job.grainVariety]?.onHand ?? 0
+    }
+    inputs.push({ kind: 'flour', refId: job.grainVariety, name: job.grainVariety, perUnit, onHand })
   }
 
   const tallies = await PackTally.find({ orgId, jobId: job._id as mongoose.Types.ObjectId, taskType }).select('count').lean()
