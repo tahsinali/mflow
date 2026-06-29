@@ -46,7 +46,7 @@ import Task from '../models/Task'
 import { emitFlag } from './flags'
 
 export async function declaredLotsForJob(orgId: string, jobId: string): Promise<DeclaredLot[]> {
-  const insp = await Task.findOne({ orgId, jobId, taskType: 'qm_grain_inspection' }).select('completionData').lean()
+  const insp = await Task.findOne({ orgId, jobId, taskType: { $in: ['qm_grain_inspection', 'qm_incoming_goods_check'] } }).select('completionData').lean()
   const raw = (insp?.completionData as { declaredLots?: unknown })?.declaredLots
   if (!Array.isArray(raw)) return []
   return raw
