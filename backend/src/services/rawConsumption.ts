@@ -71,9 +71,11 @@ export async function consumeDeclaredForRun(
     if (take <= 0) continue
     await RawMaterialLedger.create({ orgId, rawMaterialId, lotId, delta: -take, reason: 'consumption', jobId, createdBy: userId })
     if (take >= avail) await GrainLot.findOneAndUpdate({ orgId, lotId, status: 'open' }, { $set: { status: 'exhausted' } })
+    if (isLast && take > avail) {
+      await flagDiscrepancy(orgId, jobId, userId, `Declared lots short by ${Math.round(take - avail)} kg — drawn anyway; replenish.`)
+    }
     debits.push({ lotId, kg: take }); remaining -= take
   }
-  if (remaining > 0.001) await flagDiscrepancy(orgId, jobId, userId, `Declared lots short by ${Math.round(remaining)} kg — drawn anyway; replenish.`)
   return debits
 }
 
