@@ -97,6 +97,45 @@ describe('FG stock route + adjustment', () => {
   })
 })
 
+describe('FG white-label receipt route', () => {
+  const ORG_WL = 'org-fg-wl'
+  const pm = { roles: ['plant_manager'], orgId: ORG_WL, uid: 'uid-pm-wl' }
+  const supervisor = { roles: ['supervisor'], orgId: ORG_WL, uid: 'uid-sup-wl' }
+  const validBody = { clientSku: 'WL-SKU-1', productLabel: 'White Label Ragi 1kg', qty: 50, batchCode: 'WL-BATCH-01' }
+
+  it('non-manager gets 403', async () => {
+    expect((await as(supervisor).post('/api/finished-goods/white-label-receipt').send(validBody)).status).toBe(403)
+  })
+
+  it('missing clientSku → 400', async () => {
+    expect((await as(pm).post('/api/finished-goods/white-label-receipt').send({ qty: 10, batchCode: 'X' })).status).toBe(400)
+  })
+
+  it('zero qty → 400', async () => {
+    expect((await as(pm).post('/api/finished-goods/white-label-receipt').send({ ...validBody, qty: 0 })).status).toBe(400)
+  })
+
+  it('blank batchCode → 400', async () => {
+    expect((await as(pm).post('/api/finished-goods/white-label-receipt').send({ ...validBody, batchCode: '  ' })).status).toBe(400)
+  })
+
+  it('manager with valid body → 200 + source:white_label lot created', async () => {
+    const res = await as(pm).post('/api/finished-goods/white-label-receipt').send(validBody)
+    expect(res.status).toBe(200)
+    expect(res.body.ok).toBe(true)
+    expect(typeof res.body.lotId).toBe('string')
+    const lot = await FinishedGoodsLot.findById(res.body.lotId).lean()
+    expect(lot).not.toBeNull()
+    expect(lot!.source).toBe('white_label')
+    expect(lot!.clientSku).toBe('WL-SKU-1')
+    expect(lot!.producedQty).toBe(50)
+    const ledger = await FinishedGoodsLedger.find({ lotId: lot!._id }).lean()
+    expect(ledger).toHaveLength(1)
+    expect(ledger[0].reason).toBe('received')
+    expect(ledger[0].delta).toBe(50)
+  })
+})
+
 describe('FG value report route', () => {
   it('returns on-hand value and today flows; managers only', async () => {
     const job = jobLike({ clientSku: 'FG-VAL', mrp: 80, unitSellPrice: 60, packedUnits: 100 })

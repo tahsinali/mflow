@@ -17,6 +17,7 @@ import {
   Wallet,
   BarChart3,
   PackageCheck,
+  PackagePlus,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -56,6 +57,7 @@ export const NAV_ITEMS: NavItem[] = [
   // Inventory
   { label: 'Raw Materials Stock', path: '/raw-materials', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Ingest Intermediate Goods', path: '/intake/intermediate', icon: Truck, section: 'Inventory', roles: ['inventory_manager', 'plant_manager'] },
+  { label: 'Ingest White-Labeled Goods', path: '/intake/white-label', icon: PackagePlus, section: 'Inventory', roles: ['inventory_manager', 'plant_manager', 'ops_manager'] },
   { label: 'Packing Materials Stock', path: '/materials', icon: Package, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Intermediate Goods Stock', path: '/stock', icon: Boxes, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager'] },
   { label: 'Finished Goods Stock', path: '/finished-goods', icon: PackageCheck, section: 'Inventory', roles: ['inventory_manager', 'supervisor', 'plant_manager', 'ops_manager'] },

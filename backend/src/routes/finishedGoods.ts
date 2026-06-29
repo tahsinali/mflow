@@ -2,7 +2,7 @@ import { Router } from 'express'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { computeOnHandByLot } from '../services/finishedGoods'
+import { computeOnHandByLot, recordWhiteLabelReceipt } from '../services/finishedGoods'
 import { computeFgValueReport } from '../services/fgValueReport'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 
@@ -10,6 +10,7 @@ const router = Router()
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
 const VALUE_ROLES = ['plant_manager', 'ops_manager'] // price/value data — managers only
 const ADJUST_ROLES = ['plant_manager', 'inventory_manager']
+const RECEIPT_ROLES = ['plant_manager', 'ops_manager', 'inventory_manager']
 
 // Parse a YYYY-MM-DD query param into a Date (interpreted as an IST calendar day downstream).
 function parseDay(s: unknown): Date | null {
@@ -82,6 +83,29 @@ router.post('/lots/:lotId/adjust', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[fg adjust]', err)
     res.status(400).json({ error: 'fg_adjust_failed' })
+  }
+})
+
+// Receive white-label finished goods from an external supplier directly into FG stock.
+router.post('/white-label-receipt', requireAuth, async (req, res) => {
+  if (!RECEIPT_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const b = req.body ?? {}
+  if (!String(b.clientSku || '').trim() || !(Number(b.qty) > 0) || !String(b.batchCode || '').trim())
+    return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const lot = await recordWhiteLabelReceipt(res.locals.orgId, {
+      clientSku: String(b.clientSku).trim(), productLabel: String(b.productLabel || b.clientSku).trim(),
+      qty: Number(b.qty), batchCode: String(b.batchCode).trim(),
+      vendorId: b.vendorId || undefined, supplierBatchRef: b.supplierBatchRef || undefined,
+      packSizeGrams: b.packSizeGrams != null ? Number(b.packSizeGrams) : undefined,
+      unitCost: b.unitCost != null ? Number(b.unitCost) : undefined,
+      mrp: b.mrp != null ? Number(b.mrp) : undefined,
+      receivedAt: b.receivedAt ? new Date(b.receivedAt) : undefined,
+    }, res.locals.uid)
+    res.json({ ok: true, lotId: String(lot._id) })
+  } catch (err) {
+    console.error('[fg white-label receipt]', err)
+    res.status(400).json({ error: 'wl_receipt_failed' })
   }
 })
 
