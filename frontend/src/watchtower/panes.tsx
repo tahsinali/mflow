@@ -7,6 +7,8 @@ const attnColor = (s: JobAssessment['attentionState']) =>
 
 // "90m" → "1h 30m"
 const fmtMins = (m: number) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`)
+// 1000 → "1kg", 500 → "500g"
+const fmtPack = (g?: number | null) => (g ? (g >= 1000 ? `${g / 1000}kg` : `${g}g`) : '')
 const dueCtx = (iso: string) =>
   new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
@@ -67,7 +69,7 @@ export function AttentionBoard({ jobs, onPick }: { jobs: JobAssessment[]; onPick
           <button key={t.jobId} onClick={() => onPick(t.jobId)}
             className={`w-full text-left px-4 py-3 flex items-center justify-between border-l-4 ${attnColor(t.attentionState)}`}>
             <div>
-              <div className="font-semibold">{t.poNumber ?? 'Ad-hoc'} · {t.clientName ?? '—'} · {t.variety ?? ''}</div>
+              <div className="font-semibold">{t.poNumber ?? 'Ad-hoc'} · {t.clientName ?? '—'} · {t.variety ?? ''}{fmtPack(t.packSizeGrams) && ` ${fmtPack(t.packSizeGrams)}`}</div>
               <div className="text-sm opacity-80">
                 {t.sitting
                   ? t.sitting.kind === 'idle'

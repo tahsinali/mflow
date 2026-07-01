@@ -20,6 +20,7 @@ export interface JobInput {
   clientName?: string | null
   deliveryDeadline: Date
   grainVariety?: string | null
+  packSizeGrams?: number | null
   status: string
   tasks: TaskInput[]
 }
@@ -39,6 +40,7 @@ export interface JobAssessment {
   clientName: string | null
   deliveryDeadline: Date
   variety: string | null
+  packSizeGrams: number | null
   currentStage: string | null
   attentionState: AttentionState
   sitting: Sitting | null
@@ -116,6 +118,7 @@ export function assessJob(job: JobInput, now: Date): JobAssessment {
     clientName: job.clientName ?? null,
     deliveryDeadline: job.deliveryDeadline,
     variety: job.grainVariety ?? null,
+    packSizeGrams: job.packSizeGrams ?? null,
     currentStage: currentStage(job),
     attentionState: att.attentionState,
     sitting: att.sitting,

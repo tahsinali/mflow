@@ -9,6 +9,7 @@ export interface JobAssessment {
   clientName: string | null
   deliveryDeadline: string
   variety: string | null
+  packSizeGrams: number | null
   currentStage: string | null
   attentionState: AttentionState
   sitting: Sitting | null

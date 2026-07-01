@@ -30,7 +30,7 @@ export async function buildWatchTower(orgId: string, now: Date = new Date()): Pr
   const jobs = await ProductionJob.find({
     orgId,
     status: { $in: OPEN_JOB_STATUSES },
-  }).select('poNumber clientName deliveryDeadline grainVariety status productionMode outsourced')
+  }).select('poNumber clientName deliveryDeadline grainVariety packSizeGrams status productionMode outsourced')
 
   const jobInputs: JobInput[] = []
   for (const job of jobs) {
@@ -58,6 +58,7 @@ export async function buildWatchTower(orgId: string, now: Date = new Date()): Pr
       clientName: job.clientName ?? null,
       deliveryDeadline: job.deliveryDeadline,
       grainVariety: job.grainVariety ?? null,
+      packSizeGrams: (job.get('packSizeGrams') as number | undefined) ?? null,
       status: job.status,
       tasks,
     })
