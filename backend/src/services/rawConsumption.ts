@@ -259,7 +259,7 @@ async function drawAdditiveFefo(orgId: string, rawMaterialId: string, required: 
 // Assembly-blend consumption — fires when a blender_blend_mix task completes. The blend OUTPUT (this
 // job's sub-lots × kgPerDrum) drives how much of each component is drawn. INTERMEDIATE components are
 // derived in computeStock (no ledger); here we only debit ADDITIVE components from raw stock, FEFO.
-// Idempotent: one raw-ledger debit hook per job (matches consumeInHouseMilling / consumeReceivedLot).
+// Idempotent: one raw-ledger debit hook per job (matches consumeInHouseMilling).
 export async function consumeBlend(orgId: string, jobId: string, userId: string): Promise<void> {
   const already = await RawMaterialLedger.exists({ orgId, jobId, reason: 'consumption' })
   if (already) return

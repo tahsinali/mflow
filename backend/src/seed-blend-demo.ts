@@ -124,7 +124,7 @@ async function seed() {
     { $set: {
       clientName: 'Demo Client', productLabel: 'Pancake Mix 1kg', shortLabel: 'Pancake 1kg',
       grainVariety: 'pancake', packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house',
-      status: 'confirmed', active: true,
+      status: 'confirmed',
     } },
     { upsert: true },
   )
