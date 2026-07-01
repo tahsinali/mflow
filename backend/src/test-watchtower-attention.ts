@@ -91,9 +91,9 @@ test('buildWatchTower: sorts attention jobs first (slow, then idle) longest-sitt
     await Task.create(base)
     return j
   }
-  await mk('WSLOW', 'packer_seal_pouches', 'in_progress', 120, 60) // slow
-  await mk('WIDLE', 'packer_fill_pouches', 'ready', 90, 60)         // idle
   await mk('WOK', 'packer_code_all_pouches', 'ready', 5, 60)        // ok
+  await mk('WIDLE', 'packer_fill_pouches', 'ready', 90, 60)         // idle
+  await mk('WSLOW', 'packer_seal_pouches', 'in_progress', 120, 60) // slow
 
   const payload = await buildWatchTower(orgId, now)
   const order = payload.threats.map(t => t.attentionState)
