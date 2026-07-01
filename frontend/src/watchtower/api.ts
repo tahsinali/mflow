@@ -28,3 +28,17 @@ export interface TimelineTask {
 }
 export interface JobTimeline { jobId: string; poNumber: string | null; tasks: TimelineTask[] }
 export function fetchJobTimeline(jobId: string): Promise<JobTimeline> { return apiGet<JobTimeline>(`/watchtower/${jobId}`) }
+
+export interface RateRow {
+  taskType: string; basis: string; n: number
+  totalDurationMinutes: number; totalVolume: number
+  observedPerUnit: number | null; medianDurationMinutes: number
+  configuredSetupMinutes: number; configuredPerUnitMinutes: number
+}
+export interface RateWindow { key: string; label: string; from: string; to: string; rows: RateRow[] }
+export interface RateReport { asOf: string; windows: RateWindow[] }
+
+export function fetchRateReport(from?: string, to?: string): Promise<RateReport> {
+  const qs = from && to ? `?from=${from}&to=${to}` : ''
+  return apiGet<RateReport>(`/watchtower/rates${qs}`)
+}

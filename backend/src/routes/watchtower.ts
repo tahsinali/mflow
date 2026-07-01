@@ -6,6 +6,7 @@ import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import TaskDurationConfig from '../models/TaskDurationConfig'
 import { DEFAULT_DURATION_MODEL, TASK_UNIT_BASIS } from '../services/durations'
+import { computeRateReport } from '../services/rateReport'
 
 const router = Router()
 
@@ -67,6 +68,25 @@ router.put('/config/durations', requireAuth, async (req, res) => {
     { upsert: true },
   )
   res.json({ ok: true })
+})
+
+// Observed task-rate report over date windows. Optional ?from=&to= (YYYY-MM-DD). Managers only.
+router.get('/rates', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) { res.status(403).json({ error: 'forbidden' }); return }
+  const parseDay = (v: unknown): Date | null => {
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null
+    const d = new Date(v + 'T00:00:00.000Z')
+    return isNaN(d.getTime()) ? null : d
+  }
+  const from = parseDay(req.query.from)
+  const to = parseDay(req.query.to)
+  const custom = from && to && from.getTime() <= to.getTime() ? { from, to } : null
+  try {
+    res.json(await computeRateReport(res.locals.orgId, { custom }))
+  } catch (err) {
+    console.error('[watchtower rates]', err)
+    res.status(400).json({ error: 'rate_report_failed' })
+  }
 })
 
 // Per-job task timeline. Placed AFTER /config/durations so literal paths are not shadowed by the param route.
