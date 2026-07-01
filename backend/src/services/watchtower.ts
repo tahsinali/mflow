@@ -91,17 +91,17 @@ export function assessAttention(job: JobInput, now: Date): { attentionState: Att
 
   let slow: { t: TaskInput; minutes: number } | null = null
   for (const t of frontier) {
-    if (t.status !== 'in_progress' || !t.startedAt) continue
-    const m = mins(t.startedAt, now)
-    if (m > (t.expectedMinutes ?? 60) * OVERRUN_TOLERANCE && (!slow || m > slow.minutes)) slow = { t, minutes: m }
+    if (!isOverrun(t, now)) continue
+    const m = mins(t.startedAt!, now)
+    if (!slow || m > slow.minutes) slow = { t, minutes: m }
   }
   if (slow) return { attentionState: 'slow', sitting: { taskType: slow.t.taskType, kind: 'slow', minutes: Math.round(slow.minutes), owner: slow.t.assignedToName ?? null } }
 
   let idle: { t: TaskInput; minutes: number } | null = null
   for (const t of frontier) {
-    if (t.status !== 'ready' || !t.readyAt) continue
-    const m = mins(t.readyAt, now)
-    if (m > PICKUP_THRESHOLD_MIN && (!idle || m > idle.minutes)) idle = { t, minutes: m }
+    if (!isAgingReady(t, now)) continue
+    const m = mins(t.readyAt!, now)
+    if (!idle || m > idle.minutes) idle = { t, minutes: m }
   }
   if (idle) return { attentionState: 'idle', sitting: { taskType: idle.t.taskType, kind: 'idle', minutes: Math.round(idle.minutes), owner: null } }
 

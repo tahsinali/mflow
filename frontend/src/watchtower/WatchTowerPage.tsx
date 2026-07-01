@@ -30,8 +30,8 @@ export default function WatchTowerPage() {
       {healthy && (
         <div className="rounded-lg bg-green-50 text-green-700 px-4 py-6 text-center">
           {hasConstraint
-            ? 'Deliveries on track and all tasks reporting — watch the constraint below.'
-            : 'All clear — every PO on track, all tasks reporting.'}
+            ? 'Nothing sitting and all tasks reporting — watch the constraint below.'
+            : 'All clear — nothing sitting, all tasks reporting.'}
         </div>
       )}
       <HorizonStrip threats={data.threats} />
