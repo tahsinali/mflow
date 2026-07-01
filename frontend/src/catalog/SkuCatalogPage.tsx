@@ -45,6 +45,7 @@ export default function SkuCatalogPage() {
   const nav = useNavigate()
   const [items, setItems] = useState<Mapping[]>([])
   const [materials, setMaterials] = useState<Material[]>([])
+  const [productKeys, setProductKeys] = useState<string[]>([])          // configured ProductConfig keys = valid grainVariety values
   const [bomCount, setBomCount] = useState<Record<string, number>>({}) // productSku → line count
   const [draft, setDraft] = useState<Record<string, Partial<Mapping>>>({})
   const [busy, setBusy] = useState<{ id: string; action: 'save' | 'confirm' } | null>(null)
@@ -64,13 +65,15 @@ export default function SkuCatalogPage() {
   const [bomSaving, setBomSaving] = useState(false)
 
   const load = async () => {
-    const [cat, mat, boms] = await Promise.all([
+    const [cat, mat, boms, cfgs] = await Promise.all([
       apiGet<Mapping[]>('/sku-catalog'),
       apiGet<{ items: Material[] }>('/materials'),
       apiGet<{ items: { productSku: string; lineCount: number }[] }>('/materials/boms'),
+      apiGet<{ productKey: string }[]>('/product-config'),
     ])
     setItems(cat)
     setMaterials(mat.items)
+    setProductKeys(cfgs.map(c => c.productKey))
     setBomCount(Object.fromEntries(boms.items.map(b => [b.productSku, b.lineCount])))
     setDraft({})
   }
@@ -78,6 +81,18 @@ export default function SkuCatalogPage() {
 
   const field = (m: Mapping) => ({ ...m, ...draft[m._id] })
   const edit = (id: string, patch: Partial<Mapping>) => setDraft(d => ({ ...d, [id]: { ...d[id], ...patch } }))
+
+  // grainVariety is a FK into Product Config — a dropdown, not free text, so it can't be mistyped.
+  // Keeps any current value that isn't (or is no longer) configured, so we never silently blank it.
+  const varietyOptions = (current?: string | null) => {
+    const keys = current && !productKeys.includes(current) ? [current, ...productKeys] : productKeys
+    return (
+      <>
+        <option value="">— None (not milled) —</option>
+        {keys.map(k => <option key={k} value={k}>{k}{productKeys.includes(k) ? '' : ' (not configured)'}</option>)}
+      </>
+    )
+  }
 
   // A SKU needs a packing BOM when it's packed in-house (in_house or repack) and has no BOM lines yet.
   // Outsourced finished goods arrive pre-packed, so they don't consume packing materials here.
@@ -216,9 +231,10 @@ export default function SkuCatalogPage() {
         <input className={`${inp} w-full mt-2`} value={v.shortLabel ?? ''} onChange={e => edit(m._id, { shortLabel: e.target.value })} placeholder="Short label for task cards (e.g. Sharb 1kg)" />
         <input className={`${inp} w-full mt-2`} value={v.ourSku ?? ''} onChange={e => edit(m._id, { ourSku: e.target.value || null })} placeholder="Our SKU code — groups own-branded sold via multiple clients (optional)" />
         <div className="grid grid-cols-2 gap-2 mt-2">
-          <input className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })}
-            title="Internal product key for milled goods (must match a Product Config). Leave blank for outsourced / repacked / blended items."
-            placeholder="grain variety (blank if not milled)" />
+          <select className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })}
+            title="The milled product this SKU is made from (from Product Config). None = outsourced / repacked / blended.">
+            {varietyOptions(v.grainVariety)}
+          </select>
           <input className={inp} type="number" value={v.packSizeGrams ?? ''} onChange={e => edit(m._id, { packSizeGrams: Number(e.target.value) })} placeholder="pack size (g)" />
           <select className={inp} value={v.productionMode} onChange={e => edit(m._id, { productionMode: e.target.value as Mapping['productionMode'] })}>
             {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
@@ -289,11 +305,11 @@ export default function SkuCatalogPage() {
             <input className={`${inp} w-full`} value={newSku.ourSku ?? ''} onChange={nf('ourSku')} placeholder="Our SKU code (own-brand identity)" />
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[11px] text-gray-500 flex flex-col">Grain variety
-                <input className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')} placeholder="e.g. sharbati" /></label>
+                <select className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')}>{varietyOptions(newSku.grainVariety)}</select></label>
               <label className="text-[11px] text-gray-500 flex flex-col">Pack size (g)
                 <input className={inp} type="number" value={newSku.packSizeGrams ?? ''} onChange={nf('packSizeGrams')} placeholder="e.g. 1000" /></label>
             </div>
-            <p className="text-[10px] text-gray-400">Grain variety = internal product key for milled goods (must match a Product Config). Leave blank for outsourced / repacked / blended items.</p>
+            <p className="text-[10px] text-gray-400">Grain variety = the milled product this SKU is made from. Pick <b>None</b> for outsourced / repacked / blended items. New keys are added in Intermediate Goods Config.</p>
             <select className={`${inp} w-full`} value={newSku.productionMode ?? 'in_house'} onChange={nf('productionMode')}>
               {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
             </select>
