@@ -76,7 +76,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Raw Materials Config', path: '/raw-materials/config', icon: Cog, section: 'Admin', roles: ['inventory_manager', 'plant_manager'] },
   { label: 'Packing Materials Config', path: '/materials/config', icon: Cog, section: 'Admin', roles: ['inventory_manager', 'plant_manager'] },
   { label: 'Intermediate Goods Config', path: '/config', icon: Settings, section: 'Admin', roles: ['plant_manager', 'quality_manager'] },
-  { label: 'Finished Goods Config', path: '/sku-catalog', icon: Boxes, section: 'Admin', roles: ['ops_manager', 'plant_manager'] },
+  { label: 'Finished Goods Config', path: '/finished-goods/config', icon: Boxes, section: 'Admin', roles: ['ops_manager', 'plant_manager'] },
   { label: 'Users & Roles', path: '/admin/users', icon: Users, section: 'Admin', roles: ['plant_manager'] },
   { label: 'Company Profile', path: '/company', icon: Building2, section: 'Admin', roles: ['plant_manager'] },
   { label: 'Company Admin', path: '/admin', icon: Wrench, section: 'Admin', roles: ['plant_manager'] },

@@ -73,7 +73,8 @@ export default function App() {
             <Route path="/stock" element={<StockView />} />
             <Route path="/jobs/new" element={<CreateJobPage />} />
             <Route path="/jobs/held" element={<HeldJobsPage />} />
-            <Route path="/sku-catalog" element={<SkuCatalogPage />} />
+            <Route path="/finished-goods/config" element={<SkuCatalogPage />} />
+            <Route path="/sku-catalog" element={<Navigate to="/finished-goods/config" replace />} />
             <Route path="/po" element={<PoUploadPage />} />
             <Route path="/po/list" element={<Suspense fallback={<div className="p-4 text-sm text-gray-500">Loading…</div>}><PoListPage /></Suspense>} />
             <Route path="/po/review/:id" element={<PoReviewPage />} />
