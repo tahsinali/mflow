@@ -62,6 +62,17 @@ function isRush(d: Date | null): boolean {
   return day.getTime() <= tomorrow.getTime()
 }
 
+// Dispatch target carries a real time-of-day (default 1:00 PM IST) so downstream signals don't treat
+// a date-only value as midnight UTC. An offset-aware ISO parses as-is; a bare YYYY-MM-DD → 13:00 IST.
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
+export function parseDispatchTarget(s: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.split('-').map(Number)
+    return new Date(Date.UTC(y, m - 1, d, 13, 0, 0) - IST_OFFSET_MS)
+  }
+  return new Date(s)
+}
+
 // Upload + parse a PO PDF (base64), determine each line, and hold a review draft.
 router.post('/upload', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
@@ -284,7 +295,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
   if (!draft) return res.status(404).json({ error: 'not_found' })
-  if (req.body?.dispatchTargetDate) draft.set('dispatchTargetDate', new Date(req.body.dispatchTargetDate))
+  if (req.body?.dispatchTargetDate) draft.set('dispatchTargetDate', parseDispatchTarget(String(req.body.dispatchTargetDate)))
   if (req.body?.poExpiryDate) draft.set('poExpiryDate', new Date(req.body.poExpiryDate))
   const wasRush = draft.get('rush') === true
   const nowRush = isRush((draft.get('dispatchTargetDate') as Date) ?? null)
