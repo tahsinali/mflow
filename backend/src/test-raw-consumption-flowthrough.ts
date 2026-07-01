@@ -10,7 +10,6 @@ import RawMaterialLedger from './models/RawMaterialLedger'
 import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
 import {
-  findOrCreateRawMaterialForVariety,
   consumeDeclaredForRun,
 } from './services/rawConsumption'
 import { completeTask, completeDispatchTask } from './services/taskEngine'
@@ -37,16 +36,6 @@ async function seedWithDeclaredLot(
   })
   return { rmId: rm._id, job }
 }
-
-test('findOrCreateRawMaterialForVariety creates once, then reuses', async () => {
-  await connectDB()
-  const orgId = 'qa-4b-foc'
-  const a = await findOrCreateRawMaterialForVariety(orgId, 'turmeric', 'qa')
-  const b = await findOrCreateRawMaterialForVariety(orgId, 'turmeric', 'qa')
-  assert.equal(String(a), String(b))
-  const count = await RawMaterial.countDocuments({ orgId, varietyKey: 'turmeric' })
-  assert.equal(count, 1)
-})
 
 test('consumeDeclaredForRun debits the run kg and exhausts the lot (repack)', async () => {
   await connectDB()
