@@ -149,8 +149,8 @@ export default function MaterialsView() {
     e.preventDefault()
     setStockInErr(null)
     const qty = Number(stockInForm.qty)
-    if (!stockInForm.materialId || !(qty > 0)) {
-      setStockInErr('Select a material and enter qty > 0.')
+    if (!stockInForm.materialId || !Number.isFinite(qty) || qty === 0) {
+      setStockInErr('Select a material and enter a non-zero qty (use a negative to reduce stock).')
       return
     }
     setStockInBusy(true)
@@ -295,11 +295,11 @@ export default function MaterialsView() {
           <div className="flex gap-2">
             <input
               type="number"
-              min={1}
-              placeholder="Qty"
+              step="any"
+              placeholder="Qty (− to reduce)"
               value={stockInForm.qty}
               onChange={e => setStockInForm(f => ({ ...f, qty: e.target.value }))}
-              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums"
+              className="w-32 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums"
             />
             <input
               type="text"

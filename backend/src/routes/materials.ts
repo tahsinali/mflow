@@ -551,12 +551,15 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
 router.post('/stock-in', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const qty = Math.abs(Number(req.body.qty)) || 0
-    if (!req.body.materialId || qty <= 0) return res.status(400).json({ error: 'materials_stockin_invalid' })
+    // Signed delta: a positive qty adds stock (stock_in), a negative reduces it (adjustment).
+    // Zero/non-finite is rejected. Negatives are logged under 'adjustment' so they don't pollute
+    // stock_in inflow metrics.
+    const qty = Number(req.body.qty)
+    if (!req.body.materialId || !Number.isFinite(qty) || qty === 0) return res.status(400).json({ error: 'materials_stockin_invalid' })
     const mat = await PackingMaterial.findOne({ _id: req.body.materialId, orgId: res.locals.orgId }).lean()
     if (!mat) return res.status(404).json({ error: 'materials_not_found' })
     await MaterialLedger.create({ orgId: res.locals.orgId, materialId: req.body.materialId,
-      delta: qty, reason: 'stock_in', note: req.body.note, createdBy: res.locals.uid })
+      delta: qty, reason: qty > 0 ? 'stock_in' : 'adjustment', note: req.body.note, createdBy: res.locals.uid })
     res.json({ ok: true })
   } catch (err) {
     console.error('[material stock-in]', err)
