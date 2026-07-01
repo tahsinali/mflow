@@ -75,3 +75,14 @@ export async function loadDurationOverrides(orgId: string): Promise<Record<strin
   }
   return map
 }
+
+// The volume of work a task processes, by its unit basis. kg → job.qty (grain in),
+// units → job.targetUnits (pouches out), none → 0. All are known at task creation.
+export function taskVolume(
+  taskType: string, job: { qty?: number | null; targetUnits?: number | null },
+): number {
+  const basis = unitBasisFor(taskType)
+  if (basis === 'kg') return Number(job.qty) || 0
+  if (basis === 'units') return Number(job.targetUnits) || 0
+  return 0
+}

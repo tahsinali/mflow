@@ -29,6 +29,11 @@ const TaskSchema = new mongoose.Schema({
   // Watch tower: baseline expected duration, snapshotted at creation so later config edits
   // never rewrite history. Drives overrun + staleness + buffer-burn detection.
   expectedMinutes: { type: Number },
+  // Work volume snapshotted at creation, and its basis. Drives the volume-scaled
+  // expectedMinutes above, and — paired with durationMinutes on completion — the
+  // observed-rate report (services/rateReport.ts). 0 for fixed ('none') tasks.
+  volume: { type: Number, default: 0 },
+  unitBasis: { type: String, enum: ['kg', 'units', 'none'], default: 'none' },
   // Logging-fidelity hook (set by the freshness sweep, zero worker action). A future
   // gamification module aggregates these per assignedTo. No points/leaderboard now.
   fidelity: {

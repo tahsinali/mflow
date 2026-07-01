@@ -6,7 +6,7 @@ import { workflowFor, ProductionMode } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
-import { expectedMinutesFor, loadDurationOverrides } from './durations'
+import { expectedMinutesFor, loadDurationOverrides, taskVolume, unitBasisFor } from './durations'
 import { maybeCompletePo } from './poExpiry'
 import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption } from './rawConsumption'
 import MaterialBom from '../models/MaterialBom'
@@ -93,7 +93,10 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
       startsAfter: t.startsAfter,
       completionData: {},
       dueDate: dueByStage ? dueByStage[t.stage] : undefined,
-      expectedMinutes: expectedMinutesFor(t.taskType, durationOverrides),
+      ...(() => {
+        const vol = taskVolume(t.taskType, { qty: job?.get('qty'), targetUnits: job?.get('targetUnits') })
+        return { volume: vol, unitBasis: unitBasisFor(t.taskType), expectedMinutes: expectedMinutesFor(t.taskType, vol, durationOverrides) }
+      })(),
       ...(t.taskType === 'packer_fill_pouches' ? { fillMethod } : {}),
     }))
   )
