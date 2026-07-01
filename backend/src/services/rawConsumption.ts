@@ -43,6 +43,7 @@ import RawMaterial from '../models/RawMaterial'
 import ProductConfig from '../models/ProductConfig'
 import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
+import SubLot from '../models/SubLot'
 import { emitFlag } from './flags'
 
 export async function declaredLotsForJob(orgId: string, jobId: string): Promise<DeclaredLot[]> {
@@ -234,3 +235,54 @@ export async function reconcileInHouseConsumption(orgId: string, jobId: string, 
   await flagDiscrepancy(orgId, String(jobId), userId, `In-house job milled ${milled} kg but dispatched with NO grain consumption recorded — raw stock was not deducted. Check the product→raw mapping + declared lot, then backfill.`)
 }
 
+// Draw `required` kg of an ADDITIVE RawMaterial from its OPEN lots, oldest-first (FEFO). Writes one
+// consumption ledger row per lot touched and exhausts depleted lots. Returns the unmet shortfall (0 if fully drawn).
+async function drawAdditiveFefo(orgId: string, rawMaterialId: string, required: number, jobId: string, userId: string): Promise<number> {
+  const lots = await GrainLot.find({ orgId, rawMaterialId, status: 'open' }).sort({ receivedAt: 1, createdAt: 1 }).select('lotId').lean()
+  let need = required
+  for (const lot of lots) {
+    if (need <= 0) break
+    const avail = await lotRemaining(orgId, lot.lotId as string)
+    if (avail <= 0) continue
+    const take = Math.min(avail, need)
+    await RawMaterialLedger.create({
+      orgId, rawMaterialId, lotId: lot.lotId, delta: -take, reason: 'consumption', jobId, createdBy: userId,
+    })
+    need -= take
+    if (avail - take <= 0) {
+      await GrainLot.findOneAndUpdate({ orgId, lotId: lot.lotId, status: 'open' }, { $set: { status: 'exhausted' } })
+    }
+  }
+  return Math.max(0, need)
+}
+
+// Assembly-blend consumption — fires when a blender_blend_mix task completes. The blend OUTPUT (this
+// job's sub-lots × kgPerDrum) drives how much of each component is drawn. INTERMEDIATE components are
+// derived in computeStock (no ledger); here we only debit ADDITIVE components from raw stock, FEFO.
+// Idempotent: one raw-ledger debit hook per job (matches consumeInHouseMilling).
+export async function consumeBlend(orgId: string, jobId: string, userId: string): Promise<void> {
+  const already = await RawMaterialLedger.exists({ orgId, jobId, reason: 'consumption' })
+  if (already) return
+
+  const job = await ProductionJob.findOne({ _id: jobId, orgId }).select('grainVariety').lean()
+  if (!job?.grainVariety) return
+  const cfg = await ProductConfig.findOne({ orgId, productKey: job.grainVariety }).select('productType blendRecipe kgPerDrum').lean() as
+    { productType?: string; blendRecipe?: { kind: string; ref: string; fraction: number }[]; kgPerDrum?: number } | null
+  if (!cfg || cfg.productType !== 'blend') return
+  const recipe = cfg.blendRecipe ?? []
+  const kgPerDrum = Number(cfg.kgPerDrum) || 0
+
+  const subs = await SubLot.find({ orgId, jobId }).select('drumCount').lean()
+  const outputKg = subs.reduce((s, sl) => s + (Number(sl.drumCount) || 0) * kgPerDrum, 0)
+  if (outputKg <= 0) return
+
+  for (const c of recipe) {
+    if (c.kind !== 'additive') continue // intermediate draw is derived in computeStock
+    const required = outputKg * c.fraction
+    if (required <= 0) continue
+    const shortfall = await drawAdditiveFefo(orgId, c.ref, required, jobId, userId)
+    if (shortfall > 0) {
+      await flagDiscrepancy(orgId, jobId, userId, `Blend additive ${c.ref}: short by ${shortfall.toFixed(2)} kg — open lots were insufficient.`)
+    }
+  }
+}

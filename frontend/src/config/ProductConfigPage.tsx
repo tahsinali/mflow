@@ -4,6 +4,8 @@ import PsdSpecEditor from './PsdSpecEditor'
 import LotSizeEditor from './LotSizeEditor'
 import type { PsdSpec } from '../tasks/fields/psdFields'
 
+interface BlendRecipeRow { kind: 'intermediate' | 'additive'; ref: string; fraction: number }
+
 interface Cfg {
   _id: string
   productKey: string
@@ -17,6 +19,8 @@ interface Cfg {
   needsReview?: boolean
   rawMaterialId?: string
   grainRecipe?: { rawMaterialId: string; fraction: number }[]
+  productType?: 'milled' | 'blend'
+  blendRecipe?: BlendRecipeRow[]
 }
 interface Audit { _id: string; param?: string; oldValue: unknown; newValue: unknown; changedBy: string; createdAt: string }
 interface RawMaterial { _id: string; name: string; varietyKey: string }
@@ -56,6 +60,35 @@ function blendSum(rows: BlendRow[]): number {
   return rows.reduce((acc, r) => acc + (r.fraction === '' ? 0 : Number(r.fraction)), 0)
 }
 
+interface BlendRecipeEditor {
+  rows: BlendRecipeEditorRow[]
+  saving: boolean
+  error: string | null
+}
+interface BlendRecipeEditorRow { id: number; kind: 'intermediate' | 'additive'; ref: string; fraction: number | '' }
+
+let recipeRowSeq = 0
+const nextRecipeRowId = () => ++recipeRowSeq
+
+function recipeSum(rows: BlendRecipeEditorRow[]): number {
+  return rows.reduce((acc, r) => acc + (r.fraction === '' ? 0 : Number(r.fraction)), 0)
+}
+
+function initRecipeEditor(cfg: Cfg): BlendRecipeEditor {
+  if (cfg.blendRecipe && cfg.blendRecipe.length > 0) {
+    return {
+      rows: cfg.blendRecipe.map(r => ({ id: nextRecipeRowId(), kind: r.kind, ref: r.ref, fraction: r.fraction })),
+      saving: false,
+      error: null,
+    }
+  }
+  return {
+    rows: [{ id: nextRecipeRowId(), kind: 'intermediate', ref: '', fraction: '' }],
+    saving: false,
+    error: null,
+  }
+}
+
 export default function ProductConfigPage() {
   const [configs, setConfigs] = useState<Cfg[]>([])
   const [unmatchedVarieties, setUnmatchedVarieties] = useState<string[]>([])
@@ -68,6 +101,8 @@ export default function ProductConfigPage() {
   const [audit, setAudit] = useState<Audit[]>([])
   const [expandedMapping, setExpandedMapping] = useState<string | null>(null)
   const [editors, setEditors] = useState<Record<string, MappingEditor>>({})
+  const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null)
+  const [recipeEditors, setRecipeEditors] = useState<Record<string, BlendRecipeEditor>>({})
 
   const load = async () => {
     const [cfgs, unmatched, rms] = await Promise.all([
@@ -144,6 +179,49 @@ export default function ProductConfigPage() {
     }
   }
 
+  // Blend-recipe editor helpers
+  const openRecipeEditor = (cfg: Cfg) => {
+    setExpandedRecipe(cfg.productKey)
+    setRecipeEditors(prev => ({ ...prev, [cfg.productKey]: initRecipeEditor(cfg) }))
+  }
+
+  const updateRecipeEditor = (pk: string, patch: Partial<BlendRecipeEditor>) => {
+    setRecipeEditors(prev => ({ ...prev, [pk]: { ...prev[pk], ...patch } }))
+  }
+
+  const updateRecipeRow = (pk: string, rowId: number, patch: Partial<BlendRecipeEditorRow>) => {
+    setRecipeEditors(prev => {
+      const ed = prev[pk]
+      if (!ed) return prev
+      return { ...prev, [pk]: { ...ed, rows: ed.rows.map(r => r.id === rowId ? { ...r, ...patch } : r) } }
+    })
+  }
+
+  const saveRecipe = async (pk: string) => {
+    const ed = recipeEditors[pk]
+    if (!ed) return
+    updateRecipeEditor(pk, { saving: true, error: null })
+    const sum = recipeSum(ed.rows)
+    if (Math.abs(sum - 1) > 0.01) {
+      updateRecipeEditor(pk, { saving: false, error: `Fractions must sum to 1 (currently ${sum.toFixed(3)}).` })
+      return
+    }
+    const hasEmpty = ed.rows.some(r => !r.ref || r.fraction === '' || Number(r.fraction) <= 0)
+    if (hasEmpty) {
+      updateRecipeEditor(pk, { saving: false, error: 'All rows need a ref and fraction > 0.' })
+      return
+    }
+    try {
+      await apiPost(`/product-config/${pk}/blend-recipe`, {
+        blendRecipe: ed.rows.map(r => ({ kind: r.kind, ref: r.ref, fraction: Number(r.fraction) })),
+      })
+      setExpandedRecipe(null)
+      await load()
+    } catch {
+      updateRecipeEditor(pk, { saving: false, error: 'Save failed. Check console.' })
+    }
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-gray-900">Intermediate Goods Config — Kg per drum</h1>
@@ -175,8 +253,11 @@ export default function ProductConfigPage() {
         <p className="text-xs font-medium text-gray-500 mb-2">Configured products</p>
         {configs.map(c => {
           const isUnmatched = unmatchedVarieties.includes(c.productKey)
+          const isBlend = c.productType === 'blend'
           const isExpanded = expandedMapping === c.productKey
+          const isRecipeExpanded = expandedRecipe === c.productKey
           const ed = editors[c.productKey]
+          const recipeEd = recipeEditors[c.productKey]
 
           return (
             <div key={c._id} className="py-2 text-sm border-t first:border-t-0">
@@ -195,6 +276,30 @@ export default function ProductConfigPage() {
                 </span>
               </div>
 
+              {/* Product-type toggle: Milled vs Blend */}
+              <div className="mt-1.5 flex gap-1 items-center">
+                <span className="text-xs text-gray-500 mr-1">Type:</span>
+                <button
+                  disabled={isBlend}
+                  title={isBlend ? 'To change type, delete and re-create' : undefined}
+                  className={`px-2 py-0.5 rounded text-xs font-medium ${!isBlend ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-400 cursor-not-allowed opacity-50'}`}
+                >
+                  Milled
+                </button>
+                <button
+                  onClick={() => {
+                    if (!isBlend) {
+                      // expand recipe editor to start setting up blend
+                      openRecipeEditor(c)
+                      setExpandedMapping(null)
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded text-xs font-medium ${isBlend ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-600'}`}
+                >
+                  Blend
+                </button>
+              </div>
+
               {/* WS-6 21b: machine-filled toggle — drives the fill task's method (routes machine vs manual fillers) */}
               <label className="mt-1 flex items-center gap-1.5 text-xs text-gray-600 w-fit cursor-pointer">
                 <input type="checkbox" checked={!!c.machineFilled}
@@ -202,7 +307,107 @@ export default function ProductConfigPage() {
                 Machine-filled (else manual)
               </label>
 
-              {/* Raw material mapping summary + unmatched warning */}
+              {/* Blend product: blend-recipe editor */}
+              {isBlend && (
+                <div className="mt-1 flex items-center gap-2 flex-wrap">
+                  {c.blendRecipe && c.blendRecipe.length > 0 && (
+                    <span className="text-xs text-gray-500">
+                      Recipe: {c.blendRecipe.map(r => `${r.ref} (${(r.fraction * 100).toFixed(0)}%)`).join(', ')}
+                    </span>
+                  )}
+                  <button
+                    onClick={() => isRecipeExpanded ? setExpandedRecipe(null) : openRecipeEditor(c)}
+                    className="text-xs text-blue-600 ml-auto"
+                  >
+                    {isRecipeExpanded ? 'close' : 'set recipe'}
+                  </button>
+                </div>
+              )}
+
+              {/* Blend-recipe inline editor */}
+              {isBlend && isRecipeExpanded && recipeEd && (
+                <div className="mt-2 bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
+                  <p className="text-xs font-medium text-gray-600">Blend recipe components</p>
+                  <div className="space-y-1">
+                    {recipeEd.rows.map(row => (
+                      <div key={row.id} className="flex gap-1 items-center">
+                        {/* Kind select */}
+                        <select
+                          value={row.kind}
+                          onChange={e => updateRecipeRow(c.productKey, row.id, { kind: e.target.value as 'intermediate' | 'additive', ref: '' })}
+                          className="w-28 border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white shrink-0"
+                        >
+                          <option value="intermediate">Intermediate flour</option>
+                          <option value="additive">Additive</option>
+                        </select>
+                        {/* Ref select */}
+                        <select
+                          value={row.ref}
+                          onChange={e => updateRecipeRow(c.productKey, row.id, { ref: e.target.value })}
+                          className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white"
+                        >
+                          <option value="">Select…</option>
+                          {row.kind === 'intermediate'
+                            ? configs
+                                .filter(ac => ac.productKey !== c.productKey && ac.productType !== 'blend')
+                                .map(ac => (
+                                  <option key={ac.productKey} value={ac.productKey}>{ac.productKey}</option>
+                                ))
+                            : rawMaterials.map(m => (
+                                <option key={m._id} value={m._id}>{m.name} ({m.varietyKey})</option>
+                              ))
+                          }
+                        </select>
+                        {/* Fraction */}
+                        <input
+                          type="number"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={row.fraction}
+                          onChange={e => updateRecipeRow(c.productKey, row.id, { fraction: e.target.value === '' ? '' : Number(e.target.value) })}
+                          placeholder="fraction"
+                          className="w-20 border border-gray-200 rounded-lg px-2 py-1.5 text-xs"
+                        />
+                        <button
+                          onClick={() => {
+                            const rows = recipeEd.rows.filter(r => r.id !== row.id)
+                            updateRecipeEditor(c.productKey, { rows: rows.length ? rows : [{ id: nextRecipeRowId(), kind: 'intermediate', ref: '', fraction: '' }] })
+                          }}
+                          className="text-red-500 text-xs px-1"
+                          aria-label="Remove row"
+                        >✕</button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <button
+                      onClick={() => updateRecipeEditor(c.productKey, { rows: [...recipeEd.rows, { id: nextRecipeRowId(), kind: 'intermediate', ref: '', fraction: '' }] })}
+                      className="text-xs text-blue-600"
+                    >+ add row</button>
+                    <span className={`text-xs font-medium ${Math.abs(recipeSum(recipeEd.rows) - 1) <= 0.01 ? 'text-green-700' : 'text-amber-700'}`}>
+                      Sum: {recipeSum(recipeEd.rows).toFixed(3)}
+                    </span>
+                  </div>
+                  {recipeEd.error && <p className="text-xs text-red-600">{recipeEd.error}</p>}
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => saveRecipe(c.productKey)}
+                      disabled={recipeEd.saving}
+                      className="flex-1 bg-blue-600 text-white rounded-lg py-1.5 text-xs font-medium disabled:opacity-50"
+                    >
+                      {recipeEd.saving ? 'Saving…' : 'Save recipe'}
+                    </button>
+                    <button
+                      onClick={() => setExpandedRecipe(null)}
+                      className="px-3 border border-gray-200 rounded-lg py-1.5 text-xs"
+                    >Cancel</button>
+                  </div>
+                </div>
+              )}
+
+              {/* Raw material mapping summary + unmatched warning (milled only) */}
+              {!isBlend && (
               <div className="mt-1 flex items-center gap-2 flex-wrap">
                 {c.rawMaterialId && !c.grainRecipe?.length && (
                   <span className="text-xs text-gray-500">
@@ -229,9 +434,10 @@ export default function ProductConfigPage() {
                   {isExpanded ? 'close' : 'set mapping'}
                 </button>
               </div>
+              )}
 
-              {/* Inline mapping editor */}
-              {isExpanded && ed && (
+              {/* Inline mapping editor (milled only) */}
+              {!isBlend && isExpanded && ed && (
                 <div className="mt-2 bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
                   {/* Mode toggle */}
                   <div className="flex gap-1">

@@ -12,6 +12,7 @@ export interface DurationModel { setupMinutes: number; perUnitMinutes: number }
 export const TASK_UNIT_BASIS: Record<string, UnitBasis> = {
   miller_milling: 'kg',
   siever_sieve_run: 'kg',
+  blender_blend_mix: 'kg',   // assembly-blend: mixing scales with output kg
   packer_code_all_pouches: 'units',
   packer_apply_labels: 'units',
   packer_fill_pouches: 'units',
@@ -26,6 +27,7 @@ export const TASK_UNIT_BASIS: Record<string, UnitBasis> = {
 export const DEFAULT_DURATION_MODEL: Record<string, DurationModel> = {
   qm_grain_inspection:          { setupMinutes: 20, perUnitMinutes: 0 },
   miller_milling:               { setupMinutes: 30, perUnitMinutes: 0.15 },
+  blender_blend_mix:            { setupMinutes: 20, perUnitMinutes: 0.08 }, // placeholder — tune per real blend throughput
   qm_trial_psd_check:           { setupMinutes: 15, perUnitMinutes: 0 },
   siever_sieve_setup:           { setupMinutes: 30, perUnitMinutes: 0 },
   siever_sieve_run:             { setupMinutes: 20, perUnitMinutes: 0.10 },
