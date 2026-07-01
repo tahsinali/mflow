@@ -45,7 +45,8 @@ export default function SkuCatalogPage() {
   const nav = useNavigate()
   const [items, setItems] = useState<Mapping[]>([])
   const [materials, setMaterials] = useState<Material[]>([])
-  const [productKeys, setProductKeys] = useState<string[]>([])          // configured ProductConfig keys = valid grainVariety values
+  const [productKeys, setProductKeys] = useState<string[]>([])          // ProductConfig keys — the material key for in_house (milled) SKUs
+  const [bulkVarieties, setBulkVarieties] = useState<string[]>([])      // non-grain RawMaterial varietyKeys — the bulk/intermediate material key for repack SKUs
   const [bomCount, setBomCount] = useState<Record<string, number>>({}) // productSku → line count
   const [draft, setDraft] = useState<Record<string, Partial<Mapping>>>({})
   const [busy, setBusy] = useState<{ id: string; action: 'save' | 'confirm' } | null>(null)
@@ -65,15 +66,18 @@ export default function SkuCatalogPage() {
   const [bomSaving, setBomSaving] = useState(false)
 
   const load = async () => {
-    const [cat, mat, boms, cfgs] = await Promise.all([
+    const [cat, mat, boms, cfgs, raws] = await Promise.all([
       apiGet<Mapping[]>('/sku-catalog'),
       apiGet<{ items: Material[] }>('/materials'),
       apiGet<{ items: { productSku: string; lineCount: number }[] }>('/materials/boms'),
       apiGet<{ productKey: string }[]>('/product-config'),
+      apiGet<{ items: { varietyKey: string; category: string }[] }>('/raw-materials'),
     ])
     setItems(cat)
     setMaterials(mat.items)
     setProductKeys(cfgs.map(c => c.productKey))
+    // Bulk/intermediate materials = non-grain raw materials; their varietyKey is what a repack SKU's grainVariety must match.
+    setBulkVarieties([...new Set(raws.items.filter(r => r.category !== 'grain').map(r => r.varietyKey).filter(Boolean))])
     setBomCount(Object.fromEntries(boms.items.map(b => [b.productSku, b.lineCount])))
     setDraft({})
   }
@@ -82,14 +86,20 @@ export default function SkuCatalogPage() {
   const field = (m: Mapping) => ({ ...m, ...draft[m._id] })
   const edit = (id: string, patch: Partial<Mapping>) => setDraft(d => ({ ...d, [id]: { ...d[id], ...patch } }))
 
-  // grainVariety is a FK into Product Config — a dropdown, not free text, so it can't be mistyped.
-  // Keeps any current value that isn't (or is no longer) configured, so we never silently blank it.
-  const varietyOptions = (current?: string | null) => {
-    const keys = current && !productKeys.includes(current) ? [current, ...productKeys] : productKeys
+  // grainVariety is the SKU's material key — a dropdown, not free text, so it can't be mistyped.
+  // The valid set depends on how the SKU is produced: an in_house SKU draws a milled product (ProductConfig
+  // key); a repack SKU draws a bulk/intermediate material (non-grain RawMaterial varietyKey — the exact thing
+  // the fill-time deduction resolves against); an outsourced SKU has no bulk material (drawn from FG at dispatch).
+  // Any current value not in the active set stays selectable ('(not configured)') so we never silently blank it.
+  const varietyLabel = (mode?: string | null) =>
+    mode === 'repack' ? 'Bulk material' : mode === 'outsourced' ? 'Material (n/a for outsourced)' : 'Grain variety'
+  const varietyOptions = (current?: string | null, mode?: string | null) => {
+    const source = mode === 'repack' ? bulkVarieties : mode === 'outsourced' ? [] : productKeys
+    const keys = current && !source.includes(current) ? [current, ...source] : source
     return (
       <>
-        <option value="">— None (not milled) —</option>
-        {keys.map(k => <option key={k} value={k}>{k}{productKeys.includes(k) ? '' : ' (not configured)'}</option>)}
+        <option value="">— None —</option>
+        {keys.map(k => <option key={k} value={k}>{k}{source.includes(k) ? '' : ' (not configured)'}</option>)}
       </>
     )
   }
@@ -232,8 +242,8 @@ export default function SkuCatalogPage() {
         <input className={`${inp} w-full mt-2`} value={v.ourSku ?? ''} onChange={e => edit(m._id, { ourSku: e.target.value || null })} placeholder="Our SKU code — groups own-branded sold via multiple clients (optional)" />
         <div className="grid grid-cols-2 gap-2 mt-2">
           <select className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })}
-            title="The milled product this SKU is made from (from Product Config). None = outsourced / repacked / blended.">
-            {varietyOptions(v.grainVariety)}
+            title="The material this SKU is made from. In-house = a milled product (Product Config); repack = a bulk/intermediate material; outsourced = none (drawn from finished-goods at dispatch).">
+            {varietyOptions(v.grainVariety, v.productionMode)}
           </select>
           <input className={inp} type="number" value={v.packSizeGrams ?? ''} onChange={e => edit(m._id, { packSizeGrams: Number(e.target.value) })} placeholder="pack size (g)" />
           <select className={inp} value={v.productionMode} onChange={e => edit(m._id, { productionMode: e.target.value as Mapping['productionMode'] })}>
@@ -304,12 +314,12 @@ export default function SkuCatalogPage() {
             <input className={`${inp} w-full`} value={newSku.productLabel ?? ''} onChange={nf('productLabel')} placeholder="Product label (e.g. Sharbati Atta 1kg)" />
             <input className={`${inp} w-full`} value={newSku.ourSku ?? ''} onChange={nf('ourSku')} placeholder="Our SKU code (own-brand identity)" />
             <div className="grid grid-cols-2 gap-2">
-              <label className="text-[11px] text-gray-500 flex flex-col">Grain variety
-                <select className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')}>{varietyOptions(newSku.grainVariety)}</select></label>
+              <label className="text-[11px] text-gray-500 flex flex-col">{varietyLabel(newSku.productionMode)}
+                <select className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')}>{varietyOptions(newSku.grainVariety, newSku.productionMode)}</select></label>
               <label className="text-[11px] text-gray-500 flex flex-col">Pack size (g)
                 <input className={inp} type="number" value={newSku.packSizeGrams ?? ''} onChange={nf('packSizeGrams')} placeholder="e.g. 1000" /></label>
             </div>
-            <p className="text-[10px] text-gray-400">Grain variety = the milled product this SKU is made from. Pick <b>None</b> for outsourced / repacked / blended items. New keys are added in Intermediate Goods Config.</p>
+            <p className="text-[10px] text-gray-400">The material this SKU is made from. <b>In-house</b> lists milled products (Product Config); <b>we pack it</b> lists bulk/intermediate materials (received via Ingest Intermediate Goods); <b>dispatch only</b> needs none. This is what its stock deducts from when packed.</p>
             <select className={`${inp} w-full`} value={newSku.productionMode ?? 'in_house'} onChange={nf('productionMode')}>
               {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
             </select>
