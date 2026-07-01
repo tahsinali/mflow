@@ -15,6 +15,7 @@ export const TASK_UNIT_BASIS: Record<string, UnitBasis> = {
   packer_code_all_pouches: 'units',
   packer_apply_labels: 'units',
   packer_fill_pouches: 'units',
+  packer_fill_pouches_machine: 'units',
   packer_seal_pouches: 'units',
   packer_box_and_carton: 'units',
 }
@@ -37,6 +38,7 @@ export const DEFAULT_DURATION_MODEL: Record<string, DurationModel> = {
   packer_code_all_pouches:      { setupMinutes: 10, perUnitMinutes: 0.05 },
   packer_apply_labels:          { setupMinutes: 10, perUnitMinutes: 0.02 },
   packer_fill_pouches:          { setupMinutes: 20, perUnitMinutes: 0.10 },
+  packer_fill_pouches_machine:  { setupMinutes: 15, perUnitMinutes: 0.04 }, // machine is faster than manual fill
   packer_seal_pouches:          { setupMinutes: 10, perUnitMinutes: 0.05 },
   qm_metal_detection:           { setupMinutes: 20, perUnitMinutes: 0 },
   qm_qc_gate_2:                 { setupMinutes: 20, perUnitMinutes: 0 },
@@ -52,13 +54,21 @@ export function unitBasisFor(taskType: string): UnitBasis {
   return TASK_UNIT_BASIS[taskType] ?? 'none'
 }
 
-// Override (per-org) wins over seeded default over fallback. Volume is ignored for
-// 'none'-basis tasks. Result is floored at 1 minute.
+// The duration key for a task. Fill is one task type split by method: a machine fill scales on its
+// own (faster) benchmark, everything else keys on its taskType.
+export function benchmarkKeyFor(taskType: string, fillMethod?: 'machine' | 'manual' | null): string {
+  return taskType === 'packer_fill_pouches' && fillMethod === 'machine' ? 'packer_fill_pouches_machine' : taskType
+}
+
+// Override (per-org) wins over seeded default over fallback. Volume is ignored for 'none'-basis
+// tasks. A machine fill resolves to the packer_fill_pouches_machine benchmark. Floored at 1 minute.
 export function expectedMinutesFor(
   taskType: string, volume: number, overrides: Record<string, DurationModel>,
+  fillMethod?: 'machine' | 'manual' | null,
 ): number {
-  const model = overrides[taskType] ?? DEFAULT_DURATION_MODEL[taskType] ?? FALLBACK_MODEL
-  const vol = unitBasisFor(taskType) === 'none' ? 0 : Math.max(0, Number(volume) || 0)
+  const key = benchmarkKeyFor(taskType, fillMethod)
+  const model = overrides[key] ?? DEFAULT_DURATION_MODEL[key] ?? FALLBACK_MODEL
+  const vol = unitBasisFor(key) === 'none' ? 0 : Math.max(0, Number(volume) || 0)
   return Math.max(1, Math.round(model.setupMinutes + model.perUnitMinutes * vol))
 }
 
