@@ -19,31 +19,34 @@ export function ConstraintCallout({ c }: { c: ConstraintInfo | null }) {
         Busiest stage (all open jobs): {c.stage.toUpperCase()} — {c.waiting} {c.waiting === 1 ? 'task' : 'tasks'} queued, oldest waiting {age}
       </div>
       <div className="text-xs opacity-90 mt-0.5">
-        Where work is piling up across the whole floor — counts tasks in every open PO, not just the at-risk ones below.
+        Where work is piling up across the whole floor — counts tasks in every open job, not just the at-risk ones below.
       </div>
     </div>
   )
 }
 
 export function HorizonStrip({ threats }: { threats: JobAssessment[] }) {
-  const buckets: Record<string, JobAssessment[]> = { Overdue: [], Today: [], Tomorrow: [], Later: [] }
+  // A delivery is a PO, and one PO spawns several jobs — so count DISTINCT POs per bucket, not jobs.
+  // (Ad-hoc jobs with no PO number are counted individually via their jobId.)
+  const buckets: Record<string, Set<string>> = { Overdue: new Set(), Today: new Set(), Tomorrow: new Set(), Later: new Set() }
   const now = Date.now(), day = 86_400_000
   for (const t of threats) {
     const due = new Date(t.deliveryDeadline).getTime()
-    if (due < now) buckets.Overdue.push(t)
-    else if (due < now + day) buckets.Today.push(t)
-    else if (due < now + 2 * day) buckets.Tomorrow.push(t)
-    else buckets.Later.push(t)
+    const key = t.poNumber ?? t.jobId
+    if (due < now) buckets.Overdue.add(key)
+    else if (due < now + day) buckets.Today.add(key)
+    else if (due < now + 2 * day) buckets.Tomorrow.add(key)
+    else buckets.Later.add(key)
   }
   return (
     <section>
-      <h2 className="text-sm font-semibold text-gray-600 mb-1">Deliveries due — all open POs, by deadline</h2>
+      <h2 className="text-sm font-semibold text-gray-600 mb-1">Deliveries due — open POs, by deadline</h2>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-        {Object.entries(buckets).map(([label, items]) => (
+        {Object.entries(buckets).map(([label, set]) => (
           <div key={label} className="rounded-lg border border-gray-200 p-3">
             <div className="text-xs uppercase text-gray-500">{label}</div>
-            <div className="text-2xl font-bold text-gray-800">{items.length}</div>
-            <div className="text-[11px] text-gray-400">{items.length === 1 ? 'PO' : 'POs'}</div>
+            <div className="text-2xl font-bold text-gray-800">{set.size}</div>
+            <div className="text-[11px] text-gray-400">{set.size === 1 ? 'PO' : 'POs'}</div>
           </div>
         ))}
       </div>
@@ -57,7 +60,7 @@ export function AttentionBoard({ jobs, onPick }: { jobs: JobAssessment[]; onPick
   return (
     <section className="space-y-1">
       <h2 className="text-sm font-semibold text-gray-600">
-        Needs attention — {needing.length} of {jobs.length} open POs are sitting · tap a row for its timeline
+        Needs attention — {needing.length} of {jobs.length} open jobs are sitting · tap a row for its timeline
       </h2>
       <div className="rounded-lg border border-gray-200 divide-y">
         {needing.map(t => (

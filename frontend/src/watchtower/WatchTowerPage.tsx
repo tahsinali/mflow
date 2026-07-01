@@ -38,7 +38,7 @@ export default function WatchTowerPage() {
       <ConstraintCallout c={data.constraint} />
       <AttentionBoard jobs={data.threats} onPick={setDrillJobId} />
       {drillJobId && <JobDrill jobId={drillJobId} onClose={() => setDrillJobId(null)} />}
-      <section><h2 className="text-sm font-semibold text-gray-600 mb-1">Jobs at each stage — all open POs, where each is working now</h2><PulsePane threats={data.threats} /></section>
+      <section><h2 className="text-sm font-semibold text-gray-600 mb-1">Jobs at each stage — all open jobs, where each is working now</h2><PulsePane threats={data.threats} /></section>
       <section><h2 className="text-sm font-semibold text-gray-600 mb-1">Data freshness — tasks that have gone quiet</h2><FreshnessPane stale={data.stale} /></section>
       <a href="/flags" className="text-sm text-blue-600">Live alarms board →</a>
     </div>
