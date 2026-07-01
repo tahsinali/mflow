@@ -5,7 +5,7 @@ import { buildWatchTower, sweepWatchTower, sweepAllOrgs } from '../services/watc
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import TaskDurationConfig from '../models/TaskDurationConfig'
-import { DEFAULT_DURATION_MODEL, TASK_UNIT_BASIS } from '../services/durations'
+import { DEFAULT_DURATION_MODEL, TASK_UNIT_BASIS, UnitBasis } from '../services/durations'
 import { computeRateReport } from '../services/rateReport'
 
 const router = Router()
@@ -48,7 +48,7 @@ router.get('/config/durations', requireAuth, async (_req, res) => {
   const docs = await TaskDurationConfig.find({ orgId: res.locals.orgId }).select('taskType setupMinutes perUnitMinutes').lean()
   const overrides: Record<string, { setupMinutes: number; perUnitMinutes: number }> = {}
   for (const d of docs) overrides[d.taskType as string] = { setupMinutes: d.setupMinutes as number, perUnitMinutes: d.perUnitMinutes as number }
-  const basis: Record<string, string> = {}
+  const basis: Record<string, UnitBasis> = {}
   for (const tt of Object.keys(DEFAULT_DURATION_MODEL)) basis[tt] = TASK_UNIT_BASIS[tt] ?? 'none'
   res.json({ defaults: DEFAULT_DURATION_MODEL, basis, overrides })
 })
@@ -72,7 +72,10 @@ router.put('/config/durations', requireAuth, async (req, res) => {
 
 // Observed task-rate report over date windows. Optional ?from=&to= (YYYY-MM-DD). Managers only.
 router.get('/rates', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) { res.status(403).json({ error: 'forbidden' }); return }
+  if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) {
+    res.status(403).json({ error: 'forbidden' })
+    return
+  }
   const parseDay = (v: unknown): Date | null => {
     if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null
     const d = new Date(v + 'T00:00:00.000Z')

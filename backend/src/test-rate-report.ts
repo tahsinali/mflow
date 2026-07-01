@@ -48,6 +48,19 @@ test('aggregateRates: fixed (none) tasks get null observedPerUnit + median durat
   const row = rep.windows.find(w => w.key === 'today')!.rows.find(r => r.taskType === 'qm_grain_inspection')!
   assert.equal(row.observedPerUnit, null)
   assert.equal(row.medianDurationMinutes, 20) // median of 10,20,30
+  assert.equal(row.totalVolume, 0) // fixed-basis buckets report zero rated volume
+})
+
+test('aggregateRates: median duration on an even-length sample rounds the middle average', () => {
+  const tasks: RateTaskInput[] = [
+    { taskType: 'qm_grain_inspection', unitBasis: 'none', volume: 0, durationMinutes: 10, completedAt: at('2026-07-01T04:00:00Z') },
+    { taskType: 'qm_grain_inspection', unitBasis: 'none', volume: 0, durationMinutes: 20, completedAt: at('2026-07-01T04:30:00Z') },
+    { taskType: 'qm_grain_inspection', unitBasis: 'none', volume: 0, durationMinutes: 30, completedAt: at('2026-07-01T05:00:00Z') },
+    { taskType: 'qm_grain_inspection', unitBasis: 'none', volume: 0, durationMinutes: 40, completedAt: at('2026-07-01T05:30:00Z') },
+  ]
+  const rep = aggregateRates(tasks, DEFAULT_DURATION_MODEL, NOW)
+  const row = rep.windows.find(w => w.key === 'today')!.rows.find(r => r.taskType === 'qm_grain_inspection')!
+  assert.equal(row.medianDurationMinutes, 25) // median of 10,20,30,40 → round((20+30)/2)
 })
 
 test('aggregateRates: custom window included and inclusive of both end days', () => {

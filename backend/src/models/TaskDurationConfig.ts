@@ -6,7 +6,7 @@ const TaskDurationConfigSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   taskType: { type: String, required: true },
   setupMinutes: { type: Number, required: true, min: 0 },
-  perUnitMinutes: { type: Number, required: true, min: 0, default: 0 },
+  perUnitMinutes: { type: Number, min: 0, default: 0 },
 }, { timestamps: true })
 
 TaskDurationConfigSchema.index({ orgId: 1, taskType: 1 }, { unique: true })
