@@ -100,7 +100,7 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
         dueDate: dueByStage ? dueByStage[t.stage] : undefined,
         volume: vol,
         unitBasis: basis,
-        expectedMinutes: expectedMinutesFor(t.taskType, vol, durationOverrides),
+        expectedMinutes: expectedMinutesFor(t.taskType, vol, durationOverrides, t.taskType === 'packer_fill_pouches' ? fillMethod : undefined),
         ...(t.taskType === 'packer_fill_pouches' ? { fillMethod } : {}),
       }
     })

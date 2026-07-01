@@ -8,6 +8,8 @@ import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask } from '../services/availability'
 import { recordCompletionVariance } from '../services/completionVariance'
+import { expectedMinutesFor, loadDurationOverrides } from '../services/durations'
+import { emitFlag } from '../services/flags'
 
 // Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
 // reconciled against target on completion (under/over variance alarm).
@@ -50,8 +52,11 @@ export function canDoTask(roles: string[], task: { roleRequired: string; taskTyp
 // never widen access); this NARROWS it. Returns 'skill_required' if the caller lacks the skill, else
 // null. Task types with no skill mapping (miller/siever/QM/dispatch) are never gated. Only hits the
 // DB for skill-mapped task types. Fill is one task type split by method (machine vs manual).
-async function skillGateError(uid: string, taskType: string, fillMethod?: 'machine' | 'manual' | null): Promise<string | null> {
+export async function skillGateError(uid: string, taskType: string, fillMethod?: 'machine' | 'manual' | null, overridden?: boolean): Promise<string | null> {
   if (!TASK_TYPE_SKILLS[taskType]) return null
+  // A mid-run method switch is warn-not-block: the manager was alarmed, so don't hard-gate completion
+  // on the target fill skill the switcher may not hold.
+  if (taskType === 'packer_fill_pouches' && overridden) return null
   const u = await User.findOne({ firebaseUid: uid }).select('skills').lean()
   const skills = (u?.skills as string[] | undefined) ?? []
   return skillMatchesTask(skills, { taskType, fillMethod }) ? null : 'skill_required'
@@ -116,7 +121,7 @@ router.get('/my', requireAuth, async (req, res) => {
   // types with no skill mapping (miller/siever/QM/dispatch) pass through untouched; a packer with no
   // skills therefore sees nothing skill-mapped. Fill is one type split by method (machine vs manual).
   const all = await withSkuShortLabel(res.locals.orgId, tasks)
-  const out = all.filter(o => !TASK_TYPE_SKILLS[o.taskType] || skillMatchesTask(skills, { taskType: o.taskType, fillMethod: o.fillMethod }))
+  const out = all.filter(o => (o.status === 'in_progress' && o.assignedTo === res.locals.uid) || !TASK_TYPE_SKILLS[o.taskType] || skillMatchesTask(skills, { taskType: o.taskType, fillMethod: o.fillMethod }))
   const dueMs = (o: any) => {
     const d = o.dueDate ?? o.jobId?.deliveryDeadline ?? o.jobId?.expiryDate
     return d ? new Date(d).getTime() : Infinity
@@ -176,7 +181,7 @@ router.post('/:id/start', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
-    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'))
+    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'), task.get('fillMethodOverridden'))
     if (gateErr) return res.status(403).json({ error: gateErr })
     await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId)
     res.json({ ok: true })
@@ -192,7 +197,7 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!task) return res.status(404).json({ error: 'Task not found' })
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
-    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'))
+    const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'), task.get('fillMethodOverridden'))
     if (gateErr) return res.status(403).json({ error: gateErr })
     // Material capacity gate: a gated packing task with zero capacity and units still owed cannot be
     // completed (the "0 of N" block). Derived live from stock; a stocked task passes straight through.
@@ -225,6 +230,44 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   } catch (err: any) {
     console.error('[task complete]', err)
     res.status(400).json({ error: 'task_complete_failed' })
+  }
+})
+
+// Per-run fill-method switch: the packer working an in-progress fill task flips machine↔manual.
+// Warn-not-block — no skill gate; re-points the estimate to the new method's benchmark, marks the
+// task overridden (which exempts it from the fill skill-gate), and alarms managers.
+router.post('/:id/fill-method', requireAuth, async (req, res) => {
+  const method = req.body?.fillMethod
+  if (method !== 'machine' && method !== 'manual') return res.status(400).json({ error: 'bad_fill_method' })
+  try {
+    const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!task) return res.status(404).json({ error: 'Task not found' })
+    if (task.get('taskType') !== 'packer_fill_pouches') return res.status(400).json({ error: 'not_a_fill_task' })
+    if (task.get('status') !== 'in_progress') return res.status(409).json({ error: 'not_in_progress' })
+    if (task.get('assignedTo') !== res.locals.uid) return res.status(403).json({ error: 'not_your_task' })
+    const from = (task.get('fillMethod') as 'machine' | 'manual' | undefined) ?? 'manual'
+    if (from === method) return res.json({ ok: true, unchanged: true })
+
+    const overrides = await loadDurationOverrides(res.locals.orgId)
+    const expectedMinutes = expectedMinutesFor('packer_fill_pouches', Number(task.get('volume')) || 0, overrides, method)
+    const updated = await Task.findOneAndUpdate(
+      { _id: task._id, orgId: res.locals.orgId, status: 'in_progress', assignedTo: res.locals.uid },
+      { $set: { fillMethod: method, fillMethodOverridden: true, expectedMinutes } },
+    )
+    if (!updated) return res.status(409).json({ error: 'switch_failed' })
+
+    const job = await ProductionJob.findById(task.get('jobId')).select('shortId')
+    await emitFlag({
+      orgId: res.locals.orgId, type: 'fill_method_switched', severity: 'warning', source: 'tasks',
+      audience: ['plant_manager', 'ops_manager'],
+      message: `${res.locals.displayName || 'A packer'} switched fill ${from} → ${method} on ${job?.get('shortId') ?? 'a job'}`,
+      payload: { jobId: String(task.get('jobId')), taskId: String(task._id), from, to: method, by: res.locals.uid },
+      createdBy: res.locals.uid,
+    })
+    res.json({ ok: true, fillMethod: method, expectedMinutes })
+  } catch (err) {
+    console.error('[fill-method switch]', err)
+    res.status(400).json({ error: 'fill_method_switch_failed' })
   }
 })
 
