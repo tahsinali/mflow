@@ -7,6 +7,7 @@ interface Mapping {
   clientName?: string
   clientGstin: string
   clientSku: string
+  ourSku?: string | null
   grainVariety: string | null
   productLabel: string
   shortLabel?: string
@@ -49,6 +50,12 @@ export default function SkuCatalogPage() {
   const [busy, setBusy] = useState<{ id: string; action: 'save' | 'confirm' } | null>(null)
   const [savedId, setSavedId] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+
+  // Manual "Add SKU" — the create path the PO parser doesn't cover.
+  const [adding, setAdding] = useState(false)
+  const [addBusy, setAddBusy] = useState(false)
+  const [newSku, setNewSku] = useState<Record<string, string>>({})
+  const nf = (k: string) => (e: { target: { value: string } }) => setNewSku(s => ({ ...s, [k]: e.target.value }))
 
   // BOM editor (one open at a time, keyed by the card's clientSku)
   const [openBomSku, setOpenBomSku] = useState<string | null>(null)
@@ -119,6 +126,28 @@ export default function SkuCatalogPage() {
     }
   }
 
+  const createSku = async () => {
+    const productLabel = (newSku.productLabel ?? '').trim()
+    const ourSku = (newSku.ourSku ?? '').trim()
+    const clientSku = (newSku.clientSku ?? '').trim()
+    if (!productLabel || !(ourSku || clientSku)) { setErr('Give a product label and an “Our SKU” code (or a client SKU).'); return }
+    setAddBusy(true); setErr(null)
+    try {
+      await apiPost('/sku-catalog', {
+        productLabel, ourSku: ourSku || undefined, clientSku: clientSku || undefined,
+        clientName: (newSku.clientName ?? '').trim() || undefined,
+        clientGstin: (newSku.clientGstin ?? '').trim() || undefined,
+        grainVariety: (newSku.grainVariety ?? '').trim() || undefined,
+        packSizeGrams: newSku.packSizeGrams ? Number(newSku.packSizeGrams) : undefined,
+        productionMode: newSku.productionMode || 'in_house',
+      })
+      setAdding(false); setNewSku({}); await load()
+    } catch (e) {
+      let code = ''; try { code = JSON.parse((e as Error).message)?.error ?? '' } catch { /* non-JSON */ }
+      setErr(code === 'duplicate_sku' ? 'A SKU with that client + code already exists.' : "Couldn't create the SKU — check the connection.")
+    } finally { setAddBusy(false) }
+  }
+
   const openBom = async (sku: string) => {
     setOpenBomSku(sku); setBomErr(null); setBomLines([])
     try {
@@ -185,6 +214,7 @@ export default function SkuCatalogPage() {
         </div>
         <input className={`${inp} w-full mt-2`} value={v.productLabel ?? ''} onChange={e => edit(m._id, { productLabel: e.target.value })} placeholder="Product label" />
         <input className={`${inp} w-full mt-2`} value={v.shortLabel ?? ''} onChange={e => edit(m._id, { shortLabel: e.target.value })} placeholder="Short label for task cards (e.g. Sharb 1kg)" />
+        <input className={`${inp} w-full mt-2`} value={v.ourSku ?? ''} onChange={e => edit(m._id, { ourSku: e.target.value || null })} placeholder="Our SKU code — groups own-branded sold via multiple clients (optional)" />
         <div className="grid grid-cols-2 gap-2 mt-2">
           <input className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })} placeholder="grainVariety (blank = non-milled)" />
           <input className={inp} type="number" value={v.packSizeGrams ?? ''} onChange={e => edit(m._id, { packSizeGrams: Number(e.target.value) })} placeholder="pack size (g)" />
@@ -247,12 +277,40 @@ export default function SkuCatalogPage() {
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
+
+      {!adding
+        ? <button onClick={() => { setAdding(true); setErr(null) }} className="w-full border border-dashed border-gray-300 rounded-lg py-2 text-sm text-gray-600 hover:bg-gray-100">+ Add SKU manually</button>
+        : (
+          <div className="bg-white rounded-lg p-3 shadow-sm space-y-2 border-l-4 border-l-blue-400">
+            <p className="text-xs font-medium text-gray-700">New finished-goods SKU</p>
+            <input className={`${inp} w-full`} value={newSku.productLabel ?? ''} onChange={nf('productLabel')} placeholder="Product label (e.g. Sharbati Atta 1kg)" />
+            <input className={`${inp} w-full`} value={newSku.ourSku ?? ''} onChange={nf('ourSku')} placeholder="Our SKU code (own-brand identity)" />
+            <div className="grid grid-cols-2 gap-2">
+              <input className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')} placeholder="grainVariety (blank = non-milled)" />
+              <input className={inp} type="number" value={newSku.packSizeGrams ?? ''} onChange={nf('packSizeGrams')} placeholder="pack size (g)" />
+            </div>
+            <select className={`${inp} w-full`} value={newSku.productionMode ?? 'in_house'} onChange={nf('productionMode')}>
+              {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
+            </select>
+            <p className="text-[10px] uppercase tracking-wide text-gray-400 pt-1">Client (optional — leave blank for a house/own-brand SKU)</p>
+            <div className="grid grid-cols-2 gap-2">
+              <input className={inp} value={newSku.clientName ?? ''} onChange={nf('clientName')} placeholder="Client name" />
+              <input className={inp} value={newSku.clientSku ?? ''} onChange={nf('clientSku')} placeholder="Client's SKU code" />
+            </div>
+            <input className={`${inp} w-full`} value={newSku.clientGstin ?? ''} onChange={nf('clientGstin')} placeholder="Client GSTIN (optional)" />
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button onClick={createSku} disabled={addBusy} className="bg-blue-600 text-white rounded py-1.5 text-xs font-semibold disabled:opacity-40">{addBusy ? 'Adding…' : 'Add SKU'}</button>
+              <button onClick={() => { setAdding(false); setNewSku({}); setErr(null) }} className="border rounded py-1.5 text-xs">Cancel</button>
+            </div>
+            <p className="text-[10px] text-gray-400">Prices &amp; packing BOM can be set on the card after it's created.</p>
+          </div>
+        )}
       {missingBom > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
           ⚠ <b>{missingBom}</b> SKU{missingBom === 1 ? '' : 's'} need a packing BOM — without one, packing materials won't deduct from stock. Look for the highlighted cards below.
         </div>
       )}
-      {items.length === 0 && <p className="text-sm text-gray-400">No SKU mappings yet — they appear as POs are ingested.</p>}
+      {items.length === 0 && <p className="text-sm text-gray-400">No SKU mappings yet — add one above, or they appear as POs are ingested.</p>}
       {pending.length > 0 && <p className="text-xs font-medium text-amber-700 uppercase tracking-wide">Needs confirmation ({pending.length})</p>}
       {pending.map(card)}
       {confirmed.length > 0 && <p className="text-xs font-medium text-gray-400 uppercase tracking-wide pt-2">Confirmed ({confirmed.length})</p>}

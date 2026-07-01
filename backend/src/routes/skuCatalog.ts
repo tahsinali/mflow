@@ -32,6 +32,47 @@ router.get('/outsourced', requireAuth, async (req, res) => {
   res.json(items)
 })
 
+// Manually define a finished-goods SKU. The PO parser is the fast path for seeding, not the only
+// one — this is the "Add SKU" the other config pages already have. Client is optional: an own-brand
+// product with no buyer yet attaches to an INTERNAL client sentinel, and clientSku (the operational
+// key on jobs/lots/dispatch) falls back to ourSku so it's always populated.
+router.post('/', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const b = req.body ?? {}
+  const productLabel = String(b.productLabel ?? '').trim()
+  const ourSku = String(b.ourSku ?? '').trim()
+  const clientSku = String(b.clientSku ?? '').trim() || ourSku    // house SKU ⇒ clientSku = ourSku
+  if (!productLabel || !clientSku) return res.status(400).json({ error: 'invalid_value' })
+
+  const doc: Record<string, unknown> = {
+    orgId: res.locals.orgId,
+    clientGstin: String(b.clientGstin ?? '').trim() || 'INTERNAL',
+    clientName: String(b.clientName ?? '').trim() || 'Own Brand',
+    clientSku, ourSku: ourSku || null, productLabel,
+    grainVariety: (typeof b.grainVariety === 'string' && b.grainVariety.trim()) ? b.grainVariety.trim() : null,
+    packForm: FORMS.includes(b.packForm) ? b.packForm : 'pouch',
+    productionMode: MODES.includes(b.productionMode) ? b.productionMode : 'in_house',
+    status: 'confirmed',                                          // user-authored ⇒ trusted, not an LLM proposal
+    confirmedBy: res.locals.uid, confirmedAt: new Date(),
+  }
+  if (typeof b.shortLabel === 'string' && b.shortLabel.trim()) doc.shortLabel = b.shortLabel.trim()
+  const psg = Number(b.packSizeGrams); if (Number.isFinite(psg) && psg > 0) doc.packSizeGrams = psg
+  for (const k of ['nlc', 'mrp', 'sellingPrice'] as const) {
+    const n = Number(b[k]); if (b[k] !== undefined && b[k] !== '' && Number.isFinite(n) && n >= 0) doc[k] = n
+  }
+  const gst = Number(b.gstRate); if (b.gstRate !== undefined && Number.isFinite(gst) && gst >= 0 && gst <= 100) doc.gstRate = gst
+
+  try {
+    const m = await ClientSkuMapping.create(doc)
+    await ensureProductConfig(res.locals.orgId, (m.get('grainVariety') as string) ?? null, m.get('productionMode'), res.locals.uid)
+    res.json(m)
+  } catch (err: any) {
+    if (err?.code === 11000) return res.status(409).json({ error: 'duplicate_sku' })   // (client, clientSku) exists
+    console.error('[sku create]', err)
+    res.status(400).json({ error: 'sku_create_failed' })
+  }
+})
+
 // Edit a mapping's determined fields (corrections from the catalog UI).
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
@@ -40,6 +81,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (typeof b.grainVariety === 'string' || b.grainVariety === null) set.grainVariety = b.grainVariety
   if (typeof b.productLabel === 'string' && b.productLabel.trim()) set.productLabel = b.productLabel.trim()
   if (typeof b.shortLabel === 'string') set.shortLabel = b.shortLabel.trim()   // '' clears it
+  if (typeof b.ourSku === 'string') set.ourSku = b.ourSku.trim() || null       // '' clears the alias
   if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) set.packSizeGrams = n }
   if (FORMS.includes(b.packForm)) set.packForm = b.packForm
   if (MODES.includes(b.productionMode)) set.productionMode = b.productionMode

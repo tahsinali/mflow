@@ -8,6 +8,10 @@ const ClientSkuMappingSchema = new mongoose.Schema({
   clientGstin: { type: String, required: true }, // stable client key
   clientName: { type: String },                  // display brand: 'FirstClub' | 'NOICE'
   clientSku: { type: String, required: true },    // 'SKU252911252' | '783207'
+  // Our own internal SKU/product code. An alias, NOT a refactor: clientSku stays the operational key
+  // on jobs/lots/dispatch. Many client SKUs that are the same physical product share one ourSku, so
+  // reporting can group own-branded goods sold through multiple channels. null = not yet grouped.
+  ourSku: { type: String, default: null },
   grainVariety: { type: String, default: null },  // FK ProductConfig.productKey; null = non-milled
   productLabel: { type: String, required: true }, // 'Sharbati 1kg Pouch'
   shortLabel: { type: String },                   // floor-facing short label for task cards, e.g. 'Sharb 1kg'
