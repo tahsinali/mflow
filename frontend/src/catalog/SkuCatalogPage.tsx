@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost, apiPut, apiDelete } from '../api/client'
+import { MaterialCombobox } from '../materials/MaterialCombobox'
 
 interface Mapping {
   _id: string
@@ -206,10 +207,13 @@ export default function SkuCatalogPage() {
     <div className="mt-2 space-y-2 bg-gray-50 rounded-lg p-2">
       {bomLines.map((line, i) => (
         <div key={i} className="grid grid-cols-[1fr_56px_auto] gap-1.5 items-center">
-          <select className={inp} value={line.materialId} onChange={e => editBomLine(i, { materialId: e.target.value })}>
-            <option value="">Select material</option>
-            {materials.map(mt => <option key={mt._id} value={mt._id}>{mt.name}{mt.size ? ` (${mt.size})` : ''}</option>)}
-          </select>
+          <MaterialCombobox
+            items={materials}
+            value={line.materialId}
+            onChange={id => editBomLine(i, { materialId: id })}
+            placeholder="Search material…"
+            inputClassName={`${inp} w-full`}
+          />
           <input className={inp} type="number" min={0} step={1} value={line.qty}
             onChange={e => editBomLine(i, { qty: Number(e.target.value) })} placeholder="qty" />
           <button onClick={() => removeBomLine(i)} className="text-red-500 text-xs font-bold px-1" aria-label="Remove line">✕</button>

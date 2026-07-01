@@ -455,7 +455,16 @@ export default function MaterialsConfigPage() {
                       {m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}
                     </p>
                   </div>
-                  <button onClick={() => startEdit(m)} className="text-xs text-blue-600 shrink-0 ml-2">Edit</button>
+                  <div className="flex gap-3 shrink-0 ml-2">
+                    <button onClick={() => startEdit(m)} className="text-xs text-blue-600">Edit</button>
+                    <button
+                      onClick={() => deleteMaterial(m._id, m.name)}
+                      disabled={editSaving}
+                      className="text-xs text-red-600 disabled:opacity-40"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
