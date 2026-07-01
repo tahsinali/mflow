@@ -5,7 +5,7 @@ import { buildWatchTower, sweepWatchTower, sweepAllOrgs } from '../services/watc
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import TaskDurationConfig from '../models/TaskDurationConfig'
-import { DEFAULT_EXPECTED_MINUTES } from '../services/durations'
+import { DEFAULT_DURATION_MODEL, TASK_UNIT_BASIS } from '../services/durations'
 
 const router = Router()
 
@@ -41,24 +41,29 @@ router.post('/sweep', async (req, res) => {
   })
 })
 
-// Config: get expected durations (defaults + org overrides). Managers only.
+// Config: get expected durations (defaults + basis + org overrides). Managers only.
 router.get('/config/durations', requireAuth, async (_req, res) => {
   if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) { res.status(403).json({ error: 'forbidden' }); return }
-  const docs = await TaskDurationConfig.find({ orgId: res.locals.orgId }).select('taskType expectedMinutes').lean()
-  const overrides: Record<string, number> = {}
-  for (const d of docs) overrides[d.taskType as string] = d.expectedMinutes as number
-  res.json({ defaults: DEFAULT_EXPECTED_MINUTES, overrides })
+  const docs = await TaskDurationConfig.find({ orgId: res.locals.orgId }).select('taskType setupMinutes perUnitMinutes').lean()
+  const overrides: Record<string, { setupMinutes: number; perUnitMinutes: number }> = {}
+  for (const d of docs) overrides[d.taskType as string] = { setupMinutes: d.setupMinutes as number, perUnitMinutes: d.perUnitMinutes as number }
+  const basis: Record<string, string> = {}
+  for (const tt of Object.keys(DEFAULT_DURATION_MODEL)) basis[tt] = TASK_UNIT_BASIS[tt] ?? 'none'
+  res.json({ defaults: DEFAULT_DURATION_MODEL, basis, overrides })
 })
 
-// Config: upsert one expected duration override. Managers only.
+// Config: upsert one task's setup+perUnit duration override. Managers only.
 router.put('/config/durations', requireAuth, async (req, res) => {
   if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) { res.status(403).json({ error: 'forbidden' }); return }
   const taskType = String(req.body.taskType ?? '')
-  const expectedMinutes = Number(req.body.expectedMinutes)
-  if (!taskType || !Number.isFinite(expectedMinutes) || expectedMinutes < 1) { res.status(400).json({ error: 'bad_input' }); return }
+  const setupMinutes = Number(req.body.setupMinutes)
+  const perUnitMinutes = Number(req.body.perUnitMinutes)
+  if (!taskType || !Number.isFinite(setupMinutes) || setupMinutes < 0 || !Number.isFinite(perUnitMinutes) || perUnitMinutes < 0) {
+    res.status(400).json({ error: 'bad_input' }); return
+  }
   await TaskDurationConfig.findOneAndUpdate(
     { orgId: res.locals.orgId, taskType },
-    { $set: { expectedMinutes } },
+    { $set: { setupMinutes, perUnitMinutes } },
     { upsert: true },
   )
   res.json({ ok: true })
