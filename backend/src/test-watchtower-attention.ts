@@ -71,3 +71,33 @@ test('assessJob: exposes deadline + stage as context, no risk fields', () => {
   assert.equal((a as any).riskLevel, undefined)
   assert.equal((a as any).bufferHours, undefined)
 })
+
+import { connectDB } from './db'
+import ProductionJob from './models/ProductionJob'
+import Task from './models/Task'
+import { buildWatchTower } from './services/watchtowerData'
+
+test('buildWatchTower: sorts attention jobs first (slow, then idle) longest-sitting first', async () => {
+  await connectDB()
+  const orgId = 'wt-attn'
+  const now = new Date()
+  const mk = async (shortId: string, taskType: string, status: string, ageMin: number, exp: number) => {
+    const j = await ProductionJob.create({ orgId, product: 'P', productCategory: 'flour', qty: 100, unit: 'kg',
+      status: 'in_progress', shortId, deliveryDeadline: new Date(now.getTime() + 2 * 86_400_000), isTest: false,
+      productionMode: 'in_house', createdBy: 'qa' } as any)
+    const base: any = { orgId, jobId: j._id, taskType, roleRequired: 'packer', sequence: 1, status, expectedMinutes: exp, stage: 'packing' }
+    if (status === 'in_progress') base.startedAt = new Date(now.getTime() - ageMin * 60_000)
+    if (status === 'ready') base.readyAt = new Date(now.getTime() - ageMin * 60_000)
+    await Task.create(base)
+    return j
+  }
+  await mk('WSLOW', 'packer_seal_pouches', 'in_progress', 120, 60) // slow
+  await mk('WIDLE', 'packer_fill_pouches', 'ready', 90, 60)         // idle
+  await mk('WOK', 'packer_code_all_pouches', 'ready', 5, 60)        // ok
+
+  const payload = await buildWatchTower(orgId, now)
+  const order = payload.threats.map(t => t.attentionState)
+  assert.equal(order[0], 'slow')
+  assert.equal(order[1], 'idle')
+  assert.equal(payload.threats.find(t => t.attentionState === 'ok') !== undefined, true)
+})

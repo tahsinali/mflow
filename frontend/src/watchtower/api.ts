@@ -1,6 +1,7 @@
 import { apiGet } from '../api/client'
 
-export type RiskLevel = 'on_track' | 'at_risk' | 'behind'
+export type AttentionState = 'ok' | 'idle' | 'slow'
+export interface Sitting { taskType: string; kind: 'idle' | 'slow'; minutes: number; owner: string | null }
 
 export interface JobAssessment {
   jobId: string
@@ -8,10 +9,9 @@ export interface JobAssessment {
   clientName: string | null
   deliveryDeadline: string
   variety: string | null
-  riskLevel: RiskLevel
-  bufferHours: number
   currentStage: string | null
-  bleeding: { taskType: string; status: string; owner: string | null; reason: string } | null
+  attentionState: AttentionState
+  sitting: Sitting | null
 }
 export interface ConstraintInfo { stage: string; waiting: number; oldestReadyMinutes: number }
 export interface StaleTask { jobId: string; poNumber: string | null; taskType: string; stage: string; owner: string | null; quietMinutes: number }

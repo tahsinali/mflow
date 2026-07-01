@@ -5,7 +5,7 @@ import Organization from '../models/Organization'
 import { workflowFor, ProductionMode, TaskTemplate } from '../workflows/flour'
 import {
   assessJob, constraintStage, staleTasks,
-  type JobInput, type TaskInput, type JobAssessment, type ConstraintInfo, type StaleTask, type RiskLevel,
+  type JobInput, type TaskInput, type JobAssessment, type ConstraintInfo, type StaleTask, type AttentionState,
 } from './watchtower'
 import { emitFlag } from './flags'
 
@@ -61,10 +61,10 @@ export async function buildWatchTower(orgId: string, now: Date = new Date()): Pr
     })
   }
 
-  const order: Record<RiskLevel, number> = { behind: 0, at_risk: 1, on_track: 2 }
+  const attnRank: Record<AttentionState, number> = { slow: 0, idle: 1, ok: 2 }
   const threats = jobInputs
     .map(j => assessJob(j, now))
-    .sort((x, y) => order[x.riskLevel] - order[y.riskLevel] || x.bufferHours - y.bufferHours)
+    .sort((x, y) => attnRank[x.attentionState] - attnRank[y.attentionState] || (y.sitting?.minutes ?? 0) - (x.sitting?.minutes ?? 0))
 
   return {
     threats,
