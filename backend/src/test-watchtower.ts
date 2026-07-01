@@ -2,14 +2,12 @@
 import { test } from 'vitest'
 import assert from 'assert'
 import {
-  projectedRemainingMinutes, bufferHours, classifyJobRisk, bleedingTask,
   constraintStage, staleTasks, watchTowerSignature, assessJob,
   type JobInput, type TaskInput,
 } from './services/watchtower'
 
-test('watchtower: buffer-burn risk, bleeding task, constraint, staleness, signature', () => {
+test('watchtower: constraint, staleness, signature (attention-based)', () => {
   const now = new Date('2026-06-21T12:00:00+05:30')
-  const hoursFromNow = (h: number) => new Date(now.getTime() + h * 3600_000)
   const minsAgo = (m: number) => new Date(now.getTime() - m * 60_000)
 
   const mk = (p: Partial<TaskInput>): TaskInput => ({
@@ -18,32 +16,16 @@ test('watchtower: buffer-burn risk, bleeding task, constraint, staleness, signat
     assignedToName: null, ...p,
   })
 
-  // projectedRemainingMinutes: sums expectedMinutes of not-done critical-path tasks; sieving excluded.
   const job1: JobInput = {
-    jobId: 'j1', poNumber: 'PO1', clientName: 'Acme', deliveryDeadline: hoursFromNow(10),
+    jobId: 'j1', poNumber: 'PO1', clientName: 'Acme', deliveryDeadline: new Date('2026-06-22T12:00:00+05:30'),
     grainVariety: 'ragi', status: 'in_progress',
     tasks: [
       mk({ taskType: 'miller_milling', stage: 'milling', status: 'done', expectedMinutes: 180 }),
-      mk({ taskType: 'siever_sieve_run', stage: 'sieving', status: 'ready', expectedMinutes: 120 }), // excluded (parallel)
-      mk({ taskType: 'packer_fill_pouches', stage: 'packing', status: 'ready', expectedMinutes: 120 }),
-      mk({ taskType: 'dispatcher_dispatch', stage: 'dispatch', status: 'locked', expectedMinutes: 60 }),
+      mk({ taskType: 'siever_sieve_run', stage: 'sieving', status: 'done', expectedMinutes: 120 }),
     ],
   }
-  assert.equal(projectedRemainingMinutes(job1), 180, 'remaining = packing 120 + dispatch 60; milling done & sieving parallel excluded')
 
-  // bufferHours = (deadline - now) - remainingHours = 10 - 3 = 7
-  assert.equal(Math.round(bufferHours(job1, now)), 7)
-  assert.equal(classifyJobRisk(job1, now), 'on_track') // 7h > 4h threshold
-
-  // at_risk: buffer between 0 and 4h
-  const job2: JobInput = { ...job1, deliveryDeadline: hoursFromNow(5) } // buffer = 5-3 = 2h
-  assert.equal(classifyJobRisk(job2, now), 'at_risk')
-
-  // behind: buffer negative
-  const job3: JobInput = { ...job1, deliveryDeadline: hoursFromNow(2) } // buffer = 2-3 = -1h
-  assert.equal(classifyJobRisk(job3, now), 'behind')
-
-  // bleedingTask priority: an in_progress task overrunning (>1.5x expected) is the bleed.
+  // an in_progress task overrunning (>1.5x expected) sits on the frontier
   const job4: JobInput = {
     ...job1,
     tasks: [
@@ -52,26 +34,12 @@ test('watchtower: buffer-burn risk, bleeding task, constraint, staleness, signat
       mk({ taskType: 'packer_seal_pouches', stage: 'packing', status: 'locked', expectedMinutes: 60 }),
     ],
   }
-  assert.equal(bleedingTask(job4, now)?.taskType, 'packer_fill_pouches')
 
-  // bleedingTask priority: overdue outranks overrunning — even when both are present, the overdue task wins.
-  const job4b: JobInput = {
-    ...job1,
-    tasks: [
-      mk({ taskType: 'overdue_task', stage: 'packing', status: 'ready',
-           dueDate: minsAgo(60) }),                          // not done + dueDate in the past → overdue
-      mk({ taskType: 'overrun_task', stage: 'packing', status: 'in_progress',
-           expectedMinutes: 60, startedAt: minsAgo(120) }), // 120 > 60*1.5 → overrunning
-    ],
-  }
-  assert.equal(bleedingTask(job4b, now)?.taskType, 'overdue_task', 'overdue beats overrunning in bleedingTask priority')
-
-  // aging ready task is the bleed when nothing overdue/overrunning
+  // an aging ready task sits on the frontier when nothing is in_progress
   const job5: JobInput = {
     ...job1,
-    tasks: [ mk({ taskType: 'packer_fill_pouches', stage: 'packing', status: 'ready', readyAt: minsAgo(45) }) ],
+    tasks: [ mk({ taskType: 'packer_fill_pouches', stage: 'packing', status: 'ready', readyAt: minsAgo(45) }) ], // 45 > 30 pickup threshold
   }
-  assert.equal(bleedingTask(job5, now)?.taskType, 'packer_fill_pouches') // 45 > 30 pickup threshold
 
   // constraintStage: stage with most waiting (ready+in_progress) tasks across jobs
   const cs = constraintStage([job4, job5], now)
@@ -88,23 +56,23 @@ test('watchtower: buffer-burn risk, bleeding task, constraint, staleness, signat
   assert.equal(st.length, 1)
   assert.equal(st[0].taskType, 'packer_fill_pouches')
 
-  // assessJob shape
-  const a = assessJob(job2, now)
-  assert.equal(a.riskLevel, 'at_risk')
+  // assessJob shape: attention-based, no risk fields
+  const a = assessJob(job5, now)
+  assert.equal(a.attentionState, 'idle')
   assert.equal(a.poNumber, 'PO1')
-  assert.ok(a.bufferHours < 4)
+  assert.equal(a.sitting?.taskType, 'packer_fill_pouches')
 
-  // signature is order-independent + changes with risk
-  const sigA = watchTowerSignature([assessJob(job1, now)], [])
-  const sigB = watchTowerSignature([assessJob(job3, now)], [])
-  assert.notEqual(sigA, sigB, 'signature changes when risk changes')
+  // signature changes when attention state changes
+  const sigA = watchTowerSignature([assessJob(job1, now)], []) // ok, nothing on frontier
+  const sigB = watchTowerSignature([assessJob(job5, now)], []) // idle
+  assert.notEqual(sigA, sigB, 'signature changes when attention state changes')
 
   // signature is order-independent across multiple jobs
   const assessJ1 = assessJob(job1, now)
-  const assessJ3 = assessJob(job3, now)
+  const assessJ5 = assessJob(job5, now)
   assert.equal(
-    watchTowerSignature([assessJ1, assessJ3], []),
-    watchTowerSignature([assessJ3, assessJ1], []),
+    watchTowerSignature([assessJ1, assessJ5], []),
+    watchTowerSignature([assessJ5, assessJ1], []),
     'watchTowerSignature is order-independent across multiple jobs'
   )
 })
