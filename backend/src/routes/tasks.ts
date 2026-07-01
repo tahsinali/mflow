@@ -121,7 +121,7 @@ router.get('/my', requireAuth, async (req, res) => {
   // types with no skill mapping (miller/siever/QM/dispatch) pass through untouched; a packer with no
   // skills therefore sees nothing skill-mapped. Fill is one type split by method (machine vs manual).
   const all = await withSkuShortLabel(res.locals.orgId, tasks)
-  const out = all.filter(o => !TASK_TYPE_SKILLS[o.taskType] || skillMatchesTask(skills, { taskType: o.taskType, fillMethod: o.fillMethod }))
+  const out = all.filter(o => (o.status === 'in_progress' && o.assignedTo === res.locals.uid) || !TASK_TYPE_SKILLS[o.taskType] || skillMatchesTask(skills, { taskType: o.taskType, fillMethod: o.fillMethod }))
   const dueMs = (o: any) => {
     const d = o.dueDate ?? o.jobId?.deliveryDeadline ?? o.jobId?.expiryDate
     return d ? new Date(d).getTime() : Infinity
