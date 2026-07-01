@@ -14,7 +14,10 @@ export async function connectDB() {
   if (connected) return
   const uri = process.env.MONGODB_URI!
   assertNotProdUri(uri)
-  await mongoose.connect(uri)
+  // MONGODB_DB overrides the database in the URI. Set it (e.g. mflow_dev) in local .env so localhost
+  // is physically walled off from the prod `mflow` db; unset in prod, so the URI's db is used.
+  const dbName = process.env.MONGODB_DB
+  await mongoose.connect(uri, dbName ? { dbName } : {})
   connected = true
-  console.log('MongoDB connected')
+  console.log(`MongoDB connected → db "${mongoose.connection.name}"`)
 }
