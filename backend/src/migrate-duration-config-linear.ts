@@ -1,6 +1,7 @@
 // One-off: migrate TaskDurationConfig from flat { expectedMinutes } to the linear model
 // { setupMinutes, perUnitMinutes }. Old flat override → setupMinutes, perUnitMinutes 0
 // (identical behavior at any volume until a rate is set). Idempotent; --apply to write.
+import 'dotenv/config'
 import { connectDB } from './db'
 import mongoose from 'mongoose'
 
