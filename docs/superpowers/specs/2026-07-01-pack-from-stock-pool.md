@@ -39,13 +39,11 @@ All of these become **soft** (proceed + warn + allow-negative + alarm) — decid
 - **New fill (flour) gate** is soft from the start — never replicate the 409 pattern.
 - **On-hand must not clamp at 0.** Wherever stock is computed/displayed (`computeStock`, materials/intermediate/raw/FG stock pages), negatives must pass through and render (not `Math.max(0, …)`).
 
-## Decided
-- **Soft-block everywhere** (incl. pouches); stock may go negative; negatives shown; `negative_stock` alarm on over-draw. (2026-07-01)
+## Decided (2026-07-01)
+- **Soft-block everywhere** (incl. pouches); stock may go negative; negatives shown; `negative_stock` alarm on over-draw.
 - **FEFO tie-break** for SubLot draw = SubLot `createdAt`.
-
-## Open decisions (need Tahsin)
-1. **Milling yield source:** per-product yield % on Product Config (default ~0.95, tunable in UI, like the duration rates) vs. a single flat org-wide default for now? Needed to gross up provisioning (need N kg flour ⇒ mill N/yield kg raw).
-2. **Provisioning trigger:** up-front at PO/job creation (recommended — milling needs lead time; the deadline pull-up only helps if planned early) vs. lazily when a fill finds stock short?
+- **Milling yield = per-product %** on Product Config (default ~0.95, tunable in UI like the duration rates). Provisioning grosses up: need N kg flour ⇒ mill N/yield kg raw.
+- **Provisioning trigger = up front at PO/job creation** (plan the milling early so the deadline pull-up has lead time), not lazily at fill time.
 
 ## Affected areas (for the build plan)
 
