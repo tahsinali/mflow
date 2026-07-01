@@ -48,6 +48,7 @@ const TaskSchema = new mongoose.Schema({
   equipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },
   sequence: { type: Number, required: true },
   fillMethod: { type: String, enum: ['machine', 'manual'] }, // WS-6 21b: set on packer_fill_pouches only, drives fill-skill affinity
+  fillMethodOverridden: { type: Boolean, default: false }, // set true when a packer switched the method mid-run (skill-gate exempt, manager-alarmed)
 }, { timestamps: true })
 
 TaskSchema.index({ orgId: 1, status: 1, roleRequired: 1 })
