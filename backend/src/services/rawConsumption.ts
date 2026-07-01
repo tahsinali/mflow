@@ -61,10 +61,37 @@ export async function consumeDeclaredForRun(
   if (!(qtyKg > 0)) return []
   const declared = await declaredLotsForJob(orgId, jobId)
   if (!declared.length) { await flagDiscrepancy(orgId, jobId, userId, `No lot declared at inspection — ${qtyKg} kg not deducted.`); return [] }
+
+  // The SKU's expected variety (same resolution the availability gate uses). Null when the repack
+  // SKU has no grainVariety set — then we skip the cross-check (Task 2 surfaces that gap separately).
+  const job = await ProductionJob.findOne({ _id: jobId, orgId }).select('grainVariety').lean()
+  const expectedVariety = job?.grainVariety as string | null | undefined
+
+  // Trust the GrainLot doc's material, not the client-sent completionData rawMaterialId.
+  const lotDocs = await GrainLot.find({ orgId, lotId: { $in: declared.map(d => d.lotId) } }).select('lotId rawMaterialId status').lean()
+  const lotById = new Map(lotDocs.map(l => [l.lotId as string, l]))
+
+  // Resolve each lot's material variety key so we can cross-check against the job's grainVariety string
+  // directly — avoids needing a separate expectedId lookup that fails when no RawMaterial doc exists yet.
+  const lotMaterialIds = [...new Set(lotDocs.map(l => String(l.rawMaterialId)))]
+  const lotMaterials = lotMaterialIds.length
+    ? await RawMaterial.find({ orgId, _id: { $in: lotMaterialIds } }).select('_id varietyKey').lean()
+    : []
+  const materialVarietyById = new Map(lotMaterials.map(m => [String(m._id), m.varietyKey as string]))
+
+  const offMaterial: string[] = []
   const debits: { lotId: string; kg: number }[] = []
   let remaining = qtyKg
   for (let i = 0; i < declared.length && remaining > 0; i++) {
-    const { lotId, rawMaterialId } = declared[i]
+    const { lotId } = declared[i]
+    const lot = lotById.get(lotId)
+    if (!lot || lot.status !== 'open') {
+      await flagDiscrepancy(orgId, jobId, userId, `Declared lot ${lotId} is unknown, not in this org, or not open — skipped (no deduction).`)
+      continue
+    }
+    const rawMaterialId = String(lot.rawMaterialId)
+    const lotVarietyKey = materialVarietyById.get(rawMaterialId)
+    if (expectedVariety && lotVarietyKey && lotVarietyKey !== expectedVariety) offMaterial.push(lotId)
     const avail = await lotRemaining(orgId, lotId)
     const isLast = i === declared.length - 1
     const take = isLast ? remaining : Math.min(avail, remaining)
@@ -75,6 +102,9 @@ export async function consumeDeclaredForRun(
       await flagDiscrepancy(orgId, jobId, userId, `Declared lots short by ${Math.round(take - avail)} kg — drawn anyway; replenish.`)
     }
     debits.push({ lotId, kg: take }); remaining -= take
+  }
+  if (offMaterial.length) {
+    await flagDiscrepancy(orgId, jobId, userId, `Declared lot(s) ${offMaterial.join(', ')} are not the material configured for this SKU (${expectedVariety}) — deducted as declared; verify what was packed.`)
   }
   return debits
 }
