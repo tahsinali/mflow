@@ -22,7 +22,7 @@ Filling (`packer_fill_pouches`) becomes ready when enough intermediate flour sto
    `computeStock(variety)` − Σ over **already-started (in_progress) fill tasks** of their still-required kg.
    So once job A starts filling, job B sees A's requirement subtracted — first-come checks out its share. Derived from in-progress fills each time (consistent with how `computeStock` already derives), so no separate reservation collection to keep in sync.
 
-3. **Warn, never block.** If available < required, the fill still starts; surface a **warning** (which component/variety is short, by how much) to the packer and a manager flag. Remove the existing hard blocks in this case (see "Current blocking to remove").
+3. **Soft-block everywhere; stock may go negative; alarm on over-draw.** No gate ever hard-blocks — flour, blend components, AND packing material (pouches). If available < required, the task still proceeds; the operator sees a **warning** (what's short, by how much). On the actual over-draw, on-hand is **allowed to go negative** (never clamped at 0), the negative is **shown** on the stock pages, and a manager **`negative_stock` alarm** is raised so the discrepancy gets reconciled (physical count off, unrecorded receipt, etc.). Rationale: the system records reality and flags it — it never stops the floor.
 
 4. **Lot-level draw (traceability).** On fill consumption, deduct **specific SubLots FEFO** (oldest first) so the pack traces pack → SubLot → milling run → grain lot. Today a normal job's flour flows mill→sieve→fill *inside* the job with no explicit pooled-lot draw; blend intermediates are drawn as a *derived quantity* with no lot record. Both need real lot-level consumption records for "no traceability gaps."
 
@@ -33,16 +33,19 @@ Filling (`packer_fill_pouches`) becomes ready when enough intermediate flour sto
 
 ## Current blocking to remove / change (verified 2026-07-01)
 
-- **`routes/tasks.ts:188–193`** — `blender_blend_mix` start is hard-blocked (`409 task_blocked_insufficient_material`) when `evaluateBlend` shows zero component stock. **Change to warn-not-block** (start anyway, emit shortage warning + manager flag).
-- **New fill gate** must be warn-not-block from the start (do not replicate the 409 pattern).
-- **`routes/tasks.ts:225–226` + `:90`** — `packer_fill_pouches`/`packer_code_all_pouches` completion blocked at zero **packing-material (pouch)** capacity ("0 of N"), and `/availability` exposes a `blocked` flag the UI uses. This is a *different resource* (pouches, not flour). **OPEN DECISION (Tahsin):** should the pouch gate also become warn-not-block, or stay a hard stop (you physically can't pack without pouches)?
+All of these become **soft** (proceed + warn + allow-negative + alarm) — decided 2026-07-01:
+- **`routes/tasks.ts:188–193`** — `blender_blend_mix` start 409 on zero component stock → **remove the block**; start anyway, warn, and let the component draw go negative with a `negative_stock` alarm.
+- **`routes/tasks.ts:225–226` + `:90`** — `packer_fill_pouches`/`packer_code_all_pouches` completion 409 on zero **pouch** capacity, and the `/availability` `blocked` flag the UI disables on → **remove the block**; complete anyway, pouch stock goes negative + alarm. (Tahsin overrode the "keep pouches a hard stop" recommendation — soft everywhere.)
+- **New fill (flour) gate** is soft from the start — never replicate the 409 pattern.
+- **On-hand must not clamp at 0.** Wherever stock is computed/displayed (`computeStock`, materials/intermediate/raw/FG stock pages), negatives must pass through and render (not `Math.max(0, …)`).
 
-## Open decisions
+## Decided
+- **Soft-block everywhere** (incl. pouches); stock may go negative; negatives shown; `negative_stock` alarm on over-draw. (2026-07-01)
+- **FEFO tie-break** for SubLot draw = SubLot `createdAt`.
 
-1. **Pouch gate:** warn-not-block, or keep as a hard physical stop? (above)
-2. **Milling yield:** where does the yield % come from — a per-product/per-org config, or a flat default until measured? Needed for the gross-up in provisioning.
-3. **FEFO tie-break** for SubLot draw when multiple lots share an age — by SubLot createdAt, fine?
-4. **Provisioning trigger point:** at PO/job creation (plan the milling up front) vs. lazily when the fill finds stock short? Up-front gives earlier milling lead time; recommend up-front at job creation.
+## Open decisions (need Tahsin)
+1. **Milling yield source:** per-product yield % on Product Config (default ~0.95, tunable in UI, like the duration rates) vs. a single flat org-wide default for now? Needed to gross up provisioning (need N kg flour ⇒ mill N/yield kg raw).
+2. **Provisioning trigger:** up-front at PO/job creation (recommended — milling needs lead time; the deadline pull-up only helps if planned early) vs. lazily when a fill finds stock short?
 
 ## Affected areas (for the build plan)
 
@@ -52,7 +55,9 @@ Filling (`packer_fill_pouches`) becomes ready when enough intermediate flour sto
 - `services/rawConsumption.ts` — intermediate draw becomes lot-tracked (SubLot FEFO) with ledger records, not derived-only.
 - Milling provisioning service (new) — top-up/create milling job for component demand, deadline pull-up, yield gross-up.
 - `workflows/flour.ts` / `taskEngine.ts` — fill task's gate/dependency change (from sieving-complete to stock-available).
-- Frontend — fill card shows availability + shortage warning; remove the "blocked" disable in the fill/blend case.
+- Frontend — fill card shows availability + shortage warning; remove the "blocked" disable in the fill/blend case; stock pages render negative on-hand.
+- Negative-stock alarm — emit a `negative_stock` manager flag when a draw takes a material/variety below 0 (idempotent: one open flag per material until it's back ≥ 0), reusing the `emitFlag` bus.
+- Un-clamp on-hand — audit `computeStock` and every stock read/display for `Math.max(0, …)` and remove it so negatives surface.
 
 ## Non-goals
 
