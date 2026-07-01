@@ -57,6 +57,21 @@ test('aggregateRates: custom window included and inclusive of both end days', ()
   assert.ok(custom.rows.some(r => r.taskType === 'miller_milling'))
 })
 
+test('aggregateRates: legacy volume-0 tasks excluded from observed per-unit rate', () => {
+  const tasks: RateTaskInput[] = [
+    // LEGACY: pre-feature completed task, volume defaulted to 0 but a real duration.
+    { taskType: 'miller_milling', unitBasis: 'kg', volume: 0, durationMinutes: 200, completedAt: at('2026-07-01T04:00:00Z') },
+    // NEW: post-feature task with real volume tracking.
+    { taskType: 'miller_milling', unitBasis: 'kg', volume: 1000, durationMinutes: 180, completedAt: at('2026-07-01T04:00:00Z') },
+  ]
+  const rep = aggregateRates(tasks, DEFAULT_DURATION_MODEL, NOW)
+  const row = rep.windows.find(w => w.key === 'today')!.rows.find(r => r.taskType === 'miller_milling')!
+  assert.equal(row.observedPerUnit, 0.18) // 180/1000, NOT (200+180)/1000 = 0.38
+  assert.equal(row.n, 2)
+  assert.equal(row.totalVolume, 1000)
+  assert.equal(row.medianDurationMinutes, 190) // median of [180, 200]
+})
+
 test('aggregateRates: rows sorted by n desc within a window', () => {
   const tasks: RateTaskInput[] = [
     millTask(1000, 180, at('2026-07-01T04:00:00Z')),

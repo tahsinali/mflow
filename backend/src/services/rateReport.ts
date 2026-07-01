@@ -61,7 +61,10 @@ export function aggregateRates(
   }
 
   // Per window: taskType → accumulator
-  interface Acc { basis: string; n: number; totalDur: number; totalVol: number; durs: number[] }
+  // ratedDur/ratedVol accumulate only over tasks that can actually inform a per-unit rate
+  // (volume-basis tasks with volume > 0) — legacy pre-feature tasks default volume to 0
+  // and would otherwise inflate the rate's numerator without contributing to its denominator.
+  interface Acc { basis: string; n: number; totalDur: number; totalVol: number; ratedDur: number; ratedVol: number; durs: number[] }
   const buckets = defs.map(() => new Map<string, Acc>())
 
   for (const t of tasks) {
@@ -70,10 +73,14 @@ export function aggregateRates(
       const w = defs[i]
       if (ts < w.from.getTime() || ts >= w.to.getTime()) continue
       let acc = buckets[i].get(t.taskType)
-      if (!acc) { acc = { basis: t.unitBasis, n: 0, totalDur: 0, totalVol: 0, durs: [] }; buckets[i].set(t.taskType, acc) }
+      if (!acc) { acc = { basis: t.unitBasis, n: 0, totalDur: 0, totalVol: 0, ratedDur: 0, ratedVol: 0, durs: [] }; buckets[i].set(t.taskType, acc) }
       acc.n += 1
       acc.totalDur += t.durationMinutes
       acc.totalVol += t.volume
+      if (t.unitBasis !== 'none' && t.volume > 0) {
+        acc.ratedDur += t.durationMinutes
+        acc.ratedVol += t.volume
+      }
       acc.durs.push(t.durationMinutes)
     }
   }
@@ -81,14 +88,13 @@ export function aggregateRates(
   const windows: RateWindow[] = defs.map((w, i) => {
     const rows: RateRow[] = [...buckets[i].entries()].map(([taskType, a]) => {
       const cfg = configured[taskType] ?? DEFAULT_DURATION_MODEL[taskType] ?? { setupMinutes: 0, perUnitMinutes: 0 }
-      const scalable = a.basis !== 'none' && a.totalVol > 0
       return {
         taskType,
         basis: a.basis,
         n: a.n,
         totalDurationMinutes: a.totalDur,
-        totalVolume: a.totalVol,
-        observedPerUnit: scalable ? a.totalDur / a.totalVol : null,
+        totalVolume: a.ratedVol,
+        observedPerUnit: a.ratedVol > 0 ? a.ratedDur / a.ratedVol : null,
         medianDurationMinutes: median(a.durs),
         configuredSetupMinutes: cfg.setupMinutes,
         configuredPerUnitMinutes: cfg.perUnitMinutes,
