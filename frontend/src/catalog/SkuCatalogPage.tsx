@@ -216,7 +216,9 @@ export default function SkuCatalogPage() {
         <input className={`${inp} w-full mt-2`} value={v.shortLabel ?? ''} onChange={e => edit(m._id, { shortLabel: e.target.value })} placeholder="Short label for task cards (e.g. Sharb 1kg)" />
         <input className={`${inp} w-full mt-2`} value={v.ourSku ?? ''} onChange={e => edit(m._id, { ourSku: e.target.value || null })} placeholder="Our SKU code — groups own-branded sold via multiple clients (optional)" />
         <div className="grid grid-cols-2 gap-2 mt-2">
-          <input className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })} placeholder="grainVariety (blank = non-milled)" />
+          <input className={inp} value={v.grainVariety ?? ''} onChange={e => edit(m._id, { grainVariety: e.target.value || null })}
+            title="Internal product key for milled goods (must match a Product Config). Leave blank for outsourced / repacked / blended items."
+            placeholder="grain variety (blank if not milled)" />
           <input className={inp} type="number" value={v.packSizeGrams ?? ''} onChange={e => edit(m._id, { packSizeGrams: Number(e.target.value) })} placeholder="pack size (g)" />
           <select className={inp} value={v.productionMode} onChange={e => edit(m._id, { productionMode: e.target.value as Mapping['productionMode'] })}>
             {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
@@ -286,9 +288,12 @@ export default function SkuCatalogPage() {
             <input className={`${inp} w-full`} value={newSku.productLabel ?? ''} onChange={nf('productLabel')} placeholder="Product label (e.g. Sharbati Atta 1kg)" />
             <input className={`${inp} w-full`} value={newSku.ourSku ?? ''} onChange={nf('ourSku')} placeholder="Our SKU code (own-brand identity)" />
             <div className="grid grid-cols-2 gap-2">
-              <input className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')} placeholder="grainVariety (blank = non-milled)" />
-              <input className={inp} type="number" value={newSku.packSizeGrams ?? ''} onChange={nf('packSizeGrams')} placeholder="pack size (g)" />
+              <label className="text-[11px] text-gray-500 flex flex-col">Grain variety
+                <input className={inp} value={newSku.grainVariety ?? ''} onChange={nf('grainVariety')} placeholder="e.g. sharbati" /></label>
+              <label className="text-[11px] text-gray-500 flex flex-col">Pack size (g)
+                <input className={inp} type="number" value={newSku.packSizeGrams ?? ''} onChange={nf('packSizeGrams')} placeholder="e.g. 1000" /></label>
             </div>
+            <p className="text-[10px] text-gray-400">Grain variety = internal product key for milled goods (must match a Product Config). Leave blank for outsourced / repacked / blended items.</p>
             <select className={`${inp} w-full`} value={newSku.productionMode ?? 'in_house'} onChange={nf('productionMode')}>
               {MODES.map(md => <option key={md} value={md}>{MODE_LABEL[md]}</option>)}
             </select>
