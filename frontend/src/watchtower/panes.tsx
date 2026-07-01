@@ -12,31 +12,40 @@ export function ConstraintCallout({ c }: { c: ConstraintInfo | null }) {
   if (!c || c.waiting === 0) return null
   const age = c.oldestReadyMinutes >= 60 ? `${Math.floor(c.oldestReadyMinutes / 60)}h ${c.oldestReadyMinutes % 60}m` : `${c.oldestReadyMinutes}m`
   return (
-    <div className="rounded-lg bg-orange-600 text-white px-4 py-3 font-semibold">
-      Constraint: {c.stage.toUpperCase()} — {c.waiting} waiting, oldest ready {age}
+    <div className="rounded-lg bg-orange-600 text-white px-4 py-3">
+      <div className="font-semibold">
+        Busiest stage (all open jobs): {c.stage.toUpperCase()} — {c.waiting} {c.waiting === 1 ? 'task' : 'tasks'} queued, oldest waiting {age}
+      </div>
+      <div className="text-xs opacity-90 mt-0.5">
+        Where work is piling up across the whole floor — counts tasks in every open PO, not just the at-risk ones below.
+      </div>
     </div>
   )
 }
 
 export function HorizonStrip({ threats }: { threats: JobAssessment[] }) {
-  const buckets: Record<string, JobAssessment[]> = { Overdue: [], Today: [], Tomorrow: [], 'This week': [] }
+  const buckets: Record<string, JobAssessment[]> = { Overdue: [], Today: [], Tomorrow: [], Later: [] }
   const now = Date.now(), day = 86_400_000
   for (const t of threats) {
     const due = new Date(t.deliveryDeadline).getTime()
     if (due < now) buckets.Overdue.push(t)
     else if (due < now + day) buckets.Today.push(t)
     else if (due < now + 2 * day) buckets.Tomorrow.push(t)
-    else buckets['This week'].push(t)
+    else buckets.Later.push(t)
   }
   return (
-    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-      {Object.entries(buckets).map(([label, items]) => (
-        <div key={label} className="rounded-lg border border-gray-200 p-3">
-          <div className="text-xs uppercase text-gray-500">{label}</div>
-          <div className="text-2xl font-bold text-gray-800">{items.length}</div>
-        </div>
-      ))}
-    </div>
+    <section>
+      <h2 className="text-sm font-semibold text-gray-600 mb-1">Deliveries due — all open POs, by deadline</h2>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+        {Object.entries(buckets).map(([label, items]) => (
+          <div key={label} className="rounded-lg border border-gray-200 p-3">
+            <div className="text-xs uppercase text-gray-500">{label}</div>
+            <div className="text-2xl font-bold text-gray-800">{items.length}</div>
+            <div className="text-[11px] text-gray-400">{items.length === 1 ? 'PO' : 'POs'}</div>
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -44,7 +53,11 @@ export function ThreatBoard({ threats, onPick }: { threats: JobAssessment[]; onP
   const atRisk = threats.filter(t => t.riskLevel !== 'on_track')
   if (atRisk.length === 0) return null
   return (
-    <div className="rounded-lg border border-gray-200 divide-y">
+    <section className="space-y-1">
+      <h2 className="text-sm font-semibold text-gray-600">
+        At-risk deliveries — {atRisk.length} of {threats.length} open POs (deadline vs. work remaining) · tap a row for its timeline
+      </h2>
+      <div className="rounded-lg border border-gray-200 divide-y">
       {atRisk.map(t => (
         <button key={t.jobId} onClick={() => onPick(t.jobId)}
           className={`w-full text-left px-4 py-3 flex items-center justify-between border-l-4 ${riskColor(t.riskLevel)}`}>
@@ -58,7 +71,8 @@ export function ThreatBoard({ threats, onPick }: { threats: JobAssessment[]; onP
           <div className="text-sm font-bold whitespace-nowrap">{fmtBuffer(t.bufferHours)}</div>
         </button>
       ))}
-    </div>
+      </div>
+    </section>
   )
 }
 
@@ -73,6 +87,7 @@ export function PulsePane({ threats }: { threats: JobAssessment[] }) {
         <div key={s} className="rounded-lg border border-gray-200 p-3 text-center">
           <div className="text-xs uppercase text-gray-500">{s}</div>
           <div className={`text-2xl font-bold ${wip[s] >= 3 ? 'text-orange-600' : 'text-gray-800'}`}>{wip[s]}</div>
+          <div className="text-[11px] text-gray-400">{wip[s] === 1 ? 'job' : 'jobs'}</div>
         </div>
       ))}
     </div>
