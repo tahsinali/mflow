@@ -2,6 +2,7 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import SubLot from '../models/SubLot'
 import ProductionJob from '../models/ProductionJob'
+import ProductConfig from '../models/ProductConfig'
 import { requireAuth, hasRole } from '../middleware/auth'
 
 const router = Router()
@@ -25,15 +26,17 @@ router.get('/', requireAuth, async (req, res) => {
   res.json(lots)
 })
 
-// Create a sub-lot (siever only)
+// Create a sub-lot (miller for blend jobs, siever for milled jobs)
 router.post('/', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
   const fields = validate(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   try {
     const jobId = new mongoose.Types.ObjectId(String(req.body?.jobId))
     const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
+    const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
+    const requiredRole = cfg?.productType === 'blend' ? 'miller' : 'siever'
+    if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
     const count = await SubLot.countDocuments({ orgId: res.locals.orgId, jobId: job._id })
     const lot = await SubLot.create({
       orgId: res.locals.orgId, jobId: job._id, index: count + 1,
@@ -47,12 +50,19 @@ router.post('/', requireAuth, async (req, res) => {
   }
 })
 
-// Edit a pending sub-lot (siever only)
+// Edit a pending sub-lot (miller for blend jobs, siever for milled jobs)
 router.patch('/:id', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
   const fields = validate(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   try {
+    const subLot = await SubLot.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!subLot) return res.status(404).json({ error: 'not_found_or_locked' })
+    const job = await ProductionJob.findOne({ _id: subLot.jobId, orgId: res.locals.orgId })
+    if (!job) return res.status(404).json({ error: 'job_not_found' })
+    const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
+    const requiredRole = cfg?.productType === 'blend' ? 'miller' : 'siever'
+    if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
+    if (subLot.status !== 'pending') return res.status(404).json({ error: 'not_found_or_locked' })
     const updated = await SubLot.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId, status: 'pending' },
       { $set: { drumCount: fields.drumCount, quality: fields.quality, notes: fields.notes } },
@@ -66,10 +76,17 @@ router.patch('/:id', requireAuth, async (req, res) => {
   }
 })
 
-// Delete a pending sub-lot (siever only)
+// Delete a pending sub-lot (miller for blend jobs, siever for milled jobs)
 router.delete('/:id', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
   try {
+    const subLot = await SubLot.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!subLot) return res.status(404).json({ error: 'not_found_or_locked' })
+    const job = await ProductionJob.findOne({ _id: subLot.jobId, orgId: res.locals.orgId })
+    if (!job) return res.status(404).json({ error: 'job_not_found' })
+    const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
+    const requiredRole = cfg?.productType === 'blend' ? 'miller' : 'siever'
+    if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
+    if (subLot.status !== 'pending') return res.status(404).json({ error: 'not_found_or_locked' })
     const deleted = await SubLot.findOneAndDelete({ _id: req.params.id, orgId: res.locals.orgId, status: 'pending' })
     if (!deleted) return res.status(404).json({ error: 'not_found_or_locked' })
     res.json({ ok: true })

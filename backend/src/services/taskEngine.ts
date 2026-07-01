@@ -2,13 +2,13 @@ import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
 import PackTally from '../models/PackTally'
-import { workflowFor, ProductionMode } from '../workflows/flour'
+import { workflowFor, ProductionMode, blendWorkflow } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { expectedMinutesFor, loadDurationOverrides, unitBasisFor } from './durations'
 import { maybeCompletePo } from './poExpiry'
-import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption } from './rawConsumption'
+import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption, consumeBlend } from './rawConsumption'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import { emitFlag } from './flags'
@@ -60,7 +60,9 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   // legacy `outsourced` boolean for any job created before productionMode existed.
   const mode: ProductionMode =
     (job?.get('productionMode') as ProductionMode) ?? (job?.get('outsourced') ? 'outsourced' : 'in_house')
-  let template = workflowFor(mode)
+  // A blend variety (ProductConfig.productType==='blend') uses the assembly-blend graph instead of the
+  // mode's mill/repack/outsourced graph. pcfg is already loaded above for fillMethod.
+  let template = pcfg?.get('productType') === 'blend' ? blendWorkflow : workflowFor(mode)
   // Stickering (packer_apply_labels) applies to every job EXCEPT printed-pouch jobs (pre-printed, so
   // no separate label step). Drop it here; fill's dep on it is then dropped by the .filter(Boolean) below.
   if (await jobUsesPrintedPouch(orgId, job?.get('clientSku'))) {
@@ -241,6 +243,13 @@ async function applyCompletionEffects(
     await ProductionJob.findByIdAndUpdate(task.jobId, { milledTotalKg })
     try { await consumeInHouseMilling(task.orgId, String(task.jobId), userId) }
     catch (err) { console.error('[consumeInHouseMilling] non-fatal:', err) }
+  }
+
+  // Assembly-blend step: draw the additive components from raw stock (intermediate draw is derived in
+  // computeStock). Non-fatal — a consumption fault can't block the blend's completion.
+  if (task.taskType === 'blender_blend_mix') {
+    try { await consumeBlend(task.orgId, String(task.jobId), userId) }
+    catch (err) { console.error('[consumeBlend] non-fatal:', err) }
   }
 
   // Box & Carton: finished-goods rollup from this job's carton tally entries.

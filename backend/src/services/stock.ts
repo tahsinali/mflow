@@ -57,7 +57,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
   const [jobs, subs, kgConfigs, adjustments, fills] = await Promise.all([
     ProductionJob.find({ orgId }).select('_id grainVariety packSizeGrams packedTotalKg qty'),
     SubLot.find({ orgId }).select('jobId drumCount'),
-    ProductConfig.find({ orgId }).select('productKey kgPerDrum'),
+    ProductConfig.find({ orgId }).select('productKey kgPerDrum productType blendRecipe'),
     StockAdjustment.find({ orgId }).select('grainVariety deltaKg'),
     PackTally.find({ orgId, taskType: 'packer_fill_pouches' }).select('jobId count'),
   ])
@@ -65,17 +65,40 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
   const kgPerDrum = new Map(kgConfigs.map(c => [c.get('productKey') as string, c.get('kgPerDrum') as number]))
 
+  const blendByVariety = new Map<string, { kind: string; ref: string; fraction: number }[]>(
+    kgConfigs
+      .filter(c => (c.get('productType') as string) === 'blend')
+      .map(c => [c.get('productKey') as string, (c.get('blendRecipe') as { kind: string; ref: string; fraction: number }[]) ?? []]),
+  )
+
   const produced: Record<string, number> = {}
   const consumed: Record<string, number> = {}
   const adj: Record<string, number> = {}
 
   // Produced: each sub-lot's drums × kgPerDrum(variety), attributed to its job's variety.
+  const producedByJob = new Map<string, number>()
   for (const sl of subs) {
     const job = jobById.get(String(sl.get('jobId')))
     const variety = job?.get('grainVariety') as string | undefined
     if (!variety) continue
     const perDrum = kgPerDrum.get(variety) ?? 0
-    produced[variety] = (produced[variety] ?? 0) + (sl.get('drumCount') as number) * perDrum
+    const kg = (sl.get('drumCount') as number) * perDrum
+    produced[variety] = (produced[variety] ?? 0) + kg
+    producedByJob.set(String(job!._id), (producedByJob.get(String(job!._id)) ?? 0) + kg)
+  }
+
+  // Blend consumption: each blend job draws its INTERMEDIATE components by recipe fraction × its output.
+  // (Additive components are debited to raw stock by consumeBlend, not here.)
+  for (const job of jobs) {
+    const variety = job.get('grainVariety') as string | undefined
+    const recipe = variety ? blendByVariety.get(variety) : undefined
+    if (!recipe?.length) continue
+    const outputKg = producedByJob.get(String(job._id)) ?? 0
+    if (outputKg <= 0) continue
+    for (const c of recipe) {
+      if (c.kind !== 'intermediate') continue
+      consumed[c.ref] = (consumed[c.ref] ?? 0) + outputKg * c.fraction
+    }
   }
 
   // In-progress fill units per job (used when packing not yet finalized).

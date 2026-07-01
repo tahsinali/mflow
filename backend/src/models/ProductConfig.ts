@@ -11,6 +11,7 @@ const ProductConfigSchema = new mongoose.Schema({
   lotSizeDrums: { type: Number, default: 2 },
   machineFilled: { type: Boolean, default: false }, // WS-6 21b: packed on a filling machine (vs manual) → stamps fill task fillMethod
   needsReview: { type: Boolean, default: false },   // true on auto-created stubs until an admin saves real kgPerDrum
+  active: { type: Boolean, default: true },         // false = soft-deleted (still referenced by jobs/adjustments)
   // M5 Slice 4 — product→raw mapping (at most one populated; both absent = in_house single-grain).
   rawMaterialId: { type: mongoose.Schema.Types.ObjectId, ref: 'RawMaterial' }, // repack/outsourced 1:1
   grainRecipe: [{
@@ -18,6 +19,22 @@ const ProductConfigSchema = new mongoose.Schema({
     rawMaterialId: { type: mongoose.Schema.Types.ObjectId, ref: 'RawMaterial', required: true },
     fraction: { type: Number, required: true },                                // in_house blend; Σ ≈ 1
   }],
+  // Assembly-blend (Option A): a finished SKU built by mixing existing intermediate flours + non-milled
+  // additives (e.g. pancake mix), as opposed to a 'milled' product made from raw grain. Drives the
+  // blend task-graph + consumption. Default 'milled' so every existing config is unchanged.
+  productType: { type: String, enum: ['milled', 'blend'], default: 'milled' },
+  // Components for a productType:'blend'. fraction = share of OUTPUT kg (Σ ≈ 1.0).
+  //  - kind 'intermediate': ref = source variety productKey; drawn from the derived flour pool.
+  //  - kind 'additive':     ref = RawMaterial _id (string); drawn FEFO from raw stock at blend completion.
+  blendRecipe: {
+    type: [{
+      _id: false,
+      kind: { type: String, enum: ['intermediate', 'additive'], required: true },
+      ref: { type: String, required: true },
+      fraction: { type: Number, required: true },
+    }],
+    default: [],
+  },
   updatedBy: { type: String, required: true },
 }, { timestamps: true })
 

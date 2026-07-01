@@ -258,4 +258,54 @@ router.delete('/:productKey', requireAuth, async (req, res) => {
   }
 })
 
+router.post('/:productKey/blend-recipe', requireAuth, async (req, res) => {
+  if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const raw: unknown = req.body?.blendRecipe
+  if (!Array.isArray(raw) || raw.length === 0) return res.status(400).json({ error: 'invalid_value' })
+
+  const recipe: { kind: 'intermediate' | 'additive'; ref: string; fraction: number }[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') return res.status(400).json({ error: 'invalid_value' })
+    const kind = (entry as any).kind
+    const fraction = Number((entry as any).fraction)
+    const ref = String((entry as any).ref ?? '')
+    if (kind !== 'intermediate' && kind !== 'additive') return res.status(400).json({ error: 'invalid_value' })
+    if (!Number.isFinite(fraction) || fraction <= 0) return res.status(400).json({ error: 'invalid_value' })
+    if (!ref) return res.status(400).json({ error: 'invalid_value' })
+    recipe.push({ kind, ref, fraction })
+  }
+  const sum = recipe.reduce((acc, r) => acc + r.fraction, 0)
+  if (Math.abs(sum - 1) > 0.01) return res.status(400).json({ error: 'invalid_value' })
+
+  // Validate refs: intermediate → existing productKey; additive → existing RawMaterial _id.
+  for (const c of recipe) {
+    if (c.kind === 'intermediate') {
+      const exists = await ProductConfig.exists({ orgId: res.locals.orgId, productKey: c.ref })
+      if (!exists) return res.status(400).json({ error: 'invalid_value', field: c.ref })
+    } else {
+      if (!mongoose.Types.ObjectId.isValid(c.ref)) return res.status(400).json({ error: 'invalid_value', field: c.ref })
+      const exists = await RawMaterial.exists({ orgId: res.locals.orgId, _id: c.ref })
+      if (!exists) return res.status(400).json({ error: 'invalid_value', field: c.ref })
+    }
+  }
+
+  try {
+    const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
+    if (!existing) return res.status(404).json({ error: 'not_found' })
+    await ProductConfig.findOneAndUpdate(
+      { orgId: res.locals.orgId, productKey: req.params.productKey },
+      { $set: { productType: 'blend', blendRecipe: recipe, updatedBy: res.locals.uid } },
+    )
+    await ConfigAuditLog.create({
+      orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
+      param: 'blend_recipe', oldValue: existing.get('blendRecipe') ?? null, newValue: recipe,
+      changedBy: (res.locals.displayName || res.locals.uid) as string,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[product-config blend-recipe]', err)
+    res.status(400).json({ error: 'config_update_failed' })
+  }
+})
+
 export default router
