@@ -1,15 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import mongoose from 'mongoose'
 import { connectDB } from './db'
 import GrainLot from './models/GrainLot'
 import RawMaterialLedger from './models/RawMaterialLedger'
-import PackingMaterial from './models/PackingMaterial'
-import MaterialLedger from './models/MaterialLedger'
 import StockAdjustment from './models/StockAdjustment'
 import { as, makeRawMaterial } from './test/http'
 
 // WS-4 #12 — a unified signed-delta stock adjustment with the 5 shared reasons (found_stock,
-// lost_stock, data_correction, damaged, qc_failed) across intermediate / raw / packing.
+// lost_stock, data_correction, damaged, qc_failed) across intermediate / raw.
+// (Packing-material adjust was removed when the /materials page was reduced to Update-stock only.)
 
 const ORG = 'org-adjust'
 const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'uid-pm' }
@@ -61,30 +59,5 @@ describe('raw-material lot adjustment (#12)', () => {
     const other = await makeRawMaterial('org-other', { varietyKey: 'x' })
     await GrainLot.create({ orgId: 'org-other', rawMaterialId: other._id, lotId: 'GRN-OTHER', qtyReceived: 1, status: 'open', receivedBy: 's' })
     expect((await as(pm).post('/api/raw-materials/lots/GRN-OTHER/adjust').send({ delta: 1, reason: 'found_stock' })).status).toBe(404)
-  })
-})
-
-describe('packing-material adjustment (#12)', () => {
-  async function seedMaterial() {
-    const m = await PackingMaterial.create({ orgId: ORG, name: 'Pouch 1kg', category: 'blank_pouch', tracking: 'manual', unit: 'pcs', createdBy: 'seed' })
-    await MaterialLedger.create({ orgId: ORG, materialId: m._id, delta: 500, reason: 'stock_in', createdBy: 'seed' })
-    return m
-  }
-  const onHand = async (id: mongoose.Types.ObjectId) =>
-    (await MaterialLedger.find({ orgId: ORG, materialId: id }).lean()).reduce((s, r) => s + r.delta, 0)
-
-  it('writes a signed adjustment ledger row that moves on-hand', async () => {
-    const m = await seedMaterial()
-    const res = await as(pm).post(`/api/materials/${m._id}/adjust`).send({ delta: 40, reason: 'found_stock' })
-    expect(res.status).toBe(200)
-    expect(await onHand(m._id)).toBe(540)
-    const row = await MaterialLedger.findOne({ orgId: ORG, materialId: m._id, reason: 'adjustment' }).lean()
-    expect(row!.delta).toBe(40)
-    expect(row!.note).toContain('found_stock')
-  })
-
-  it('rejects an unknown reason', async () => {
-    const m = await seedMaterial()
-    expect((await as(pm).post(`/api/materials/${m._id}/adjust`).send({ delta: 5, reason: 'nope' })).status).toBe(400)
   })
 })

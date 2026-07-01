@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
-import { ADJUST_REASONS } from '../lib/adjustReasons'
 import { useAuth } from '../auth/AuthContext'
 
 interface Material {
@@ -60,6 +59,67 @@ interface AdjustForm {
 
 const EMPTY_FORM: AdjustForm = { materialId: '', qty: '', note: '' }
 
+const CATEGORY_LABELS: Record<string, string> = {
+  printed_pouch: 'Printed pouch', blank_pouch: 'Blank pouch', jar: 'Jar',
+  front_label: 'Front label', back_label: 'Back label', jar_label: 'Jar label', consumable: 'Consumable',
+}
+
+const categoryLabel = (m: Material) => CATEGORY_LABELS[m.category] ?? m.category
+
+// Searchable material picker: the plain name isn't unique (e.g. Turmeric has a
+// front label, back label, jar and jar-label), so we surface the category and
+// sort by name → category, and let the user filter by typing keywords.
+function MaterialCombobox({ items, value, onChange }: {
+  items: Material[]
+  value: string
+  onChange: (id: string) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const selected = items.find(m => m._id === value) ?? null
+
+  const sorted = [...items].sort((a, b) =>
+    a.name.localeCompare(b.name) || categoryLabel(a).localeCompare(categoryLabel(b))
+  )
+  const q = query.trim().toLowerCase()
+  const filtered = q
+    ? sorted.filter(m => `${m.name} ${m.size ?? ''} ${categoryLabel(m)}`.toLowerCase().includes(q))
+    : sorted
+
+  const displayFor = (m: Material) => `${m.name}${m.size ? ` ${m.size}` : ''} — ${categoryLabel(m)}`
+
+  return (
+    <div className="relative">
+      <input
+        type="text"
+        placeholder="Search material by name or category…"
+        value={open ? query : (selected ? displayFor(selected) : '')}
+        onChange={e => { setQuery(e.target.value); setOpen(true) }}
+        onFocus={() => { setQuery(''); setOpen(true) }}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
+      />
+      {open && (
+        <ul className="absolute z-10 mt-1 w-full max-h-60 overflow-auto bg-white border border-gray-200 rounded-lg shadow-lg text-sm">
+          {filtered.length === 0 && (
+            <li className="px-3 py-2 text-gray-400">No matches</li>
+          )}
+          {filtered.map(m => (
+            <li
+              key={m._id}
+              onMouseDown={() => { onChange(m._id); setQuery(''); setOpen(false) }}
+              className={`px-3 py-2 cursor-pointer flex justify-between gap-2 hover:bg-teal-50 ${m._id === value ? 'bg-teal-50 font-medium' : ''}`}
+            >
+              <span className="text-gray-900">{m.name}{m.size ? ` ${m.size}` : ''}</span>
+              <span className="text-xs text-gray-500 whitespace-nowrap">{categoryLabel(m)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export default function MaterialsView() {
   const { user } = useAuth()
   const isInv = !!user?.roles.includes('inventory_manager') || !!user?.roles.includes('plant_manager')
@@ -70,16 +130,10 @@ export default function MaterialsView() {
   const [flagging, setFlagging] = useState<string | null>(null)
   const [alerts, setAlerts] = useState<AlertsResponse | null>(null)
 
-  // Stock-in / write-off form state
+  // Update-stock (stock-in) form state
   const [stockInForm, setStockInForm] = useState<AdjustForm>(EMPTY_FORM)
-  const [writeOffForm, setWriteOffForm] = useState<AdjustForm>(EMPTY_FORM)
   const [stockInBusy, setStockInBusy] = useState(false)
-  const [writeOffBusy, setWriteOffBusy] = useState(false)
   const [stockInErr, setStockInErr] = useState<string | null>(null)
-  const [writeOffErr, setWriteOffErr] = useState<string | null>(null)
-  const [adjForm, setAdjForm] = useState({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
-  const [adjBusy, setAdjBusy] = useState(false)
-  const [adjErr, setAdjErr] = useState<string | null>(null)
 
   const load = async () => {
     try {
@@ -154,50 +208,6 @@ export default function MaterialsView() {
       setStockInErr(e instanceof Error ? e.message : 'Stock-in failed.')
     } finally {
       setStockInBusy(false)
-    }
-  }
-
-  const submitWriteOff = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setWriteOffErr(null)
-    const qty = Number(writeOffForm.qty)
-    if (!writeOffForm.materialId || !(qty > 0)) {
-      setWriteOffErr('Select a material and enter qty > 0.')
-      return
-    }
-    setWriteOffBusy(true)
-    try {
-      await apiPost('/materials/write-off', {
-        materialId: writeOffForm.materialId,
-        qty,
-        note: writeOffForm.note || undefined,
-      })
-      setWriteOffForm(EMPTY_FORM)
-      await load()
-    } catch (e: unknown) {
-      setWriteOffErr(e instanceof Error ? e.message : 'Write-off failed.')
-    } finally {
-      setWriteOffBusy(false)
-    }
-  }
-
-  const submitAdjust = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setAdjErr(null)
-    const delta = Number(adjForm.delta)
-    if (!adjForm.materialId || !Number.isFinite(delta) || delta === 0) {
-      setAdjErr('Select a material and a non-zero ± qty.')
-      return
-    }
-    setAdjBusy(true)
-    try {
-      await apiPost(`/materials/${adjForm.materialId}/adjust`, { delta, reason: adjForm.reason })
-      setAdjForm({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key })
-      await load()
-    } catch (e: unknown) {
-      setAdjErr(e instanceof Error ? e.message : 'Adjustment failed.')
-    } finally {
-      setAdjBusy(false)
     }
   }
 
@@ -303,21 +313,16 @@ export default function MaterialsView() {
         </div>
       )}
 
-      {/* Stock-in form */}
+      {/* Update stock (stock-in) form */}
       {isInv && (
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <p className="text-sm font-semibold text-gray-700">Stock in</p>
+        <p className="text-sm font-semibold text-gray-700">Update stock</p>
         <form onSubmit={submitStockIn} className="space-y-2">
-          <select
+          <MaterialCombobox
+            items={items}
             value={stockInForm.materialId}
-            onChange={e => setStockInForm(f => ({ ...f, materialId: e.target.value }))}
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
-          >
-            <option value="">— select material —</option>
-            {items.map(m => (
-              <option key={m._id} value={m._id}>{m.name}{m.size ? ` ${m.size}` : ''}</option>
-            ))}
-          </select>
+            onChange={id => setStockInForm(f => ({ ...f, materialId: id }))}
+          />
           <div className="flex gap-2">
             <input
               type="number"
@@ -341,94 +346,7 @@ export default function MaterialsView() {
             disabled={stockInBusy}
             className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
           >
-            {stockInBusy ? 'Saving…' : 'Stock in'}
-          </button>
-        </form>
-      </div>
-      )}
-
-      {/* Write-off form */}
-      {isInv && (
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <p className="text-sm font-semibold text-gray-700">Write off</p>
-        <form onSubmit={submitWriteOff} className="space-y-2">
-          <select
-            value={writeOffForm.materialId}
-            onChange={e => setWriteOffForm(f => ({ ...f, materialId: e.target.value }))}
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
-          >
-            <option value="">— select material —</option>
-            {items.map(m => (
-              <option key={m._id} value={m._id}>{m.name}{m.size ? ` ${m.size}` : ''}</option>
-            ))}
-          </select>
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min={1}
-              placeholder="Qty"
-              value={writeOffForm.qty}
-              onChange={e => setWriteOffForm(f => ({ ...f, qty: e.target.value }))}
-              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums"
-            />
-            <input
-              type="text"
-              placeholder="Note (optional)"
-              value={writeOffForm.note}
-              onChange={e => setWriteOffForm(f => ({ ...f, note: e.target.value }))}
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm"
-            />
-          </div>
-          {writeOffErr && <p className="text-xs text-red-600">{writeOffErr}</p>}
-          <button
-            type="submit"
-            disabled={writeOffBusy}
-            className="w-full bg-red-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
-          >
-            {writeOffBusy ? 'Saving…' : 'Write off'}
-          </button>
-        </form>
-      </div>
-      )}
-
-      {/* Adjust form (signed delta, 5 unified reasons) */}
-      {isInv && (
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <p className="text-sm font-semibold text-gray-700">Adjust stock</p>
-        <form onSubmit={submitAdjust} className="space-y-2">
-          <select
-            value={adjForm.materialId}
-            onChange={e => setAdjForm(f => ({ ...f, materialId: e.target.value }))}
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
-          >
-            <option value="">— select material —</option>
-            {items.map(m => (
-              <option key={m._id} value={m._id}>{m.name}{m.size ? ` ${m.size}` : ''}</option>
-            ))}
-          </select>
-          <div className="flex gap-2">
-            <input
-              type="number"
-              placeholder="± qty"
-              value={adjForm.delta}
-              onChange={e => setAdjForm(f => ({ ...f, delta: e.target.value }))}
-              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums"
-            />
-            <select
-              value={adjForm.reason}
-              onChange={e => setAdjForm(f => ({ ...f, reason: e.target.value }))}
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white"
-            >
-              {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
-            </select>
-          </div>
-          {adjErr && <p className="text-xs text-red-600">{adjErr}</p>}
-          <button
-            type="submit"
-            disabled={adjBusy}
-            className="w-full bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
-          >
-            {adjBusy ? 'Saving…' : 'Record adjustment'}
+            {stockInBusy ? 'Saving…' : 'Update stock'}
           </button>
         </form>
       </div>
