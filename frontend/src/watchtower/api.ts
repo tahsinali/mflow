@@ -26,7 +26,11 @@ export interface TimelineTask {
   dueDate: string | null; readyAt: string | null; startedAt: string | null
   completedAt: string | null; durationMinutes: number | null
 }
-export interface JobTimeline { jobId: string; poNumber: string | null; tasks: TimelineTask[] }
+export interface JobTimeline {
+  jobId: string; poNumber: string | null
+  status?: string | null; createdAt?: string | null; deliveryDeadline?: string | null
+  tasks: TimelineTask[]
+}
 export function fetchJobTimeline(jobId: string): Promise<JobTimeline> { return apiGet<JobTimeline>(`/watchtower/${jobId}`) }
 
 export interface RateRow {

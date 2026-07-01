@@ -98,13 +98,16 @@ router.get('/:jobId', requireAuth, async (req, res) => {
     res.status(403).json({ error: 'forbidden' })
     return
   }
-  const job = await ProductionJob.findOne({ _id: req.params.jobId, orgId: res.locals.orgId }).select('poNumber')
+  const job = await ProductionJob.findOne({ _id: req.params.jobId, orgId: res.locals.orgId }).select('poNumber status createdAt deliveryDeadline')
   if (!job) { res.status(404).json({ error: 'not_found' }); return }
   const tasks = await Task.find({ jobId: req.params.jobId, orgId: res.locals.orgId })
     .select('taskType status assignedToName expectedMinutes dueDate readyAt startedAt completedAt durationMinutes sequence')
     .sort({ sequence: 1 })
   res.json({
     jobId: String(job._id), poNumber: job.get('poNumber') ?? null,
+    status: job.get('status') ?? null,
+    createdAt: job.get('createdAt') ?? null,
+    deliveryDeadline: job.get('deliveryDeadline') ?? null,
     tasks: tasks.map(t => ({
       taskType: t.get('taskType'), status: t.get('status'), owner: t.get('assignedToName') ?? null,
       expectedMinutes: t.get('expectedMinutes') ?? null, dueDate: t.get('dueDate') ?? null,
