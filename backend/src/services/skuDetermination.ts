@@ -91,7 +91,23 @@ export async function determineLine(
   orgId: string, clientGstin: string, clientName: string, clientSku: string, description: string,
 ): Promise<{ mapping: any; isNew: boolean }> {
   const existing = await lookupMapping(orgId, clientGstin, clientSku)
-  if (existing && existing.get('status') === 'confirmed') return { mapping: existing, isNew: false }
+  if (existing && existing.get('status') === 'confirmed') {
+    // A confirmed repack SKU with no material key (grainVariety) means the fill-time bulk-stock gate
+    // is disabled (availability.ts skips it when grainVariety is blank). Surface it so a manager
+    // sets the variety in Finished Goods Config.
+    if (existing.get('productionMode') === 'repack' && !existing.get('grainVariety')) {
+      const openFlag = await SystemFlag.findOne({ orgId, type: 'needs_material_key', status: 'open', 'payload.clientSku': clientSku })
+      if (!openFlag) {
+        await emitFlag({
+          orgId, type: 'needs_material_key', source: 'sku_determination', severity: 'warning',
+          audience: ['plant_manager', 'ops_manager', 'inventory_manager'],
+          message: `Repack SKU ${clientSku} has no material key — bulk-stock check is disabled until you set its grain/material variety in Finished Goods Config.`,
+          payload: { clientSku },
+        })
+      }
+    }
+    return { mapping: existing, isNew: false }
+  }
 
   const proposed = await proposeMapping(description)
   const mapping = await ClientSkuMapping.findOneAndUpdate(
@@ -125,6 +141,20 @@ export async function determineLine(
       message: `New variety needs product config (kg/drum, PSD): ${proposed.grainVariety}`,
       payload: { grainVariety: proposed.grainVariety },
     })
+  }
+  // A new repack SKU with no material key (grainVariety) means the fill-time bulk-stock gate is
+  // disabled (availability.ts skips it when grainVariety is blank). Surface it so a manager sets
+  // the variety in Finished Goods Config.
+  if (mapping.get('productionMode') === 'repack' && !mapping.get('grainVariety')) {
+    const openFlag = await SystemFlag.findOne({ orgId, type: 'needs_material_key', status: 'open', 'payload.clientSku': clientSku })
+    if (!openFlag) {
+      await emitFlag({
+        orgId, type: 'needs_material_key', source: 'sku_determination', severity: 'warning',
+        audience: ['plant_manager', 'ops_manager', 'inventory_manager'],
+        message: `Repack SKU ${clientSku} has no material key — bulk-stock check is disabled until you set its grain/material variety in Finished Goods Config.`,
+        payload: { clientSku },
+      })
+    }
   }
   return { mapping, isNew: true }
 }
