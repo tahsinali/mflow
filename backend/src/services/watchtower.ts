@@ -1,8 +1,6 @@
 // backend/src/services/watchtower.ts
 import crypto from 'crypto'
 
-export type RiskLevel = 'on_track' | 'at_risk' | 'behind'
-
 export interface TaskInput {
   taskType: string
   stage: string // 'milling'|'sieving'|'packing'|'dispatch'|'inbound'
@@ -26,16 +24,24 @@ export interface JobInput {
   tasks: TaskInput[]
 }
 
+export type AttentionState = 'ok' | 'idle' | 'slow'
+
+export interface Sitting {
+  taskType: string
+  kind: 'idle' | 'slow'
+  minutes: number
+  owner: string | null
+}
+
 export interface JobAssessment {
   jobId: string
   poNumber: string | null
   clientName: string | null
   deliveryDeadline: Date
   variety: string | null
-  riskLevel: RiskLevel
-  bufferHours: number
   currentStage: string | null
-  bleeding: { taskType: string; status: string; owner: string | null; reason: string } | null
+  attentionState: AttentionState
+  sitting: Sitting | null
 }
 
 export interface ConstraintInfo {
@@ -54,38 +60,13 @@ export interface StaleTask {
 }
 
 // Tunables (see plan Global Constraints / spec §10).
-export const SAFETY_THRESHOLD_HOURS = 4   // ½ working day (8h) → at-risk band
 export const OVERRUN_TOLERANCE = 1.5      // in_progress past 1.5× expected = overrunning
 export const PICKUP_THRESHOLD_MIN = 30    // ready longer than this = aging
 export const STALE_FACTOR = 2             // in_progress past 2× expected w/ no update = stale
-export const WORKING_DAY_HOURS = 8
 
-// Sieving runs PARALLEL to milling (startsAfter), so it is not on the critical path.
-const CRITICAL_PATH_STAGES = new Set(['inbound', 'milling', 'packing', 'dispatch'])
 const WAITING_STATUSES = new Set(['ready', 'in_progress'])
 
 const mins = (from: Date, to: Date) => (to.getTime() - from.getTime()) / 60_000
-
-// Sum of expected minutes for not-done critical-path tasks (remaining work on the spine).
-export function projectedRemainingMinutes(job: JobInput): number {
-  return job.tasks
-    .filter(t => t.status !== 'done' && CRITICAL_PATH_STAGES.has(t.stage))
-    .reduce((sum, t) => sum + (t.expectedMinutes ?? 60), 0)
-}
-
-// Buffer = wall-clock hours to deadline − projected remaining work hours.
-export function bufferHours(job: JobInput, now: Date): number {
-  const toDeadline = mins(now, job.deliveryDeadline) / 60
-  const remaining = projectedRemainingMinutes(job) / 60
-  return toDeadline - remaining
-}
-
-export function classifyJobRisk(job: JobInput, now: Date): RiskLevel {
-  const b = bufferHours(job, now)
-  if (b < 0) return 'behind'
-  if (b < SAFETY_THRESHOLD_HOURS) return 'at_risk'
-  return 'on_track'
-}
 
 function isOverrun(t: TaskInput, now: Date): boolean {
   if (t.status !== 'in_progress' || !t.startedAt) return false
@@ -95,48 +76,49 @@ function isAgingReady(t: TaskInput, now: Date): boolean {
   if (t.status !== 'ready' || !t.readyAt) return false
   return mins(t.readyAt, now) > PICKUP_THRESHOLD_MIN
 }
-function isOverdue(t: TaskInput, now: Date): boolean {
-  return t.status !== 'done' && !!t.dueDate && new Date(t.dueDate).getTime() < now.getTime()
-}
-
-// The single remaining task most responsible for bleeding buffer, by priority:
-// overdue → overrunning in_progress → aging ready.
-export function bleedingTask(job: JobInput, now: Date): TaskInput | null {
-  const remaining = job.tasks.filter(t => t.status !== 'done')
-  return (
-    remaining.find(t => isOverdue(t, now)) ??
-    remaining.find(t => isOverrun(t, now)) ??
-    remaining.find(t => isAgingReady(t, now)) ??
-    null
-  )
-}
 
 function currentStage(job: JobInput): string | null {
   const active = job.tasks.find(t => t.status === 'in_progress') ?? job.tasks.find(t => t.status === 'ready')
   return active?.stage ?? null
 }
 
-function bleedReason(t: TaskInput, now: Date): string {
-  if (isOverdue(t, now)) return 'overdue'
-  if (isOverrun(t, now)) return `running ${Math.round(mins(t.startedAt!, now))}m (expected ${t.expectedMinutes ?? 60}m)`
-  if (isAgingReady(t, now)) return `ready ${Math.round(mins(t.readyAt!, now))}m, unstarted`
-  return 'on critical path'
+// A job needs attention when its FRONTIER (ready/in_progress tasks) is sitting:
+//   slow  = an in_progress task running past expectedMinutes × OVERRUN_TOLERANCE (someone's on it, dragging)
+//   idle  = a ready task unpicked past PICKUP_THRESHOLD_MIN (nobody's doing it)
+// slow wins over idle. Within a kind, the longest-sitting task is surfaced. No deadline math.
+export function assessAttention(job: JobInput, now: Date): { attentionState: AttentionState; sitting: Sitting | null } {
+  const frontier = job.tasks.filter(t => t.status === 'ready' || t.status === 'in_progress')
+
+  let slow: { t: TaskInput; minutes: number } | null = null
+  for (const t of frontier) {
+    if (!isOverrun(t, now)) continue
+    const m = mins(t.startedAt!, now)
+    if (!slow || m > slow.minutes) slow = { t, minutes: m }
+  }
+  if (slow) return { attentionState: 'slow', sitting: { taskType: slow.t.taskType, kind: 'slow', minutes: Math.round(slow.minutes), owner: slow.t.assignedToName ?? null } }
+
+  let idle: { t: TaskInput; minutes: number } | null = null
+  for (const t of frontier) {
+    if (!isAgingReady(t, now)) continue
+    const m = mins(t.readyAt!, now)
+    if (!idle || m > idle.minutes) idle = { t, minutes: m }
+  }
+  if (idle) return { attentionState: 'idle', sitting: { taskType: idle.t.taskType, kind: 'idle', minutes: Math.round(idle.minutes), owner: null } }
+
+  return { attentionState: 'ok', sitting: null }
 }
 
 export function assessJob(job: JobInput, now: Date): JobAssessment {
-  const bleed = bleedingTask(job, now)
+  const att = assessAttention(job, now)
   return {
     jobId: job.jobId,
     poNumber: job.poNumber ?? null,
     clientName: job.clientName ?? null,
     deliveryDeadline: job.deliveryDeadline,
     variety: job.grainVariety ?? null,
-    riskLevel: classifyJobRisk(job, now),
-    bufferHours: Math.round(bufferHours(job, now) * 10) / 10,
     currentStage: currentStage(job),
-    bleeding: bleed
-      ? { taskType: bleed.taskType, status: bleed.status, owner: bleed.assignedToName ?? null, reason: bleedReason(bleed, now) }
-      : null,
+    attentionState: att.attentionState,
+    sitting: att.sitting,
   }
 }
 
@@ -181,9 +163,9 @@ export function staleTasks(jobs: JobInput[], now: Date): StaleTask[] {
   return out
 }
 
-// Dedup signature for the proactive sweep: changes only when a risk level or a stale set changes.
+// Dedup signature for the proactive sweep: changes only when an attention state or a stale set changes.
 export function watchTowerSignature(assessments: JobAssessment[], stale: StaleTask[]): string {
-  const a = assessments.map(x => `${x.jobId}:${x.riskLevel}`).sort()
+  const a = assessments.map(x => `${x.jobId}:${x.attentionState}:${x.sitting?.minutes ?? 0}`).sort()
   const s = stale.map(x => `${x.jobId}:${x.taskType}`).sort()
   return crypto.createHash('sha1').update([...a, '|', ...s].join('|')).digest('hex')
 }

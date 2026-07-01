@@ -5,9 +5,11 @@ import Organization from '../models/Organization'
 import { workflowFor, ProductionMode, TaskTemplate } from '../workflows/flour'
 import {
   assessJob, constraintStage, staleTasks,
-  type JobInput, type TaskInput, type JobAssessment, type ConstraintInfo, type StaleTask, type RiskLevel,
+  type JobInput, type TaskInput, type JobAssessment, type ConstraintInfo, type StaleTask, type AttentionState,
 } from './watchtower'
 import { emitFlag } from './flags'
+import SystemFlag from '../models/SystemFlag'
+import { startOfIstDay } from './fgValueReport'
 
 export interface WatchTowerPayload {
   threats: JobAssessment[]
@@ -61,10 +63,10 @@ export async function buildWatchTower(orgId: string, now: Date = new Date()): Pr
     })
   }
 
-  const order: Record<RiskLevel, number> = { behind: 0, at_risk: 1, on_track: 2 }
+  const attnRank: Record<AttentionState, number> = { slow: 0, idle: 1, ok: 2 }
   const threats = jobInputs
     .map(j => assessJob(j, now))
-    .sort((x, y) => order[x.riskLevel] - order[y.riskLevel] || x.bufferHours - y.bufferHours)
+    .sort((x, y) => attnRank[x.attentionState] - attnRank[y.attentionState] || (y.sitting?.minutes ?? 0) - (x.sitting?.minutes ?? 0))
 
   return {
     threats,
@@ -78,7 +80,7 @@ export async function buildWatchTower(orgId: string, now: Date = new Date()): Pr
 // Idempotent: a task already flagged wentStale is not re-emitted; a task that resumed
 // (no longer stale) has fidelity.clearedAt stamped.
 // Risk-escalation (per-PO behind/at_risk flags) is deferred to a future sweep iteration.
-export async function sweepWatchTower(orgId: string, now: Date = new Date()): Promise<{ newlyStale: number; cleared: number; escalated: number }> {
+export async function sweepWatchTower(orgId: string, now: Date = new Date()): Promise<{ newlyStale: number; cleared: number; escalated: number; idleFlagged: number; dispatchFlagged: number }> {
   const payload = await buildWatchTower(orgId, now)
   const staleKeys = new Set(payload.stale.map(s => `${s.jobId}:${s.taskType}`))
 
@@ -121,19 +123,80 @@ export async function sweepWatchTower(orgId: string, now: Date = new Date()): Pr
     }
   }
 
-  return { newlyStale, cleared, escalated }
+  // 3. Idle "noise": a job whose frontier is sitting unpicked. One open flag per job; resolve on recovery.
+  let idleFlagged = 0
+  const idleJobs = payload.threats.filter(t => t.attentionState === 'idle')
+  const idleJobIds = new Set(idleJobs.map(t => t.jobId))
+  for (const t of idleJobs) {
+    const existing = await SystemFlag.findOne({ orgId, type: 'idle_job', status: 'open', 'payload.jobId': t.jobId })
+    if (existing) continue
+    await emitFlag({
+      orgId, type: 'idle_job', severity: 'warning', source: 'watchtower',
+      audience: ['plant_manager', 'ops_manager'],
+      message: `${t.poNumber ?? 'Job'} — ${t.sitting?.taskType ?? 'next step'} unpicked ${t.sitting?.minutes ?? 0}m (no one started it)`,
+      payload: { jobId: t.jobId, taskType: t.sitting?.taskType ?? null, minutes: t.sitting?.minutes ?? 0 },
+      createdBy: 'system',
+    })
+    idleFlagged++
+  }
+  // Resolve open idle flags for jobs that are no longer idle.
+  const openIdle = await SystemFlag.find({ orgId, type: 'idle_job', status: 'open' }).select('payload')
+  for (const f of openIdle) {
+    const jid = (f.get('payload') as { jobId?: string })?.jobId
+    if (jid && !idleJobIds.has(jid)) {
+      await SystemFlag.findByIdAndUpdate(f._id, { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } })
+    }
+  }
+
+  const dispatchFlagged = await sweepDispatchOverdue(orgId, now)
+  return { newlyStale, cleared, escalated, idleFlagged, dispatchFlagged }
+}
+
+// Nice-to-have: a job whose dispatch day is TODAY (IST), it's past 1:00 PM IST, and the challan isn't
+// done (dispatchState !== 'dispatched') → one manager flag per job. Idempotent via an open-flag guard.
+export async function sweepDispatchOverdue(orgId: string, now: Date): Promise<number> {
+  const startToday = startOfIstDay(now).getTime()
+  const onePmIst = startToday + 13 * 60 * 60 * 1000
+  if (now.getTime() < onePmIst) return 0 // not past the cutoff yet
+
+  const jobs = await ProductionJob.find({
+    orgId,
+    dispatchState: { $ne: 'dispatched' },
+    status: { $in: ['pending', 'in_progress', 'qc_hold', 'completed'] },
+    deliveryDeadline: { $ne: null },
+  }).select('shortId poNumber deliveryDeadline')
+
+  let flagged = 0
+  for (const j of jobs) {
+    const dl = j.get('deliveryDeadline') as Date
+    if (startOfIstDay(dl).getTime() !== startToday) continue // not due today
+    const jobId = String(j._id)
+    const existing = await SystemFlag.findOne({ orgId, type: 'dispatch_overdue', status: 'open', 'payload.jobId': jobId })
+    if (existing) continue
+    await emitFlag({
+      orgId, type: 'dispatch_overdue', severity: 'warning', source: 'watchtower',
+      audience: ['plant_manager', 'ops_manager'],
+      message: `${j.get('poNumber') ?? j.get('shortId') ?? 'Job'} — not dispatched by 1:00 PM (challan pending)`,
+      payload: { jobId, shortId: j.get('shortId') ?? null },
+      createdBy: 'system',
+    })
+    flagged++
+  }
+  return flagged
 }
 
 // Sweep every organisation — used by Cloud Scheduler via the cron path on POST /sweep.
 // Mirrors the sweepExpiredPos(orgId?) "sweep all when none given" pattern.
-export async function sweepAllOrgs(now: Date = new Date()): Promise<{ orgs: number; newlyStale: number; cleared: number; escalated: number }> {
+export async function sweepAllOrgs(now: Date = new Date()): Promise<{ orgs: number; newlyStale: number; cleared: number; escalated: number; idleFlagged: number; dispatchFlagged: number }> {
   const orgs = await Organization.find().select('slug').lean()
-  let totalNewlyStale = 0, totalCleared = 0, totalEscalated = 0
+  let totalNewlyStale = 0, totalCleared = 0, totalEscalated = 0, totalIdle = 0, totalDispatch = 0
   for (const org of orgs) {
     const result = await sweepWatchTower(org.slug as string, now)
     totalNewlyStale += result.newlyStale
     totalCleared += result.cleared
     totalEscalated += result.escalated
+    totalIdle += result.idleFlagged
+    totalDispatch += result.dispatchFlagged
   }
-  return { orgs: orgs.length, newlyStale: totalNewlyStale, cleared: totalCleared, escalated: totalEscalated }
+  return { orgs: orgs.length, newlyStale: totalNewlyStale, cleared: totalCleared, escalated: totalEscalated, idleFlagged: totalIdle, dispatchFlagged: totalDispatch }
 }

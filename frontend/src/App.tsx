@@ -38,6 +38,7 @@ import GrnReconciliationPage from './challans/GrnReconciliationPage'
 import TracePage from './trace/TracePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DurationConfigPage from './watchtower/DurationConfigPage'
+import RateReportPage from './watchtower/RateReportPage'
 import InventoryValuationPage from './inventory/InventoryValuationPage'
 import FlagsPage from './flags/FlagsPage'
 import IntermediateIntakePage from './intake/IntermediateIntakePage'
@@ -104,6 +105,7 @@ export default function App() {
             <Route path="/trace" element={<TracePage />} />
             <Route path="/watchtower" element={<WatchTowerPage />} />
             <Route path="/watchtower/durations" element={<DurationConfigPage />} />
+            <Route path="/watchtower/rates" element={<RateReportPage />} />
             <Route path="/flags" element={<FlagsPage />} />
           </Route>
         </Routes>

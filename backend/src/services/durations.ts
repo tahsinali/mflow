@@ -1,43 +1,88 @@
 import TaskDurationConfig from '../models/TaskDurationConfig'
 
-// Seeded baseline expected minutes per task type. Editable per-org via TaskDurationConfig;
-// a learned rolling-median can blend in later (the hook is the override map below).
-export const DEFAULT_EXPECTED_MINUTES: Record<string, number> = {
-  qm_grain_inspection: 20,
-  miller_milling: 180,
-  qm_trial_psd_check: 15,
-  siever_sieve_setup: 30,  // mesh select + integrity + pre-run clean (absorbed those two steps)
-  siever_sieve_run: 120,
-  siever_log_choker: 10,
-  qm_flour_moisture_test: 20,
-  siever_clean_sieve_post_run: 15,
-  qm_release_batch_code: 15,
-  packer_print_sample_pouches: 20,  // print + photograph the sample (absorbed the upload-photo step)
-  qm_review_batch_code_photo: 10,
-  packer_code_all_pouches: 60,
-  packer_apply_labels: 30,
-  packer_fill_pouches: 120,
-  packer_seal_pouches: 60,
-  qm_metal_detection: 20,
-  qm_qc_gate_2: 20,
-  packer_box_and_carton: 45,
-  dispatcher_dispatch: 30,
-  inventory_receive_goods: 30,
-  qm_incoming_goods_check: 20,
+// A task's duration is linear in the volume of work it processes:
+//   expectedMinutes = setupMinutes + perUnitMinutes × volume
+// Fixed tasks (inspection, approval, QC gates) use perUnitMinutes 0 → constant.
+// Editable per-org via TaskDurationConfig (the two numbers only; basis is code-level).
+export type UnitBasis = 'kg' | 'units' | 'none'
+export interface DurationModel { setupMinutes: number; perUnitMinutes: number }
+
+// Which job quantity a task's volume scales on. Volume tasks: kg (grain in) or
+// units (pouches out). Everything else is fixed work → 'none'.
+export const TASK_UNIT_BASIS: Record<string, UnitBasis> = {
+  miller_milling: 'kg',
+  siever_sieve_run: 'kg',
+  packer_code_all_pouches: 'units',
+  packer_apply_labels: 'units',
+  packer_fill_pouches: 'units',
+  packer_seal_pouches: 'units',
+  packer_box_and_carton: 'units',
 }
 
-const FALLBACK_MINUTES = 60
-
-// Override (per-org config) wins, else seeded default, else fallback.
-export function expectedMinutesFor(taskType: string, overrides: Record<string, number>): number {
-  if (Number.isFinite(overrides[taskType])) return overrides[taskType]
-  return DEFAULT_EXPECTED_MINUTES[taskType] ?? FALLBACK_MINUTES
+// Seeded baselines, calibrated so each volume task ≈ its old flat default at a
+// reference of 1000 kg / 1000 units (~¼ setup, ¾ variable). Fixed tasks keep the
+// old constant as setup with perUnit 0. Tune per-org in the Task Durations UI.
+export const DEFAULT_DURATION_MODEL: Record<string, DurationModel> = {
+  qm_grain_inspection:          { setupMinutes: 20, perUnitMinutes: 0 },
+  miller_milling:               { setupMinutes: 30, perUnitMinutes: 0.15 },
+  qm_trial_psd_check:           { setupMinutes: 15, perUnitMinutes: 0 },
+  siever_sieve_setup:           { setupMinutes: 30, perUnitMinutes: 0 },
+  siever_sieve_run:             { setupMinutes: 20, perUnitMinutes: 0.10 },
+  siever_log_choker:            { setupMinutes: 10, perUnitMinutes: 0 },
+  qm_flour_moisture_test:       { setupMinutes: 20, perUnitMinutes: 0 },
+  siever_clean_sieve_post_run:  { setupMinutes: 15, perUnitMinutes: 0 },
+  qm_release_batch_code:        { setupMinutes: 15, perUnitMinutes: 0 },
+  packer_print_sample_pouches:  { setupMinutes: 20, perUnitMinutes: 0 },
+  qm_review_batch_code_photo:   { setupMinutes: 10, perUnitMinutes: 0 },
+  packer_code_all_pouches:      { setupMinutes: 10, perUnitMinutes: 0.05 },
+  packer_apply_labels:          { setupMinutes: 10, perUnitMinutes: 0.02 },
+  packer_fill_pouches:          { setupMinutes: 20, perUnitMinutes: 0.10 },
+  packer_seal_pouches:          { setupMinutes: 10, perUnitMinutes: 0.05 },
+  qm_metal_detection:           { setupMinutes: 20, perUnitMinutes: 0 },
+  qm_qc_gate_2:                 { setupMinutes: 20, perUnitMinutes: 0 },
+  packer_box_and_carton:        { setupMinutes: 15, perUnitMinutes: 0.03 },
+  dispatcher_dispatch:          { setupMinutes: 30, perUnitMinutes: 0 },
+  inventory_receive_goods:      { setupMinutes: 30, perUnitMinutes: 0 },
+  qm_incoming_goods_check:      { setupMinutes: 20, perUnitMinutes: 0 },
 }
 
-// Load an org's overrides as a plain taskType→minutes map (empty if none configured).
-export async function loadDurationOverrides(orgId: string): Promise<Record<string, number>> {
-  const docs = await TaskDurationConfig.find({ orgId }).select('taskType expectedMinutes').lean()
-  const map: Record<string, number> = {}
-  for (const d of docs) map[d.taskType as string] = d.expectedMinutes as number
+const FALLBACK_MODEL: DurationModel = { setupMinutes: 60, perUnitMinutes: 0 }
+
+export function unitBasisFor(taskType: string): UnitBasis {
+  return TASK_UNIT_BASIS[taskType] ?? 'none'
+}
+
+// Override (per-org) wins over seeded default over fallback. Volume is ignored for
+// 'none'-basis tasks. Result is floored at 1 minute.
+export function expectedMinutesFor(
+  taskType: string, volume: number, overrides: Record<string, DurationModel>,
+): number {
+  const model = overrides[taskType] ?? DEFAULT_DURATION_MODEL[taskType] ?? FALLBACK_MODEL
+  const vol = unitBasisFor(taskType) === 'none' ? 0 : Math.max(0, Number(volume) || 0)
+  return Math.max(1, Math.round(model.setupMinutes + model.perUnitMinutes * vol))
+}
+
+// Load an org's overrides as taskType → {setupMinutes, perUnitMinutes} (empty if none).
+export async function loadDurationOverrides(orgId: string): Promise<Record<string, DurationModel>> {
+  const docs = await TaskDurationConfig.find({ orgId })
+    .select('taskType setupMinutes perUnitMinutes').lean()
+  const map: Record<string, DurationModel> = {}
+  for (const d of docs) {
+    map[d.taskType as string] = {
+      setupMinutes: Number(d.setupMinutes) || 0,
+      perUnitMinutes: Number(d.perUnitMinutes) || 0,
+    }
+  }
   return map
+}
+
+// The volume of work a task processes, by its unit basis. kg → job.qty (grain in),
+// units → job.targetUnits (pouches out), none → 0. All are known at task creation.
+export function taskVolume(
+  taskType: string, job: { qty?: number | null; targetUnits?: number | null },
+): number {
+  const basis = unitBasisFor(taskType)
+  if (basis === 'kg') return Number(job.qty) || 0
+  if (basis === 'units') return Number(job.targetUnits) || 0
+  return 0
 }

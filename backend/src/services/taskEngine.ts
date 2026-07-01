@@ -6,7 +6,7 @@ import { workflowFor, ProductionMode } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
-import { expectedMinutesFor, loadDurationOverrides } from './durations'
+import { expectedMinutesFor, loadDurationOverrides, unitBasisFor } from './durations'
 import { maybeCompletePo } from './poExpiry'
 import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption } from './rawConsumption'
 import MaterialBom from '../models/MaterialBom'
@@ -82,20 +82,28 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
 
   const durationOverrides = await loadDurationOverrides(orgId)
   const createdTasks = await Task.insertMany(
-    template.map(t => ({
-      orgId,
-      jobId,
-      taskType: t.taskType,
-      roleRequired: t.roleRequired,
-      sequence: t.sequence,
-      status: 'locked',
-      dependsOn: [],
-      startsAfter: t.startsAfter,
-      completionData: {},
-      dueDate: dueByStage ? dueByStage[t.stage] : undefined,
-      expectedMinutes: expectedMinutesFor(t.taskType, durationOverrides),
-      ...(t.taskType === 'packer_fill_pouches' ? { fillMethod } : {}),
-    }))
+    template.map(t => {
+      const basis = unitBasisFor(t.taskType)
+      const vol = basis === 'kg' ? (Number(job?.get('qty')) || 0)
+                : basis === 'units' ? (Number(job?.get('targetUnits')) || 0)
+                : 0
+      return {
+        orgId,
+        jobId,
+        taskType: t.taskType,
+        roleRequired: t.roleRequired,
+        sequence: t.sequence,
+        status: 'locked',
+        dependsOn: [],
+        startsAfter: t.startsAfter,
+        completionData: {},
+        dueDate: dueByStage ? dueByStage[t.stage] : undefined,
+        volume: vol,
+        unitBasis: basis,
+        expectedMinutes: expectedMinutesFor(t.taskType, vol, durationOverrides),
+        ...(t.taskType === 'packer_fill_pouches' ? { fillMethod } : {}),
+      }
+    })
   )
 
   // Build taskType → _id map

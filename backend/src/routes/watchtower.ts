@@ -5,7 +5,8 @@ import { buildWatchTower, sweepWatchTower, sweepAllOrgs } from '../services/watc
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import TaskDurationConfig from '../models/TaskDurationConfig'
-import { DEFAULT_EXPECTED_MINUTES } from '../services/durations'
+import { DEFAULT_DURATION_MODEL, TASK_UNIT_BASIS, UnitBasis } from '../services/durations'
+import { computeRateReport } from '../services/rateReport'
 
 const router = Router()
 
@@ -41,27 +42,54 @@ router.post('/sweep', async (req, res) => {
   })
 })
 
-// Config: get expected durations (defaults + org overrides). Managers only.
+// Config: get expected durations (defaults + basis + org overrides). Managers only.
 router.get('/config/durations', requireAuth, async (_req, res) => {
   if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) { res.status(403).json({ error: 'forbidden' }); return }
-  const docs = await TaskDurationConfig.find({ orgId: res.locals.orgId }).select('taskType expectedMinutes').lean()
-  const overrides: Record<string, number> = {}
-  for (const d of docs) overrides[d.taskType as string] = d.expectedMinutes as number
-  res.json({ defaults: DEFAULT_EXPECTED_MINUTES, overrides })
+  const docs = await TaskDurationConfig.find({ orgId: res.locals.orgId }).select('taskType setupMinutes perUnitMinutes').lean()
+  const overrides: Record<string, { setupMinutes: number; perUnitMinutes: number }> = {}
+  for (const d of docs) overrides[d.taskType as string] = { setupMinutes: d.setupMinutes as number, perUnitMinutes: d.perUnitMinutes as number }
+  const basis: Record<string, UnitBasis> = {}
+  for (const tt of Object.keys(DEFAULT_DURATION_MODEL)) basis[tt] = TASK_UNIT_BASIS[tt] ?? 'none'
+  res.json({ defaults: DEFAULT_DURATION_MODEL, basis, overrides })
 })
 
-// Config: upsert one expected duration override. Managers only.
+// Config: upsert one task's setup+perUnit duration override. Managers only.
 router.put('/config/durations', requireAuth, async (req, res) => {
   if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) { res.status(403).json({ error: 'forbidden' }); return }
   const taskType = String(req.body.taskType ?? '')
-  const expectedMinutes = Number(req.body.expectedMinutes)
-  if (!taskType || !Number.isFinite(expectedMinutes) || expectedMinutes < 1) { res.status(400).json({ error: 'bad_input' }); return }
+  const setupMinutes = Number(req.body.setupMinutes)
+  const perUnitMinutes = Number(req.body.perUnitMinutes)
+  if (!taskType || !Number.isFinite(setupMinutes) || setupMinutes < 0 || !Number.isFinite(perUnitMinutes) || perUnitMinutes < 0) {
+    res.status(400).json({ error: 'bad_input' }); return
+  }
   await TaskDurationConfig.findOneAndUpdate(
     { orgId: res.locals.orgId, taskType },
-    { $set: { expectedMinutes } },
+    { $set: { setupMinutes, perUnitMinutes } },
     { upsert: true },
   )
   res.json({ ok: true })
+})
+
+// Observed task-rate report over date windows. Optional ?from=&to= (YYYY-MM-DD). Managers only.
+router.get('/rates', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) {
+    res.status(403).json({ error: 'forbidden' })
+    return
+  }
+  const parseDay = (v: unknown): Date | null => {
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null
+    const d = new Date(v + 'T00:00:00.000Z')
+    return isNaN(d.getTime()) ? null : d
+  }
+  const from = parseDay(req.query.from)
+  const to = parseDay(req.query.to)
+  const custom = from && to && from.getTime() <= to.getTime() ? { from, to } : null
+  try {
+    res.json(await computeRateReport(res.locals.orgId, { custom }))
+  } catch (err) {
+    console.error('[watchtower rates]', err)
+    res.status(400).json({ error: 'rate_report_failed' })
+  }
 })
 
 // Per-job task timeline. Placed AFTER /config/durations so literal paths are not shadowed by the param route.
@@ -70,13 +98,16 @@ router.get('/:jobId', requireAuth, async (req, res) => {
     res.status(403).json({ error: 'forbidden' })
     return
   }
-  const job = await ProductionJob.findOne({ _id: req.params.jobId, orgId: res.locals.orgId }).select('poNumber')
+  const job = await ProductionJob.findOne({ _id: req.params.jobId, orgId: res.locals.orgId }).select('poNumber status createdAt deliveryDeadline')
   if (!job) { res.status(404).json({ error: 'not_found' }); return }
   const tasks = await Task.find({ jobId: req.params.jobId, orgId: res.locals.orgId })
     .select('taskType status assignedToName expectedMinutes dueDate readyAt startedAt completedAt durationMinutes sequence')
     .sort({ sequence: 1 })
   res.json({
     jobId: String(job._id), poNumber: job.get('poNumber') ?? null,
+    status: job.get('status') ?? null,
+    createdAt: job.get('createdAt') ?? null,
+    deliveryDeadline: job.get('deliveryDeadline') ?? null,
     tasks: tasks.map(t => ({
       taskType: t.get('taskType'), status: t.get('status'), owner: t.get('assignedToName') ?? null,
       expectedMinutes: t.get('expectedMinutes') ?? null, dueDate: t.get('dueDate') ?? null,
