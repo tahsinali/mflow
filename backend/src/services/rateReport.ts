@@ -4,7 +4,7 @@
 // median duration, alongside the configured model. Read-only.
 import Task from '../models/Task'
 import { startOfIstDay } from './fgValueReport'
-import { DEFAULT_DURATION_MODEL, DurationModel, loadDurationOverrides, unitBasisFor } from './durations'
+import { DEFAULT_DURATION_MODEL, DurationModel, loadDurationOverrides, unitBasisFor, benchmarkKeyFor } from './durations'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -14,6 +14,7 @@ export interface RateTaskInput {
   volume: number
   durationMinutes: number
   completedAt: Date
+  fillMethod?: 'machine' | 'manual' | null
 }
 export interface RateRow {
   taskType: string
@@ -72,8 +73,9 @@ export function aggregateRates(
     for (let i = 0; i < defs.length; i++) {
       const w = defs[i]
       if (ts < w.from.getTime() || ts >= w.to.getTime()) continue
-      let acc = buckets[i].get(t.taskType)
-      if (!acc) { acc = { basis: t.unitBasis, n: 0, totalDur: 0, totalVol: 0, ratedDur: 0, ratedVol: 0, durs: [] }; buckets[i].set(t.taskType, acc) }
+      const key = benchmarkKeyFor(t.taskType, t.fillMethod)
+      let acc = buckets[i].get(key)
+      if (!acc) { acc = { basis: t.unitBasis, n: 0, totalDur: 0, totalVol: 0, ratedDur: 0, ratedVol: 0, durs: [] }; buckets[i].set(key, acc) }
       acc.n += 1
       acc.totalDur += t.durationMinutes
       acc.totalVol += t.volume
@@ -117,7 +119,7 @@ export async function computeRateReport(
     orgId, status: 'done',
     completedAt: { $gte: floor },
     durationMinutes: { $ne: null },
-  }).select('taskType unitBasis volume durationMinutes completedAt').lean()
+  }).select('taskType unitBasis volume durationMinutes completedAt fillMethod').lean()
 
   const tasks: RateTaskInput[] = docs.map(d => ({
     taskType: d.taskType as string,
@@ -126,6 +128,7 @@ export async function computeRateReport(
     volume: Number(d.volume) || 0,
     durationMinutes: Number(d.durationMinutes) || 0,
     completedAt: d.completedAt as Date,
+    fillMethod: (d.fillMethod as 'machine' | 'manual' | undefined) ?? null,
   }))
 
   const overrides = await loadDurationOverrides(orgId)
