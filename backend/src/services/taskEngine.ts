@@ -316,6 +316,19 @@ async function applyCompletionEffects(
     }
   }
 
+  // Milling-only (to-stock) jobs terminate at sieving — they have no box_and_carton, so nothing else
+  // would ever flip them to 'completed'. Complete when the job's last task finishes; otherwise they'd
+  // sit 'pending' forever (permanently blocking the provisioning dedupe + tripping dispatch alarms).
+  // NOTE: ProductionJob has no `completedAt` field (packer_box_and_carton doesn't set one either —
+  // `updatedAt` via schema timestamps already covers it), so only `status` is updated here.
+  {
+    const mj = await ProductionJob.findById(task.jobId).select('millingOnly status').lean()
+    if (mj?.millingOnly && mj.status !== 'completed') {
+      const remaining = await Task.countDocuments({ orgId: task.orgId, jobId: task.jobId, status: { $ne: 'done' } })
+      if (remaining === 0) await ProductionJob.findByIdAndUpdate(task.jobId, { status: 'completed' })
+    }
+  }
+
   // Fill completion: coded-but-unfilled articles (partial fulfillment) → leftover flag for the
   // inventory manager to resolve (reuse credits stock / discard records disposal). Carries the
   // seq-22 (coding) materials so the reuse credit is computed without re-deriving on resolve.

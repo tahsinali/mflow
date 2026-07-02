@@ -41,3 +41,22 @@ test('does NOT flag before 1 PM IST', async () => {
   const before1pm = new Date('2026-07-06T05:00:00.000Z') // 10:30 IST
   assert.equal(await sweepDispatchOverdue(orgId, before1pm), 0)
 })
+
+test('does NOT flag a milling-only (to-stock) job — it is never dispatched — but DOES flag a normal job', async () => {
+  await connectDB()
+  const orgId = 'disp-od-millonly'
+  const millingOnly = await ProductionJob.create({ orgId, product: 'Milling: sharbati', productCategory: 'flour',
+    qty: 100, unit: 'kg', status: 'completed', shortId: 'MO-OD1', deliveryDeadline: DUE_TODAY,
+    dispatchState: 'not_dispatched', isTest: false, productionMode: 'in_house', millingOnly: true,
+    createdBy: 'qa' } as any)
+  const normal = await mkJob(orgId, 'OD5', 'not_dispatched', DUE_TODAY)
+
+  const n = await sweepDispatchOverdue(orgId, NOW)
+  assert.equal(n, 1, 'only the normal job is flagged')
+
+  const millOnlyFlag = await SystemFlag.find({ orgId, type: 'dispatch_overdue', status: 'open', 'payload.jobId': String(millingOnly._id) })
+  assert.equal(millOnlyFlag.length, 0, 'milling-only job never raises a dispatch_overdue flag')
+
+  const normalFlag = await SystemFlag.find({ orgId, type: 'dispatch_overdue', status: 'open', 'payload.jobId': String(normal._id) })
+  assert.equal(normalFlag.length, 1, 'normal job is still flagged — proves the filter, not some other condition, excludes milling-only')
+})

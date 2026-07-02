@@ -30,6 +30,7 @@ export async function buildWatchTower(orgId: string, now: Date = new Date()): Pr
   const jobs = await ProductionJob.find({
     orgId,
     status: { $in: OPEN_JOB_STATUSES },
+    millingOnly: { $ne: true },
   }).select('poNumber clientName deliveryDeadline grainVariety packSizeGrams status productionMode outsourced')
 
   const jobInputs: JobInput[] = []
@@ -165,6 +166,7 @@ export async function sweepDispatchOverdue(orgId: string, now: Date): Promise<nu
     dispatchState: { $ne: 'dispatched' },
     status: { $in: ['pending', 'in_progress', 'qc_hold', 'completed'] },
     deliveryDeadline: { $ne: null },
+    millingOnly: { $ne: true },
   }).select('shortId poNumber deliveryDeadline')
 
   let flagged = 0
