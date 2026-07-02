@@ -69,6 +69,12 @@ export const flourWorkflow: TaskTemplate[] = [
   { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 27, dependsOn: ['qm_qc_gate_2'], displayName: 'Box & Carton', stage: 'packing' },
 ]
 
+// Milling-only (make-to-stock): the milling + sieving stages of the flour workflow, terminating after
+// the moisture gate + post-run clean. Produces intermediate flour into the pool (SubLots at sieve run);
+// NOTHING is packed. Used by demand provisioning to replenish a blend's component flours.
+export const millingOnlyWorkflow: TaskTemplate[] =
+  flourWorkflow.filter(t => t.stage === 'milling' || t.stage === 'sieving')
+
 // Inbound step for vendor-supplied goods: a single incoming-goods QC inspection.
 // Lots are declared at inspection (qm_incoming_goods_check) by the QM; consumption is drawn from
 // those declared lots at the mode's trigger task (fill for repack, dispatch/carton for outsourced).

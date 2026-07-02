@@ -2,7 +2,7 @@ import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
 import PackTally from '../models/PackTally'
-import { workflowFor, ProductionMode, blendWorkflow } from '../workflows/flour'
+import { workflowFor, ProductionMode, blendWorkflow, millingOnlyWorkflow } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
@@ -62,8 +62,11 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   const mode: ProductionMode =
     (job?.get('productionMode') as ProductionMode) ?? (job?.get('outsourced') ? 'outsourced' : 'in_house')
   // A blend variety (ProductConfig.productType==='blend') uses the assembly-blend graph instead of the
-  // mode's mill/repack/outsourced graph. pcfg is already loaded above for fillMethod.
-  let template = pcfg?.get('productType') === 'blend' ? blendWorkflow : workflowFor(mode)
+  // mode's mill/repack/outsourced graph. pcfg is already loaded above for fillMethod. A millingOnly job
+  // (make-to-stock demand provisioning) is never a blend — check it first.
+  let template = job?.get('millingOnly')
+    ? millingOnlyWorkflow
+    : pcfg?.get('productType') === 'blend' ? blendWorkflow : workflowFor(mode)
   // Stickering (packer_apply_labels) applies to every job EXCEPT printed-pouch jobs (pre-printed, so
   // no separate label step). Drop it here; fill's dep on it is then dropped by the .filter(Boolean) below.
   if (await jobUsesPrintedPouch(orgId, job?.get('clientSku'))) {

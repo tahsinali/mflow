@@ -17,6 +17,7 @@ const ProductionJobSchema = new mongoose.Schema({
   rushClamped: { type: Boolean, default: false }, // true if any stage's due date clamped to today
   outsourced: { type: Boolean, default: false },  // back-compat mirror of productionMode === 'outsourced'
   productionMode: { type: String, enum: ['in_house', 'outsourced', 'repack'], default: 'in_house' },
+  millingOnly: { type: Boolean, default: false },   // make-to-stock milling job (no packing); set by demand provisioning
   deliveryDeadline: { type: Date, required: true },
   plannedDate: Date,
   plannedEquipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },
