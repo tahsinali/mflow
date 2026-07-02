@@ -5,7 +5,7 @@ import { auth } from '../firebase'
 // '' so calls hit `/api/**`, which Firebase Hosting rewrites to Cloud Run. VITE_API_URL overrides.
 const isLocalhost = typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-const BASE_URL = import.meta.env.VITE_API_URL || (isLocalhost ? 'http://localhost:4000' : '')
+export const BASE_URL = import.meta.env.VITE_API_URL || (isLocalhost ? 'http://localhost:4000' : '')
 
 async function getToken(): Promise<string> {
   const user = auth.currentUser

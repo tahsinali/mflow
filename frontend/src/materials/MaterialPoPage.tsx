@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiPatch } from '../api/client'
+import { apiGet, apiPost, apiPatch, BASE_URL } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { auth } from '../firebase'
-
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000'
 
 interface PoLine {
   materialId: string
