@@ -1,0 +1,453 @@
+import { useCallback, useEffect, useState } from 'react'
+import { apiGet, apiPost, apiPatch, apiDelete, BASE_URL } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import { auth } from '../firebase'
+import type { Role } from '../auth/AuthContext'
+
+// Shared purchase-order workbench used by all four goods types (packing, raw, intermediate,
+// white-label). It owns the entire PO lifecycle UI — date-filtered history, ad-hoc raise, draft
+// editing, role-aware submit/approve, reject (hard delete), PDF download and the approval trail —
+// so the four pages stay in lockstep. Per-type differences (labels, endpoints, line-item source,
+// low-stock generation, receive flow) come in through the `config` prop.
+
+const APPROVER_ROLES: Role[] = ['plant_manager', 'inventory_manager']
+
+export type PoStatus =
+  | 'draft' | 'pending_approval' | 'approved' | 'sent' | 'partially_received' | 'received' | 'closed'
+
+export interface PoLine { materialId: string; qtyOrdered: number; qtyReceived: number }
+export interface Po {
+  _id: string
+  poNumber: string
+  vendorId: { _id?: string; name: string } | null
+  status: PoStatus
+  lines: PoLine[]
+  createdAt: string
+  createdBy?: string
+  createdByName?: string
+  approvedByName?: string
+  approvedAt?: string
+}
+export interface PoItem { id: string; name: string }
+interface Vendor { _id: string; name: string }
+
+export interface PoWorkbenchConfig {
+  title: string
+  // API path (under /api) for the PO collection, e.g. '/raw-materials/po'. All actions derive from it:
+  //   GET base?from&to · POST base/adhoc · PATCH base/:id · POST base/:id/submit · POST base/:id/approve
+  //   DELETE base/:id · GET base/:id/pdf
+  apiBase: string
+  links?: { href: string; label: string; primary?: boolean }[]
+  loadItems: () => Promise<PoItem[]>   // line-item options; also feeds the id→name map
+  itemNoun?: string                    // singular noun for the picker, e.g. 'material' | 'SKU'
+  qtyLabel?: string                    // e.g. 'Qty' | 'Units'
+  generateDraftsEndpoint?: string      // present ⇒ show the "generate from low stock" button
+  // Inline receive against an approved PO (managers only), POSTing to `${apiBase}/:id/receive`:
+  //   'qty'        → per-line qty (packing / raw / intermediate)
+  //   'whitelabel' → per-line qty + batch code (white-label FG receipt)
+  // Omit to hide receiving.
+  receiveMode?: 'qty' | 'whitelabel'
+  receiveHint?: string                 // small caption under the receive panel
+}
+
+type Preset = 'today' | 'yesterday' | '7d' | '30d' | '90d' | 'custom'
+const PRESETS: { key: Preset; label: string }[] = [
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: '7d', label: 'Last 7 days' },
+  { key: '30d', label: 'Last 30 days' },
+  { key: '90d', label: 'Last 90 days' },
+  { key: 'custom', label: 'Custom' },
+]
+
+const startOfDay = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
+const endOfDay = (d: Date) => { const x = new Date(d); x.setHours(23, 59, 59, 999); return x }
+const daysAgo = (n: number) => { const x = new Date(); x.setDate(x.getDate() - n); return x }
+
+// Presets resolve to a local-time (IST for the user) window, sent as ISO strings.
+function rangeFor(preset: Preset, from: string, to: string): { from?: string; to?: string } {
+  switch (preset) {
+    case 'today': return { from: startOfDay(new Date()).toISOString(), to: endOfDay(new Date()).toISOString() }
+    case 'yesterday': return { from: startOfDay(daysAgo(1)).toISOString(), to: endOfDay(daysAgo(1)).toISOString() }
+    case '7d': return { from: startOfDay(daysAgo(6)).toISOString(), to: endOfDay(new Date()).toISOString() }
+    case '30d': return { from: startOfDay(daysAgo(29)).toISOString(), to: endOfDay(new Date()).toISOString() }
+    case '90d': return { from: startOfDay(daysAgo(89)).toISOString(), to: endOfDay(new Date()).toISOString() }
+    case 'custom': return {
+      from: from ? startOfDay(new Date(from)).toISOString() : undefined,
+      to: to ? endOfDay(new Date(to)).toISOString() : undefined,
+    }
+  }
+}
+
+const STATUS_PILL: Record<PoStatus, { cls: string; label: string }> = {
+  draft: { cls: 'bg-amber-100 text-amber-700', label: 'draft' },
+  pending_approval: { cls: 'bg-purple-100 text-purple-700', label: 'awaiting approval' },
+  approved: { cls: 'bg-blue-100 text-blue-700', label: 'approved' },
+  sent: { cls: 'bg-green-100 text-green-700', label: 'sent' },
+  partially_received: { cls: 'bg-orange-100 text-orange-700', label: 'partial' },
+  received: { cls: 'bg-teal-100 text-teal-700', label: 'received' },
+  closed: { cls: 'bg-gray-100 text-gray-600', label: 'closed' },
+}
+
+async function downloadPdf(apiBase: string, poId: string, poNumber: string) {
+  const user = auth.currentUser
+  if (!user) throw new Error('Not authenticated')
+  const token = await user.getIdToken()
+  const res = await fetch(`${BASE_URL}/api${apiBase}/${poId}/pdf`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) throw new Error(await res.text())
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = url; a.download = `${poNumber}.pdf`
+  document.body.appendChild(a); a.click(); a.remove()
+  URL.revokeObjectURL(url)
+}
+
+const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+
+// Inline "record receipt" against an approved PO — closes the loop by booking goods into stock and
+// advancing the PO's qtyReceived/status. 'qty' = simple per-line quantity; 'whitelabel' also needs
+// the batch code printed on the incoming FG. Managers only (receiving is manager-gated server-side).
+function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint }: {
+  po: Po; apiBase: string; mode: 'qty' | 'whitelabel'; reload: () => void; nameMap: Map<string, string>; hint?: string
+}) {
+  const [qtys, setQtys] = useState<Record<number, string>>({})
+  const [batches, setBatches] = useState<Record<number, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const record = async () => {
+    setErr(null)
+    const received = (po.lines ?? [])
+      .map((_, idx) => ({ index: idx, qty: Number(qtys[idx]) || 0, batchCode: (batches[idx] ?? '').trim() }))
+      .filter(r => r.qty > 0)
+    if (received.length === 0) { setErr('Enter at least one received qty.'); return }
+    if (mode === 'whitelabel' && received.some(r => !r.batchCode)) { setErr('Batch code is required for each received line.'); return }
+    const payload = mode === 'whitelabel'
+      ? received.map(r => ({ index: r.index, qty: r.qty, batchCode: r.batchCode }))
+      : received.map(r => ({ index: r.index, qty: r.qty }))
+    setBusy(true)
+    try { await apiPost(`${apiBase}/${po._id}/receive`, { received: payload }); setQtys({}); setBatches({}); reload() }
+    catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to receive.') }
+    finally { setBusy(false) }
+  }
+
+  return (
+    <div className="border border-gray-100 rounded-lg p-3 space-y-3 mt-1">
+      <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Record receipt</p>
+      <div className="space-y-2">
+        {(po.lines ?? []).map((line, idx) => (
+          <div key={idx} className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="flex-1 text-xs text-gray-700 truncate">{nameMap.get(line.materialId) ?? line.materialId}</span>
+              <span className="text-xs text-gray-400 tabular-nums whitespace-nowrap">{line.qtyReceived}/{line.qtyOrdered}</span>
+              <input type="number" min={0} placeholder="0" value={qtys[idx] ?? ''}
+                onChange={e => setQtys(p => ({ ...p, [idx]: e.target.value }))}
+                className="w-20 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+            </div>
+            {mode === 'whitelabel' && (Number(qtys[idx]) || 0) > 0 && (
+              <input value={batches[idx] ?? ''} onChange={e => setBatches(p => ({ ...p, [idx]: e.target.value }))}
+                placeholder="Batch code on the incoming goods"
+                className="w-full border border-gray-200 rounded px-2 py-1 text-xs" />
+            )}
+          </div>
+        ))}
+      </div>
+      {err && <p className="text-xs text-red-600">{err}</p>}
+      <button onClick={record} disabled={busy}
+        className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+        {busy ? 'Recording…' : 'Record receipt'}</button>
+      {hint && <p className="text-[11px] text-gray-400">{hint}</p>}
+    </div>
+  )
+}
+
+// `embedded` renders the workbench as a section inside a host page (e.g. the intermediate /
+// white-label intake pages) — no full-screen wrapper, a section heading instead of the page title,
+// and no top nav links.
+export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchConfig; embedded?: boolean }) {
+  const { user } = useAuth()
+  const isApprover = APPROVER_ROLES.some(r => user?.roles.includes(r))
+  const noun = config.itemNoun ?? 'item'
+  const qtyLabel = config.qtyLabel ?? 'Qty'
+
+  const [pos, setPos] = useState<Po[]>([])
+  const [nameMap, setNameMap] = useState<Map<string, string>>(new Map())
+  const [items, setItems] = useState<PoItem[]>([])
+  const [vendors, setVendors] = useState<Vendor[]>([])
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+  const [banner, setBanner] = useState<string | null>(null)
+
+  // Date filter — default to last 7 days.
+  const [preset, setPreset] = useState<Preset>('7d')
+  const [customFrom, setCustomFrom] = useState('')
+  const [customTo, setCustomTo] = useState('')
+
+  const [generating, setGenerating] = useState(false)
+  const [genErr, setGenErr] = useState<string | null>(null)
+  const [adhoc, setAdhoc] = useState({ vendorId: '', itemId: '', qty: '' })
+  const [adhocBusy, setAdhocBusy] = useState(false)
+  const [adhocErr, setAdhocErr] = useState<string | null>(null)
+
+  const [draftLines, setDraftLines] = useState<Record<string, PoLine[]>>({})
+  const [busy, setBusy] = useState<string | null>(null)   // `${action}:${poId}` while a row action runs
+  const [rowErr, setRowErr] = useState<Record<string, string>>({})
+
+  const load = useCallback(async () => {
+    setErr(null)
+    try {
+      const { from, to } = rangeFor(preset, customFrom, customTo)
+      const qs = new URLSearchParams()
+      if (from) qs.set('from', from)
+      if (to) qs.set('to', to)
+      const query = qs.toString() ? `?${qs.toString()}` : ''
+      const [poRes, itemList, vendorRes] = await Promise.all([
+        apiGet<{ pos: Po[] }>(`${config.apiBase}${query}`),
+        config.loadItems(),
+        apiGet<{ vendors: Vendor[] }>('/materials/vendors'),
+      ])
+      const loaded = poRes.pos ?? []
+      setPos(loaded)
+      setItems(itemList)
+      setNameMap(new Map(itemList.map(i => [i.id, i.name])))
+      setVendors(vendorRes.vendors ?? [])
+      const init: Record<string, PoLine[]> = {}
+      for (const po of loaded) if (po.status === 'draft' || po.status === 'pending_approval') init[po._id] = (po.lines ?? []).map(l => ({ ...l }))
+      setDraftLines(init)
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : 'Failed to load POs.')
+    } finally { setLoading(false) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset, customFrom, customTo, config.apiBase])
+
+  useEffect(() => { load() }, [load])
+
+  const generateDrafts = async () => {
+    if (!config.generateDraftsEndpoint) return
+    setGenErr(null); setGenerating(true)
+    try { await apiPost(config.generateDraftsEndpoint); await load() }
+    catch (e: unknown) { setGenErr(e instanceof Error ? e.message : 'Failed to generate drafts.') }
+    finally { setGenerating(false) }
+  }
+
+  const submitAdhoc = async (e: React.FormEvent) => {
+    e.preventDefault(); setAdhocErr(null)
+    const qty = Number(adhoc.qty)
+    if (!adhoc.vendorId || !adhoc.itemId || !(qty > 0)) { setAdhocErr(`Pick vendor, ${noun} and qty > 0.`); return }
+    setAdhocBusy(true)
+    try {
+      await apiPost(`${config.apiBase}/adhoc`, { vendorId: adhoc.vendorId, lines: [{ materialId: adhoc.itemId, qtyOrdered: qty }] })
+      setAdhoc({ vendorId: '', itemId: '', qty: '' }); await load()
+    } catch (e: unknown) { setAdhocErr(e instanceof Error ? e.message : 'Failed to create PO.') }
+    finally { setAdhocBusy(false) }
+  }
+
+  const updateLineQty = (poId: string, idx: number, qty: number) =>
+    setDraftLines(prev => ({ ...prev, [poId]: (prev[poId] ?? []).map((l, i) => i === idx ? { ...l, qtyOrdered: qty } : l) }))
+
+  const runRow = async (action: string, poId: string, fn: () => Promise<unknown>) => {
+    setRowErr(p => ({ ...p, [poId]: '' })); setBanner(null); setBusy(`${action}:${poId}`)
+    try { return await fn() }
+    catch (e: unknown) { setRowErr(p => ({ ...p, [poId]: e instanceof Error ? e.message : `Failed to ${action}.` })); throw e }
+    finally { setBusy(null) }
+  }
+
+  const saveLines = (poId: string) =>
+    runRow('save', poId, async () => { await apiPatch(`${config.apiBase}/${poId}`, { lines: draftLines[poId] ?? [] }); await load() }).catch(() => {})
+
+  const submitPo = (poId: string) =>
+    runRow('submit', poId, async () => {
+      const r = await apiPost<{ status: string; message?: string }>(`${config.apiBase}/${poId}/submit`)
+      if (r.message) setBanner(r.message)
+      await load()
+    }).catch(() => {})
+
+  const approvePo = (poId: string) =>
+    runRow('approve', poId, async () => { await apiPost(`${config.apiBase}/${poId}/approve`); await load() }).catch(() => {})
+
+  const rejectPo = (poId: string) => {
+    if (!window.confirm('Reject and permanently delete this draft PO? This cannot be undone.')) return Promise.resolve()
+    return runRow('reject', poId, async () => { await apiDelete(`${config.apiBase}/${poId}`); await load() }).catch(() => {})
+  }
+
+  const download = (po: Po) =>
+    runRow('download', po._id, () => downloadPdf(config.apiBase, po._id, po.poNumber)).catch(() => {})
+
+  if (loading) return <div className="p-4 text-sm text-gray-500">Loading POs…</div>
+
+  return (
+    <div className={embedded ? 'space-y-4' : 'min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto'}>
+      {embedded
+        ? <h2 className="font-semibold text-gray-900 pt-2 border-t border-gray-200">{config.title}</h2>
+        : <h1 className="font-semibold text-gray-900">{config.title}</h1>}
+      {!embedded && config.links && config.links.length > 0 && (
+        <div className="flex flex-wrap gap-3">
+          {config.links.map(l => (
+            <a key={l.href} href={l.href} className={`text-sm ${l.primary ? 'font-medium ' : ''}text-blue-600`}>{l.label}</a>
+          ))}
+        </div>
+      )}
+      {err && <p className="text-sm text-red-600">{err}</p>}
+      {banner && (
+        <div className="rounded-lg bg-purple-50 border border-purple-200 px-3 py-2 text-sm text-purple-800">{banner}</div>
+      )}
+
+      {/* Generate drafts (raw + packing only) */}
+      {config.generateDraftsEndpoint && (
+        <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+          <p className="text-sm font-medium text-gray-700">Generate draft POs from low-stock {noun}s</p>
+          <p className="text-xs text-gray-400">One PO per vendor for {noun}s below par level that have a preferred vendor.</p>
+          {genErr && <p className="text-xs text-red-600">{genErr}</p>}
+          <button onClick={generateDrafts} disabled={generating}
+            className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+            {generating ? 'Generating…' : 'Generate drafts from low stock'}</button>
+        </div>
+      )}
+
+      {/* Raise a PO for one item */}
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="text-sm font-medium text-gray-700">Raise a PO for one {noun}</p>
+        <form onSubmit={submitAdhoc} className="space-y-2">
+          <select value={adhoc.vendorId} onChange={e => setAdhoc(a => ({ ...a, vendorId: e.target.value }))}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">— vendor —</option>
+            {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
+          </select>
+          <select value={adhoc.itemId} onChange={e => setAdhoc(a => ({ ...a, itemId: e.target.value }))}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">— {noun} —</option>
+            {items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+          </select>
+          <div className="flex gap-2">
+            <input type="number" min={1} placeholder={qtyLabel} value={adhoc.qty}
+              onChange={e => setAdhoc(a => ({ ...a, qty: e.target.value }))}
+              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
+            <button type="submit" disabled={adhocBusy}
+              className="flex-1 bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+              {adhocBusy ? 'Creating…' : 'Create draft PO'}</button>
+          </div>
+          {adhocErr && <p className="text-xs text-red-600">{adhocErr}</p>}
+        </form>
+      </div>
+
+      {/* Date-range filter over PO history */}
+      <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+        <div className="flex flex-wrap gap-1.5">
+          {PRESETS.map(p => (
+            <button key={p.key} onClick={() => setPreset(p.key)}
+              className={`text-xs px-2.5 py-1 rounded-full border ${preset === p.key
+                ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'}`}>
+              {p.label}</button>
+          ))}
+        </div>
+        {preset === 'custom' && (
+          <div className="flex items-center gap-2 text-xs text-gray-500">
+            <input type="date" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
+              className="border border-gray-200 rounded-lg px-2 py-1 text-sm" />
+            <span>to</span>
+            <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)}
+              className="border border-gray-200 rounded-lg px-2 py-1 text-sm" />
+          </div>
+        )}
+        <p className="text-[11px] text-gray-400">Open POs (draft, awaiting approval, approved) always show, whatever the date range.</p>
+      </div>
+
+      {pos.length === 0 && <p className="text-sm text-gray-400">No purchase orders in this range.</p>}
+
+      {pos.map(po => {
+        const editable = po.status === 'draft' || (po.status === 'pending_approval' && isApprover)
+        const rows = (editable ? (draftLines[po._id] ?? po.lines) : po.lines) ?? []
+        const canReject = isApprover || (po.status === 'draft' && po.createdBy === user?.uid)
+        const pill = STATUS_PILL[po.status]
+        return (
+          <div key={po._id} className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+            <div className="flex justify-between items-start">
+              <div>
+                <p className="text-sm font-semibold text-gray-900">{po.poNumber}</p>
+                <p className="text-xs text-gray-500">{po.vendorId?.name ?? '—'} · {fmtDate(po.createdAt)}</p>
+              </div>
+              <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${pill.cls}`}>{pill.label}</span>
+            </div>
+
+            {rows.length > 0 ? (
+              <div className="border border-gray-100 rounded-lg overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead><tr className="bg-gray-50 border-b border-gray-100">
+                    <th className="text-left px-3 py-2 text-xs font-medium text-gray-500">{noun[0].toUpperCase() + noun.slice(1)}</th>
+                    <th className="text-right px-3 py-2 text-xs font-medium text-gray-500">Ordered</th>
+                  </tr></thead>
+                  <tbody>
+                    {rows.map((line, idx) => (
+                      <tr key={idx} className="border-t border-gray-50">
+                        <td className="px-3 py-2 text-gray-700 text-xs">{nameMap.get(line.materialId) ?? line.materialId}</td>
+                        <td className="px-3 py-2 text-right">
+                          {editable
+                            ? <input type="number" min={0} value={draftLines[po._id]?.[idx]?.qtyOrdered ?? line.qtyOrdered}
+                                onChange={e => updateLineQty(po._id, idx, Number(e.target.value))}
+                                className="w-20 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+                            : <span className="tabular-nums text-gray-900">{line.qtyOrdered}</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="text-xs text-gray-400">No lines on this PO.</p>}
+
+            {/* Approval trail */}
+            <p className="text-[11px] text-gray-400">
+              {po.createdByName ? `Raised by ${po.createdByName}` : 'Raised'}
+              {po.approvedByName && po.approvedAt ? ` · Approved by ${po.approvedByName} on ${fmtDate(po.approvedAt)}` : ''}
+              {po.status === 'pending_approval' ? ' · Awaiting manager approval' : ''}
+            </p>
+
+            {rowErr[po._id] && <p className="text-xs text-red-600">{rowErr[po._id]}</p>}
+
+            {/* Draft / pending actions */}
+            {(po.status === 'draft' || po.status === 'pending_approval') && (
+              <div className="space-y-2">
+                {editable && (
+                  <button onClick={() => saveLines(po._id)} disabled={busy === `save:${po._id}`}
+                    className="w-full border border-gray-200 text-gray-700 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                    {busy === `save:${po._id}` ? 'Saving…' : 'Save quantities'}</button>
+                )}
+                {isApprover ? (
+                  // Managers approve outright (from draft or a pending queue item).
+                  <button onClick={() => approvePo(po._id)} disabled={busy === `approve:${po._id}`}
+                    className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+                    {busy === `approve:${po._id}` ? 'Approving…' : 'Approve'}</button>
+                ) : po.status === 'draft' ? (
+                  <button onClick={() => submitPo(po._id)} disabled={busy === `submit:${po._id}`}
+                    className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+                    {busy === `submit:${po._id}` ? 'Submitting…' : 'Submit for approval'}</button>
+                ) : (
+                  <p className="text-xs text-purple-700 text-center">Submitted — awaiting a plant/inventory manager.</p>
+                )}
+                {canReject && (
+                  <button onClick={() => rejectPo(po._id)} disabled={busy === `reject:${po._id}`}
+                    className="w-full border border-red-200 text-red-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                    {busy === `reject:${po._id}` ? 'Rejecting…' : 'Reject'}</button>
+                )}
+              </div>
+            )}
+
+            {/* Approved / sent: PDF (managers only) + receive note */}
+            {(po.status === 'approved' || po.status === 'sent' || po.status === 'partially_received') && (
+              <div className="space-y-1">
+                {isApprover && (
+                  <button onClick={() => download(po)} disabled={busy === `download:${po._id}`}
+                    className="w-full border border-blue-200 text-blue-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                    {busy === `download:${po._id}` ? 'Downloading…' : 'Download PDF'}</button>
+                )}
+                {config.receiveMode && isApprover && (
+                  <ReceivePanel po={po} apiBase={config.apiBase} mode={config.receiveMode}
+                    reload={load} nameMap={nameMap} hint={config.receiveHint} />
+                )}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}

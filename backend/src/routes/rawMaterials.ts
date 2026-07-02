@@ -13,6 +13,7 @@ import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/m
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover } from '../services/materialPoLifecycle'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -176,7 +177,7 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
     let seq = 0
     for (const [vendorId, lines] of Object.entries(grouped)) {
       const po = await MaterialPO.create({
-        orgId, vendorId, kind: 'raw', createdBy: res.locals.uid, status: 'draft',
+        orgId, vendorId, kind: 'raw', createdBy: res.locals.uid, createdByName: res.locals.displayName || '', status: 'draft',
         poNumber: `RM-${Date.now()}-${++seq}`,
         lines: lines.map(l => ({ materialId: l.materialId, qtyOrdered: l.qty })),
       })
@@ -207,7 +208,7 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
     if (lines.some((l: { materialId: string; qtyOrdered: number }) => !ok.has(l.materialId)))
       return res.status(400).json({ error: 'invalid_value' })
     const po = await MaterialPO.create({ orgId, vendorId, kind: 'raw', createdBy: res.locals.uid,
-      status: 'draft', poNumber: `RM-${Date.now()}`, lines })
+      createdByName: res.locals.displayName || '', status: 'draft', poNumber: `RM-${Date.now()}`, lines })
     res.json({ id: po._id })
   } catch (err) {
     console.error('[raw po adhoc]', err)
@@ -215,11 +216,10 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
   }
 })
 
-router.get('/po', requireAuth, async (_req, res) => {
+router.get('/po', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const pos = await MaterialPO.find({ orgId: res.locals.orgId, kind: 'raw' })
-      .sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
+    const pos = await listPosByKind(res, 'raw', req.query.from as string, req.query.to as string)
     res.json({ pos })
   } catch (err) {
     console.error('[raw po list]', err)
@@ -259,7 +259,9 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId, kind: 'raw' })
-    if (!po || po.get('status') !== 'draft') return res.status(409).json({ error: 'raw_po_locked' })
+    const status = po?.get('status')
+    if (!po || (status !== 'draft' && status !== 'pending_approval')) return res.status(409).json({ error: 'raw_po_locked' })
+    if (status === 'pending_approval' && !isApprover(res)) return res.status(403).json({ error: 'forbidden' })
     if (Array.isArray(req.body.lines)) {
       const lines = req.body.lines
         .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
@@ -279,17 +281,72 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
   }
 })
 
+// Submit a draft: approver approves outright; anyone else parks in pending_approval + gets the message.
+router.post('/po/:id/submit', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await submitPoByKind(res, 'raw', req.params.id)
+    if ('error' in r) return res.status(409).json({ error: 'raw_po_not_submittable' })
+    res.json(r)
+  } catch (err) {
+    console.error('[raw po submit]', err)
+    res.status(400).json({ error: 'raw_po_submit_failed' })
+  }
+})
+
 router.post('/po/:id/approve', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const r = await MaterialPO.findOneAndUpdate(
-      { _id: req.params.id, orgId: res.locals.orgId, kind: 'raw', status: 'draft' },
-      { status: 'approved', approvedBy: res.locals.uid, approvedAt: new Date() })
-    if (!r) return res.status(409).json({ error: 'raw_po_not_draft' })
-    res.json({ ok: true })
+    const r = await approvePoByKind(res, 'raw', req.params.id)
+    if ('error' in r) return res.status(409).json({ error: 'raw_po_not_approvable' })
+    res.json(r)
   } catch (err) {
     console.error('[raw po approve]', err)
     res.status(400).json({ error: 'raw_po_approve_failed' })
+  }
+})
+
+// Receive goods against an approved raw PO. Each received line is inwarded (creates a lot + ledger
+// row) and advances the PO's qtyReceived/status via recordInwarding's PO-linking. Managers only.
+router.post('/po/:id/receive', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'raw' })
+    if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
+      return res.status(409).json({ error: 'raw_po_not_receivable' })
+    const lines = po.get('lines') as any[]
+    const valid = (Array.isArray(req.body?.received) ? req.body.received : [])
+      .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0) }))
+      .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
+    if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
+    for (const r of valid) {
+      await recordInwarding({ orgId, createdBy: res.locals.uid,
+        rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty,
+        poId: String(po._id), lineIndex: r.index })
+    }
+    const updated = await MaterialPO.findOne({ _id: po._id, orgId }).select('status').lean()
+    res.json({ status: (updated as any)?.status })
+  } catch (err: any) {
+    if (err?.message === 'po_not_receivable') return res.status(409).json({ error: 'raw_po_not_receivable' })
+    console.error('[raw po receive]', err)
+    res.status(400).json({ error: 'raw_po_receive_failed' })
+  }
+})
+
+// Reject = hard delete a draft/pending PO. Approver deletes any; creator deletes own un-submitted draft.
+router.delete('/po/:id', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await rejectPoByKind(res, 'raw', req.params.id)
+    if ('error' in r) {
+      const code = r.error === 'not_found' ? 404 : r.error === 'forbidden' ? 403 : 409
+      return res.status(code).json({ error: r.error })
+    }
+    res.json(r)
+  } catch (err) {
+    console.error('[raw po reject]', err)
+    res.status(400).json({ error: 'raw_po_reject_failed' })
   }
 })
 
@@ -298,7 +355,7 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'raw' }).populate('vendorId').lean()
-    if (!po || po.status === 'draft') return res.status(409).json({ error: 'raw_po_not_approved' })
+    if (!po || po.status === 'draft' || po.status === 'pending_approval') return res.status(409).json({ error: 'raw_po_not_approved' })
     const org = await Organization.findOne({ slug: orgId }).lean()
     // org-scoped lookup (defense-in-depth): even a poisoned PO line cannot resolve to another
     // tenant's catalogue, so the PDF can never disclose foreign material names/pricing.

@@ -24,6 +24,8 @@ import vendorInvoicesRouter from './routes/vendorInvoices'
 import inventoryRouter from './routes/inventory'
 import finishedGoodsRouter from './routes/finishedGoods'
 import packingInvoicesRouter from './routes/packingInvoices'
+import intermediateMaterialsRouter from './routes/intermediateMaterials'
+import whiteLabelPoRouter from './routes/whiteLabelPo'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -72,6 +74,8 @@ export function createApp() {
   app.use('/api/inventory', inventoryRouter)
   app.use('/api/finished-goods', finishedGoodsRouter)
   app.use('/api/packing-invoices', packingInvoicesRouter)
+  app.use('/api/intermediate-materials', intermediateMaterialsRouter)
+  app.use('/api/white-label', whiteLabelPoRouter)
 
   return app
 }

@@ -4,19 +4,26 @@ const MaterialPOSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', required: true },
   poNumber: { type: String, required: true },
-  // 'packing' → lines.materialId refs PackingMaterial; 'raw' → refs RawMaterial (resolved manually
-  // by callers; no code populates lines). Existing rows + call sites default to 'packing'.
-  kind: { type: String, enum: ['packing', 'raw'], default: 'packing' },
+  // Line resolution by kind (resolved manually by callers; no code populates lines):
+  //   'packing'      → lines.materialId refs PackingMaterial
+  //   'raw' / 'intermediate' → refs RawMaterial (intermediate = the non-grain bulk-material subset)
+  //   'whitelabel'   → refs ClientSkuMapping (outsourced finished-goods SKUs)
+  // Existing rows + call sites default to 'packing'.
+  kind: { type: String, enum: ['packing', 'raw', 'intermediate', 'whitelabel'], default: 'packing' },
   lines: [{
     materialId: { type: mongoose.Schema.Types.ObjectId, required: true },
     qtyOrdered: { type: Number, required: true },
     qtyReceived: { type: Number, default: 0 },
   }],
+  // 'pending_approval' = a non-approver (e.g. supervisor) submitted a draft and it awaits a
+  // plant/inventory manager. Managers submit straight to 'approved'.
   status: { type: String, required: true,
-    enum: ['draft', 'approved', 'sent', 'partially_received', 'received', 'closed'],
+    enum: ['draft', 'pending_approval', 'approved', 'sent', 'partially_received', 'received', 'closed'],
     default: 'draft' },
   createdBy: { type: String, required: true },
+  createdByName: { type: String },
   approvedBy: { type: String },
+  approvedByName: { type: String },
   approvedAt: { type: Date },
   pdfGeneratedAt: { type: Date },
 }, { timestamps: true })

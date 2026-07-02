@@ -1,0 +1,83 @@
+import { Response } from 'express'
+import MaterialPO from '../models/MaterialPO'
+import { hasRole } from '../middleware/auth'
+
+// Kind-agnostic PO lifecycle shared by all four goods types (packing, raw, intermediate, whitelabel)
+// so the approval / submit / reject / history rules can never drift between them. Line resolution
+// (which material collection a line points to) stays in each route file — this module only moves
+// POs through their status machine, which is identical everywhere.
+
+// Plant + inventory managers are the only approvers. A submit by an approver approves immediately;
+// a submit by anyone else (e.g. supervisor) parks the PO in pending_approval.
+export const PO_APPROVER_ROLES = ['plant_manager', 'inventory_manager']
+
+export const PENDING_APPROVAL_MESSAGE =
+  'Your request has been submitted for approval. Please contact inventory manager if you have any questions.'
+
+// A PO is "open" (live work) until it is fully received or closed. Open POs always show in history
+// regardless of the date window so in-progress orders never fall out of view.
+const OPEN_STATUSES = ['draft', 'pending_approval', 'approved', 'sent', 'partially_received']
+
+export function isApprover(res: Response): boolean {
+  return PO_APPROVER_ROLES.some(r => hasRole(res, r))
+}
+
+// List POs of one kind, newest first. `from`/`to` are ISO datetime strings (computed client-side in
+// the user's local IST from the chosen preset). When a window is given it filters on createdAt but
+// unions in every still-open PO so live work is never hidden by a narrow range.
+export async function listPosByKind(res: Response, kind: string, from?: string, to?: string) {
+  const orgId = res.locals.orgId
+  const query: Record<string, unknown> = { orgId, kind }
+  const range: Record<string, Date> = {}
+  const fromD = from ? new Date(from) : null
+  const toD = to ? new Date(to) : null
+  if (fromD && !isNaN(fromD.getTime())) range.$gte = fromD
+  if (toD && !isNaN(toD.getTime())) range.$lte = toD
+  if (Object.keys(range).length) {
+    query.$or = [{ status: { $in: OPEN_STATUSES } }, { createdAt: range }]
+  }
+  return MaterialPO.find(query).sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
+}
+
+// The approval stamp written whenever a PO transitions to approved.
+function approvalStamp(res: Response) {
+  return { status: 'approved', approvedBy: res.locals.uid, approvedByName: res.locals.displayName || '', approvedAt: new Date() }
+}
+
+// Submit a draft. Approver ⇒ straight to approved (stamps the approval trail). Non-approver ⇒
+// pending_approval, and the route relays PENDING_APPROVAL_MESSAGE. Returns a discriminated result.
+export async function submitPoByKind(res: Response, kind: string, id: string | string[]) {
+  const orgId = res.locals.orgId
+  if (isApprover(res)) {
+    const filter: Record<string, unknown> = { _id: id, orgId, kind, status: { $in: ['draft', 'pending_approval'] } }
+    const r = await MaterialPO.findOneAndUpdate(filter, approvalStamp(res))
+    return r ? { status: 'approved' as const } : { error: 'not_submittable' as const }
+  }
+  const filter: Record<string, unknown> = { _id: id, orgId, kind, status: 'draft' }
+  const r = await MaterialPO.findOneAndUpdate(filter, { status: 'pending_approval' })
+  return r
+    ? { status: 'pending_approval' as const, message: PENDING_APPROVAL_MESSAGE }
+    : { error: 'not_submittable' as const }
+}
+
+// Approve a draft/pending PO. The route already gates this to approvers; here we just transition.
+export async function approvePoByKind(res: Response, kind: string, id: string | string[]) {
+  const filter: Record<string, unknown> = { _id: id, orgId: res.locals.orgId, kind, status: { $in: ['draft', 'pending_approval'] } }
+  const r = await MaterialPO.findOneAndUpdate(filter, approvalStamp(res))
+  return r ? { ok: true as const } : { error: 'not_approvable' as const }
+}
+
+// Reject = hard delete. An approver may delete any draft/pending PO; the creator may delete their
+// own PO only while it is still an un-submitted draft. Approved-or-later POs are never deletable.
+export async function rejectPoByKind(res: Response, kind: string, id: string | string[]) {
+  const orgId = res.locals.orgId
+  const filter: Record<string, unknown> = { _id: id, orgId, kind }
+  const po = await MaterialPO.findOne(filter)
+  if (!po) return { error: 'not_found' as const }
+  const status = po.get('status') as string
+  if (status !== 'draft' && status !== 'pending_approval') return { error: 'not_deletable' as const }
+  const owner = po.get('createdBy') === res.locals.uid && status === 'draft'
+  if (!isApprover(res) && !owner) return { error: 'forbidden' as const }
+  await MaterialPO.deleteOne(filter)
+  return { ok: true as const }
+}

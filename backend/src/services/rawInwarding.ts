@@ -30,9 +30,10 @@ export async function recordInwarding(input: InwardingInput): Promise<InwardingR
   const lotId = await assignLotId(input.orgId, (material as any).varietyKey)
 
   // PO-linked: validate receivability BEFORE any writes to avoid orphan lots/ledger rows.
+  // Raw and intermediate POs both draw material from RawMaterial, so both inward through here.
   let po: Awaited<ReturnType<typeof MaterialPO.findOne>> | null = null
   if (input.poId != null && input.lineIndex != null) {
-    po = await MaterialPO.findOne({ _id: input.poId, orgId: input.orgId, kind: 'raw' })
+    po = await MaterialPO.findOne({ _id: input.poId, orgId: input.orgId, kind: { $in: ['raw', 'intermediate'] } })
     if (!po || !RECEIVABLE.includes(po.get('status'))) throw new Error('po_not_receivable')
   }
 

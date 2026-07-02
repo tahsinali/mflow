@@ -1,0 +1,193 @@
+import { Router } from 'express'
+import RawMaterial from '../models/RawMaterial'
+import Vendor from '../models/Vendor'
+import MaterialPO from '../models/MaterialPO'
+import Organization from '../models/Organization'
+import { requireAuth, hasRole } from '../middleware/auth'
+import { streamPoPdf } from '../services/poPdf'
+import { computePoTotals } from '../services/poTotals'
+import { recordInwarding } from '../services/rawInwarding'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover } from '../services/materialPoLifecycle'
+
+// Purchase-order flow for INTERMEDIATE goods — the non-grain bulk materials we buy in and pack
+// in-house (e.g. haldi). These live in the same RawMaterial collection as raw materials, so PO
+// lines resolve against RawMaterial; the 'intermediate' kind keeps this history separate from the
+// raw-material PO list. Receiving reuses the existing intermediate-goods intake (inwarding).
+const router = Router()
+const INV_ROLES = ['plant_manager', 'inventory_manager']
+const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
+
+// Only non-grain materials qualify as intermediate goods (grain is milled, not packed as-is).
+async function findNonGrain(orgId: string, ids: string[]) {
+  return RawMaterial.find({ _id: { $in: ids }, orgId, category: { $ne: 'grain' } }).select('_id').lean()
+}
+
+// Raise a draft intermediate PO for explicitly chosen lines. One vendor.
+router.post('/po/adhoc', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const vendorId = String(req.body?.vendorId || '')
+    const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : []
+    const lines = rawLines
+      .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
+      .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+    if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
+    const vendor = await Vendor.findOne({ _id: vendorId, orgId }).lean()
+    if (!vendor) return res.status(400).json({ error: 'invalid_value' })
+    const found = await findNonGrain(orgId, lines.map((l: { materialId: string }) => l.materialId))
+    const ok = new Set(found.map(m => String(m._id)))
+    if (lines.some((l: { materialId: string }) => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+    const po = await MaterialPO.create({ orgId, vendorId, kind: 'intermediate', createdBy: res.locals.uid,
+      createdByName: res.locals.displayName || '', status: 'draft', poNumber: `IM-${Date.now()}`, lines })
+    res.json({ id: po._id })
+  } catch (err) {
+    console.error('[intermediate po adhoc]', err)
+    res.status(400).json({ error: 'intermediate_po_create_failed' })
+  }
+})
+
+router.get('/po', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const pos = await listPosByKind(res, 'intermediate', req.query.from as string, req.query.to as string)
+    res.json({ pos })
+  } catch (err) {
+    console.error('[intermediate po list]', err)
+    res.status(400).json({ error: 'intermediate_po_list_failed' })
+  }
+})
+
+router.patch('/po/:id', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId: res.locals.orgId, kind: 'intermediate' })
+    const status = po?.get('status')
+    if (!po || (status !== 'draft' && status !== 'pending_approval')) return res.status(409).json({ error: 'intermediate_po_locked' })
+    if (status === 'pending_approval' && !isApprover(res)) return res.status(403).json({ error: 'forbidden' })
+    if (Array.isArray(req.body.lines)) {
+      const lines = req.body.lines
+        .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
+        .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+      // IDOR guard: every line must reference a non-grain RawMaterial in the caller's org.
+      const found = await findNonGrain(res.locals.orgId, lines.map((l: { materialId: string }) => l.materialId))
+      const ok = new Set(found.map(m => String(m._id)))
+      if (lines.some((l: { materialId: string }) => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+      po.set('lines', lines)
+    }
+    await po.save()
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[intermediate po patch]', err)
+    res.status(400).json({ error: 'intermediate_po_update_failed' })
+  }
+})
+
+router.post('/po/:id/submit', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await submitPoByKind(res, 'intermediate', req.params.id)
+    if ('error' in r) return res.status(409).json({ error: 'intermediate_po_not_submittable' })
+    res.json(r)
+  } catch (err) {
+    console.error('[intermediate po submit]', err)
+    res.status(400).json({ error: 'intermediate_po_submit_failed' })
+  }
+})
+
+router.post('/po/:id/approve', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await approvePoByKind(res, 'intermediate', req.params.id)
+    if ('error' in r) return res.status(409).json({ error: 'intermediate_po_not_approvable' })
+    res.json(r)
+  } catch (err) {
+    console.error('[intermediate po approve]', err)
+    res.status(400).json({ error: 'intermediate_po_approve_failed' })
+  }
+})
+
+// Receive goods against an approved intermediate PO — inwards each line (lot + ledger) and advances
+// the PO. Intermediate goods share the RawMaterial inwarding path. Managers only.
+router.post('/po/:id/receive', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'intermediate' })
+    if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
+      return res.status(409).json({ error: 'intermediate_po_not_receivable' })
+    const lines = po.get('lines') as any[]
+    const valid = (Array.isArray(req.body?.received) ? req.body.received : [])
+      .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0) }))
+      .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
+    if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
+    for (const r of valid) {
+      await recordInwarding({ orgId, createdBy: res.locals.uid,
+        rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty,
+        poId: String(po._id), lineIndex: r.index })
+    }
+    const updated = await MaterialPO.findOne({ _id: po._id, orgId }).select('status').lean()
+    res.json({ status: (updated as any)?.status })
+  } catch (err: any) {
+    if (err?.message === 'po_not_receivable') return res.status(409).json({ error: 'intermediate_po_not_receivable' })
+    console.error('[intermediate po receive]', err)
+    res.status(400).json({ error: 'intermediate_po_receive_failed' })
+  }
+})
+
+router.delete('/po/:id', requireAuth, async (req, res) => {
+  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await rejectPoByKind(res, 'intermediate', req.params.id)
+    if ('error' in r) {
+      const code = r.error === 'not_found' ? 404 : r.error === 'forbidden' ? 403 : 409
+      return res.status(code).json({ error: r.error })
+    }
+    res.json(r)
+  } catch (err) {
+    console.error('[intermediate po reject]', err)
+    res.status(400).json({ error: 'intermediate_po_reject_failed' })
+  }
+})
+
+router.get('/po/:id/pdf', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'intermediate' }).populate('vendorId').lean()
+    if (!po || po.status === 'draft' || po.status === 'pending_approval') return res.status(409).json({ error: 'intermediate_po_not_approved' })
+    const org = await Organization.findOne({ slug: orgId }).lean()
+    const mats = await RawMaterial.find({ _id: { $in: po.lines.map((l: any) => l.materialId) }, orgId })
+      .select('name hsn unitCost gstRate countryOfOrigin').lean()
+    const byId = new Map(mats.map(m => [String(m._id), m]))
+    await MaterialPO.updateOne({ _id: po._id },
+      { pdfGeneratedAt: new Date(), ...(po.status === 'approved' ? { status: 'sent' } : {}) })
+    const company = (org as any)?.company ?? {}
+    const vendor = po.vendorId as any
+    const totals = computePoTotals(
+      po.lines.map((l: any) => {
+        const m = byId.get(String(l.materialId)) as any
+        return { name: m?.name ?? 'Item', hsn: m?.hsn, coo: m?.countryOfOrigin, qty: l.qtyOrdered,
+          unitCost: m?.unitCost, gstRate: m?.gstRate }
+      }),
+      company.gstin, vendor?.gstin,
+    )
+    streamPoPdf(res, {
+      company: {
+        legalName: company.legalName ?? (org as any)?.name, gstin: company.gstin, pan: company.pan,
+        billingAddress: company.billingAddress, shippingAddress: company.shippingAddress,
+        contactPhone: company.contactPhone, contactEmail: company.contactEmail, logo: company.logo,
+      },
+      vendor: { name: vendor?.name ?? 'Vendor', address: vendor?.address, gstin: vendor?.gstin },
+      meta: { poNumber: po.poNumber, poDate: new Date(po.createdAt).toISOString().slice(0, 10), status: po.status },
+      lines: totals.lines.map(l => ({ name: l.name, hsn: l.hsn, coo: l.coo, qty: l.qty,
+        unitCost: l.unitCost, taxable: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, total: l.total })),
+      totals: { grandTotal: totals.grandTotal, amountWords: totals.amountWords },
+    })
+  } catch (err) {
+    console.error('[intermediate po pdf]', err)
+    res.status(400).json({ error: 'intermediate_po_pdf_failed' })
+  }
+})
+
+export default router

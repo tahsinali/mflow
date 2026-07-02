@@ -1,11 +1,18 @@
 // frontend/src/intake/WhiteLabelIntakePage.tsx
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
+import PoWorkbench, { type PoItem } from '../po/PoWorkbench'
 
 interface SkuEntry { _id: string; clientSku: string; productLabel: string }
 interface Vendor { _id: string; name: string }
 
 const EMPTY_FORM = { clientSku: '', productLabel: '', qty: '', batchCode: '', vendorId: '', supplierBatchRef: '', unitCost: '' }
+
+// White-label PO line-items = outsourced SKUs (ClientSkuMapping id). Same catalog the receipt uses.
+const loadPoItems = async (): Promise<PoItem[]> => {
+  const skus = await apiGet<SkuEntry[]>('/sku-catalog/outsourced')
+  return (skus ?? []).map(s => ({ id: s._id, name: `${s.productLabel} (${s.clientSku})` }))
+}
 
 export default function WhiteLabelIntakePage() {
   const [skus, setSkus] = useState<SkuEntry[]>([])
@@ -54,10 +61,13 @@ export default function WhiteLabelIntakePage() {
 
   const inp = 'mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
-      <h1 className="font-semibold text-gray-900">Ingest White-Labeled Goods</h1>
-      <p className="text-xs text-gray-400">Receive outsourced finished goods from a supplier directly into FG stock.</p>
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+    <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
+      <h1 className="font-semibold text-gray-900">White-Labeled Goods</h1>
+      <p className="text-xs text-gray-400">Outsourced finished goods bought in from a supplier and received directly into FG stock.</p>
+
+      {/* Direct receipt (no PO) */}
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2 max-w-md">
+        <p className="text-sm font-medium text-gray-700">Receive stock directly</p>
         <label className="text-xs text-gray-500">SKU
           <select value={form.clientSku} onChange={e => handleSkuChange(e.target.value)} className={inp}>
             <option value="">Select outsourced SKU</option>
@@ -86,6 +96,17 @@ export default function WhiteLabelIntakePage() {
           {busy ? 'Receiving…' : 'Receive into stock'}
         </button>
       </div>
+
+      {/* Purchase orders (raise → approve → order; receive back here via the form above) */}
+      <PoWorkbench embedded config={{
+        title: 'Purchase Orders',
+        apiBase: '/white-label/po',
+        itemNoun: 'SKU',
+        qtyLabel: 'Units',
+        loadItems: loadPoItems,
+        receiveMode: 'whitelabel',
+        receiveHint: 'Books the goods into finished-goods stock against this PO.',
+      }} />
     </div>
   )
 }
