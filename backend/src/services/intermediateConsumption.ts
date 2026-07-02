@@ -1,0 +1,60 @@
+import ProductConfig from '../models/ProductConfig'
+import ProductionJob from '../models/ProductionJob'
+import SubLot from '../models/SubLot'
+import SubLotLedger from '../models/SubLotLedger'
+import { emitFlag } from './flags'
+
+// kg produced by a single SubLot = drumCount × kgPerDrum(variety).
+async function kgPerDrumFor(orgId: string, variety: string): Promise<number> {
+  const cfg = await ProductConfig.findOne({ orgId, productKey: variety }).select('kgPerDrum').lean() as { kgPerDrum?: number } | null
+  return Number(cfg?.kgPerDrum) || 0
+}
+
+export async function subLotRemainingKg(orgId: string, subLotId: string, producedKg: number): Promise<number> {
+  const rows = await SubLotLedger.find({ orgId, subLotId }).select('kg').lean()
+  const drawn = rows.reduce((s, r) => s + (Number(r.kg) || 0), 0)
+  return producedKg - drawn
+}
+
+// FEFO draw of `requiredKg` intermediate flour of `variety` across the variety's SubLots (any producing
+// job), oldest createdAt first. Idempotent per (consumingJobId, reason). Last lot absorbs overflow
+// (its remaining may go negative) so the ledger total always equals requiredKg. No SubLots → flag + skip.
+export async function drawIntermediateFefo(
+  orgId: string, variety: string, requiredKg: number, consumingJobId: string,
+  reason: 'fill_consumption' | 'blend_intermediate', userId: string, taskId?: string,
+): Promise<{ drawn: number; rows: number; noLots: boolean }> {
+  if (requiredKg <= 0) return { drawn: 0, rows: 0, noLots: false }
+  const exists = await SubLotLedger.exists({ orgId, consumingJobId, reason })
+  if (exists) return { drawn: 0, rows: 0, noLots: false }
+
+  const perDrum = await kgPerDrumFor(orgId, variety)
+  const jobs = await ProductionJob.find({ orgId, grainVariety: variety }).select('_id').lean()
+  const jobIds = jobs.map(j => j._id)
+  const lots = await SubLot.find({ orgId, jobId: { $in: jobIds } }).sort({ createdAt: 1, _id: 1 })
+    .select('_id jobId drumCount createdAt').lean()
+
+  if (!lots.length) {
+    await emitFlag({ orgId, type: 'traceability_gap', severity: 'warning', audience: ['inventory_manager', 'supervisor', 'ops_manager', 'plant_manager'],
+      message: `Filled ${requiredKg.toFixed(1)} kg of ${variety} but no produced lots exist to trace it to`,
+      source: 'intermediate_draw', payload: { variety, consumingJobId, requiredKg }, createdBy: 'system' })
+    return { drawn: 0, rows: 0, noLots: true }
+  }
+
+  let need = requiredKg
+  let rows = 0
+  for (let i = 0; i < lots.length; i++) {
+    if (need <= 0) break
+    const lot = lots[i]
+    const produced = (Number(lot.drumCount) || 0) * perDrum
+    const remaining = await subLotRemainingKg(orgId, String(lot._id), produced)
+    const isLast = i === lots.length - 1
+    // Take what this lot has; the LAST lot absorbs any remainder (may go negative) so total == requiredKg.
+    let take = Math.min(Math.max(0, remaining), need)
+    if (isLast && need - take > 0) take = need
+    if (take <= 0 && !isLast) continue
+    await SubLotLedger.create({ orgId, subLotId: lot._id, producingJobId: lot.jobId, consumingJobId, taskId, variety, kg: take, reason, createdBy: userId })
+    rows++
+    need -= take
+  }
+  return { drawn: requiredKg - Math.max(0, need), rows, noLots: false }
+}
