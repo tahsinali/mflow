@@ -15,7 +15,7 @@ interface ReconLine {
 interface Recon { lines: ReconLine[]; totalInvoiced: number; totalReceivedValue: number; totalValueVariance: number; hasDiscrepancy: boolean }
 interface Grn { uploadedAt?: string; reconciliation?: Recon }   // legacy single-GRN slot
 interface Challan {
-  _id: string; clientName?: string; clientGstin?: string; challanNo?: string; invoiceNo?: string
+  _id: string; clientName?: string; clientGstin?: string; challanNo?: string; invoiceNo?: string; poNumbers?: string[]
   driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string; attn?: string
   vehicleStorageCondition?: 'ok' | 'not_ok'; vehicleStorageNote?: string
   status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]
@@ -101,6 +101,7 @@ export default function ChallanDetailPage() {
         <button onClick={() => nav('/challans/new')} className="text-sm text-gray-500">← New challan</button>
       </div>
       <p className="text-xs text-gray-400">{c.clientName} · {c.clientGstin} · {c.status}{c.invoiceNo ? ` · ${c.invoiceNo}` : ''}</p>
+      {(c.poNumbers ?? []).length > 0 && <p className="text-xs text-gray-600 font-medium">PO: {(c.poNumbers ?? []).join(', ')}</p>}
       <p className="text-[11px] text-gray-400">{new Date(c.dispatchedAt ?? c.createdAt ?? Date.now()).toLocaleDateString('en-IN')}</p>
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
 

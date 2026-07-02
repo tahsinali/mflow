@@ -16,7 +16,7 @@ export type ChallanLine = {
 export type ChallanDocData = {
   company: DocCompany
   challan: {
-    challanNo?: string; clientName?: string; clientGstin?: string; attn?: string
+    challanNo?: string; clientName?: string; clientGstin?: string; attn?: string; poNumbers?: string[]
     driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string
     dispatchedAt?: string | Date; createdAt?: string | Date; lines: ChallanLine[]
   }
@@ -28,7 +28,24 @@ export function streamChallanPdf(res: Response, d: ChallanDocData): void {
   res.setHeader('Content-Type', 'application/pdf')
   res.setHeader('Content-Disposition', `attachment; filename="${d.challan.challanNo ?? 'challan'}.pdf"`)
   doc.pipe(res)
+  renderChallan(doc, d)
+  doc.end()
+}
 
+// Stream several challans as ONE PDF, each starting on its own page. Used when a dispatch splits
+// into one challan per PO — the user gets a single multi-page file instead of N downloads.
+export function streamChallansPdf(res: Response, list: ChallanDocData[], filename = 'challans'): void {
+  const doc = new PDFDocument({ size: 'A4', margin: 40 })
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}.pdf"`)
+  doc.pipe(res)
+  list.forEach((d, i) => { if (i > 0) doc.addPage(); renderChallan(doc, d) })
+  doc.end()
+}
+
+// Draw one challan into an existing document at the current page. Does NOT create/pipe/end the doc,
+// so it can be composed into a single- or multi-challan PDF.
+function renderChallan(doc: PDFKit.PDFDocument, d: ChallanDocData): void {
   const L = doc.page.margins.left
   const R = doc.page.width - doc.page.margins.right
   const W = R - L
@@ -60,6 +77,7 @@ export function streamChallanPdf(res: Response, d: ChallanDocData): void {
   ly = kv(doc, 'Receiver Phone', D(c.receiverPhone), L, ly, colW)
   const challanDate = c.dispatchedAt ?? c.createdAt
   ry = kv(doc, 'Challan No', D(c.challanNo), rightX, ry, colW)
+  ry = kv(doc, 'PO No', D((c.poNumbers ?? []).join(', ')), rightX, ry, colW)
   ry = kv(doc, 'Date', D(challanDate ? new Date(challanDate).toLocaleDateString('en-IN') : ''), rightX, ry, colW)
   ry = kv(doc, 'Driver', D(c.driverName), rightX, ry, colW)
   ry = kv(doc, 'Driver Phone', D(c.driverPhone), rightX, ry, colW)
@@ -105,6 +123,4 @@ export function streamChallanPdf(res: Response, d: ChallanDocData): void {
   doc.fontSize(7).fillColor('#555')
     .text('Note: This is an electronically generated delivery challan and accompanies the goods in transit.', L, doc.y, { width: W })
   doc.fillColor('#000')
-
-  doc.end()
 }

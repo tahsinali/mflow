@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, apiDownload } from '../api/client'
 import { skuName } from '../lib/skuName'
 
 interface Allocation { poNumber?: string; units?: number }
@@ -51,19 +51,14 @@ export default function CreateChallanPage() {
   })()
   const isMultiWarehouse = distinctPos.size > 1
 
-  const create = async () => {
-    setErr(''); setCreating(true)
-    try {
-      const c = await apiPost<{ _id: string }>('/challans', { jobIds: [...selected] })
-      nav(`/challans/${c._id}`)
-    } catch (e: any) { setErr(String(e.message ?? e)) } finally { setCreating(false) }
-  }
-
-  const splitDispatch = async () => {
+  // One challan per PO is the model — always split. Land straight on the single challan when a
+  // selection resolves to just one PO; show the list (with a combined PDF) when it's several.
+  const createChallans = async () => {
     setErr(''); setCreating(true)
     try {
       const r = await apiPost<{ challans: SplitChallan[] }>('/challans/split', { jobIds: [...selected] })
-      setSplitResult(r.challans)
+      if (r.challans.length === 1) nav(`/challans/${r.challans[0]._id}`)
+      else setSplitResult(r.challans)
     } catch (e: any) { setErr(String(e.message ?? e)) } finally { setCreating(false) }
   }
 
@@ -72,8 +67,8 @@ export default function CreateChallanPage() {
   if (splitResult) {
     return (
       <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
-        <h1 className="font-semibold text-gray-900">Run split into {splitResult.length} challans</h1>
-        <p className="text-xs text-gray-400">One draft challan per warehouse. Open each to add driver/truck and dispatch.</p>
+        <h1 className="font-semibold text-gray-900">Created {splitResult.length} challans (one per PO)</h1>
+        <p className="text-xs text-gray-400">One draft challan per PO. Open each to add driver/truck and dispatch.</p>
         <div className="space-y-2">
           {splitResult.map(c => (
             <Link key={c._id} to={`/challans/${c._id}`}
@@ -82,6 +77,8 @@ export default function CreateChallanPage() {
             </Link>
           ))}
         </div>
+        <button onClick={() => apiDownload(`/challans/combined.pdf?ids=${splitResult.map(c => c._id).join(',')}`)}
+          className={`${inp} w-full bg-gray-900 text-white`}>Download all challans (one PDF)</button>
         <button onClick={() => nav('/challans/new')} className={`${inp} w-full`}>Back to dispatch</button>
       </div>
     )
@@ -121,14 +118,11 @@ export default function CreateChallanPage() {
       </div>
 
       {isMultiWarehouse && (
-        <button onClick={splitDispatch} disabled={creating}
-          className={`${inp} w-full bg-blue-600 text-white disabled:opacity-50`}>
-          {creating ? 'Splitting…' : `Split into ${distinctPos.size} warehouse challans`}
-        </button>
+        <p className="text-[11px] text-blue-600">Spans {distinctPos.size} POs → {distinctPos.size} challans (one per PO).</p>
       )}
-      <button onClick={create} disabled={creating || selected.size === 0}
-        className={`${inp} w-full ${isMultiWarehouse ? 'border-gray-300 text-gray-700' : 'bg-blue-600 text-white'} disabled:opacity-50`}>
-        {creating ? 'Creating…' : isMultiWarehouse ? `Ship as one combined challan (${selected.size})` : `Create draft challan (${selected.size})`}
+      <button onClick={createChallans} disabled={creating || selected.size === 0}
+        className={`${inp} w-full bg-blue-600 text-white disabled:opacity-50`}>
+        {creating ? 'Creating…' : isMultiWarehouse ? `Create ${distinctPos.size} challans (one per PO)` : `Create draft challan (${selected.size})`}
       </button>
     </div>
   )
