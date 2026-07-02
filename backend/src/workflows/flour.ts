@@ -128,7 +128,7 @@ const MOISTURE_GATE = flourWorkflow.find(t => t.taskType === 'qm_flour_moisture_
 // than mutating the shared PACKING_AND_DISPATCH/flourWorkflow task — mutating it would re-break the
 // in-house parallelization that flourWorkflow (and repackWorkflow, which reuses the same array) rely on.
 export const blendWorkflow: TaskTemplate[] = [
-  { taskType: 'blender_blend_mix', roleRequired: 'miller', sequence: 4, dependsOn: [], displayName: 'Blend & Mix', stage: 'milling' },
+  { taskType: 'blender_blend_mix', roleRequired: 'packer', sequence: 4, dependsOn: [], displayName: 'Blend & Mix', stage: 'packing' },
   { ...MOISTURE_GATE, dependsOn: ['blender_blend_mix'] },
   ...PACKING_AND_DISPATCH.map(t =>
     t.taskType === 'packer_fill_pouches'
