@@ -66,10 +66,15 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const hasLot = lotRows.some(r => r.lotId)
   const ready = !!result && hasLot
 
+  // Scope the lots to THIS job's grain variety so a Sharbati inspection only offers Sharbati lots
+  // (not sugar/leaven/etc.). If the variety has no lots of its own, fall back to all so we never block.
+  const jobVariety = (task.jobId as any)?.grainVariety as string | undefined
+  const varietyLots = jobVariety ? openLots.filter(l => l.varietyKey === jobVariety) : []
+  const scopedLots = varietyLots.length ? varietyLots : openLots
   // FIFO: list open lots oldest-receipt-first, each with its available quantity, so the QM picks the
   // right lot (not just the first one). estGrainKg = this job's kg, used to warn on a near-empty lot.
   // Suppress exhausted lots (remaining <= 0) — an 'open' lot can be drained to zero without being closed.
-  const fifoLots = [...openLots].filter(l => l.remaining > 0).sort((a, b) => new Date(a.receivedAt ?? 0).getTime() - new Date(b.receivedAt ?? 0).getTime())
+  const fifoLots = [...scopedLots].filter(l => l.remaining > 0).sort((a, b) => new Date(a.receivedAt ?? 0).getTime() - new Date(b.receivedAt ?? 0).getTime())
   const estGrainKg = Number(task.jobId?.qty) || 0
   const remainingFor = (lotId: string): number | null => fifoLots.find(l => l.lotId === lotId)?.remaining ?? null
   // Aggregate across the selected lots: if their combined available kg can't cover the job, prompt the

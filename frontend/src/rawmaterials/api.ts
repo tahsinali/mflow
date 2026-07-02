@@ -8,7 +8,7 @@ export interface RawMaterialStock {
 }
 export type LotStatus = 'open' | 'exhausted' | 'closed' | 'quarantined'
 export interface GrainLot {
-  _id: string; lotId: string; materialName: string; rawMaterialId: string
+  _id: string; lotId: string; materialName: string; varietyKey?: string | null; rawMaterialId: string
   qtyReceived: number; remaining: number; status: LotStatus
   supplierBatchRef?: string; qc?: { moisture?: number; foreignMatter?: number; result: 'pass' | 'hold' }
   receivedAt?: string; closedReason?: string

@@ -51,9 +51,11 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
   useEffect(() => {
     if (!isGrain) return
     let alive = true
+    const variety = job?.grainVariety
     getLots('open')
       .then(r => {
-        const nonEmpty = (r.items ?? []).filter(l => l.status === 'open' && l.remaining > 0)
+        // Only auto-fill from a lot of THIS job's grain variety (never a sugar/leaven lot).
+        const nonEmpty = (r.items ?? []).filter(l => l.status === 'open' && l.remaining > 0 && (!variety || l.varietyKey === variety))
         if (alive) setAutoLot(nonEmpty.length === 1 ? { lotId: nonEmpty[0].lotId, rawMaterialId: String(nonEmpty[0].rawMaterialId) } : null)
       })
       .catch(() => { if (alive) setAutoLot(null) })

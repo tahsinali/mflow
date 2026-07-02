@@ -410,13 +410,15 @@ router.get('/lots', requireAuth, async (req, res) => {
     const [lots, deltas, materials] = await Promise.all([
       GrainLot.find(q).sort({ createdAt: -1 }).lean(),
       RawMaterialLedger.find({ orgId }).select('lotId delta').lean(),
-      RawMaterial.find({ orgId }).select('name').lean(),
+      RawMaterial.find({ orgId }).select('name varietyKey').lean(),
     ])
     const remaining = computeRemainingByLot(deltas.map(d => ({ lotId: d.lotId, delta: d.delta })))
     const nameById = new Map(materials.map(m => [String(m._id), m.name as string]))
+    const varietyById = new Map(materials.map(m => [String(m._id), (m as any).varietyKey as string]))
     const items = lots.map(l => ({
       ...l,
       materialName: nameById.get(String(l.rawMaterialId)) ?? '—',
+      varietyKey: varietyById.get(String(l.rawMaterialId)) ?? null,
       remaining: remaining[l.lotId] ?? 0,
     }))
     res.json({ items })
