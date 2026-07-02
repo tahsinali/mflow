@@ -291,7 +291,11 @@ export async function consumeBlend(orgId: string, jobId: string, userId: string)
     } else if (c.kind === 'intermediate') {
       // Lot-level traceability: record which producing-variety SubLots this blend's component drew.
       // (computeStock still derives the aggregate intermediate consumption; this is the trace layer.)
-      await drawIntermediateFefo(orgId, c.ref, required, jobId, 'blend_intermediate', userId)
+      // Isolated try/catch: this is a NON-critical trace draw — a fault here must never abort the loop
+      // and skip a later component's real-stock additive draw (which is inventory-accounting-critical).
+      try {
+        await drawIntermediateFefo(orgId, c.ref, required, jobId, 'blend_intermediate', userId)
+      } catch (err) { console.error('[blend intermediate trace draw] non-fatal:', err) }
     }
   }
 }
