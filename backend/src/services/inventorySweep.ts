@@ -47,6 +47,30 @@ export async function runInventorySweep(orgId: string): Promise<{ raised: number
       await existing.save()
       resolved++
     }
+
+    // Negative on-hand = over-draw (consumed more than recorded). Soft-block model lets this happen;
+    // flag it for reconciliation. Same idempotent lifecycle as low_stock, distinct flag type.
+    const negExisting = await SystemFlag.findOne({
+      orgId, type: 'negative_stock', status: 'open', source: SOURCE,
+      'payload.kind': it.kind, 'payload.refId': it.refId,
+    })
+    if (it.onHand < 0) {
+      const negMsg = `Negative stock: ${it.name} at ${Math.round(it.onHand)} on hand — reconcile (over-drawn)`
+      const negPayload = { kind: it.kind, refId: it.refId, onHand: it.onHand }
+      if (negExisting) {
+        negExisting.set('message', negMsg); negExisting.set('payload', negPayload); await negExisting.save()
+      } else {
+        await SystemFlag.create({
+          orgId, type: 'negative_stock', severity: 'warning', source: SOURCE,
+          audience: STOCK_ALARM_AUDIENCE, message: negMsg, payload: negPayload, createdBy: 'system',
+        })
+        raised++
+      }
+    } else if (negExisting) {
+      negExisting.set('status', 'resolved'); negExisting.set('resolvedBy', 'system'); negExisting.set('resolvedAt', new Date())
+      await negExisting.save()
+      resolved++
+    }
   }
   // Same cadence: raise/resolve per-task block alarms for the floor.
   await syncBlockedTaskFlags(orgId)
