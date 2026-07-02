@@ -114,8 +114,9 @@ const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2
 // Inline "record receipt" against an approved PO — closes the loop by booking goods into stock and
 // advancing the PO's qtyReceived/status. 'qty' = simple per-line quantity; 'whitelabel' also needs
 // the batch code printed on the incoming FG. Managers only (receiving is manager-gated server-side).
-function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint }: {
+function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, onDone }: {
   po: Po; apiBase: string; mode: 'qty' | 'whitelabel'; reload: () => void; nameMap: Map<string, string>; hint?: string
+  onDone?: (msg: string) => void
 }) {
   const [qtys, setQtys] = useState<Record<number, string>>({})
   const [batches, setBatches] = useState<Record<number, string>>({})
@@ -137,7 +138,13 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint }: {
       ...(r.cost != null && r.cost >= 0 ? { cost: r.cost } : {}),
     }))
     setBusy(true)
-    try { await apiPost(`${apiBase}/${po._id}/receive`, { received: payload }); setQtys({}); setBatches({}); setCosts({}); reload() }
+    try {
+      const r = await apiPost<{ status?: string }>(`${apiBase}/${po._id}/receive`, { received: payload })
+      setQtys({}); setBatches({}); setCosts({})
+      const units = received.reduce((s, x) => s + x.qty, 0)
+      onDone?.(`${po.poNumber}: recorded ${units} unit${units === 1 ? '' : 's'} into stock${r.status === 'received' ? ' — PO fully received' : ''}.`)
+      reload()
+    }
     catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to receive.') }
     finally { setBusy(false) }
   }
@@ -154,9 +161,9 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint }: {
               <input type="number" min={0} placeholder="qty" value={qtys[idx] ?? ''}
                 onChange={e => setQtys(p => ({ ...p, [idx]: e.target.value }))}
                 className="w-16 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
-              <input type="number" min={0} step="0.01" placeholder={line.estUnitCost != null ? `est ${line.estUnitCost}` : 'actual ₹'}
+              <input type="number" min={0} step="0.01" placeholder="₹/unit"
                 value={costs[idx] ?? ''} onChange={e => setCosts(p => ({ ...p, [idx]: e.target.value }))}
-                title="Actual cost ₹/unit (updates the estimate)"
+                title="Actual cost ₹/unit"
                 className="w-24 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
             </div>
             {mode === 'whitelabel' && (Number(qtys[idx]) || 0) > 0 && (
@@ -201,6 +208,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
+  const [flash, setFlash] = useState<string | null>(null)   // transient success (e.g. receipt recorded)
 
   // Date filter — default to last 7 days.
   const [preset, setPreset] = useState<Preset>('7d')
@@ -259,7 +267,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
     const qty = Number(adhoc.qty)
     const cost = Number(adhoc.cost)
     if (!adhoc.vendorId || !adhoc.itemId || !(qty > 0)) { setAdhocErr(`Pick vendor, ${noun} and qty > 0.`); return }
-    if (!(cost > 0)) { setAdhocErr('Enter an estimated cost (₹/unit).'); return }
+    if (!(cost > 0)) { setAdhocErr('Enter a cost (₹/unit).'); return }
     setAdhocBusy(true)
     try {
       await apiPost(`${config.apiBase}/adhoc`, { vendorId: adhoc.vendorId, lines: [{ materialId: adhoc.itemId, qtyOrdered: qty, estUnitCost: cost, gstRate: Number(adhoc.gst) || 0 }] })
@@ -299,7 +307,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
       try { await apiPost(`${config.apiBase}/${poId}/approve`) }
       catch (e: unknown) {
         const msg = e instanceof Error ? e.message : ''
-        throw new Error(/price_required/.test(msg) ? 'Every line needs an estimated cost (₹/unit) before you can approve.' : msg)
+        throw new Error(/price_required/.test(msg) ? 'Every line needs a ₹/unit before you can approve.' : msg)
       }
       await load()
     }).catch(() => {})
@@ -329,6 +337,9 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
       {err && <p className="text-sm text-red-600">{err}</p>}
       {banner && (
         <div className="rounded-lg bg-purple-50 border border-purple-200 px-3 py-2 text-sm text-purple-800">{banner}</div>
+      )}
+      {flash && (
+        <div className="rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-800">✓ {flash}</div>
       )}
 
       {/* Generate drafts (raw + packing only) */}
@@ -361,7 +372,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
             <input type="number" min={1} placeholder={qtyLabel} value={adhoc.qty}
               onChange={e => setAdhoc(a => ({ ...a, qty: e.target.value }))}
               className="w-20 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
-            <input type="number" min={0} step="0.01" placeholder="Est. ₹/unit" value={adhoc.cost}
+            <input type="number" min={0} step="0.01" placeholder="₹/unit" value={adhoc.cost}
               onChange={e => setAdhoc(a => ({ ...a, cost: e.target.value }))}
               className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
             <input type="number" min={0} max={100} step="0.5" placeholder="GST %" value={adhoc.gst}
@@ -425,7 +436,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                   <thead><tr className="bg-gray-50 border-b border-gray-100">
                     <th className="text-left px-3 py-2 text-xs font-medium text-gray-500">{noun[0].toUpperCase() + noun.slice(1)}</th>
                     <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">Ordered</th>
-                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">Est. ₹/unit</th>
+                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">₹/unit</th>
                     <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">GST %</th>
                   </tr></thead>
                   <tbody>
@@ -463,7 +474,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
             ) : <p className="text-xs text-gray-400">No lines on this PO.</p>}
             {rows.length > 0 && (
               <p className="text-xs text-gray-600 text-right font-medium">
-                Est. total (incl. GST): {rupees(rows.reduce((s, l) => s + lineValue(l), 0))}
+                Total (incl. GST): {rupees(rows.reduce((s, l) => s + lineValue(l), 0))}
               </p>
             )}
 
@@ -490,7 +501,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                     <button onClick={() => approvePo(po._id)} disabled={busy === `approve:${po._id}` || !allPriced}
                       className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
                       {busy === `approve:${po._id}` ? 'Approving…' : 'Approve'}</button>
-                    {!allPriced && <p className="text-[11px] text-amber-600">Enter an estimated ₹/unit on every line to approve.</p>}
+                    {!allPriced && <p className="text-[11px] text-amber-600">Enter a ₹/unit on every line to approve.</p>}
                   </>
                 ) : po.status === 'draft' ? (
                   <button onClick={() => submitPo(po._id)} disabled={busy === `submit:${po._id}`}
@@ -517,7 +528,8 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 )}
                 {config.receiveMode && isApprover && (
                   <ReceivePanel po={po} apiBase={config.apiBase} mode={config.receiveMode}
-                    reload={load} nameMap={nameMap} hint={config.receiveHint} />
+                    reload={load} nameMap={nameMap} hint={config.receiveHint}
+                    onDone={m => { setFlash(m); window.setTimeout(() => setFlash(null), 6000) }} />
                 )}
               </div>
             )}
