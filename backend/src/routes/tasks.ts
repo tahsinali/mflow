@@ -70,23 +70,33 @@ export async function skillGateError(uid: string, taskType: string, fillMethod?:
 router.get('/availability', requireAuth, async (req, res) => {
   const ids = String(req.query.taskIds ?? '').split(',').map(s => s.trim()).filter(Boolean)
   if (!ids.length) return res.json({})
+  // Blend mix reports component availability via evaluateBlend (intermediate flours + additives);
+  // the packing tasks (MATERIAL_GATED) via evaluateTask. Same normalized shape either way.
   const tasks = await Task.find({
-    _id: { $in: ids }, orgId: res.locals.orgId, taskType: { $in: [...MATERIAL_GATED] },
+    _id: { $in: ids }, orgId: res.locals.orgId, taskType: { $in: [...MATERIAL_GATED, 'blender_blend_mix'] },
   }).select('jobId taskType').lean()
   const jobIds = [...new Set(tasks.map(t => String(t.jobId)))]
   const jobs = jobIds.length
-    ? await ProductionJob.find({ _id: { $in: jobIds } }).select('clientSku targetUnits grainVariety packSizeGrams productionMode').lean()
+    ? await ProductionJob.find({ _id: { $in: jobIds } }).select('clientSku targetUnits grainVariety packSizeGrams productionMode qty').lean()
     : []
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
   const out: Record<string, { maxUnits: number; remaining: number; blocked: boolean; shortages: unknown[] }> = {}
   for (const t of tasks) {
     const job = jobById.get(String(t.jobId))
     if (!job) continue
-    const a = await evaluateTask(res.locals.orgId, {
-      _id: job._id, clientSku: job.clientSku as string | null, targetUnits: job.targetUnits as number | null,
-      grainVariety: job.grainVariety as string | null, packSizeGrams: job.packSizeGrams as number | null,
-      productionMode: job.productionMode as string | null,
-    }, t.taskType as string)
+    let a: { maxUnits: number; remaining: number; shortages: unknown[] }
+    if (t.taskType === 'blender_blend_mix') {
+      const b = await evaluateBlend(res.locals.orgId, {
+        _id: job._id, grainVariety: job.grainVariety as string | null, qty: job.qty as number | null,
+      })
+      a = { maxUnits: b.maxKg, remaining: b.remaining, shortages: b.shortages }
+    } else {
+      a = await evaluateTask(res.locals.orgId, {
+        _id: job._id, clientSku: job.clientSku as string | null, targetUnits: job.targetUnits as number | null,
+        grainVariety: job.grainVariety as string | null, packSizeGrams: job.packSizeGrams as number | null,
+        productionMode: job.productionMode as string | null,
+      }, t.taskType as string)
+    }
     out[String(t._id)] = { maxUnits: a.maxUnits, remaining: a.remaining, blocked: a.maxUnits <= 0 && a.remaining > 0, shortages: a.shortages }
   }
   res.json(out)

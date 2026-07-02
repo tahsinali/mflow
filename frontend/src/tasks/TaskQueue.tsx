@@ -20,7 +20,9 @@ type Task = BaseTask & {
 // Only these task types fold into a consolidated per-variety run (miller/siever). Everything else
 // renders as a normal card — and only normal cards participate in the ribbon / frozen-order model.
 const MILL_TYPES = new Set(['miller_milling'])
-const GATED_PACKING = new Set(['packer_fill_pouches', 'packer_code_all_pouches'])
+// Task types whose live material availability is fetched + shown as an advisory shortage on the card:
+// the packing gates plus the blend mix (its intermediate-flour + additive components).
+const GATED_PACKING = new Set(['packer_fill_pouches', 'packer_code_all_pouches', 'blender_blend_mix'])
 const SIEVE_TYPES = new Set([
   'siever_sieve_setup',
   'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
