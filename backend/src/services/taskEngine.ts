@@ -16,6 +16,7 @@ import SystemFlag from '../models/SystemFlag'
 import { categoriesForTask, leftoverDelta } from './materials'
 import { recordProduction } from './finishedGoods'
 import ProductConfig from '../models/ProductConfig'
+import { drawIntermediateFefo } from './intermediateConsumption'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
@@ -346,6 +347,19 @@ async function applyCompletionEffects(
         await consumeDeclaredForRun(task.orgId, String(task.jobId), runKg, userId)
       }
     } catch (err) { console.error('[consumeDeclaredForRun:fill] non-fatal:', err) }
+    // Lot-level FEFO traceability draw: record which intermediate-flour SubLots this fill consumed.
+    // In-house only (repack/outsourced fills draw raw material, not the flour pool). Non-fatal +
+    // idempotent (drawIntermediateFefo guards on consumingJobId+reason).
+    try {
+      const j = await ProductionJob.findById(task.jobId).select('grainVariety packSizeGrams productionMode').lean() as
+        { grainVariety?: string; packSizeGrams?: number; productionMode?: string } | null
+      if (j?.grainVariety && j.packSizeGrams && j.productionMode !== 'repack' && j.productionMode !== 'outsourced') {
+        const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_fill_pouches' }).select('count').lean()
+        const units = tallies.reduce((s, t) => s + (Number(t.count) || 0), 0)
+        const filledKg = (units * Number(j.packSizeGrams)) / 1000
+        await drawIntermediateFefo(task.orgId, j.grainVariety, filledKg, String(task.jobId), 'fill_consumption', userId, String(task._id))
+      }
+    } catch (err) { console.error('[intermediate draw] non-fatal:', err) }
   }
 
   // (WS-2 #10) The dispatch task is removed: dispatch is now the Challan action. Job dispatch

@@ -45,6 +45,7 @@ import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
 import SubLot from '../models/SubLot'
 import { emitFlag } from './flags'
+import { drawIntermediateFefo } from './intermediateConsumption'
 
 export async function declaredLotsForJob(orgId: string, jobId: string): Promise<DeclaredLot[]> {
   const insp = await Task.findOne({ orgId, jobId, taskType: { $in: ['qm_grain_inspection', 'qm_incoming_goods_check'] } }).select('completionData').lean()
@@ -257,9 +258,11 @@ async function drawAdditiveFefo(orgId: string, rawMaterialId: string, required: 
 }
 
 // Assembly-blend consumption — fires when a blender_blend_mix task completes. The blend OUTPUT (this
-// job's sub-lots × kgPerDrum) drives how much of each component is drawn. INTERMEDIATE components are
-// derived in computeStock (no ledger); here we only debit ADDITIVE components from raw stock, FEFO.
-// Idempotent: one raw-ledger debit hook per job (matches consumeInHouseMilling).
+// job's sub-lots × kgPerDrum) drives how much of each component is drawn. ADDITIVE components are
+// debited from raw stock, FEFO (RawMaterialLedger, idempotent per job below). INTERMEDIATE components
+// are still derived in aggregate by computeStock — here we additionally record a lot-level FEFO trace
+// (SubLotLedger, reason 'blend_intermediate') for which producing-variety SubLots were drawn; that draw
+// has its own idempotency guard (drawIntermediateFefo), independent of the additive guard below.
 export async function consumeBlend(orgId: string, jobId: string, userId: string): Promise<void> {
   const already = await RawMaterialLedger.exists({ orgId, jobId, reason: 'consumption' })
   if (already) return
@@ -277,12 +280,18 @@ export async function consumeBlend(orgId: string, jobId: string, userId: string)
   if (outputKg <= 0) return
 
   for (const c of recipe) {
-    if (c.kind !== 'additive') continue // intermediate draw is derived in computeStock
+    if (c.fraction <= 0) continue
     const required = outputKg * c.fraction
     if (required <= 0) continue
-    const shortfall = await drawAdditiveFefo(orgId, c.ref, required, jobId, userId)
-    if (shortfall > 0) {
-      await flagDiscrepancy(orgId, jobId, userId, `Blend additive ${c.ref}: short by ${shortfall.toFixed(2)} kg — open lots were insufficient.`)
+    if (c.kind === 'additive') {
+      const shortfall = await drawAdditiveFefo(orgId, c.ref, required, jobId, userId)
+      if (shortfall > 0) {
+        await flagDiscrepancy(orgId, jobId, userId, `Blend additive ${c.ref}: short by ${shortfall.toFixed(2)} kg — open lots were insufficient.`)
+      }
+    } else if (c.kind === 'intermediate') {
+      // Lot-level traceability: record which producing-variety SubLots this blend's component drew.
+      // (computeStock still derives the aggregate intermediate consumption; this is the trace layer.)
+      await drawIntermediateFefo(orgId, c.ref, required, jobId, 'blend_intermediate', userId)
     }
   }
 }
