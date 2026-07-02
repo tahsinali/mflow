@@ -59,8 +59,12 @@ export async function committedFlourKg(orgId: string, variety: string, exceptJob
   const fills = await Task.find({ orgId, taskType: 'packer_fill_pouches', status: 'in_progress' }).select('jobId').lean()
   const jobIds = fills.map(f => String(f.jobId)).filter(id => id !== exceptJobId)
   if (!jobIds.length) return 0
-  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId, grainVariety: variety })
-    .select('_id targetUnits packSizeGrams').lean()
+  // Only in-house jobs draw from the intermediate flour pool; repack/outsourced fills pull from raw
+  // material (see evaluateTask's branch), so their commitments must NOT deflate flour availability.
+  const jobs = await ProductionJob.find({
+    _id: { $in: jobIds }, orgId, grainVariety: variety,
+    productionMode: { $nin: ['repack', 'outsourced'] },
+  }).select('_id targetUnits packSizeGrams').lean()
   let committed = 0
   for (const j of jobs) {
     const tallies = await PackTally.find({ orgId, jobId: j._id, taskType: 'packer_fill_pouches' }).select('count').lean()
