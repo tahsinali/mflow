@@ -18,10 +18,13 @@ test('flour sieve-prep merged into one Sieve Setup; sample print+photo merged in
   assert.deepEqual(run.dependsOn, ['siever_sieve_setup'], 'sieve run now depends directly on sieve setup')
   // Post-run clean is untouched (it follows the run).
   assert.ok(types.includes('siever_clean_sieve_post_run'))
-  // The upload-photo task was folded into print-sample; review depends directly on it.
+  // The upload-photo task was folded into print-sample.
   assert.ok(!types.includes('packer_upload_sample_photo'), 'upload-photo task should be merged away')
-  const review = flourWorkflow.find(t => t.taskType === 'qm_review_batch_code_photo')!
-  assert.deepEqual(review.dependsOn, ['packer_print_sample_pouches'])
+  // W3: the QM photo-REVIEW task is folded away too — Apply Batch Code follows the sample print
+  // directly (QM sign-off is now a required checkbox on that card).
+  assert.ok(!types.includes('qm_review_batch_code_photo'), 'photo-review task should be folded away')
+  const code = flourWorkflow.find(t => t.taskType === 'packer_code_all_pouches')!
+  assert.deepEqual(code.dependsOn, ['packer_print_sample_pouches'])
 })
 
 test('#7: metal detection merged into the QC Gate (no standalone task; gate follows sealing)', () => {
@@ -41,7 +44,7 @@ test('repack = incoming QC (root) + full packing line (incl. fill); no inventory
     [
       'qm_incoming_goods_check',
       'qm_release_batch_code',
-      'packer_print_sample_pouches', 'qm_review_batch_code_photo',
+      'packer_print_sample_pouches',
       'packer_code_all_pouches', 'packer_apply_labels', 'packer_fill_pouches', 'packer_seal_pouches',
       'qm_qc_gate_2', 'packer_box_and_carton',  // #7: metal detection merged into the QC Gate (no standalone task)
     ],

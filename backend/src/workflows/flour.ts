@@ -44,8 +44,10 @@ export const flourWorkflow: TaskTemplate[] = [
   // Print the sample pouch AND photograph it for QM review — one packer step (the upload-photo task
   // was merged in: same packer, back-to-back, both were tap-done with no data between them).
   { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print & Photograph Sample', stage: 'packing' },
-  { taskType: 'qm_review_batch_code_photo', roleRequired: 'quality_manager', sequence: 21, dependsOn: ['packer_print_sample_pouches'], displayName: 'Review Batch Code Photo', stage: 'packing' },
-  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_review_batch_code_photo'], displayName: 'Apply Batch Code', stage: 'packing' },
+  // W3: the separate QM photo-review task (qm_review_batch_code_photo) is REMOVED — its sign-off is now
+  // a required "QM approved" checkbox on the Apply Batch Code card. So coding follows the sample print
+  // directly. (In-flight jobs created before this keep their own review task; its handler stays registered.)
+  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['packer_print_sample_pouches'], displayName: 'Apply Batch Code', stage: 'packing' },
   // Stickering: apply product labels to the pouches. CONDITIONAL — included for every job EXCEPT
   // printed-pouch jobs (those are pre-printed; the code goes straight on them). createTasksForJob
   // drops this task when the SKU's BOM uses a printed_pouch; fill's dep on it is then silently
