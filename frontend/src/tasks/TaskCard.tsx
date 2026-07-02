@@ -128,6 +128,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
     : lateness === 'late' ? '#fffbeb'                          // amber-50: late
     : '#fff'                                                   // white: not started / on-time
   const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
+  const fmtDateTime = (d?: string) => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
   // Packing/dispatch tasks are unit-based (pouches/jars), not kg — show "N units of <product> · <size> g".
   const isPackTask = PACK_TASK_TYPES.has(task.taskType)
   // Client name intentionally omitted — the SKU short label (e.g. "NOICE Sharbati") already carries
@@ -200,7 +201,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
       // block. Completion is the ONLY time a card moves. Terminal step dwells longer for the challan prompt.
       setPhase('done')
       onCompletingChange?.(1)  // pause the parent's 30s poll so it can't yank the card mid-dwell
-      const dwell = isTerminal ? 4200 : 3200
+      const dwell = 1200   // completed card holds "Task Completed" briefly, then collapses (was 3.2s/4.2s)
       setTimeout(() => setPhase('removing'), dwell)
       setTimeout(() => { onCompletingChange?.(-1); onComplete(task.jobId?._id) }, dwell + 480)
     } catch (err) {
@@ -285,6 +286,9 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
                   <button onClick={onReopen} className="text-xs font-medium text-blue-600">Reopen</button>
                 )}
               </span>
+              {task.completedAt && (
+                <p className="text-[11px] text-gray-500 mt-0.5">Completed {fmtDateTime(task.completedAt)}</p>
+              )}
               {/* #2: terminal cartoning lands here like any task; the challan handoff is a trimmed line. */}
               {isTerminal && (
                 <p className="text-[11px] font-medium text-blue-800 mt-1">→ Hand to supervisor for the Challan</p>

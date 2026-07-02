@@ -14,8 +14,14 @@ export default function BatchCodeInfo({ job }: { job: Task['jobId'] }) {
   if (!code && !packing && !expiry && mrp == null) return null
 
   const pill = 'text-[11px] text-gray-600 bg-white rounded-md px-2 py-1 shadow-sm'
+  const sku = job?.skuShortLabel || job?.product
   return (
     <div className="space-y-1.5">
+      {(sku || job?.clientSku) && (
+        <p className="text-[11px] font-semibold text-gray-800 bg-white rounded-md px-2 py-1 shadow-sm">
+          {sku}{job?.clientSku ? ` · ${job.clientSku}` : ''}
+        </p>
+      )}
       {code && <p className="text-[11px] text-gray-500 bg-white rounded-md px-2 py-1 shadow-sm">Code to apply: <b className="text-gray-800">{code}</b></p>}
       {(packing || expiry || mrp != null) && (
         <div className="flex flex-wrap gap-1.5">
