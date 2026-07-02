@@ -248,7 +248,7 @@ export default function MaterialsView() {
                     {m.size && <span className="ml-1 text-xs text-gray-400">{m.size}</span>}
                   </td>
                   <td className="px-4 py-3 text-gray-600 capitalize">{m.category}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-gray-900">{m.onHand}</td>
+                  <td className={`px-4 py-3 text-right tabular-nums ${m.onHand < 0 ? 'text-red-600 font-semibold' : 'text-gray-900'}`}>{m.onHand}</td>
                   <td className="px-4 py-3 text-gray-500">{m.unit}</td>
                   <td className="px-4 py-3">
                     <StatusPill status={m.status} />

@@ -65,7 +65,7 @@ export default function StockView() {
                 : <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-700">covered</span>}
             </div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-bold">{Math.round(s.onHand)}</span><span className="text-xs text-gray-400">kg on hand</span>
+              <span className={`text-2xl font-bold ${s.onHand < 0 ? 'text-red-600' : ''}`}>{Math.round(s.onHand)}</span><span className="text-xs text-gray-400">kg on hand</span>
             </div>
             <p className="text-[11px] text-gray-400 mt-0.5">produced {Math.round(s.produced)} · packed {Math.round(s.consumed)} · adj {Math.round(s.adjustments)}{proj && proj.minStockKg > 0 ? ` · min ${Math.round(proj.minStockKg)} kg` : ''}</p>
             {proj?.points?.length > 0 && (

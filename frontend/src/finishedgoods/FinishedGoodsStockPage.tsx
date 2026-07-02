@@ -74,7 +74,7 @@ export default function FinishedGoodsStockPage() {
                 </p>
               </div>
               <div className="text-right shrink-0 ml-2">
-                <p className="text-lg font-bold leading-none">{l.onHand}</p>
+                <p className={`text-lg font-bold leading-none ${l.onHand < 0 ? 'text-red-600' : ''}`}>{l.onHand}</p>
                 <p className="text-[11px] text-gray-400">{inr(l.value)}</p>
               </div>
             </div>

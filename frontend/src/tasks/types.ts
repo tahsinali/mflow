@@ -29,6 +29,17 @@ export interface Task {
   completionData: Record<string, unknown>
 }
 
+// Live material-availability snapshot for a gated packing task (`/tasks/availability`). `blocked` and
+// `shortages` are advisory only — a shortage never disables the start/complete action; the UI just
+// warns (amber banner) and lets the worker proceed (backend allows the over-draw and alarms it).
+export interface TaskShortage {
+  kind: 'packing' | 'flour' | 'grain'; refId: string; name: string
+  required: number; onHand: number; deficit: number
+}
+export interface TaskAvailability {
+  maxUnits: number; remaining: number; blocked: boolean; shortages: TaskShortage[]
+}
+
 export interface TaskFormProps {
   task: Task
   onSubmit: (completionData: Record<string, unknown>) => void

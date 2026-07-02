@@ -141,7 +141,7 @@ export default function RawMaterialsStockPage() {
               <p className="text-[11px] text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold}</p>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-lg font-bold">{Math.round(m.onHand)}</span>
+              <span className={`text-lg font-bold ${m.onHand < 0 ? 'text-red-600' : ''}`}>{Math.round(m.onHand)}</span>
               <span className="text-xs text-gray-400">{m.unit}</span>
               <StatusPill status={m.status} />
             </div>

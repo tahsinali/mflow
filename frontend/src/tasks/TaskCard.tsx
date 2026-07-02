@@ -9,7 +9,7 @@ import HelpButton from './HelpButton'
 import { fmtWeight } from '../lib/format'
 import { varietyStyle } from './varietyStyle'
 import FillMethodBadge from './FillMethodBadge'
-import type { Task } from './types'
+import type { Task, TaskAvailability } from './types'
 
 // Batch-code action steps (post-release): the packer/QM need the released code + label details
 // (packing date, expiry, MRP) to apply to the sample, photograph for approval, then mass-code.
@@ -75,7 +75,7 @@ const SKILL_GATE_LABEL: Record<string, string> = {
 // `onComplete` runs after a task is completed (callers may animate the card away). `onStart` runs
 // after a task is *started* — it must be a plain refetch, NOT the completion animation. When omitted
 // it falls back to `onComplete` (fine for the non-merged queue, where onComplete is just a refetch).
-export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds, targetOverride, reopenable = false, onReopen, onCompletingChange, initialExpanded = false }: { task: Task; onComplete: (jobId?: string) => void; onStart?: (jobId?: string) => void; merged?: boolean; mergedJobIds?: string[]; targetOverride?: number; reopenable?: boolean; onReopen?: () => void; onCompletingChange?: (delta: number) => void; initialExpanded?: boolean }) {
+export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds, targetOverride, reopenable = false, onReopen, onCompletingChange, initialExpanded = false, avail }: { task: Task; onComplete: (jobId?: string) => void; onStart?: (jobId?: string) => void; merged?: boolean; mergedJobIds?: string[]; targetOverride?: number; reopenable?: boolean; onReopen?: () => void; onCompletingChange?: (delta: number) => void; initialExpanded?: boolean; avail?: TaskAvailability }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [startErr, setStartErr] = useState<string | null>(null)
@@ -305,6 +305,14 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
       {!reopenable && task.taskType === 'packer_fill_pouches' && job?.grainVariety && (
         <PackerStockBar grainVariety={job.grainVariety} />
       )}
+
+      {/* Advisory only — shortage never blocks start/complete; the backend allows the over-draw and
+          alarms it (negative_stock sweep). Shown whenever `/tasks/availability` reports short inputs. */}
+      {!reopenable && avail?.shortages?.length ? (
+        <div className="text-xs bg-amber-50 text-amber-800 rounded px-2 py-1 mt-2 mb-1">
+          ⚠ Short: {avail.shortages.map(s => `${s.name} (−${Math.round(s.deficit)})`).join(', ')} — you can proceed; stock will go negative and be flagged.
+        </div>
+      ) : null}
 
       {!reopenable && expanded && (
         <div className="mt-4 space-y-2">
