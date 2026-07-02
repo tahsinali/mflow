@@ -1,0 +1,36 @@
+import { test } from 'vitest'
+import assert from 'assert'
+import { monthLetter, parseBatchDate, noiceBatchCode, suggestBatchCode } from './services/batchCode'
+
+test('monthLetter maps Jan..Dec to A..L', () => {
+  assert.equal(monthLetter(1), 'A')
+  assert.equal(monthLetter(6), 'F')  // June
+  assert.equal(monthLetter(12), 'L')
+  assert.equal(monthLetter(0), '')
+  assert.equal(monthLetter(13), '')
+})
+
+test('parseBatchDate reads a plain calendar date', () => {
+  assert.deepEqual(parseBatchDate('2026-06-27'), { year: 2026, month: 6, day: 27 })
+  assert.deepEqual(parseBatchDate('2026-06-27T10:00:00.000Z'), { year: 2026, month: 6, day: 27 })
+  assert.equal(parseBatchDate(''), null)
+  assert.equal(parseBatchDate(null), null)
+})
+
+test('NOICE batch code matches the PDF examples (27 Jun 2026)', () => {
+  const d = { year: 2026, month: 6, day: 27 }
+  assert.equal(noiceBatchCode(d, '01'), 'RFB27F2601') // Sharbati 400g
+  assert.equal(noiceBatchCode(d, '02'), 'RFB27F2602') // Sharbati 1kg
+  assert.equal(noiceBatchCode(d, '03'), 'RFB27F2603') // Sharbati 5kg
+})
+
+test('NOICE pads day and year to 2 digits', () => {
+  assert.equal(noiceBatchCode({ year: 2026, month: 1, day: 5 }, '01'), 'RFB05A2601')
+})
+
+test('suggestBatchCode: NOICE composes; Mill Story shelved (null); no date -> null', () => {
+  const d = { year: 2026, month: 6, day: 27 }
+  assert.equal(suggestBatchCode({ kind: 'noice', skuCode: '01' }, d), 'RFB27F2601')
+  assert.equal(suggestBatchCode({ kind: 'millstory', productCode: 'RGI' }, d), null) // format pending
+  assert.equal(suggestBatchCode({ kind: 'noice', skuCode: '01' }, null), null)       // date blank
+})
