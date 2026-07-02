@@ -2,6 +2,7 @@ import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
 import MillRun from '../models/MillRun'
 import SubLot from '../models/SubLot'
+import SubLotLedger from '../models/SubLotLedger'
 import Challan from '../models/Challan'
 import MaterialLedger from '../models/MaterialLedger'
 import RawMaterialLedger from '../models/RawMaterialLedger'
@@ -26,6 +27,15 @@ export interface TraceGrainLot {
 export interface TraceWhiteLabelSource {
   batchCode: string | null; vendorName: string | null; receivedAt: Date | null; units: number
 }
+export interface TraceFlourDraw {
+  subLotId: string; variety: string; kg: number; reason: string
+}
+export interface TraceFlourDrawnFrom extends TraceFlourDraw {
+  producingJobId: string
+}
+export interface TraceFlourDrawnBy extends TraceFlourDraw {
+  consumingJobId: string
+}
 export interface TraceResult {
   company: TraceCompany
   job: any
@@ -37,6 +47,8 @@ export interface TraceResult {
   materialUsage: any[]
   flags: { system: any[]; stockVariety: any[] }
   dispatch: any | null
+  flourDrawnFrom: TraceFlourDrawnFrom[]
+  flourDrawnBy: TraceFlourDrawnBy[]
 }
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -52,7 +64,7 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   if (!job) return null
   const jobId = job._id
 
-  const [tasks, millRuns, subLots, challan, ledger, rawConsumption, fgDispatchedRows, systemFlags, org] = await Promise.all([
+  const [tasks, millRuns, subLots, challan, ledger, rawConsumption, fgDispatchedRows, systemFlags, org, drawnFromRows, drawnByRows] = await Promise.all([
     Task.find({ orgId, jobId }).sort({ sequence: 1 }).lean(),
     MillRun.find({ orgId, jobId }).sort({ createdAt: 1 }).lean(),
     SubLot.find({ orgId, jobId }).sort({ index: 1 }).lean(),
@@ -66,6 +78,10 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     // payload.jobId is stored as a string by some emitters, ObjectId by others — match both.
     SystemFlag.find({ orgId, $or: [{ 'payload.jobId': jobId }, { 'payload.jobId': String(jobId) }] }).sort({ createdAt: 1 }).lean(),
     Organization.findOne({ slug: orgId }).lean() as any,
+    // Cross-job flour draw, backward leg: SubLots this job consumed from other jobs' output.
+    SubLotLedger.find({ orgId, consumingJobId: jobId }).sort({ createdAt: 1 }).lean(),
+    // Cross-job flour draw, forward leg: SubLots this job produced that other jobs drew.
+    SubLotLedger.find({ orgId, producingJobId: jobId }).sort({ createdAt: 1 }).lean(),
   ])
 
   // Group consumption by physical lot (kg = −Σdelta) and join GrainLot for the receipt provenance.
@@ -133,5 +149,11 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     materialUsage: ledger,
     flags: { system: systemFlags, stockVariety },
     dispatch,
+    flourDrawnFrom: (drawnFromRows as any[]).map(r => ({
+      subLotId: String(r.subLotId), producingJobId: String(r.producingJobId), variety: r.variety, kg: r.kg, reason: r.reason,
+    })),
+    flourDrawnBy: (drawnByRows as any[]).map(r => ({
+      subLotId: String(r.subLotId), consumingJobId: String(r.consumingJobId), variety: r.variety, kg: r.kg, reason: r.reason,
+    })),
   }
 }
