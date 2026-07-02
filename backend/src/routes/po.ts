@@ -34,6 +34,14 @@ function rawLine(l: any) {
   return { clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null }
 }
 
+// The run's display name: every member PO number joined ("PO-A + PO-B + PO-C"). A run-of-one keeps
+// its single number. The per-PO numbers survive on sourcePos/sourceAllocations for the dispatch
+// split and GRN match, so this is a label only.
+function runPoNumber(sourcePos: { poNumber?: string | null }[]): string | undefined {
+  const nums = sourcePos.map(s => s.poNumber).filter(Boolean) as string[]
+  return nums.length ? nums.join(' + ') : undefined
+}
+
 // Resolve aggregated raw lines into determined production lines (the run's top-level `lines`).
 async function determineLines(orgId: string, clientGstin: string, clientName: string, aggregated: any[]) {
   const lines = []
@@ -113,7 +121,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       })
       const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
       const lines = await determineLines(orgId, parsed.clientGstin, parsed.clientName, aggregated)
-      run.set({ sourcePos, lines })
+      run.set({ sourcePos, lines, poNumber: runPoNumber(sourcePos) })
       run.markModified('sourcePos'); run.markModified('lines')
       await run.save()
       return res.json(run)
@@ -164,7 +172,7 @@ router.post('/upload', requireAuth, async (req, res) => {
     // Dates are no longer parsed — the manager enters PO-expiry + dispatch-target in review.
     // Rush is unknown until then, so it stays false here and is recomputed on the date PATCH.
     const draft = await PoDraft.create({
-      orgId, contentHash, poNumber: parsed.poNumber, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
+      orgId, contentHash, poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
       parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : undefined,
       sourcePos, rush: false, lines, createdBy: res.locals.uid,
     })

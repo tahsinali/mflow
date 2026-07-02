@@ -37,6 +37,7 @@ describe('PO run — add another PO at upload (#run)', () => {
     expect(r1.status).toBe(200)
     const runId = r1.body._id
     expect(r1.body.sourcePos).toHaveLength(1)
+    expect(r1.body.poNumber).toBe('P1')   // run-of-one keeps its single number
 
     parseMock.mockResolvedValueOnce(parsedPo({
       poNumber: 'P2',
@@ -48,6 +49,7 @@ describe('PO run — add another PO at upload (#run)', () => {
     const r2 = await as(pm(org)).post('/api/po/upload').send({ dataBase64: 'bWVyZ2UtYg==', runId })
     expect(r2.status).toBe(200)
     expect(r2.body.sourcePos).toHaveLength(2)
+    expect(r2.body.poNumber).toBe('P1 + P2')   // combined run names every member PO
     const bySku = Object.fromEntries((r2.body.lines as any[]).map(l => [l.clientSku, l.qty]))
     expect(bySku['SH-1KG']).toBe(160)   // 100 + 60, produced once
     expect(bySku['SATTU-500G']).toBe(20)
