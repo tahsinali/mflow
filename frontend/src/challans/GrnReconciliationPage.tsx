@@ -42,6 +42,7 @@ export default function GrnReconciliationPage() {
         const j = JSON.parse(msg)
         if (j.error === 'po_mismatch') msg = `PO mismatch — GRN names ${j.grnPo}, challan is for ${(j.challanPos ?? []).join(', ') || '—'}`
         else if (j.error === 'duplicate_grn') msg = 'That GRN file is already on this challan.'
+        else if (j.error === 'grn_exists') msg = 'This PO already has a GRN — only one GRN per PO is allowed.'
       } catch { /* non-JSON */ }
       setErr(msg)
     } finally { setBusyId(null) }
@@ -77,12 +78,16 @@ export default function GrnReconciliationPage() {
                 <td className={`${td} text-gray-500`}>{dateVal(r.dispatchedAt)}</td>
                 <td className={`${td} text-right tabular-nums`}>{inr(r.dispatchedValue)}</td>
                 <td className={td}>
-                  <label className="text-blue-600 cursor-pointer font-medium">
-                    {busyId === r._id ? '…' : r.grnUploaded ? 'Add another' : 'Upload GRN'}
-                    <input type="file" accept="application/pdf" className="hidden" disabled={busyId === r._id}
-                      onChange={e => { const f = e.target.files?.[0]; if (f) upload(r, f) }} />
-                  </label>
-                  {r.grnCount > 0 && <span className="text-gray-400"> · {r.grnCount} GRN{r.grnCount > 1 ? 's' : ''}</span>}
+                  {r.grnUploaded ? (
+                    // One GRN per PO — once uploaded, no more.
+                    <span className="text-green-700 font-medium">✓ GRN uploaded</span>
+                  ) : (
+                    <label className="text-blue-600 cursor-pointer font-medium">
+                      {busyId === r._id ? '…' : 'Upload GRN'}
+                      <input type="file" accept="application/pdf" className="hidden" disabled={busyId === r._id}
+                        onChange={e => { const f = e.target.files?.[0]; if (f) upload(r, f) }} />
+                    </label>
+                  )}
                 </td>
                 <td className={`${td} text-right tabular-nums`}>{inr(r.grnValue)}</td>
                 <td className={`${td} text-right tabular-nums font-medium ${r.discrepancy ? 'text-red-600' : 'text-gray-400'}`}>

@@ -326,6 +326,9 @@ router.post('/:id/grn', requireAuth, async (req, res) => {
   if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
   const dataBase64 = String(req.body?.dataBase64 ?? '')
   if (!dataBase64) return res.status(400).json({ error: 'no_file' })
+  // One GRN per PO / challan — reject a second upload (a challan is now one PO).
+  const priorGrns = (c.get('grns') as any[] | undefined) ?? []
+  if (priorGrns.length > 0 || (c.get('grn') as any)?.uploadedAt) return res.status(400).json({ error: 'grn_exists' })
   try {
     const fileHash = pdfHash(dataBase64)
     const parsed = await parseGrnPdf(dataBase64)
