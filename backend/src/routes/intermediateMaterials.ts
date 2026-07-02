@@ -7,7 +7,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { recordInwarding } from '../services/rawInwarding'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines } from '../services/materialPoLifecycle'
 
 // Purchase-order flow for INTERMEDIATE goods — the non-grain bulk materials we buy in and pack
 // in-house (e.g. haldi). These live in the same RawMaterial collection as raw materials, so PO
@@ -28,16 +28,13 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const vendorId = String(req.body?.vendorId || '')
-    const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : []
-    const lines = rawLines
-      .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
-      .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+    const lines = parsePoLines(req.body?.lines)
     if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
     const vendor = await Vendor.findOne({ _id: vendorId, orgId }).lean()
     if (!vendor) return res.status(400).json({ error: 'invalid_value' })
-    const found = await findNonGrain(orgId, lines.map((l: { materialId: string }) => l.materialId))
+    const found = await findNonGrain(orgId, lines.map(l => l.materialId))
     const ok = new Set(found.map(m => String(m._id)))
-    if (lines.some((l: { materialId: string }) => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+    if (lines.some(l => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
     const po = await MaterialPO.create({ orgId, vendorId, kind: 'intermediate', createdBy: res.locals.uid,
       createdByName: res.locals.displayName || '', status: 'draft', poNumber: `IM-${Date.now()}`, lines })
     res.json({ id: po._id })
@@ -66,13 +63,11 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
     if (!po || (status !== 'draft' && status !== 'pending_approval')) return res.status(409).json({ error: 'intermediate_po_locked' })
     if (status === 'pending_approval' && !isApprover(res)) return res.status(403).json({ error: 'forbidden' })
     if (Array.isArray(req.body.lines)) {
-      const lines = req.body.lines
-        .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
-        .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+      const lines = parsePoLines(req.body.lines)
       // IDOR guard: every line must reference a non-grain RawMaterial in the caller's org.
-      const found = await findNonGrain(res.locals.orgId, lines.map((l: { materialId: string }) => l.materialId))
+      const found = await findNonGrain(res.locals.orgId, lines.map(l => l.materialId))
       const ok = new Set(found.map(m => String(m._id)))
-      if (lines.some((l: { materialId: string }) => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+      if (lines.some(l => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
       po.set('lines', lines)
     }
     await po.save()
@@ -87,7 +82,7 @@ router.post('/po/:id/submit', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await submitPoByKind(res, 'intermediate', req.params.id)
-    if ('error' in r) return res.status(409).json({ error: 'intermediate_po_not_submittable' })
+    if ('error' in r) return res.status(r.error === 'price_required' ? 400 : 409).json({ error: r.error === 'price_required' ? 'price_required' : 'intermediate_po_not_submittable' })
     res.json(r)
   } catch (err) {
     console.error('[intermediate po submit]', err)
@@ -99,7 +94,7 @@ router.post('/po/:id/approve', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await approvePoByKind(res, 'intermediate', req.params.id)
-    if ('error' in r) return res.status(409).json({ error: 'intermediate_po_not_approvable' })
+    if ('error' in r) return res.status(r.error === 'price_required' ? 400 : 409).json({ error: r.error === 'price_required' ? 'price_required' : 'intermediate_po_not_approvable' })
     res.json(r)
   } catch (err) {
     console.error('[intermediate po approve]', err)
@@ -118,16 +113,23 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       return res.status(409).json({ error: 'intermediate_po_not_receivable' })
     const lines = po.get('lines') as any[]
     const valid = (Array.isArray(req.body?.received) ? req.body.received : [])
-      .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0) }))
+      .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0),
+        cost: r.cost != null && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0 ? Number(r.cost) : undefined }))
       .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
     if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
     for (const r of valid) {
       await recordInwarding({ orgId, createdBy: res.locals.uid,
-        rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty,
+        rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty, unitCost: r.cost,
         poId: String(po._id), lineIndex: r.index })
     }
-    const updated = await MaterialPO.findOne({ _id: po._id, orgId }).select('status').lean()
-    res.json({ status: (updated as any)?.status })
+    const fresh = await MaterialPO.findOne({ _id: po._id, orgId })
+    if (fresh) {
+      const fl = fresh.get('lines') as any[]
+      let dirty = false
+      for (const r of valid) if (r.cost != null && fl[r.index]) { fl[r.index].unitCost = r.cost; dirty = true }
+      if (dirty) await fresh.save()
+    }
+    res.json({ status: fresh ? fresh.get('status') : undefined })
   } catch (err: any) {
     if (err?.message === 'po_not_receivable') return res.status(409).json({ error: 'intermediate_po_not_receivable' })
     console.error('[intermediate po receive]', err)

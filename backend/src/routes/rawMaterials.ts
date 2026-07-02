@@ -13,7 +13,7 @@ import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/m
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines } from '../services/materialPoLifecycle'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -173,13 +173,16 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
       qty: suggestOrderQty(m.parLevel ?? 0, onHand[String(m._id)] ?? 0, m.orderMultiple ?? 1),
     })).filter(x => x.qty > 0)
     const grouped = groupLowByVendor(low)
+    // Seed the estimated cost from each material's standard cost so low-stock drafts arrive pre-priced.
+    const costOf = new Map(materials.map(m => [String(m._id), m.unitCost]))
     const created: string[] = []
     let seq = 0
     for (const [vendorId, lines] of Object.entries(grouped)) {
       const po = await MaterialPO.create({
         orgId, vendorId, kind: 'raw', createdBy: res.locals.uid, createdByName: res.locals.displayName || '', status: 'draft',
         poNumber: `RM-${Date.now()}-${++seq}`,
-        lines: lines.map(l => ({ materialId: l.materialId, qtyOrdered: l.qty })),
+        lines: lines.map(l => ({ materialId: l.materialId, qtyOrdered: l.qty,
+          ...(Number(costOf.get(l.materialId)) > 0 ? { estUnitCost: Number(costOf.get(l.materialId)) } : {}) })),
       })
       created.push(String(po._id))
     }
@@ -196,16 +199,13 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const vendorId = String(req.body?.vendorId || '')
-    const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : []
-    const lines = rawLines
-      .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
-      .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+    const lines = parsePoLines(req.body?.lines)
     if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
     const vendor = await Vendor.findOne({ _id: vendorId, orgId }).lean()
     if (!vendor) return res.status(400).json({ error: 'invalid_value' })
-    const found = await RawMaterial.find({ _id: { $in: lines.map((l: any) => l.materialId) }, orgId }).select('_id').lean()
+    const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId }).select('_id').lean()
     const ok = new Set(found.map(m => String(m._id)))
-    if (lines.some((l: { materialId: string; qtyOrdered: number }) => !ok.has(l.materialId)))
+    if (lines.some(l => !ok.has(l.materialId)))
       return res.status(400).json({ error: 'invalid_value' })
     const po = await MaterialPO.create({ orgId, vendorId, kind: 'raw', createdBy: res.locals.uid,
       createdByName: res.locals.displayName || '', status: 'draft', poNumber: `RM-${Date.now()}`, lines })
@@ -263,14 +263,12 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
     if (!po || (status !== 'draft' && status !== 'pending_approval')) return res.status(409).json({ error: 'raw_po_locked' })
     if (status === 'pending_approval' && !isApprover(res)) return res.status(403).json({ error: 'forbidden' })
     if (Array.isArray(req.body.lines)) {
-      const lines = req.body.lines
-        .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
-        .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+      const lines = parsePoLines(req.body.lines)
       // IDOR guard: every line must reference a RawMaterial in the caller's org — a PATCH must not
       // be able to inject another tenant's materialId (which the PDF would then resolve + disclose).
-      const found = await RawMaterial.find({ _id: { $in: lines.map((l: { materialId: string }) => l.materialId) }, orgId: res.locals.orgId }).select('_id').lean()
+      const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId: res.locals.orgId }).select('_id').lean()
       const ok = new Set(found.map(m => String(m._id)))
-      if (lines.some((l: { materialId: string }) => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+      if (lines.some(l => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
       po.set('lines', lines)
     }
     await po.save()
@@ -286,7 +284,7 @@ router.post('/po/:id/submit', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await submitPoByKind(res, 'raw', req.params.id)
-    if ('error' in r) return res.status(409).json({ error: 'raw_po_not_submittable' })
+    if ('error' in r) return res.status(r.error === 'price_required' ? 400 : 409).json({ error: r.error === 'price_required' ? 'price_required' : 'raw_po_not_submittable' })
     res.json(r)
   } catch (err) {
     console.error('[raw po submit]', err)
@@ -298,7 +296,7 @@ router.post('/po/:id/approve', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await approvePoByKind(res, 'raw', req.params.id)
-    if ('error' in r) return res.status(409).json({ error: 'raw_po_not_approvable' })
+    if ('error' in r) return res.status(r.error === 'price_required' ? 400 : 409).json({ error: r.error === 'price_required' ? 'price_required' : 'raw_po_not_approvable' })
     res.json(r)
   } catch (err) {
     console.error('[raw po approve]', err)
@@ -317,16 +315,24 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       return res.status(409).json({ error: 'raw_po_not_receivable' })
     const lines = po.get('lines') as any[]
     const valid = (Array.isArray(req.body?.received) ? req.body.received : [])
-      .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0) }))
+      .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0),
+        cost: r.cost != null && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0 ? Number(r.cost) : undefined }))
       .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
     if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
     for (const r of valid) {
       await recordInwarding({ orgId, createdBy: res.locals.uid,
-        rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty,
+        rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty, unitCost: r.cost,
         poId: String(po._id), lineIndex: r.index })
     }
-    const updated = await MaterialPO.findOne({ _id: po._id, orgId }).select('status').lean()
-    res.json({ status: (updated as any)?.status })
+    // Persist the actual cost onto the PO line (recordInwarding advanced qty/status but not line cost).
+    const fresh = await MaterialPO.findOne({ _id: po._id, orgId })
+    if (fresh) {
+      const fl = fresh.get('lines') as any[]
+      let dirty = false
+      for (const r of valid) if (r.cost != null && fl[r.index]) { fl[r.index].unitCost = r.cost; dirty = true }
+      if (dirty) await fresh.save()
+    }
+    res.json({ status: fresh ? fresh.get('status') : undefined })
   } catch (err: any) {
     if (err?.message === 'po_not_receivable') return res.status(409).json({ error: 'raw_po_not_receivable' })
     console.error('[raw po receive]', err)

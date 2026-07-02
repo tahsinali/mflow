@@ -14,6 +14,11 @@ const MaterialPOSchema = new mongoose.Schema({
     materialId: { type: mongoose.Schema.Types.ObjectId, required: true },
     qtyOrdered: { type: Number, required: true },
     qtyReceived: { type: Number, default: 0 },
+    // Cost price (₹/unit). estUnitCost = the good-faith estimate entered at raise; it is REQUIRED
+    // on every line before an approver can approve. unitCost = the exact cost captured at receipt
+    // (may differ from the estimate) — see materialPoLifecycle.allLinesPriced.
+    estUnitCost: { type: Number },
+    unitCost: { type: Number },
   }],
   // 'pending_approval' = a non-approver (e.g. supervisor) submitted a draft and it awaits a
   // plant/inventory manager. Managers submit straight to 'approved'.

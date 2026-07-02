@@ -22,6 +22,29 @@ export function isApprover(res: Response): boolean {
   return PO_APPROVER_ROLES.some(r => hasRole(res, r))
 }
 
+// Parse client-supplied PO lines into the stored shape: { materialId, qtyOrdered, estUnitCost? }.
+// Shared by every kind's adhoc-create + patch so the estimated cost is captured uniformly.
+export function parsePoLines(raw: unknown): { materialId: string; qtyOrdered: number; estUnitCost?: number }[] {
+  const arr = Array.isArray(raw) ? raw : []
+  return arr
+    .map((l: any) => {
+      const est = Number(l?.estUnitCost)
+      return {
+        materialId: String(l?.materialId ?? ''),
+        qtyOrdered: Math.max(0, Number(l?.qtyOrdered) || 0),
+        ...(l?.estUnitCost != null && Number.isFinite(est) && est >= 0 ? { estUnitCost: est } : {}),
+      }
+    })
+    .filter(l => l.materialId && l.qtyOrdered > 0)
+}
+
+// Every line must carry a good-faith estimated cost before a PO can be approved (an approver can't
+// approve without knowing the price). Applied on both submit-by-approver and approve.
+export function allLinesPriced(po: { get(k: string): unknown }): boolean {
+  const lines = (po.get('lines') as { estUnitCost?: number }[]) ?? []
+  return lines.length > 0 && lines.every(l => Number(l.estUnitCost) > 0)
+}
+
 // List POs of one kind, newest first. `from`/`to` are ISO datetime strings (computed client-side in
 // the user's local IST from the chosen preset). When a window is given it filters on createdAt but
 // unions in every still-open PO so live work is never hidden by a narrow range.
@@ -49,9 +72,14 @@ function approvalStamp(res: Response) {
 export async function submitPoByKind(res: Response, kind: string, id: string | string[]) {
   const orgId = res.locals.orgId
   if (isApprover(res)) {
+    // An approver's submit IS an approval — enforce the price gate.
     const filter: Record<string, unknown> = { _id: id, orgId, kind, status: { $in: ['draft', 'pending_approval'] } }
-    const r = await MaterialPO.findOneAndUpdate(filter, approvalStamp(res))
-    return r ? { status: 'approved' as const } : { error: 'not_submittable' as const }
+    const po = await MaterialPO.findOne(filter)
+    if (!po) return { error: 'not_submittable' as const }
+    if (!allLinesPriced(po)) return { error: 'price_required' as const }
+    po.set(approvalStamp(res))
+    await po.save()
+    return { status: 'approved' as const }
   }
   const filter: Record<string, unknown> = { _id: id, orgId, kind, status: 'draft' }
   const r = await MaterialPO.findOneAndUpdate(filter, { status: 'pending_approval' })
@@ -60,11 +88,15 @@ export async function submitPoByKind(res: Response, kind: string, id: string | s
     : { error: 'not_submittable' as const }
 }
 
-// Approve a draft/pending PO. The route already gates this to approvers; here we just transition.
+// Approve a draft/pending PO. The route gates this to approvers; here we enforce the price gate.
 export async function approvePoByKind(res: Response, kind: string, id: string | string[]) {
   const filter: Record<string, unknown> = { _id: id, orgId: res.locals.orgId, kind, status: { $in: ['draft', 'pending_approval'] } }
-  const r = await MaterialPO.findOneAndUpdate(filter, approvalStamp(res))
-  return r ? { ok: true as const } : { error: 'not_approvable' as const }
+  const po = await MaterialPO.findOne(filter)
+  if (!po) return { error: 'not_approvable' as const }
+  if (!allLinesPriced(po)) return { error: 'price_required' as const }
+  po.set(approvalStamp(res))
+  await po.save()
+  return { ok: true as const }
 }
 
 // Reject = hard delete. An approver may delete any draft/pending PO; the creator may delete their

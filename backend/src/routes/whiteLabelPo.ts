@@ -7,7 +7,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { applyReceipt } from '../services/materials'
 import { recordWhiteLabelReceipt } from '../services/finishedGoods'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines } from '../services/materialPoLifecycle'
 
 // Purchase-order flow for WHITE-LABEL goods — outsourced finished goods we buy in from a supplier
 // and receive directly into FG stock. PO lines reference ClientSkuMapping (outsourced SKUs). The PDF
@@ -26,16 +26,13 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const vendorId = String(req.body?.vendorId || '')
-    const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : []
-    const lines = rawLines
-      .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
-      .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
+    const lines = parsePoLines(req.body?.lines)
     if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
     const vendor = await Vendor.findOne({ _id: vendorId, orgId }).lean()
     if (!vendor) return res.status(400).json({ error: 'invalid_value' })
-    const found = await findOutsourced(orgId, lines.map((l: { materialId: string }) => l.materialId))
+    const found = await findOutsourced(orgId, lines.map(l => l.materialId))
     const ok = new Set(found.map(m => String(m._id)))
-    if (lines.some((l: { materialId: string }) => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+    if (lines.some(l => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
     const po = await MaterialPO.create({ orgId, vendorId, kind: 'whitelabel', createdBy: res.locals.uid,
       createdByName: res.locals.displayName || '', status: 'draft', poNumber: `WL-${Date.now()}`, lines })
     res.json({ id: po._id })
@@ -64,12 +61,10 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
     if (!po || (status !== 'draft' && status !== 'pending_approval')) return res.status(409).json({ error: 'whitelabel_po_locked' })
     if (status === 'pending_approval' && !isApprover(res)) return res.status(403).json({ error: 'forbidden' })
     if (Array.isArray(req.body.lines)) {
-      const lines = req.body.lines
-        .map((l: any) => ({ materialId: String(l.materialId), qtyOrdered: Math.max(0, Number(l.qtyOrdered) || 0) }))
-        .filter((l: { materialId: string; qtyOrdered: number }) => l.materialId && l.qtyOrdered > 0)
-      const found = await findOutsourced(res.locals.orgId, lines.map((l: { materialId: string }) => l.materialId))
+      const lines = parsePoLines(req.body.lines)
+      const found = await findOutsourced(res.locals.orgId, lines.map(l => l.materialId))
       const ok = new Set(found.map(m => String(m._id)))
-      if (lines.some((l: { materialId: string }) => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
+      if (lines.some(l => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
       po.set('lines', lines)
     }
     await po.save()
@@ -84,7 +79,7 @@ router.post('/po/:id/submit', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await submitPoByKind(res, 'whitelabel', req.params.id)
-    if ('error' in r) return res.status(409).json({ error: 'whitelabel_po_not_submittable' })
+    if ('error' in r) return res.status(r.error === 'price_required' ? 400 : 409).json({ error: r.error === 'price_required' ? 'price_required' : 'whitelabel_po_not_submittable' })
     res.json(r)
   } catch (err) {
     console.error('[white-label po submit]', err)
@@ -96,7 +91,7 @@ router.post('/po/:id/approve', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await approvePoByKind(res, 'whitelabel', req.params.id)
-    if ('error' in r) return res.status(409).json({ error: 'whitelabel_po_not_approvable' })
+    if ('error' in r) return res.status(r.error === 'price_required' ? 400 : 409).json({ error: r.error === 'price_required' ? 'price_required' : 'whitelabel_po_not_approvable' })
     res.json(r)
   } catch (err) {
     console.error('[white-label po approve]', err)
@@ -117,7 +112,8 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const lines = po.get('lines') as any[]
     const valid = (Array.isArray(req.body?.received) ? req.body.received : [])
       .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0),
-        batchCode: String(r.batchCode || '').trim(), supplierBatchRef: String(r.supplierBatchRef || '').trim() }))
+        batchCode: String(r.batchCode || '').trim(), supplierBatchRef: String(r.supplierBatchRef || '').trim(),
+        cost: r.cost != null && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0 ? Number(r.cost) : undefined }))
       .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
     if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
     if (valid.some((r: { batchCode: string }) => !r.batchCode)) return res.status(400).json({ error: 'batch_code_required' })
@@ -130,12 +126,16 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       await recordWhiteLabelReceipt(orgId, {
         clientSku: sku.clientSku, productLabel: sku.productLabel,
         grainVariety: sku.grainVariety || undefined, packSizeGrams: sku.packSizeGrams || undefined, packForm: sku.packForm || undefined,
-        qty: r.qty, batchCode: r.batchCode, vendorId, supplierBatchRef: r.supplierBatchRef || undefined,
+        qty: r.qty, batchCode: r.batchCode, vendorId, supplierBatchRef: r.supplierBatchRef || undefined, unitCost: r.cost,
       }, res.locals.uid)
     }
     const applied = applyReceipt(lines.map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived })),
       Object.fromEntries(valid.map((r: { index: number; qty: number }) => [r.index, r.qty])))
-    lines.forEach((l, i) => { l.qtyReceived = applied.lines[i].qtyReceived })
+    lines.forEach((l, i) => {
+      l.qtyReceived = applied.lines[i].qtyReceived
+      const rc = valid.find((v: { index: number }) => v.index === i)
+      if (rc?.cost != null) l.unitCost = rc.cost
+    })
     po.set('status', applied.status)
     await po.save()
     res.json({ status: applied.status })

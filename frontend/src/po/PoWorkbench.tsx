@@ -15,7 +15,7 @@ const APPROVER_ROLES: Role[] = ['plant_manager', 'inventory_manager']
 export type PoStatus =
   | 'draft' | 'pending_approval' | 'approved' | 'sent' | 'partially_received' | 'received' | 'closed'
 
-export interface PoLine { materialId: string; qtyOrdered: number; qtyReceived: number }
+export interface PoLine { materialId: string; qtyOrdered: number; qtyReceived: number; estUnitCost?: number; unitCost?: number }
 export interface Po {
   _id: string
   poNumber: string
@@ -112,21 +112,25 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint }: {
 }) {
   const [qtys, setQtys] = useState<Record<number, string>>({})
   const [batches, setBatches] = useState<Record<number, string>>({})
+  const [costs, setCosts] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
   const record = async () => {
     setErr(null)
     const received = (po.lines ?? [])
-      .map((_, idx) => ({ index: idx, qty: Number(qtys[idx]) || 0, batchCode: (batches[idx] ?? '').trim() }))
+      .map((_, idx) => ({ index: idx, qty: Number(qtys[idx]) || 0, batchCode: (batches[idx] ?? '').trim(),
+        cost: costs[idx] !== undefined && costs[idx] !== '' ? Number(costs[idx]) : undefined }))
       .filter(r => r.qty > 0)
     if (received.length === 0) { setErr('Enter at least one received qty.'); return }
     if (mode === 'whitelabel' && received.some(r => !r.batchCode)) { setErr('Batch code is required for each received line.'); return }
-    const payload = mode === 'whitelabel'
-      ? received.map(r => ({ index: r.index, qty: r.qty, batchCode: r.batchCode }))
-      : received.map(r => ({ index: r.index, qty: r.qty }))
+    const payload = received.map(r => ({
+      index: r.index, qty: r.qty,
+      ...(mode === 'whitelabel' ? { batchCode: r.batchCode } : {}),
+      ...(r.cost != null && r.cost >= 0 ? { cost: r.cost } : {}),
+    }))
     setBusy(true)
-    try { await apiPost(`${apiBase}/${po._id}/receive`, { received: payload }); setQtys({}); setBatches({}); reload() }
+    try { await apiPost(`${apiBase}/${po._id}/receive`, { received: payload }); setQtys({}); setBatches({}); setCosts({}); reload() }
     catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to receive.') }
     finally { setBusy(false) }
   }
@@ -140,9 +144,13 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint }: {
             <div className="flex items-center gap-2">
               <span className="flex-1 text-xs text-gray-700 truncate">{nameMap.get(line.materialId) ?? line.materialId}</span>
               <span className="text-xs text-gray-400 tabular-nums whitespace-nowrap">{line.qtyReceived}/{line.qtyOrdered}</span>
-              <input type="number" min={0} placeholder="0" value={qtys[idx] ?? ''}
+              <input type="number" min={0} placeholder="qty" value={qtys[idx] ?? ''}
                 onChange={e => setQtys(p => ({ ...p, [idx]: e.target.value }))}
-                className="w-20 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+                className="w-16 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+              <input type="number" min={0} step="0.01" placeholder={line.estUnitCost != null ? `est ${line.estUnitCost}` : 'actual ₹'}
+                value={costs[idx] ?? ''} onChange={e => setCosts(p => ({ ...p, [idx]: e.target.value }))}
+                title="Actual cost ₹/unit (updates the estimate)"
+                className="w-24 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
             </div>
             {mode === 'whitelabel' && (Number(qtys[idx]) || 0) > 0 && (
               <input value={batches[idx] ?? ''} onChange={e => setBatches(p => ({ ...p, [idx]: e.target.value }))}
@@ -185,7 +193,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
 
   const [generating, setGenerating] = useState(false)
   const [genErr, setGenErr] = useState<string | null>(null)
-  const [adhoc, setAdhoc] = useState({ vendorId: '', itemId: '', qty: '' })
+  const [adhoc, setAdhoc] = useState({ vendorId: '', itemId: '', qty: '', cost: '' })
   const [adhocBusy, setAdhocBusy] = useState(false)
   const [adhocErr, setAdhocErr] = useState<string | null>(null)
 
@@ -233,17 +241,21 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
   const submitAdhoc = async (e: React.FormEvent) => {
     e.preventDefault(); setAdhocErr(null)
     const qty = Number(adhoc.qty)
+    const cost = Number(adhoc.cost)
     if (!adhoc.vendorId || !adhoc.itemId || !(qty > 0)) { setAdhocErr(`Pick vendor, ${noun} and qty > 0.`); return }
+    if (!(cost > 0)) { setAdhocErr('Enter an estimated cost (₹/unit) — a good-faith estimate is fine.'); return }
     setAdhocBusy(true)
     try {
-      await apiPost(`${config.apiBase}/adhoc`, { vendorId: adhoc.vendorId, lines: [{ materialId: adhoc.itemId, qtyOrdered: qty }] })
-      setAdhoc({ vendorId: '', itemId: '', qty: '' }); await load()
+      await apiPost(`${config.apiBase}/adhoc`, { vendorId: adhoc.vendorId, lines: [{ materialId: adhoc.itemId, qtyOrdered: qty, estUnitCost: cost }] })
+      setAdhoc({ vendorId: '', itemId: '', qty: '', cost: '' }); await load()
     } catch (e: unknown) { setAdhocErr(e instanceof Error ? e.message : 'Failed to create PO.') }
     finally { setAdhocBusy(false) }
   }
 
   const updateLineQty = (poId: string, idx: number, qty: number) =>
     setDraftLines(prev => ({ ...prev, [poId]: (prev[poId] ?? []).map((l, i) => i === idx ? { ...l, qtyOrdered: qty } : l) }))
+  const updateLineCost = (poId: string, idx: number, cost: number) =>
+    setDraftLines(prev => ({ ...prev, [poId]: (prev[poId] ?? []).map((l, i) => i === idx ? { ...l, estUnitCost: cost } : l) }))
 
   const runRow = async (action: string, poId: string, fn: () => Promise<unknown>) => {
     setRowErr(p => ({ ...p, [poId]: '' })); setBanner(null); setBusy(`${action}:${poId}`)
@@ -263,7 +275,16 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
     }).catch(() => {})
 
   const approvePo = (poId: string) =>
-    runRow('approve', poId, async () => { await apiPost(`${config.apiBase}/${poId}/approve`); await load() }).catch(() => {})
+    runRow('approve', poId, async () => {
+      // Persist any edited line prices/qtys before approving so the server sees the estimate.
+      if (draftLines[poId]) await apiPatch(`${config.apiBase}/${poId}`, { lines: draftLines[poId] })
+      try { await apiPost(`${config.apiBase}/${poId}/approve`) }
+      catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : ''
+        throw new Error(/price_required/.test(msg) ? 'Every line needs an estimated cost (₹/unit) before you can approve.' : msg)
+      }
+      await load()
+    }).catch(() => {})
 
   const rejectPo = (poId: string) => {
     if (!window.confirm('Reject and permanently delete this draft PO? This cannot be undone.')) return Promise.resolve()
@@ -322,10 +343,13 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
             <input type="number" min={1} placeholder={qtyLabel} value={adhoc.qty}
               onChange={e => setAdhoc(a => ({ ...a, qty: e.target.value }))}
               className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
-            <button type="submit" disabled={adhocBusy}
-              className="flex-1 bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
-              {adhocBusy ? 'Creating…' : 'Create draft PO'}</button>
+            <input type="number" min={0} step="0.01" placeholder="Est. ₹/unit" value={adhoc.cost}
+              onChange={e => setAdhoc(a => ({ ...a, cost: e.target.value }))}
+              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
           </div>
+          <button type="submit" disabled={adhocBusy}
+            className="w-full bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+            {adhocBusy ? 'Creating…' : 'Create draft PO'}</button>
           {adhocErr && <p className="text-xs text-red-600">{adhocErr}</p>}
         </form>
       </div>
@@ -358,6 +382,8 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
         const editable = po.status === 'draft' || (po.status === 'pending_approval' && isApprover)
         const rows = (editable ? (draftLines[po._id] ?? po.lines) : po.lines) ?? []
         const canReject = isApprover || (po.status === 'draft' && po.createdBy === user?.uid)
+        // Approval requires a good-faith estimated cost on every line.
+        const allPriced = rows.length > 0 && rows.every(l => Number(l.estUnitCost) > 0)
         const pill = STATUS_PILL[po.status]
         return (
           <div key={po._id} className="bg-white rounded-lg p-4 shadow-sm space-y-3">
@@ -375,6 +401,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                   <thead><tr className="bg-gray-50 border-b border-gray-100">
                     <th className="text-left px-3 py-2 text-xs font-medium text-gray-500">{noun[0].toUpperCase() + noun.slice(1)}</th>
                     <th className="text-right px-3 py-2 text-xs font-medium text-gray-500">Ordered</th>
+                    <th className="text-right px-3 py-2 text-xs font-medium text-gray-500">Est. ₹/unit</th>
                   </tr></thead>
                   <tbody>
                     {rows.map((line, idx) => (
@@ -386,6 +413,14 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                                 onChange={e => updateLineQty(po._id, idx, Number(e.target.value))}
                                 className="w-20 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
                             : <span className="tabular-nums text-gray-900">{line.qtyOrdered}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          {editable
+                            ? <input type="number" min={0} step="0.01" placeholder="—"
+                                value={draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost ?? ''}
+                                onChange={e => updateLineCost(po._id, idx, Number(e.target.value))}
+                                className={`w-20 border rounded px-2 py-0.5 text-sm text-right tabular-nums ${Number(draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost) > 0 ? 'border-gray-200' : 'border-amber-300'}`} />
+                            : <span className="tabular-nums text-gray-900">{line.unitCost ?? line.estUnitCost ?? '—'}</span>}
                         </td>
                       </tr>
                     ))}
@@ -412,10 +447,13 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                     {busy === `save:${po._id}` ? 'Saving…' : 'Save quantities'}</button>
                 )}
                 {isApprover ? (
-                  // Managers approve outright (from draft or a pending queue item).
-                  <button onClick={() => approvePo(po._id)} disabled={busy === `approve:${po._id}`}
-                    className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
-                    {busy === `approve:${po._id}` ? 'Approving…' : 'Approve'}</button>
+                  // Managers approve outright (from draft or a pending queue item) — needs all lines priced.
+                  <>
+                    <button onClick={() => approvePo(po._id)} disabled={busy === `approve:${po._id}` || !allPriced}
+                      className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+                      {busy === `approve:${po._id}` ? 'Approving…' : 'Approve'}</button>
+                    {!allPriced && <p className="text-[11px] text-amber-600">Enter an estimated ₹/unit on every line to approve.</p>}
+                  </>
                 ) : po.status === 'draft' ? (
                   <button onClick={() => submitPo(po._id)} disabled={busy === `submit:${po._id}`}
                     className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
