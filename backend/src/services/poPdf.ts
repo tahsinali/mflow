@@ -109,15 +109,15 @@ export function streamPoPdf(res: Response, d: PoPdfData): void {
   // ── Line items table ──
   // Columns sized to fit A4 portrait; priced/tax columns render placeholders for now.
   const cols: { label: string; w: number; align?: 'left' | 'right' }[] = [
-    { label: 'Sr', w: 18 }, { label: 'Item Description', w: 120 }, { label: 'SKU', w: 52 },
-    { label: 'HSN', w: 34 }, { label: 'COO', w: 24 }, { label: 'Qty', w: 30, align: 'right' },
-    { label: 'MRP', w: 32, align: 'right' }, { label: 'Unit Cost', w: 38, align: 'right' },
-    { label: 'Taxable', w: 40, align: 'right' }, { label: 'CGST', w: 32, align: 'right' },
-    { label: 'SGST', w: 32, align: 'right' }, { label: 'IGST', w: 28, align: 'right' },
-    { label: 'CESS', w: 28, align: 'right' }, { label: 'Total', w: 0, align: 'right' },
+    { label: 'Sr', w: 24 }, { label: 'Item Description', w: 0 }, { label: 'SKU', w: 58 },
+    { label: 'HSN', w: 40 }, { label: 'Qty', w: 38, align: 'right' },
+    { label: 'MRP', w: 40, align: 'right' }, { label: 'Unit Cost', w: 48, align: 'right' },
+    { label: 'Taxable', w: 50, align: 'right' }, { label: 'CGST', w: 42, align: 'right' },
+    { label: 'SGST', w: 42, align: 'right' }, { label: 'IGST', w: 40, align: 'right' },
+    { label: 'Total', w: 54, align: 'right' },
   ]
   const fixed = cols.reduce((s, c) => s + c.w, 0)
-  cols[cols.length - 1].w = W - fixed   // Total takes the remainder
+  cols[1].w = W - fixed   // Item Description takes the remainder
 
   doc.fontSize(7).font('Helvetica-Bold')
   tableRow(doc, cols, cols.map(c => c.label), L, doc.y, true)
@@ -125,8 +125,8 @@ export function streamPoPdf(res: Response, d: PoPdfData): void {
   d.lines.forEach((ln, i) => {
     if (doc.y > doc.page.height - 120) { doc.addPage(); tableRow(doc, cols, cols.map(c => c.label), L, doc.y, true) }
     tableRow(doc, cols, [
-      String(i + 1), D(ln.name), D(ln.sku), D(ln.hsn), D(ln.coo), String(ln.qty),
-      N(ln.mrp), N(ln.unitCost), N(ln.taxable), N(ln.cgst), N(ln.sgst), N(ln.igst), N(ln.cess), N(ln.total),
+      String(i + 1), D(ln.name), D(ln.sku), D(ln.hsn), String(ln.qty),
+      N(ln.mrp), N(ln.unitCost), N(ln.taxable), N(ln.cgst), N(ln.sgst), N(ln.igst), N(ln.total),
     ], L, doc.y, false)
   })
   doc.y += 8

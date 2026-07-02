@@ -24,15 +24,17 @@ export function isApprover(res: Response): boolean {
 
 // Parse client-supplied PO lines into the stored shape: { materialId, qtyOrdered, estUnitCost? }.
 // Shared by every kind's adhoc-create + patch so the estimated cost is captured uniformly.
-export function parsePoLines(raw: unknown): { materialId: string; qtyOrdered: number; estUnitCost?: number }[] {
+export function parsePoLines(raw: unknown): { materialId: string; qtyOrdered: number; estUnitCost?: number; gstRate?: number }[] {
   const arr = Array.isArray(raw) ? raw : []
   return arr
     .map((l: any) => {
       const est = Number(l?.estUnitCost)
+      const gst = Number(l?.gstRate)
       return {
         materialId: String(l?.materialId ?? ''),
         qtyOrdered: Math.max(0, Number(l?.qtyOrdered) || 0),
         ...(l?.estUnitCost != null && Number.isFinite(est) && est >= 0 ? { estUnitCost: est } : {}),
+        ...(l?.gstRate != null && Number.isFinite(gst) && gst >= 0 && gst <= 100 ? { gstRate: gst } : {}),
       }
     })
     .filter(l => l.materialId && l.qtyOrdered > 0)

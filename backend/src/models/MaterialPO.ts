@@ -19,6 +19,7 @@ const MaterialPOSchema = new mongoose.Schema({
     // (may differ from the estimate) — see materialPoLifecycle.allLinesPriced.
     estUnitCost: { type: Number },
     unitCost: { type: Number },
+    gstRate: { type: Number },   // % GST entered on the PO (drives the PDF tax totals)
   }],
   // 'pending_approval' = a non-approver (e.g. supervisor) submitted a draft and it awaits a
   // plant/inventory manager. Managers submit straight to 'approved'.

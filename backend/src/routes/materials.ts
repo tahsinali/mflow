@@ -11,6 +11,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, reuseCreditDeltas } from '../services/materials'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
+import { computePoTotals } from '../services/poTotals'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines } from '../services/materialPoLifecycle'
 
 const router = Router()
@@ -528,21 +529,25 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
       { pdfGeneratedAt: new Date(), ...(po.status === 'approved' ? { status: 'sent' } : {}) })
     const company = (org as any)?.company ?? {}
     const vendor = po.vendorId as any
+    const totals = computePoTotals(
+      po.lines.map((l: any) => ({ name: nameOf.get(String(l.materialId))?.name ?? 'Item', qty: l.qtyOrdered,
+        unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate })),
+      company.gstin, vendor?.gstin,
+    )
     streamPoPdf(res, {
       company: {
         legalName: company.legalName ?? (org as any)?.name, gstin: company.gstin, pan: company.pan,
         billingAddress: company.billingAddress, shippingAddress: company.shippingAddress,
         contactPhone: company.contactPhone, contactEmail: company.contactEmail, logo: company.logo,
       },
-      // Vendor model carries name/address/gstin/contact today; the rest are placeholders (price-catalogue era).
       vendor: { name: vendor?.name ?? 'Vendor', address: vendor?.address, gstin: vendor?.gstin },
       meta: {
         poNumber: po.poNumber, poDate: new Date(po.createdAt).toISOString().slice(0, 10),
         status: po.status,
       },
-      lines: po.lines.map((l: any) => ({
-        name: nameOf.get(String(l.materialId))?.name ?? 'Item', qty: l.qtyOrdered,
-      })),
+      lines: totals.lines.map(l => ({ name: l.name, qty: l.qty, unitCost: l.unitCost,
+        taxable: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, total: l.total })),
+      totals: { grandTotal: totals.grandTotal, amountWords: totals.amountWords },
     })
   } catch (err) {
     console.error('[material po pdf]', err)

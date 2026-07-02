@@ -5,6 +5,7 @@ import MaterialPO from '../models/MaterialPO'
 import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
+import { computePoTotals } from '../services/poTotals'
 import { applyReceipt } from '../services/materials'
 import { recordWhiteLabelReceipt } from '../services/finishedGoods'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines } from '../services/materialPoLifecycle'
@@ -174,6 +175,14 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
       { pdfGeneratedAt: new Date(), ...(po.status === 'approved' ? { status: 'sent' } : {}) })
     const company = (org as any)?.company ?? {}
     const vendor = po.vendorId as any
+    const totals = computePoTotals(
+      po.lines.map((l: any) => {
+        const s = nameOf.get(String(l.materialId)) as any
+        return { name: s?.productLabel ?? 'Item', sku: s?.clientSku, qty: l.qtyOrdered,
+          unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate }
+      }),
+      company.gstin, vendor?.gstin,
+    )
     streamPoPdf(res, {
       company: {
         legalName: company.legalName ?? (org as any)?.name, gstin: company.gstin, pan: company.pan,
@@ -182,9 +191,9 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
       },
       vendor: { name: vendor?.name ?? 'Vendor', address: vendor?.address, gstin: vendor?.gstin },
       meta: { poNumber: po.poNumber, poDate: new Date(po.createdAt).toISOString().slice(0, 10), status: po.status },
-      lines: po.lines.map((l: any) => ({
-        name: (nameOf.get(String(l.materialId)) as any)?.productLabel ?? 'Item', qty: l.qtyOrdered,
-      })),
+      lines: totals.lines.map(l => ({ name: l.name, sku: l.sku, qty: l.qty, unitCost: l.unitCost,
+        taxable: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, total: l.total })),
+      totals: { grandTotal: totals.grandTotal, amountWords: totals.amountWords },
     })
   } catch (err) {
     console.error('[white-label po pdf]', err)

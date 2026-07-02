@@ -169,8 +169,8 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
     const totals = computePoTotals(
       po.lines.map((l: any) => {
         const m = byId.get(String(l.materialId)) as any
-        return { name: m?.name ?? 'Item', hsn: m?.hsn, coo: m?.countryOfOrigin, qty: l.qtyOrdered,
-          unitCost: m?.unitCost, gstRate: m?.gstRate }
+        return { name: m?.name ?? 'Item', hsn: m?.hsn, qty: l.qtyOrdered,
+          unitCost: l.unitCost ?? l.estUnitCost ?? m?.unitCost, gstRate: l.gstRate ?? m?.gstRate }
       }),
       company.gstin, vendor?.gstin,
     )
@@ -182,7 +182,7 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
       },
       vendor: { name: vendor?.name ?? 'Vendor', address: vendor?.address, gstin: vendor?.gstin },
       meta: { poNumber: po.poNumber, poDate: new Date(po.createdAt).toISOString().slice(0, 10), status: po.status },
-      lines: totals.lines.map(l => ({ name: l.name, hsn: l.hsn, coo: l.coo, qty: l.qty,
+      lines: totals.lines.map(l => ({ name: l.name, hsn: l.hsn, qty: l.qty,
         unitCost: l.unitCost, taxable: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, total: l.total })),
       totals: { grandTotal: totals.grandTotal, amountWords: totals.amountWords },
     })

@@ -15,7 +15,14 @@ const APPROVER_ROLES: Role[] = ['plant_manager', 'inventory_manager']
 export type PoStatus =
   | 'draft' | 'pending_approval' | 'approved' | 'sent' | 'partially_received' | 'received' | 'closed'
 
-export interface PoLine { materialId: string; qtyOrdered: number; qtyReceived: number; estUnitCost?: number; unitCost?: number }
+export interface PoLine { materialId: string; qtyOrdered: number; qtyReceived: number; estUnitCost?: number; unitCost?: number; gstRate?: number }
+
+// Line value incl. GST, using the actual cost when present else the estimate.
+const lineValue = (l: { qtyOrdered?: number; estUnitCost?: number; unitCost?: number; gstRate?: number }) => {
+  const cost = Number(l.unitCost ?? l.estUnitCost) || 0
+  return (Number(l.qtyOrdered) || 0) * cost * (1 + (Number(l.gstRate) || 0) / 100)
+}
+const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 export interface Po {
   _id: string
   poNumber: string
@@ -160,6 +167,15 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint }: {
           </div>
         ))}
       </div>
+      {(() => {
+        const total = (po.lines ?? []).reduce((s, line, idx) => {
+          const q = Number(qtys[idx]) || 0
+          if (q <= 0) return s
+          const cost = costs[idx] !== undefined && costs[idx] !== '' ? Number(costs[idx]) : Number(line.estUnitCost) || 0
+          return s + q * cost
+        }, 0)
+        return total > 0 ? <p className="text-xs text-gray-600 text-right font-medium">Receipt cost: {rupees(total)}</p> : null
+      })()}
       {err && <p className="text-xs text-red-600">{err}</p>}
       <button onClick={record} disabled={busy}
         className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
@@ -193,7 +209,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
 
   const [generating, setGenerating] = useState(false)
   const [genErr, setGenErr] = useState<string | null>(null)
-  const [adhoc, setAdhoc] = useState({ vendorId: '', itemId: '', qty: '', cost: '' })
+  const [adhoc, setAdhoc] = useState({ vendorId: '', itemId: '', qty: '', cost: '', gst: '' })
   const [adhocBusy, setAdhocBusy] = useState(false)
   const [adhocErr, setAdhocErr] = useState<string | null>(null)
 
@@ -243,11 +259,11 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
     const qty = Number(adhoc.qty)
     const cost = Number(adhoc.cost)
     if (!adhoc.vendorId || !adhoc.itemId || !(qty > 0)) { setAdhocErr(`Pick vendor, ${noun} and qty > 0.`); return }
-    if (!(cost > 0)) { setAdhocErr('Enter an estimated cost (₹/unit) — a good-faith estimate is fine.'); return }
+    if (!(cost > 0)) { setAdhocErr('Enter an estimated cost (₹/unit).'); return }
     setAdhocBusy(true)
     try {
-      await apiPost(`${config.apiBase}/adhoc`, { vendorId: adhoc.vendorId, lines: [{ materialId: adhoc.itemId, qtyOrdered: qty, estUnitCost: cost }] })
-      setAdhoc({ vendorId: '', itemId: '', qty: '', cost: '' }); await load()
+      await apiPost(`${config.apiBase}/adhoc`, { vendorId: adhoc.vendorId, lines: [{ materialId: adhoc.itemId, qtyOrdered: qty, estUnitCost: cost, gstRate: Number(adhoc.gst) || 0 }] })
+      setAdhoc({ vendorId: '', itemId: '', qty: '', cost: '', gst: '' }); await load()
     } catch (e: unknown) { setAdhocErr(e instanceof Error ? e.message : 'Failed to create PO.') }
     finally { setAdhocBusy(false) }
   }
@@ -256,6 +272,8 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
     setDraftLines(prev => ({ ...prev, [poId]: (prev[poId] ?? []).map((l, i) => i === idx ? { ...l, qtyOrdered: qty } : l) }))
   const updateLineCost = (poId: string, idx: number, cost: number) =>
     setDraftLines(prev => ({ ...prev, [poId]: (prev[poId] ?? []).map((l, i) => i === idx ? { ...l, estUnitCost: cost } : l) }))
+  const updateLineGst = (poId: string, idx: number, gst: number) =>
+    setDraftLines(prev => ({ ...prev, [poId]: (prev[poId] ?? []).map((l, i) => i === idx ? { ...l, gstRate: gst } : l) }))
 
   const runRow = async (action: string, poId: string, fn: () => Promise<unknown>) => {
     setRowErr(p => ({ ...p, [poId]: '' })); setBanner(null); setBusy(`${action}:${poId}`)
@@ -342,11 +360,17 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
           <div className="flex gap-2">
             <input type="number" min={1} placeholder={qtyLabel} value={adhoc.qty}
               onChange={e => setAdhoc(a => ({ ...a, qty: e.target.value }))}
-              className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
+              className="w-20 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
             <input type="number" min={0} step="0.01" placeholder="Est. ₹/unit" value={adhoc.cost}
               onChange={e => setAdhoc(a => ({ ...a, cost: e.target.value }))}
               className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
+            <input type="number" min={0} max={100} step="0.5" placeholder="GST %" value={adhoc.gst}
+              onChange={e => setAdhoc(a => ({ ...a, gst: e.target.value }))}
+              className="w-20 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
           </div>
+          {Number(adhoc.qty) > 0 && Number(adhoc.cost) > 0 && (
+            <p className="text-[11px] text-gray-500 text-right">Line total (incl. GST): {rupees(lineValue({ qtyOrdered: Number(adhoc.qty), estUnitCost: Number(adhoc.cost), gstRate: Number(adhoc.gst) }))}</p>
+          )}
           <button type="submit" disabled={adhocBusy}
             className="w-full bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
             {adhocBusy ? 'Creating…' : 'Create draft PO'}</button>
@@ -400,8 +424,9 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 <table className="w-full text-sm">
                   <thead><tr className="bg-gray-50 border-b border-gray-100">
                     <th className="text-left px-3 py-2 text-xs font-medium text-gray-500">{noun[0].toUpperCase() + noun.slice(1)}</th>
-                    <th className="text-right px-3 py-2 text-xs font-medium text-gray-500">Ordered</th>
-                    <th className="text-right px-3 py-2 text-xs font-medium text-gray-500">Est. ₹/unit</th>
+                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">Ordered</th>
+                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">Est. ₹/unit</th>
+                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">GST %</th>
                   </tr></thead>
                   <tbody>
                     {rows.map((line, idx) => (
@@ -414,13 +439,21 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                                 className="w-20 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
                             : <span className="tabular-nums text-gray-900">{line.qtyOrdered}</span>}
                         </td>
-                        <td className="px-3 py-2 text-right">
+                        <td className="px-2 py-2 text-right">
                           {editable
                             ? <input type="number" min={0} step="0.01" placeholder="—"
                                 value={draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost ?? ''}
                                 onChange={e => updateLineCost(po._id, idx, Number(e.target.value))}
-                                className={`w-20 border rounded px-2 py-0.5 text-sm text-right tabular-nums ${Number(draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost) > 0 ? 'border-gray-200' : 'border-amber-300'}`} />
+                                className={`w-16 border rounded px-2 py-0.5 text-sm text-right tabular-nums ${Number(draftLines[po._id]?.[idx]?.estUnitCost ?? line.estUnitCost) > 0 ? 'border-gray-200' : 'border-amber-300'}`} />
                             : <span className="tabular-nums text-gray-900">{line.unitCost ?? line.estUnitCost ?? '—'}</span>}
+                        </td>
+                        <td className="px-2 py-2 text-right">
+                          {editable
+                            ? <input type="number" min={0} max={100} step="0.5" placeholder="0"
+                                value={draftLines[po._id]?.[idx]?.gstRate ?? line.gstRate ?? ''}
+                                onChange={e => updateLineGst(po._id, idx, Number(e.target.value))}
+                                className="w-14 border border-gray-200 rounded px-2 py-0.5 text-sm text-right tabular-nums" />
+                            : <span className="tabular-nums text-gray-500">{line.gstRate ?? 0}</span>}
                         </td>
                       </tr>
                     ))}
@@ -428,6 +461,11 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 </table>
               </div>
             ) : <p className="text-xs text-gray-400">No lines on this PO.</p>}
+            {rows.length > 0 && (
+              <p className="text-xs text-gray-600 text-right font-medium">
+                Est. total (incl. GST): {rupees(rows.reduce((s, l) => s + lineValue(l), 0))}
+              </p>
+            )}
 
             {/* Approval trail */}
             <p className="text-[11px] text-gray-400">
