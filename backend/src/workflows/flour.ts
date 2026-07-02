@@ -18,8 +18,10 @@ export const flourWorkflow: TaskTemplate[] = [
   // Milling — one host task manages many concurrent mills, each its own
   // pre-clean → setup → trial → running ⇄ cooling → stopped → post-clean.
   { taskType: 'miller_milling', roleRequired: 'miller', sequence: 4, dependsOn: ['qm_grain_inspection'], displayName: 'Milling', stage: 'milling' },
-  // Job-level trial PSD — advisory hand-feel, parallel to milling (never gates).
-  { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['qm_grain_inspection'], displayName: 'Trial PSD Check', stage: 'milling' },
+  // Job-level trial PSD — advisory hand-feel, parallel to milling (never gates). Stays hidden until
+  // milling STARTS (startsAfter): a particle-size trial needs some milled flour to test, so it
+  // shouldn't surface before there's anything milled.
+  { taskType: 'qm_trial_psd_check', roleRequired: 'quality_manager', sequence: 6, dependsOn: ['qm_grain_inspection'], startsAfter: 'miller_milling', displayName: 'Trial PSD Check', stage: 'milling' },
   // Sieving runs in PARALLEL with milling — the siever sieves flour as it becomes available.
   // It does NOT wait for milling to finish, but it stays hidden until milling *starts* (startsAfter),
   // so the siever doesn't pick up a variety with nothing yet to sieve. Milled-vs-sieved variance is
