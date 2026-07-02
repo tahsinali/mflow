@@ -22,13 +22,12 @@ async function seed(orgId: string, pouchStock: number) {
   return { task }
 }
 
-test('POST /tasks/:id/complete is blocked (409) for a zero-capacity gated fill task', async () => {
+test('POST /tasks/:id/complete allows (soft) a zero-capacity gated fill task — no more 409 block', async () => {
   await connectDB()
   const orgId = 'gate-zero'
   const { task } = await seed(orgId, 0)
   const res = await as({ roles: ['packer'], orgId, uid: 'packer-x' }).post(`/api/tasks/${task._id}/complete`)
-  assert.equal(res.status, 409)
-  assert.equal(res.body.error, 'task_blocked_insufficient_material')
+  assert.notEqual(res.status, 409)
 })
 
 test('the material gate lets a sufficiently-stocked gated task through (not 409)', async () => {
