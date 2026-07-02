@@ -17,6 +17,7 @@ import { categoriesForTask, leftoverDelta } from './materials'
 import { recordProduction } from './finishedGoods'
 import ProductConfig from '../models/ProductConfig'
 import { drawIntermediateFefo } from './intermediateConsumption'
+import { provisionBlendComponents } from './provisionMilling'
 
 const GATING_TASK_TYPES = new Set([
   'qm_grain_inspection',
@@ -132,6 +133,16 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
 
   if (rushClamped) {
     await ProductionJob.findByIdAndUpdate(jobId, { rushClamped: true })
+  }
+
+  // Demand provisioning: a blend job mills no flour itself, so create milling-only jobs for its short
+  // component flours (up front, so they have lead time). Non-fatal + guarded to blends only; the
+  // milling-only jobs are productType 'milled' so this never recurses. (pcfg loaded above.)
+  if (pcfg?.get('productType') === 'blend') {
+    try {
+      const { created } = await provisionBlendComponents(orgId, jobId, job?.get('createdBy') ?? 'system')
+      for (const mjId of created) await createTasksForJob(mjId, orgId, 'flour')
+    } catch (err) { console.error('[provision blend] non-fatal:', err) }
   }
 
   return createdTasks
