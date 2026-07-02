@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
+import { skuName } from '../lib/skuName'
 
 interface Allocation { poNumber?: string; units?: number }
 interface EligibleJob {
   _id: string; shortId?: string; clientName?: string; clientGstin?: string; clientSku?: string
   product?: string; batchCode?: string; packedUnits?: number; targetUnits?: number; cartonCount?: number
+  packSizeGrams?: number; deliveryDeadline?: string
   sourceAllocations?: Allocation[]
 }
+
+const fmtDispatch = (iso?: string) =>
+  iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' }) : null
 interface SplitChallan { _id: string; poNumbers?: string[] }
 
 export default function CreateChallanPage() {
@@ -101,8 +106,9 @@ export default function CreateChallanPage() {
               <input type="checkbox" className="mt-1" checked={selected.has(j._id)} disabled={otherClient}
                 onChange={() => toggle(j._id)} />
               <div className="min-w-0">
-                <p className="text-sm text-gray-900">{j.shortId ? `${j.shortId} · ` : ''}{j.product}</p>
+                <p className="text-sm text-gray-900">{j.shortId ? `${j.shortId} · ` : ''}{skuName(j)}</p>
                 <p className="text-[11px] text-gray-400 font-mono">{j.clientName} · {j.clientSku} · {j.packedUnits ?? 0} units{j.batchCode ? ` · ${j.batchCode}` : ''}</p>
+                {fmtDispatch(j.deliveryDeadline) && <p className="text-[11px] text-gray-500">Dispatch by {fmtDispatch(j.deliveryDeadline)}</p>}
                 {allocs.length > 1 && (
                   <p className="text-[11px] text-blue-600">→ {allocs.length} warehouses: {allocs.map(a => `${a.poNumber} ${a.units}`).join(', ')}</p>
                 )}

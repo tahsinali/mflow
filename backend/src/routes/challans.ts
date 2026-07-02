@@ -26,7 +26,7 @@ router.get('/eligible', requireAuth, async (req, res) => {
   const filter: Record<string, unknown> = { orgId, status: 'completed', dispatchState: { $ne: 'dispatched' } }
   if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
   const jobs = await ProductionJob.find(filter)
-    .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations')
+    .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations deliveryDeadline')
     .sort({ deliveryDeadline: 1 }).limit(500)
   res.json(jobs)
 })

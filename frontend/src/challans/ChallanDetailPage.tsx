@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost, apiDownload } from '../api/client'
+import { skuName } from '../lib/skuName'
 
 interface Line {
   jobId: string; clientSku?: string; productLabel?: string; batchCode?: string; packSizeGrams?: number
@@ -141,7 +142,7 @@ export default function ChallanDetailPage() {
           const needsPrice = missing.includes(l.clientSku ?? '')
           return (
             <div key={i} className={`bg-white rounded border p-2 ${needsPrice ? 'border-red-400' : ''}`}>
-              <p className="text-sm text-gray-900">{l.productLabel}</p>
+              <p className="text-sm text-gray-900">{skuName(l)}</p>
               <p className="text-[11px] text-gray-400 font-mono">{l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''}</p>
               <div className="grid grid-cols-2 gap-2 mt-1">
                 <input className={inp} type="number" value={l.dispatchedUnits ?? ''} disabled={!draft}

@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { apiPost } from '../api/client'
+import { skuName } from '../lib/skuName'
 
-interface AggLine { clientSku: string; qty: number; productLabel?: string }
+interface AggLine { clientSku: string; qty: number; productLabel?: string; packSizeGrams?: number }
 interface SourcePo { poNumber?: string; lines?: { clientSku: string; qty: number }[] }
 interface Run { _id: string; poNumber?: string; clientName?: string; sourcePos?: SourcePo[]; lines?: AggLine[] }
 interface Blocked { poNumber?: string; jobCount?: number }
@@ -127,7 +128,7 @@ export default function PoUploadPage() {
               <p className="font-semibold text-gray-600 mb-1">Combined production</p>
               {(run.lines ?? []).map((l, i) => (
                 <div key={i} className="flex justify-between">
-                  <span>{l.productLabel ?? l.clientSku}</span>
+                  <span>{skuName(l)}</span>
                   <span className="text-gray-500">{l.qty} units</span>
                 </div>
               ))}
