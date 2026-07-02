@@ -7,15 +7,15 @@ import { useAuth } from '../auth/AuthContext'
 import { getLots } from '../rawmaterials/api'
 import type { Task } from './types'
 
-// Repetitive checks that support a 1-click action straight from the ribbon (#10). PASS/approve is
-// cheap; a FAIL (or anything non-nominal) must go through the full form (Open). Each maps to its own
-// button label. Grain inspection additionally needs a declared lot for raw-stock consumption —
-// quick-pass only when exactly ONE open lot exists, else it falls back to opening the form (never a
-// blind, lot-less pass — that would break consumption).
+// Repetitive checks that support a 1-click action straight from the ribbon (#10). For QC gates the
+// one-tap records "Not tested" (non-committal, non-blocking) — an actual Pass/Fail goes through the
+// full form (Open). Handoff/approve actions keep their own label. Grain inspection additionally needs
+// a declared lot for raw-stock consumption — quick-complete only when exactly ONE open lot exists,
+// else it falls back to opening the form (never a blind, lot-less completion — breaks consumption).
 const QUICK_PASS: Record<string, string> = {
-  qm_trial_psd_check: '✓ Pass',
-  qm_grain_inspection: '✓ Pass',
-  qm_incoming_goods_check: '✓ Pass',             // repack/outsourced: same lot-declare + quick-pass as grain inspection
+  qm_trial_psd_check: 'Not tested',
+  qm_grain_inspection: 'Not tested',
+  qm_incoming_goods_check: 'Not tested',         // repack/outsourced: same lot-declare + quick path as grain inspection
   packer_print_sample_pouches: '✓ Send to QM',   // packer asks the QM to verify the batch code
   qm_review_batch_code_photo: '✓ Approve',       // QM one-tap approve (fail → full form)
 }
@@ -45,7 +45,7 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
   // full-form pass (lets us spot rubber-stamping later).
   const quickPayload = async (): Promise<Record<string, unknown> | 'open'> => {
     if (task.taskType === 'qm_trial_psd_check') {
-      return { result: 'pass', psdConfigured: false, notes: '', method: 'quick_pass', quickPass: true }
+      return { result: 'not_tested', psdConfigured: false, notes: '', method: 'quick_pass', quickPass: true }
     }
     // Print-sample handoff ("ask QM to verify") + QM batch-code approval — no data/gating, just a
     // marked one-tap completion (quickPass:true keeps it distinguishable in the audit trail).
@@ -60,7 +60,7 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
       moisture: null, foreignMatter: null, broken: null, liveInsects: null, weevilled: null,
       admixture: null, discoloured: null, bulkDensity: null,
       odour: 'normal', sensory: { mold: false, weevils: false, infestation: false, chalkage: false, brokenKernels: false, tunneling: false },
-      result: 'pass', declaredLots: [{ lotId: l.lotId, rawMaterialId: String(l.rawMaterialId) }],
+      result: 'not_tested', declaredLots: [{ lotId: l.lotId, rawMaterialId: String(l.rawMaterialId) }],
       method: 'quick_pass', quickPass: true,
     }
   }
@@ -94,7 +94,7 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
       </span>
       {canQuickPass && (
         <button onClick={handleQuickPass} disabled={busy}
-          className="text-xs font-semibold text-green-700 border border-green-300 bg-white rounded-md px-3 py-1 whitespace-nowrap active:bg-green-100 disabled:opacity-50">
+          className="text-xs font-semibold text-slate-700 border border-slate-300 bg-white rounded-md px-3 py-1 whitespace-nowrap active:bg-slate-100 disabled:opacity-50">
           {busy ? '…' : quickLabel}
         </button>
       )}
