@@ -17,7 +17,7 @@ export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) 
   const [values, setValues] = useState<PsdValues>(priorPsdValues(prior))
   const [checks, setChecks] = useState<Record<string, boolean>>(priorChecks(prior))
   const [note, setNote] = useState(priorStr(prior, 'note'))
-  const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
+  const [result, setResult] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'result', ['pass', 'fail', 'not_tested'] as const) ?? 'not_tested')
 
   useEffect(() => {
     if (!productKey) return
@@ -27,8 +27,11 @@ export default function QCGate1Form({ task, onSubmit, loading }: TaskFormProps) 
 
   const e = spec ? evaluatePSD(spec, values) : null
   const psdComplete = !spec || !!e?.complete
-  const conflict = !!e && e.complete && result !== null && (result === 'pass') !== (e.psdResult === 'pass')
-  const needsNote = result !== null && (!psdComplete || conflict)
+  // 'not_tested' is non-committal — treat it like "unset" so it never conflicts with the PSD verdict
+  // or forces a note. Only an explicit pass/fail is checked against the computed PSD result.
+  const chosen = result === 'pass' || result === 'fail'
+  const conflict = !!e && e.complete && chosen && (result === 'pass') !== (e.psdResult === 'pass')
+  const needsNote = chosen && (!psdComplete || conflict)
   const canSubmit = !!result && (!needsNote || note.trim().length > 0)
 
   const submit = () => {

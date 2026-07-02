@@ -35,7 +35,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const priorSensory = (prior.sensory ?? {}) as Record<string, unknown>
   const [sensory, setSensory] = useState<Record<string, boolean | null>>(() =>
     Object.fromEntries(SENSORY.map(([k]) => [k, typeof priorSensory[k] === 'boolean' ? priorSensory[k] as boolean : false])))
-  const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
+  const [result, setResult] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'result', ['pass', 'fail', 'not_tested'] as const) ?? 'not_tested')
   const set = (k: string) => (val: Num) => setV(prev => ({ ...prev, [k]: val }))
   const setSens = (k: string, val: boolean) => setSensory(prev => ({ ...prev, [k]: val }))
 
@@ -128,9 +128,10 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
       </div>
       <div>
         <p className="text-xs text-gray-600 mb-1">Overall result</p>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <button type="button" onClick={() => setResult('pass')} className={seg(result === 'pass')}>✓ Pass</button>
           <button type="button" onClick={() => setResult('fail')} className={seg(result === 'fail', true)}>✕ Reject</button>
+          <button type="button" onClick={() => setResult('not_tested')} className={seg(result === 'not_tested')}>Not Tested</button>
         </div>
       </div>
       <div>

@@ -13,12 +13,12 @@ const CHECKS = ['Correct label & batch code', 'Seal integrity', 'Fill weight in 
 export default function QCGate2Form({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
   const [checks, setChecks] = useState<Record<string, boolean>>(priorChecks(prior))
-  const [metalDetection, setMetalDetection] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'metalDetection', ['pass', 'fail'] as const))
-  const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
+  const [metalDetection, setMetalDetection] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'metalDetection', ['pass', 'fail', 'not_tested'] as const) ?? 'not_tested')
+  const [result, setResult] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'result', ['pass', 'fail', 'not_tested'] as const) ?? 'not_tested')
   const [note, setNote] = useState(priorStr(prior, 'note'))
 
   // A metal-detection fail can never release: the effective gate result is a hold.
-  const effectiveResult: 'pass' | 'fail' | null =
+  const effectiveResult: 'pass' | 'fail' | 'not_tested' =
     metalDetection === 'fail' ? 'fail' : result
   const needsNote = effectiveResult === 'fail'
   const canSubmit = !!metalDetection && !!result && (!needsNote || note.trim().length > 0)

@@ -14,7 +14,7 @@ const CLEAN_ITEMS = ['Sieve body wiped down', 'Mesh brushed clean', 'Collection 
 export default function SieveSetupForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
   const [meshGrade, setMeshGrade] = useState(priorStr(prior, 'meshGrade', '40'))
-  const [integrity, setIntegrity] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'integrity', ['pass', 'fail'] as const) ?? 'pass')
+  const [integrity, setIntegrity] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'integrity', ['pass', 'fail', 'not_tested'] as const) ?? 'not_tested')
   const [checks, setChecks] = useState<Record<string, boolean>>(priorChecks(prior))
 
   const allClean = CLEAN_ITEMS.every(i => checks[i])

@@ -6,7 +6,7 @@ import { priorBag, priorStr, priorEnum } from './prior'
 // Metal detection — HACCP critical control point. A fail quarantines the job (qc_hold).
 export default function MetalDetectionForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
-  const [result, setResult] = useState<'pass' | 'fail' | null>(priorEnum(prior, 'result', ['pass', 'fail'] as const))
+  const [result, setResult] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'result', ['pass', 'fail', 'not_tested'] as const) ?? 'not_tested')
   const [note, setNote] = useState(priorStr(prior, 'note'))
   const needsNote = result === 'fail'
   const canSubmit = !!result && (!needsNote || note.trim().length > 0)
