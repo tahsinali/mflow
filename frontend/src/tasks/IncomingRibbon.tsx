@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Zap, RotateCcw } from 'lucide-react'
 import { TASK_DISPLAY } from './TaskCard'
 import { varietyStyle } from './varietyStyle'
@@ -22,6 +22,10 @@ const QUICK_PASS: Record<string, string> = {
 
 const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : ''
 
+// These quick-actions auto-declare the grain lot, so the one-tap is only offered when exactly ONE
+// open lot with stock exists (see the lot check below); otherwise the QM must Open the full card.
+const GRAIN_TYPES = new Set(['qm_grain_inspection', 'qm_incoming_goods_check'])
+
 // A freshly-dropped task shows as a thin ribbon in the reserved top slot — never as a full card —
 // so it can't shove the worker's current cards around. "Open" turns it into a real (expanded) card.
 export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Task; onOpen: () => void; onQuickDone?: () => void }) {
@@ -38,8 +42,26 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
   const isMakeup = !!job?.parentJobId // #15: a backorder/makeup child for a PO's unproduced remainder
   const dispatchBy = job?.deliveryDeadline
   const quickLabel = QUICK_PASS[task.taskType]
-  const canQuickPass = !!quickLabel
   const [busy, setBusy] = useState(false)
+
+  // For grain / incoming checks the one-tap auto-declares the lot — only possible when exactly one
+  // open lot with stock exists. Load it to decide whether to even offer the button.
+  const isGrain = GRAIN_TYPES.has(task.taskType)
+  const [autoLot, setAutoLot] = useState<{ lotId: string; rawMaterialId: string } | null>(null)
+  useEffect(() => {
+    if (!isGrain) return
+    let alive = true
+    getLots('open')
+      .then(r => {
+        const nonEmpty = (r.items ?? []).filter(l => l.status === 'open' && l.remaining > 0)
+        if (alive) setAutoLot(nonEmpty.length === 1 ? { lotId: nonEmpty[0].lotId, rawMaterialId: String(nonEmpty[0].rawMaterialId) } : null)
+      })
+      .catch(() => { if (alive) setAutoLot(null) })
+    return () => { alive = false }
+  }, [isGrain, task._id])
+
+  // Grain quick-action shows only when a single non-empty lot can be auto-filled; else force Open.
+  const canQuickPass = !!quickLabel && (!isGrain || !!autoLot)
 
   // Default PASS payloads — marked quickPass so the audit trail distinguishes a one-tap pass from a
   // full-form pass (lets us spot rubber-stamping later).
@@ -52,15 +74,14 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
     if (task.taskType === 'packer_print_sample_pouches' || task.taskType === 'qm_review_batch_code_photo') {
       return { result: 'pass', method: 'quick_pass', quickPass: true }
     }
-    // grain inspection + incoming goods check: declare the single open lot, else send the operator to the full form.
-    const lots = await getLots('open').then(r => r.items).catch(() => [])
-    if (lots.length !== 1) return 'open'
-    const l = lots[0]
+    // grain inspection + incoming goods check: declare the single non-empty open lot (resolved at
+    // render into autoLot); if it's no longer the sole non-empty lot, send the operator to the full form.
+    if (!autoLot) return 'open'
     return {
       moisture: null, foreignMatter: null, broken: null, liveInsects: null, weevilled: null,
       admixture: null, discoloured: null, bulkDensity: null,
       odour: 'normal', sensory: { mold: false, weevils: false, infestation: false, chalkage: false, brokenKernels: false, tunneling: false },
-      result: 'not_tested', declaredLots: [{ lotId: l.lotId, rawMaterialId: String(l.rawMaterialId) }],
+      result: 'not_tested', declaredLots: [{ lotId: autoLot.lotId, rawMaterialId: autoLot.rawMaterialId }],
       method: 'quick_pass', quickPass: true,
     }
   }

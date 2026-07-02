@@ -68,7 +68,8 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
 
   // FIFO: list open lots oldest-receipt-first, each with its available quantity, so the QM picks the
   // right lot (not just the first one). estGrainKg = this job's kg, used to warn on a near-empty lot.
-  const fifoLots = [...openLots].sort((a, b) => new Date(a.receivedAt ?? 0).getTime() - new Date(b.receivedAt ?? 0).getTime())
+  // Suppress exhausted lots (remaining <= 0) — an 'open' lot can be drained to zero without being closed.
+  const fifoLots = [...openLots].filter(l => l.remaining > 0).sort((a, b) => new Date(a.receivedAt ?? 0).getTime() - new Date(b.receivedAt ?? 0).getTime())
   const estGrainKg = Number(task.jobId?.qty) || 0
   const remainingFor = (lotId: string): number | null => fifoLots.find(l => l.lotId === lotId)?.remaining ?? null
   // Aggregate across the selected lots: if their combined available kg can't cover the job, prompt the
@@ -139,8 +140,8 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         {lotsStatus === 'error' && (
           <p className="text-xs text-red-500 mb-1">Couldn't load open lots — try refreshing.</p>
         )}
-        {lotsStatus === 'ok' && openLots.length === 0 && (
-          <p className="text-xs text-amber-600 mb-1">No open lots available.</p>
+        {lotsStatus === 'ok' && fifoLots.length === 0 && (
+          <p className="text-xs text-amber-600 mb-1">No open lots with stock available.</p>
         )}
         <div className="space-y-1.5">
           {lotRows.map((row, idx) => (
