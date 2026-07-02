@@ -59,9 +59,10 @@ test('repack = incoming QC (root) + full packing line (incl. fill); no inventory
   assert.ok(repackWorkflow.some(t => t.taskType === 'packer_fill_pouches'))
   const code = repackWorkflow.find(t => t.taskType === 'qm_release_batch_code')!
   assert.deepEqual(code.dependsOn, ['qm_incoming_goods_check'])
-  // Template carries all deps; the missing moisture gate is dropped at wiring time (createTasksForJob).
+  // Fill's template no longer carries a moisture dep at all (parallelized fill — it converges on
+  // coding + labels only, drawing from the shared intermediate-flour pool instead of this job's QC).
   const fill = repackWorkflow.find(t => t.taskType === 'packer_fill_pouches')!
-  assert.deepEqual(fill.dependsOn, ['packer_code_all_pouches', 'packer_apply_labels', 'qm_flour_moisture_test'])
+  assert.deepEqual(fill.dependsOn, ['packer_code_all_pouches', 'packer_apply_labels'])
 })
 
 test('outsourced = incoming QC (root) → QC Gate 2 → carton (terminal); no inventory_receive_goods', () => {

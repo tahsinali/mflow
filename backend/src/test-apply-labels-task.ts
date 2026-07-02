@@ -38,15 +38,13 @@ describe('conditional Apply Labels step (#21b)', () => {
     expect(fillDeps).toContain(String(code!._id))
   })
 
-  it('omits packer_apply_labels for a printed-pouch job; fill still depends on coding', async () => {
+  it('omits packer_apply_labels for a printed-pouch job; fill depends on coding alone (no moisture gate)', async () => {
     const job = await makeJobWithPouch('SKU-PRINTED', 'printed_pouch')
     expect(await taskTypes(String(job._id))).not.toContain('packer_apply_labels')
     const code = await Task.findOne({ jobId: job._id, taskType: 'packer_code_all_pouches' }).lean()
-    const moisture = await Task.findOne({ jobId: job._id, taskType: 'qm_flour_moisture_test' }).lean()
     const fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' }).lean()
     const fillDeps = (fill!.dependsOn ?? []).map(String)
     expect(fillDeps).toContain(String(code!._id))       // coding dependency preserved
-    expect(fillDeps).toContain(String(moisture!._id))   // moisture gate preserved
-    expect(fillDeps).toHaveLength(2)                    // coding + moisture only (labels absent)
+    expect(fillDeps).toHaveLength(1)                    // coding only (labels absent; moisture no longer a fill dep)
   })
 })

@@ -49,10 +49,14 @@ export const flourWorkflow: TaskTemplate[] = [
   // drops this task when the SKU's BOM uses a printed_pouch; fill's dep on it is then silently
   // dropped by the .filter(Boolean) wiring (same mechanism repack uses for the missing moisture gate).
   { taskType: 'packer_apply_labels', roleRequired: 'packer', sequence: 22.5, dependsOn: ['packer_code_all_pouches'], displayName: 'Apply Labels', stage: 'packing' },
-  // Convergence point: filling needs both the batch-coding/label track done AND flour ready (moisture
-  // gate passed). In repack (no moisture task) and printed-pouch jobs (no apply_labels) the missing
-  // dep is silently dropped at wiring time, so fill waits on whatever remains — the correct behavior.
-  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'packer_apply_labels', 'qm_flour_moisture_test'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
+  // Convergence point: filling unlocks once the batch-coding/label track is done — it no longer waits
+  // on this job's own moisture/sieving QC (qm_flour_moisture_test). Filling now draws from the shared
+  // intermediate-flour pool (pack-from-stock) rather than this job's own milling/sieving run, so it
+  // runs in parallel with sieving/QC instead of behind it. The moisture gate still gates
+  // siever_clean_sieve_post_run (this job's sieve line), just not fill. In printed-pouch jobs (no
+  // apply_labels) the missing dep is silently dropped at wiring time, so fill waits on whatever
+  // remains — the correct behavior.
+  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'packer_apply_labels'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
   { taskType: 'packer_seal_pouches', roleRequired: 'packer', sequence: 24, dependsOn: ['packer_fill_pouches'], displayName: 'Seal Pouches', stage: 'packing' },
   // #7/#8: Metal Detection is merged INTO the QC Gate as a discrete logged CCP checkbox (saves a
   // click) — there is no longer a standalone qm_metal_detection task in new jobs. The QC Gate form
