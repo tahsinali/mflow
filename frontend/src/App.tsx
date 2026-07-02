@@ -69,7 +69,8 @@ export default function App() {
             <Route path="/supervisor" element={<Navigate to="/tasks" replace />} />
             <Route path="/inventory" element={<Navigate to="/stock" replace />} />
             <Route path="/dashboard" element={<Navigate to="/admin" replace />} />
-            <Route path="/config" element={<ProductConfigPage />} />
+            <Route path="/intermediate-goods/config" element={<ProductConfigPage />} />
+            <Route path="/config" element={<Navigate to="/intermediate-goods/config" replace />} />
             <Route path="/admin" element={<SystemAdminPage />} />
             <Route path="/admin/users" element={<UsersAdminPage />} />
             <Route path="/stock" element={<StockView />} />
