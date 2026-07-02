@@ -276,8 +276,11 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
           )}
           {reopenable ? (
             <>
-              <span className="inline-flex items-center gap-2 mt-1">
+              <span className="inline-flex items-center gap-2 mt-1 flex-wrap">
                 <span className="text-xs px-2 py-0.5 rounded-full bg-blue-200 text-blue-800">Completed</span>
+                {task.completionData?.result === 'not_tested' && (
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Completed w/o test</span>
+                )}
                 {onReopen && (
                   <button onClick={onReopen} className="text-xs font-medium text-blue-600">Reopen</button>
                 )}
