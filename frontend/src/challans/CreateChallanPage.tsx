@@ -26,8 +26,11 @@ export default function CreateChallanPage() {
   useEffect(() => { apiGet<EligibleJob[]>('/challans/eligible').then(setJobs).catch(e => setErr(String(e.message ?? e))) }, [])
 
   // First selection locks the client; only same-client jobs stay pickable.
-  const lockedClient = (() => {
-    for (const j of jobs) if (selected.has(j._id)) return j.clientGstin ?? null
+  // The client locked in by the first selection. Normalize to a string ('' for a missing GSTIN) so a
+  // no-GSTIN job is still a concrete lock — returning null here (== "no selection") was the bug that
+  // let a no-GSTIN job be mixed with any client depending on selection order.
+  const lockedClient: string | null = (() => {
+    for (const j of jobs) if (selected.has(j._id)) return String(j.clientGstin ?? '')
     return null
   })()
 
@@ -94,7 +97,7 @@ export default function CreateChallanPage() {
 
       <div className="space-y-2">
         {jobs.map(j => {
-          const otherClient = lockedClient !== null && j.clientGstin !== lockedClient && !selected.has(j._id)
+          const otherClient = lockedClient !== null && String(j.clientGstin ?? '') !== lockedClient && !selected.has(j._id)
           const partial = (j.packedUnits ?? 0) < (j.targetUnits ?? 0)
           const allocs = (j.sourceAllocations ?? []).filter(a => a.poNumber)
           return (

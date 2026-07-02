@@ -76,11 +76,17 @@ export const NAV: NavSectionDef[] = [
     entries: [
       { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Track Progress', path: '/po/progress', icon: BarChart3, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-      { label: 'Dispatch', path: '/challans/new', icon: Truck, roles: ['dispatcher', 'packer', 'ops_manager', 'plant_manager'] },
-      { label: 'Challan History', path: '/challans/history', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor', 'dispatcher'] },
+      {
+        label: 'Dispatch',
+        icon: Truck,
+        children: [
+          { label: 'Prepare Dispatch', path: '/challans/new', icon: Truck, roles: ['dispatcher', 'packer', 'ops_manager', 'plant_manager'] },
+          { label: 'Dispatch History', path: '/challans/history', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor', 'dispatcher'] },
+          { label: 'GRN Reconciliation', path: '/grn', icon: PackageCheck, roles: MGRS },
+        ],
+      },
       { label: 'Review Discrepancies', path: '/challans/discrepancies', icon: AlertTriangle, roles: MGRS },
       { label: 'Review Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
-      { label: 'GRN Reconciliation', path: '/grn', icon: PackageCheck, roles: MGRS },
     ],
   },
   {
