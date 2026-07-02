@@ -111,10 +111,23 @@ export const outsourcedWorkflow: TaskTemplate[] = [
 // intermediate-goods moisture gate is kept (rewired onto the blend output). The blend step's
 // component consumption is wired in taskEngine (consumeBlend); selection is by ProductConfig.productType.
 const MOISTURE_GATE = flourWorkflow.find(t => t.taskType === 'qm_flour_moisture_test')!
+// Unlike in-house flour, a blend's fill CANNOT be parallelized off the moisture gate: the in-house
+// fill is safe to run ahead of its own job's QC because it draws from the SHARED intermediate-flour
+// pool (other jobs' output backs it). A blend's output, by contrast, is produced ONLY by this job's
+// own blender_blend_mix step — there is no shared pool to draw from. If fill were left decoupled here
+// (inheriting PACKING_AND_DISPATCH's parallelized dependsOn unchanged), a blend job could be filled/
+// sealed/cartoned without ever mixing, since consumeBlend's component draw only fires at the mix step.
+// So we re-add qm_flour_moisture_test (which in this graph depends on blender_blend_mix) to fill's
+// dependsOn, forcing mix → moisture gate → fill for blends specifically. Spread a NEW object rather
+// than mutating the shared PACKING_AND_DISPATCH/flourWorkflow task — mutating it would re-break the
+// in-house parallelization that flourWorkflow (and repackWorkflow, which reuses the same array) rely on.
 export const blendWorkflow: TaskTemplate[] = [
   { taskType: 'blender_blend_mix', roleRequired: 'miller', sequence: 4, dependsOn: [], displayName: 'Blend & Mix', stage: 'milling' },
   { ...MOISTURE_GATE, dependsOn: ['blender_blend_mix'] },
-  ...PACKING_AND_DISPATCH,
+  ...PACKING_AND_DISPATCH.map(t =>
+    t.taskType === 'packer_fill_pouches'
+      ? { ...t, dependsOn: [...t.dependsOn, 'qm_flour_moisture_test'] }
+      : t),
 ]
 
 export type ProductionMode = 'in_house' | 'outsourced' | 'repack'

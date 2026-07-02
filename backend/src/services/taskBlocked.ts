@@ -3,9 +3,12 @@ import ProductionJob from '../models/ProductionJob'
 import SystemFlag from '../models/SystemFlag'
 import { evaluateTask, STOCK_ALARM_AUDIENCE } from './availability'
 
-// Raises/resolves `task_blocked` SystemFlags for gated packing tasks that currently have zero material
-// capacity (maxUnits === 0 with units still owed). Deduped by payload.taskId; auto-resolves when a
-// task regains capacity. The UI block state is derived live per-read; this is the supervisor alarm.
+// Raises/resolves `task_blocked` SystemFlags for gated packing tasks that currently have zero or
+// negative material capacity (maxUnits <= 0, zero or over-committed, with units still owed). Checkout
+// (see availability.ts) lets maxUnits go negative when started fills over-commit the shared pool, so
+// this must not be a strict === 0 check or a worse-than-zero shortage stays silent. Deduped by
+// payload.taskId; auto-resolves when a task regains capacity. The UI block state is derived live
+// per-read; this is the supervisor alarm.
 
 const GATED = ['packer_fill_pouches', 'packer_code_all_pouches']
 const SOURCE = 'task_gate'
@@ -29,7 +32,7 @@ export async function syncBlockedTaskFlags(orgId: string): Promise<{ raised: num
       grainVariety: job.grainVariety as string | null, packSizeGrams: job.packSizeGrams as number | null,
       productionMode: job.productionMode as string | null,
     }, t.taskType as string)
-    if (a.maxUnits === 0 && a.remaining > 0) {
+    if (a.maxUnits <= 0 && a.remaining > 0) {
       const taskId = String(t._id)
       blockedTaskIds.add(taskId)
       const shortNames = a.shortages.map(s => `${s.name} (need ${Math.round(s.required)}, have ${Math.round(s.onHand)})`).join(', ')

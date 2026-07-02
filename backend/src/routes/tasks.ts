@@ -87,7 +87,7 @@ router.get('/availability', requireAuth, async (req, res) => {
       grainVariety: job.grainVariety as string | null, packSizeGrams: job.packSizeGrams as number | null,
       productionMode: job.productionMode as string | null,
     }, t.taskType as string)
-    out[String(t._id)] = { maxUnits: a.maxUnits, remaining: a.remaining, blocked: a.maxUnits === 0 && a.remaining > 0, shortages: a.shortages }
+    out[String(t._id)] = { maxUnits: a.maxUnits, remaining: a.remaining, blocked: a.maxUnits <= 0 && a.remaining > 0, shortages: a.shortages }
   }
   res.json(out)
 })
