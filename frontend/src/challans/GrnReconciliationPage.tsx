@@ -5,7 +5,7 @@ import { apiGet, apiPost } from '../api/client'
 // GRN upload. Replaces the ephemeral on-challan-screen-only GRN (which vanished after dispatch).
 interface Row {
   _id: string; challanNo?: string; poNumbers: string[]; dispatchedAt?: string; status: string
-  dispatchedValue: number; grnValue: number | null; discrepancy: number | null; grnUploaded: boolean
+  dispatchedValue: number; grnValue: number | null; discrepancy: number | null; grnUploaded: boolean; grnCount: number
 }
 interface ListResp { rows: Row[]; page: number; pageSize: number; total: number; totalPages: number }
 
@@ -38,8 +38,11 @@ export default function GrnReconciliationPage() {
       await load()
     } catch (e: any) {
       let msg = String(e.message ?? e)
-      try { const j = JSON.parse(msg); if (j.error === 'po_mismatch') msg = `PO mismatch — GRN names ${j.grnPo}, challan is for ${(j.challanPos ?? []).join(', ') || '—'}` }
-      catch { /* non-JSON */ }
+      try {
+        const j = JSON.parse(msg)
+        if (j.error === 'po_mismatch') msg = `PO mismatch — GRN names ${j.grnPo}, challan is for ${(j.challanPos ?? []).join(', ') || '—'}`
+        else if (j.error === 'duplicate_grn') msg = 'That GRN file is already on this challan.'
+      } catch { /* non-JSON */ }
       setErr(msg)
     } finally { setBusyId(null) }
   }
@@ -75,10 +78,11 @@ export default function GrnReconciliationPage() {
                 <td className={`${td} text-right tabular-nums`}>{inr(r.dispatchedValue)}</td>
                 <td className={td}>
                   <label className="text-blue-600 cursor-pointer font-medium">
-                    {busyId === r._id ? '…' : r.grnUploaded ? 'Re-upload' : 'Upload GRN'}
+                    {busyId === r._id ? '…' : r.grnUploaded ? 'Add another' : 'Upload GRN'}
                     <input type="file" accept="application/pdf" className="hidden" disabled={busyId === r._id}
                       onChange={e => { const f = e.target.files?.[0]; if (f) upload(r, f) }} />
                   </label>
+                  {r.grnCount > 0 && <span className="text-gray-400"> · {r.grnCount} GRN{r.grnCount > 1 ? 's' : ''}</span>}
                 </td>
                 <td className={`${td} text-right tabular-nums`}>{inr(r.grnValue)}</td>
                 <td className={`${td} text-right tabular-nums font-medium ${r.discrepancy ? 'text-red-600' : 'text-gray-400'}`}>

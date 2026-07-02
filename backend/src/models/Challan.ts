@@ -42,6 +42,8 @@ const ChallanSchema = new mongoose.Schema({
   gstMode: { type: String, enum: ['intra', 'inter'] },
   lines: { type: [ChallanLineSchema], default: [] },
   status: { type: String, enum: ['draft', 'dispatched', 'reconciled', 'discrepancy'], default: 'draft' },
+  // Legacy single-GRN slot (pre-multi-GRN). Read as a fallback for challans reconciled before `grns`
+  // existed; on the next upload it is migrated into `grns[0]`. New writes go to `grns` + `grnReconciliation`.
   grn: {
     uploadedAt: Date,
     fileHash: String,
@@ -53,6 +55,25 @@ const ChallanSchema = new mongoose.Schema({
       totalValueVariance: Number,
       hasDiscrepancy: Boolean,
     },
+  },
+  // #5b: multiple GRNs per challan — a PO group is receipted by several GRNs. Each upload is kept
+  // verbatim here; `grnReconciliation` is recomputed over the SUM of received qty across all of them.
+  grns: {
+    type: [{
+      uploadedAt: Date,
+      fileHash: String,
+      poNumber: String,   // the PO this GRN names (used for the per-upload PO-match guard)
+      parsedLines: [{ clientSku: String, batchCode: String, receivedQty: Number, damagedQty: Number, rejectedQty: Number, _id: false }],
+      _id: false,
+    }],
+    default: undefined,
+  },
+  grnReconciliation: {
+    lines: { type: [ReconLineSchema], default: undefined },
+    totalInvoiced: Number,
+    totalReceivedValue: Number,
+    totalValueVariance: Number,
+    hasDiscrepancy: Boolean,
   },
   dispatchedBy: String,
   dispatchedAt: Date,

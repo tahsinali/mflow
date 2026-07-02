@@ -11,15 +11,14 @@ interface ReconLine {
   challanLineIndex: number; dispatchedUnits: number; receivedUnits: number
   qtyStatus: 'match' | 'short' | 'excess' | 'not_received'; invoicedValue: number; receivedValue: number; valueVariance: number
 }
-interface Grn {
-  uploadedAt?: string
-  reconciliation?: { lines: ReconLine[]; totalInvoiced: number; totalReceivedValue: number; totalValueVariance: number; hasDiscrepancy: boolean }
-}
+interface Recon { lines: ReconLine[]; totalInvoiced: number; totalReceivedValue: number; totalValueVariance: number; hasDiscrepancy: boolean }
+interface Grn { uploadedAt?: string; reconciliation?: Recon }   // legacy single-GRN slot
 interface Challan {
   _id: string; clientName?: string; clientGstin?: string; challanNo?: string; invoiceNo?: string
   driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string; attn?: string
   vehicleStorageCondition?: 'ok' | 'not_ok'; vehicleStorageNote?: string
-  status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]; grn?: Grn
+  status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]
+  grn?: Grn; grns?: { uploadedAt?: string }[]; grnReconciliation?: Recon
   createdAt?: string; dispatchedAt?: string
 }
 
@@ -78,12 +77,21 @@ export default function ChallanDetailPage() {
         r.readAsDataURL(file)
       })
       const updated = await apiPost<Challan>(`/challans/${id}/grn`, { dataBase64 }); setC(updated)
-    } catch (e: any) { setErr(String(e.message ?? e)) } finally { setBusy(false) }
+    } catch (e: any) {
+      let msg = String(e.message ?? e)
+      try {
+        const j = JSON.parse(msg)
+        if (j.error === 'po_mismatch') msg = `PO mismatch — GRN names ${j.grnPo}, challan is for ${(j.challanPos ?? []).join(', ') || '—'}`
+        else if (j.error === 'duplicate_grn') msg = 'That GRN file is already on this challan.'
+      } catch { /* non-JSON */ }
+      setErr(msg)
+    } finally { setBusy(false) }
   }
 
   const badge = (s: ReconLine['qtyStatus']) =>
     s === 'match' ? 'text-green-600' : s === 'excess' ? 'text-amber-600' : 'text-red-600'
-  const recon = c.grn?.reconciliation
+  const recon = c.grnReconciliation ?? c.grn?.reconciliation
+  const grnCount = c.grns?.length ?? (c.grn?.uploadedAt ? 1 : 0)
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
@@ -162,9 +170,9 @@ export default function ChallanDetailPage() {
       {!draft && (
         <div className="bg-white rounded border p-2 space-y-2">
           <div className="flex items-center justify-between">
-            <p className="text-sm font-semibold text-gray-900">GRN Reconciliation</p>
+            <p className="text-sm font-semibold text-gray-900">GRN Reconciliation{grnCount > 0 ? ` · ${grnCount} GRN${grnCount > 1 ? 's' : ''}` : ''}</p>
             <label className="text-xs text-blue-600 cursor-pointer">
-              {c.grn ? 'Re-upload GRN' : 'Upload GRN'}
+              {grnCount > 0 ? 'Add another' : 'Upload GRN'}
               <input type="file" accept="application/pdf" className="hidden" disabled={busy}
                 onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(f) }} />
             </label>

@@ -10,7 +10,7 @@ import { recordDispatch } from '../services/finishedGoods'
 import { streamChallanPdf } from '../services/challanPdf'
 import { streamInvoicePdf } from '../services/invoicePdf'
 import { parseGrnPdf } from '../services/grnParse'
-import { reconcile, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
+import { reconcile, aggregateReceived, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
 import { pdfHash } from '../services/poDedup'
 
 const router = Router()
@@ -172,8 +172,10 @@ router.get('/grn-list', requireAuth, async (req, res) => {
       lines.map(l => ({ clientSku: l.clientSku, dispatchedUnits: Number(l.dispatchedUnits) || 0, unitSellPrice: Number(l.unitSellPrice) || 0, gstRate: Number(l.gstRate) || 0 })),
       mode,
     )
-    const recon = c.get('grn')?.reconciliation
+    // Prefer the multi-GRN aggregate; fall back to the legacy single-GRN slot for old challans.
+    const recon = c.get('grnReconciliation') ?? c.get('grn')?.reconciliation
     const grnValue = recon ? Number(recon.totalReceivedValue) : null
+    const grnCount = (c.get('grns') as any[] | undefined)?.length ?? (c.get('grn')?.uploadedAt ? 1 : 0)
     let poNumbers = (c.get('poNumbers') as string[]) ?? []
     if (!poNumbers.length) poNumbers = [...new Set(lines.map(l => poByJob.get(String(l.jobId))).filter(Boolean) as string[])]
     return {
@@ -181,7 +183,7 @@ router.get('/grn-list', requireAuth, async (req, res) => {
       dispatchedAt: c.get('dispatchedAt'), status: c.get('status'),
       dispatchedValue, grnValue,
       discrepancy: grnValue == null ? null : Math.round((dispatchedValue - grnValue) * 100) / 100,
-      grnUploaded: !!c.get('grn')?.uploadedAt,
+      grnUploaded: grnCount > 0, grnCount,
     }
   })
   res.json({ rows, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) })
@@ -295,12 +297,28 @@ router.post('/:id/grn', requireAuth, async (req, res) => {
     if (parsed.poNumber && challanPos.length && !challanPos.some(p => p.toUpperCase() === parsed.poNumber!.toUpperCase())) {
       return res.status(400).json({ error: 'po_mismatch', grnPo: parsed.poNumber, challanPos })
     }
+
+    // Existing uploads, migrating a legacy single `grn` into the array on first touch.
+    const existing = (c.get('grns') as any[] | undefined)?.map(u => (u.toObject ? u.toObject() : u)) ?? []
+    let uploads = existing
+    if (!uploads.length) {
+      const legacy = c.get('grn')
+      if (legacy?.uploadedAt) uploads = [{ uploadedAt: legacy.uploadedAt, fileHash: legacy.fileHash, parsedLines: legacy.parsedLines }]
+    }
+    // Don't count the same GRN file twice.
+    if (uploads.some(u => u.fileHash === fileHash)) return res.status(409).json({ error: 'duplicate_grn' })
+    uploads.push({ uploadedAt: new Date(), fileHash, poNumber: parsed.poNumber ?? undefined, parsedLines: parsed.lines })
+
     const lite = c.get('lines').map((l: any) => ({ clientSku: l.clientSku, batchCode: l.batchCode,
       dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 }))
     // Per-client match strategy: NOICE/Moksh GRNs use their own lot numbers → match on SKU only.
-    const recon = reconcile(lite, parsed.lines.map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty })), c.get('gstMode') ?? 'inter', grnMatchStrategy(c.get('clientGstin')))
-    c.set({ grn: { uploadedAt: new Date(), fileHash, parsedLines: parsed.lines, reconciliation: recon },
+    const matchBy = grnMatchStrategy(c.get('clientGstin'))
+    // Reconcile the SUM of received qty across every uploaded GRN (a PO group needs several).
+    const allLines = uploads.flatMap(u => (u.parsedLines as any[]).map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty })))
+    const recon = reconcile(lite, aggregateReceived(allLines, matchBy), c.get('gstMode') ?? 'inter', matchBy)
+    c.set({ grns: uploads, grnReconciliation: recon,
             status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled' })
+    c.markModified('grns')
     await c.save()
     res.json(c)
   } catch (err) {
