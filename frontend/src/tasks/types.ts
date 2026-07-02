@@ -33,7 +33,7 @@ export interface Task {
 // `shortages` are advisory only — a shortage never disables the start/complete action; the UI just
 // warns (amber banner) and lets the worker proceed (backend allows the over-draw and alarms it).
 export interface TaskShortage {
-  kind: 'packing' | 'flour' | 'grain'; refId: string; name: string
+  kind: 'packing' | 'flour' | 'grain' | 'intermediate' | 'additive'; refId: string; name: string
   required: number; onHand: number; deficit: number
 }
 export interface TaskAvailability {
