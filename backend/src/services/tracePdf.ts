@@ -11,7 +11,8 @@ const dt = (v: unknown): string => {
   if (!v) return PH
   const d = new Date(v as any)
   if (isNaN(d.getTime())) return PH
-  return d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+  // Local IST, matching the on-screen page (en-IN) rather than raw UTC.
+  return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 const pretty = (s: unknown): string => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 const kvLine = (obj: Record<string, unknown>): string =>
@@ -52,7 +53,18 @@ export function streamTracePdf(res: Response, t: TraceResult): void {
   row(doc, 'Mfg date', dt(job.mfgDate), 'Expiry date', dt(job.expiryDate), L, W)
   row(doc, 'MRP', job.mrp != null ? `₹${job.mrp}` : PH, 'Batch code approved', job.batchCodeApproved ? 'Yes' : 'No', L, W)
   row(doc, 'Released by', D(job.batchCodeReleasedBy), 'Released at', dt(job.batchCodeReleasedAt), L, W)
-  note(doc, 'Grain lot: not tracked yet — only the variety is recorded. Physical grain-lot traceability is pending the grain inwarding module.', L, W)
+
+  // ── Grain — source lots (backward leg): the physical raw-grain lots this batch's milling consumed ──
+  section(doc, `Grain — Source Lots (${t.grain.lots.length})`, L, W)
+  if (t.grain.lots.length === 0) {
+    note(doc, `Not individually tracked for this batch — variety "${D(t.grain.variety)}" recorded.`, L, W)
+  }
+  t.grain.lots.forEach((g: any) => {
+    pageBreak(doc)
+    doc.fontSize(7.5).font('Helvetica').fillColor('#333')
+      .text(`Lot ${D(g.lotId)}  ·  ${D(g.kg)} kg  ·  vendor: ${D(g.vendorName)}  ·  supplier ref: ${D(g.supplierBatchRef)}  ·  received: ${dt(g.receivedAt)}`, L, doc.y, { width: W })
+    doc.fillColor('#000')
+  })
 
   // ── Source (white-labeled) — backward leg for outsourced batches ──
   if (t.whiteLabelSource.length) {

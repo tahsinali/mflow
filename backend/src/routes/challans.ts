@@ -50,6 +50,28 @@ router.get('/combined.pdf', requireAuth, async (req, res) => {
   streamChallansPdf(res, list, 'challans')
 })
 
+// Challan history: date-filtered list of all challans (any status), newest first. Mirrors the PO
+// viewer. Registered before /:id so the literal path isn't captured as an :id.
+router.get('/list', requireAuth, async (req, res) => {
+  const orgId = res.locals.orgId
+  const q: Record<string, unknown> = { orgId }
+  const range: Record<string, Date> = {}
+  const f = req.query.from ? new Date(String(req.query.from)) : null
+  const t = req.query.to ? new Date(String(req.query.to)) : null
+  if (f && !isNaN(f.getTime())) range.$gte = f
+  if (t && !isNaN(t.getTime())) range.$lte = t
+  if (Object.keys(range).length) q.createdAt = range
+  const challans = await Challan.find(q).sort({ createdAt: -1 }).limit(500)
+    .select('challanNo poNumbers clientName status invoiceNo createdAt dispatchedAt lines').lean()
+  const rows = challans.map((c: any) => ({
+    _id: String(c._id), challanNo: c.challanNo ?? null, poNumbers: c.poNumbers ?? [],
+    clientName: c.clientName ?? null, status: c.status, invoiceNo: c.invoiceNo ?? null,
+    createdAt: c.createdAt, dispatchedAt: c.dispatchedAt ?? null,
+    units: (c.lines ?? []).reduce((s: number, l: any) => s + (l.dispatchedUnits ?? 0), 0),
+  }))
+  res.json({ rows })
+})
+
 // Create a draft challan from a set of same-client jobs (one line per job; price/tax carried from job).
 router.post('/', requireAuth, async (req, res) => {
   if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })

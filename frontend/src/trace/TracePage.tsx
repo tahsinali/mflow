@@ -59,7 +59,7 @@ export default function TracePage() {
       setTrace(await apiGet<Trace>(`/trace/${encodeURIComponent(c)}`))
     } catch (e: any) {
       setErr(String(e?.message).includes('not_found')
-        ? `No batch found for "${c}". Try the batch code or the short ID (e.g. SH-7).`
+        ? `No batch found for "${c}". Try the batch code, short ID (e.g. SH-7), or PO number.`
         : "Couldn't load the trace — check the backend connection.")
     } finally { setLoading(false) }
   }
@@ -94,10 +94,10 @@ export default function TracePage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-3">
       <h1 className="font-semibold text-gray-900">Traceability</h1>
-      <p className="text-xs text-gray-400">Enter a batch code or short ID to see the full chronology for that batch.</p>
+      <p className="text-xs text-gray-400">Enter a batch code, short ID, or PO number to see the full chronology for that batch.</p>
 
       <div className="bg-white rounded-lg p-3 shadow-sm flex gap-2">
-        <input className="border border-gray-200 rounded px-2 py-1.5 text-sm flex-1" placeholder="Batch code or short ID (e.g. SH-7)"
+        <input className="border border-gray-200 rounded px-2 py-1.5 text-sm flex-1" placeholder="Batch code, short ID (e.g. SH-7), or PO number"
           value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()} />
         <button onClick={search} disabled={loading}
           className="bg-gray-900 text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-50">

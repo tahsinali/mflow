@@ -58,9 +58,11 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   if (!trimmed) return null
   const rx = new RegExp(`^${escapeRegex(trimmed)}$`, 'i')
 
+  // Look up by batch code, short ID, or PO number (primary or a member PO of an aggregated run).
+  // A PO can spawn several batches — resolve to the most recent so a bare PO still traces something.
   const job = await ProductionJob.findOne({
-    orgId, $or: [{ batchCode: rx }, { shortId: rx }],
-  }).lean() as any
+    orgId, $or: [{ batchCode: rx }, { shortId: rx }, { poNumber: rx }, { 'sourceAllocations.poNumber': rx }],
+  }).sort({ createdAt: -1 }).lean() as any
   if (!job) return null
   const jobId = job._id
 
