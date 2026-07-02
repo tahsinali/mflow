@@ -33,6 +33,7 @@ import PackTally from '../models/PackTally'
 import RawMaterial from '../models/RawMaterial'
 import RawMaterialLedger from '../models/RawMaterialLedger'
 import ProductionJob from '../models/ProductionJob'
+import Task from '../models/Task'
 import ProductConfig from '../models/ProductConfig'
 import SubLot from '../models/SubLot'
 import Organization from '../models/Organization'
@@ -50,6 +51,24 @@ export interface GatedJob {
   _id: unknown; clientSku?: string | null; targetUnits?: number | null
   grainVariety?: string | null; packSizeGrams?: number | null
   productionMode?: string | null
+}
+
+// Checkout: flour (kg) already committed to OTHER in-progress fills of this variety, so a new fill's
+// available pool is on-hand minus this. Still-owed = (targetUnits − tallied) × packSize, per job.
+export async function committedFlourKg(orgId: string, variety: string, exceptJobId: string): Promise<number> {
+  const fills = await Task.find({ orgId, taskType: 'packer_fill_pouches', status: 'in_progress' }).select('jobId').lean()
+  const jobIds = fills.map(f => String(f.jobId)).filter(id => id !== exceptJobId)
+  if (!jobIds.length) return 0
+  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId, grainVariety: variety })
+    .select('_id targetUnits packSizeGrams').lean()
+  let committed = 0
+  for (const j of jobs) {
+    const tallies = await PackTally.find({ orgId, jobId: j._id, taskType: 'packer_fill_pouches' }).select('count').lean()
+    const tallied = tallies.reduce((s, t) => s + (Number(t.count) || 0), 0)
+    const owed = Math.max(0, (Number(j.targetUnits) || 0) - tallied)
+    committed += (owed * (Number(j.packSizeGrams) || 0)) / 1000
+  }
+  return committed
 }
 
 // Live availability for one gated packing task: how many units can be made now (maxUnits), how many
@@ -93,7 +112,9 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
       }
     } else {
       const stock = await computeStock(orgId)
-      onHand = stock[job.grainVariety]?.onHand ?? 0
+      const gross = stock[job.grainVariety]?.onHand ?? 0
+      const committed = await committedFlourKg(orgId, job.grainVariety, String(job._id))
+      onHand = gross - committed
     }
     inputs.push({ kind: 'flour', refId: job.grainVariety, name: job.grainVariety, perUnit, onHand })
   }
