@@ -2,8 +2,13 @@ import { apiGet } from '../api/client'
 import PoWorkbench, { type PoItem } from '../po/PoWorkbench'
 
 const loadItems = async (): Promise<PoItem[]> => {
-  const r = await apiGet<{ items: { _id: string; name: string }[] }>('/materials')
-  return (r.items ?? []).map(m => ({ id: m._id, name: m.name }))
+  const r = await apiGet<{ items: { _id: string; name: string; category?: string }[] }>('/materials')
+  // Show the material TYPE alongside the name so variants are distinguishable
+  // (e.g. "Sharbati 1kg front label" vs "Sharbati 1kg blank pouch").
+  return (r.items ?? []).map(m => ({
+    id: m._id,
+    name: m.category ? `${m.name} ${m.category.replace(/_/g, ' ')}` : m.name,
+  }))
 }
 
 export default function MaterialPoPage() {

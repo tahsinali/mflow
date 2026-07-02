@@ -1,4 +1,8 @@
 import type { JobAssessment, ConstraintInfo, StaleTask } from './api'
+import { TASK_DISPLAY } from '../tasks/TaskCard'
+
+// Internal task-type key → user-facing title (e.g. "packer_fill_pouches" → "Fill Pouches/Jars").
+const taskTitle = (tt: string) => TASK_DISPLAY[tt] ?? tt.replace(/_/g, ' ')
 
 const attnColor = (s: JobAssessment['attentionState']) =>
   s === 'slow' ? 'bg-red-100 text-red-800 border-red-300'
@@ -73,14 +77,14 @@ export function AttentionBoard({ jobs, onPick }: { jobs: JobAssessment[]; onPick
               <div className="text-sm opacity-80">
                 {t.sitting
                   ? t.sitting.kind === 'idle'
-                    ? `${t.sitting.taskType} — nobody's started it for ${fmtMins(t.sitting.minutes)}`
-                    : `${t.sitting.taskType} — running ${fmtMins(t.sitting.minutes)}${t.sitting.owner ? ` (${t.sitting.owner})` : ''}`
+                    ? `${taskTitle(t.sitting.taskType)} — nobody's started it for ${fmtMins(t.sitting.minutes)}`
+                    : `${taskTitle(t.sitting.taskType)} — running ${fmtMins(t.sitting.minutes)}${t.sitting.owner ? ` (${t.sitting.owner})` : ''}`
                   : (t.currentStage ?? 'not started')}
               </div>
             </div>
             <div className="text-xs text-right whitespace-nowrap opacity-70">
               <div className="uppercase font-bold">{t.attentionState === 'slow' ? 'slow' : 'idle'}</div>
-              <div>due {dueCtx(t.deliveryDeadline)}</div>
+              <div>dispatch {dueCtx(t.deliveryDeadline)}</div>
             </div>
           </button>
         ))}
@@ -114,7 +118,7 @@ export function FreshnessPane({ stale }: { stale: StaleTask[] }) {
       <div className="px-4 py-2 text-xs uppercase text-amber-700 font-semibold">Gone quiet — go check</div>
       {stale.map(s => (
         <div key={`${s.jobId}:${s.taskType}`} className="px-4 py-2 text-sm text-amber-900">
-          {s.poNumber ?? 'Job'} · {s.taskType} — no update {s.quietMinutes}m ({s.owner ?? 'unassigned'})
+          {s.poNumber ?? 'Job'} · {taskTitle(s.taskType)} — no update {s.quietMinutes}m ({s.owner ?? 'unassigned'})
         </div>
       ))}
     </div>

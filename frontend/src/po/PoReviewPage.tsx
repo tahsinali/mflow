@@ -101,7 +101,7 @@ export default function PoReviewPage() {
     if (!d) return
     if (!confirm(`Create ${d.lines.length} production job(s) for Sales Order ${d.poNumber}?\nScheduling runs backward from the dispatch target date.`)) return
     setBusy(true); setErr(null)
-    try { const r = await apiPost<{ created: number }>(`/po/${id}/create`); alert(`Created ${r.created} jobs.`); nav('/admin') }
+    try { const r = await apiPost<{ created: number }>(`/po/${id}/create`); alert(`Created ${r.created} jobs.`); nav('/po') }
     catch { setErr("Couldn't create jobs — check the dispatch date is set and the backend is reachable.") }
     finally { setBusy(false) }
   }

@@ -51,7 +51,7 @@ export default function GrnReconciliationPage() {
   const td = 'px-2 py-1.5 whitespace-nowrap'
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-4xl mx-auto space-y-3">
+    <div className="min-h-screen bg-gray-50 p-4 max-w-6xl mx-auto space-y-3">
       <h1 className="font-semibold text-gray-900">GRN Reconciliation</h1>
       <div className="flex gap-2">
         <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()}
