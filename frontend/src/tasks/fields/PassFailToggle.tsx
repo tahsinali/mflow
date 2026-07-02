@@ -11,7 +11,7 @@ interface Props {
 // Three-way quality verdict. "Not Tested" is the non-committal default so a check is never recorded
 // as passed unless someone actually passed it. Only 'fail' gates the workflow (see taskEngine).
 export default function PassFailToggle({
-  value, onChange, passLabel = '✓ Pass', failLabel = '✕ Fail', notTestedLabel = 'Not Tested',
+  value, onChange, passLabel = '✓ Pass', failLabel = '✕ Fail', notTestedLabel = 'Proceed w/o test',
 }: Props) {
   const base = 'border rounded-lg py-2.5 text-sm font-medium'
   const idle = 'border-gray-300 bg-gray-50 text-gray-700'

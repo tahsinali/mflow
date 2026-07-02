@@ -137,7 +137,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         <div className="grid grid-cols-3 gap-2">
           <button type="button" onClick={() => setResult('pass')} className={seg(result === 'pass')}>✓ Pass</button>
           <button type="button" onClick={() => setResult('fail')} className={seg(result === 'fail', true)}>✕ Reject</button>
-          <button type="button" onClick={() => setResult('not_tested')} className={seg(result === 'not_tested')}>Not Tested</button>
+          <button type="button" onClick={() => setResult('not_tested')} className={seg(result === 'not_tested')}>Proceed w/o test</button>
         </div>
       </div>
       <div>

@@ -78,7 +78,7 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
           <button type="button" onClick={() => { setNotTested(false); setOverride('fail') }}
             className={`rounded-lg py-2 text-sm border ${!notTested && override === 'fail' ? 'bg-red-600 text-white border-red-600' : 'border-gray-200'}`}>Fail</button>
           <button type="button" onClick={() => { setNotTested(true); setOverride(null) }}
-            className={`rounded-lg py-2 text-sm border ${notTested ? 'bg-gray-700 text-white border-gray-700' : 'border-gray-200'}`}>Not tested</button>
+            className={`rounded-lg py-2 text-sm border ${notTested ? 'bg-gray-700 text-white border-gray-700' : 'border-gray-200'}`}>Proceed w/o test</button>
         </div>
       </div>
       {!notTested && finalResult === 'fail' && (
@@ -86,7 +86,7 @@ export default function TrialPSDForm({ task, onSubmit, loading }: TaskFormProps)
           Trial out of spec — adjust mill setup before the full run. (Recorded; run not blocked.)
         </p>
       )}
-      <label className="block text-xs text-gray-600">{notTested ? 'Reason not tested (required)' : 'Notes (optional)'}
+      <label className="block text-xs text-gray-600">{notTested ? 'Reason for proceeding w/o test (required)' : 'Notes (optional)'}
         <input value={note} onChange={ev => setNote(ev.target.value)}
           className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
       </label>

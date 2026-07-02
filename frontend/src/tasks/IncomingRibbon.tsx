@@ -13,9 +13,9 @@ import type { Task } from './types'
 // a declared lot for raw-stock consumption — quick-complete only when exactly ONE open lot exists,
 // else it falls back to opening the form (never a blind, lot-less completion — breaks consumption).
 const QUICK_PASS: Record<string, string> = {
-  qm_trial_psd_check: 'Not tested',
-  qm_grain_inspection: 'Not tested',
-  qm_incoming_goods_check: 'Not tested',         // repack/outsourced: same lot-declare + quick path as grain inspection
+  qm_trial_psd_check: 'Proceed w/o test',
+  qm_grain_inspection: 'Proceed w/o test',
+  qm_incoming_goods_check: 'Proceed w/o test',         // repack/outsourced: same lot-declare + quick path as grain inspection
   packer_print_sample_pouches: '✓ Send to QM',   // packer asks the QM to verify the batch code
   qm_review_batch_code_photo: '✓ Approve',       // QM one-tap approve (fail → full form)
 }

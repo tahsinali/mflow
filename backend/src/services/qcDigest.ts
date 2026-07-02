@@ -38,7 +38,7 @@ export async function qcNotTestedDigest(orgId: string, now = new Date()): Promis
   let flagged = false
   const existing = await SystemFlag.findOne({ orgId, type: 'qc_not_tested_digest', 'payload.day': day })
   if (notTested > 0) {
-    const message = `${notTested} of ${tested} testing task${tested === 1 ? '' : 's'} were not performed (marked "Not Tested") today.`
+    const message = `${notTested} of ${tested} testing task${tested === 1 ? '' : 's'} were not performed (marked "Proceed w/o test") today.`
     if (existing) {
       existing.set({ message, severity: 'warning', status: 'open', payload: { day, tested, notTested } })
       await existing.save()
