@@ -1,7 +1,8 @@
+import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { X, LogOut } from 'lucide-react'
+import { X, LogOut, ChevronDown, ChevronRight } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
-import { NAV_ITEMS, SECTION_ORDER } from '../nav/navItems'
+import { NAV, isGroup, type NavItem, type NavGroup } from '../nav/navItems'
 import Logo from './Logo'
 
 interface NavDrawerProps {
@@ -9,19 +10,80 @@ interface NavDrawerProps {
   onClose: () => void
 }
 
-// Slide-out drawer + dimmed overlay. Renders only sections/items where the
-// item's roles intersect the user's roles. Closes on item click and overlay tap.
+// Slide-out drawer + dimmed overlay. Sections always render; material groups
+// collapse/expand inline. Only entries whose roles intersect the user's roles
+// show. The group holding the current route auto-expands. Closes on item click
+// and overlay tap.
 export default function NavDrawer({ open, onClose }: NavDrawerProps) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
   const roles = user?.roles ?? []
-  const visible = NAV_ITEMS.filter(item => item.roles.some(r => roles.includes(r)))
+  const canSee = (item: NavItem) => item.roles.some(r => roles.includes(r))
 
+  // group label -> expanded?
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+
+  // Auto-expand whichever group contains the active route (never auto-collapses).
+  useEffect(() => {
+    for (const { entries } of NAV) {
+      for (const entry of entries) {
+        if (isGroup(entry) && entry.children.some(c => c.path === location.pathname)) {
+          setExpanded(prev => (prev[entry.label] ? prev : { ...prev, [entry.label]: true }))
+        }
+      }
+    }
+  }, [location.pathname])
+
+  const toggle = (label: string) => setExpanded(prev => ({ ...prev, [label]: !prev[label] }))
   const go = (path: string) => {
     onClose()
     navigate(path)
+  }
+
+  const renderLeaf = (item: NavItem, nested = false) => {
+    const Icon = item.icon
+    const active = location.pathname === item.path
+    return (
+      <button
+        key={item.path}
+        onClick={() => go(item.path)}
+        className={`flex w-full items-center gap-3 py-2.5 text-left text-sm ${nested ? 'pl-11 pr-4' : 'px-4'} ${
+          active ? 'bg-blue-50 font-semibold text-blue-700' : 'text-gray-700 hover:bg-gray-50'
+        }`}
+      >
+        <Icon className="h-5 w-5 shrink-0" />
+        {item.label}
+      </button>
+    )
+  }
+
+  const renderGroup = (group: NavGroup, kids: NavItem[]) => {
+    const Icon = group.icon
+    const isOpen = !!expanded[group.label]
+    const hasActiveChild = kids.some(c => c.path === location.pathname)
+    const Chevron = isOpen ? ChevronDown : ChevronRight
+    return (
+      <div key={group.label}>
+        <button
+          onClick={() => toggle(group.label)}
+          aria-expanded={isOpen}
+          className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-gray-50 ${
+            hasActiveChild && !isOpen ? 'font-semibold text-blue-700' : 'font-medium text-gray-800'
+          }`}
+        >
+          <Icon className="h-5 w-5 shrink-0" />
+          {group.label}
+          <Chevron className="ml-auto h-4 w-4 shrink-0 text-gray-400" />
+        </button>
+        {isOpen && (
+          <div className="border-l border-gray-200 ml-[26px] bg-gray-50/60">
+            {kids.map(c => renderLeaf(c, true))}
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -51,30 +113,23 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
         </div>
 
         <nav className="flex-1 overflow-y-auto py-2">
-          {SECTION_ORDER.map(section => {
-            const items = visible.filter(i => i.section === section)
-            if (items.length === 0) return null
+          {NAV.map(({ section, entries }) => {
+            const rendered = entries
+              .map(entry => {
+                if (isGroup(entry)) {
+                  const kids = entry.children.filter(canSee)
+                  return kids.length > 0 ? renderGroup(entry, kids) : null
+                }
+                return canSee(entry) ? renderLeaf(entry) : null
+              })
+              .filter(Boolean)
+            if (rendered.length === 0) return null
             return (
               <div key={section} className="mb-1">
                 <p className="px-4 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-gray-400">
                   {section}
                 </p>
-                {items.map(item => {
-                  const Icon = item.icon
-                  const active = location.pathname === item.path
-                  return (
-                    <button
-                      key={item.path}
-                      onClick={() => go(item.path)}
-                      className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm ${
-                        active ? 'bg-blue-50 font-semibold text-blue-700' : 'text-gray-700 hover:bg-gray-50'
-                      }`}
-                    >
-                      <Icon className="h-5 w-5 shrink-0" />
-                      {item.label}
-                    </button>
-                  )
-                })}
+                {rendered}
               </div>
             )
           })}

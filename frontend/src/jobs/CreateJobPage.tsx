@@ -82,7 +82,7 @@ export default function CreateJobPage() {
         <div className="grid grid-cols-2 gap-3">
           <div><label className={label}>Client</label>
             <input className={field} value={clientName} onChange={e => setClient(e.target.value)} placeholder="e.g. FirstClub" /></div>
-          <div><label className={label}>PO # (optional)</label>
+          <div><label className={label}>Customer PO # (optional)</label>
             <input className={field} value={poNumber} onChange={e => setPo(e.target.value)} /></div>
         </div>
 

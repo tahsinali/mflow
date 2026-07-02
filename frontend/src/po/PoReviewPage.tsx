@@ -99,7 +99,7 @@ export default function PoReviewPage() {
 
   const create = async () => {
     if (!d) return
-    if (!confirm(`Create ${d.lines.length} production job(s) for PO ${d.poNumber}?\nScheduling runs backward from the dispatch target date.`)) return
+    if (!confirm(`Create ${d.lines.length} production job(s) for Sales Order ${d.poNumber}?\nScheduling runs backward from the dispatch target date.`)) return
     setBusy(true); setErr(null)
     try { const r = await apiPost<{ created: number }>(`/po/${id}/create`); alert(`Created ${r.created} jobs.`); nav('/admin') }
     catch { setErr("Couldn't create jobs — check the dispatch date is set and the backend is reachable.") }
@@ -109,7 +109,7 @@ export default function PoReviewPage() {
   // Delete the PO (any state) and any jobs it created. The backend blocks (409) if a task is already
   // done; we surface that and let the manager force through after an explicit warning.
   const del = async () => {
-    if (!confirm('Delete this PO? Any jobs it created and their progress will be permanently removed.')) return
+    if (!confirm('Delete this Sales Order? Any jobs it created and their progress will be permanently removed.')) return
     setBusy(true); setErr(null)
     try {
       await apiDelete(`/po/${id}`); nav('/po/list')
@@ -119,15 +119,15 @@ export default function PoReviewPage() {
       if (parsed.error === 'tasks_completed') {
         if (confirm(`⚠ ${parsed.completedCount} task(s) are already completed. Delete anyway and erase that progress?`)) {
           try { await apiDelete(`/po/${id}?force=true`); nav('/po/list'); return }
-          catch { setErr("Couldn't delete PO — check the backend connection.") }
+          catch { setErr("Couldn't delete Sales Order — check the backend connection.") }
         }
       } else {
-        setErr("Couldn't delete PO — check the backend connection.")
+        setErr("Couldn't delete Sales Order — check the backend connection.")
       }
     } finally { setBusy(false) }
   }
 
-  if (!d) return <div className="p-4 text-sm text-gray-500">Loading PO…</div>
+  if (!d) return <div className="p-4 text-sm text-gray-500">Loading Sales Order…</div>
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
   const created = d.status === 'created'
   const canCreate = !!d.dispatchTargetDate && !!d.poExpiryDate
@@ -135,7 +135,7 @@ export default function PoReviewPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">PO {d.poNumber}</h1>
+        <h1 className="font-semibold text-gray-900">Sales Order {d.poNumber}</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
       <p className="text-xs text-gray-400">{d.clientName} · {d.lines.length} lines{created && ' · jobs created'}</p>
@@ -157,11 +157,11 @@ export default function PoReviewPage() {
           <label className="text-xs font-medium text-gray-700">Dispatch target
             <input type="date" className={`${inp} w-full`} value={dateVal(d.dispatchTargetDate)} disabled={created}
               onChange={e => saveDates({ dispatchTargetDate: e.target.value })} /></label>
-          <label className="text-xs font-medium text-gray-700">PO expiry
+          <label className="text-xs font-medium text-gray-700">Sales Order expiry
             <input type="date" className={`${inp} w-full`} value={dateVal(d.poExpiryDate)} disabled={created}
               onChange={e => saveDates({ poExpiryDate: e.target.value })} /></label>
         </div>
-        <p className="text-[10px] text-gray-400">Scheduling works backward from the dispatch target date; PO expiry drives the auto-expiry sweep.</p>
+        <p className="text-[10px] text-gray-400">Scheduling works backward from the dispatch target date; Sales Order expiry drives the auto-expiry sweep.</p>
       </div>
 
       {d.lines.map((l, i) => (
@@ -208,13 +208,13 @@ export default function PoReviewPage() {
           <>
             <button onClick={create} disabled={busy || !canCreate}
               className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
-              {busy ? 'Working…' : `Create PO + ${d.lines.length} jobs`}</button>
+              {busy ? 'Working…' : `Create Sales Order + ${d.lines.length} jobs`}</button>
             {!canCreate && <p className="text-[10px] text-amber-600 text-center">Enter both dates above before creating jobs.</p>}
           </>
         )}
         <button onClick={del} disabled={busy}
           className="w-full border border-red-300 text-red-700 rounded-lg py-2 text-sm font-medium disabled:opacity-50">
-          {busy ? 'Working…' : created ? 'Delete PO + jobs' : 'Delete PO'}</button>
+          {busy ? 'Working…' : created ? 'Delete Sales Order + jobs' : 'Delete Sales Order'}</button>
       </div>
     </div>
   )

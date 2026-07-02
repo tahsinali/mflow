@@ -87,7 +87,7 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
           : <Zap className="w-5 h-5 animate-pulse" strokeWidth={2} style={{ color: '#1e90ff', filter: 'drop-shadow(0 0 4px rgba(30,144,255,0.9))' }} />}
       </span>
       {isUrgent && <span className="text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white rounded-full px-2 py-0.5 whitespace-nowrap">Urgent</span>}
-      {isMakeup && <span title="Partial PO makeup batch" className="text-[10px] font-bold uppercase tracking-wide bg-orange-500 text-white rounded-full px-2 py-0.5 whitespace-nowrap">Makeup</span>}
+      {isMakeup && <span title="Partial order makeup batch" className="text-[10px] font-bold uppercase tracking-wide bg-orange-500 text-white rounded-full px-2 py-0.5 whitespace-nowrap">Makeup</span>}
       <span className="flex-1 min-w-0 truncate text-xs text-gray-700">
         {job?.shortId && <b className="font-mono" style={{ color: vs.idText }}>{job.shortId}</b>}{job?.shortId ? ' · ' : ''}{label}
         {dispatchBy && <span className="text-gray-400"> · 🚚 {fmtDate(dispatchBy)}</span>}

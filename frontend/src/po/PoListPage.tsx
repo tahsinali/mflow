@@ -52,7 +52,7 @@ export default function PoListPage() {
     setLoading(true); setErr(null)
     return apiGet<ListPo[]>(`/po/list?${qs.toString()}`)
       .then(setPos)
-      .catch(() => setErr("Couldn't load POs — check the backend connection."))
+      .catch(() => setErr("Couldn't load Sales Orders — check the backend connection."))
       .finally(() => setLoading(false))
   }, [client, from, to, status])
   useEffect(() => { load() }, [load])
@@ -60,18 +60,18 @@ export default function PoListPage() {
   // Delete a PO + all jobs it created. Backend returns 409 if any task is already done; we warn and
   // let the manager force through. Stops row navigation since the trash control is its own button.
   const del = async (po: ListPo) => {
-    if (!confirm(`Delete PO ${po.poNumber || ''}? Any jobs it created and their progress will be permanently removed.`)) return
+    if (!confirm(`Delete Sales Order ${po.poNumber || ''}? Any jobs it created and their progress will be permanently removed.`)) return
     try {
       await apiDelete(`/po/${po._id}`); await load()
     } catch (e) {
       let parsed: { error?: string; completedCount?: number } = {}
       try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
       if (parsed.error === 'tasks_completed') {
-        if (confirm(`⚠ ${parsed.completedCount} task(s) on this PO are already completed. Delete anyway and erase that progress?`)) {
+        if (confirm(`⚠ ${parsed.completedCount} task(s) on this Sales Order are already completed. Delete anyway and erase that progress?`)) {
           try { await apiDelete(`/po/${po._id}?force=true`); await load() }
-          catch { setErr("Couldn't delete PO — check the backend connection.") }
+          catch { setErr("Couldn't delete Sales Order — check the backend connection.") }
         }
-      } else { setErr("Couldn't delete PO — check the backend connection.") }
+      } else { setErr("Couldn't delete Sales Order — check the backend connection.") }
     }
   }
 
@@ -104,8 +104,8 @@ export default function PoListPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Purchase Orders</h1>
-        <button onClick={() => nav('/po')} className="text-sm text-blue-600">+ Add PO</button>
+        <h1 className="font-semibold text-gray-900">Sales Orders</h1>
+        <button onClick={() => nav('/po')} className="text-sm text-blue-600">+ Add Sales Order</button>
       </div>
 
       {/* Filters */}
@@ -133,7 +133,7 @@ export default function PoListPage() {
 
       {/* Summary */}
       <div className="bg-white rounded-lg p-3 shadow-sm flex justify-around text-center">
-        <div><p className="text-lg font-semibold text-gray-900">{pos.length}</p><p className="text-[11px] text-gray-400">POs</p></div>
+        <div><p className="text-lg font-semibold text-gray-900">{pos.length}</p><p className="text-[11px] text-gray-400">Sales Orders</p></div>
         <div><p className="text-lg font-semibold text-gray-900">{totalUnits.toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">units</p></div>
         <div><p className="text-lg font-semibold text-gray-900">{Math.round(totalWeightKg).toLocaleString('en-IN')}</p><p className="text-[11px] text-gray-400">kg</p></div>
         <div><p className="text-lg font-semibold text-gray-900">{inr(totalRevenue)}</p><p className="text-[11px] text-gray-400">value</p></div>
@@ -151,8 +151,8 @@ export default function PoListPage() {
       )}
 
       {/* PO list */}
-      {loading && pos.length === 0 && <p className="text-sm text-gray-400">Loading POs…</p>}
-      {!loading && pos.length === 0 && <p className="text-sm text-gray-400">No POs match these filters.</p>}
+      {loading && pos.length === 0 && <p className="text-sm text-gray-400">Loading Sales Orders…</p>}
+      {!loading && pos.length === 0 && <p className="text-sm text-gray-400">No Sales Orders match these filters.</p>}
       <div className="space-y-2">
         {pos.map(po => (
           <div key={po._id} className="bg-white rounded-lg shadow-sm flex items-stretch overflow-hidden">
@@ -166,7 +166,7 @@ export default function PoListPage() {
               <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
               {createdVal(po.createdAt) && <p className="text-[11px] text-gray-300 mt-0.5">created {createdVal(po.createdAt)}</p>}
             </button>
-            <button onClick={() => del(po)} title="Delete PO"
+            <button onClick={() => del(po)} title="Delete Sales Order"
               className="shrink-0 px-3 border-l border-gray-100 text-gray-300 hover:text-red-600 hover:bg-red-50">🗑</button>
           </div>
         ))}

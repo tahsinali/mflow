@@ -71,10 +71,10 @@ export default function PoProgressPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">PO Progress</h1>
+        <h1 className="font-semibold text-gray-900">Sales Order Progress</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
-      {loaded && rows.length === 0 && <p className="text-sm text-gray-400">No active POs.</p>}
+      {loaded && rows.length === 0 && <p className="text-sm text-gray-400">No active Sales Orders.</p>}
       {rows.map(po => {
         const risk = RISK[po.riskLevel] ?? RISK.on_track
         const allTasks = po.jobs.flatMap(j => j.tasks)

@@ -264,7 +264,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
           )}
           {/* #15: a makeup/backorder child produced for a PO's unfulfilled remainder. */}
           {job?.parentJobId && (
-            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">PARTIAL PO MAKEUP</span>
+            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">PARTIAL ORDER MAKEUP</span>
           )}
           {/* OVERDUE persists on completed cards too — the lateness history shouldn't vanish. */}
           {lateness !== 'none' && (

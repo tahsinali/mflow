@@ -42,13 +42,13 @@ export function HorizonStrip({ threats }: { threats: JobAssessment[] }) {
   }
   return (
     <section>
-      <h2 className="text-sm font-semibold text-gray-600 mb-1">Deliveries due — open POs, by deadline</h2>
+      <h2 className="text-sm font-semibold text-gray-600 mb-1">Deliveries due — open Sales Orders, by deadline</h2>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         {Object.entries(buckets).map(([label, set]) => (
           <div key={label} className="rounded-lg border border-gray-200 p-3">
             <div className="text-xs uppercase text-gray-500">{label}</div>
             <div className="text-2xl font-bold text-gray-800">{set.size}</div>
-            <div className="text-[11px] text-gray-400">{set.size === 1 ? 'PO' : 'POs'}</div>
+            <div className="text-[11px] text-gray-400">{set.size === 1 ? 'Sales Order' : 'Sales Orders'}</div>
           </div>
         ))}
       </div>

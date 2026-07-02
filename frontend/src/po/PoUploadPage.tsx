@@ -73,7 +73,7 @@ export default function PoUploadPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-4">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Ingest PO</h1>
+        <h1 className="font-semibold text-gray-900">Ingest Sales Order</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
 
@@ -94,7 +94,7 @@ export default function PoUploadPage() {
           <p className="text-amber-900 font-semibold">Already ingested</p>
           <p className="text-xs text-amber-800 mt-1">
             <b>{blocked.poNumber}</b> was already ingested and {blocked.jobCount} job{blocked.jobCount === 1 ? '' : 's'} created.
-            Re-ingesting will <b>erase {blocked.jobCount === 1 ? 'that job' : `those ${blocked.jobCount} jobs`} and their progress</b>, then replace this PO with the new upload.
+            Re-ingesting will <b>erase {blocked.jobCount === 1 ? 'that job' : `those ${blocked.jobCount} jobs`} and their progress</b>, then replace this Sales Order with the new upload.
           </p>
           <button onClick={() => pending && upload(pending, true)} disabled={busy}
             className="mt-2 text-xs font-semibold text-white bg-amber-600 rounded px-3 py-1.5 disabled:opacity-50">
