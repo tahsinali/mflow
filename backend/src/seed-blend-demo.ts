@@ -72,8 +72,11 @@ async function seed() {
       { upsert: true },
     )
   }
+  // wheat_sharbati is deliberately SHORT (40 kg on hand vs the blend's 60 kg demand) so demand
+  // provisioning (Plan C) fires on seed and auto-creates a milling-only job for the 20 kg gap.
+  // ragi is left sufficient (300 kg vs 20 kg demand) to show provisioning is selective per-component.
   await StockAdjustment.create([
-    { orgId: ORG, grainVariety: 'wheat_sharbati', deltaKg: 500, reason: 'found_stock', source: TAG, createdBy: TAG },
+    { orgId: ORG, grainVariety: 'wheat_sharbati', deltaKg: 40, reason: 'found_stock', source: TAG, createdBy: TAG },
     { orgId: ORG, grainVariety: 'ragi', deltaKg: 300, reason: 'found_stock', source: TAG, createdBy: TAG },
   ])
 
@@ -143,17 +146,27 @@ async function seed() {
   // Re-fetch from the DB: createTasksForJob unlocks root tasks AFTER building its return array,
   // so the returned objects still read 'locked'. The DB row is the source of truth ('ready').
   const blendTask = await Task.findOne({ orgId: ORG, jobId: job._id, taskType: 'blender_blend_mix' }).select('status').lean()
+  // Plan C: creating the blend job (above) fired provisionBlendComponents inside createTasksForJob,
+  // which auto-created a milling-only job for any short intermediate component (wheat_sharbati here).
+  const millingJobs = await ProductionJob.find({ orgId: ORG, millingOnly: true, createdBy: TAG }).select('shortId grainVariety qty status').lean()
 
   console.log('\n✅ Blend demo seeded.')
   console.log(`   Org:            ${ORG}`)
   console.log(`   Variety:        pancake (blend) = 60% wheat_sharbati + 20% ragi + 15% sugar + 5% leavening`)
-  console.log(`   Component pool: wheat_sharbati 500 kg, ragi 300 kg (on-hand)`)
+  console.log(`   Component pool: wheat_sharbati 40 kg (SHORT vs 60 kg demand), ragi 300 kg (on-hand)`)
   console.log(`   Additives:      sugar 200 kg (${SUGAR_LOT}), leavening 50 kg (${LEAVEN_LOT})`)
   console.log(`   SKU:            ${SKU} (Pancake Mix 1kg) + BOM (1 pouch/unit, 500 pouches in stock)`)
   console.log(`   Job:            ${job._id}  (100 kg target → 100 units)`)
   console.log(`   Blend task:     ${blendTask?._id ?? 'NOT FOUND'} (${blendTask?.status})  → role: miller`)
+  if (millingJobs.length) {
+    console.log(`\n   🏭 Plan C fired — auto-created milling-only job(s) for short components:`)
+    for (const m of millingJobs) console.log(`      • ${m.shortId}  ${m.grainVariety}  ${m.qty} kg  (${m.status})  [millingOnly]`)
+  } else {
+    console.log(`\n   ⚠️  No milling-only job created — check that wheat_sharbati demand (60kg) exceeds on-hand.`)
+  }
   console.log('\nNext: log in as a user with the miller role, open "Blend & Mix", log 2 drums (=100 kg),')
   console.log('complete it, then watch wheat/ragi/sugar/leavening draw down and the pancake pool rise.')
+  console.log('The auto-created wheat_sharbati milling job appears in the job list to mill the 20 kg gap.')
   process.exit(0)
 }
 
