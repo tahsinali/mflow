@@ -1,144 +1,145 @@
-# PO-level dispatch tracking + Dispatch History (Sales Orders, GRN, MLOT)
+# PO-level dispatch tracking + Dispatch History (close-out snapshots, GRN, MLOT)
 
 **Date:** 2026-07-03
-**Status:** Design — awaiting review
+**Status:** Design — approved; ready for planning
 **Owner:** Tahsin Ali
-**Supersedes:** the earlier `...-po-level-dispatch-tax-invoice-design.md` draft (document generation removed).
+**Supersedes:** the tax-invoice draft and the full-`SalesOrder`-entity draft (see History at bottom).
 
 ## Motivation
 
-Two problems, one of which just dissolved:
+- **Dispatch is heavier than it needs to be.** It runs through a draft `Challan` with logistics editing +
+  two PDFs. By law an **e-way bill** (external, required >₹50k, regularly exceeded) is the document that
+  travels with the goods — so MFlow needs to issue **no document at all**.
+- **No durable per-PO history.** Reporting wants **one row per PO** with its GRN + MLOT, going back years.
+  Today the PO abstraction is per-*consolidated-run* (`PoDraft.poNumber = "A + B"`), not per individual PO.
 
-- **No customer-PO entity.** A customer PO exists only as a `poNumber` **string scattered across jobs**
-  (`MaterialPo` is *procurement*, unrelated). There's nowhere to hold PO status, its GRN, or its accounting
-  rollup — yet dispatch, GRN, and MLOT all need to be tracked **per PO**.
-- **Consolidation leaks into accounting.** Jobs are merged across POs for *production* efficiency
-  (`sourceAllocations`), but the GRN view combines POs into one row so a per-PO GRN can't attach 1:1.
+## What already exists (reuse, don't rebuild)
 
-**What dissolved:** by law an **e-way bill** (external) is required for consignments over ₹50k, which this
-business regularly exceeds. The e-way bill is the document that travels with the goods, generated outside
-MFlow. So MFlow **does not issue any document** — no tax invoice, no delivery challan, no PDF. Dispatch
-here is just *marking goods as gone*.
+Recon of the codebase found most of the lifecycle already built:
+- **`PoDraft`** is the per-run PO record with a real status: `review → created → completed / expired`.
+- **`maybeCompletePo(orgId, jobId)`** (`services/poExpiry.ts`) already flips a run to `completed` when all
+  its jobs are dispatched.
+- **`sweepExpiredPos()`** already closes a run on `poExpiryDate`, expiring leftover jobs.
+- **`summarizeLeftBehind(orgId, po)`** already computes stranded/reusable units for an expired PO — the
+  seed of MLOT.
+- **Per-PO dispatch + GRN already durable:** dispatch uses `POST /challans/split` → **one `Challan` per
+  source PO**, price/tax **snapshotted immutably at dispatch**, with GRN + reconciliation (`valueVariance`)
+  stored on it. So "what shipped / what the client received" is already a permanent, per-PO record.
+- **`sourceAllocations: [{poNumber, clientGstin, units}]`** on each job attributes consolidated production
+  back to individual POs.
 
 ## Core principle
 
-**Consolidation is a production-only optimization. MFlow tracks dispatch, GRN, and accounting per PO, but
-issues no document — the e-way bill is external. We record its number for the audit trail.**
+**Consolidation is production-only. Dispatch/GRN history already persists durably in `Challan` records.
+Add exactly one new durable thing — an immutable per-PO close-out snapshot written when a PO closes — to
+guarantee frozen PO/MLOT history. Derive open POs live; never recompute a closed PO's numbers.**
 
-## Decisions (locked in design review)
+No new from-creation entity, no lifecycle rebuild, no full backfill.
 
-1. **New first-class `SalesOrder` entity** — one per (orgId, poNumber, clientGstin). Jobs reference it.
-   Holds status, the ordered snapshot, per-PO GRN, MLOT, and the multi-year history.
-2. **No document generation.** Delete the tax-invoice + delivery-challan PDFs (`invoicePdf.ts`,
-   `challanPdf.ts`) and the "Create Challan → draft → Download/Back/Close" flow. The e-way bill is external.
-3. **Dispatch = a lightweight action.** Select completed job(s) going out as a **consignment** (1+ jobs,
-   possibly spanning POs), mark **Dispatched**. This:
-   - records dispatched units/value + timestamp,
-   - attributes dispatched units to each PO via `sourceAllocations` (for GRN/MLOT — *not* invoicing),
-   - advances each job to `dispatched`,
-   - captures an **optional e-way bill number** (and/or external invoice number) on the consignment.
-   Dispatch is **rolling and partial** — a PO's jobs may complete and dispatch across multiple days.
-4. **PO auto-closes — no manual close button.** A Sales Order is `open` until **(all its jobs dispatched)**
-   OR **(`poExpiryDate` reached)**, whichever comes first, then `closed`. Reuse the existing `poExpiry.ts`
-   sweep; leftover undispatched jobs at expiry go to the existing `expired` status and count as MLOT.
-5. **"Dispatch History" page** — rename the current "GRN Reconciliation" page + nav link to **"Dispatch
-   History"**, and **delete the old separate Dispatch History page + link**. It shows:
-   - **one row per PO** (never a merged `"POa + POb"` row),
-   - **every PO ever** (multi-year), default **today**, with **yesterday / 7d / 30d / custom** (no 90d),
-     including today's still-**open** POs,
-   - status `open` / `closed` (`draft` only transiently, mid-upload),
-   - per-PO **GRN** (1:1) and **MLOT** (closed POs only).
-6. **MLOT (Money Left On the Table)** — ₹-based on snapshotted `unitSellPrice`:
-   - `dispatch_gap = ordered_value − dispatched_value` — nonzero **only** when a PO closes via **expiry**
-     with leftovers; zero when fully dispatched.
-   - `recon_gap = dispatched_value − received_value` — GRN shortfall; **shortfalls only** (GRN *excess* is
-     flagged as a discrepancy, never credited as negative MLOT).
-   - `MLOT = dispatch_gap + recon_gap`; `dispatch_gap` finalized at close, `recon_gap` updated on GRN upload.
-   - Shown only for **closed** POs.
+## Decisions (approved in design review)
 
-## `SalesOrder` — the new entity
+1. **No document generation.** Delete `invoicePdf.ts`, `challanPdf.ts`, their routes, and the
+   draft-challan logistics/PDF flow. E-way bill is external; MFlow records only its number.
+2. **Dispatch = a lightweight action.** Select completed job(s) as a **consignment** (1+ jobs, may span
+   POs), mark **Dispatched**. Keep the per-PO `Challan` *record* (renamed conceptually to "consignment") as
+   the durable dispatch+GRN store — it still splits per source PO and snapshots price/tax — but strip the
+   logistics-editing + PDF UX to one click. Add an **optional `ewayBillNo`** (and optional external invoice
+   number). Dispatch stays **rolling/partial** across days.
+3. **PO auto-closes — no manual button.** Reuse `maybeCompletePo` (all-dispatched) and `sweepExpiredPos`
+   (`poExpiryDate`). At either close, **write the close-out snapshot(s)**.
+4. **`PoCloseout` — the new durable, immutable record.** Written **per individual PO** (from `sourcePos`)
+   at close. Freezes the historical facts; never recomputed. (Schema below.)
+5. **"Dispatch History" page** — rename "GRN Reconciliation" (nav + page + route) to **"Dispatch History"**;
+   delete the old challan-history page + link. Shows **one row per PO** (never `"A + B"`):
+   - **closed** POs read from `PoCloseout` snapshots; **open** POs derived live.
+   - every PO ever, default **today**, filters yesterday / 7d / 30d / custom (no 90d).
+   - status `open` / `closed`; per-PO GRN 1:1; MLOT on closed rows.
+6. **MLOT (₹, snapshotted `unitSellPrice`):**
+   - `dispatch_gap = ordered_value − dispatched_value` — **frozen at close** (0 on all-dispatched; the
+     stranded remainder on expiry).
+   - `recon_gap = dispatched_value − received_value` — read from the PO's durable `Challan.grnReconciliation`
+     variance; **shortfalls only** (GRN excess flagged, never credited).
+   - `mlot_total = dispatch_gap + recon_gap`. `dispatch_gap` is frozen at close; `recon_gap` fills in when
+     the GRN reconciles (which may be after close), then the snapshot is final.
+7. **Delete protection.** The delete-PO path must **refuse** to delete a PO that has any dispatched challan
+   or a `PoCloseout` — history cannot be erased.
 
-One document per (orgId, poNumber, clientGstin). Created at PO ingestion (`draft`), promoted to `open` when
-jobs are created, `closed` by the auto-close rule.
+## `PoCloseout` — the snapshot record
+
+One immutable document per (orgId, poNumber, clientGstin), written when the owning run closes. If a
+consolidated run had N member POs, closing it writes N snapshots (one per `sourcePos`).
 
 Fields (indicative):
 - Identity: `orgId`, `poNumber`, `clientGstin`, `clientName`.
-- `status: 'draft' | 'open' | 'closed'`; `closedAt`, `closedReason: 'all_dispatched' | 'expired'`.
-- `poExpiryDate`, `dispatchTargetDate` (carried from the PO draft).
-- **Ordered snapshot** (MLOT baseline): `orderedLines[{ clientSku, productLabel, units, unitSellPrice,
-  hsn, gstRate }]`, `orderedValue`.
-- **Dispatch rollup:** `dispatchedUnits`, `dispatchedValue`.
-- **GRN:** the uploaded GRN(s) + reconciliation for this PO (moved here from the Challan model).
-- **MLOT:** `dispatchGap`, `reconGap`, `mlotTotal`.
+- `closeReason: 'all_dispatched' | 'expired'`, `closedAt`, `runPoLabel` (the `"A + B"` it came from),
+  `sourceRunDraftId` (ref PoDraft).
+- **Ordered snapshot:** `orderedUnits`, `orderedValue` (from that PO's `sourcePos.lines`).
+- **Dispatched snapshot:** `dispatchedUnits`, `dispatchedValue` (that PO's share via `sourceAllocations`,
+  summed over its dispatched challans).
+- **GRN/MLOT:** `receivedValue`, `dispatchGap`, `reconGap` (null until GRN in), `mlotTotal`,
+  `challanIds: [ObjectId]` (the per-PO challans, for drill-down).
 - Index: unique `(orgId, poNumber, clientGstin)`.
 
-## Consignment (dispatch event)
+## Write-at-close hooks
 
-A **consignment** is one physical dispatch — one truck / one e-way bill — carrying 1+ jobs that may span
-multiple POs. Reuse/extend the existing `dispatches` collection rather than invent a new one:
-- `date`, `jobIds[]`, `createdBy`,
-- **`ewayBillNo` (optional)**, optional `externalInvoiceNo`,
-- rolled-up `totalValue`.
-Each job's dispatched units flow to its owning Sales Order(s) via `sourceAllocations`, so per-PO dispatched
-totals stay exact even when a consignment mixes POs.
+- **All-dispatched close** — extend `maybeCompletePo`: when it flips a run to `completed`, for each member
+  PO write a `PoCloseout` with `closeReason:'all_dispatched'`, `dispatchGap = 0` (fully shipped),
+  `reconGap` from its challans.
+- **Expiry close** — extend `sweepExpiredPos`: when it expires a run, for each member PO write a
+  `PoCloseout` with `closeReason:'expired'`, `dispatchGap = orderedValue − dispatchedValue` (the stranded
+  remainder), `reconGap` from its challans.
+- **GRN after close** — when `POST /challans/:id/grn` reconciles a challan whose PO already has a
+  `PoCloseout`, update that snapshot's `reconGap` + `mlotTotal` (the one post-close fill-in).
+- Idempotent: re-closing / re-sweeping must not duplicate snapshots (`upsert` on the unique key).
 
-> E-way bill is legally required above ₹50k but generated externally; MFlow only **records the number**.
+## Optional one-time backfill
 
-## Auto-close (reusing existing expiry infra)
-
-- **All-dispatched close:** when the last of a Sales Order's jobs is marked dispatched → set `closed`,
-  `closedReason: 'all_dispatched'`, finalize `dispatch_gap` (= 0).
-- **Expiry close:** the existing `poExpiry.ts` sweep, on `poExpiryDate`, expires undispatched jobs
-  (`status: 'expired'`) → set the Sales Order `closed`, `closedReason: 'expired'`, `dispatch_gap = ordered −
-  dispatched`.
-- No manual close button; a PO the team won't fully fulfil simply lapses at expiry (leftovers → MLOT).
-
-## GRN reconciliation (per PO, on the Sales Order)
-
-- GRN uploaded per PO, reconciled against that PO's **dispatched** units (baseline is dispatched, since
-  there is no invoice). Updates `recon_gap` → `mlotTotal`; excess flagged, not credited.
-
-## Migration / backfill
-
-- **Create a `SalesOrder` for every existing distinct (poNumber, client)** across all jobs. Derive status
-  (`closed` if all jobs dispatched or past `poExpiryDate`, else `open`), snapshot ordered units/value from
-  `sourceAllocations` (fallback job qty), and **migrate existing per-challan GRNs onto the owning Sales
-  Order**. Idempotent, re-runnable.
-- **Challan model disposition:** its dispatch role → the `dispatches`/consignment record; its GRN → the
-  Sales Order. Decide at plan time whether to fully migrate + drop the Challan collection or keep it as a
-  read-only legacy source; either way no new challans are written.
+The app is weeks old, so "3-year history" is forward-looking. To seed history for **already-closed** runs
+(`status ∈ {completed, expired}`) that predate this feature, a one-shot idempotent script generates their
+`PoCloseout` snapshots from existing jobs/challans. Small (weeks of data); safe to skip and let history
+accrue from deploy if preferred.
 
 ## Deletions / renames summary
 
-- Delete `invoicePdf.ts`, `challanPdf.ts`, and the Create-Challan draft/download flow + all "Download
-  PDF / Challan" affordances.
-- Rename "GRN Reconciliation" → **"Dispatch History"** (nav + page + route); delete the old Dispatch
-  History page + link.
-- Replace the dispatch UI with the lightweight **mark-completed + mark-dispatched (consignment + optional
-  e-way bill number)** action.
+- Delete `invoicePdf.ts`, `challanPdf.ts`, their routes (`GET /:id/challan.pdf`, `/:id/invoice.pdf`,
+  `/combined.pdf`) and all "Download PDF" affordances.
+- Simplify the dispatch UX: one-click mark-dispatched + `ewayBillNo`; no logistics editing screen.
+- Rename "GRN Reconciliation" → **"Dispatch History"** (nav + page + route); delete the old
+  `ChallanViewerPage` "Challan History" page + its nav entry.
+
+## Suggested phasing (each ships independently)
+
+1. **`PoCloseout` snapshot + write-at-close hooks + MLOT + delete-protection** (the durable-history
+   foundation). ← planned in detail first.
+2. **Dispatch flow simplification** — drop PDFs/logistics, one-click dispatch + `ewayBillNo`.
+3. **Dispatch History page** — per-PO rows (closed=snapshot, open=derived), rename, drop old page.
 
 ## Testing
 
-- **Model/unit:** dispatch attributes per-PO via `sourceAllocations` (consignment mixing POs → correct
-  per-PO dispatched totals); MLOT `dispatch_gap` = 0 on all-dispatched vs `ordered − dispatched` on expiry;
-  `recon_gap` shortfall-only (excess flagged, not credited).
-- **Flow/contract:** mark-dispatched advances jobs + records consignment + e-way bill number; last-job
-  dispatch auto-closes the SO; expiry sweep closes the SO and expires leftovers.
-- **Dispatch History:** one row per PO (never merged), date filters (today default; yesterday/7d/30d/custom),
-  open vs closed, MLOT only on closed, per-PO GRN 1:1.
-- **Migration:** every existing poNumber → exactly one Sales Order, correct derived status + ordered
-  snapshot; existing GRNs land on the right PO.
+- **Model/unit:** `dispatch_gap` = 0 on all-dispatched vs `ordered − dispatched` on expiry; `recon_gap`
+  shortfall-only (excess flagged); snapshot written once per member PO; idempotent on re-close.
+- **Hooks:** `maybeCompletePo` and `sweepExpiredPos` each write correct snapshots; a post-close GRN updates
+  `reconGap`; delete-PO refuses when a dispatched challan / closeout exists.
+- **Dispatch History:** one row per PO (never merged), date filters (today default), open (derived) vs
+  closed (snapshot), MLOT only on closed, per-PO GRN 1:1.
+- **Backfill:** each already-closed run yields exactly one snapshot per member PO with correct frozen values.
 
 ## Out of scope
 
-- **Any document generation** — tax invoice, delivery challan, e-way bill. MFlow records the external
-  e-way bill number only.
-- `varietyKey` removal / grain-identity work — separate spec (`2026-07-03-canonical-grain-identity-design.md`).
+- Any document generation (tax invoice, delivery challan, e-way bill) — record the external e-way number only.
+- A durable per-PO record from creation-time (rejected: snapshot-at-close is sufficient and lighter).
+- `varietyKey` removal — separate spec (`2026-07-03-canonical-grain-identity-design.md`).
 - Renaming `ProductionJob.grainVariety` / `ClientSkuMapping.grainVariety`.
 
 ## Open items to confirm at plan time
 
-- Whether `draft` Sales Orders (mid-upload) appear in the Dispatch History list or are hidden until `open`.
-- Challan-model disposition (full migrate + drop vs keep as legacy read-only).
-- Suggested phasing: (1) `SalesOrder` model + backfill + auto-close, (2) dispatch action + consignment +
-  e-way bill capture, (3) Dispatch History page + per-PO GRN + MLOT.
+- Whether to run the optional backfill on deploy or let history accrue forward.
+- Whether the simplified dispatch keeps `Challan` as the record name or renames the collection (leaning
+  keep-the-collection, rename only in UI/nav to avoid a data migration).
+
+## History
+
+- v1 (`...-tax-invoice-design.md`, removed): per-PO tax invoice + PDF. Dropped — e-way bill is external.
+- v2 (full `SalesOrder` entity + backfill): rejected as redundant with `PoDraft`/`Challan`.
+- v3 (this): snapshot-at-close — reuse existing lifecycle, add one immutable close-out record for durable
+  history.
