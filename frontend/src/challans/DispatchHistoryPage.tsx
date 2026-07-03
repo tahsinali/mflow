@@ -18,7 +18,7 @@ export default function DispatchHistoryPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
-  const [preset, setPreset] = useState<Preset>('today')
+  const [preset, setPreset] = useState<Preset>('30d')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
 
