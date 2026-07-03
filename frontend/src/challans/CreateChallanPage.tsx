@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { apiGet, apiPost, apiDownload } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
 import { skuName } from '../lib/skuName'
 
 interface Allocation { poNumber?: string; units?: number }
@@ -80,8 +80,6 @@ export default function CreateChallanPage() {
             </Link>
           ))}
         </div>
-        <button onClick={() => apiDownload(`/challans/combined.pdf?ids=${splitResult.map(c => c._id).join(',')}`)}
-          className={`${inp} w-full bg-gray-900 text-white`}>Download all challans (one PDF)</button>
         <button onClick={() => nav('/challans/new')} className={`${inp} w-full`}>Back to dispatch</button>
       </div>
     )
