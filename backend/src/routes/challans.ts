@@ -12,6 +12,7 @@ import { streamInvoicePdf } from '../services/invoicePdf'
 import { parseGrnPdf } from '../services/grnParse'
 import { reconcile, aggregateReceived, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
 import { pdfHash } from '../services/poDedup'
+import { refreshCloseoutReconForChallan } from '../services/poCloseout'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -364,6 +365,8 @@ router.post('/:id/grn', requireAuth, async (req, res) => {
             status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled' })
     c.markModified('grns')
     await c.save()
+    // If this PO already closed, fill in the snapshot's reconGap (best-effort, non-fatal).
+    try { await refreshCloseoutReconForChallan(orgId, String(c._id)) } catch (e) { console.error('[closeout recon refresh]', e) }
     res.json(c)
   } catch (err) {
     console.error('[challan grn]', err)

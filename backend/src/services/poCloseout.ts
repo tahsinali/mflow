@@ -80,3 +80,18 @@ export async function writeCloseoutsForRun(
     )
   }
 }
+
+// After a GRN reconciles a challan whose PO already closed, refresh that snapshot's reconGap/MLOT.
+// dispatchGap + orderedValue stay frozen; only the received/recon side fills in. No-op if no snapshot.
+export async function refreshCloseoutReconForChallan(orgId: string, challanId: string): Promise<void> {
+  const ch = await Challan.findOne({ _id: challanId, orgId }).select('poNumbers clientGstin').lean()
+  if (!ch) return
+  const poNumber = ((ch.poNumbers as string[]) ?? [])[0]
+  if (!poNumber) return
+  const snap = await PoCloseout.findOne({ orgId, poNumber, clientGstin: ch.clientGstin as string })
+  if (!snap) return
+  const d = await dispatchedForPo(orgId, poNumber, ch.clientGstin as string)
+  const mlot = computeMlot({ orderedValue: snap.get('orderedValue'), dispatchedValue: snap.get('dispatchedValue'), receivedValue: d.receivedValue })
+  snap.set({ receivedValue: d.receivedValue, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal })
+  await snap.save()
+}

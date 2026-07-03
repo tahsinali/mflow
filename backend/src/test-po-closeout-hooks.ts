@@ -6,6 +6,7 @@ import ProductionJob from './models/ProductionJob'
 import PoCloseout from './models/PoCloseout'
 import Challan from './models/Challan'
 import { maybeCompletePo, sweepExpiredPos } from './services/poExpiry'
+import { refreshCloseoutReconForChallan } from './services/poCloseout'
 
 const ORG = 'test-closeout-hooks'
 
@@ -39,4 +40,19 @@ test('sweepExpiredPos writes an expired snapshot with the stranded remainder as 
   expect(snap!.dispatchedValue).toBe(0)
   expect(snap!.dispatchGap).toBe(10500)      // nothing dispatched → whole order stranded
   expect((await ProductionJob.findById(job._id))!.get('status')).toBe('expired')
+})
+
+test('refreshCloseoutReconForChallan fills reconGap on an existing snapshot', async () => {
+  await connectDB()
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
+  const ch = await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-R'], status: 'reconciled', gstMode: 'inter', createdBy: 'seed',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }],
+    grnReconciliation: { totalReceivedValue: 9450, totalInvoiced: 10500, totalValueVariance: 1050, hasDiscrepancy: true, lines: [] } })
+  await PoCloseout.create({ orgId: ORG, poNumber: 'PO-R', clientGstin: 'G1', closeReason: 'all_dispatched', closedAt: new Date(),
+    orderedUnits: 100, orderedValue: 10500, dispatchedUnits: 100, dispatchedValue: 10500, receivedValue: null, dispatchGap: 0, reconGap: null, mlotTotal: 0, challanIds: [ch._id] })
+  await refreshCloseoutReconForChallan(ORG, String(ch._id))
+  const snap = await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-R' }).lean()
+  expect(snap!.receivedValue).toBe(9450)
+  expect(snap!.reconGap).toBe(1050)          // 10500 dispatched − 9450 received
+  expect(snap!.mlotTotal).toBe(1050)
 })
