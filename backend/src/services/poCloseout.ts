@@ -1,3 +1,8 @@
+import PoDraft from '../models/PoDraft'
+import Challan from '../models/Challan'
+import PoCloseout from '../models/PoCloseout'
+import { challanDispatchedValue } from './grnReconcile'
+
 export interface MlotInput { orderedValue: number; dispatchedValue: number; receivedValue: number | null }
 export interface Mlot { dispatchGap: number; reconGap: number | null; mlotTotal: number }
 
@@ -9,3 +14,69 @@ export function computeMlot({ orderedValue, dispatchedValue, receivedValue }: Ml
 }
 
 function round2(n: number): number { return Math.round(n * 100) / 100 }
+
+const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
+
+export interface MemberPo { poNumber: string; clientGstin: string; orderedUnits: number; orderedValue: number }
+
+// Ordered units/value per individual member PO, GST-inclusive, from the run draft's sourcePos.
+// Legacy single-PO drafts (no sourcePos) fall back to the draft's own lines.
+export function memberPosFromDraft(draft: any): MemberPo[] {
+  const gstin = draft.get('clientGstin') as string
+  const sourcePos = (draft.get('sourcePos') as any[] | undefined)
+  const rows = sourcePos?.length
+    ? sourcePos.map(sp => ({ poNumber: sp.poNumber as string, clientGstin: (sp.clientGstin as string) ?? gstin, lines: sp.lines as any[] }))
+    : [{ poNumber: draft.get('poNumber') as string, clientGstin: gstin, lines: (draft.get('lines') as any[]) ?? [] }]
+  return rows.map(r => {
+    let orderedUnits = 0, orderedValue = 0
+    for (const l of r.lines ?? []) {
+      const qty = Number(l.qty) || 0, price = Number(l.unitPrice) || 0, gst = Number(l.gstRate) || 0
+      orderedUnits += qty
+      orderedValue += qty * price * (1 + gst / 100)
+    }
+    return { poNumber: r.poNumber, clientGstin: r.clientGstin, orderedUnits, orderedValue: round2(orderedValue) }
+  })
+}
+
+// Dispatched units/value + received value for one PO, summed over its dispatched challans.
+export async function dispatchedForPo(orgId: string, poNumber: string, clientGstin: string): Promise<{
+  units: number; value: number; receivedValue: number | null; challanIds: string[]
+}> {
+  const challans = await Challan.find({ orgId, clientGstin, poNumbers: poNumber, status: { $in: DISPATCHED_STATUSES } }).lean()
+  let units = 0, value = 0, received = 0, anyGrn = false
+  const challanIds: string[] = []
+  for (const c of challans) {
+    challanIds.push(String(c._id))
+    const lines = (c.lines as any[]).map(l => ({ clientSku: l.clientSku, batchCode: l.batchCode, dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 }))
+    units += lines.reduce((s, l) => s + (Number(l.dispatchedUnits) || 0), 0)
+    value += challanDispatchedValue(lines, (c.gstMode as 'intra' | 'inter') ?? 'inter')
+    const recon = (c as any).grnReconciliation
+    if (recon && typeof recon.totalReceivedValue === 'number') { received += recon.totalReceivedValue; anyGrn = true }
+  }
+  return { units, value: round2(value), receivedValue: anyGrn ? round2(received) : null, challanIds }
+}
+
+// Write/upsert one immutable snapshot per member PO of a closed run. Idempotent on (orgId, poNumber, clientGstin).
+export async function writeCloseoutsForRun(
+  orgId: string, draftId: string, closeReason: 'all_dispatched' | 'expired', now: Date = new Date(),
+): Promise<void> {
+  const draft = await PoDraft.findOne({ _id: draftId, orgId })
+  if (!draft) return
+  const members = memberPosFromDraft(draft)
+  for (const m of members) {
+    const d = await dispatchedForPo(orgId, m.poNumber, m.clientGstin)
+    const mlot = computeMlot({ orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue })
+    await PoCloseout.updateOne(
+      { orgId, poNumber: m.poNumber, clientGstin: m.clientGstin },
+      { $set: {
+        clientName: draft.get('clientName'), closeReason, closedAt: now,
+        runPoLabel: draft.get('poNumber'), sourceRunDraftId: draft._id,
+        orderedUnits: m.orderedUnits, orderedValue: m.orderedValue,
+        dispatchedUnits: d.units, dispatchedValue: d.value, receivedValue: d.receivedValue,
+        dispatchGap: mlot.dispatchGap, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal,
+        challanIds: d.challanIds,
+      } },
+      { upsert: true },
+    )
+  }
+}

@@ -1,7 +1,10 @@
 import { test, expect } from 'vitest'
+import mongoose from 'mongoose'
 import { connectDB } from './db'
 import PoCloseout from './models/PoCloseout'
-import { computeMlot } from './services/poCloseout'
+import PoDraft from './models/PoDraft'
+import Challan from './models/Challan'
+import { computeMlot, writeCloseoutsForRun } from './services/poCloseout'
 
 const ORG = 'test-closeout'
 
@@ -36,4 +39,34 @@ test('computeMlot: dispatch gap on shortfall, recon gap shortfall-only, excess n
   // GRN excess (received > dispatched) never credits
   expect(computeMlot({ orderedValue: 1000, dispatchedValue: 1000, receivedValue: 1100 }))
     .toEqual({ dispatchGap: 0, reconGap: 0, mlotTotal: 0 })
+})
+
+test('writeCloseoutsForRun: one snapshot per member PO, frozen values, idempotent', async () => {
+  await connectDB()
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
+  const draft = await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-A + PO-B', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'completed',
+    sourcePos: [
+      { poNumber: 'PO-A', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
+      { poNumber: 'PO-B', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 50, unitPrice: 100, gstRate: 5 }] },
+    ],
+  })
+  // PO-A fully dispatched (100 units), PO-B nothing dispatched.
+  await Challan.create({
+    orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-A'], status: 'dispatched', gstMode: 'inter',
+    createdBy: 'seed', lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }],
+  })
+  await writeCloseoutsForRun(ORG, String(draft._id), 'all_dispatched', new Date('2026-07-03'))
+
+  const a = await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-A' }).lean()
+  const b = await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-B' }).lean()
+  expect(a!.orderedValue).toBe(10500)        // 100 * 100 * 1.05
+  expect(a!.dispatchedValue).toBe(10500)
+  expect(a!.dispatchGap).toBe(0)
+  expect(b!.orderedValue).toBe(5250)         // 50 * 100 * 1.05
+  expect(b!.dispatchedValue).toBe(0)
+  expect(b!.dispatchGap).toBe(5250)          // all of PO-B stranded
+  // idempotent: re-run does not duplicate
+  await writeCloseoutsForRun(ORG, String(draft._id), 'all_dispatched', new Date('2026-07-03'))
+  expect(await PoCloseout.countDocuments({ orgId: ORG })).toBe(2)
 })
