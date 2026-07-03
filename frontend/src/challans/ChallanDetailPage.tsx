@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { apiGet, apiPatch, apiPost, apiDownload } from '../api/client'
+import { apiGet, apiPatch, apiPost } from '../api/client'
 import { skuName } from '../lib/skuName'
 
 interface Line {
@@ -16,8 +16,7 @@ interface Recon { lines: ReconLine[]; totalInvoiced: number; totalReceivedValue:
 interface Grn { uploadedAt?: string; reconciliation?: Recon }   // legacy single-GRN slot
 interface Challan {
   _id: string; clientName?: string; clientGstin?: string; challanNo?: string; invoiceNo?: string; poNumbers?: string[]
-  driverName?: string; driverPhone?: string; truckPlate?: string; insuranceNo?: string; receiverPhone?: string; attn?: string
-  vehicleStorageCondition?: 'ok' | 'not_ok'; vehicleStorageNote?: string
+  ewayBillNo?: string; externalInvoiceNo?: string
   status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]
   grn?: Grn; grns?: { uploadedAt?: string }[]; grnReconciliation?: Recon
   createdAt?: string; dispatchedAt?: string
@@ -30,6 +29,8 @@ export default function ChallanDetailPage() {
   const [err, setErr] = useState('')
   const [missing, setMissing] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [eway, setEway] = useState('')
+  const [extInv, setExtInv] = useState('')
 
   const load = () => apiGet<Challan>(`/challans/${id}`).then(setC).catch(e => setErr(String(e.message ?? e)))
   useEffect(() => { load() }, [id])
@@ -38,7 +39,6 @@ export default function ChallanDetailPage() {
   const draft = c.status === 'draft'
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
 
-  const setField = (f: keyof Challan, v: string) => setC({ ...c, [f]: v })
   const setLine = (i: number, patch: Partial<Line>) =>
     setC({ ...c, lines: c.lines.map((l, j) => j === i ? { ...l, ...patch } : l) })
 
@@ -46,9 +46,6 @@ export default function ChallanDetailPage() {
     setBusy(true); setErr('')
     try {
       const body = {
-        driverName: c.driverName, driverPhone: c.driverPhone, truckPlate: c.truckPlate,
-        insuranceNo: c.insuranceNo, receiverPhone: c.receiverPhone, attn: c.attn,
-        vehicleStorageCondition: c.vehicleStorageCondition, vehicleStorageNote: c.vehicleStorageNote,
         lines: c.lines.map((l, index) => ({ index, dispatchedUnits: l.dispatchedUnits, dispatchedCartons: l.dispatchedCartons, unitSellPrice: l.unitSellPrice, hsn: l.hsn, gstRate: l.gstRate })),
       }
       const updated = await apiPatch<Challan>(`/challans/${id}`, body); setC(updated)
@@ -59,7 +56,7 @@ export default function ChallanDetailPage() {
     setBusy(true); setErr(''); setMissing([])
     try {
       await save()
-      const updated = await apiPost<Challan>(`/challans/${id}/dispatch`)
+      const updated = await apiPost<Challan>(`/challans/${id}/dispatch`, { ewayBillNo: eway.trim() || undefined, externalInvoiceNo: extInv.trim() || undefined })
       setC(updated)
     } catch (e: any) {
       const msg = String(e.message ?? e)
@@ -100,41 +97,15 @@ export default function ChallanDetailPage() {
         <h1 className="font-semibold text-gray-900">{c.challanNo ?? 'Draft challan'}</h1>
         <button onClick={() => nav('/challans/new')} className="text-sm text-gray-500">← New challan</button>
       </div>
-      <p className="text-xs text-gray-400">{c.clientName} · {c.clientGstin} · {c.status}{c.invoiceNo ? ` · ${c.invoiceNo}` : ''}</p>
+      <p className="text-xs text-gray-400">{c.clientName} · {c.clientGstin} · {c.status}{c.invoiceNo ? ` · ${c.invoiceNo}` : ''}{c.ewayBillNo && <span className="text-xs text-gray-500"> · E-way {c.ewayBillNo}</span>}</p>
       {(c.poNumbers ?? []).length > 0 && <p className="text-xs text-gray-600 font-medium">PO: {(c.poNumbers ?? []).join(', ')}</p>}
       <p className="text-[11px] text-gray-400">{new Date(c.dispatchedAt ?? c.createdAt ?? Date.now()).toLocaleDateString('en-IN')}</p>
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
 
-      <div className="flex gap-2">
-        <button onClick={() => apiDownload(`/challans/${id}/challan.pdf`).catch(e => setErr(String(e.message ?? e)))}
-          className={`${inp} flex-1 bg-gray-100`}>Download Challan</button>
-        {!draft && (
-          <button onClick={() => apiDownload(`/challans/${id}/invoice.pdf`).catch(e => setErr(String(e.message ?? e)))}
-            className={`${inp} flex-1 bg-gray-100`}>Download Tax Invoice</button>
-        )}
-      </div>
-
       {draft && (
-        <div className="bg-white rounded border p-2 grid grid-cols-2 gap-2">
-          <input className={inp} value={c.driverName ?? ''} onChange={e => setField('driverName', e.target.value)} placeholder="Driver name" />
-          <input className={inp} value={c.driverPhone ?? ''} onChange={e => setField('driverPhone', e.target.value)} placeholder="Driver phone" />
-          <input className={inp} value={c.truckPlate ?? ''} onChange={e => setField('truckPlate', e.target.value)} placeholder="Truck plate" />
-          <input className={inp} value={c.insuranceNo ?? ''} onChange={e => setField('insuranceNo', e.target.value)} placeholder="Insurance no" />
-          <input className={inp} value={c.receiverPhone ?? ''} onChange={e => setField('receiverPhone', e.target.value)} placeholder="Receiver phone" />
-          <input className={`${inp} col-span-2`} value={c.attn ?? ''} onChange={e => setField('attn', e.target.value)} placeholder="ATTN (consignee contact)" />
-          {/* #6: vehicle storage condition at loading (HACCP) */}
-          <div className="col-span-2 border-t border-gray-100 pt-2">
-            <p className="text-xs font-medium text-gray-600 mb-1">Vehicle storage condition</p>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setC({ ...c, vehicleStorageCondition: 'ok' })}
-                className={`flex-1 rounded-lg py-1.5 text-sm border ${c.vehicleStorageCondition === 'ok' ? 'bg-green-600 text-white border-green-600' : 'border-gray-200'}`}>OK</button>
-              <button type="button" onClick={() => setC({ ...c, vehicleStorageCondition: 'not_ok' })}
-                className={`flex-1 rounded-lg py-1.5 text-sm border ${c.vehicleStorageCondition === 'not_ok' ? 'bg-red-600 text-white border-red-600' : 'border-gray-200'}`}>Not OK</button>
-            </div>
-            <input className={`${inp} w-full mt-2`} value={c.vehicleStorageNote ?? ''}
-              onChange={e => setField('vehicleStorageNote', e.target.value)}
-              placeholder={c.vehicleStorageCondition === 'not_ok' ? 'Note (what was wrong?)' : 'Notes (optional)'} />
-          </div>
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          <input className={inp} placeholder="E-way bill no. (optional)" value={eway} onChange={e => setEway(e.target.value)} />
+          <input className={inp} placeholder="External invoice no. (optional)" value={extInv} onChange={e => setExtInv(e.target.value)} />
         </div>
       )}
 
