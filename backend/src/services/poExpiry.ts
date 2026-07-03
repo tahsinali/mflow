@@ -48,7 +48,10 @@ export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): P
       { _id: po._id, status: { $in: ['review', 'created'] } },
       { $set: { status: 'expired', expiredAt: now } },
     )
-    if (upd.modifiedCount) expiredPoIds.push(String(po._id))
+    if (upd.modifiedCount) {
+      expiredPoIds.push(String(po._id))
+      await writeCloseoutsForRun(po.get('orgId') as string, String(po._id), 'expired', now)
+    }
   }
   return { expiredPoIds }
 }

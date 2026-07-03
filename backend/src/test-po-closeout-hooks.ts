@@ -5,7 +5,7 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import PoCloseout from './models/PoCloseout'
 import Challan from './models/Challan'
-import { maybeCompletePo } from './services/poExpiry'
+import { maybeCompletePo, sweepExpiredPos } from './services/poExpiry'
 
 const ORG = 'test-closeout-hooks'
 
@@ -25,4 +25,18 @@ test('maybeCompletePo writes a snapshot when the last job dispatches', async () 
   const snap = await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-A' }).lean()
   expect(snap!.closeReason).toBe('all_dispatched')
   expect(snap!.dispatchGap).toBe(0)
+})
+
+test('sweepExpiredPos writes an expired snapshot with the stranded remainder as dispatchGap', async () => {
+  await connectDB()
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
+  const job = await ProductionJob.create({ orgId: ORG, product: 'Ragi', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-06-01'), status: 'pending', createdBy: 'seed' })
+  await PoDraft.create({ orgId: ORG, poNumber: 'PO-X', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', createdJobIds: [job._id],
+    poExpiryDate: new Date('2026-06-15'), sourcePos: [{ poNumber: 'PO-X', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
+  await sweepExpiredPos(ORG, new Date('2026-06-20'))
+  const snap = await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-X' }).lean()
+  expect(snap!.closeReason).toBe('expired')
+  expect(snap!.dispatchedValue).toBe(0)
+  expect(snap!.dispatchGap).toBe(10500)      // nothing dispatched → whole order stranded
+  expect((await ProductionJob.findById(job._id))!.get('status')).toBe('expired')
 })
