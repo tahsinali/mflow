@@ -18,6 +18,7 @@ import Task from '../models/Task'
 import Challan from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
 import { memberPosFromDraft } from '../services/poCloseout'
+import { buildDispatchHistory } from '../services/dispatchHistory'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -273,6 +274,18 @@ router.get('/expired', requireAuth, async (req, res) => {
 router.get('/monitor', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   res.json(await buildMonitorRows(res.locals.orgId))
+})
+
+// Per-PO dispatch history across the org: closed POs read their frozen PoCloseout snapshot, open POs
+// derive live from PoDraft + dispatched challans. Declared before any `/:id`-style route so the literal
+// path isn't captured as an id.
+router.get('/dispatch-history', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const from = req.query.from ? new Date(String(req.query.from)) : undefined
+  const to = req.query.to ? new Date(String(req.query.to)) : undefined
+  const rows = await buildDispatchHistory(orgId, from, to)
+  res.json({ rows })
 })
 
 router.post('/:id/recommend', requireAuth, async (req, res) => {
