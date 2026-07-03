@@ -4,7 +4,8 @@ import Task from '../models/Task'
 import SubLot from '../models/SubLot'
 import PackTally from '../models/PackTally'
 import ProductConfig from '../models/ProductConfig'
-import { writeCloseoutsForRun } from './poCloseout'
+import PoCloseout from '../models/PoCloseout'
+import { writeCloseoutsForRun, memberPosFromDraft } from './poCloseout'
 
 const HALTABLE_JOB = ['pending', 'in_progress', 'qc_hold']
 const HALTABLE_TASK = ['locked', 'ready', 'in_progress', 'blocked']
@@ -50,7 +51,9 @@ export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): P
     )
     if (upd.modifiedCount) {
       expiredPoIds.push(String(po._id))
-      await writeCloseoutsForRun(po.get('orgId') as string, String(po._id), 'expired', now)
+      try {
+        await writeCloseoutsForRun(po.get('orgId') as string, String(po._id), 'expired', now)
+      } catch (e) { console.error('[closeout snapshot write - sweep]', e) }
     }
   }
   return { expiredPoIds }
@@ -81,6 +84,8 @@ export async function reopenPo(
   po.set('expiredAt', undefined)
   po.set('status', jobIds.length ? 'created' : 'review')
   await po.save()
+  // A reopened PO is no longer closed — clear any stale close-out snapshot for its member PO(s).
+  await PoCloseout.deleteMany({ orgId, poNumber: { $in: memberPosFromDraft(po).map(m => m.poNumber) } })
   return po
 }
 
@@ -93,7 +98,9 @@ export async function maybeCompletePo(orgId: string, jobId: string): Promise<voi
   if (active.length > 0 && active.every(j => j.get('status') === 'dispatched')) {
     po.set('status', 'completed')
     await po.save()
-    await writeCloseoutsForRun(orgId, String(po._id), 'all_dispatched')
+    try {
+      await writeCloseoutsForRun(orgId, String(po._id), 'all_dispatched')
+    } catch (e) { console.error('[closeout snapshot write - complete]', e) }
   }
 }
 

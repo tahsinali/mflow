@@ -5,7 +5,7 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import PoCloseout from './models/PoCloseout'
 import Challan from './models/Challan'
-import { maybeCompletePo, sweepExpiredPos } from './services/poExpiry'
+import { maybeCompletePo, sweepExpiredPos, reopenPo } from './services/poExpiry'
 import { refreshCloseoutReconForChallan } from './services/poCloseout'
 
 const ORG = 'test-closeout-hooks'
@@ -55,4 +55,22 @@ test('refreshCloseoutReconForChallan fills reconGap on an existing snapshot', as
   expect(snap!.receivedValue).toBe(9450)
   expect(snap!.reconGap).toBe(1050)          // 10500 dispatched − 9450 received
   expect(snap!.mlotTotal).toBe(1050)
+})
+
+test('reopenPo clears the stale close-out snapshot for the PO', async () => {
+  await connectDB()
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
+  const job = await ProductionJob.create({ orgId: ORG, product: 'Ragi', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-06-01'), status: 'expired', statusBeforeExpiry: 'pending', createdBy: 'seed' })
+  const draft = await PoDraft.create({ orgId: ORG, poNumber: 'PO-REOPEN', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'expired', createdJobIds: [job._id],
+    poExpiryDate: new Date('2026-06-15'), expiredAt: new Date('2026-06-20'),
+    sourcePos: [{ poNumber: 'PO-REOPEN', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
+  await PoCloseout.create({ orgId: ORG, poNumber: 'PO-REOPEN', clientGstin: 'G1', closeReason: 'expired', closedAt: new Date('2026-06-20'),
+    orderedUnits: 100, orderedValue: 10500, dispatchedUnits: 0, dispatchedValue: 0, receivedValue: null, dispatchGap: 10500, reconGap: null, mlotTotal: 10500, challanIds: [] })
+
+  await reopenPo(ORG, String(draft._id), new Date('2026-08-01'), 'uid', new Date('2026-06-25'))
+
+  const snap = await PoCloseout.findOne({ orgId: ORG, poNumber: 'PO-REOPEN' }).lean()
+  expect(snap).toBeNull()
+  const reopened = (await PoDraft.findById(draft._id))!.get('status')
+  expect(['created', 'review']).toContain(reopened)
 })
