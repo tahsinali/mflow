@@ -1,6 +1,7 @@
 import { test, expect } from 'vitest'
 import { connectDB } from './db'
 import PoCloseout from './models/PoCloseout'
+import { computeMlot } from './services/poCloseout'
 
 const ORG = 'test-closeout'
 
@@ -20,4 +21,19 @@ test('PoCloseout: create + unique (orgId, poNumber, clientGstin)', async () => {
     closedAt: new Date(), orderedUnits: 1, orderedValue: 1, dispatchedUnits: 0,
     dispatchedValue: 0, dispatchGap: 1, mlotTotal: 1, challanIds: [],
   })).rejects.toThrow()
+})
+
+test('computeMlot: dispatch gap on shortfall, recon gap shortfall-only, excess never credits', () => {
+  // fully dispatched, no GRN yet
+  expect(computeMlot({ orderedValue: 1000, dispatchedValue: 1000, receivedValue: null }))
+    .toEqual({ dispatchGap: 0, reconGap: null, mlotTotal: 0 })
+  // expired with 300 undispatched
+  expect(computeMlot({ orderedValue: 1000, dispatchedValue: 700, receivedValue: null }))
+    .toEqual({ dispatchGap: 300, reconGap: null, mlotTotal: 300 })
+  // dispatched 1000, client received 900 → 100 recon gap
+  expect(computeMlot({ orderedValue: 1000, dispatchedValue: 1000, receivedValue: 900 }))
+    .toEqual({ dispatchGap: 0, reconGap: 100, mlotTotal: 100 })
+  // GRN excess (received > dispatched) never credits
+  expect(computeMlot({ orderedValue: 1000, dispatchedValue: 1000, receivedValue: 1100 }))
+    .toEqual({ dispatchGap: 0, reconGap: 0, mlotTotal: 0 })
 })
