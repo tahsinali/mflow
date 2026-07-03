@@ -77,8 +77,12 @@ export function makePoDraft(orgId: string, overrides: Record<string, unknown> = 
   })
 }
 
-export function makeOrg(slug: string, overrides: Record<string, unknown> = {}) {
-  return Organization.create({ name: slug, slug, ...overrides })
+/** Creates the Organization row (slug == orgId per app convention) and resolves to the slug string,
+ *  so callers can do `const org = await makeOrg()` and use `org` directly as an orgId. Existing
+ *  callers that pass an explicit slug and ignore the return value are unaffected. */
+export function makeOrg(slug?: string, overrides: Record<string, unknown> = {}) {
+  const s = slug ?? `org-${new mongoose.Types.ObjectId().toString()}`
+  return Organization.create({ name: s, slug: s, ...overrides }).then(doc => doc.slug as string)
 }
 
 export function makeChallan(orgId: string, overrides: Record<string, unknown> = {}) {

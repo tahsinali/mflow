@@ -15,6 +15,9 @@ import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
 import { deleteJobsCascade } from '../services/jobCascade'
 import { cleanupTaskTimers } from '../services/timerCleanup'
 import Task from '../models/Task'
+import Challan from '../models/Challan'
+import PoCloseout from '../models/PoCloseout'
+import { memberPosFromDraft } from '../services/poCloseout'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -440,6 +443,17 @@ router.delete('/:id', requireAuth, async (req, res) => {
   try {
     const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!draft) return res.status(404).json({ error: 'not_found' })
+
+    // History cannot be erased: refuse if any member PO has a dispatched challan or a close-out snapshot.
+    const memberPoNos = memberPosFromDraft(draft).map(m => m.poNumber)
+    if (memberPoNos.length) {
+      const [hasChallan, hasCloseout] = await Promise.all([
+        Challan.exists({ orgId: res.locals.orgId, poNumbers: { $in: memberPoNos }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } }),
+        PoCloseout.exists({ orgId: res.locals.orgId, poNumber: { $in: memberPoNos } }),
+      ])
+      if (hasChallan || hasCloseout) return res.status(409).json({ error: 'dispatch_history_exists' })
+    }
+
     const jobIds = ((draft.get('createdJobIds') as any[]) ?? []).filter(Boolean)
 
     const completed = jobIds.length
