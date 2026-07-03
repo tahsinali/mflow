@@ -95,13 +95,6 @@ describe('challan routes — multi-tenant isolation', () => {
     expect(reloaded!.status).toBe('draft') // org B challan not dispatched
   })
 
-  it('org A cannot fetch an org B invoice PDF (404, no document)', async () => {
-    const cB = await makeChallan(ORG_B, { status: 'dispatched', invoiceNo: 'INV-B-1' })
-    const res = await as(packerA).get(`/api/challans/${cB._id}/invoice.pdf`)
-    expect(res.status).toBe(404)
-    expect(res.headers['content-type'] ?? '').not.toMatch(/pdf/)
-  })
-
   it('cannot build a challan from another tenant job (job_not_found)', async () => {
     const jobB = await makeJob(ORG_B, { clientGstin: '29BBBBB0000B1Z5' })
     const res = await as(packerA).post('/api/challans').send({ jobIds: [String(jobB._id)] })
@@ -120,13 +113,6 @@ describe('challan routes — money correctness', () => {
     const reloaded = await Challan.findById(c._id).lean()
     expect(reloaded!.status).toBe('draft') // not dispatched
     expect(reloaded!.invoiceNo).toBeUndefined() // no invoice number burned
-  })
-
-  it('refuses a tax invoice PDF before dispatch (not_dispatched)', async () => {
-    const c = await makeChallan(ORG_A, { status: 'draft', lines: [pricedLine(new mongoose.Types.ObjectId())] })
-    const res = await as(packerA).get(`/api/challans/${c._id}/invoice.pdf`)
-    expect(res.status).toBe(400)
-    expect(res.body.error).toBe('not_dispatched')
   })
 
   it('rejects a challan spanning two clients (mixed_client)', async () => {

@@ -7,8 +7,6 @@ import { assignChallanNo, assignInvoiceNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
-import { streamChallanPdf, streamChallansPdf } from '../services/challanPdf'
-import { streamInvoicePdf } from '../services/invoicePdf'
 import { parseGrnPdf } from '../services/grnParse'
 import { reconcile, aggregateReceived, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
 import { pdfHash } from '../services/poDedup'
@@ -30,25 +28,6 @@ router.get('/eligible', requireAuth, async (req, res) => {
     .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations deliveryDeadline')
     .sort({ deliveryDeadline: 1 }).limit(500)
   res.json(jobs)
-})
-
-// Combined delivery-challan PDF: several challans (typically the per-PO split of one dispatch)
-// rendered as one multi-page file. ?ids=a,b,c (comma-separated). Registered before /:id so the
-// literal path isn't captured as an :id.
-router.get('/combined.pdf', requireAuth, async (req, res) => {
-  const orgId = res.locals.orgId
-  const ids = String(req.query.ids ?? '').split(',').map(s => s.trim()).filter(Boolean)
-  if (ids.length === 0) return res.status(400).json({ error: 'no_ids' })
-  const [challans, org] = await Promise.all([
-    Challan.find({ _id: { $in: ids }, orgId }),
-    Organization.findOne({ slug: orgId }),
-  ])
-  if (challans.length === 0) return res.status(404).json({ error: 'not_found' })
-  const company = (org?.get('company') ?? {}) as any
-  const byId = new Map(challans.map(c => [String(c._id), c]))
-  const list = ids.map(id => byId.get(id)).filter((c): c is NonNullable<typeof c> => !!c)
-    .map(c => ({ company, challan: c.toObject() as any }))
-  streamChallansPdf(res, list, 'challans')
 })
 
 // Challan history: date-filtered list of all challans (any status), newest first. Mirrors the PO
@@ -297,23 +276,6 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
     await completeDispatchTask(orgId, String(ln.jobId), res.locals.uid)
   }
   res.json(c)
-})
-
-// Delivery challan PDF (quantity-only; ships with goods).
-router.get('/:id/challan.pdf', requireAuth, async (req, res) => {
-  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
-  if (!c) return res.status(404).json({ error: 'not_found' })
-  const org = await Organization.findOne({ slug: res.locals.orgId })
-  streamChallanPdf(res, { company: (org?.get('company') ?? {}) as any, challan: c.toObject() as any })
-})
-
-// Tax invoice PDF (priced; only after dispatch — invoice numbers are assigned then).
-router.get('/:id/invoice.pdf', requireAuth, async (req, res) => {
-  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
-  if (!c) return res.status(404).json({ error: 'not_found' })
-  if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
-  const org = await Organization.findOne({ slug: res.locals.orgId })
-  streamInvoicePdf(res, { company: (org?.get('company') ?? {}) as any, challan: c.toObject() as any })
 })
 
 // Upload the client's GRN PDF → parse received qty → reconcile vs dispatched qty + invoiced value.
