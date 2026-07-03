@@ -4,6 +4,7 @@ import Task from '../models/Task'
 import SubLot from '../models/SubLot'
 import PackTally from '../models/PackTally'
 import ProductConfig from '../models/ProductConfig'
+import { writeCloseoutsForRun } from './poCloseout'
 
 const HALTABLE_JOB = ['pending', 'in_progress', 'qc_hold']
 const HALTABLE_TASK = ['locked', 'ready', 'in_progress', 'blocked']
@@ -80,7 +81,7 @@ export async function reopenPo(
   return po
 }
 
-// When all non-cancelled jobs of a (created) PO are dispatched, flip it to completed.
+// When all non-cancelled jobs of a (created) PO are dispatched, flip it to completed + snapshot.
 export async function maybeCompletePo(orgId: string, jobId: string): Promise<void> {
   const po = await PoDraft.findOne({ orgId, createdJobIds: jobId, status: 'created' })
   if (!po) return
@@ -89,6 +90,7 @@ export async function maybeCompletePo(orgId: string, jobId: string): Promise<voi
   if (active.length > 0 && active.every(j => j.get('status') === 'dispatched')) {
     po.set('status', 'completed')
     await po.save()
+    await writeCloseoutsForRun(orgId, String(po._id), 'all_dispatched')
   }
 }
 
