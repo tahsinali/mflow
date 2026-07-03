@@ -81,8 +81,7 @@ export const NAV: NavSectionDef[] = [
         icon: Truck,
         children: [
           { label: 'Prepare Dispatch', path: '/challans/new', icon: Truck, roles: ['dispatcher', 'packer', 'ops_manager', 'plant_manager'] },
-          { label: 'Dispatch History', path: '/challans/history', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor', 'dispatcher'] },
-          { label: 'GRN Reconciliation', path: '/grn', icon: PackageCheck, roles: MGRS },
+          { label: 'Dispatch History', path: '/dispatch-history', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor', 'dispatcher'] },
         ],
       },
       { label: 'Review Discrepancies', path: '/challans/discrepancies', icon: AlertTriangle, roles: MGRS },

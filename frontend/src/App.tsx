@@ -36,6 +36,7 @@ import ChallanDetailPage from './challans/ChallanDetailPage'
 import ChallanViewerPage from './challans/ChallanViewerPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import GrnReconciliationPage from './challans/GrnReconciliationPage'
+import DispatchHistoryPage from './challans/DispatchHistoryPage'
 import TracePage from './trace/TracePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DurationConfigPage from './watchtower/DurationConfigPage'
@@ -104,6 +105,7 @@ export default function App() {
             <Route path="/challans/history" element={<ChallanViewerPage />} />
             <Route path="/grn" element={<GrnReconciliationPage />} />
             <Route path="/challans/discrepancies" element={<DiscrepanciesPage />} />
+            <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
             <Route path="/challans/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
             <Route path="/watchtower" element={<WatchTowerPage />} />
