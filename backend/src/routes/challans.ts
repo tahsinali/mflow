@@ -239,17 +239,12 @@ router.get('/:id', requireAuth, async (req, res) => {
   res.json(c)
 })
 
-// Edit a draft: shipment logistics + per-line dispatched qty and inline price fallback (PO-less jobs).
+// Edit a draft: per-line dispatched qty and inline price fallback (PO-less jobs).
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
   const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'draft' })
   if (!c) return res.status(404).json({ error: 'not_found' })
   const b = req.body ?? {}
-  for (const f of ['driverName', 'driverPhone', 'truckPlate', 'insuranceNo', 'receiverPhone', 'attn', 'vehicleStorageNote'] as const) {
-    if (typeof b[f] === 'string') c.set(f, b[f].trim())
-  }
-  // #6: vehicle storage condition — enum-validated on save.
-  if (b.vehicleStorageCondition === 'ok' || b.vehicleStorageCondition === 'not_ok') c.set('vehicleStorageCondition', b.vehicleStorageCondition)
   if (Array.isArray(b.lines)) {
     const lines = c.get('lines')
     for (const patch of b.lines) {
@@ -281,8 +276,11 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
     .filter((ln: any) => ln.unitSellPrice == null || ln.gstRate == null || !ln.hsn)
     .map((ln: any) => ln.clientSku)
   if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
+  const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined
+  const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : undefined
   c.set({ invoiceNo: await assignInvoiceNo(orgId), gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
-          dispatchedBy: res.locals.uid, dispatchedAt: new Date() })
+          dispatchedBy: res.locals.uid, dispatchedAt: new Date(),
+          ...(ewayBillNo ? { ewayBillNo } : {}), ...(externalInvoiceNo ? { externalInvoiceNo } : {}) })
   await c.save()
   // Flip jobs + complete their dispatch tasks.
   for (const ln of c.get('lines')) {

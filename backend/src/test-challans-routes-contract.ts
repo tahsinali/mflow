@@ -136,4 +136,15 @@ describe('challan routes — money correctness', () => {
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('mixed_client') // single-client invariant for GST correctness
   })
+
+  it('dispatch captures ewayBillNo + externalInvoiceNo from the body', async () => {
+    const job = await makeJob(ORG_A, { packedUnits: 10 })
+    const c = await makeChallan(ORG_A, { poNumbers: ['PO-E'], lines: [pricedLine(job._id)] })
+    const res = await as(packerA).post(`/api/challans/${c._id}/dispatch`).send({ ewayBillNo: 'EWB999', externalInvoiceNo: 'EXT/7' })
+    expect(res.status).toBe(200)
+    const reloaded = await Challan.findById(c._id).lean()
+    expect(reloaded!.status).toBe('dispatched')
+    expect(reloaded!.ewayBillNo).toBe('EWB999')
+    expect(reloaded!.externalInvoiceNo).toBe('EXT/7')
+  })
 })
