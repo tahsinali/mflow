@@ -34,6 +34,8 @@ const ChallanSchema = new mongoose.Schema({
   poNumbers: { type: [String], default: [] },   // #5: distinct PO numbers of the jobs on this challan (PO-match on GRN upload)
   challanNo: String,   // assigned at dispatch
   invoiceNo: String,   // assigned at dispatch
+  ewayBillNo: String,        // external e-way bill number (generated outside MFlow; legally required >Rs.50k)
+  externalInvoiceNo: String, // optional external/accounting invoice number for this consignment
   driverName: String, driverPhone: String, truckPlate: String, insuranceNo: String, receiverPhone: String,
   attn: String,   // consignee attention/contact person, shown on the delivery challan
   // #6: vehicle storage condition check at loading (HACCP — clean/dry/odour-free, cold-chain if any).
