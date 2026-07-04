@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { apiGet } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
 import { DATE_PRESETS, rangeFor, type Preset } from '../lib/dateRange'
 
 interface Row {
@@ -21,6 +21,7 @@ export default function DispatchHistoryPage() {
   const [preset, setPreset] = useState<Preset>('30d')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   const load = async () => {
     setLoading(true); setErr(null)
@@ -33,6 +34,30 @@ export default function DispatchHistoryPage() {
     } catch (e) { setErr((e as Error).message) } finally { setLoading(false) }
   }
   useEffect(() => { load() }, [preset, customFrom, customTo])   // eslint-disable-line
+
+  // Upload the client's GRN for a PO, against its (first) dispatched challan; reconciles received vs dispatched.
+  const uploadGrn = async (challanId: string, file: File) => {
+    setBusyId(challanId); setErr(null)
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const rd = new FileReader()
+        rd.onload = () => resolve(String(rd.result).split(',')[1] ?? '')
+        rd.onerror = () => reject(new Error('file_read_failed'))
+        rd.readAsDataURL(file)
+      })
+      await apiPost(`/challans/${challanId}/grn`, { dataBase64 })
+      await load()
+    } catch (e) {
+      let msg = String((e as Error).message ?? e)
+      try {
+        const j = JSON.parse(msg)
+        if (j.error === 'po_mismatch') msg = `PO mismatch — GRN names ${j.grnPo}, challan is for ${(j.challanPos ?? []).join(', ') || '—'}`
+        else if (j.error === 'duplicate_grn') msg = 'That GRN file is already uploaded.'
+        else if (j.error === 'grn_exists') msg = 'This PO already has a GRN.'
+      } catch { /* non-JSON */ }
+      setErr(msg)
+    } finally { setBusyId(null) }
+  }
 
   return (
     <div className="p-4 max-w-5xl mx-auto">
@@ -66,7 +91,16 @@ export default function DispatchHistoryPage() {
                 <td className={td}><span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span></td>
                 <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>
                 <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
-                <td className={`${td} text-right`}>{r.grnUploaded ? inr(r.receivedValue) : <span className="text-gray-400">no GRN</span>}</td>
+                <td className={`${td} text-right`}>{
+                  r.grnUploaded ? inr(r.receivedValue)
+                  : r.challanIds[0]
+                    ? <label className="text-xs text-blue-600 cursor-pointer whitespace-nowrap">
+                        {busyId === r.challanIds[0] ? '…' : 'Upload GRN'}
+                        <input type="file" accept="application/pdf" className="hidden" disabled={busyId === r.challanIds[0]}
+                          onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(r.challanIds[0], f) }} />
+                      </label>
+                    : <span className="text-gray-400">—</span>
+                }</td>
                 <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : ''}`}>{inr(r.mlotTotal)}</td>
                 <td className={td}>{fmtDate(r.activityAt)}</td>
               </tr>

@@ -65,32 +65,6 @@ export default function ChallanDetailPage() {
     } finally { setBusy(false) }
   }
 
-  const uploadGrn = async (file: File) => {
-    setBusy(true); setErr('')
-    try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader()
-        r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
-        r.onerror = () => reject(new Error('file_read_failed'))
-        r.readAsDataURL(file)
-      })
-      const updated = await apiPost<Challan>(`/challans/${id}/grn`, { dataBase64 }); setC(updated)
-    } catch (e: any) {
-      let msg = String(e.message ?? e)
-      try {
-        const j = JSON.parse(msg)
-        if (j.error === 'po_mismatch') msg = `PO mismatch — GRN names ${j.grnPo}, challan is for ${(j.challanPos ?? []).join(', ') || '—'}`
-        else if (j.error === 'duplicate_grn') msg = 'That GRN file is already on this challan.'
-      } catch { /* non-JSON */ }
-      setErr(msg)
-    } finally { setBusy(false) }
-  }
-
-  const badge = (s: ReconLine['qtyStatus']) =>
-    s === 'match' ? 'text-green-600' : s === 'excess' ? 'text-amber-600' : 'text-red-600'
-  const recon = c.grnReconciliation ?? c.grn?.reconciliation
-  const grnCount = c.grns?.length ?? (c.grn?.uploadedAt ? 1 : 0)
-
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
@@ -141,38 +115,7 @@ export default function ChallanDetailPage() {
       )}
 
       {!draft && (
-        <div className="bg-white rounded border p-2 space-y-2">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-semibold text-gray-900">GRN Reconciliation{grnCount > 0 ? ` · ${grnCount} GRN${grnCount > 1 ? 's' : ''}` : ''}</p>
-            <label className="text-xs text-blue-600 cursor-pointer">
-              {grnCount > 0 ? 'Add another' : 'Upload GRN'}
-              <input type="file" accept="application/pdf" className="hidden" disabled={busy}
-                onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(f) }} />
-            </label>
-          </div>
-          {!recon && <p className="text-xs text-gray-400">Upload the client's GRN to reconcile received vs dispatched.</p>}
-          {recon && (
-            <>
-              <table className="w-full text-[11px]">
-                <thead><tr className="text-gray-400 text-left"><th>SKU</th><th className="text-right">Disp</th><th className="text-right">Recv</th><th className="text-right">Status</th><th className="text-right">Δ Value</th></tr></thead>
-                <tbody>
-                  {recon.lines.map(l => (
-                    <tr key={l.challanLineIndex} className="border-t">
-                      <td className="font-mono">{c.lines[l.challanLineIndex]?.clientSku}</td>
-                      <td className="text-right">{l.dispatchedUnits}</td>
-                      <td className="text-right">{l.receivedUnits}</td>
-                      <td className={`text-right ${badge(l.qtyStatus)}`}>{l.qtyStatus}</td>
-                      <td className="text-right">{l.valueVariance ? `₹${l.valueVariance}` : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className={`text-xs font-semibold ${recon.totalValueVariance ? 'text-red-600' : 'text-green-600'}`}>
-                Short-payment exposure: ₹{recon.totalValueVariance}
-              </p>
-            </>
-          )}
-        </div>
+        <p className="text-xs text-gray-400">GRN for this dispatch is uploaded from the Dispatch History page.</p>
       )}
     </div>
   )
