@@ -78,7 +78,10 @@ export async function closeMemberPo(orgId: string, draftId: string, poNumber: st
   }
   // Complete the run when every member PO now has a closeout.
   const members = memberPosFromDraft(draft)
-  const closedCount = await PoCloseout.countDocuments({ orgId, poNumber: { $in: members.map(m => m.poNumber) }, clientGstin })
+  const closedCount = await PoCloseout.countDocuments({
+    orgId,
+    $or: members.map(m => ({ poNumber: m.poNumber, clientGstin: m.clientGstin })),
+  })
   if (closedCount >= members.length) await PoDraft.updateOne({ _id: draft._id, status: 'created' }, { $set: { status: 'completed' } })
 }
 
