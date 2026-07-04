@@ -80,11 +80,11 @@ export const NAV: NavSectionDef[] = [
         label: 'Dispatch',
         icon: Truck,
         children: [
-          { label: 'Prepare Dispatch', path: '/challans/new', icon: Truck, roles: ['dispatcher', 'packer', 'ops_manager', 'plant_manager'] },
+          { label: 'Prepare Dispatch', path: '/dispatch/new', icon: Truck, roles: ['dispatcher', 'packer', 'ops_manager', 'plant_manager'] },
           { label: 'Dispatch History', path: '/dispatch-history', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor', 'dispatcher'] },
         ],
       },
-      { label: 'Review Discrepancies', path: '/challans/discrepancies', icon: AlertTriangle, roles: MGRS },
+      { label: 'Review Discrepancies', path: '/dispatch/discrepancies', icon: AlertTriangle, roles: MGRS },
       { label: 'Review Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
     ],
   },

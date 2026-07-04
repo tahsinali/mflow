@@ -70,3 +70,18 @@ test('writeCloseoutsForRun: one snapshot per member PO, frozen values, idempoten
   await writeCloseoutsForRun(ORG, String(draft._id), 'all_dispatched', new Date('2026-07-03'))
   expect(await PoCloseout.countDocuments({ orgId: ORG })).toBe(2)
 })
+
+import { dispatchedForPo } from './services/poCloseout'
+import ProductionJob from './models/ProductionJob'
+
+test('dispatchedForPo matches a legacy challan via job.challanId when poNumbers is empty', async () => {
+  await connectDB()
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  const ch = await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: [], status: 'dispatched', gstMode: 'inter', createdBy: 'seed',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
+  await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
+    poNumber: 'PO-LEGACY', clientGstin: 'G1', status: 'dispatched', challanId: ch._id })
+  const d = await dispatchedForPo(ORG, 'PO-LEGACY', 'G1')
+  expect(d.value).toBe(10500)             // 100 * 100 * 1.05, found via job.challanId despite empty poNumbers
+  expect(d.challanIds).toContain(String(ch._id))
+})

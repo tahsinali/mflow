@@ -22,12 +22,13 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   const closeoutByPo = new Map(closeouts.map(c => [key(c.poNumber as string, c.clientGstin as string), c]))
 
   // Dedupe member POs (first draft wins), remembering the draft dates for the open activityAt.
-  const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; orderedValue: number; draftDate: Date }>()
+  const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; orderedValue: number; draftDate: Date; draftStatus: string }>()
   for (const d of drafts) {
     const draftDate = (d.dispatchTargetDate as Date) ?? (d.createdAt as Date)
+    const draftStatus = d.get('status') as string
     for (const m of memberPosFromDraft(d as any)) {
       const k = key(m.poNumber, m.clientGstin)
-      if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, orderedValue: m.orderedValue, draftDate })
+      if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, orderedValue: m.orderedValue, draftDate, draftStatus })
     }
   }
 
@@ -46,9 +47,13 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
       })
     } else {
       const d = await dispatchedForPo(orgId, m.poNumber, m.clientGstin)
+      // No snapshot: a run already marked completed/expired is still "closed" (a legacy close, pre-snapshot);
+      // MLOT is unavailable without a snapshot. Otherwise the PO is open and derived live.
+      const closed = m.draftStatus === 'completed' || m.draftStatus === 'expired'
       rows.push({
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
-        status: 'open', closeReason: null,
+        status: closed ? 'closed' : 'open',
+        closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
         orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue,
         mlotTotal: null, grnUploaded: d.receivedValue != null,
         activityAt: new Date(m.draftDate).toISOString(), challanIds: d.challanIds,

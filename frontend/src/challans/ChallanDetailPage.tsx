@@ -68,10 +68,10 @@ export default function ChallanDetailPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">{c.challanNo ?? 'Draft challan'}</h1>
-        <button onClick={() => nav('/challans/new')} className="text-sm text-gray-500">← New challan</button>
+        <h1 className="font-semibold text-gray-900">{draft ? 'Draft dispatch' : 'Dispatch'}</h1>
+        <button onClick={() => nav('/dispatch-history')} className="text-sm text-gray-500">← Dispatch History</button>
       </div>
-      <p className="text-xs text-gray-400">{c.clientName} · {c.clientGstin} · {c.status}{c.invoiceNo ? ` · ${c.invoiceNo}` : ''}{c.ewayBillNo && <span className="text-xs text-gray-500"> · E-way {c.ewayBillNo}</span>}</p>
+      <p className="text-xs text-gray-400">{c.clientName} · {c.clientGstin} · {c.status}{c.ewayBillNo && <span className="text-xs text-gray-500"> · E-way {c.ewayBillNo}</span>}</p>
       {(c.poNumbers ?? []).length > 0 && <p className="text-xs text-gray-600 font-medium">PO: {(c.poNumbers ?? []).join(', ')}</p>}
       <p className="text-[11px] text-gray-400">{new Date(c.dispatchedAt ?? c.createdAt ?? Date.now()).toLocaleDateString('en-IN')}</p>
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
@@ -91,16 +91,31 @@ export default function ChallanDetailPage() {
               <p className="text-sm text-gray-900">{skuName(l)}</p>
               <p className="text-[11px] text-gray-400 font-mono">{l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''}</p>
               <div className="grid grid-cols-2 gap-2 mt-1">
-                <input className={inp} type="number" value={l.dispatchedUnits ?? ''} disabled={!draft}
-                  onChange={e => setLine(i, { dispatchedUnits: Number(e.target.value) })} placeholder="units" />
-                <input className={inp} type="number" value={l.dispatchedCartons ?? ''} disabled={!draft}
-                  onChange={e => setLine(i, { dispatchedCartons: Number(e.target.value) })} placeholder="cartons" />
-                <input className={inp} type="number" step="0.01" value={l.unitSellPrice ?? ''} disabled={!draft}
-                  onChange={e => setLine(i, { unitSellPrice: e.target.value === '' ? null : Number(e.target.value) })} placeholder="₹ unit price" />
-                <input className={inp} value={l.hsn ?? ''} disabled={!draft}
-                  onChange={e => setLine(i, { hsn: e.target.value || null })} placeholder="HSN" />
-                <input className={inp} type="number" step="0.01" value={l.gstRate ?? ''} disabled={!draft}
-                  onChange={e => setLine(i, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} placeholder="GST %" />
+                <label className="text-[10px] text-gray-400">
+                  Units
+                  <input className={`${inp} w-full`} type="number" value={l.dispatchedUnits ?? ''} disabled={!draft}
+                    onChange={e => setLine(i, { dispatchedUnits: Number(e.target.value) })} placeholder="units" />
+                </label>
+                <label className="text-[10px] text-gray-400">
+                  Cartons
+                  <input className={`${inp} w-full`} type="number" value={l.dispatchedCartons ?? ''} disabled={!draft}
+                    onChange={e => setLine(i, { dispatchedCartons: Number(e.target.value) })} placeholder="cartons" />
+                </label>
+                <label className="text-[10px] text-gray-400">
+                  Unit price (₹)
+                  <input className={`${inp} w-full`} type="number" step="0.01" value={l.unitSellPrice ?? ''} disabled={!draft}
+                    onChange={e => setLine(i, { unitSellPrice: e.target.value === '' ? null : Number(e.target.value) })} placeholder="₹ unit price" />
+                </label>
+                <label className="text-[10px] text-gray-400">
+                  HSN
+                  <input className={`${inp} w-full`} value={l.hsn ?? ''} disabled={!draft}
+                    onChange={e => setLine(i, { hsn: e.target.value || null })} placeholder="HSN" />
+                </label>
+                <label className="text-[10px] text-gray-400">
+                  GST %
+                  <input className={`${inp} w-full`} type="number" step="0.01" value={l.gstRate ?? ''} disabled={!draft}
+                    onChange={e => setLine(i, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} placeholder="GST %" />
+                </label>
               </div>
             </div>
           )

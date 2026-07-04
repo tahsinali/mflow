@@ -99,10 +99,10 @@ export default function App() {
             <Route path="/materials/invoices/review/:id" element={<PackingInvoiceReviewPage />} />
             <Route path="/inventory/valuation" element={<InventoryValuationPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
-            <Route path="/challans/new" element={<CreateChallanPage />} />
-            <Route path="/challans/discrepancies" element={<DiscrepanciesPage />} />
+            <Route path="/dispatch/new" element={<CreateChallanPage />} />
+            <Route path="/dispatch/discrepancies" element={<DiscrepanciesPage />} />
             <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
-            <Route path="/challans/:id" element={<ChallanDetailPage />} />
+            <Route path="/dispatch/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
             <Route path="/watchtower" element={<WatchTowerPage />} />
             <Route path="/watchtower/durations" element={<DurationConfigPage />} />

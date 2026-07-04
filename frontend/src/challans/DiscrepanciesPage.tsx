@@ -17,11 +17,11 @@ export default function DiscrepanciesPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
       <h1 className="font-semibold text-gray-900">Discrepancies</h1>
-      <p className="text-xs text-gray-400">Challans where the client's GRN didn't match what was dispatched.</p>
+      <p className="text-xs text-gray-400">Dispatches where the client's GRN didn't match what was dispatched.</p>
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
       <div className="space-y-2">
         {items.map(c => (
-          <button key={c._id} onClick={() => nav(`/challans/${c._id}`)}
+          <button key={c._id} onClick={() => nav(`/dispatch/${c._id}`)}
             className="w-full text-left bg-white rounded border p-2">
             <div className="flex justify-between">
               <span className="text-sm text-gray-900">{c.challanNo ?? '(draft)'}</span>

@@ -86,7 +86,7 @@ export default function DispatchHistoryPage() {
           <tbody>
             {rows.map(r => (
               <tr key={`${r.poNumber}|${r.clientName}`} className="border-t border-gray-100">
-                <td className={td}>{r.challanIds[0] ? <Link className="text-blue-600" to={`/challans/${r.challanIds[0]}`}>{r.poNumber}</Link> : r.poNumber}</td>
+                <td className={td}>{r.challanIds[0] ? <Link className="text-blue-600" to={`/dispatch/${r.challanIds[0]}`}>{r.poNumber}</Link> : r.poNumber}</td>
                 <td className={td}>{r.clientName ?? '—'}</td>
                 <td className={td}><span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span></td>
                 <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>

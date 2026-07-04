@@ -60,7 +60,7 @@ export default function CreateChallanPage() {
     setErr(''); setCreating(true)
     try {
       const r = await apiPost<{ challans: SplitChallan[] }>('/challans/split', { jobIds: [...selected] })
-      if (r.challans.length === 1) nav(`/challans/${r.challans[0]._id}`)
+      if (r.challans.length === 1) nav(`/dispatch/${r.challans[0]._id}`)
       else setSplitResult(r.challans)
     } catch (e: any) { setErr(String(e.message ?? e)) } finally { setCreating(false) }
   }
@@ -70,17 +70,17 @@ export default function CreateChallanPage() {
   if (splitResult) {
     return (
       <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
-        <h1 className="font-semibold text-gray-900">Created {splitResult.length} challans (one per PO)</h1>
-        <p className="text-xs text-gray-400">One draft challan per PO. Open each to add driver/truck and dispatch.</p>
+        <h1 className="font-semibold text-gray-900">Created {splitResult.length} dispatches (one per PO)</h1>
+        <p className="text-xs text-gray-400">One draft dispatch per PO. Open each to add driver/truck and dispatch.</p>
         <div className="space-y-2">
           {splitResult.map(c => (
-            <Link key={c._id} to={`/challans/${c._id}`}
+            <Link key={c._id} to={`/dispatch/${c._id}`}
               className="block bg-white rounded border p-3 text-sm text-blue-700 font-medium">
-              {(c.poNumbers ?? []).join(', ') || 'Challan'} →
+              {(c.poNumbers ?? []).join(', ') || 'Dispatch'} →
             </Link>
           ))}
         </div>
-        <button onClick={() => nav('/challans/new')} className={`${inp} w-full`}>Back to dispatch</button>
+        <button onClick={() => nav('/dispatch/new')} className={`${inp} w-full`}>Back to dispatch</button>
       </div>
     )
   }
@@ -88,7 +88,7 @@ export default function CreateChallanPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Create Challan</h1>
+        <h1 className="font-semibold text-gray-900">Create Dispatch</h1>
       </div>
       <p className="text-xs text-gray-400">Pick packed jobs for one client to ship together.</p>
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
@@ -119,11 +119,11 @@ export default function CreateChallanPage() {
       </div>
 
       {isMultiWarehouse && (
-        <p className="text-[11px] text-blue-600">Spans {distinctPos.size} POs → {distinctPos.size} challans (one per PO).</p>
+        <p className="text-[11px] text-blue-600">Spans {distinctPos.size} POs → {distinctPos.size} dispatches (one per PO).</p>
       )}
       <button onClick={createChallans} disabled={creating || selected.size === 0}
         className={`${inp} w-full bg-blue-600 text-white disabled:opacity-50`}>
-        {creating ? 'Creating…' : isMultiWarehouse ? `Create ${distinctPos.size} challans (one per PO)` : `Create draft challan (${selected.size})`}
+        {creating ? 'Creating…' : isMultiWarehouse ? `Create ${distinctPos.size} dispatches (one per PO)` : `Create draft dispatch (${selected.size})`}
       </button>
     </div>
   )
