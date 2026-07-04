@@ -32,6 +32,7 @@ import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
 import CreateChallanPage from './challans/CreateChallanPage'
+import DispatchReviewPage from './challans/DispatchReviewPage'
 import ChallanDetailPage from './challans/ChallanDetailPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import DispatchHistoryPage from './challans/DispatchHistoryPage'
@@ -102,6 +103,7 @@ export default function App() {
             <Route path="/dispatch/new" element={<CreateChallanPage />} />
             <Route path="/dispatch/discrepancies" element={<DiscrepanciesPage />} />
             <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
+            <Route path="/dispatch/review" element={<DispatchReviewPage />} />
             <Route path="/dispatch/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
             <Route path="/watchtower" element={<WatchTowerPage />} />
