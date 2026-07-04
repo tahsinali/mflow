@@ -84,6 +84,24 @@ totals. We need an explicit, guarded dispatch flow with a real close action.
   **Discard** (delete drafts → back to Prepare Dispatch), **Dispatch (keep PO open)** (`close:false`),
   **Close and Dispatch** (`close:true`). No PDF, no logistics (unchanged from Phase 2).
 
+## GRN — multiple uploads per PO (a consequence of partial/repeated dispatch)
+
+Because a PO is now dispatched over **multiple events** (each event = a challan), a PO accumulates **multiple
+GRNs** over time — one (or more) per dispatch as each shipment is received. The system must allow this.
+
+- **Remove the one-GRN-per-challan block** (`grn_exists`) in `POST /:id/grn`. Keep the same-file dedup
+  (`duplicate_grn`). The multi-GRN infrastructure already exists — `Challan.grns[]` + `aggregateReceived`
+  sum received across several GRNs — the route just needs to stop rejecting the 2nd upload.
+- **Per-PO received already aggregates correctly:** `buildDispatchHistory`/`dispatchedForPo` sum received
+  across **all** of a PO's dispatched challans (via the per-PO reconcile fix already shipped). So a PO with
+  three dispatch challans, each with its own GRN, shows the summed received.
+- **Upload UX (Dispatch History):** the per-PO row must support uploading GRNs for a PO that has **more than
+  one** dispatch challan (today it targets only the first). Plan-time choice: expand the row into its
+  dispatch events (one GRN upload/status per challan), or accept a GRN at the PO level and route it to the
+  matching challan(s) by its `poNumber` + content. Either way, `Received` on the row = the PO-wide sum.
+- **Re-reconcile on each upload:** each new GRN re-runs the per-PO reconciliation for its challan (summing
+  that challan's GRNs), and the PO's received/MLOT recompute from the aggregate.
+
 ## Prod data cleanup (one-time, authorized separately)
 
 - Delete the **stray draft** challans and the **duplicate dispatched** challans for the affected run(s)
