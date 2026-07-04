@@ -140,14 +140,19 @@ router.post('/split', requireAuth, async (req, res) => {
     const effective = allocs.length ? allocs : [{ poNumber: j.get('poNumber'), units: j.get('packedUnits') ?? 0 }]
     const packG = Number(j.get('packSizeGrams')) || 0
     const dispByPo = new Map<string, Map<string, number>>()   // po -> (sku -> dispatched)
+    // Apportion the job's still-packed-but-undispatched units across its member POs (in allocation
+    // order) instead of recomputing the same full remainder for every PO — otherwise a partially-packed
+    // job's per-PO prefills sum to more than what's actually packed (the over-fill bug: cap-2 409s with
+    // no single line over its own cap).
+    let packedLeft = (Number(j.get('packedUnits')) || 0) - (alreadyByJob.get(String(j._id)) ?? 0)
     for (const a of effective) {
       const po = String(a.poNumber ?? '')
       if (!po) continue
       if (!dispByPo.has(po)) dispByPo.set(po, await dispatchedToPo(orgId, po, String(j.get('clientGstin') ?? '')))
       const sku = String(j.get('clientSku') ?? '')
       const orderedRemaining = (Number(a.units) || 0) - (dispByPo.get(po)!.get(sku) ?? 0)
-      const packedRemaining = (Number(j.get('packedUnits')) || 0) - (alreadyByJob.get(String(j._id)) ?? 0)
-      const units = Math.max(0, Math.min(orderedRemaining, packedRemaining))
+      const units = Math.max(0, Math.min(orderedRemaining, packedLeft))
+      packedLeft -= units
       if (units <= 0) continue                                 // nothing left to dispatch for this PO/SKU
       const line = {
         jobId: j._id, clientSku: j.get('clientSku'), productLabel: j.get('product'),
@@ -325,6 +330,7 @@ router.post('/finalize', requireAuth, async (req, res) => {
 
 // Per-PO dispatch events for History expansion.
 router.get('/by-po', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const poNumber = String(req.query.poNumber ?? '')
   const clientGstin = String(req.query.clientGstin ?? '')

@@ -54,4 +54,23 @@ describe('POST /api/challans/split (remaining + idempotent)', () => {
     expect(r.body.dispatches[0].dispatchedValue).toBe(1000)   // 10 × 100
     expect(r.body.dispatches[0].grnUploaded).toBe(false)
   })
+
+  it('apportions a partially-packed job across its POs instead of over-filling every PO line', async () => {
+    const org = await makeOrg()
+    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-A', clientGstin: 'G1', clientName: 'Acme',
+      clientSku: 'S1', status: 'completed', packedUnits: 60, unitSellPrice: 100, hsn: '1101', gstRate: 5,
+      sourceAllocations: [{ poNumber: 'PO-A', clientGstin: 'G1', units: 50 }, { poNumber: 'PO-B', clientGstin: 'G1', units: 50 }] })
+
+    const r = await as(op(org)).post('/api/challans/split').send({ jobIds: [String(job._id)] })
+    expect(r.status).toBe(200)
+    const challans = r.body.challans as any[]
+    const totalUnits = challans.reduce((s, c) => s + c.lines.reduce((s2: number, l: any) => s2 + (Number(l.dispatchedUnits) || 0), 0), 0)
+    expect(totalUnits).toBeLessThanOrEqual(60)                            // was 100 (50+50) before the fix
+    const byPo = new Map(challans.map(c => [c.poNumbers[0], c.lines[0]?.dispatchedUnits ?? 0]))
+    expect(byPo.get('PO-A')).toBeLessThanOrEqual(50)
+    expect(byPo.get('PO-B')).toBeLessThanOrEqual(50)
+    expect(byPo.get('PO-A')).toBe(50)                                      // first PO gets its full ordered share
+    expect(byPo.get('PO-B')).toBe(10)                                      // remainder (60 - 50)
+  })
 })
