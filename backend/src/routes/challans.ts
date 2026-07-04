@@ -347,6 +347,23 @@ router.get('/by-po', requireAuth, async (req, res) => {
   res.json({ dispatches })
 })
 
+// Standalone per-PO close (no dispatch required): the shared primitive the Review page and the
+// Dispatch History page call to close a single member PO. Thin wrapper over closeMemberPo — writes
+// the PO's PoCloseout snapshot, cancels its leftover single-PO open jobs, and completes the run when
+// all member POs are closed. Declared BEFORE /:id so "close-po" isn't parsed as an :id.
+router.post('/close-po', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const poNumber = typeof req.body?.poNumber === 'string' ? req.body.poNumber.trim() : ''
+  const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
+  if (!poNumber) return res.status(400).json({ error: 'po_required' })
+  if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed', poNumber })
+  const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
+  if (!draft) return res.status(404).json({ error: 'not_found' })
+  await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin)
+  res.json({ ok: true })
+})
+
 // One challan.
 router.get('/:id', requireAuth, async (req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
