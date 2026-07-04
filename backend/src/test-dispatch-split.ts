@@ -28,4 +28,15 @@ describe('POST /api/challans/split (remaining + idempotent)', () => {
     expect(r.body.challans[0].lines[0].dispatchedUnits).toBe(60)          // 100 ordered − 40 dispatched
     expect(await Challan.findById(stale._id)).toBeNull()                   // stale draft replaced
   })
+
+  it('DELETE removes a draft but refuses a dispatched challan', async () => {
+    const org = await makeOrg()
+    const draft = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-D'], status: 'draft', gstMode: 'inter', createdBy: 'seed', lines: [] })
+    const done = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-D'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', lines: [] })
+    const ok = await as(op(org)).delete(`/api/challans/${draft._id}`)
+    expect(ok.status).toBe(200)
+    expect(await Challan.findById(draft._id)).toBeNull()
+    const no = await as(op(org)).delete(`/api/challans/${done._id}`)
+    expect(no.status).toBe(409); expect(no.body.error).toBe('not_draft')
+  })
 })

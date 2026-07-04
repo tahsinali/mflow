@@ -391,6 +391,17 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
   res.json(c)
 })
 
+// Delete a draft challan (discard from UI).
+router.delete('/:id', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const c = await Challan.findOne({ _id: req.params.id, orgId })
+  if (!c) return res.status(404).json({ error: 'not_found' })
+  if (c.get('status') !== 'draft') return res.status(409).json({ error: 'not_draft' })
+  await c.deleteOne()
+  res.json({ ok: true })
+})
+
 // Upload the client's GRN PDF → parse received qty → reconcile vs dispatched qty + invoiced value.
 router.post('/:id/grn', requireAuth, async (req, res) => {
   if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
