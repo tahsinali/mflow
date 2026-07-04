@@ -50,3 +50,19 @@ export async function refreshJobDispatchState(orgId: string, jobId: string): Pro
   })
   await job.save()
 }
+
+export interface DispatchEntry { poNumber: string; clientSku: string; entered: number; remainingOrdered: number; remainingPacked: number }
+export interface DispatchViolation { poNumber: string; clientSku: string; reason: 'over_ordered' | 'over_packed'; limit: number; entered: number }
+
+// Cap 1 (per-PO): entered <= remainingOrdered for that PO+SKU. Cap 2 (production): Σ entered per SKU across
+// POs <= remainingPacked for that SKU.
+export function validateDispatchLines(entries: DispatchEntry[]): { ok: boolean; violations: DispatchViolation[] } {
+  const violations: DispatchViolation[] = []
+  for (const e of entries) {
+    if (e.entered > e.remainingOrdered) violations.push({ poNumber: e.poNumber, clientSku: e.clientSku, reason: 'over_ordered', limit: e.remainingOrdered, entered: e.entered })
+  }
+  const bySku = new Map<string, { sum: number; packed: number }>()
+  for (const e of entries) { const g = bySku.get(e.clientSku) ?? { sum: 0, packed: e.remainingPacked }; g.sum += e.entered; bySku.set(e.clientSku, g) }
+  for (const [sku, g] of bySku) if (g.sum > g.packed) violations.push({ poNumber: '*', clientSku: sku, reason: 'over_packed', limit: g.packed, entered: g.sum })
+  return { ok: violations.length === 0, violations }
+}
