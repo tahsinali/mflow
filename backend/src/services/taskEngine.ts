@@ -7,7 +7,6 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { expectedMinutesFor, loadDurationOverrides, unitBasisFor } from './durations'
-import { maybeCompletePo } from './poExpiry'
 import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption, consumeBlend } from './rawConsumption'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
@@ -220,7 +219,6 @@ export async function completeDispatchTask(orgId: string, jobId: string, userId:
     { orgId, jobId, taskType: 'dispatcher_dispatch', status: { $ne: 'done' } },
     { $set: { status: 'done', completedBy: userId, completedAt: new Date() } },
   )
-  try { await maybeCompletePo(orgId, jobId) } catch (err) { console.error('[maybeCompletePo] non-fatal:', err) }
   // The Challan dispatch action skips applyCompletionEffects, so fire repack/outsourced
   // declare+draw consumption here too (idempotent — consumeDeclaredForRun no-ops if already drawn).
   // For repack this is a safety net only (fill already consumed); outsourced draws here. Non-fatal.

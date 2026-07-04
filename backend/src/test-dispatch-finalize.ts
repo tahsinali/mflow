@@ -5,6 +5,7 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
 import PoCloseout from './models/PoCloseout'
+import { maybeCompletePo } from './services/poExpiry'   // still exported, just no longer auto-called
 
 const op = (org: string) => ({ roles: ['plant_manager'], orgId: org })
 
@@ -62,5 +63,15 @@ describe('POST /api/challans/finalize', () => {
     await PoCloseout.create({ orgId: org, poNumber: 'PO-Z', clientGstin: 'G1', closeReason: 'all_dispatched', closedAt: new Date(), orderedUnits: 50, orderedValue: 0, dispatchedUnits: 0, dispatchedValue: 0, dispatchGap: 0, mlotTotal: 0, challanIds: [] })
     const after = await as(op(org)).get('/api/challans/eligible')
     expect(after.body.some((j: any) => String(j._id) === String(job._id))).toBe(false)   // PO closed → dropped
+  })
+
+  it('all-dispatched does NOT auto-close; only finalize close=true or expiry closes', async () => {
+    const org = await makeOrg()
+    const draft = await PoDraft.create({ orgId: org, poNumber: 'PO-K', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', sourcePos: [{ poNumber: 'PO-K', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 10, unitPrice: 100, gstRate: 5 }] }] })
+    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-K', clientGstin: 'G1', clientSku: 'S1', status: 'completed', packedUnits: 10, sourceAllocations: [{ poNumber: 'PO-K', clientGstin: 'G1', units: 10 }] })
+    await draft.updateOne({ createdJobIds: [job._id] })
+    const ch = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-K'], status: 'draft', gstMode: 'inter', createdBy: 'seed', lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
+    await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(ch._id)], close: false })   // keep-open
+    expect((await PoDraft.findById(draft._id))!.get('status')).toBe('created')                               // NOT auto-closed
   })
 })

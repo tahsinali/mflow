@@ -35,15 +35,17 @@ router.get('/eligible', requireAuth, async (req, res) => {
     if ((alreadyByJob.get(String(j._id)) ?? 0) >= packed && packed > 0) continue   // fully dispatched
     const allocs = ((j.sourceAllocations as any[]) ?? [])
     const pos = allocs.length ? allocs.map(a => ({ po: a.poNumber as string, g: (a.clientGstin as string) ?? (j.clientGstin as string) })) : [{ po: j.poNumber as string, g: j.clientGstin as string }]
-    let remainingOpen = 0
+    let eligible = false
     for (const { po, g } of pos) {
-      if (!po) { remainingOpen += packed; continue }
+      // No-PO leg: unconstrained by any order cap. The base query already drops fully-dispatched jobs
+      // (dispatchState !== 'dispatched'), so a completed no-PO job stays eligible until fully dispatched.
+      if (!po) { eligible = true; break }
       if (await isPoClosed(orgId, po, g)) continue                                   // closed PO contributes nothing
       const ordered = allocs.length ? (allocs.find(a => a.poNumber === po)?.units ?? 0) : packed
       const disp = (await dispatchedToPo(orgId, po, g)).get(j.clientSku as string) ?? 0
-      remainingOpen += Math.max(0, Number(ordered) - disp)
+      if (Number(ordered) - disp > 0) { eligible = true; break }                     // open PO with remaining
     }
-    if (remainingOpen > 0) out.push(j)
+    if (eligible) out.push(j)
   }
   res.json(out)
 })
@@ -385,9 +387,6 @@ router.post('/:id/grn', requireAuth, async (req, res) => {
   if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
   const dataBase64 = String(req.body?.dataBase64 ?? '')
   if (!dataBase64) return res.status(400).json({ error: 'no_file' })
-  // One GRN per PO / challan — reject a second upload (a challan is now one PO).
-  const priorGrns = (c.get('grns') as any[] | undefined) ?? []
-  if (priorGrns.length > 0 || (c.get('grn') as any)?.uploadedAt) return res.status(400).json({ error: 'grn_exists' })
   try {
     const fileHash = pdfHash(dataBase64)
     const parsed = await parseGrnPdf(dataBase64)
