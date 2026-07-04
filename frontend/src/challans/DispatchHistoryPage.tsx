@@ -22,6 +22,7 @@ export default function DispatchHistoryPage() {
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [closingKey, setClosingKey] = useState<string | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [kids, setKids] = useState<Record<string, any[]>>({})
   const rowKey = (r: Row) => `${r.poNumber}|${r.clientGstin}`
@@ -78,6 +79,25 @@ export default function DispatchHistoryPage() {
     } finally { setBusyId(null) }
   }
 
+  // User-owned close: a fully-dispatched PO drops off Prepare Dispatch but stays 'open' here until closed.
+  const closePo = async (r: Row) => {
+    if (!window.confirm(`Close PO ${r.poNumber}? Any undispatched balance becomes MLOT.`)) return
+    const k = rowKey(r)
+    setClosingKey(k); setErr(null)
+    try {
+      await apiPost('/challans/close-po', { poNumber: r.poNumber, clientGstin: r.clientGstin })
+      setKids(p => { const { [k]: _drop, ...rest } = p; return rest })
+      await load()
+    } catch (e) {
+      let msg = String((e as Error).message ?? e)
+      try {
+        const j = JSON.parse(msg)
+        if (j.error === 'po_closed') msg = 'That PO is already closed.'
+      } catch { /* non-JSON */ }
+      setErr(msg)
+    } finally { setClosingKey(null) }
+  }
+
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-3">Dispatch History</h1>
@@ -119,7 +139,15 @@ export default function DispatchHistoryPage() {
                   </td>
                   <td className={td}>{r.challanIds[0] ? <Link className="text-blue-600" to={`/dispatch/${r.challanIds[0]}`}>{r.poNumber}</Link> : r.poNumber}</td>
                   <td className={td}>{r.clientName ?? '—'}</td>
-                  <td className={td}><span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span></td>
+                  <td className={td}>
+                    <span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span>
+                    {r.status === 'open' && (
+                      <button type="button" className="ml-2 text-xs text-red-600 hover:underline disabled:opacity-50 disabled:no-underline"
+                        disabled={closingKey === k} onClick={() => closePo(r)}>
+                        {closingKey === k ? '…' : 'Close'}
+                      </button>
+                    )}
+                  </td>
                   <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
