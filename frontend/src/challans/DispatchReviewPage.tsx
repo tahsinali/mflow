@@ -71,19 +71,30 @@ export default function DispatchReviewPage() {
     try {
       await apiPatch(`/challans/${ch._id}`, { lines: ch.lines.map((_, i) => ({ index: i, dispatchedUnits: edits[ch._id][i] })) })
       await apiPost('/challans/finalize', { challanIds: [ch._id], close: false, ewayBillNo: eway || undefined, externalInvoiceNo: extInv || undefined })
-      await apiPost('/challans/close-po', { poNumber: ch.poNumbers[0], clientGstin: ch.clientGstin })
+      // Finalize succeeded: this challan is now dispatched, not draft. Drop it from the
+      // batch regardless of what close-po does below, so it never blocks a retry or the
+      // remaining batch's Record Dispatch (both operate on status:'draft' challans only).
       const remaining = challans.filter(c => c._id !== ch._id)
       setChallans(remaining)
-      if (remaining.length === 0) nav('/dispatch-history')
-      else setBusy(false)
+      try {
+        await apiPost('/challans/close-po', { poNumber: ch.poNumbers[0], clientGstin: ch.clientGstin })
+        if (remaining.length === 0) nav('/dispatch-history')
+        else setBusy(false)
+      } catch (closeErr) {
+        const reason = parseFinalizeError(closeErr)
+        setErr(`PO ${ch.poNumbers.join(', ')} was dispatched but not closed (${reason}) — close it from Dispatch History.`)
+        setBusy(false)
+      }
     } catch (x) {
       setErr(parseFinalizeError(x)); setBusy(false)
     }
   }
   async function discard() {
     setErr(''); setBusy(true)
-    try { for (const id of ids) await apiDelete(`/challans/${id}`); nav('/dispatch/new') }
-    catch (x) { setErr(String((x as Error).message ?? x)); setBusy(false) }
+    for (const id of challans.map(c => c._id)) {
+      try { await apiDelete(`/challans/${id}`) } catch { /* already gone or dispatched — skip */ }
+    }
+    nav('/dispatch/new')
   }
 
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm w-24'
