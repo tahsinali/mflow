@@ -11,6 +11,7 @@ import { parseGrnPdf } from '../services/grnParse'
 import { reconcile, aggregateReceived, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
 import { pdfHash } from '../services/poDedup'
 import { refreshCloseoutReconForChallan } from '../services/poCloseout'
+import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -208,6 +209,77 @@ router.get('/grn-list', requireAuth, async (req, res) => {
     }
   })
   res.json({ rows, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) })
+})
+
+// Batch finalize: validate both caps (per-PO over-ordered, per-SKU over-packed) across a batch of DRAFT
+// challans (one per member PO of a run), dispatch each (invoice no, gstMode, FG effects, cumulative job
+// flip, task completion), and — if close — close each distinct member PO. Declared BEFORE /:id routes
+// so Express doesn't capture "finalize" as an :id.
+router.post('/finalize', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const ids = Array.isArray(req.body?.challanIds) ? req.body.challanIds.map(String) : []
+  const close = req.body?.close === true
+  if (!ids.length) return res.status(400).json({ error: 'no_challans' })
+  const challans = await Challan.find({ _id: { $in: ids }, orgId, status: 'draft' })
+  if (challans.length !== ids.length) return res.status(404).json({ error: 'not_found' })
+
+  // Reject if any target member PO is already closed.
+  for (const c of challans) {
+    const po = ((c.get('poNumbers') as string[]) ?? [])[0]
+    if (po && await isPoClosed(orgId, po, c.get('clientGstin'))) return res.status(409).json({ error: 'po_closed', poNumber: po })
+  }
+
+  // Build validation entries (both caps).
+  const jobIds = [...new Set(challans.flatMap(c => (c.get('lines') as any[]).map(l => String(l.jobId))))]
+  const jobs = await ProductionJob.find({ orgId, _id: { $in: jobIds } }).select('packedUnits').lean()
+  const packedByJob = new Map(jobs.map(j => [String(j._id), Number(j.packedUnits) || 0]))
+  const alreadyByJob = await dispatchedTotalByJob(orgId, jobIds)
+  const entries: any[] = []
+  for (const c of challans) {
+    const po = ((c.get('poNumbers') as string[]) ?? [])[0]
+    const clientGstin = c.get('clientGstin') as string
+    const draft = po ? await draftForMemberPo(orgId, po, clientGstin) : null
+    const ordered = draft ? orderedForPoBySku(draft, po) : new Map<string, number>()
+    const dispToPo = po ? await dispatchedToPo(orgId, po, clientGstin) : new Map<string, number>()
+    for (const l of (c.get('lines') as any[])) {
+      const entered = Number(l.dispatchedUnits) || 0
+      const remainingOrdered = (ordered.get(l.clientSku) ?? Infinity) - (dispToPo.get(l.clientSku) ?? 0)
+      const remainingPacked = (packedByJob.get(String(l.jobId)) ?? Infinity) - (alreadyByJob.get(String(l.jobId)) ?? 0)
+      entries.push({ poNumber: po, clientSku: l.clientSku, entered, remainingOrdered, remainingPacked })
+    }
+  }
+  const v = validateDispatchLines(entries)
+  if (!v.ok) return res.status(409).json({ error: 'validation', violations: v.violations })
+
+  // Pricing gate (unchanged) then dispatch each challan.
+  const org = await Organization.findOne({ slug: orgId })
+  const orgGstin = org?.get('company')?.gstin
+  const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined
+  const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : undefined
+  for (const c of challans) {
+    const missing = (c.get('lines') as any[]).filter(l => l.unitSellPrice == null || l.gstRate == null || !l.hsn).map(l => l.clientSku)
+    if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
+    c.set({ invoiceNo: await assignInvoiceNo(orgId), gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched', dispatchedBy: res.locals.uid, dispatchedAt: new Date(),
+            ...(ewayBillNo ? { ewayBillNo } : {}), ...(externalInvoiceNo ? { externalInvoiceNo } : {}) })
+    await c.save()
+    for (const l of (c.get('lines') as any[])) {
+      try { await recordDispatch(orgId, l.jobId, Number(l.dispatchedUnits) || 0, c._id, res.locals.uid) } catch (e) { console.error('[recordDispatch] non-fatal:', e) }
+      await refreshJobDispatchState(orgId, String(l.jobId))
+      try { await completeDispatchTask(orgId, String(l.jobId), res.locals.uid) } catch (e) { console.error('[completeDispatchTask] non-fatal:', e) }
+    }
+  }
+
+  if (close) {
+    const seen = new Set<string>()
+    for (const c of challans) {
+      const po = ((c.get('poNumbers') as string[]) ?? [])[0]; const g = c.get('clientGstin') as string
+      const key = `${po}|${g}`; if (!po || seen.has(key)) continue; seen.add(key)
+      const draft = await draftForMemberPo(orgId, po, g)
+      if (draft) await closeMemberPo(orgId, String(draft._id), po, g)
+    }
+  }
+  res.json({ ok: true, dispatched: challans.length, closed: close })
 })
 
 // One challan.

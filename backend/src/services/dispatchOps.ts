@@ -36,6 +36,19 @@ export async function isPoClosed(orgId: string, poNumber: string, clientGstin: s
   return !!(await PoCloseout.exists({ orgId, poNumber, clientGstin }))
 }
 
+// The run draft that lists this member PO — either as one of its sourcePos, or (legacy single-PO
+// drafts, no sourcePos array) as the draft's own poNumber.
+export async function draftForMemberPo(orgId: string, poNumber: string, clientGstin: string) {
+  return PoDraft.findOne({
+    orgId,
+    status: { $ne: 'discarded' },
+    $or: [
+      { 'sourcePos.poNumber': poNumber, 'sourcePos.clientGstin': clientGstin },
+      { poNumber, clientGstin, sourcePos: { $exists: false } },
+    ],
+  })
+}
+
 // Set a job's dispatchState from CUMULATIVE dispatched units across ALL its dispatched challans (fixes the
 // per-single-challan bug that left consolidated jobs stuck at partially_dispatched).
 export async function refreshJobDispatchState(orgId: string, jobId: string): Promise<void> {
