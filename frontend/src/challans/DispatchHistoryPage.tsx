@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { DATE_PRESETS, rangeFor, type Preset } from '../lib/dateRange'
 
 interface Row {
-  poNumber: string; clientName: string | null; status: 'open' | 'closed'
+  poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
   closeReason: 'all_dispatched' | 'expired' | null
   orderedValue: number; dispatchedValue: number; receivedValue: number | null
   mlotTotal: number | null; grnUploaded: boolean; activityAt: string; challanIds: string[]
@@ -22,6 +22,22 @@ export default function DispatchHistoryPage() {
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [kids, setKids] = useState<Record<string, any[]>>({})
+  const rowKey = (r: Row) => `${r.poNumber}|${r.clientGstin}`
+
+  async function fetchKids(k: string) {
+    const [poNumber, clientGstin] = k.split('|')
+    try {
+      const { dispatches } = await apiGet<{ dispatches: any[] }>(`/challans/by-po?poNumber=${encodeURIComponent(poNumber)}&clientGstin=${encodeURIComponent(clientGstin)}`)
+      setKids(p => ({ ...p, [k]: dispatches }))
+    } catch (e) { setErr(String((e as Error).message ?? e)) }
+  }
+
+  async function toggle(r: Row) {
+    const k = rowKey(r); setOpen(o => ({ ...o, [k]: !o[k] }))
+    if (!kids[k]) await fetchKids(k)
+  }
 
   const load = async () => {
     setLoading(true); setErr(null)
@@ -35,8 +51,8 @@ export default function DispatchHistoryPage() {
   }
   useEffect(() => { load() }, [preset, customFrom, customTo])   // eslint-disable-line
 
-  // Upload the client's GRN for a PO, against its (first) dispatched challan; reconciles received vs dispatched.
-  const uploadGrn = async (challanId: string, file: File) => {
+  // Upload the client's GRN against a specific challan; reconciles received vs dispatched. Multiple GRNs per PO are allowed.
+  const uploadGrn = async (challanId: string, file: File, rowKeyToRefresh?: string) => {
     setBusyId(challanId); setErr(null)
     try {
       const dataBase64 = await new Promise<string>((resolve, reject) => {
@@ -46,6 +62,10 @@ export default function DispatchHistoryPage() {
         rd.readAsDataURL(file)
       })
       await apiPost(`/challans/${challanId}/grn`, { dataBase64 })
+      if (rowKeyToRefresh) {
+        setKids(p => { const { [rowKeyToRefresh]: _drop, ...rest } = p; return rest })
+        if (open[rowKeyToRefresh]) await fetchKids(rowKeyToRefresh)
+      }
       await load()
     } catch (e) {
       let msg = String((e as Error).message ?? e)
@@ -53,7 +73,6 @@ export default function DispatchHistoryPage() {
         const j = JSON.parse(msg)
         if (j.error === 'po_mismatch') msg = `PO mismatch — GRN names ${j.grnPo}, challan is for ${(j.challanPos ?? []).join(', ') || '—'}`
         else if (j.error === 'duplicate_grn') msg = 'That GRN file is already uploaded.'
-        else if (j.error === 'grn_exists') msg = 'This PO already has a GRN.'
       } catch { /* non-JSON */ }
       setErr(msg)
     } finally { setBusyId(null) }
@@ -78,34 +97,72 @@ export default function DispatchHistoryPage() {
       <div className="overflow-x-auto border border-gray-100 rounded">
         <table className="w-full">
           <thead className="bg-gray-50"><tr>
+            <th className={th}></th>
             <th className={th}>PO</th><th className={th}>Client</th><th className={th}>Status</th>
             <th className={`${th} text-right`}>Ordered</th><th className={`${th} text-right`}>Dispatched</th>
-            <th className={`${th} text-right`}>Received</th><th className={`${th} text-right`}>MLOT</th>
+            <th className={`${th} text-right`}>Received (GRN)</th>
+            <th className={th}>Upload GRN</th>
+            <th className={`${th} text-right`}>MLOT</th>
             <th className={th}>Date</th>
           </tr></thead>
           <tbody>
-            {rows.map(r => (
-              <tr key={`${r.poNumber}|${r.clientName}`} className="border-t border-gray-100">
-                <td className={td}>{r.challanIds[0] ? <Link className="text-blue-600" to={`/dispatch/${r.challanIds[0]}`}>{r.poNumber}</Link> : r.poNumber}</td>
-                <td className={td}>{r.clientName ?? '—'}</td>
-                <td className={td}><span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span></td>
-                <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>
-                <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
-                <td className={`${td} text-right`}>{
-                  r.grnUploaded ? inr(r.receivedValue)
-                  : r.challanIds[0]
-                    ? <label className="text-xs text-blue-600 cursor-pointer whitespace-nowrap">
-                        {busyId === r.challanIds[0] ? '…' : 'Upload GRN'}
-                        <input type="file" accept="application/pdf" className="hidden" disabled={busyId === r.challanIds[0]}
-                          onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(r.challanIds[0], f) }} />
-                      </label>
-                    : <span className="text-gray-400">—</span>
-                }</td>
-                <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : ''}`}>{inr(r.mlotTotal)}</td>
-                <td className={td}>{fmtDate(r.activityAt)}</td>
-              </tr>
-            ))}
-            {!loading && rows.length === 0 && <tr><td className={td} colSpan={8}>No POs in this range.</td></tr>}
+            {rows.map(r => {
+              const k = rowKey(r)
+              const lastChallanId = r.challanIds[r.challanIds.length - 1]
+              return (
+              <Fragment key={k}>
+                <tr className="border-t border-gray-100">
+                  <td className={td}>
+                    <button type="button" className="text-gray-500 hover:text-gray-800 w-4" onClick={() => toggle(r)}>
+                      {open[k] ? '▾' : '▸'}
+                    </button>
+                  </td>
+                  <td className={td}>{r.challanIds[0] ? <Link className="text-blue-600" to={`/dispatch/${r.challanIds[0]}`}>{r.poNumber}</Link> : r.poNumber}</td>
+                  <td className={td}>{r.clientName ?? '—'}</td>
+                  <td className={td}><span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span></td>
+                  <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>
+                  <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
+                  <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
+                  <td className={td}>{
+                    lastChallanId
+                      ? <label className="text-xs text-blue-600 cursor-pointer whitespace-nowrap">
+                          {busyId === lastChallanId ? '…' : 'Upload GRN'}
+                          <input type="file" accept="application/pdf" className="hidden" disabled={busyId === lastChallanId}
+                            onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(lastChallanId, f, k) }} />
+                        </label>
+                      : <span className="text-gray-400">—</span>
+                  }</td>
+                  <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : ''}`}>{inr(r.mlotTotal)}</td>
+                  <td className={td}>{fmtDate(r.activityAt)}</td>
+                </tr>
+                {open[k] && (
+                  kids[k] == null
+                    ? <tr key={`${k}-loading`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>Loading…</td></tr>
+                    : kids[k].length === 0
+                      ? <tr key={`${k}-empty`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>No dispatch events.</td></tr>
+                      : kids[k].map(d => (
+                        <tr key={d.challanId} className="border-t border-gray-50 bg-gray-50/50">
+                          <td className={td}></td>
+                          <td className={td}><Link className="text-blue-600" to={`/dispatch/${d.challanId}`}>{d.invoiceNo ?? d.challanNo}</Link></td>
+                          <td className={td} colSpan={3}></td>
+                          <td className={`${td} text-right`}>{inr(d.dispatchedValue)}</td>
+                          <td className={`${td} text-right`}>{inr(d.receivedValue)}</td>
+                          <td className={td}>{
+                            <label className="text-xs text-blue-600 cursor-pointer whitespace-nowrap">
+                              {busyId === d.challanId ? '…' : 'Upload GRN'}
+                              <input type="file" accept="application/pdf" className="hidden" disabled={busyId === d.challanId}
+                                onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(d.challanId, f, k) }} />
+                            </label>
+                          }</td>
+                          <td className={td}></td>
+                          <td className={td}>{d.dispatchedAt ? fmtDate(d.dispatchedAt) : '—'}</td>
+                        </tr>
+                      ))
+                )}
+              </Fragment>
+              )
+            })}
+            {!loading && rows.length === 0 && <tr><td className={td} colSpan={10}>No POs in this range.</td></tr>}
           </tbody>
         </table>
       </div>
