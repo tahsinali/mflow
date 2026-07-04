@@ -45,21 +45,39 @@ export default function DispatchReviewPage() {
       await apiPatch(`/challans/${ch._id}`, { lines })
     }
   }
-  async function finalize(close: boolean) {
+  function parseFinalizeError(x: unknown): string {
+    let msg = String((x as Error).message ?? x)
+    try {
+      const j = JSON.parse(msg)
+      if (j.error === 'validation') msg = 'Some lines exceed the remaining ordered or packed quantity — correct the highlighted values.'
+      else if (j.error === 'po_closed') msg = `PO ${j.poNumber} is already closed.`
+      else if (j.error === 'pricing_missing') msg = `Missing price/HSN/GST on: ${(j.skus ?? []).join(', ')}`
+    } catch { /* raw */ }
+    return msg
+  }
+  async function recordDispatch() {
     setErr(''); setBusy(true)
     try {
       await saveEdits()
-      await apiPost('/challans/finalize', { challanIds: ids, close, ewayBillNo: eway || undefined, externalInvoiceNo: extInv || undefined })
+      await apiPost('/challans/finalize', { challanIds: challans.map(c => c._id), close: false, ewayBillNo: eway || undefined, externalInvoiceNo: extInv || undefined })
       nav('/dispatch-history')
     } catch (x) {
-      let msg = String((x as Error).message ?? x)
-      try {
-        const j = JSON.parse(msg)
-        if (j.error === 'validation') msg = 'Some lines exceed the remaining ordered or packed quantity — correct the highlighted values.'
-        else if (j.error === 'po_closed') msg = `PO ${j.poNumber} is already closed.`
-        else if (j.error === 'pricing_missing') msg = `Missing price/HSN/GST on: ${(j.skus ?? []).join(', ')}`
-      } catch { /* raw */ }
-      setErr(msg); setBusy(false)
+      setErr(parseFinalizeError(x)); setBusy(false)
+    }
+  }
+  async function closeOne(ch: Challan) {
+    if (ch.lines.some((_, i) => lineInvalid(ch._id, i))) return
+    setErr(''); setBusy(true)
+    try {
+      await apiPatch(`/challans/${ch._id}`, { lines: ch.lines.map((_, i) => ({ index: i, dispatchedUnits: edits[ch._id][i] })) })
+      await apiPost('/challans/finalize', { challanIds: [ch._id], close: false, ewayBillNo: eway || undefined, externalInvoiceNo: extInv || undefined })
+      await apiPost('/challans/close-po', { poNumber: ch.poNumbers[0], clientGstin: ch.clientGstin })
+      const remaining = challans.filter(c => c._id !== ch._id)
+      setChallans(remaining)
+      if (remaining.length === 0) nav('/dispatch-history')
+      else setBusy(false)
+    } catch (x) {
+      setErr(parseFinalizeError(x)); setBusy(false)
     }
   }
   async function discard() {
@@ -78,7 +96,11 @@ export default function DispatchReviewPage() {
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
       {challans.map(ch => (
         <div key={ch._id} className="bg-white rounded border p-2 space-y-2">
-          <div className="text-sm font-medium">PO {ch.poNumbers.join(', ')} · {ch.clientName ?? '—'}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm font-medium">PO {ch.poNumbers.join(', ')} · {ch.clientName ?? '—'}</div>
+            <button disabled={busy || ch.lines.some((_, i) => lineInvalid(ch._id, i))} onClick={() => closeOne(ch)}
+              className="text-xs border border-green-700 text-green-700 disabled:border-gray-300 disabled:text-gray-400 rounded px-2 py-1 shrink-0">Close</button>
+          </div>
           {ch.lines.map((l, i) => (
             <div key={i} className="flex items-center justify-between gap-2">
               <span className="text-xs">{skuName({ productLabel: l.productLabel, clientSku: l.clientSku, packSizeGrams: l.packSizeGrams })} <span className="text-gray-400">(max {caps[ch._id]?.[i] ?? 0})</span></span>
@@ -94,8 +116,7 @@ export default function DispatchReviewPage() {
       </div>
       <div className="flex gap-2">
         <button disabled={busy} onClick={discard} className="flex-1 border border-gray-300 rounded py-2 text-sm">Discard</button>
-        <button disabled={busy || anyInvalid || nothing} onClick={() => finalize(false)} className="flex-1 bg-blue-600 disabled:bg-blue-300 text-white rounded py-2 text-sm">Dispatch (keep PO open)</button>
-        <button disabled={busy || anyInvalid || nothing} onClick={() => finalize(true)} className="flex-1 bg-green-700 disabled:bg-green-300 text-white rounded py-2 text-sm">Close and Dispatch</button>
+        <button disabled={busy || anyInvalid || nothing} onClick={recordDispatch} className="flex-1 bg-blue-600 disabled:bg-blue-300 text-white rounded py-2 text-sm">Record Dispatch</button>
       </div>
     </div>
   )
