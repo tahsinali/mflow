@@ -323,6 +323,24 @@ router.post('/finalize', requireAuth, async (req, res) => {
   res.json({ ok: true, dispatched: challans.length, closed: close })
 })
 
+// Per-PO dispatch events for History expansion.
+router.get('/by-po', requireAuth, async (req, res) => {
+  const orgId = res.locals.orgId
+  const poNumber = String(req.query.poNumber ?? '')
+  const clientGstin = String(req.query.clientGstin ?? '')
+  if (!poNumber) return res.status(400).json({ error: 'po_required' })
+  const challans = await Challan.find({ orgId, poNumbers: poNumber, ...(clientGstin ? { clientGstin } : {}),
+    status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } }).sort({ dispatchedAt: -1, createdAt: -1 }).lean()
+  const dispatches = challans.map((c: any) => ({
+    challanId: String(c._id), challanNo: c.challanNo ?? null, invoiceNo: c.invoiceNo ?? null,
+    dispatchedValue: (c.lines ?? []).reduce((s: number, l: any) => s + (Number(l.dispatchedUnits) || 0) * (Number(l.unitSellPrice) || 0), 0),
+    receivedValue: c.grnReconciliation?.totalReceivedValue ?? null,
+    grnUploaded: ((c.grns ?? []).length > 0) || !!c.grn?.uploadedAt,
+    dispatchedAt: c.dispatchedAt ?? c.createdAt ?? null,
+  }))
+  res.json({ dispatches })
+})
+
 // One challan.
 router.get('/:id', requireAuth, async (req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
