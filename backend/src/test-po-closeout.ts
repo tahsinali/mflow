@@ -105,3 +105,11 @@ test('dispatchedForPo splits a shared/consolidated job by ordered share (no doub
   expect(x.value).toBe(6300)              // 60 * 100 * 1.05
   expect(y.value).toBe(4200)              // 40 * 100 * 1.05
 })
+
+import { allocateWhole } from './services/poCloseout'
+test('allocateWhole: integer split, exact sum, no fractional SKU', () => {
+  expect(allocateWhole(100, [60, 40])).toEqual([60, 40])          // clean
+  expect(allocateWhole(91, [60, 40])).toEqual([55, 36])           // 54.6/36.4 -> +1 to larger frac; sums 91
+  expect(allocateWhole(10, [1, 1, 1])).toEqual([4, 3, 3])         // 3.33 each -> 4/3/3; sums 10
+  const a = allocateWhole(7, [3, 3, 1]); expect(a.reduce((s, n) => s + n, 0)).toBe(7); expect(a.every(Number.isInteger)).toBe(true)
+})
