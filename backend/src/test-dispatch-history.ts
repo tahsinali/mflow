@@ -38,3 +38,20 @@ test('buildDispatchHistory: one row per member PO, closed from snapshot, open de
   expect(byPo['PO-OPEN'].dispatchedValue).toBe(2100)   // 20*100*1.05 dispatched so far
   expect(byPo['PO-OPEN'].mlotTotal).toBeNull()         // MLOT only for closed
 })
+
+test('buildDispatchHistory: a closed PO with dispatched < ordered shows MLOT = the dispatch gap (no snapshot)', async () => {
+  await connectDB()
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  await PoDraft.create({ orgId: ORG, poNumber: 'PO-SHORT', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'completed', dispatchTargetDate: new Date('2026-07-04'),
+    sourcePos: [{ poNumber: 'PO-SHORT', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
+  const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-04'), createdBy: 'seed',
+    poNumber: 'PO-SHORT', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-SHORT', clientGstin: 'G1', units: 100 }] })
+  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-SHORT'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-04'),
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 60, unitSellPrice: 100, gstRate: 5 }] })   // only 60 of 100 shipped
+  const rows = await buildDispatchHistory(ORG)
+  const r = rows.find(x => x.poNumber === 'PO-SHORT')!
+  expect(r.status).toBe('closed')
+  expect(r.orderedValue).toBe(10500)     // 100*100*1.05
+  expect(r.dispatchedValue).toBe(6300)   // 60*100*1.05
+  expect(r.mlotTotal).toBe(4200)         // 10500 - 6300 (dispatch gap; recon gap excluded)
+})

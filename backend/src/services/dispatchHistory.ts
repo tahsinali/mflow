@@ -47,15 +47,20 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
       })
     } else {
       const d = await dispatchedForPo(orgId, m.poNumber, m.clientGstin)
-      // No snapshot: a run already marked completed/expired is still "closed" (a legacy close, pre-snapshot);
-      // MLOT is unavailable without a snapshot. Otherwise the PO is open and derived live.
+      // A run already marked completed/expired is "closed" (a legacy close, pre-snapshot). For a closed PO
+      // MLOT is final, so compute it live (ordered−dispatched + dispatched−received) even without a snapshot.
+      // An open PO is still in progress → no MLOT yet (dispatched<ordered just means unfinished).
       const closed = m.draftStatus === 'completed' || m.draftStatus === 'expired'
+      // MLOT = the reliable dispatch gap (ordered value never shipped). The received/short-payment gap
+      // needs per-PO GRN attribution, which is unreliable on shared/legacy challans (mis-mapped recon
+      // lines) — a follow-up — so we do NOT fold it in here rather than overstate MLOT from bad recon data.
+      const mlotTotal = closed ? Math.max(0, Math.round((m.orderedValue - d.value) * 100) / 100) : null
       rows.push({
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
         status: closed ? 'closed' : 'open',
         closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
         orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue,
-        mlotTotal: null, grnUploaded: d.receivedValue != null,
+        mlotTotal, grnUploaded: d.receivedValue != null,
         activityAt: new Date(m.draftDate).toISOString(), challanIds: d.challanIds,
       })
     }
