@@ -373,6 +373,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 })
 
 // Dispatch a draft: assign numbers, set GST mode, flip jobs, complete dispatch tasks. Atomic-ish.
+// deprecated: superseded by POST /finalize; no UI caller
 router.post('/:id/dispatch', requireAuth, async (req, res) => {
   if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
