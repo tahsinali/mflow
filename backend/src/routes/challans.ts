@@ -252,14 +252,23 @@ router.post('/finalize', requireAuth, async (req, res) => {
   const v = validateDispatchLines(entries)
   if (!v.ok) return res.status(409).json({ error: 'validation', violations: v.violations })
 
-  // Pricing gate (unchanged) then dispatch each challan.
+  // Pricing gate: check EVERY challan in the batch before mutating ANY of them, so a later challan
+  // missing pricing can't 400 after an earlier one has already been dispatched (non-atomic partial
+  // dispatch). Reuses the in-memory `challans` array — no extra DB query.
+  const missingSkus = new Set<string>()
+  for (const c of challans) {
+    for (const l of (c.get('lines') as any[])) {
+      if (l.unitSellPrice == null || l.gstRate == null || !l.hsn) missingSkus.add(l.clientSku)
+    }
+  }
+  if (missingSkus.size) return res.status(400).json({ error: 'pricing_missing', skus: [...missingSkus] })
+
+  // Dispatch each challan.
   const org = await Organization.findOne({ slug: orgId })
   const orgGstin = org?.get('company')?.gstin
   const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined
   const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : undefined
   for (const c of challans) {
-    const missing = (c.get('lines') as any[]).filter(l => l.unitSellPrice == null || l.gstRate == null || !l.hsn).map(l => l.clientSku)
-    if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
     c.set({ invoiceNo: await assignInvoiceNo(orgId), gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched', dispatchedBy: res.locals.uid, dispatchedAt: new Date(),
             ...(ewayBillNo ? { ewayBillNo } : {}), ...(externalInvoiceNo ? { externalInvoiceNo } : {}) })
     await c.save()
