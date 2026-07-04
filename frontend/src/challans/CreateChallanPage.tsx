@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { skuName } from '../lib/skuName'
 
@@ -13,7 +13,6 @@ interface EligibleJob {
 
 const fmtDispatch = (iso?: string) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' }) : null
-interface SplitChallan { _id: string; poNumbers?: string[] }
 
 export default function CreateChallanPage() {
   const nav = useNavigate()
@@ -21,7 +20,6 @@ export default function CreateChallanPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [creating, setCreating] = useState(false)
   const [err, setErr] = useState('')
-  const [splitResult, setSplitResult] = useState<SplitChallan[] | null>(null)
 
   useEffect(() => { apiGet<EligibleJob[]>('/challans/eligible').then(setJobs).catch(e => setErr(String(e.message ?? e))) }, [])
 
@@ -54,36 +52,18 @@ export default function CreateChallanPage() {
   })()
   const isMultiWarehouse = distinctPos.size > 1
 
-  // One challan per PO is the model — always split. Land straight on the single challan when a
-  // selection resolves to just one PO; show the list (with a combined PDF) when it's several.
+  // One challan per PO is the model — always split, then land on the batch Draft Review page so
+  // the dispatcher can review/edit driver+truck for every draft created from this selection.
   const createChallans = async () => {
     setErr(''); setCreating(true)
     try {
-      const r = await apiPost<{ challans: SplitChallan[] }>('/challans/split', { jobIds: [...selected] })
-      if (r.challans.length === 1) nav(`/dispatch/${r.challans[0]._id}`)
-      else setSplitResult(r.challans)
+      const { challans } = await apiPost<{ challans: { _id: string }[] }>('/challans/split', { jobIds: [...selected] })
+      if (!challans.length) { setErr('Nothing left to dispatch for the selected jobs.'); return }
+      nav(`/dispatch/review?ids=${challans.map(c => c._id).join(',')}`)
     } catch (e: any) { setErr(String(e.message ?? e)) } finally { setCreating(false) }
   }
 
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
-
-  if (splitResult) {
-    return (
-      <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
-        <h1 className="font-semibold text-gray-900">Created {splitResult.length} dispatches (one per PO)</h1>
-        <p className="text-xs text-gray-400">One draft dispatch per PO. Open each to add driver/truck and dispatch.</p>
-        <div className="space-y-2">
-          {splitResult.map(c => (
-            <Link key={c._id} to={`/dispatch/${c._id}`}
-              className="block bg-white rounded border p-3 text-sm text-blue-700 font-medium">
-              {(c.poNumbers ?? []).join(', ') || 'Dispatch'} →
-            </Link>
-          ))}
-        </div>
-        <button onClick={() => nav('/dispatch/new')} className={`${inp} w-full`}>Back to dispatch</button>
-      </div>
-    )
-  }
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
