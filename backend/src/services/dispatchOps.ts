@@ -1,6 +1,8 @@
 import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import PoCloseout from '../models/PoCloseout'
+import PoDraft from '../models/PoDraft'
+import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
 
 const DISPATCHED = ['dispatched', 'reconciled', 'discrepancy'] as const
 
@@ -49,6 +51,35 @@ export async function refreshJobDispatchState(orgId: string, jobId: string): Pro
     ...(full ? { status: 'dispatched' } : {}),
   })
   await job.save()
+}
+
+// Close ONE member PO: write its immutable PoCloseout snapshot, cancel its single-PO open jobs, and if it
+// was the run's last open member PO, complete the run.
+export async function closeMemberPo(orgId: string, draftId: string, poNumber: string, clientGstin: string, now: Date = new Date()): Promise<void> {
+  const draft = await PoDraft.findOne({ _id: draftId, orgId })
+  if (!draft) return
+  const member = memberPosFromDraft(draft).find(m => m.poNumber === poNumber && m.clientGstin === clientGstin)
+  if (member) {
+    const d = await dispatchedForPo(orgId, poNumber, clientGstin)
+    const mlot = computeMlot({ orderedValue: member.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue })
+    await PoCloseout.updateOne({ orgId, poNumber, clientGstin }, { $set: {
+      clientName: draft.get('clientName'), closeReason: 'all_dispatched', closedAt: now, runPoLabel: draft.get('poNumber'), sourceRunDraftId: draft._id,
+      orderedUnits: member.orderedUnits, orderedValue: member.orderedValue, dispatchedUnits: d.units, dispatchedValue: d.value,
+      receivedValue: d.receivedValue, dispatchGap: mlot.dispatchGap, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal, challanIds: d.challanIds,
+    } }, { upsert: true })
+  }
+  // Cancel this PO's SINGLE-PO open jobs (jobs whose allocation is only this PO), not yet fully dispatched.
+  const jobIds = ((draft.get('createdJobIds') as any[]) ?? []).filter(Boolean)
+  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId, status: { $in: ['pending', 'in_progress', 'qc_hold', 'completed'] } })
+  for (const j of jobs) {
+    const allocs = ((j.get('sourceAllocations') as any[]) ?? []).map(a => a.poNumber)
+    const onlyThisPo = allocs.length ? allocs.every(p => p === poNumber) : j.get('poNumber') === poNumber
+    if (j.get('dispatchState') !== 'dispatched' && onlyThisPo) { j.set('status', 'cancelled'); await j.save() }
+  }
+  // Complete the run when every member PO now has a closeout.
+  const members = memberPosFromDraft(draft)
+  const closedCount = await PoCloseout.countDocuments({ orgId, poNumber: { $in: members.map(m => m.poNumber) }, clientGstin })
+  if (closedCount >= members.length) await PoDraft.updateOne({ _id: draft._id, status: 'created' }, { $set: { status: 'completed' } })
 }
 
 export interface DispatchEntry { poNumber: string; clientSku: string; entered: number; remainingOrdered: number; remainingPacked: number }
