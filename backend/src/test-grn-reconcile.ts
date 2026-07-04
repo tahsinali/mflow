@@ -85,3 +85,17 @@ test('grn reconcile: match/short/excess/not_received and value variance', () => 
   assert.equal(r2.lines[1].qtyStatus, 'not_received')
   assert.equal(r2.lines[1].receivedUnits, 0)
 })
+
+test('reconcile: same-SKU lines for different POs each get their own PO received (no dump on first)', () => {
+  const lines = [
+    { clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 10, gstRate: 5, po: 'PO-A' },
+    { clientSku: 'S1', dispatchedUnits: 50, unitSellPrice: 10, gstRate: 5, po: 'PO-B' },
+  ]
+  const grn = aggregateReceived([
+    { clientSku: 'S1', receivedQty: 90, po: 'PO-A' },
+    { clientSku: 'S1', receivedQty: 40, po: 'PO-B' },
+  ], 'sku')
+  const r = reconcile(lines, grn, 'inter', 'sku')
+  assert.equal(r.lines[0].receivedUnits, 90)   // PO-A's line
+  assert.equal(r.lines[1].receivedUnits, 40)   // PO-B's line — was 0 before the per-PO fix
+})

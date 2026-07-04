@@ -1,6 +1,6 @@
 import PoDraft from '../models/PoDraft'
 import PoCloseout from '../models/PoCloseout'
-import { memberPosFromDraft, dispatchedForPo } from './poCloseout'
+import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
 
 export interface DispatchHistoryRow {
   poNumber: string; clientGstin: string; clientName: string | null
@@ -51,10 +51,9 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
       // MLOT is final, so compute it live (ordered−dispatched + dispatched−received) even without a snapshot.
       // An open PO is still in progress → no MLOT yet (dispatched<ordered just means unfinished).
       const closed = m.draftStatus === 'completed' || m.draftStatus === 'expired'
-      // MLOT = the reliable dispatch gap (ordered value never shipped). The received/short-payment gap
-      // needs per-PO GRN attribution, which is unreliable on shared/legacy challans (mis-mapped recon
-      // lines) — a follow-up — so we do NOT fold it in here rather than overstate MLOT from bad recon data.
-      const mlotTotal = closed ? Math.max(0, Math.round((m.orderedValue - d.value) * 100) / 100) : null
+      // For a closed PO, MLOT is final: dispatch gap (ordered−dispatched) + short-payment gap
+      // (dispatched−received, when a GRN exists). Both attributed per-PO now, so compute it live.
+      const mlotTotal = closed ? computeMlot({ orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue }).mlotTotal : null
       rows.push({
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
         status: closed ? 'closed' : 'open',

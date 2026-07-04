@@ -314,12 +314,20 @@ router.post('/:id/grn', requireAuth, async (req, res) => {
     if (uploads.some(u => u.fileHash === fileHash)) return res.status(409).json({ error: 'duplicate_grn' })
     uploads.push({ uploadedAt: new Date(), fileHash, poNumber: parsed.poNumber ?? undefined, parsedLines: parsed.lines })
 
+    // Map each challan line to its PO so the reconciliation attributes received PER PO — a shared challan
+    // has multiple same-SKU lines (one per PO); matching by SKU alone dumped all received on the first line.
+    const lineJobs = await ProductionJob.find({ orgId, _id: { $in: (c.get('lines') as any[]).map(l => l.jobId) } }).select('poNumber sourceAllocations').lean()
+    const poByJob = new Map<string, string>()
+    for (const j of lineJobs) {
+      const allocs = (j.sourceAllocations as any[]) ?? []
+      poByJob.set(String(j._id), (allocs[0]?.poNumber as string) ?? (j.poNumber as string) ?? '')
+    }
     const lite = c.get('lines').map((l: any) => ({ clientSku: l.clientSku, batchCode: l.batchCode,
-      dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 }))
+      dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0, po: poByJob.get(String(l.jobId)) }))
     // Per-client match strategy: NOICE/Moksh GRNs use their own lot numbers → match on SKU only.
     const matchBy = grnMatchStrategy(c.get('clientGstin'))
-    // Reconcile the SUM of received qty across every uploaded GRN (a PO group needs several).
-    const allLines = uploads.flatMap(u => (u.parsedLines as any[]).map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty })))
+    // Reconcile the SUM of received qty across every uploaded GRN (a PO group needs several), scoped per PO.
+    const allLines = uploads.flatMap(u => (u.parsedLines as any[]).map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty, po: (u.poNumber as string) ?? undefined })))
     const recon = reconcile(lite, aggregateReceived(allLines, matchBy), c.get('gstMode') ?? 'inter', matchBy)
     c.set({ grns: uploads, grnReconciliation: recon,
             status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled' })
