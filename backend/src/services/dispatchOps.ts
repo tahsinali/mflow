@@ -1,0 +1,35 @@
+import Challan from '../models/Challan'
+import ProductionJob from '../models/ProductionJob'
+import PoCloseout from '../models/PoCloseout'
+
+const DISPATCHED = ['dispatched', 'reconciled', 'discrepancy'] as const
+
+// Units already dispatched to ONE PO, keyed by clientSku (over that PO's dispatched challans).
+export async function dispatchedToPo(orgId: string, poNumber: string, clientGstin: string): Promise<Map<string, number>> {
+  const challans = await Challan.find({ orgId, clientGstin, poNumbers: poNumber, status: { $in: DISPATCHED } }).select('lines').lean()
+  const m = new Map<string, number>()
+  for (const c of challans) for (const l of (c.lines as any[])) m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
+  return m
+}
+
+// That PO's ordered units per clientSku, from the run draft's sourcePos.
+export function orderedForPoBySku(draft: any, poNumber: string): Map<string, number> {
+  const sp = ((draft.get('sourcePos') as any[]) ?? []).find(s => s.poNumber === poNumber)
+  const lines = sp ? sp.lines : (draft.get('poNumber') === poNumber ? draft.get('lines') : [])
+  const m = new Map<string, number>()
+  for (const l of (lines as any[]) ?? []) m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.qty) || 0))
+  return m
+}
+
+// Units dispatched across ALL dispatched challans, keyed by jobId.
+export async function dispatchedTotalByJob(orgId: string, jobIds: string[]): Promise<Map<string, number>> {
+  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, 'lines.jobId': { $in: jobIds } }).select('lines').lean()
+  const m = new Map<string, number>()
+  const want = new Set(jobIds)
+  for (const c of challans) for (const l of (c.lines as any[])) { const j = String(l.jobId); if (want.has(j)) m.set(j, (m.get(j) ?? 0) + (Number(l.dispatchedUnits) || 0)) }
+  return m
+}
+
+export async function isPoClosed(orgId: string, poNumber: string, clientGstin: string): Promise<boolean> {
+  return !!(await PoCloseout.exists({ orgId, poNumber, clientGstin }))
+}
