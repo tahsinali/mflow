@@ -22,7 +22,14 @@ totals. We need an explicit, guarded dispatch flow with a real close action.
    expanded per component PO**, each line an **editable quantity form pre-filled** from that PO's attributed
    (`sourceAllocations`) **remaining** quantity.
 3. Live **validation** (both caps, below). Finalize is blocked until valid.
-4. Three actions: **Discard** · **Dispatch (keep PO open)** · **Close and Dispatch**.
+4. Actions (revised 2026-07-04 — closure is user-owned per PO, not a global button):
+   - **Bottom bar: two buttons** — **Discard** (delete the batch drafts → back to Prepare Dispatch) and
+     **Record Dispatch** (finalize the current batch, `close:false` — records the shipment, leaves every PO open).
+   - **Per-PO inline "Close"** on each PO section: records that PO's dispatch, then closes it
+     (`close-po`), then drops it from the batch. The user decides per PO when an order is done.
+   - The same inline **Close** also lives on **Dispatch History** open-PO rows, so a PO that was fully
+     shipped (and has left Prepare Dispatch) can still be closed whenever the user is ready. Backend:
+     `POST /challans/close-po { poNumber, clientGstin }` → `closeMemberPo`.
 
 ## Decisions (from review)
 
