@@ -1,0 +1,31 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import { connectDB } from './db'
+import { as, makeOrg } from './test/http'
+import ProductionJob from './models/ProductionJob'
+import Challan from './models/Challan'
+
+const op = (org: string) => ({ roles: ['plant_manager'], orgId: org })
+
+describe('POST /api/challans/split (remaining + idempotent)', () => {
+  beforeAll(async () => { await connectDB() })
+
+  it('prefills remaining after a prior dispatch and replaces stale drafts', async () => {
+    const org = await makeOrg()
+    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-A', clientGstin: 'G1', clientName: 'Acme',
+      clientSku: 'S1', status: 'completed', packedUnits: 100, unitSellPrice: 100, hsn: '1101', gstRate: 5,
+      sourceAllocations: [{ poNumber: 'PO-A', clientGstin: 'G1', units: 100 }] })
+    // 40 already dispatched to PO-A on a prior challan.
+    await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-A'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed',
+      lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 40, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
+    // A stale leftover draft from an abandoned attempt.
+    const stale = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-A'], status: 'draft', gstMode: 'inter', createdBy: 'seed',
+      lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 99, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
+
+    const r = await as(op(org)).post('/api/challans/split').send({ jobIds: [String(job._id)] })
+    expect(r.status).toBe(200)
+    expect(r.body.challans).toHaveLength(1)
+    expect(r.body.challans[0].lines[0].dispatchedUnits).toBe(60)          // 100 ordered − 40 dispatched
+    expect(await Challan.findById(stale._id)).toBeNull()                   // stale draft replaced
+  })
+})

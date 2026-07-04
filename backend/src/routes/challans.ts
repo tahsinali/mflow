@@ -125,7 +125,13 @@ router.post('/split', requireAuth, async (req, res) => {
   const clients = new Set(jobs.map(j => j.get('clientGstin')))
   if (clients.size > 1) return res.status(400).json({ error: 'mixed_client' })
 
-  // Group challan lines by source PO. A line's dispatchedUnits is that PO's allocation; weight is
+  // Idempotent re-entry: drop any existing DRAFT challans referencing these jobs so re-splitting a
+  // partially-dispatched selection never accumulates stray drafts (the duplicate-challan root cause).
+  await Challan.deleteMany({ orgId, status: 'draft', 'lines.jobId': { $in: jobs.map(j => j._id) } })
+  const alreadyByJob = await dispatchedTotalByJob(orgId, jobIds)
+
+  // Group challan lines by source PO. A line's dispatchedUnits is the REMAINING units for that PO/SKU
+  // (ordered − already dispatched to the PO, capped by packed − already dispatched overall); weight is
   // derived from it (per-PO carton counts aren't tracked, so they're left for the dispatcher to set).
   const linesByPo = new Map<string, any[]>()
   for (const j of jobs) {
@@ -133,10 +139,16 @@ router.post('/split', requireAuth, async (req, res) => {
       .filter(a => a.poNumber)
     const effective = allocs.length ? allocs : [{ poNumber: j.get('poNumber'), units: j.get('packedUnits') ?? 0 }]
     const packG = Number(j.get('packSizeGrams')) || 0
+    const dispByPo = new Map<string, Map<string, number>>()   // po -> (sku -> dispatched)
     for (const a of effective) {
       const po = String(a.poNumber ?? '')
       if (!po) continue
-      const units = Number(a.units) || 0
+      if (!dispByPo.has(po)) dispByPo.set(po, await dispatchedToPo(orgId, po, String(j.get('clientGstin') ?? '')))
+      const sku = String(j.get('clientSku') ?? '')
+      const orderedRemaining = (Number(a.units) || 0) - (dispByPo.get(po)!.get(sku) ?? 0)
+      const packedRemaining = (Number(j.get('packedUnits')) || 0) - (alreadyByJob.get(String(j._id)) ?? 0)
+      const units = Math.max(0, Math.min(orderedRemaining, packedRemaining))
+      if (units <= 0) continue                                 // nothing left to dispatch for this PO/SKU
       const line = {
         jobId: j._id, clientSku: j.get('clientSku'), productLabel: j.get('product'),
         batchCode: j.get('batchCode'), packSizeGrams: j.get('packSizeGrams'),
@@ -148,6 +160,7 @@ router.post('/split', requireAuth, async (req, res) => {
       linesByPo.get(po)!.push(line)
     }
   }
+  if (linesByPo.size === 0) return res.status(400).json({ error: 'nothing_to_dispatch' })
 
   try {
     const challans = []
