@@ -33,3 +33,20 @@ export async function dispatchedTotalByJob(orgId: string, jobIds: string[]): Pro
 export async function isPoClosed(orgId: string, poNumber: string, clientGstin: string): Promise<boolean> {
   return !!(await PoCloseout.exists({ orgId, poNumber, clientGstin }))
 }
+
+// Set a job's dispatchState from CUMULATIVE dispatched units across ALL its dispatched challans (fixes the
+// per-single-challan bug that left consolidated jobs stuck at partially_dispatched).
+export async function refreshJobDispatchState(orgId: string, jobId: string): Promise<void> {
+  const job = await ProductionJob.findById(jobId)
+  if (!job || String(job.get('orgId')) !== orgId) return
+  const total = (await dispatchedTotalByJob(orgId, [jobId])).get(jobId) ?? 0
+  const packed = Number(job.get('packedUnits')) || 0
+  const full = total >= packed && packed > 0
+  const anyChallan = await Challan.findOne({ orgId, status: { $in: DISPATCHED }, 'lines.jobId': jobId }).select('_id').lean()
+  job.set({
+    dispatchState: total <= 0 ? 'not_dispatched' : full ? 'dispatched' : 'partially_dispatched',
+    ...(anyChallan ? { challanId: anyChallan._id } : {}),
+    ...(full ? { status: 'dispatched' } : {}),
+  })
+  await job.save()
+}
