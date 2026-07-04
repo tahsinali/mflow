@@ -49,4 +49,18 @@ describe('POST /api/challans/finalize', () => {
     expect((await Challan.findById(priced._id))!.get('status')).toBe('draft')
     expect((await ProductionJob.findById(job1._id))!.get('dispatchState')).not.toBe('dispatched')
   })
+
+  it('eligible excludes jobs whose only PO is closed', async () => {
+    const org = await makeOrg()
+    const draft = await PoDraft.create({ orgId: org, poNumber: 'PO-Z', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+      sourcePos: [{ poNumber: 'PO-Z', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 50, unitPrice: 100, gstRate: 5 }] }] })
+    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 50, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
+      poNumber: 'PO-Z', clientGstin: 'G1', clientSku: 'S1', status: 'completed', packedUnits: 50, dispatchState: 'partially_dispatched', sourceAllocations: [{ poNumber: 'PO-Z', clientGstin: 'G1', units: 50 }] })
+    await draft.updateOne({ createdJobIds: [job._id] })
+    const before = await as(op(org)).get('/api/challans/eligible')
+    expect(before.body.some((j: any) => String(j._id) === String(job._id))).toBe(true)   // has remaining, PO open
+    await PoCloseout.create({ orgId: org, poNumber: 'PO-Z', clientGstin: 'G1', closeReason: 'all_dispatched', closedAt: new Date(), orderedUnits: 50, orderedValue: 0, dispatchedUnits: 0, dispatchedValue: 0, dispatchGap: 0, mlotTotal: 0, challanIds: [] })
+    const after = await as(op(org)).get('/api/challans/eligible')
+    expect(after.body.some((j: any) => String(j._id) === String(job._id))).toBe(false)   // PO closed → dropped
+  })
 })

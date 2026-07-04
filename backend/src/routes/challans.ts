@@ -26,9 +26,26 @@ router.get('/eligible', requireAuth, async (req, res) => {
   const filter: Record<string, unknown> = { orgId, status: 'completed', dispatchState: { $ne: 'dispatched' } }
   if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
   const jobs = await ProductionJob.find(filter)
-    .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations deliveryDeadline')
-    .sort({ deliveryDeadline: 1 }).limit(500)
-  res.json(jobs)
+    .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations deliveryDeadline poNumber')
+    .sort({ deliveryDeadline: 1 }).limit(500).lean()
+  const alreadyByJob = await dispatchedTotalByJob(orgId, jobs.map(j => String(j._id)))
+  const out: any[] = []
+  for (const j of jobs) {
+    const packed = Number(j.packedUnits) || 0
+    if ((alreadyByJob.get(String(j._id)) ?? 0) >= packed && packed > 0) continue   // fully dispatched
+    const allocs = ((j.sourceAllocations as any[]) ?? [])
+    const pos = allocs.length ? allocs.map(a => ({ po: a.poNumber as string, g: (a.clientGstin as string) ?? (j.clientGstin as string) })) : [{ po: j.poNumber as string, g: j.clientGstin as string }]
+    let remainingOpen = 0
+    for (const { po, g } of pos) {
+      if (!po) { remainingOpen += packed; continue }
+      if (await isPoClosed(orgId, po, g)) continue                                   // closed PO contributes nothing
+      const ordered = allocs.length ? (allocs.find(a => a.poNumber === po)?.units ?? 0) : packed
+      const disp = (await dispatchedToPo(orgId, po, g)).get(j.clientSku as string) ?? 0
+      remainingOpen += Math.max(0, Number(ordered) - disp)
+    }
+    if (remainingOpen > 0) out.push(j)
+  }
+  res.json(out)
 })
 
 // Challan history: date-filtered list of all challans (any status), newest first. Mirrors the PO
