@@ -42,13 +42,30 @@ totals. We need an explicit, guarded dispatch flow with a real close action.
   `status` flips to `dispatched` on the same cumulative condition. A fully-dispatched job **leaves** the
   eligible list.
 
-### PO close — explicit or expiry only (behavior change)
+### PO close — explicit or expiry only, and per member-PO (behavior change)
 - **Remove auto-close-on-all-dispatched** (`maybeCompletePo`). A PO closes **only** when the user hits
   **Close and Dispatch** for it, or when the **`poExpiryDate` sweep** lapses it.
 - **Dispatch (keep PO open)** ships the entered units and marks jobs (dispatched/partial) but leaves the
   Sales Order **open** for more dispatches.
-- **Close and Dispatch** ships the entered units **and** closes the PO(s) on the draft: `PoDraft.status →
-  completed`, writes the `PoCloseout` snapshot (undispatched remainder → MLOT, as today).
+- **Closure is per member-PO.** A consolidated `PoDraft` (run) can hold several member POs; the run's single
+  status can't express "PO-A closed, PO-B open." So: a **member PO is "closed" when it has a `PoCloseout`
+  snapshot** (written on Close and Dispatch, or by the expiry sweep). The **run (`PoDraft`) flips to
+  `completed` only when ALL its member POs are closed** (else it stays `created`).
+- **Close and Dispatch on PO-X** does all of:
+  1. Ships PO-X's entered units (marks the dispatched jobs, cumulative rule).
+  2. **Writes the `PoCloseout` snapshot for PO-X** (undispatched remainder → MLOT, as today) → PO-X is now closed.
+  3. **Closes PO-X's remaining OPEN jobs** so they leave Prepare Dispatch:
+     - a job serving **only PO-X** → cancelled/closed (its undispatched units are PO-X's MLOT);
+     - a job **shared** with another still-open PO → **not** cancelled; only PO-X's allocation is closed —
+       the job still shows in Prepare Dispatch for the other PO's remaining units.
+  4. If that closes the last open member PO of the run, the `PoDraft` flips to `completed`.
+
+### Eligibility — reflects per-PO closure and remaining units
+- A job appears in **Prepare Dispatch** (`GET /challans/eligible`) iff `status:'completed'` AND it has
+  **remaining dispatchable units across its OPEN (non-closed) member POs** — i.e.
+  `Σ over member POs that have no PoCloseout of (that PO's ordered − already dispatched to it) > 0`.
+- So a fully-dispatched job drops off; a job all of whose POs are closed drops off (even if some units were
+  never shipped — those are MLOT); a shared job stays as long as any of its POs is open with remaining units.
 
 ### Re-dispatch guards
 - Fully-dispatched jobs (cumulative ≥ packed) are excluded from **eligible** → can't be re-selected.
@@ -95,10 +112,13 @@ GRNs** over time — one (or more) per dispatch as each shipment is received. Th
 - **Per-PO received already aggregates correctly:** `buildDispatchHistory`/`dispatchedForPo` sum received
   across **all** of a PO's dispatched challans (via the per-PO reconcile fix already shipped). So a PO with
   three dispatch challans, each with its own GRN, shows the summed received.
-- **Upload UX (Dispatch History):** the per-PO row must support uploading GRNs for a PO that has **more than
-  one** dispatch challan (today it targets only the first). Plan-time choice: expand the row into its
-  dispatch events (one GRN upload/status per challan), or accept a GRN at the PO level and route it to the
-  matching challan(s) by its `poNumber` + content. Either way, `Received` on the row = the PO-wide sum.
+- **Upload UX (Dispatch History) — expandable per-PO rows, GRN value and upload as SEPARATE columns:**
+  - The top-level PO row shows a **`GRN value` (received)** column = the PO-wide summed received, and an
+    **`Upload GRN`** column as its own action (not merged into the value cell).
+  - Each PO row is **expandable** into its **dispatch events** (one child row per the PO's dispatch
+    challans). Each child row has its own **`GRN value`** (that dispatch's received) and its own **`Upload
+    GRN`** action, so a PO with multiple dispatches gets a GRN per dispatch.
+  - `Received` on the parent PO row = sum of the child dispatches' received.
 - **Re-reconcile on each upload:** each new GRN re-runs the per-PO reconciliation for its challan (summing
   that challan's GRNs), and the PO's received/MLOT recompute from the aggregate.
 
