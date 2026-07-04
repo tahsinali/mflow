@@ -13,7 +13,8 @@ const ORG = 'test-closeout-hooks'
 test('maybeCompletePo writes a snapshot when the last job dispatches', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG })])
-  const job = await ProductionJob.create({ orgId: ORG, product: 'Ragi', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), status: 'dispatched', createdBy: 'seed' })
+  const job = await ProductionJob.create({ orgId: ORG, product: 'Ragi', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), status: 'dispatched', createdBy: 'seed',
+    poNumber: 'PO-A', clientGstin: 'G1', sourceAllocations: [{ poNumber: 'PO-A', clientGstin: 'G1', units: 100 }] })
   const draft = await PoDraft.create({ orgId: ORG, poNumber: 'PO-A', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', createdJobIds: [job._id],
     sourcePos: [{ poNumber: 'PO-A', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
   // PO-A fully dispatched (100 units) so the snapshot's dispatchGap comes out 0.
@@ -44,10 +45,12 @@ test('sweepExpiredPos writes an expired snapshot with the stranded remainder as 
 
 test('refreshCloseoutReconForChallan fills reconGap on an existing snapshot', async () => {
   await connectDB()
-  await Promise.all([Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
+    poNumber: 'PO-R', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-R', clientGstin: 'G1', units: 100 }] })
   const ch = await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-R'], status: 'reconciled', gstMode: 'inter', createdBy: 'seed',
-    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }],
-    grnReconciliation: { totalReceivedValue: 9450, totalInvoiced: 10500, totalValueVariance: 1050, hasDiscrepancy: true, lines: [] } })
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }],
+    grnReconciliation: { totalReceivedValue: 9450, totalInvoiced: 10500, totalValueVariance: 1050, hasDiscrepancy: true, lines: [{ challanLineIndex: 0, dispatchedUnits: 100, receivedUnits: 90, qtyStatus: 'short', invoicedValue: 10500, receivedValue: 9450, valueVariance: 1050 }] } })
   await PoCloseout.create({ orgId: ORG, poNumber: 'PO-R', clientGstin: 'G1', closeReason: 'all_dispatched', closedAt: new Date(),
     orderedUnits: 100, orderedValue: 10500, dispatchedUnits: 100, dispatchedValue: 10500, receivedValue: null, dispatchGap: 0, reconGap: null, mlotTotal: 0, challanIds: [ch._id] })
   await refreshCloseoutReconForChallan(ORG, String(ch._id))

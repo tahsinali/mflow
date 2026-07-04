@@ -39,35 +39,51 @@ export function memberPosFromDraft(draft: any): MemberPo[] {
   })
 }
 
-// Dispatched units/value + received value for one PO, summed over its dispatched challans.
-export async function dispatchedForPo(orgId: string, poNumber: string, clientGstin: string): Promise<{
+// Dispatched units/value + received value attributed to ONE component PO, GST-inclusive.
+// Consolidation merges POs into shared jobs, so we attribute each job's ACTUAL dispatched units to this
+// PO by its `sourceAllocations` ordered share (proportional). A non-consolidated job = 100% share. This
+// splits shared/legacy challans (empty poNumbers) back to component POs instead of double-counting them.
+export async function dispatchedForPo(orgId: string, poNumber: string, _clientGstin: string): Promise<{
   units: number; value: number; receivedValue: number | null; challanIds: string[]
 }> {
-  // Match this PO's dispatched challans two ways: by challan.poNumbers (split challans) AND by the
-  // challanId stamped on the PO's dispatched jobs (legacy challans whose poNumbers[] was never populated).
   const jobs = await ProductionJob.find({
-    orgId, challanId: { $ne: null },
-    $or: [{ poNumber }, { 'sourceAllocations.poNumber': poNumber }],
-  }).select('challanId').lean()
-  const jobChallanIds = [...new Set(jobs.map(j => String(j.challanId)).filter(v => v && v !== 'undefined'))]
-  const match: Record<string, unknown>[] = [{ poNumbers: poNumber }]
-  if (jobChallanIds.length) match.push({ _id: { $in: jobChallanIds } })
-  const challans = await Challan.find({ orgId, clientGstin, status: { $in: DISPATCHED_STATUSES }, $or: match }).lean()
+    orgId, $or: [{ poNumber }, { 'sourceAllocations.poNumber': poNumber }],
+  }).select('sourceAllocations').lean()
+  if (!jobs.length) return { units: 0, value: 0, receivedValue: null, challanIds: [] }
+  // This PO's ordered share of each job (1.0 when the job serves only this PO / has no allocations).
+  const shareByJob = new Map<string, number>()
+  for (const j of jobs) {
+    const allocs = (j.sourceAllocations as { poNumber?: string; units?: number }[] | undefined) ?? []
+    if (!allocs.length) { shareByJob.set(String(j._id), 1); continue }
+    const total = allocs.reduce((s, a) => s + (Number(a.units) || 0), 0)
+    const mine = allocs.filter(a => a.poNumber === poNumber).reduce((s, a) => s + (Number(a.units) || 0), 0)
+    shareByJob.set(String(j._id), total > 0 ? mine / total : 0)
+  }
+  // Every dispatched challan carrying any of these jobs (matched by line.jobId — robust to empty poNumbers).
+  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, 'lines.jobId': { $in: jobs.map(j => j._id) } }).lean()
   let units = 0, value = 0, received = 0, anyGrn = false
   const challanIds: string[] = []
-  const seen = new Set<string>()
   for (const c of challans) {
-    const cid = String(c._id)
-    if (seen.has(cid)) continue
-    seen.add(cid)
-    challanIds.push(cid)
-    const lines = (c.lines as any[]).map(l => ({ clientSku: l.clientSku, batchCode: l.batchCode, dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 }))
-    units += lines.reduce((s, l) => s + (Number(l.dispatchedUnits) || 0), 0)
-    value += challanDispatchedValue(lines, (c.gstMode as 'intra' | 'inter') ?? 'inter')
+    const mode = (c.gstMode as 'intra' | 'inter') ?? 'inter'
     const recon = (c as any).grnReconciliation
-    if (recon && typeof recon.totalReceivedValue === 'number') { received += recon.totalReceivedValue; anyGrn = true }
+    const reconByIdx = new Map<number, number>(((recon?.lines as any[]) ?? []).map(rl => [Number(rl.challanLineIndex), Number(rl.receivedValue) || 0]))
+    const poLines: { clientSku: string; batchCode?: string; dispatchedUnits: number; unitSellPrice: number; gstRate: number }[] = []
+    let cReceived = 0, contributed = false
+    ;(c.lines as any[]).forEach((l, idx) => {
+      const share = shareByJob.get(String(l.jobId)) ?? 0
+      if (share <= 0) return
+      contributed = true
+      const lu = (Number(l.dispatchedUnits) || 0) * share
+      units += lu
+      poLines.push({ clientSku: l.clientSku, batchCode: l.batchCode, dispatchedUnits: lu, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0 })
+      if (recon) cReceived += (reconByIdx.get(idx) ?? 0) * share
+    })
+    if (!contributed) continue
+    challanIds.push(String(c._id))
+    value += challanDispatchedValue(poLines, mode)
+    if (recon) { received += cReceived; anyGrn = true }
   }
-  return { units, value: round2(value), receivedValue: anyGrn ? round2(received) : null, challanIds }
+  return { units: round2(units), value: round2(value), receivedValue: anyGrn ? round2(received) : null, challanIds }
 }
 
 // Write/upsert one immutable snapshot per member PO of a closed run. Idempotent on (orgId, poNumber, clientGstin).
