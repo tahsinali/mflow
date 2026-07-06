@@ -1,5 +1,6 @@
 import PoDraft from '../models/PoDraft'
 import PoCloseout from '../models/PoCloseout'
+import Challan from '../models/Challan'
 import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
 
 export interface DispatchHistoryRow {
@@ -54,13 +55,20 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
       // For a closed PO, MLOT is final: dispatch gap (ordered−dispatched) + short-payment gap
       // (dispatched−received, when a GRN exists). Both attributed per-PO now, so compute it live.
       const mlotTotal = closed ? computeMlot({ orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue }).mlotTotal : null
+      // Date the row by the PO's LAST actual dispatch when it has any — so a partially-dispatched open PO
+      // shows as recent activity (and sorts correctly), not pegged to a future dispatchTargetDate. Fall
+      // back to the draft/target date only when nothing has shipped yet.
+      const latest = d.challanIds.length
+        ? await Challan.findOne({ orgId, _id: { $in: d.challanIds } }).sort({ dispatchedAt: -1 }).select('dispatchedAt').lean()
+        : null
+      const activityAt = (latest?.dispatchedAt as Date | undefined) ?? m.draftDate
       rows.push({
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
         status: closed ? 'closed' : 'open',
         closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
         orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue,
         mlotTotal, grnUploaded: d.receivedValue != null,
-        activityAt: new Date(m.draftDate).toISOString(), challanIds: d.challanIds,
+        activityAt: new Date(activityAt).toISOString(), challanIds: d.challanIds,
       })
     }
   }
