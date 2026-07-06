@@ -68,44 +68,70 @@ export async function dispatchedForPo(orgId: string, poNumber: string, _clientGs
   if (!jobs.length) return { units: 0, value: 0, receivedValue: null, challanIds: [] }
   const jobIdSet = new Set(jobs.map(j => String(j._id)))
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, 'lines.jobId': { $in: jobs.map(j => j._id) } }).lean()
-  // Per job: total dispatched units (Σ its challan lines), price/GST (from the dispatched line — the
-  // snapshotted invoice price), and total received value from GRN recon lines.
-  const dispByJob = new Map<string, number>()
-  const priceByJob = new Map<string, number>()
-  const gstByJob = new Map<string, number>()
-  const recvByJob = new Map<string, number>()
-  const jobHasRecon = new Set<string>()
+  // Attribute dispatched units to THIS PO. Two challan shapes coexist:
+  //  - PO-TAGGED (the rebuild's model): the challan names its PO(s) in `poNumbers`, so its line units belong
+  //    to the named PO directly — credit them as-is. A challan tagged for OTHER POs is skipped here.
+  //  - UNTAGGED (legacy: `poNumbers` empty): a combined lot with no per-PO info — split the job's untagged
+  //    total across the job's ordered allocations (Hamilton) and take this PO's whole-unit share.
+  // Splitting the job total by ordered ratio for tagged per-PO challans (the old behaviour) was wrong: it
+  // re-diluted an explicitly-dispatched PO (e.g. 50 shipped to one PO of a 100/50 job read as 17).
+  type Acc = { tagged: number; untagged: number; price: number; gst: number; recvTagged: number; recvUntagged: number; hasRecon: boolean }
+  const byJob = new Map<string, Acc>()
   const challanIds = new Set<string>()
   for (const c of challans) {
+    const cPos = ((c as any).poNumbers as string[] | undefined) ?? []
+    if (cPos.length > 0 && !cPos.includes(poNumber)) continue                 // a per-PO challan for another PO
     const recon = (c as any).grnReconciliation
     const reconByIdx = new Map<number, number>(((recon?.lines as any[]) ?? []).map(rl => [Number(rl.challanLineIndex), Number(rl.receivedValue) || 0]))
     ;(c.lines as any[]).forEach((l, idx) => {
       const jid = String(l.jobId)
       if (!jobIdSet.has(jid)) return
-      dispByJob.set(jid, (dispByJob.get(jid) ?? 0) + (Number(l.dispatchedUnits) || 0))
-      priceByJob.set(jid, Number(l.unitSellPrice) || 0)
-      gstByJob.set(jid, Number(l.gstRate) || 0)
+      const u = Number(l.dispatchedUnits) || 0
+      const acc = byJob.get(jid) ?? { tagged: 0, untagged: 0, price: 0, gst: 0, recvTagged: 0, recvUntagged: 0, hasRecon: false }
+      acc.price = Number(l.unitSellPrice) || 0
+      acc.gst = Number(l.gstRate) || 0
+      const rv = reconByIdx.get(idx) ?? 0
+      if (cPos.length > 0) {
+        // Tagged and names this PO. Single-PO challan (the norm) → full credit; a multi-PO tagged challan
+        // splits its own units across the named POs by ordered share.
+        if (cPos.length === 1) { acc.tagged += u; if (recon) { acc.recvTagged += rv; acc.hasRecon = true } }
+        else {
+          const allocs = ((jobs.find(j => String(j._id) === jid)?.sourceAllocations as any[]) ?? [])
+          const named = cPos.map(p => allocs.filter(a => a.poNumber === p).reduce((s, a) => s + (Number(a.units) || 0), 0))
+          const whole = allocateWhole(u, named)
+          const share = whole[cPos.indexOf(poNumber)] ?? 0
+          acc.tagged += share
+          if (recon) { acc.recvTagged += rv * (u > 0 ? share / u : 0); acc.hasRecon = true }
+        }
+      } else {
+        acc.untagged += u
+        if (recon) { acc.recvUntagged += rv; acc.hasRecon = true }
+      }
+      byJob.set(jid, acc)
       challanIds.add(String(c._id))
-      if (recon) { recvByJob.set(jid, (recvByJob.get(jid) ?? 0) + (reconByIdx.get(idx) ?? 0)); jobHasRecon.add(jid) }
     })
   }
   let units = 0, value = 0, received = 0, anyGrn = false
   for (const j of jobs) {
     const jid = String(j._id)
-    const totalDisp = dispByJob.get(jid) ?? 0
-    if (totalDisp <= 0) continue
+    const acc = byJob.get(jid)
+    if (!acc) continue
     const allocs = (j.sourceAllocations as { poNumber?: string; units?: number }[] | undefined) ?? []
-    let myUnits: number
-    if (!allocs.length) myUnits = totalDisp                                  // job serves only this PO
-    else {
-      const whole = allocateWhole(totalDisp, allocs.map(a => Number(a.units) || 0))
-      myUnits = allocs.reduce((s, a, i) => s + (a.poNumber === poNumber ? whole[i] : 0), 0)
+    // Untagged legacy units split by ordered share (job serving only this PO → all of it).
+    let untaggedShare = 0
+    if (acc.untagged > 0) {
+      if (!allocs.length) untaggedShare = acc.untagged
+      else {
+        const whole = allocateWhole(acc.untagged, allocs.map(a => Number(a.units) || 0))
+        untaggedShare = allocs.reduce((s, a, i) => s + (a.poNumber === poNumber ? whole[i] : 0), 0)
+      }
     }
+    const untaggedRecvScale = acc.untagged > 0 ? untaggedShare / acc.untagged : 0
+    const myUnits = acc.tagged + untaggedShare
     if (myUnits <= 0) continue
-    const ratio = myUnits / totalDisp
     units += myUnits
-    value += challanDispatchedValue([{ clientSku: '', dispatchedUnits: myUnits, unitSellPrice: priceByJob.get(jid) ?? 0, gstRate: gstByJob.get(jid) ?? 0 }], 'inter')
-    if (jobHasRecon.has(jid)) { received += (recvByJob.get(jid) ?? 0) * ratio; anyGrn = true }
+    value += challanDispatchedValue([{ clientSku: '', dispatchedUnits: myUnits, unitSellPrice: acc.price, gstRate: acc.gst }], 'inter')
+    if (acc.hasRecon) { received += acc.recvTagged + acc.recvUntagged * untaggedRecvScale; anyGrn = true }
   }
   return { units: round2(units), value: round2(value), receivedValue: anyGrn ? round2(received) : null, challanIds: [...challanIds] }
 }

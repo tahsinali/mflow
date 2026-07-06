@@ -106,6 +106,23 @@ test('dispatchedForPo splits a shared/consolidated job by ordered share (no doub
   expect(y.value).toBe(4200)              // 40 * 100 * 1.05
 })
 
+test('dispatchedForPo credits a PO-tagged challan to its own PO (no re-dilution across the run)', async () => {
+  await connectDB()
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  // Consolidated job serving PO-A (100) + PO-B (50). Each PO is dispatched on its OWN per-PO challan
+  // (the rebuild's split model). PO-B is dispatched in full (50) BEFORE PO-A ships anything.
+  const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 150, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
+    poNumber: 'PO-A + PO-B', clientGstin: 'G1', status: 'dispatched', packedUnits: 150,
+    sourceAllocations: [{ poNumber: 'PO-A', clientGstin: 'G1', units: 100 }, { poNumber: 'PO-B', clientGstin: 'G1', units: 50 }] })
+  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-B'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed',
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 50, unitSellPrice: 60, gstRate: 5 }] })
+  const b = await dispatchedForPo(ORG, 'PO-B', 'G1')
+  expect(b.units).toBe(50)                  // full 50 shipped to PO-B — NOT re-split down to 17
+  expect(b.value).toBe(3150)                // 50 * 60 * 1.05
+  const a = await dispatchedForPo(ORG, 'PO-A', 'G1')
+  expect(a.units).toBe(0)                   // PO-A's own challan hasn't shipped; it gets none of PO-B's
+})
+
 import { allocateWhole } from './services/poCloseout'
 test('allocateWhole: integer split, exact sum, no fractional SKU', () => {
   expect(allocateWhole(100, [60, 40])).toEqual([60, 40])          // clean
