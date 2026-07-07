@@ -57,11 +57,11 @@ async function main() {
 
   // The job, with its full flour task graph staged to the QM batch-code card.
   const job = await ProductionJob.create({
-    orgId: ORG, shortId: 'BC-1', product: 'Ragi Flour', grainVariety: 'ragi', productCategory: 'flour',
+    orgId: ORG, shortId: 'BC-1', product: 'Ragi Flour', grainVariety: 'ragi', productCategory: 'flour' as const,
     qty: 120, unit: 'kg', targetUnits: 120, packedUnits: 120, packSizeGrams: 1000,
     deliveryDeadline: new Date('2026-08-15'), createdBy: 'seed-qm-batchcode-test',
-    clientGstin: GSTIN, clientName: CLIENT, clientSku: SKU, shelfLifeDays: 180, mrp: 199, isTest: true,
-  })
+    clientGstin: GSTIN, clientName: CLIENT, clientSku: SKU, shelfLifeDays: 180, mrp: 199,
+  })  // isTest defaults to true at the schema level (test data)
   await createTasksForJob(job._id.toString(), ORG, 'flour')
   await stageJobToStep(job._id.toString(), 'qm_release_batch_code', 'ready')
 
