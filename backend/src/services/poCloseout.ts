@@ -16,21 +16,6 @@ export function computeMlot({ orderedValue, dispatchedValue, receivedValue }: Ml
 
 function round2(n: number): number { return Math.round(n * 100) / 100 }
 
-// Split `total` WHOLE units across weighted buckets so each gets an integer and they sum EXACTLY to total
-// (largest-remainder / Hamilton method). No PO ever gets a fractional SKU. Deterministic: remainder units
-// go to the largest fractional parts, ties broken by input order.
-export function allocateWhole(total: number, weights: number[]): number[] {
-  const W = weights.reduce((s, w) => s + w, 0)
-  if (!(total > 0) || W <= 0) return weights.map(() => 0)
-  const t = Math.round(total)
-  const raw = weights.map(w => (t * w) / W)
-  const out = raw.map(Math.floor)
-  let rem = t - out.reduce((s, f) => s + f, 0)
-  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac || a.i - b.i)
-  for (let k = 0; k < order.length && rem > 0; k++) { out[order[k].i]++; rem-- }
-  return out
-}
-
 const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
 
 export interface MemberPo { poNumber: string; clientGstin: string; orderedUnits: number; orderedValue: number }
@@ -54,84 +39,37 @@ export function memberPosFromDraft(draft: any): MemberPo[] {
   })
 }
 
-// Dispatched units/value + received value attributed to ONE component PO, GST-inclusive.
-// Consolidation merges POs into shared jobs. We work from each job's TOTAL actual dispatched units (summed
-// across its challan lines — so split per-PO challans AND legacy shared challans both come out right), then
-// allocate those WHOLE units to component POs by their sourceAllocations order (integer, largest-remainder
-// — never a fractional SKU). A non-consolidated job goes 100% to its PO.
+// Dispatched units/value + received value attributed to ONE component PO, GST-inclusive. Every challan is
+// single-PO tagged (the rebuild's split model: one challan per PO, quantity entered by the user), so a PO is
+// credited with exactly the line units on challans whose `poNumbers` is that one PO — no inference, no ratio.
+// Legacy debris (untagged `poNumbers: []` or multi-PO challans from the old flow) is NOT attributed here and
+// is removed in Phase C; a multi-PO challan must never credit its full units to each named PO.
 export async function dispatchedForPo(orgId: string, poNumber: string, _clientGstin: string): Promise<{
   units: number; value: number; receivedValue: number | null; challanIds: string[]
 }> {
   const jobs = await ProductionJob.find({
     orgId, $or: [{ poNumber }, { 'sourceAllocations.poNumber': poNumber }],
-  }).select('sourceAllocations').lean()
+  }).select('_id').lean()
   if (!jobs.length) return { units: 0, value: 0, receivedValue: null, challanIds: [] }
   const jobIdSet = new Set(jobs.map(j => String(j._id)))
-  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, 'lines.jobId': { $in: jobs.map(j => j._id) } }).lean()
-  // Attribute dispatched units to THIS PO. Two challan shapes coexist:
-  //  - PO-TAGGED (the rebuild's model): the challan names its PO(s) in `poNumbers`, so its line units belong
-  //    to the named PO directly — credit them as-is. A challan tagged for OTHER POs is skipped here.
-  //  - UNTAGGED (legacy: `poNumbers` empty): a combined lot with no per-PO info — split the job's untagged
-  //    total across the job's ordered allocations (Hamilton) and take this PO's whole-unit share.
-  // Splitting the job total by ordered ratio for tagged per-PO challans (the old behaviour) was wrong: it
-  // re-diluted an explicitly-dispatched PO (e.g. 50 shipped to one PO of a 100/50 job read as 17).
-  type Acc = { tagged: number; untagged: number; price: number; gst: number; recvTagged: number; recvUntagged: number; hasRecon: boolean }
-  const byJob = new Map<string, Acc>()
+  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, poNumbers: poNumber, 'lines.jobId': { $in: jobs.map(j => j._id) } }).lean()
+  let units = 0, value = 0, received = 0, anyGrn = false
   const challanIds = new Set<string>()
   for (const c of challans) {
-    const cPos = ((c as any).poNumbers as string[] | undefined) ?? []
-    if (cPos.length > 0 && !cPos.includes(poNumber)) continue                 // a per-PO challan for another PO
+    // Only single-PO challans for THIS PO. Skip legacy untagged/multi-PO challans (Phase C debris) so a
+    // combined challan can never double-count its units across POs.
+    if (((c as any).poNumbers as string[] | undefined)?.length !== 1) continue
     const recon = (c as any).grnReconciliation
     const reconByIdx = new Map<number, number>(((recon?.lines as any[]) ?? []).map(rl => [Number(rl.challanLineIndex), Number(rl.receivedValue) || 0]))
     ;(c.lines as any[]).forEach((l, idx) => {
-      const jid = String(l.jobId)
-      if (!jobIdSet.has(jid)) return
+      if (!jobIdSet.has(String(l.jobId))) return
       const u = Number(l.dispatchedUnits) || 0
-      const acc = byJob.get(jid) ?? { tagged: 0, untagged: 0, price: 0, gst: 0, recvTagged: 0, recvUntagged: 0, hasRecon: false }
-      acc.price = Number(l.unitSellPrice) || 0
-      acc.gst = Number(l.gstRate) || 0
-      const rv = reconByIdx.get(idx) ?? 0
-      if (cPos.length > 0) {
-        // Tagged and names this PO. Single-PO challan (the norm) → full credit; a multi-PO tagged challan
-        // splits its own units across the named POs by ordered share.
-        if (cPos.length === 1) { acc.tagged += u; if (recon) { acc.recvTagged += rv; acc.hasRecon = true } }
-        else {
-          const allocs = ((jobs.find(j => String(j._id) === jid)?.sourceAllocations as any[]) ?? [])
-          const named = cPos.map(p => allocs.filter(a => a.poNumber === p).reduce((s, a) => s + (Number(a.units) || 0), 0))
-          const whole = allocateWhole(u, named)
-          const share = whole[cPos.indexOf(poNumber)] ?? 0
-          acc.tagged += share
-          if (recon) { acc.recvTagged += rv * (u > 0 ? share / u : 0); acc.hasRecon = true }
-        }
-      } else {
-        acc.untagged += u
-        if (recon) { acc.recvUntagged += rv; acc.hasRecon = true }
-      }
-      byJob.set(jid, acc)
+      if (u <= 0) return
+      units += u
+      value += challanDispatchedValue([{ clientSku: '', dispatchedUnits: u, unitSellPrice: Number(l.unitSellPrice) || 0, gstRate: Number(l.gstRate) || 0 }], 'inter')
       challanIds.add(String(c._id))
+      if (recon) { received += reconByIdx.get(idx) ?? 0; anyGrn = true }
     })
-  }
-  let units = 0, value = 0, received = 0, anyGrn = false
-  for (const j of jobs) {
-    const jid = String(j._id)
-    const acc = byJob.get(jid)
-    if (!acc) continue
-    const allocs = (j.sourceAllocations as { poNumber?: string; units?: number }[] | undefined) ?? []
-    // Untagged legacy units split by ordered share (job serving only this PO → all of it).
-    let untaggedShare = 0
-    if (acc.untagged > 0) {
-      if (!allocs.length) untaggedShare = acc.untagged
-      else {
-        const whole = allocateWhole(acc.untagged, allocs.map(a => Number(a.units) || 0))
-        untaggedShare = allocs.reduce((s, a, i) => s + (a.poNumber === poNumber ? whole[i] : 0), 0)
-      }
-    }
-    const untaggedRecvScale = acc.untagged > 0 ? untaggedShare / acc.untagged : 0
-    const myUnits = acc.tagged + untaggedShare
-    if (myUnits <= 0) continue
-    units += myUnits
-    value += challanDispatchedValue([{ clientSku: '', dispatchedUnits: myUnits, unitSellPrice: acc.price, gstRate: acc.gst }], 'inter')
-    if (acc.hasRecon) { received += acc.recvTagged + acc.recvUntagged * untaggedRecvScale; anyGrn = true }
   }
   return { units: round2(units), value: round2(value), receivedValue: anyGrn ? round2(received) : null, challanIds: [...challanIds] }
 }

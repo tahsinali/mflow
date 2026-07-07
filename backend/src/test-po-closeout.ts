@@ -77,35 +77,6 @@ test('writeCloseoutsForRun: one snapshot per member PO, frozen values, idempoten
 import { dispatchedForPo } from './services/poCloseout'
 import ProductionJob from './models/ProductionJob'
 
-test('dispatchedForPo matches a legacy challan via line.jobId when poNumbers is empty', async () => {
-  await connectDB()
-  await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
-  const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
-    poNumber: 'PO-LEGACY', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-LEGACY', clientGstin: 'G1', units: 100 }] })
-  const ch = await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: [], status: 'dispatched', gstMode: 'inter', createdBy: 'seed',
-    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
-  const d = await dispatchedForPo(ORG, 'PO-LEGACY', 'G1')
-  expect(d.value).toBe(10500)             // 100 * 100 * 1.05, found via line.jobId despite empty poNumbers
-  expect(d.challanIds).toContain(String(ch._id))
-})
-
-test('dispatchedForPo splits a shared/consolidated job by ordered share (no double-count)', async () => {
-  await connectDB()
-  await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
-  // One consolidated job serving PO-X (60) + PO-Y (40); a single legacy challan dispatched all 100 units.
-  const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
-    poNumber: 'PO-X + PO-Y', clientGstin: 'G1', status: 'dispatched',
-    sourceAllocations: [{ poNumber: 'PO-X', clientGstin: 'G1', units: 60 }, { poNumber: 'PO-Y', clientGstin: 'G1', units: 40 }] })
-  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: [], status: 'dispatched', gstMode: 'inter', createdBy: 'seed',
-    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
-  const x = await dispatchedForPo(ORG, 'PO-X', 'G1')
-  const y = await dispatchedForPo(ORG, 'PO-Y', 'G1')
-  expect(x.units).toBe(60)                // 100 * 0.6 — not the full 100
-  expect(y.units).toBe(40)                // 100 * 0.4
-  expect(x.value).toBe(6300)              // 60 * 100 * 1.05
-  expect(y.value).toBe(4200)              // 40 * 100 * 1.05
-})
-
 test('dispatchedForPo credits a PO-tagged challan to its own PO (no re-dilution across the run)', async () => {
   await connectDB()
   await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
@@ -121,12 +92,10 @@ test('dispatchedForPo credits a PO-tagged challan to its own PO (no re-dilution 
   expect(b.value).toBe(3150)                // 50 * 60 * 1.05
   const a = await dispatchedForPo(ORG, 'PO-A', 'G1')
   expect(a.units).toBe(0)                   // PO-A's own challan hasn't shipped; it gets none of PO-B's
-})
 
-import { allocateWhole } from './services/poCloseout'
-test('allocateWhole: integer split, exact sum, no fractional SKU', () => {
-  expect(allocateWhole(100, [60, 40])).toEqual([60, 40])          // clean
-  expect(allocateWhole(91, [60, 40])).toEqual([55, 36])           // 54.6/36.4 -> +1 to larger frac; sums 91
-  expect(allocateWhole(10, [1, 1, 1])).toEqual([4, 3, 3])         // 3.33 each -> 4/3/3; sums 10
-  const a = allocateWhole(7, [3, 3, 1]); expect(a.reduce((s, n) => s + n, 0)).toBe(7); expect(a.every(Number.isInteger)).toBe(true)
+  // Now PO-A ships on its own challan too: each PO reads exactly its own challan's units.
+  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-A'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed',
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 60, gstRate: 5 }] })
+  expect((await dispatchedForPo(ORG, 'PO-A', 'G1')).units).toBe(100)
+  expect((await dispatchedForPo(ORG, 'PO-B', 'G1')).units).toBe(50)   // unchanged; no cross-credit
 })
