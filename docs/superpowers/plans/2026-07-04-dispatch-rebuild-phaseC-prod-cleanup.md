@@ -39,9 +39,13 @@ As of 2026-07-04, `mflow_dev` (copied from prod) held challans tagged with: **0 
 
 ---
 
-### Task 3: Retire the legacy per-PO attribution in `dispatchedForPo` (code)
+### Task 3: Retire the legacy per-PO attribution in `dispatchedForPo` (code) — ✅ DONE 2026-07-07 (pulled forward)
 
-**Precondition (HARD GATE):** Task 1 step 5 confirmed **zero** surviving challans in the live org with empty or multi-PO `poNumbers`. If any remain, STOP — do not do Task 3; the legacy path is still load-bearing.
+**Status:** Done ahead of the cleanup at the owner's request (commit `refactor(dispatch): retire legacy per-PO attribution in dispatchedForPo`, full suite 482 green). The hard gate below was **intentionally overridden** — see the interim consequence.
+
+**Interim consequence (until Tasks 1–2 run):** because this landed BEFORE the data cleanup, the ~6 remaining legacy challans (3 empty `poNumbers` + 3 multi-PO) are **no longer attributed** — they read **0 dispatched** for their POs in close-outs/History. This is acceptable because they are strays slated for deletion, and the implementation was made SAFE for the interim: only single-PO challans are credited, so a multi-PO challan can never double-count (the naive "credit full units to each named PO" trap was avoided). Tasks 1–2 still delete those challans; verify no *real* (non-stray) PO relied on one before deleting.
+
+**Original precondition (now moot):** Task 1 step 5 would confirm **zero** surviving challans with empty or multi-PO `poNumbers`. Left here for the record.
 
 **Why:** With dispatch quantity now human-entered per PO and every challan single-PO tagged, `dispatchedForPo` no longer needs to infer a PO's share. It currently keeps two attribution branches purely for legacy challans:
 - multi-PO tagged challan → split its units across named POs by ordered share (`allocateWhole`, `backend/src/services/poCloseout.ts:101`);
