@@ -4,6 +4,7 @@ import { as, makeOrg } from './test/http'
 import ProductionJob from './models/ProductionJob'
 import MillRun from './models/MillRun'
 import ClientBatchFormat from './models/ClientBatchFormat'
+import ClientSkuMapping from './models/ClientSkuMapping'
 
 const qm = (org: string) => ({ roles: ['quality_manager'], orgId: org })
 
@@ -40,14 +41,28 @@ describe('GET /api/jobs/:id/batch-suggestion', () => {
     expect(r.body.reason).toBe('product_unmapped')
   })
 
-  it('noice client: manual (no auto-compose yet)', async () => {
+  it('noice client without a per-SKU code → no auto-code (reason noice_no_code)', async () => {
     const org = await makeOrg()
     await ClientBatchFormat.create({ orgId: org, clientGstin: 'G-NO', clientName: 'NOICE', format: 'noice' })
     const job = await ragiJob(org, 'G-NO')
     const r = await as(qm(org)).get(`/api/jobs/${job._id}/batch-suggestion`)
     expect(r.status).toBe(200)
     expect(r.body.format).toBe('noice')
+    expect(r.body.dateBasis).toBe('milling')
     expect(r.body.code).toBeNull()
-    expect(r.body.reason).toBe('noice_manual')
+    expect(r.body.reason).toBe('noice_no_code')
+  })
+
+  it('noice client WITH a per-SKU code composes RFB…SKU from the milling date', async () => {
+    const org = await makeOrg()
+    await ClientBatchFormat.create({ orgId: org, clientGstin: 'G-NO', clientName: 'NOICE', format: 'noice' })
+    await ClientSkuMapping.create({ orgId: org, clientGstin: 'G-NO', clientName: 'NOICE', clientSku: 'SH400', productLabel: 'Sharbati 400g', noiceSkuCode: '01' })
+    const job = await ProductionJob.create({ orgId: org, product: 'Sharbati Flour', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', clientGstin: 'G-NO', clientSku: 'SH400', status: 'completed' })
+    const r = await as(qm(org)).get(`/api/jobs/${job._id}/batch-suggestion?date=2026-06-27`)
+    expect(r.status).toBe(200)
+    expect(r.body.format).toBe('noice')
+    expect(r.body.skuCode).toBe('01')
+    expect(r.body.code).toBe('RFB27F2601')   // 27 Jun 2026 + SKU 01
   })
 })

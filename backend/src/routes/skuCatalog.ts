@@ -91,6 +91,8 @@ router.patch('/:id', requireAuth, async (req, res) => {
     else if (b[k] !== undefined) { const n = Number(b[k]); if (Number.isFinite(n) && n >= 0) set[k] = n }
   }
   if (b.gstRate !== undefined) { const n = Number(b.gstRate); if (Number.isFinite(n) && n >= 0 && n <= 100) set.gstRate = n }
+  if (b.noiceSkuCode === '' || b.noiceSkuCode === null) set.noiceSkuCode = null   // clears it
+  else if (typeof b.noiceSkuCode === 'string') set.noiceSkuCode = b.noiceSkuCode.trim()
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
   try {
     const m = await ClientSkuMapping.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId }, { $set: set }, { new: true })

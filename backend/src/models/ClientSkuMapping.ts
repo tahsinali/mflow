@@ -25,6 +25,9 @@ const ClientSkuMappingSchema = new mongoose.Schema({
   mrp: { type: Number, default: null },
   sellingPrice: { type: Number, default: null },
   gstRate: { type: Number, default: 5 }, // % GST; prices above are GST-exclusive (tax added on top)
+  // NOICE 2-digit per-SKU batch-code (e.g. '01' = Sharbati 400g). Only used when the client's batch
+  // format is 'noice'; the growing approved-code table is configured here per SKU, not hardcoded.
+  noiceSkuCode: { type: String, default: null },
   status: { type: String, enum: ['pending', 'confirmed'], default: 'pending' }, // pending = LLM-proposed
   confirmedBy: { type: String },
   confirmedAt: { type: Date },

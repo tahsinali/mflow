@@ -187,7 +187,7 @@ export default function SystemAdminPage() {
 
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Batch-code format · by client</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">Which batch-code format the QM's Release Batch Code card auto-suggests per client. Mill Story = own brand (FirstClub, Blinkit Gourmet, DTC); NOICE = Rainier private-label. Unset defaults to Mill Story.</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">Which batch-code format the QM's Release Batch Code card auto-suggests per client. Mill Story = own brand (FirstClub, Blinkit Gourmet, DTC); NOICE = Rainier private-label. Unset defaults to Mill Story. NOICE's 2-digit per-SKU codes are set in the SKU Catalog.</p>
         <div className="space-y-1.5">
           {clients.map(c => (
             <div key={c.clientGstin} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2">

@@ -19,6 +19,7 @@ interface Mapping {
   mrp?: number | null
   sellingPrice?: number | null
   gstRate?: number | null
+  noiceSkuCode?: string | null
   status: 'pending' | 'confirmed'
 }
 
@@ -267,6 +268,11 @@ export default function SkuCatalogPage() {
             <span className="text-[10px] text-gray-500 mb-0.5">GST %</span>
             <input className={inp} type="number" min="0" max="100" value={v.gstRate ?? ''}
               onChange={e => edit(m._id, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} placeholder="5" />
+          </label>
+          <label className="flex flex-col">
+            <span className="text-[10px] text-gray-500 mb-0.5">NOICE code</span>
+            <input className={inp} value={v.noiceSkuCode ?? ''}
+              onChange={e => edit(m._id, { noiceSkuCode: e.target.value || null })} placeholder="e.g. 01" />
           </label>
         </div>
 

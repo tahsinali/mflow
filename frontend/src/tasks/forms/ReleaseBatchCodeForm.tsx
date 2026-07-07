@@ -75,7 +75,7 @@ export default function ReleaseBatchCodeForm({ task, onSubmit, loading }: TaskFo
 
   const inp = 'mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
   const hint = sugg?.reason === 'product_unmapped' ? 'Product not in the Mill Story code table — enter the batch code manually.'
-    : sugg?.reason === 'noice_manual' ? 'NOICE format — enter the batch code manually.'
+    : sugg?.reason === 'noice_no_code' ? "Set this SKU's NOICE code in the SKU Catalog to auto-fill — or enter the batch code manually."
     : sugg?.reason === 'no_date' ? 'Set the milling date to auto-fill the batch code.'
     : sugg?.code ? 'Auto-suggested from the milling date — edit if needed.' : ''
 
@@ -85,7 +85,7 @@ export default function ReleaseBatchCodeForm({ task, onSubmit, loading }: TaskFo
         These are printed on the pack with the batch code. Packer batch-coding stays locked until you release.
       </p>
       {sugg?.dateBasis === 'milling' && (
-        <label className="block text-xs font-medium text-gray-600">Milling date{sugg.format === 'millstory' ? ' (drives the batch code)' : ''}
+        <label className="block text-xs font-medium text-gray-600">Milling date (drives the batch code)
           <input type="date" value={millingDate} onChange={e => setMillingDate(e.target.value)} className={inp} />
         </label>
       )}
