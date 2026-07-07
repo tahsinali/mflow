@@ -47,7 +47,7 @@ export function createApp() {
         callback(new Error('Not allowed by CORS'))
       }
     },
-    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Authorization', 'Content-Type'],
   }))
   app.use(express.json({ limit: '20mb' })) // base64 PO PDFs can be ~1–2 MB
