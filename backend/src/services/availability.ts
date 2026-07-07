@@ -115,8 +115,11 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
         onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))[String(raw._id)] ?? 0
       }
     } else {
+      // W2: in-house fill can only draw QC-passed intermediate flour, so the availability gate uses
+      // qcPassedOnHand. When a variety has produce that hasn't cleared the moisture gate yet, this is
+      // below onHand → the card soft-blocks ("waiting on QC-passed flour") until QC clears it.
       const stock = await computeStock(orgId)
-      const gross = stock[job.grainVariety]?.onHand ?? 0
+      const gross = stock[job.grainVariety]?.qcPassedOnHand ?? 0
       const committed = await committedFlourKg(orgId, job.grainVariety, String(job._id))
       onHand = gross - committed
     }
@@ -257,7 +260,7 @@ export async function evaluateBlend(
   const inputs: { kind: 'intermediate' | 'additive'; ref: string; perKg: number; onHand: number }[] = []
   for (const c of recipe) {
     if (c.kind === 'intermediate') {
-      inputs.push({ kind: 'intermediate', ref: c.ref, perKg: c.fraction, onHand: stock[c.ref]?.onHand ?? 0 })
+      inputs.push({ kind: 'intermediate', ref: c.ref, perKg: c.fraction, onHand: stock[c.ref]?.qcPassedOnHand ?? 0 })   // W2: blend draws QC-passed flour too
     } else {
       const rows = await RawMaterialLedger.find({ orgId, rawMaterialId: c.ref }).select('delta').lean()
       const onHand = rows.reduce((s, r) => s + (r.delta as number), 0)

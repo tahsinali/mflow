@@ -30,8 +30,10 @@ export async function drawIntermediateFefo(
   const perDrum = await kgPerDrumFor(orgId, variety)
   const jobs = await ProductionJob.find({ orgId, grainVariety: variety }).select('_id').lean()
   const jobIds = jobs.map(j => j._id)
-  const lots = await SubLot.find({ orgId, jobId: { $in: jobIds } }).sort({ createdAt: 1, _id: 1 })
-    .select('_id jobId drumCount createdAt').lean()
+  // W2: only draw QC-passed intermediate flour. `qcPassed !== false` includes pre-W2 lots (field
+  // missing) so existing stock isn't stranded; new lots are excluded until their moisture gate clears.
+  const lots = await SubLot.find({ orgId, jobId: { $in: jobIds }, qcPassed: { $ne: false } })
+    .sort({ createdAt: 1, _id: 1 }).select('_id jobId drumCount createdAt').lean()
 
   if (!lots.length) {
     await emitFlag({ orgId, type: 'traceability_gap', severity: 'warning', audience: ['inventory_manager', 'supervisor', 'ops_manager', 'plant_manager'],

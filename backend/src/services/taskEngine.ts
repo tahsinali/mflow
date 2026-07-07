@@ -1,6 +1,7 @@
 import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
+import SubLot from '../models/SubLot'
 import PackTally from '../models/PackTally'
 import { workflowFor, ProductionMode, blendWorkflow, millingOnlyWorkflow } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
@@ -440,6 +441,15 @@ async function applyCompletionEffects(
       })
     } catch (err) { console.error('[qc_hold flag] non-fatal:', err) }
     return []
+  }
+
+  // W2: intermediate flour is drawable by fill only once its run CLEARED the moisture gate. We're past
+  // the fail-return above, so this qm_flour_moisture_test completion did not fail — flag this run's
+  // sub-lots QC-passed so drawIntermediateFefo + the fill availability gate stop treating them as
+  // not-yet-QC'd. Scoped by (orgId, jobId) — the sub-lots that same run produced.
+  if (task.taskType === 'qm_flour_moisture_test') {
+    try { await SubLot.updateMany({ orgId: task.orgId, jobId: task.jobId }, { $set: { qcPassed: true } }) }
+    catch (err) { console.error('[qcPassed flag] non-fatal:', err) }
   }
 
   // Unlock tasks whose all dependencies are now done

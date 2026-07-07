@@ -8,6 +8,10 @@ const SubLotSchema = new mongoose.Schema({
   quality: { type: String, enum: ['normal', 'coarse', 'fine'], required: true },
   notes: { type: String, default: '' },
   status: { type: String, enum: ['pending', 'released', 'held'], default: 'pending' },
+  // W2: intermediate flour is only drawable by fill once its run passed the QM moisture gate
+  // (qm_flour_moisture_test). New lots start false and flip true on QC pass; the draw/availability
+  // filter treats MISSING (pre-W2 lots) as available (qcPassed !== false), so existing stock isn't stranded.
+  qcPassed: { type: Boolean, default: false },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 

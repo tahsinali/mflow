@@ -22,7 +22,7 @@ test('evaluateBlend gates on the scarcest component and lists shortages', async 
   // wheat flour pool = 70 kg (one milled job, drumCount 1 × kgPerDrum 70)
   await ProductConfig.create({ orgId: ORG, productKey: 'wheat_sharbati', kgPerDrum: 70, updatedBy: 'qa' })
   const wheatJob = await ProductionJob.create({ orgId: ORG, product: 'W', productCategory: 'flour', qty: 70, unit: 'kg', grainVariety: 'wheat_sharbati', productionMode: 'in_house', createdBy: 'qa', deliveryDeadline: new Date('2026-07-01') })
-  await SubLot.create({ orgId: ORG, jobId: wheatJob._id, index: 1, drumCount: 1, quality: 'normal', createdBy: 'qa' })
+  await SubLot.create({ orgId: ORG, jobId: wheatJob._id, index: 1, drumCount: 1, quality: 'normal', qcPassed: true, createdBy: 'qa' })
 
   // sugar additive pool = 100 kg
   const sugar = await RawMaterial.create({ orgId: ORG, name: 'sugar', varietyKey: 'sugar', category: 'additive', createdBy: 'qa' })

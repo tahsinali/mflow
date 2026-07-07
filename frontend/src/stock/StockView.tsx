@@ -67,6 +67,13 @@ export default function StockView() {
             <div className="mt-1 flex items-baseline gap-2">
               <span className={`text-2xl font-bold ${s.onHand < 0 ? 'text-red-600' : ''}`}>{Math.round(s.onHand)}</span><span className="text-xs text-gray-400">kg on hand</span>
             </div>
+            {Math.round(s.onHand - s.qcPassedOnHand) > 0 && (
+              <p className="text-[11px] mt-0.5">
+                <span className="text-green-700 font-medium">{Math.round(s.qcPassedOnHand)} kg QC-passed</span>
+                <span className="text-amber-600"> · {Math.round(s.onHand - s.qcPassedOnHand)} kg pending QC</span>
+                <span className="text-gray-400"> (only QC-passed is drawable for fill)</span>
+              </p>
+            )}
             <p className="text-[11px] text-gray-400 mt-0.5">produced {Math.round(s.produced)} · packed {Math.round(s.consumed)} · adj {Math.round(s.adjustments)}{proj && proj.minStockKg > 0 ? ` · min ${Math.round(proj.minStockKg)} kg` : ''}</p>
             {proj?.points?.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">

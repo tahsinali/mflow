@@ -16,7 +16,7 @@ test('completing packer_fill_pouches draws filled kg from the variety pool (fill
   // Producing job with a 50kg lot.
   const pj = await ProductionJob.create({ orgId, product: 'S', productCategory: 'flour', qty: 1, unit: 'kg', status: 'in_progress',
     shortId: 'PJ', grainVariety: 'sharbati', targetUnits: 1, packSizeGrams: 1000, isTest: false, productionMode: 'in_house', createdBy: 'qa', deliveryDeadline: new Date(Date.now()+864e5) } as any)
-  await SubLot.create({ orgId, jobId: pj._id, index: 1, drumCount: 1, quality: 'normal', status: 'pending', createdBy: 'qa' } as any)
+  await SubLot.create({ orgId, jobId: pj._id, index: 1, drumCount: 1, quality: 'normal', status: 'pending', qcPassed: true, createdBy: 'qa' } as any)
   // Consuming job: fill task in progress, 30 units × 1kg tallied = 30kg.
   const cj = await ProductionJob.create({ orgId, product: 'S', productCategory: 'flour', qty: 30, unit: 'kg', status: 'in_progress',
     shortId: 'CJ', grainVariety: 'sharbati', targetUnits: 30, packSizeGrams: 1000, isTest: false, productionMode: 'in_house', createdBy: 'qa', deliveryDeadline: new Date(Date.now()+864e5) } as any)

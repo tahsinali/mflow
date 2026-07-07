@@ -64,7 +64,7 @@ test('syncBlockedTaskFlags raises a task_blocked flag when capacity is negative 
     orgId, product: 'P', productCategory: 'flour', qty: 5, targetUnits: 5, packSizeGrams: 1000,
     grainVariety: variety, deliveryDeadline: new Date(Date.now() + 864e5), createdBy: 'qa',
   })
-  await SubLot.create({ orgId, jobId: job._id, index: 1, drumCount: 1, quality: 'normal', createdBy: 'qa' })
+  await SubLot.create({ orgId, jobId: job._id, index: 1, drumCount: 1, quality: 'normal', qcPassed: true, createdBy: 'qa' })
   const task = await Task.create({ orgId, jobId: job._id, taskType: 'packer_fill_pouches', status: 'in_progress', sequence: 23, roleRequired: 'packer' })
 
   // Another job, same variety, whose in-progress fill commits 1000 kg (1000 owed units × 1 kg) — far

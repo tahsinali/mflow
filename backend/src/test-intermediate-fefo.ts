@@ -18,8 +18,8 @@ test('drawIntermediateFefo draws oldest SubLots first, last lot absorbs overflow
   const orgId = 'co-fefo'
   await ProductConfig.create({ orgId, productKey: 'sharbati', productType: 'milled', kgPerDrum: 50, isTest: false, updatedBy: 'qa' } as any)
   const pj = await mkJob(orgId, 'PJ')       // produced 2 lots: 50kg (older) + 50kg
-  const older = await SubLot.create({ orgId, jobId: pj._id, index: 1, drumCount: 1, quality: 'normal', status: 'pending', createdBy: 'qa', createdAt: new Date(Date.now() - 60000) } as any)
-  const newer = await SubLot.create({ orgId, jobId: pj._id, index: 2, drumCount: 1, quality: 'normal', status: 'pending', createdBy: 'qa', createdAt: new Date() } as any)
+  const older = await SubLot.create({ orgId, jobId: pj._id, index: 1, drumCount: 1, quality: 'normal', status: 'pending', qcPassed: true, createdBy: 'qa', createdAt: new Date(Date.now() - 60000) } as any)
+  const newer = await SubLot.create({ orgId, jobId: pj._id, index: 2, drumCount: 1, quality: 'normal', status: 'pending', qcPassed: true, createdBy: 'qa', createdAt: new Date() } as any)
   const consumer = await mkJob(orgId, 'CJ')
 
   // Draw 70kg → older (50, full) then newer (20). Older exhausted first.
@@ -42,7 +42,7 @@ test('drawIntermediateFefo overflow: pool < required → last lot goes negative,
   const orgId = 'co-fefo2'
   await ProductConfig.create({ orgId, productKey: 'ragi', productType: 'milled', kgPerDrum: 50, isTest: false, updatedBy: 'qa' } as any)
   const pj = await mkJob(orgId, 'PJ2'); pj.set('grainVariety', 'ragi'); await pj.save()
-  const only = await SubLot.create({ orgId, jobId: pj._id, index: 1, drumCount: 1, quality: 'normal', status: 'pending', createdBy: 'qa' } as any)
+  const only = await SubLot.create({ orgId, jobId: pj._id, index: 1, drumCount: 1, quality: 'normal', status: 'pending', qcPassed: true, createdBy: 'qa' } as any)
   const consumer = await mkJob(orgId, 'CJ2'); consumer.set('grainVariety', 'ragi'); await consumer.save()
   const r = await drawIntermediateFefo(orgId, 'ragi', 80, String(consumer._id), 'fill_consumption', 'qa') // only 50 exists
   assert.equal(r.drawn, 80)                                   // total drawn == required (overflow absorbed)

@@ -10,13 +10,18 @@ export interface VarietyStock {
   consumed: number
   adjustments: number
   onHand: number
+  // W2: on-hand restricted to QC-passed intermediate flour (produced from sub-lots that cleared the
+  // moisture gate). The fill availability gate uses this; the stock page shows onHand − qcPassedOnHand
+  // as "pending QC". producedQcPassed defaults to `produced` when a caller doesn't supply it.
+  qcPassedOnHand: number
 }
 
-// on-hand per variety = produced - consumed + adjustments.
+// on-hand per variety = produced - consumed + adjustments. qcPassedOnHand uses only QC-passed produce.
 export function combineStock(
   produced: Record<string, number>,
   consumed: Record<string, number>,
   adjustments: Record<string, number>,
+  producedQcPassed?: Record<string, number>,
 ): Record<string, VarietyStock> {
   const varieties = new Set<string>([
     ...Object.keys(produced), ...Object.keys(consumed), ...Object.keys(adjustments),
@@ -26,7 +31,8 @@ export function combineStock(
     const p = produced[v] ?? 0
     const c = consumed[v] ?? 0
     const a = adjustments[v] ?? 0
-    out[v] = { produced: p, consumed: c, adjustments: a, onHand: p - c + a }
+    const pq = producedQcPassed ? (producedQcPassed[v] ?? 0) : p
+    out[v] = { produced: p, consumed: c, adjustments: a, onHand: p - c + a, qcPassedOnHand: pq - c + a }
   }
   return out
 }
@@ -56,7 +62,7 @@ export function walkProjection(onHand: number, days: DayPoint[], minKg = 0, toda
 export async function computeStock(orgId: string): Promise<Record<string, VarietyStock>> {
   const [jobs, subs, kgConfigs, adjustments, fills] = await Promise.all([
     ProductionJob.find({ orgId }).select('_id grainVariety packSizeGrams packedTotalKg qty'),
-    SubLot.find({ orgId }).select('jobId drumCount'),
+    SubLot.find({ orgId }).select('jobId drumCount qcPassed'),
     ProductConfig.find({ orgId }).select('productKey kgPerDrum productType blendRecipe'),
     StockAdjustment.find({ orgId }).select('grainVariety deltaKg'),
     PackTally.find({ orgId, taskType: 'packer_fill_pouches' }).select('jobId count'),
@@ -72,6 +78,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
   )
 
   const produced: Record<string, number> = {}
+  const producedQcPassed: Record<string, number> = {}   // W2: only QC-passed (qcPassed !== false) lots
   const consumed: Record<string, number> = {}
   const adj: Record<string, number> = {}
 
@@ -84,6 +91,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     const perDrum = kgPerDrum.get(variety) ?? 0
     const kg = (sl.get('drumCount') as number) * perDrum
     produced[variety] = (produced[variety] ?? 0) + kg
+    if (sl.get('qcPassed') !== false) producedQcPassed[variety] = (producedQcPassed[variety] ?? 0) + kg
     producedByJob.set(String(job!._id), (producedByJob.get(String(job!._id)) ?? 0) + kg)
   }
 
@@ -130,7 +138,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     adj[v] = (adj[v] ?? 0) + (a.get('deltaKg') as number)
   }
 
-  return combineStock(produced, consumed, adj)
+  return combineStock(produced, consumed, adj, producedQcPassed)
 }
 
 export interface VarietyProjection {
