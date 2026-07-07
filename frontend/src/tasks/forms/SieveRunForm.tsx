@@ -96,12 +96,9 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
         <p className="text-xs text-gray-400">Set kg/drum in Product Config to see kg vs target.</p>
       )}
 
-      <div className="flex items-center justify-between">
-        <p className="text-xs font-medium text-gray-500">
-          Sub-lots ({lots.length} · {totalDrums} drums{kgPerDrum > 0 ? ` · ${sievedKg.toFixed(0)} kg` : ''})
-        </p>
-        {editing === null && <button type="button" onClick={startAdd} className="text-sm text-blue-600">+ Add sub-lot</button>}
-      </div>
+      <p className="text-xs font-medium text-gray-500">
+        Sub-lots ({lots.length} · {totalDrums} drums{kgPerDrum > 0 ? ` · ${sievedKg.toFixed(0)} kg` : ''})
+      </p>
 
       {lots.map(l => (
         <div key={l._id} className="flex items-center justify-between border border-gray-200 rounded-lg px-3 py-2 text-sm">
@@ -114,6 +111,13 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
           )}
         </div>
       ))}
+
+      {editing === null && (
+        <button type="button" onClick={startAdd}
+          className="w-full border-2 border-dashed border-blue-300 text-blue-700 rounded-lg py-2.5 text-sm font-medium hover:bg-blue-50">
+          + Add sub-lot
+        </button>
+      )}
 
       {editing !== null && (
         <div className="border border-blue-200 bg-blue-50/40 rounded-lg p-3 space-y-2">
