@@ -1,11 +1,12 @@
-// Batch-code generation. Codes are SUGGESTED (auto) but always EDITABLE by the packer — the packer
-// sets a PACKING DATE (blank by default, may be future-dated) and the code composes from it.
+// Batch-code generation. Codes are SUGGESTED (auto) but always EDITABLE by the packer.
 //
 // Formats are per-client/brand:
-//  - NOICE / Rainier Foods:  RF + B + DD + ML + YY + SKU   (e.g. 27 Jun 2026, SKU 01 -> RFB27F2601)
-//  - Mill Story (own brand): ⚠️ NOT YET IMPLEMENTED — the format PDF could not be read (permission
-//    denied). Do NOT invent it. Until the real spec is provided, suggestBatchCode returns null for
-//    Mill Story so the UI keeps manual entry.
+//  - NOICE / Rainier Foods:  RF + B + DD + ML + YY + SKU   (e.g. 27 Jun 2026, SKU 01 -> RFB27F2601).
+//    Date basis = PACKING date (blank default, may be future-dated); code = 2-digit per-SKU code.
+//  - Mill Story (own brand; used for FirstClub, Blinkit Gourmet, MillStory DTC):  PC + MD + Y
+//    (e.g. Ragi milled 10 Mar 2026 -> RGI10C6). Date basis = MILLING date; PC = 3-letter product code
+//    (pack-size-agnostic, from MILL_STORY_PRODUCT_CODES); MD = day(2) + month-letter; Y = last digit of
+//    the year. Spec: docs "Mill Story Batch Code Format" (verified 2026-07-07).
 //
 // Month letter table (shared): Jan A, Feb B, Mar C, Apr D, May E, Jun F, Jul G, Aug H, Sep I, Oct J,
 // Nov K, Dec L.
@@ -34,16 +35,42 @@ export function noiceBatchCode(d: BatchDate, skuCode: string): string {
   return `RFB${pad2(d.day)}${monthLetter(d.month)}${pad2(d.year % 100)}${skuCode}`
 }
 
-// Which client format to use + the per-client code (NOICE 2-digit SKU code / Mill Story product code).
+// Mill Story: PC + MD + Y  (product code + day(2)+month-letter milling date + last-digit year).
+export function millStoryBatchCode(d: BatchDate, productCode: string): string {
+  return `${productCode}${pad2(d.day)}${monthLetter(d.month)}${d.year % 10}`
+}
+
+// Approved 3-letter Mill Story product codes (verified from the "Mill Story Batch Code Format" doc).
+// Keyed by lowercased product name. Pack-size-agnostic — one code per product.
+export const MILL_STORY_PRODUCT_CODES: Record<string, string> = {
+  'sabudana': 'SBD', 'jowar flour': 'JWR', 'sharbati': 'SHB', 'whole wheat kesar': 'WWK',
+  'ragi': 'RGI', '2x protein atta': '2XP', 'sattu': 'STU', 'chocolate buckwheat pancake': 'CBP',
+  'khapali': 'KHP', 'vanilla multigrain pancake': 'VMP', 'rajgira': 'RJR', 'banana millet pancake': 'BMP',
+  'multigrain': 'MGN', 'besan': 'BSN', 'low gi multigrain': 'LGI', 'makhana': 'MKH',
+  'sprouted ragi': 'SRG', 'turmeric powder': 'TUP', 'sprouted moong chilla mix': 'SMC', 'cumin powder': 'CUP',
+  'thalipeeth mix': 'THP', 'coriander powder': 'COP', 'singhara atta': 'SGR', 'kashmiri chilli powder': 'KCP',
+  'kuttu atta': 'KTU', 'guntur chilli powder': 'GCP', 'lokwan atta': 'LKW', 'garam masala': 'GMM',
+  'maize atta': 'MZE',
+}
+
+// Resolve a product name to its Mill Story 3-letter code (case/space-insensitive). null if unmapped.
+export function millStoryProductCode(productName?: string | null): string | null {
+  if (!productName) return null
+  return MILL_STORY_PRODUCT_CODES[productName.trim().toLowerCase().replace(/\s+/g, ' ')] ?? null
+}
+
+// Which client format to use + the per-client code. NOICE: 2-digit SKU code (packing date). Mill Story:
+// 3-letter product code (milling date).
 export type BatchFormat =
   | { kind: 'noice'; skuCode: string }
-  | { kind: 'millstory'; productCode: string }  // format PDF unread — not yet buildable
+  | { kind: 'millstory'; productCode: string }
 
-// Suggest a batch code for the given (format, packing date). Returns null when the format isn't
-// implemented (Mill Story) or the date is missing — the caller then keeps the code manually editable
-// and, per W4g, shows "Select packing date to complete the batch code".
+// Suggest a batch code for the given (format, date). The date basis differs by format (NOICE=packing,
+// Mill Story=milling) — the caller passes the right date. Returns null when the date is missing or a
+// per-format code is absent — the caller then keeps the code manually editable and prompts for the date.
 export function suggestBatchCode(fmt: BatchFormat, date: BatchDate | null): string | null {
   if (!date) return null
-  if (fmt.kind === 'noice') return noiceBatchCode(date, fmt.skuCode)
-  return null // millstory: real format pending — never invent it
+  if (fmt.kind === 'noice') return fmt.skuCode ? noiceBatchCode(date, fmt.skuCode) : null
+  if (fmt.kind === 'millstory') return fmt.productCode ? millStoryBatchCode(date, fmt.productCode) : null
+  return null
 }

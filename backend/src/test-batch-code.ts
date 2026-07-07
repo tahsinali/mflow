@@ -1,6 +1,6 @@
 import { test } from 'vitest'
 import assert from 'assert'
-import { monthLetter, parseBatchDate, noiceBatchCode, suggestBatchCode } from './services/batchCode'
+import { monthLetter, parseBatchDate, noiceBatchCode, millStoryBatchCode, millStoryProductCode, suggestBatchCode } from './services/batchCode'
 
 test('monthLetter maps Jan..Dec to A..L', () => {
   assert.equal(monthLetter(1), 'A')
@@ -28,9 +28,24 @@ test('NOICE pads day and year to 2 digits', () => {
   assert.equal(noiceBatchCode({ year: 2026, month: 1, day: 5 }, '01'), 'RFB05A2601')
 })
 
-test('suggestBatchCode: NOICE composes; Mill Story shelved (null); no date -> null', () => {
+test('Mill Story batch code matches the spec example (Ragi milled 10 Mar 2026 -> RGI10C6)', () => {
+  assert.equal(millStoryBatchCode({ year: 2026, month: 3, day: 10 }, 'RGI'), 'RGI10C6')
+  assert.equal(millStoryBatchCode({ year: 2025, month: 1, day: 5 }, 'SHB'), 'SHB05A5')  // pad day, Jan=A, 2025=5
+  assert.equal(millStoryBatchCode({ year: 2030, month: 12, day: 31 }, 'BSN'), 'BSN31L0') // Dec=L, 2030=0
+})
+
+test('millStoryProductCode resolves case/space-insensitively; unmapped -> null', () => {
+  assert.equal(millStoryProductCode('Ragi'), 'RGI')
+  assert.equal(millStoryProductCode('  low gi MULTIGRAIN '), 'LGI')
+  assert.equal(millStoryProductCode('2X Protein Atta'), '2XP')
+  assert.equal(millStoryProductCode('Nonexistent Product'), null)
+  assert.equal(millStoryProductCode(null), null)
+})
+
+test('suggestBatchCode: NOICE (packing date) + Mill Story (milling date) both compose; blanks -> null', () => {
   const d = { year: 2026, month: 6, day: 27 }
   assert.equal(suggestBatchCode({ kind: 'noice', skuCode: '01' }, d), 'RFB27F2601')
-  assert.equal(suggestBatchCode({ kind: 'millstory', productCode: 'RGI' }, d), null) // format pending
-  assert.equal(suggestBatchCode({ kind: 'noice', skuCode: '01' }, null), null)       // date blank
+  assert.equal(suggestBatchCode({ kind: 'millstory', productCode: 'RGI' }, d), 'RGI27F6')
+  assert.equal(suggestBatchCode({ kind: 'noice', skuCode: '01' }, null), null)          // date blank
+  assert.equal(suggestBatchCode({ kind: 'millstory', productCode: '' }, d), null)        // product unmapped
 })
