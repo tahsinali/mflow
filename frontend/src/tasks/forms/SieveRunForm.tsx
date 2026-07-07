@@ -24,6 +24,8 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   const [quality, setQuality] = useState<'normal' | 'coarse' | 'fine'>('normal')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
+  // W1: choker (byproduct) output is logged on the run card now (the separate Log Choker task was folded in).
+  const [chokerKg, setChokerKg] = useState<number | ''>('')
 
   const loadLots = () => { if (jobId) apiGet<SubLot[]>(`/sublots?jobId=${jobId}`).then(setLots).catch(() => {}) }
   useEffect(() => {
@@ -66,13 +68,14 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   // On complete, sanity-check sieved flour vs the job's finished-flour target — warn (don't block)
   // if they differ by more than 5%, so the siever double-checks drum counts before finishing.
   const handleComplete = () => {
+    if (chokerKg === '') return
     if (target && target > 0 && kgPerDrum > 0) {
       const diffPct = Math.abs(sievedKg - target) / target * 100
       if (diffPct > 5 && !window.confirm(
         `Sieved flour ≈ ${sievedKg.toFixed(0)} kg but the job target is ${target.toFixed(0)} kg (${diffPct.toFixed(0)}% off). ` +
         `Please double-check the drum counts before completing.\n\nComplete anyway?`)) return
     }
-    onSubmit({ subLotCount: lots.length, totalDrums, sievedKg, method: 'sieve_run_form' })
+    onSubmit({ subLotCount: lots.length, totalDrums, sievedKg, chokerKg: Number(chokerKg), flourKg: sievedKg, method: 'sieve_run_form' })
   }
 
   return (
@@ -142,11 +145,23 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
         </div>
       )}
 
+      {editing === null && (
+        <div className="border border-gray-200 rounded-lg p-3 space-y-1">
+          <label className="block text-xs text-gray-600">Choker / byproduct collected (kg)
+            <input type="number" step="0.1" min="0" value={chokerKg}
+              onChange={e => setChokerKg(e.target.value === '' ? '' : Number(e.target.value))}
+              placeholder="0 if none" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          </label>
+          <p className="text-[11px] text-gray-400">Log the choker collected — loss/yield reconciliation is reviewed later by the ops manager.</p>
+        </div>
+      )}
+
       <button onClick={handleComplete}
-        disabled={loading || editing !== null}
+        disabled={loading || editing !== null || chokerKg === ''}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Sieve Run'}
       </button>
+      {chokerKg === '' && editing === null && <p className="text-[11px] text-amber-600">Enter choker kg (0 if none) to complete.</p>}
     </div>
   )
 }

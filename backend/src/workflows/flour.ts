@@ -31,10 +31,13 @@ export const flourWorkflow: TaskTemplate[] = [
   // act done back-to-back by the same siever, so the separate confirm-mesh + pre-run-clean tasks were
   // merged in to cut clicks. Post-run clean stays its own task (it follows the run).
   { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['qm_grain_inspection'], startsAfter: 'miller_milling', displayName: 'Sieve Setup', stage: 'sieving' },
+  // W1: the Sieve Run card also captures choker (byproduct) output — the separate Log Choker task was
+  // folded in. It was the same siever tapping done back-to-back with no gate between, so it was one
+  // physical act split across two cards. Sieved-flour kg still comes from the sub-lots logged during
+  // the run; choker kg is now entered on the run card. (In-flight jobs created before this keep their
+  // own siever_log_choker task — its form + handler + consolidation entry stay registered.)
   { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_sieve_setup'], displayName: 'Sieve Run', stage: 'sieving' },
-  // Sieved-flour kg comes from the sub-lots logged during the run (Label Flour Drums removed).
-  { taskType: 'siever_log_choker', roleRequired: 'siever', sequence: 15, dependsOn: ['siever_sieve_run'], displayName: 'Log Choker Output', stage: 'sieving' },
-  { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_log_choker'], displayName: 'Intermediate Goods Quality Check', stage: 'sieving' },
+  { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_sieve_run'], displayName: 'Intermediate Goods Quality Check', stage: 'sieving' },
   { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean', stage: 'sieving' },
   // QM assigns + releases the batch code for this job (not system-generated). ROOT task: the
   // batch-coding track runs early, in PARALLEL with milling/sieving, so coding is ready by the time

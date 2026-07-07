@@ -16,7 +16,11 @@ test('flour sieve-prep merged into one Sieve Setup; sample print+photo merged in
   assert.ok(!types.includes('siever_clean_sieve_pre_run'), 'pre-run-clean task should be merged away')
   const run = flourWorkflow.find(t => t.taskType === 'siever_sieve_run')!
   assert.deepEqual(run.dependsOn, ['siever_sieve_setup'], 'sieve run now depends directly on sieve setup')
-  // Post-run clean is untouched (it follows the run).
+  // W1: Log Choker folded into Sieve Run — the moisture gate follows the run directly now.
+  assert.ok(!types.includes('siever_log_choker'), 'log-choker task should be folded into sieve run')
+  const moisture = flourWorkflow.find(t => t.taskType === 'qm_flour_moisture_test')!
+  assert.deepEqual(moisture.dependsOn, ['siever_sieve_run'], 'moisture gate now follows the sieve run directly')
+  // Post-run clean is untouched (it follows the moisture gate).
   assert.ok(types.includes('siever_clean_sieve_post_run'))
   // The upload-photo task was folded into print-sample.
   assert.ok(!types.includes('packer_upload_sample_photo'), 'upload-photo task should be merged away')
