@@ -28,6 +28,7 @@ import intermediateMaterialsRouter from './routes/intermediateMaterials'
 import whiteLabelPoRouter from './routes/whiteLabelPo'
 import qualityRouter from './routes/quality'
 import cartonConfigRouter from './routes/cartonConfig'
+import clientBatchFormatRouter from './routes/clientBatchFormat'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -80,6 +81,7 @@ export function createApp() {
   app.use('/api/white-label', whiteLabelPoRouter)
   app.use('/api/quality', qualityRouter)
   app.use('/api/carton-config', cartonConfigRouter)
+  app.use('/api/client-batch-format', clientBatchFormatRouter)
 
   return app
 }
