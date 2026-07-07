@@ -730,9 +730,14 @@ export async function reopenMergedRun(leadTaskId: string, uid: string, roles: st
   // the dependent-started check, re-lock, and audit).
   await reopenTask(leadTaskId, uid, roles)
 
-  // Siblings: same taskType + same variety, still `done`, excluding the lead's job.
+  // Siblings: same taskType + same variety, still `done`, excluding the lead's job — but ONLY jobs
+  // still in active production (pending/in_progress). Without this a reopen fans out to EVERY
+  // same-variety job ever, including dispatched/completed ones; and a terminal step like the post-run
+  // clean has no downstream task, so reopenOneTask's dependent-guard never fires to stop it — which
+  // reopened the clean for dozens of already-shipped orders. Matches the reopenable list's inFlight rule.
   const siblingJobs = await ProductionJob.find({
     orgId: lead.orgId, grainVariety: variety, _id: { $ne: lead.jobId },
+    status: { $in: ['pending', 'in_progress'] },
   }).select('_id')
   for (const sj of siblingJobs) {
     const t = await Task.findOne({
