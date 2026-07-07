@@ -11,6 +11,9 @@ import { workflowFor } from '../workflows/flour'
 import { computeStock } from '../services/stock'
 import { assignShortId } from '../services/shortId'
 import { requireAuth, hasRole } from '../middleware/auth'
+import MillRun from '../models/MillRun'
+import { formatForClient } from '../services/clientBatchFormat'
+import { parseBatchDate, millStoryProductCode, suggestBatchCode } from '../services/batchCode'
 
 const router = Router()
 
@@ -118,6 +121,36 @@ router.get('/:id', requireAuth, async (req, res) => {
   const job = await ProductionJob.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!job) return res.status(404).json({ error: 'Not found' })
   res.json(job)
+})
+
+// Batch-code auto-suggestion for the QM's Release Batch Code card (W4g). Resolves the client's format
+// (default millstory), the per-format code, and the date basis, then composes an editable suggestion.
+//  - millstory: date basis = MILLING date (default = the job's earliest mill run); code = 3-letter
+//    product code (best-effort from grainVariety/product; manual fallback when unmapped).
+//  - noice: date basis = PACKING date; per-SKU code not yet configured, so no auto-compose (manual).
+// The QM may pass ?date=YYYY-MM-DD to recompose as they edit the milling date.
+router.get('/:id/batch-suggestion', requireAuth, async (req, res) => {
+  const orgId = res.locals.orgId
+  const job = await ProductionJob.findOne({ _id: req.params.id, orgId }).select('product grainVariety clientGstin clientSku').lean()
+  if (!job) return res.status(404).json({ error: 'not_found' })
+  const format = await formatForClient(orgId, job.clientGstin as string | undefined)
+
+  // Default milling date = the job's earliest mill run (when milling began). null for non-milled jobs.
+  const firstRun = await MillRun.findOne({ orgId, jobId: job._id }).sort({ createdAt: 1 }).select('createdAt').lean()
+  const toYmd = (d?: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : null)
+  const defaultMillingDate = toYmd(firstRun?.createdAt as Date | undefined)
+
+  if (format === 'millstory') {
+    const productCode = millStoryProductCode(job.grainVariety as string) ?? millStoryProductCode(job.product as string)
+    const dateStr = typeof req.query.date === 'string' && req.query.date ? req.query.date : defaultMillingDate
+    const code = productCode ? suggestBatchCode({ kind: 'millstory', productCode }, parseBatchDate(dateStr)) : null
+    return res.json({
+      format, dateBasis: 'milling', defaultDate: defaultMillingDate, productCode: productCode ?? null, code,
+      reason: !productCode ? 'product_unmapped' : !dateStr ? 'no_date' : null,
+    })
+  }
+  // noice: packing-date basis; per-SKU code not configured yet → manual entry.
+  return res.json({ format, dateBasis: 'packing', defaultDate: null, skuCode: null, code: null, reason: 'noice_manual' })
 })
 
 // Close a held job (plant_manager only)
