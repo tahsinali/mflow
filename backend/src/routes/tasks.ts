@@ -153,6 +153,12 @@ router.get('/my', requireAuth, async (req, res) => {
 //  • the TERMINAL cartoning task of a completed-but-not-yet-dispatched job: surfaced too (#2) so the
 //    last step lands in the Completed section instead of vanishing — but NOT reopenable (FG already
 //    booked). Marked `canReopen:false` so the card hides the Reopen button + shows the challan note.
+// Siever sequence steps that are NOT independently reopenable: only the Sieve Run (the data step) is.
+// The terminal post-run clean has no downstream task, so it's trivially "reopenable" and used to be what
+// a reopen landed on — reopening it re-logged nothing. Setup/log-choker aren't data the siever reopens
+// to fix a run either. Restricting to the run makes "reopen the sieve run" reopen the run (case A).
+const SIEVER_NON_RUN_STEPS = new Set(['siever_sieve_setup', 'siever_log_choker', 'siever_clean_sieve_post_run'])
+
 router.get('/reopenable', requireAuth, async (req, res) => {
   const { orgId, uid } = res.locals
   const done = await Task.find({ orgId, assignedTo: uid, status: 'done' })
@@ -161,6 +167,7 @@ router.get('/reopenable', requireAuth, async (req, res) => {
   for (const t of done) {
     const job = t.jobId as unknown as { status?: string } | null
     if (!job) continue
+    if (SIEVER_NON_RUN_STEPS.has(t.taskType)) continue   // only the Sieve Run is siever-reopenable
     const jobStatus = job.status ?? ''
     const inFlight = ['pending', 'in_progress'].includes(jobStatus)
     const terminalCompleted = t.taskType === 'packer_box_and_carton' && jobStatus === 'completed'
