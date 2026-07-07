@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiPatch } from '../api/client'
+import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
 type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number }
+type ClientFmt = { clientGstin: string; clientName: string; format: 'millstory' | 'noice' }
+type Carton = { packSizeGrams: number; packsPerCarton: number }
 
 const DEMO_ORG = 'millstory-demo'
 
@@ -17,14 +19,34 @@ export default function SystemAdminPage() {
   const [intervalError, setIntervalError] = useState<string | null>(null)
   const [sched, setSched] = useState<Sched | null>(null)
   const [newHol, setNewHol] = useState('')
+  const [clients, setClients] = useState<ClientFmt[]>([])
+  const [cartons, setCartons] = useState<Carton[]>([])
+  const [newCartonSize, setNewCartonSize] = useState<number | ''>('')
+  const [newCartonPer, setNewCartonPer] = useState<number | ''>('')
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
     setSched(await apiGet<Sched>('/admin/scheduling-config'))
+    setClients((await apiGet<{ clients: ClientFmt[] }>('/client-batch-format')).clients)
+    setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
   useEffect(() => { load() }, [])
+
+  const setClientFormat = async (c: ClientFmt, format: 'millstory' | 'noice') => {
+    setClients(prev => prev.map(x => x.clientGstin === c.clientGstin ? { ...x, format } : x))  // optimistic
+    try { await apiPut('/client-batch-format', { clientGstin: c.clientGstin, clientName: c.clientName, format }) }
+    catch { await load() }  // revert to server truth on failure
+  }
+
+  const saveCarton = async (packSizeGrams: number, packsPerCarton: number) => {
+    if (!(packSizeGrams > 0) || !(packsPerCarton > 0)) return
+    await apiPut('/carton-config', { packSizeGrams, packsPerCarton })
+    setNewCartonSize(''); setNewCartonPer('')
+    await load()
+  }
+  const deleteCarton = async (packSizeGrams: number) => { await apiDelete(`/carton-config/${packSizeGrams}`); await load() }
 
   const saveSched = async () => {
     if (!sched) return
@@ -162,6 +184,56 @@ export default function SystemAdminPage() {
           <button onClick={saveSched} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Save scheduling settings</button>
         </div>
       )}
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Batch-code format · by client</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">Which batch-code format the QM's Release Batch Code card auto-suggests per client. Mill Story = own brand (FirstClub, Blinkit Gourmet, DTC); NOICE = Rainier private-label. Unset defaults to Mill Story.</p>
+        <div className="space-y-1.5">
+          {clients.map(c => (
+            <div key={c.clientGstin} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2">
+              <div className="flex-1 min-w-0">
+                <span className="block text-sm font-medium truncate">{c.clientName || '—'}</span>
+                <span className="text-[11px] text-gray-400">{c.clientGstin}</span>
+              </div>
+              <div className="flex gap-1 shrink-0">
+                {(['millstory', 'noice'] as const).map(f => (
+                  <button key={f} onClick={() => setClientFormat(c, f)}
+                    className={`px-2.5 py-1 rounded-lg text-xs border ${c.format === f ? 'bg-blue-600 text-white border-blue-600 font-semibold' : 'bg-white border-gray-200 text-gray-600'}`}>
+                    {f === 'millstory' ? 'Mill Story' : 'NOICE'}</button>
+                ))}
+              </div>
+            </div>
+          ))}
+          {clients.length === 0 && <p className="text-sm text-gray-400">No clients yet — they appear once SKU mappings exist.</p>}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Packs per carton · by pack size</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">Drives the packer's carton reconciliation warning at Box &amp; Carton.</p>
+        <div className="space-y-1.5 mb-3">
+          {cartons.map(c => (
+            <div key={c.packSizeGrams} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <span className="font-medium tabular-nums w-20">{c.packSizeGrams} g</span>
+              <span className="text-gray-500">→</span>
+              <span className="tabular-nums">{c.packsPerCarton} / carton</span>
+              <button onClick={() => deleteCarton(c.packSizeGrams)} className="ml-auto text-gray-400">✕</button>
+            </div>
+          ))}
+          {cartons.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+        </div>
+        <div className="flex gap-2 items-center">
+          <input type="number" min={1} placeholder="pack g" value={newCartonSize}
+            onChange={e => setNewCartonSize(e.target.value === '' ? '' : Number(e.target.value))}
+            className="w-24 border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+          <input type="number" min={1} placeholder="per carton" value={newCartonPer}
+            onChange={e => setNewCartonPer(e.target.value === '' ? '' : Number(e.target.value))}
+            className="w-24 border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+          <button onClick={() => saveCarton(Number(newCartonSize), Number(newCartonPer))}
+            disabled={!(Number(newCartonSize) > 0) || !(Number(newCartonPer) > 0)}
+            className="ml-auto bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add / update</button>
+        </div>
+      </div>
     </div>
   )
 }
