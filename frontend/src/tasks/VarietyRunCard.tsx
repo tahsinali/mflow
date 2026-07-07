@@ -8,6 +8,10 @@ function titleCase(s: string): string {
   return s.replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
+// Round a kg sum to 1 decimal for display — summing many job quantities accrues float noise
+// (e.g. 12034.800000000001), which shouldn't reach the floor.
+const kg1 = (n: number): number => Math.round(n * 10) / 10
+
 // Per-order / per-run ship label derived from days-from-today.
 function dayLabel(days: number): string {
   if (days <= 0) return 'today'
@@ -86,7 +90,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
 
       {/* Headline quantity */}
       <div className="mt-2 flex items-baseline gap-2">
-        <span className="text-3xl font-bold text-gray-900">{run.toNowKg}</span>
+        <span className="text-3xl font-bold text-gray-900">{kg1(run.toNowKg)}</span>
         <span className="text-xs text-gray-400">kg {nowVerb}</span>
       </div>
 
@@ -95,7 +99,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
         <div className="mt-2 flex flex-wrap gap-1.5">
           {run.daySplit.map((d) => (
             <span key={d.label} className="text-xs bg-gray-50 border border-gray-200 rounded-md px-2 py-0.5 text-gray-700">
-              {d.label} · {d.kg}
+              {d.label} · {kg1(d.kg)}
             </span>
           ))}
         </div>
@@ -106,7 +110,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
         <div className="mt-3 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
           <div className="flex justify-between text-xs text-blue-900">
             <span>Milled &amp; ready to sieve</span>
-            <span><b>{ready}</b> / {target} kg</span>
+            <span><b>{kg1(ready)}</b> / {kg1(target)} kg</span>
           </div>
           <div className="mt-1.5 h-1.5 bg-blue-100 rounded-full overflow-hidden">
             <div className="h-full bg-blue-500" style={{ width: `${supplyPct}%` }} />
@@ -128,7 +132,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
                   {o.shortId && <span className="font-mono font-bold mr-1" style={{ color: vs.idText }}>{o.shortId}</span>}
                   {o.skuShortLabel || o.product}{o.clientName ? ` ${o.clientName}` : ''}
                 </span>
-                <span className="text-gray-400">{o.qty} kg · {od}</span>
+                <span className="text-gray-400">{kg1(o.qty)} kg · {od}</span>
               </div>
             )
           })}
@@ -139,7 +143,7 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
       {run.laterKg > 0 && (
         <div className="mt-2 pt-2 border-t border-dashed border-gray-200 text-xs text-gray-400 flex justify-between">
           <span>Coming up</span>
-          <span>{run.laterKg} kg</span>
+          <span>{kg1(run.laterKg)} kg</span>
         </div>
       )}
 

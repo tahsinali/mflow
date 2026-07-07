@@ -38,7 +38,7 @@ export default function CompletedRunCard({ run, role, onReopen }: { run: Variety
                 {o.shortId && <span className="font-mono font-bold mr-1" style={{ color: vs.idText }}>{o.shortId}</span>}
                 {o.skuShortLabel || o.product}{o.clientName ? ` ${o.clientName}` : ''}
               </span>
-              <span className="text-gray-400">{o.qty} kg</span>
+              <span className="text-gray-400">{Math.round(o.qty * 10) / 10} kg</span>
             </div>
           ))}
         </div>
