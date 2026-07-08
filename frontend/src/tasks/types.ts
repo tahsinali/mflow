@@ -5,8 +5,7 @@ export interface Task {
   status: string
   sequence: number
   dueDate?: string // backward-scheduled stage due date (ISO); absent on legacy tasks
-  fillMethod?: 'machine' | 'manual' // packer_fill_pouches only — drives fill-skill affinity
-  fillMethodOverridden?: boolean // true once a packer switched the method mid-run
+  fillMethod?: 'machine' | 'manual' // machine vs manual fill (Pack card) — splits the fill-rate benchmark
   rank?: number // server-computed load-time rank (skill affinity → urgency → sequence); lower = higher
   canReopen?: boolean // #2: false for a terminal completed task shown in Completed (no Reopen button)
   releasedAt?: string // set when an owner released this back to the pool — drives the "incomplete task" ribbon

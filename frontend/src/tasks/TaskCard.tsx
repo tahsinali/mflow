@@ -9,7 +9,6 @@ import BatchCodeInfo from './forms/BatchCodeInfo'
 import HelpButton from './HelpButton'
 import { fmtWeight } from '../lib/format'
 import { varietyStyle } from './varietyStyle'
-import FillMethodBadge from './FillMethodBadge'
 import type { Task, TaskAvailability } from './types'
 
 // Batch-code action steps (post-release): the packer/QM need the released code + label details
@@ -360,9 +359,6 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
           )}
           {startErr && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2">{startErr}</p>}
           {completeErr && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-2">{completeErr}</p>}
-          {task.taskType === 'packer_fill_pouches' && (
-            <FillMethodBadge task={task} onSwitched={() => onComplete(task.jobId?._id)} />
-          )}
           {task.status === 'in_progress' && (() => {
             const FormComp = TASK_FORMS[task.taskType]
             if (FormComp) {
