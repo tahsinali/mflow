@@ -58,3 +58,49 @@ test('W4d: a reconciling sealed/carton count raises no alarm', async () => {
   const flag = await SystemFlag.findOne({ orgId, type: 'carton_reconcile_mismatch', 'payload.jobId': String(job._id) }).lean()
   assert.equal(flag, null, 'no alarm when sealed and cartons reconcile')
 })
+
+// #4/#15: completing the Pack card SHORT of target is the precondition for the makeup re-spawn.
+// It must record the gap on the job (shortfallUnits) and raise the production_shortfall alarm that
+// carries the numbers produce-remainder later reads — otherwise the "Produce remainder" button never
+// surfaces and the feature is silently unreachable. (produce-remainder's own test hard-codes the
+// shortfall; this locks the completion → shortfall link that feeds it.)
+test('#15: a short Pack completion records shortfallUnits + raises a production_shortfall alarm', async () => {
+  await connectDB()
+  const orgId = 'co-short-pack'
+  const job = await ProductionJob.create({ orgId, product: 'S', productCategory: 'flour', qty: 100, unit: 'kg', status: 'in_progress',
+    shortId: 'SH1', targetUnits: 100, packSizeGrams: 1000, poNumber: 'PO-SH-1', isTest: false, productionMode: 'in_house', createdBy: 'qa', deliveryDeadline: new Date(Date.now()+864e5) } as any)
+  const pack = await Task.create({ orgId, jobId: job._id, taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 23, status: 'in_progress', assignedTo: 'u1' })
+  // 80 sealed against a target of 100 → 20 short.
+  await PackTally.create({ orgId, jobId: job._id, taskType: 'packer_box_and_carton', count: 80, addedBy: 'u1' } as any)
+
+  await completeTask(String(pack._id), { cartonCount: 8, method: 'pack' }, 'u1', 'U1')
+
+  const updated = await ProductionJob.findById(job._id).lean()
+  assert.equal(updated!.packedUnits, 80, 'packed units = sealed count')
+  assert.equal(updated!.shortfallUnits, 20, 'shortfall = target − packed')
+  assert.equal(updated!.status, 'completed', 'job still completes when short')
+
+  const flag = await SystemFlag.findOne({ orgId, type: 'production_shortfall', 'payload.jobId': String(job._id) }).lean()
+  assert.ok(flag, 'production_shortfall alarm raised')
+  assert.equal(flag!.severity, 'warning', 'some units produced → warning, not critical')
+  assert.equal((flag!.payload as any).shortfallUnits, 20, 'alarm carries the shortfall count')
+  assert.equal((flag!.payload as any).poNumber, 'PO-SH-1', 'alarm carries the PO for the tracker')
+})
+
+test('#15: cartoning with NO units recorded raises a CRITICAL shortfall alarm', async () => {
+  await connectDB()
+  const orgId = 'co-zero-pack'
+  const job = await ProductionJob.create({ orgId, product: 'S', productCategory: 'flour', qty: 100, unit: 'kg', status: 'in_progress',
+    shortId: 'SH2', targetUnits: 100, packSizeGrams: 1000, isTest: false, productionMode: 'in_house', createdBy: 'qa', deliveryDeadline: new Date(Date.now()+864e5) } as any)
+  const pack = await Task.create({ orgId, jobId: job._id, taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 23, status: 'in_progress', assignedTo: 'u1' })
+  // No PackTally rows → zero packed.
+  await completeTask(String(pack._id), { cartonCount: 0, method: 'pack' }, 'u1', 'U1')
+
+  const updated = await ProductionJob.findById(job._id).lean()
+  assert.equal(updated!.packedUnits, 0, 'nothing packed')
+  assert.equal(updated!.shortfallUnits, 100, 'entire target short')
+
+  const flag = await SystemFlag.findOne({ orgId, type: 'production_shortfall', 'payload.jobId': String(job._id) }).lean()
+  assert.ok(flag, 'production_shortfall alarm raised')
+  assert.equal(flag!.severity, 'critical', 'zero units produced → critical')
+})
