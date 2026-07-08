@@ -6,7 +6,7 @@ import {
 
 test('durations: unit basis map', () => {
   assert.equal(unitBasisFor('miller_milling'), 'kg')
-  assert.equal(unitBasisFor('packer_fill_pouches'), 'units')
+  assert.equal(unitBasisFor('packer_box_and_carton'), 'units')
   assert.equal(unitBasisFor('qm_grain_inspection'), 'none')
   assert.equal(unitBasisFor('totally_unknown'), 'none') // default
 })

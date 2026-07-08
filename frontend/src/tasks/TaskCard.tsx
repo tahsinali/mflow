@@ -209,6 +209,8 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
       setCompleteErr(
         code === 'task_blocked_insufficient_material'
           ? 'Blocked — not enough material on hand to pack any units. A supervisor has been alerted; this clears automatically once stock is added.'
+          : code === 'machine_skill_required'
+          ? 'You need the machine-fill skill to complete a machine fill — ask a manager, or uncheck Machine.'
           : "Couldn't complete this task — check your connection.",
       )
     } finally {

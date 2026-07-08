@@ -18,7 +18,8 @@ import { categoriesForTask, leftoverDelta } from './materials'
 import { recordProduction } from './finishedGoods'
 import ProductConfig from '../models/ProductConfig'
 import { drawIntermediateFefo } from './intermediateConsumption'
-import { packsPerCarton, reconcileCartons } from './cartonConfig'
+import { packsPerCarton } from './cartonConfig'
+import { releaseTaskConsumption } from './reopenRelease'
 import { provisionBlendComponents } from './provisionMilling'
 
 const GATING_TASK_TYPES = new Set([
@@ -306,23 +307,31 @@ async function applyCompletionEffects(
       shortfallUnits,
       ...(packSizeGrams ? { packedTotalKg: (packedUnits * packSizeGrams) / 1000 } : {}),
     })
-    // W4d: sealed-pouches vs cartons reconciliation. The card WARNS live; if the packer submits an
-    // unreconciled count anyway, raise an alarm here (server-side, so it's enforced regardless of the
-    // UI). Only meaningful when the pack size has a carton config and cartons were recorded.
+    // Record the fill method the packer chose (machine/manual) for rate observation (the machine
+    // benchmark is faster) — the machine capability was already re-checked in the /complete route.
+    const fm = completionData.fillMethod
+    if (fm === 'machine' || fm === 'manual') {
+      try { await Task.findByIdAndUpdate(task._id, { fillMethod: fm }) } catch (err) { console.error('[fillMethod record]', err) }
+    }
+    // #11: the entered cartons must be able to HOLD all the packets per the carton config. The card
+    // warns live; if submitted under-cartoned anyway, raise the supervisor flag. Skipped when the pack
+    // size has no carton config (the card shows a soft "no config" note instead).
     if (cartonCount > 0 && packedUnits > 0) {
       try {
         const perCarton = await packsPerCarton(task.orgId, packSizeGrams)
-        const rec = reconcileCartons(packedUnits, cartonCount, perCarton)
-        if (rec.status === 'mismatch') {
-          await emitFlag({
-            orgId: task.orgId, type: 'carton_reconcile_mismatch', severity: 'warning',
-            audience: ['supervisor', 'ops_manager', 'plant_manager'], source: 'packing',
-            message: `${job?.get('shortId') ?? 'Job'} — ${packedUnits} sealed vs ${cartonCount} cartons doesn't reconcile (expected ~${rec.expectedCartons} at ${perCarton}/carton). Verify the carton count.`,
-            payload: { jobId: String(task.jobId), packedUnits, cartonCount, perCarton, expectedCartons: rec.expectedCartons },
-            createdBy: userId,
-          })
+        if (perCarton && perCarton > 0) {
+          const needed = Math.ceil(packedUnits / perCarton)
+          if (cartonCount < needed) {
+            await emitFlag({
+              orgId: task.orgId, type: 'carton_reconcile_mismatch', severity: 'warning',
+              audience: ['supervisor', 'ops_manager', 'plant_manager'], source: 'packing',
+              message: `${job?.get('shortId') ?? 'Job'} — ${cartonCount} carton(s) can't hold ${packedUnits} packet(s) at ${perCarton}/carton (needs ${needed}). Verify the carton count.`,
+              payload: { jobId: String(task.jobId), packedUnits, cartonCount, perCarton, needed },
+              createdBy: userId,
+            })
+          }
         }
-      } catch (err) { console.error('[carton reconcile] non-fatal:', err) }
+      } catch (err) { console.error('[carton accommodation] non-fatal:', err) }
     }
     if (shortfallUnits > 0) {
       try {
@@ -733,6 +742,11 @@ async function reopenOneTask(task: TaskDoc, uid: string): Promise<boolean> {
     { $set: { status: 'in_progress', startedAt: now }, $unset: { completedAt: '', durationMinutes: '' } }
   )
   if (!reopened) return false
+
+  // Release what this task consumed (packing materials, flour draw, raw milling) so re-completing it
+  // re-consumes cleanly instead of double-counting. Non-fatal — a release fault can't block the reopen.
+  try { await releaseTaskConsumption(task, uid) }
+  catch (err) { console.error('[releaseTaskConsumption] non-fatal:', err) }
 
   for (const dep of dependents) {
     if (dep.status === 'ready') {

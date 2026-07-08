@@ -16,9 +16,9 @@ beforeAll(async () => { await connectDB() })
 describe('PATCH /users/:id/skills (#21a)', () => {
   it('sets a valid skill set', async () => {
     const u = await mkUser()
-    const res = await as(pm).patch(`/api/users/${u._id}/skills`).send({ skills: ['manual_fill', 'sealing'] })
+    const res = await as(pm).patch(`/api/users/${u._id}/skills`).send({ skills: ['manual_fill', 'machine_fill'] })
     expect(res.status).toBe(200)
-    expect((await User.findById(u._id).lean())!.skills).toEqual(['manual_fill', 'sealing'])
+    expect((await User.findById(u._id).lean())!.skills).toEqual(['manual_fill', 'machine_fill'])
   })
 
   it('allows clearing skills to empty', async () => {
@@ -40,9 +40,9 @@ describe('PATCH /users/:id/skills (#21a)', () => {
   })
 
   it('lists skills in GET /users', async () => {
-    await mkUser({ skills: ['cartoning'] })
+    await mkUser({ skills: ['stickering'] })
     const res = await as(pm).get('/api/users')
     expect(res.status).toBe(200)
-    expect(res.body.some((u: { skills: string[] }) => u.skills?.includes('cartoning'))).toBe(true)
+    expect(res.body.some((u: { skills: string[] }) => u.skills?.includes('stickering'))).toBe(true)
   })
 })

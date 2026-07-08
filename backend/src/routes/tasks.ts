@@ -229,6 +229,14 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
     const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'), task.get('fillMethodOverridden'))
     if (gateErr) return res.status(403).json({ error: gateErr })
+    // #8a: ticking "Machine" on the Pack card's fill step needs the machine_fill capability. The card
+    // itself is open to all packers; only the machine option is gated, re-checked here server-side.
+    if (task.get('taskType') === 'packer_box_and_carton' && req.body?.completionData?.fillMethod === 'machine') {
+      const u = await User.findOne({ firebaseUid: res.locals.uid }).select('skills').lean()
+      if (!(((u?.skills as string[] | undefined) ?? []).includes('machine_fill'))) {
+        return res.status(403).json({ error: 'machine_skill_required' })
+      }
+    }
     // Material capacity gate: a gated packing task with zero capacity and units still owed cannot be
     // completed (the "0 of N" block). Derived live from stock; a stocked task passes straight through.
     const taskType = task.get('taskType') as string

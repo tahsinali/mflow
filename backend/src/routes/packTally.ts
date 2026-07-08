@@ -7,6 +7,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { consumptionDeltas, categoriesForTask } from '../services/materials'
 import PackingMaterial from '../models/PackingMaterial'
 import Task from '../models/Task'
+import { reverseTallyMaterials } from '../services/reopenRelease'
 
 const router = Router()
 
@@ -103,6 +104,10 @@ router.post('/', requireAuth, async (req, res) => {
       if (!allLegal) return res.status(400).json({ error: 'invalid_value' })
     }
 
+    // Persist what this tally consumed so the deduction can be reversed on delete/reopen.
+    const materialsUsed = used.length && allowedCats.length
+      ? used.map((u: any) => ({ materialId: String(u.materialId), qtyPerUnit: Number(u.qtyPerUnit) }))
+      : []
     const tally = await PackTally.create({
       orgId: res.locals.orgId,
       jobId: job._id,
@@ -112,6 +117,7 @@ router.post('/', requireAuth, async (req, res) => {
       unitsPerCarton: fields.unitsPerCarton,
       loggedByName: fields.loggedByName,
       addedBy: res.locals.uid,
+      materialsUsed,
     })
 
     if (used.length && allowedCats.length && tally.count > 0) {
@@ -129,12 +135,14 @@ router.post('/', requireAuth, async (req, res) => {
   }
 })
 
-// Delete a tally entry (packer — correction)
+// Delete a tally entry (packer — correction). Returns the materials this tally consumed to stock.
 router.delete('/:id', requireAuth, async (req, res) => {
   if (!hasRole(res, 'packer')) return res.status(403).json({ error: 'forbidden' })
   try {
     const deleted = await PackTally.findOneAndDelete({ _id: req.params.id, orgId: res.locals.orgId })
     if (!deleted) return res.status(404).json({ error: 'not_found' })
+    try { await reverseTallyMaterials(deleted, res.locals.orgId, res.locals.uid) }
+    catch (e) { console.error('[packtally delete reversal] non-fatal:', e) }
     res.json({ ok: true })
   } catch (err) {
     console.error('[packtally delete]', err)

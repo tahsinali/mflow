@@ -19,6 +19,12 @@ export const canDeactivate = (isSelf: boolean): boolean => !isSelf
 const claimsFor = (roles: string[], orgId: string, displayName: string) =>
   ({ roles, role: primaryRole(roles), orgId, displayName })
 
+// The caller's own skills — any authed user, used e.g. to gate the Machine option on the Pack card.
+router.get('/me/skills', requireAuth, async (_req, res) => {
+  const u = await User.findOne({ firebaseUid: res.locals.uid }).select('skills').lean()
+  res.json({ skills: (u?.skills as string[] | undefined) ?? [] })
+})
+
 router.get('/', requireAuth, async (_req, res) => {
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const users = await User.find({ orgId: res.locals.orgId }).sort({ displayName: 1 })

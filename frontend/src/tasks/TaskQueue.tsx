@@ -154,6 +154,22 @@ export default function TaskQueue() {
   const availableRuns = runEntries.filter(e => e.run.leadTask.status === 'ready')
   const yourRuns = runEntries.filter(e => e.run.leadTask.status === 'in_progress')
 
+  // Runs stack the SAME way as individual cards — no longer pinned above them. Available: newest-ready
+  // first; Your Tasks: most-recently-claimed (startedAt) first, so the card you just opened is on top.
+  const ms = (s?: string) => (s ? Date.parse(s) : 0)
+  const availableEntries = [
+    ...availableRuns.map(e => ({ ts: ms((e.run.leadTask as Task).readyAt),
+      node: <RunRibbon key={`${e.role}-run-${e.run.leadTask._id}`} run={e.run} role={e.role} onClaim={() => claimRun(e.run.leadTask._id, e.run.nearJobIds)} /> })),
+    ...availableTasks.map(t => ({ ts: ms(t.readyAt),
+      node: <IncomingRibbon key={t._id} task={t} onOpen={() => claimTask(t)} onQuickDone={fetchTasks} /> })),
+  ].sort((a, b) => b.ts - a.ts)
+  const yourEntries = [
+    ...yourRuns.map(e => ({ ts: ms((e.run.leadTask as Task).startedAt),
+      node: <VarietyRunCard key={`${e.role}-run-${e.run.leadTask._id}`} run={e.run} role={e.role} onComplete={fetchTasks} onRelease={() => releaseRun(e.run.leadTask._id)} /> })),
+    ...yourTasks.map(t => ({ ts: ms(t.startedAt),
+      node: <TaskCard key={t._id} task={t} onComplete={fetchTasks} onCompletingChange={onCompletingChange} onRelease={() => releaseTask(t._id)} initialExpanded={expandId === t._id} avail={availability[t._id]} /> })),
+  ].sort((a, b) => b.ts - a.ts)
+
   // Completed section: one list newest-completion first — runs (timestamped by their latest task) and
   // individual cards together. Reopen is greyed when a later step already started (see canReopen).
   const taskTs = (t: Task) => (t.completedAt ? Date.parse(t.completedAt) : 0)
@@ -204,45 +220,21 @@ export default function TaskQueue() {
         {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
         {claimErr && <div className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{claimErr}</div>}
 
-        {/* ── AVAILABLE ── the unclaimed pool. Tapping a ribbon claims it (→ Your Tasks). ── */}
+        {/* ── AVAILABLE ── the unclaimed pool. Runs and individual ribbons stack together, newest-ready
+            on top. Tapping a ribbon claims it (→ Your Tasks). ── */}
         {divider('Available Tasks')}
         <div className="space-y-2 min-h-[2.5rem]">
-          {availableRuns.map(e => (
-            <RunRibbon key={`${e.role}-run-${e.run.leadTask._id}`} run={e.run} role={e.role}
-              onClaim={() => claimRun(e.run.leadTask._id, e.run.nearJobIds)} />
-          ))}
-          {availableTasks.map(t => (
-            <IncomingRibbon key={t._id} task={t} onOpen={() => claimTask(t)} onQuickDone={fetchTasks} />
-          ))}
-          {availableTasks.length === 0 && availableRuns.length === 0 && (
+          {availableEntries.map(e => e.node)}
+          {availableEntries.length === 0 && (
             <p className="text-[11px] text-gray-300 text-center py-2.5">No tasks available right now</p>
           )}
         </div>
 
-        {/* ── YOUR TASKS ── claimed + in progress. Each can be released back to the pool. ── */}
+        {/* ── YOUR TASKS ── claimed + in progress, most-recently-opened on top (runs stack the same as
+            cards). Each can be released back to the pool. ── */}
         {divider(`${poss} Tasks`)}
-        {yourRuns.map(e => (
-          <VarietyRunCard key={`${e.role}-run-${e.run.leadTask._id}`} run={e.run} role={e.role}
-            onComplete={fetchTasks} onRelease={() => releaseRun(e.run.leadTask._id)} />
-        ))}
-        {yourTasks.map((task, i) => {
-          const showHeader = task.jobId && task.jobId._id !== yourTasks[i - 1]?.jobId?._id
-          return (
-            <div key={task._id} className="space-y-3">
-              {showHeader && (
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-xs font-semibold text-gray-600">{task.jobId?.skuShortLabel || task.jobId?.product}</span>
-                  {task.jobId?.priority === 'urgent' && (
-                    <span className="text-[10px] font-bold uppercase bg-red-100 text-red-700 rounded-full px-2 py-0.5">Urgent</span>
-                  )}
-                </div>
-              )}
-              <TaskCard task={task} onComplete={fetchTasks} onCompletingChange={onCompletingChange}
-                onRelease={() => releaseTask(task._id)} initialExpanded={expandId === task._id} avail={availability[task._id]} />
-            </div>
-          )
-        })}
-        {yourTasks.length === 0 && yourRuns.length === 0 && (
+        {yourEntries.map(e => e.node)}
+        {yourEntries.length === 0 && (
           <p className="text-[11px] text-gray-300 text-center py-2.5">Nothing in progress — tap a task above to start</p>
         )}
 

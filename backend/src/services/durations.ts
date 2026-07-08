@@ -15,15 +15,17 @@ export const TASK_UNIT_BASIS: Record<string, UnitBasis> = {
   blender_blend_mix: 'kg',   // assembly-blend: mixing scales with output kg
   packer_code_all_pouches: 'units',
   packer_apply_labels: 'units',
-  packer_fill_pouches: 'units',
-  packer_fill_pouches_machine: 'units',
-  packer_seal_pouches: 'units',
   packer_box_and_carton: 'units',
+  packer_box_and_carton_machine: 'units',   // machine-filled Pack card (faster fill benchmark)
 }
 
 // Seeded baselines, calibrated so each volume task ≈ its old flat default at a
 // reference of 1000 kg / 1000 units (~¼ setup, ¾ variable). Fixed tasks keep the
 // old constant as setup with perUnit 0. Tune per-org in the Task Durations UI.
+// Only the task types the CURRENT graph actually creates (flour + repack/outsourced + blend). Dead
+// steps folded/removed over W1–W4 (standalone fill/seal, log-choker, post-run clean, photo review,
+// metal detection, dispatch task, receive-goods) were dropped from this table — in-flight jobs keep
+// their already-stored expectedMinutes, so nothing regresses.
 export const DEFAULT_DURATION_MODEL: Record<string, DurationModel> = {
   qm_grain_inspection:          { setupMinutes: 20, perUnitMinutes: 0 },
   miller_milling:               { setupMinutes: 30, perUnitMinutes: 0.15 },
@@ -31,25 +33,17 @@ export const DEFAULT_DURATION_MODEL: Record<string, DurationModel> = {
   qm_trial_psd_check:           { setupMinutes: 15, perUnitMinutes: 0 },
   siever_sieve_setup:           { setupMinutes: 30, perUnitMinutes: 0 },
   siever_sieve_run:             { setupMinutes: 20, perUnitMinutes: 0.10 },
-  siever_log_choker:            { setupMinutes: 10, perUnitMinutes: 0 },
   qm_flour_moisture_test:       { setupMinutes: 20, perUnitMinutes: 0 },
-  siever_clean_sieve_post_run:  { setupMinutes: 15, perUnitMinutes: 0 },
   qm_release_batch_code:        { setupMinutes: 15, perUnitMinutes: 0 },
   packer_print_sample_pouches:  { setupMinutes: 20, perUnitMinutes: 0 },
-  qm_review_batch_code_photo:   { setupMinutes: 10, perUnitMinutes: 0 },
   packer_code_all_pouches:      { setupMinutes: 10, perUnitMinutes: 0.05 },
   packer_apply_labels:          { setupMinutes: 10, perUnitMinutes: 0.02 },
-  packer_fill_pouches:          { setupMinutes: 20, perUnitMinutes: 0.10 },
-  packer_fill_pouches_machine:  { setupMinutes: 15, perUnitMinutes: 0.04 }, // machine is faster than manual fill
-  packer_seal_pouches:          { setupMinutes: 10, perUnitMinutes: 0.05 },
-  qm_metal_detection:           { setupMinutes: 20, perUnitMinutes: 0 },
   qm_qc_gate_2:                 { setupMinutes: 20, perUnitMinutes: 0 },
-  // W4: merged Fill + Seal + Carton card — estimate combines the three old steps (fill 0.10 + seal
-  // 0.05 + carton 0.03 ≈ 0.18/unit, single setup). Rough; managers can calibrate via the rate config.
-  packer_box_and_carton:        { setupMinutes: 25, perUnitMinutes: 0.18 },
-  dispatcher_dispatch:          { setupMinutes: 30, perUnitMinutes: 0 },
-  inventory_receive_goods:      { setupMinutes: 30, perUnitMinutes: 0 },
   qm_incoming_goods_check:      { setupMinutes: 20, perUnitMinutes: 0 },
+  // Merged Fill + Seal + Carton card. Manual fill combines the three old steps (fill 0.10 + seal 0.05
+  // + carton 0.03 ≈ 0.18/unit); machine fill is faster on the fill portion (0.04 + 0.05 + 0.03 ≈ 0.12).
+  packer_box_and_carton:         { setupMinutes: 25, perUnitMinutes: 0.18 },
+  packer_box_and_carton_machine: { setupMinutes: 20, perUnitMinutes: 0.12 },
 }
 
 const FALLBACK_MODEL: DurationModel = { setupMinutes: 60, perUnitMinutes: 0 }
@@ -58,10 +52,10 @@ export function unitBasisFor(taskType: string): UnitBasis {
   return TASK_UNIT_BASIS[taskType] ?? 'none'
 }
 
-// The duration key for a task. Fill is one task type split by method: a machine fill scales on its
+// The duration key for a task. The Pack card is split by fill method: a machine fill scales on its
 // own (faster) benchmark, everything else keys on its taskType.
 export function benchmarkKeyFor(taskType: string, fillMethod?: 'machine' | 'manual' | null): string {
-  return taskType === 'packer_fill_pouches' && fillMethod === 'machine' ? 'packer_fill_pouches_machine' : taskType
+  return taskType === 'packer_box_and_carton' && fillMethod === 'machine' ? 'packer_box_and_carton_machine' : taskType
 }
 
 // Override (per-org) wins over seeded default over fallback. Volume is ignored for 'none'-basis
