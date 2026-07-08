@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getFinishedGoods, adjustFinishedGoodsLot, type FinishedGoodsLot } from './api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
+import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
@@ -39,13 +40,55 @@ export default function FinishedGoodsStockPage() {
   const totalUnits = items.reduce((s, i) => s + i.onHand, 0)
   const totalValue = items.reduce((s, i) => s + i.value, 0)
 
+  const exportLotsCsv = () => {
+    const csv = toCsv(items, [
+      { header: 'SKU', value: l => l.clientSku ?? '' },
+      { header: 'Product', value: l => l.productLabel ?? '' },
+      { header: 'Grain Variety', value: l => l.grainVariety ?? '' },
+      { header: 'Pack Size (g)', value: l => l.packSizeGrams ?? '' },
+      { header: 'Pack Form', value: l => l.packForm ?? '' },
+      { header: 'Batch Code', value: l => l.batchCode ?? '' },
+      { header: 'Produced', value: l => l.producedQty },
+      { header: 'On-hand', value: l => l.onHand },
+      { header: 'Dispatched', value: l => l.dispatched },
+      { header: 'Expiry Date', value: l => l.expiryDate?.slice(0, 10) ?? '' },
+    ])
+    downloadCsv(`finished-goods-lots-${csvStamp()}.csv`, csv)
+  }
+  // Summary = on-hand rolled up per SKU + pack size (a SKU is a product at one pack size), across its
+  // batch lots. Mirrors the same filtered set the lots export uses.
+  const exportStockCsv = () => {
+    const by = new Map<string, { sku: string; label: string; size: number | null; lots: number; onHand: number; produced: number; dispatched: number }>()
+    for (const l of items) {
+      const key = `${l.clientSku ?? ''}|${l.packSizeGrams ?? ''}`
+      const g = by.get(key) ?? { sku: l.clientSku ?? '', label: l.productLabel ?? '', size: l.packSizeGrams, lots: 0, onHand: 0, produced: 0, dispatched: 0 }
+      g.lots++; g.onHand += l.onHand; g.produced += l.producedQty; g.dispatched += l.dispatched
+      if (!g.label && l.productLabel) g.label = l.productLabel
+      by.set(key, g)
+    }
+    const csv = toCsv([...by.values()], [
+      { header: 'SKU', value: g => g.sku },
+      { header: 'Product', value: g => g.label },
+      { header: 'Pack Size (g)', value: g => g.size ?? '' },
+      { header: 'Lots', value: g => g.lots },
+      { header: 'On-hand', value: g => g.onHand },
+      { header: 'Produced', value: g => g.produced },
+      { header: 'Dispatched', value: g => g.dispatched },
+    ])
+    downloadCsv(`finished-goods-stock-${csvStamp()}.csv`, csv)
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">Finished Goods Stock</h1>
-        <label className="text-xs text-gray-500 flex items-center gap-1">
-          <input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> in-stock only
-        </label>
+        <div className="flex items-center gap-2">
+          <label className="text-xs text-gray-500 flex items-center gap-1">
+            <input type="checkbox" checked={inStock} onChange={e => setInStock(e.target.checked)} /> in-stock only
+          </label>
+          <CsvButton onClick={exportStockCsv} label="Stock CSV" disabled={items.length === 0} />
+          <CsvButton onClick={exportLotsCsv} label="Lots CSV" disabled={items.length === 0} />
+        </div>
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { MaterialCombobox } from './MaterialCombobox'
+import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 
 interface Material {
   _id: string
@@ -171,11 +172,27 @@ export default function MaterialsView() {
 
   if (loading) return <div className="p-4 text-sm text-gray-500">Loading materials…</div>
 
+  const exportCsv = () => {
+    const csv = toCsv(items, [
+      { header: 'Category', value: m => m.category },
+      { header: 'Name', value: m => m.name },
+      { header: 'Size', value: m => m.size ?? '' },
+      { header: 'Product SKU', value: m => m.productSku ?? '' },
+      { header: 'Unit', value: m => m.unit },
+      { header: 'On-hand', value: m => m.onHand },
+      { header: 'Status', value: m => m.status },
+    ])
+    downloadCsv(`packing-materials-stock-${csvStamp()}.csv`, csv)
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">Packing Materials</h1>
-        {isInv && <a href="/materials/config" className="text-sm text-blue-600">+ Config</a>}
+        <div className="flex items-center gap-2">
+          <CsvButton onClick={exportCsv} disabled={items.length === 0} />
+          {isInv && <a href="/materials/config" className="text-sm text-blue-600">+ Config</a>}
+        </div>
       </div>
       <a href={isInv ? '/admin' : '/tasks'} className="text-sm text-blue-600">← Back</a>
 

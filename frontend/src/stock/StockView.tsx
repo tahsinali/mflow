@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getStock, addAdjustment, getFlags, resolveFlag, type StockResponse, type StockFlag } from './api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
+import { toCsv, downloadCsv, csvStamp, kg2, CsvButton } from '../lib/csv'
 
 export default function StockView() {
   const [data, setData] = useState<StockResponse | null>(null)
@@ -26,6 +27,18 @@ export default function StockView() {
     catch { setErr("Couldn't save — check your permissions.") }
   }
 
+  const exportCsv = () => {
+    if (!data) return
+    const rows = Object.keys(data.stock).sort().map(v => ({ v, s: data.stock[v], p: data.projection[v] }))
+    const csv = toCsv(rows, [
+      { header: 'Grain Variety', value: r => r.v },
+      { header: 'On-hand (kg)', value: r => kg2(r.s.onHand) },
+      { header: 'QC-passed on-hand (kg)', value: r => kg2(r.s.qcPassedOnHand) },
+      { header: 'Shortfall Day', value: r => r.p?.shortfallDay ?? '' },
+    ])
+    downloadCsv(`intermediate-goods-stock-${csvStamp()}.csv`, csv)
+  }
+
   if (!data) return <div className="p-4 text-sm text-gray-500">Loading stock…</div>
   const varieties = Object.keys(data.stock).sort()
 
@@ -33,7 +46,10 @@ export default function StockView() {
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">Intermediate-Goods Stock</h1>
-        <span className="text-xs text-gray-400">horizon {data.horizonDays}d</span>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-gray-400">horizon {data.horizonDays}d</span>
+          <CsvButton onClick={exportCsv} disabled={varieties.length === 0} />
+        </div>
       </div>
 
       {flags.length > 0 && (

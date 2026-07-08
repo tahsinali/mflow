@@ -4,6 +4,7 @@ import {
   type RawMaterialStock, type GrainLot, type StockStatus, type LotStatus, type Vendor,
 } from './api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
+import { toCsv, downloadCsv, csvStamp, kg2, CsvButton } from '../lib/csv'
 
 function StatusPill({ status }: { status: StockStatus }) {
   const map: Record<StockStatus, string> = {
@@ -89,9 +90,41 @@ export default function RawMaterialsStockPage() {
     }
   }
 
+  const exportStockCsv = () => {
+    const csv = toCsv(materials, [
+      { header: 'Name', value: m => m.name },
+      { header: 'Variety', value: m => m.varietyKey },
+      { header: 'Category', value: m => m.category },
+      { header: 'Unit', value: m => m.unit },
+      { header: 'On-hand', value: m => kg2(m.onHand) },
+      { header: 'Status', value: m => m.status },
+    ])
+    downloadCsv(`raw-materials-stock-${csvStamp()}.csv`, csv)
+  }
+  const exportLotsCsv = () => {
+    const csv = toCsv(lots, [
+      { header: 'Lot ID', value: l => l.lotId },
+      { header: 'Material', value: l => l.materialName },
+      { header: 'Variety', value: l => l.varietyKey ?? '' },
+      { header: 'Qty Received', value: l => kg2(l.qtyReceived) },
+      { header: 'Remaining', value: l => kg2(l.remaining) },
+      { header: 'Status', value: l => l.status },
+      { header: 'Supplier Batch Ref', value: l => l.supplierBatchRef ?? '' },
+      { header: 'QC Result', value: l => l.qc?.result ?? '' },
+      { header: 'Received', value: l => l.receivedAt?.slice(0, 10) ?? '' },
+    ])
+    downloadCsv(`raw-materials-lots-${csvStamp()}.csv`, csv)
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <h1 className="font-semibold text-gray-900">Raw Materials Stock</h1>
+      <div className="flex justify-between items-baseline">
+        <h1 className="font-semibold text-gray-900">Raw Materials Stock</h1>
+        <div className="flex items-center gap-2">
+          <CsvButton onClick={exportStockCsv} label="Stock CSV" disabled={materials.length === 0} />
+          <CsvButton onClick={exportLotsCsv} label="Lots CSV" disabled={lots.length === 0} />
+        </div>
+      </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
