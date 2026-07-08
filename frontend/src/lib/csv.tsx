@@ -9,8 +9,13 @@ export type CsvCol<T> = { header: string; value: (row: T) => string | number | n
 // RFC-4180-ish: quote any field containing a comma, quote, or newline; double embedded quotes. CRLF
 // line breaks + a UTF-8 BOM (added at download) so Excel opens it cleanly.
 export function toCsv<T>(rows: T[], cols: CsvCol<T>[]): string {
-  const esc = (v: unknown) => {
-    const s = v == null ? '' : String(v)
+  const esc = (v: string | number | null | undefined) => {
+    let s = v == null ? '' : String(v)
+    // CSV formula-injection guard: a spreadsheet runs a cell that starts with = + - @ (or a tab/CR) as
+    // a formula, so an attacker-controlled field (a material name, SKU, batch ref…) could exfiltrate or
+    // execute on open. Only string cells can carry such a payload — numbers are safe and guarding them
+    // would turn a negative on-hand into text — so neutralize just those with a leading single quote.
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   }
   const lines = [cols.map(c => esc(c.header)).join(',')]
