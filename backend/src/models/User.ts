@@ -8,7 +8,7 @@ const UserSchema = new mongoose.Schema({
   roles: {
     type: [String],
     enum: ['plant_manager','ops_manager','quality_manager','supervisor',
-           'inventory_manager','miller','siever','packer','dispatcher'],
+           'inventory_manager','miller','siever','packer'],
     required: true,
     validate: { validator: (v: string[]) => Array.isArray(v) && v.length > 0, message: 'at least one role' },
   },

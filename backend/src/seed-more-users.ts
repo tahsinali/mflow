@@ -23,7 +23,6 @@ async function seed() {
     { email: 'inventory@millstory.in', displayName: 'Inventory', role: 'inventory_manager' },
     { email: 'siever@millstory.in', displayName: 'Siever', role: 'siever' },
     { email: 'packer@millstory.in', displayName: 'Packer', role: 'packer' },
-    { email: 'dispatcher@millstory.in', displayName: 'Dispatcher', role: 'dispatcher' },
   ] as const
 
   for (const u of users) {

@@ -3,7 +3,7 @@ import Truck from '../models/Truck'
 import { requireAuth, hasRole } from '../middleware/auth'
 
 const router = Router()
-const CAN_ADD = ['packer', 'dispatcher', 'supervisor', 'ops_manager', 'plant_manager']
+const CAN_ADD = ['supervisor', 'ops_manager', 'plant_manager']
 
 // List active trucks (any authenticated user — used for the dispatch dropdown)
 router.get('/', requireAuth, async (req, res) => {

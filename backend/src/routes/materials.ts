@@ -239,7 +239,7 @@ router.post('/scrap', requireAuth, async (req, res) => {
 // POST /materials/:id/flag-low — any authenticated staff can flag a material as low.
 const ALL_STAFF_ROLES = [
   'plant_manager', 'ops_manager', 'quality_manager', 'supervisor',
-  'miller', 'inventory_manager', 'siever', 'packer', 'dispatcher',
+  'miller', 'inventory_manager', 'siever', 'packer',
 ]
 router.post('/:id/flag-low', requireAuth, async (req, res) => {
   if (!ALL_STAFF_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })

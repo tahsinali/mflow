@@ -4,7 +4,7 @@ import { auth } from '../firebase'
 import { primaryRole } from './roles'
 
 export type Role = 'plant_manager' | 'ops_manager' | 'quality_manager' | 'supervisor' |
-            'inventory_manager' | 'miller' | 'siever' | 'packer' | 'dispatcher'
+            'inventory_manager' | 'miller' | 'siever' | 'packer'
 
 interface AuthUser {
   uid: string

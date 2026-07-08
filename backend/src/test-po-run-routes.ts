@@ -114,7 +114,7 @@ describe('PO run — add another PO at upload (#run)', () => {
         { poNumber: 'SB', clientGstin: NOICE, units: 60 },
       ],
     })
-    const res = await as({ roles: ['dispatcher'], orgId: org, uid: 'u-d' }).post('/api/challans/split').send({ jobIds: [String(job._id)] })
+    const res = await as({ roles: ['supervisor'], orgId: org, uid: 'u-d' }).post('/api/challans/split').send({ jobIds: [String(job._id)] })
     expect(res.status).toBe(200)
     expect(res.body.challans).toHaveLength(2)
     const byPo = Object.fromEntries((res.body.challans as any[]).map(c => [c.poNumbers[0], c]))
@@ -133,7 +133,7 @@ describe('PO run — add another PO at upload (#run)', () => {
         { poNumber: 'CB', clientGstin: NOICE, units: 60 },
       ],
     })
-    const res = await as({ roles: ['dispatcher'], orgId: org, uid: 'u-d' }).post('/api/challans').send({ jobIds: [String(job._id)] })
+    const res = await as({ roles: ['supervisor'], orgId: org, uid: 'u-d' }).post('/api/challans').send({ jobIds: [String(job._id)] })
     expect(res.status).toBe(200)
     expect(new Set(res.body.poNumbers)).toEqual(new Set(['CA', 'CB']))
   })

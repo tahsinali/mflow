@@ -12,7 +12,7 @@ test('flags pure-function assertions', () => {
   assert.equal(flagVisibleToRole(['packer'], 'siever'), false)
 
   // …or if the flag is broadcast to 'common' (the floor PA).
-  assert.equal(flagVisibleToRole(['common'], 'dispatcher'), true)
+  assert.equal(flagVisibleToRole(['common'], 'supervisor'), true)
   assert.equal(flagVisibleToRole(['common'], 'miller'), true)
 
   // Empty audience → only managers see it.

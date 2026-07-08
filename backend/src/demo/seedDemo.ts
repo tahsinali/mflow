@@ -17,7 +17,7 @@ export const DEMO_ORG = 'millstory-demo'
 export const DEMO_EMAIL = 'demo@millstory.in'
 export const DEMO_ROLES = [
   'plant_manager', 'ops_manager', 'quality_manager', 'supervisor',
-  'inventory_manager', 'miller', 'siever', 'packer', 'dispatcher',
+  'inventory_manager', 'miller', 'siever', 'packer',
 ]
 
 export async function seedDemoOrg() {

@@ -13,7 +13,7 @@ const ORG_A = 'org-a'
 const ORG_B = 'org-b'
 const millerA = { roles: ['miller'], orgId: ORG_A, uid: 'miller-a' }
 const packerA = { roles: ['packer'], orgId: ORG_A, uid: 'packer-a' }
-const dispatcherA = { roles: ['dispatcher'], orgId: ORG_A, uid: 'dispatcher-a' }
+const supervisorA = { roles: ['supervisor'], orgId: ORG_A, uid: 'supervisor-a' }
 
 beforeAll(async () => {
   await connectDB()
@@ -60,10 +60,16 @@ describe('task routes — role gating on start AND complete', () => {
     expect(reloaded!.status).toBe('in_progress') // not completed by the wrong role
   })
 
-  it('lets a packer claim a dispatcher_dispatch task (cross-role dispatch rule)', async () => {
+  it('lets a supervisor claim a legacy dispatcher_dispatch task (dispatch is supervisor/manager after role retirement)', async () => {
+    const t = await makeTask(ORG_A, { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' })
+    const res = await as(supervisorA).post(`/api/tasks/${t._id}/start`)
+    expect(res.status).toBe(200)
+  })
+
+  it('no longer lets a packer claim a dispatcher_dispatch task (dispatch off packers)', async () => {
     const t = await makeTask(ORG_A, { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' })
     const res = await as(packerA).post(`/api/tasks/${t._id}/start`)
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(403)
   })
 })
 

@@ -15,8 +15,9 @@ const MATERIAL_GATED = new Set(['packer_fill_pouches', 'packer_code_all_pouches'
 
 const router = Router()
 
-// Dispatch is claimable by either packer or dispatcher (the packing team also dispatches).
-const DISPATCH_ROLES = ['packer', 'dispatcher']
+// Dispatch (legacy dispatcher_dispatch task) is handled by supervisors + managers — the dispatcher
+// role was retired and dispatch moved to the page-based Prepare Dispatch / Review / History flow.
+const DISPATCH_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
 
 // Attach each populated job's curated SKU short label (ClientSkuMapping.shortLabel, keyed by
 // clientSku) so task cards can show a concise name instead of the long `product` string.

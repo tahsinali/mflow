@@ -6,6 +6,8 @@ const TaskSchema = new mongoose.Schema({
   taskType: { type: String, required: true },
   roleRequired: {
     type: String,
+    // 'dispatcher' retained here (unlike User.roles): the retired dispatcher role still labels legacy
+    // dispatcher_dispatch task rows, and dispatch access is granted via the cross-role rule in canDoTask.
     enum: ['plant_manager','ops_manager','quality_manager','supervisor',
            'inventory_manager','miller','siever','packer','dispatcher'],
     required: true

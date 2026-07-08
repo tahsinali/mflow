@@ -14,7 +14,7 @@ test('user roles: primaryRole, hasRole, makeLocals, gate, canDoTask, guardrails'
   assert.equal(primaryRole(['miller', 'plant_manager', 'packer']), 'plant_manager', 'plant_manager wins')
   assert.equal(primaryRole(['siever', 'miller']), 'miller', 'miller outranks siever')
   assert.equal(primaryRole([]), '', 'empty → empty string')
-  assert.equal(ROLES.length, 9, 'nine roles')
+  assert.equal(ROLES.length, 8, 'eight roles (dispatcher retired)')
 
   // hasRole + makeLocals
   const single = makeLocals({ roles: undefined, role: 'miller' } as any)
@@ -51,7 +51,8 @@ test('user roles: primaryRole, hasRole, makeLocals, gate, canDoTask, guardrails'
   // canDoTask (imported at top of file)
   assert.equal(canDoTask(['miller'], { roleRequired: 'packer', taskType: 'packer_fill_pouches' }), false, 'miller can\'t pack')
   assert.equal(canDoTask(['miller', 'packer'], { roleRequired: 'packer', taskType: 'packer_fill_pouches' }), true, 'miller+packer can pack')
-  assert.equal(canDoTask(['packer'], { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' }), true, 'packer can dispatch')
+  assert.equal(canDoTask(['supervisor'], { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' }), true, 'supervisor can dispatch')
+  assert.equal(canDoTask(['packer'], { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' }), false, 'packer can no longer dispatch (role retired)')
   assert.equal(canDoTask(['siever'], { roleRequired: 'dispatcher', taskType: 'dispatcher_dispatch' }), false, 'siever can\'t dispatch')
 
   // guardrails
