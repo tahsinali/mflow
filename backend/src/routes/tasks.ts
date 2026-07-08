@@ -75,8 +75,9 @@ router.get('/availability', requireAuth, async (req, res) => {
   const tasks = await Task.find({
     _id: { $in: ids }, orgId: res.locals.orgId,
     // W4: the terminal Pack card (packer_box_and_carton) is the merged fill/seal/carton flour-draw
-    // step for new-graph jobs, so it reports live flour+packing capacity here too.
-    taskType: { $in: [...MATERIAL_GATED, 'packer_box_and_carton', 'blender_blend_mix'] },
+    // step for new-graph jobs, so it reports live flour+packing capacity here too. packer_apply_labels
+    // has no material gate, but it's probed so the card can show its done/target running count.
+    taskType: { $in: [...MATERIAL_GATED, 'packer_box_and_carton', 'packer_apply_labels', 'blender_blend_mix'] },
   }).select('jobId taskType').lean()
   const jobIds = [...new Set(tasks.map(t => String(t.jobId)))]
   const jobs = jobIds.length
@@ -173,7 +174,11 @@ router.get('/reopenable', requireAuth, async (req, res) => {
     if (SIEVER_NON_RUN_STEPS.has(t.taskType)) continue   // only the Sieve Run is siever-reopenable
     const jobStatus = job.status ?? ''
     const inFlight = ['pending', 'in_progress'].includes(jobStatus)
-    const terminalCompleted = t.taskType === 'packer_box_and_carton' && jobStatus === 'completed'
+    // On a finished job, keep the two last-stage steps visible in Completed for orientation: the
+    // terminal Pack card AND the QC Gate (which runs after Pack marks the job completed — without this
+    // it fell out of the section entirely). Neither is reopenable from here.
+    const jobDone = ['completed', 'dispatched'].includes(jobStatus)
+    const terminalCompleted = jobDone && (t.taskType === 'packer_box_and_carton' || t.taskType === 'qm_qc_gate_2')
     if (!inFlight && !terminalCompleted) continue
     // Keep every completed step of an in-flight job in the Completed section (orientation — the worker
     // sees what they've already done), even once its next step has begun. Only the ones whose downstream

@@ -114,7 +114,7 @@ export function streamTracePdf(res: Response, t: TraceResult): void {
   t.subLots.forEach((s: any) => {
     pageBreak(doc)
     doc.fontSize(7.5).font('Helvetica').fillColor('#333')
-      .text(`#${D(s.index)}  ·  ${D(s.drumCount)} drum(s)  ·  quality: ${D(s.quality)}  ·  ${pretty(s.status)}${s.notes ? `  ·  ${s.notes}` : ''}`, L, doc.y, { width: W })
+      .text(`#${D(s.index)}  ·  ${s.kg != null ? `${D(s.kg)} kg` : `${D(s.drumCount)} drum(s)`}  ·  quality: ${D(s.quality)}  ·  ${pretty(s.status)}${s.notes ? `  ·  ${s.notes}` : ''}`, L, doc.y, { width: W })
     doc.fillColor('#000')
   })
 

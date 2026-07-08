@@ -19,7 +19,7 @@ const BATCH_CODE_STEPS = new Set([
 ])
 
 export const TASK_DISPLAY: Record<string, string> = {
-  qm_grain_inspection: 'Grain Inspection',
+  qm_grain_inspection: 'Grain Lot Assignment',
   inventory_receive_goods: 'Receive Goods',
   qm_incoming_goods_check: 'Incoming Goods Inspection',
   miller_milling: 'Milling',
@@ -39,13 +39,13 @@ export const TASK_DISPLAY: Record<string, string> = {
   qm_release_batch_code: 'Release Batch Code',
   packer_print_sample_pouches: 'Ask QM to verify Batch Code',
   qm_review_batch_code_photo: 'Review Batch Code Photo',
-  packer_code_all_pouches: 'Apply Batch Code',
-  packer_apply_labels: 'Apply Labels',
+  packer_code_all_pouches: 'Batch Coding',
+  packer_apply_labels: 'Apply Stickers',
   packer_fill_pouches: 'Fill Pouches/Jars',
   packer_seal_pouches: 'Seal Pouches',
   qm_metal_detection: 'Metal Detection',  // legacy: only on in-flight jobs created before the QC-Gate merge
   qm_qc_gate_2: 'QC Gate',  // #8: renamed from "QC Gate 2"; now also covers metal detection (#7)
-  packer_box_and_carton: 'Box & Carton',
+  packer_box_and_carton: 'Pack & Carton',
   dispatcher_dispatch: 'Dispatch',
 }
 
@@ -107,9 +107,15 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
-  // Box & Carton is the terminal production step (WS-2 #10): on completion, prompt the floor to get
-  // the Challan from the supervisor (dispatch is the Challan action) alongside the standard dwell.
-  const isTerminal = task.taskType === 'packer_box_and_carton'
+  // QC Gate is the last step in the workflow (it runs after Pack marks the job complete), so its
+  // completion is where we prompt the floor to get the Challan from the supervisor to dispatch.
+  const showChallanHandoff = task.taskType === 'qm_qc_gate_2'
+  // Distinct POs on this job (consolidated jobs carry several), shown on the card's second line.
+  const poText = (() => {
+    const allocs = (task.jobId as any)?.sourceAllocations as { poNumber?: string }[] | undefined
+    const nums = [...new Set((allocs ?? []).map(a => a?.poNumber).filter(Boolean) as string[])]
+    return nums.length ? nums.join(' + ') : (task.jobId?.poNumber ?? '')
+  })()
 
   const job = task.jobId
   const vs = varietyStyle(job?.grainVariety)
@@ -227,20 +233,21 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
     }}>
       {phase !== 'idle' && (
         <div className="mb-1">
-          <p className="text-sm font-extrabold text-blue-700">Task Completed ✓</p>
-          <p className="text-xs font-medium text-blue-800 mt-0.5">It will be moved to the end of your list</p>
-          {isTerminal && <p className="text-sm font-semibold text-blue-800 mt-1">Ask your supervisor for the Challan to dispatch</p>}
+          <p className="text-sm font-extrabold text-blue-700">Hurray! Task Complete. 🎉</p>
+          {showChallanHandoff && <p className="text-sm font-semibold text-blue-800 mt-1">Ask your supervisor for the Challan to dispatch</p>}
         </div>
       )}
       <div className={`flex items-start justify-between ${reopenable ? '' : 'cursor-pointer'}`}
         onClick={() => { if (!reopenable) setExpanded(!expanded) }}>
         <div>
-          <div className="flex items-center gap-2 mb-0.5">
+          {/* Line 1: short code + task name. Line 2: SKU + PO(s). Then the target pill. */}
+          <div className="flex items-center gap-2 mb-0.5 flex-wrap">
             {job?.shortId && (
               <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{job.shortId}</span>
             )}
-            <span className="text-xs text-gray-400">{job?.skuShortLabel || product}{job?.poNumber ? ` · ${job.poNumber}` : ''}</span>
+            <span className="font-semibold text-gray-900">{displayName}</span>
           </div>
+          <p className="text-xs text-gray-400 mb-1">{job?.skuShortLabel || product}{poText ? ` · ${poText}` : ''}</p>
           {dispatchBy && (
             <p className="text-[11px] font-semibold text-gray-600 mb-0.5">🚚 Ship by {fmtDate(dispatchBy)}</p>
           )}
@@ -251,7 +258,6 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
               {targetContext && <span className="text-xs font-normal text-gray-500">· {targetContext}</span>}
             </span>
           )}
-          <p className="font-semibold text-gray-900 mt-0.5">{displayName}</p>
           {job?.rushClamped && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-red-600 text-white">RUSH</span>
           )}
@@ -296,8 +302,8 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
               {task.completedAt && (
                 <p className="text-[11px] text-gray-500 mt-0.5">Completed {fmtDateTime(task.completedAt)}</p>
               )}
-              {/* #2: terminal cartoning lands here like any task; the challan handoff is a trimmed line. */}
-              {isTerminal && (
+              {/* Challan handoff shows on the last step (QC Gate), not the Pack card. */}
+              {showChallanHandoff && (
                 <p className="text-[11px] font-medium text-blue-800 mt-1">→ Hand to supervisor for the Challan</p>
               )}
             </>

@@ -38,6 +38,7 @@ export function splitBlend(
 }
 
 import RawMaterialLedger from '../models/RawMaterialLedger'
+import { subLotKg } from './subLotKg'
 import GrainLot from '../models/GrainLot'
 import RawMaterial from '../models/RawMaterial'
 import ProductConfig from '../models/ProductConfig'
@@ -275,8 +276,8 @@ export async function consumeBlend(orgId: string, jobId: string, userId: string)
   const recipe = cfg.blendRecipe ?? []
   const kgPerDrum = Number(cfg.kgPerDrum) || 0
 
-  const subs = await SubLot.find({ orgId, jobId }).select('drumCount').lean()
-  const outputKg = subs.reduce((s, sl) => s + (Number(sl.drumCount) || 0) * kgPerDrum, 0)
+  const subs = await SubLot.find({ orgId, jobId }).select('drumCount kg').lean()
+  const outputKg = subs.reduce((s, sl) => s + subLotKg(sl.kg, sl.drumCount, kgPerDrum), 0)
   if (outputKg <= 0) return
 
   for (const c of recipe) {

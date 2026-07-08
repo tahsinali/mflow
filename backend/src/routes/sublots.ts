@@ -8,14 +8,14 @@ import { requireAuth, hasRole } from '../middleware/auth'
 const router = Router()
 const QUALITIES = ['normal', 'coarse', 'fine']
 
-function validate(body: unknown): { drumCount: number; quality: 'normal' | 'coarse' | 'fine'; notes: string } | null {
+function validate(body: unknown): { kg: number; quality: 'normal' | 'coarse' | 'fine'; notes: string } | null {
   const b = (body ?? {}) as Record<string, unknown>
-  const drumCount = Number(b.drumCount)
+  const kg = Number(b.kg)
   const quality = String(b.quality)
   const notes = typeof b.notes === 'string' ? b.notes.trim() : ''
-  if (!Number.isFinite(drumCount) || drumCount <= 0) return null
+  if (!Number.isFinite(kg) || kg <= 0) return null
   if (!QUALITIES.includes(quality)) return null
-  return { drumCount, quality: quality as 'normal' | 'coarse' | 'fine', notes }
+  return { kg, quality: quality as 'normal' | 'coarse' | 'fine', notes }
 }
 
 // List sub-lots for a job
@@ -40,7 +40,7 @@ router.post('/', requireAuth, async (req, res) => {
     const count = await SubLot.countDocuments({ orgId: res.locals.orgId, jobId: job._id })
     const lot = await SubLot.create({
       orgId: res.locals.orgId, jobId: job._id, index: count + 1,
-      drumCount: fields.drumCount, quality: fields.quality, notes: fields.notes,
+      kg: fields.kg, quality: fields.quality, notes: fields.notes,
       status: 'pending', createdBy: res.locals.uid,
     })
     res.json(lot)
@@ -65,7 +65,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
     if (subLot.status !== 'pending') return res.status(404).json({ error: 'not_found_or_locked' })
     const updated = await SubLot.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId, status: 'pending' },
-      { $set: { drumCount: fields.drumCount, quality: fields.quality, notes: fields.notes } },
+      { $set: { kg: fields.kg, quality: fields.quality, notes: fields.notes } },
       { new: true }
     )
     if (!updated) return res.status(404).json({ error: 'not_found_or_locked' })

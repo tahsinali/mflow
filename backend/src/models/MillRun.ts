@@ -1,8 +1,9 @@
 import mongoose from 'mongoose'
 
 const HopperLoadSchema = new mongoose.Schema({
-  sacks: { type: Number, required: true },
-  kgPerSack: { type: Number, required: true },
+  // The miller now enters kg directly; sacks/kgPerSack are legacy (kept for old runs that stored them).
+  sacks: { type: Number },
+  kgPerSack: { type: Number },
   kg: { type: Number, required: true },
   at: { type: Date, default: Date.now },
 }, { _id: false })

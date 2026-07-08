@@ -40,10 +40,11 @@ test('milling-only job flips to completed when its last task finishes (no box_an
   const tasks = await Task.find({ orgId, jobId: job._id })
   assert.equal(tasks.length, millingOnlyWorkflow.length)
 
-  // Pick the terminal task in the dependency chain (siever_clean_sieve_post_run) and mark every
+  // Pick the terminal task in the dependency chain (#1: the moisture gate — post-run clean is folded
+  // into the sieve run card, so the Intermediate Goods QC is now the sieving-track leaf) and mark every
   // other task 'done' directly — mirrors the graph's real end-state without threading every task
   // through completeTask's role/gating machinery, which isn't what this branch is testing.
-  const lastType = 'siever_clean_sieve_post_run'
+  const lastType = 'qm_flour_moisture_test'
   const last = tasks.find(t => t.get('taskType') === lastType)!
   await Task.updateMany(
     { orgId, jobId: job._id, taskType: { $ne: lastType } },

@@ -4,7 +4,7 @@ import { useAuth } from '../../auth/AuthContext'
 import { apiGet, apiPost, apiPatch, apiDelete } from '../../api/client'
 import { startMillTimerNode, stopMillTimerNode } from '../../miller/useMillTimer'
 
-interface HopperLoad { sacks: number; kgPerSack: number; kg: number }
+interface HopperLoad { sacks?: number; kgPerSack?: number; kg: number }
 interface MillRun {
   _id: string
   millNumber: number
@@ -27,8 +27,7 @@ export default function MillingHostForm({ task, onSubmit, loading, targetOverrid
   const [busy, setBusy] = useState(false)
   const [coarseness, setCoarseness] = useState<Record<string, string>>({})
   const [rpm, setRpm] = useState<Record<string, number | ''>>({})
-  const [sacks, setSacks] = useState<Record<string, number | ''>>({})
-  const [kgPerSack, setKgPerSack] = useState<Record<string, number | ''>>({})
+  const [hopperKg, setHopperKg] = useState<Record<string, number | ''>>({})
   const [yieldPct, setYieldPct] = useState(0.92)   // configured extraction yield for this variety
 
   const load = () => {
@@ -109,10 +108,10 @@ export default function MillingHostForm({ task, onSubmit, loading, targetOverrid
     catch (e) { console.error(e) } finally { setBusy(false) }
   }
   const addLoad = async (r: MillRun) => {
-    const s = sacks[r._id], k = kgPerSack[r._id] ?? 30
-    if (!s || !k) return
+    const kg = hopperKg[r._id]
+    if (!kg || Number(kg) <= 0) return
     setBusy(true)
-    try { await apiPost(`/mill-runs/${r._id}/loads`, { sacks: Number(s), kgPerSack: Number(k) }); setSacks(p => ({ ...p, [r._id]: '' })); load() }
+    try { await apiPost(`/mill-runs/${r._id}/loads`, { kg: Number(kg) }); setHopperKg(p => ({ ...p, [r._id]: '' })); load() }
     catch (e) { console.error(e) } finally { setBusy(false) }
   }
   const remove = async (id: string) => {
@@ -208,20 +207,15 @@ export default function MillingHostForm({ task, onSubmit, loading, targetOverrid
           {r.status === 'running' && (
             <div className="space-y-2">
               <p className="text-xs font-medium text-gray-600">Load grain into the hopper</p>
-              <div className="flex gap-2">
-                <input type="number" placeholder="sacks" value={sacks[r._id] ?? ''}
-                  onChange={e => setSacks(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
-                  className="w-1/2 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-                <input type="number" placeholder="kg/sack" value={kgPerSack[r._id] ?? 30}
-                  onChange={e => setKgPerSack(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
-                  className="w-1/2 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-              </div>
+              <input type="number" step="0.1" min="0" placeholder="kg loaded" value={hopperKg[r._id] ?? ''}
+                onChange={e => setHopperKg(p => ({ ...p, [r._id]: e.target.value === '' ? '' : Number(e.target.value) }))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
               <button disabled={busy} onClick={() => addLoad(r)} className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">Add to hopper</button>
               {r.hopperLoads.length > 0 ? (
                 <div className="rounded-lg bg-gray-50 border border-gray-100 p-2 space-y-0.5">
                   {r.hopperLoads.map((l, i) => (
                     <p key={i} className="text-xs text-gray-600 flex justify-between">
-                      <span>✓ Load {i + 1}: {l.sacks} × {l.kgPerSack} kg</span><span>{l.kg} kg</span>
+                      <span>✓ Load {i + 1}{l.sacks ? `: ${l.sacks} × ${l.kgPerSack} kg` : ''}</span><span>{l.kg} kg</span>
                     </p>
                   ))}
                   <p className="text-xs font-medium text-gray-800 flex justify-between border-t border-gray-200 pt-1">

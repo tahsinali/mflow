@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet, apiPost, apiPatch, apiDelete } from '../../api/client'
+import ChecklistField from '../fields/ChecklistField'
+
+// #1: the post-run sieve clean is folded into this card as checkboxes — it's no longer a separate task.
+const CLEAN_ITEMS = ['Sieve body wiped down', 'Mesh brushed clean', 'Collection tray cleared']
 
 interface SubLot {
   _id: string
   index: number
-  drumCount: number
+  kg?: number          // sievers enter kg directly now
+  drumCount?: number   // legacy lots
   quality: 'normal' | 'coarse' | 'fine'
   notes: string
   status: string
@@ -16,34 +21,38 @@ const QUALITIES: Array<'normal' | 'coarse' | 'fine'> = ['normal', 'coarse', 'fin
 export default function SieveRunForm({ task, onSubmit, loading, targetOverride }: TaskFormProps) {
   const productKey = task.jobId?.grainVariety ?? ''
   const jobId = task.jobId?._id ?? ''
-  const [lotSize, setLotSize] = useState(2)
-  const [kgPerDrum, setKgPerDrum] = useState(0)
+  const [kgPerDrum, setKgPerDrum] = useState(0)   // legacy fallback for old drum-count lots
   const [lots, setLots] = useState<SubLot[]>([])
   const [editing, setEditing] = useState<string | null>(null) // sub-lot _id, or 'new', or null
-  const [drumCount, setDrumCount] = useState<number | ''>('')
+  const [kg, setKg] = useState<number | ''>('')   // kg in the sub-lot being added/edited
+  // kg a sub-lot represents: entered kg, else legacy drums × kg/drum.
+  const lotKg = (l: SubLot) => l.kg ?? ((l.drumCount ?? 0) * kgPerDrum)
   const [quality, setQuality] = useState<'normal' | 'coarse' | 'fine'>('normal')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   // W1: choker (byproduct) output is logged on the run card now (the separate Log Choker task was folded in).
   const [chokerKg, setChokerKg] = useState<number | ''>('')
+  // #1: post-run sieve clean, folded in from the (now removed) standalone clean card.
+  const [cleanChecks, setCleanChecks] = useState<Record<string, boolean>>({})
+  const [skipClean, setSkipClean] = useState(false)
 
   const loadLots = () => { if (jobId) apiGet<SubLot[]>(`/sublots?jobId=${jobId}`).then(setLots).catch(() => {}) }
   useEffect(() => {
-    if (productKey) apiGet<{ lotSizeDrums?: number; kgPerDrum?: number }>(`/product-config/${productKey}`)
-      .then(c => { setLotSize(c.lotSizeDrums ?? 2); setKgPerDrum(c.kgPerDrum ?? 0) }).catch(() => {})
+    if (productKey) apiGet<{ kgPerDrum?: number }>(`/product-config/${productKey}`)
+      .then(c => { setKgPerDrum(c.kgPerDrum ?? 0) }).catch(() => {})
     loadLots()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey, jobId])
 
-  const startAdd = () => { setEditing('new'); setDrumCount(lotSize); setQuality('normal'); setNotes('') }
-  const startEdit = (l: SubLot) => { setEditing(l._id); setDrumCount(l.drumCount); setQuality(l.quality); setNotes(l.notes) }
-  const valid = drumCount !== '' && Number(drumCount) > 0
+  const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setNotes('') }
+  const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(lotKg(l)) || ''); setQuality(l.quality); setNotes(l.notes) }
+  const valid = kg !== '' && Number(kg) > 0
 
   const save = async () => {
     if (!valid) return
     setBusy(true)
     try {
-      const body = { drumCount: Number(drumCount), quality, notes: notes.trim() }
+      const body = { kg: Number(kg), quality, notes: notes.trim() }
       if (editing === 'new') await apiPost('/sublots', { jobId, ...body })
       else await apiPatch(`/sublots/${editing}`, body)
       setEditing(null); loadLots()
@@ -56,26 +65,31 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
     try { await apiDelete(`/sublots/${id}`); loadLots() } catch (e) { console.error(e) } finally { setBusy(false) }
   }
 
-  const totalDrums = lots.reduce((s, l) => s + l.drumCount, 0)
-  const sievedKg = totalDrums * kgPerDrum
+  const sievedKg = lots.reduce((s, l) => s + lotKg(l), 0)
   // Consolidated run: measure against the pooled "to sieve now" total, not just the lead job's qty.
   const targetKg = targetOverride ?? task.jobId?.qty
   const target = typeof targetKg === 'number' ? targetKg : null
   const overTarget = target !== null && sievedKg > target
   const barPct = target && target > 0 ? Math.min(100, (sievedKg / target) * 100) : 0
-  const draftKg = drumCount !== '' && kgPerDrum > 0 ? Number(drumCount) * kgPerDrum : null
 
   // On complete, sanity-check sieved flour vs the job's finished-flour target — warn (don't block)
   // if they differ by more than 5%, so the siever double-checks drum counts before finishing.
+  const cleanReady = skipClean || CLEAN_ITEMS.every(i => cleanChecks[i])
   const handleComplete = () => {
-    if (chokerKg === '') return
+    if (chokerKg === '' || !cleanReady) return
     if (target && target > 0 && kgPerDrum > 0) {
       const diffPct = Math.abs(sievedKg - target) / target * 100
       if (diffPct > 5 && !window.confirm(
         `Sieved flour ≈ ${sievedKg.toFixed(0)} kg but the job target is ${target.toFixed(0)} kg (${diffPct.toFixed(0)}% off). ` +
         `Please double-check the drum counts before completing.\n\nComplete anyway?`)) return
     }
-    onSubmit({ subLotCount: lots.length, totalDrums, sievedKg, chokerKg: Number(chokerKg), flourKg: sievedKg, method: 'sieve_run_form' })
+    onSubmit({
+      subLotCount: lots.length, sievedKg, chokerKg: Number(chokerKg), flourKg: sievedKg,
+      postRunClean: skipClean
+        ? { skipped: true, reason: 'Same variety continuing — no clean needed' }
+        : { checks: cleanChecks },
+      method: 'sieve_run_form',
+    })
   }
 
   return (
@@ -97,12 +111,12 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
       )}
 
       <p className="text-xs font-medium text-gray-500">
-        Sub-lots ({lots.length} · {totalDrums} drums{kgPerDrum > 0 ? ` · ${sievedKg.toFixed(0)} kg` : ''})
+        Sub-lots ({lots.length} · {sievedKg.toFixed(0)} kg)
       </p>
 
       {lots.map(l => (
         <div key={l._id} className="flex items-center justify-between border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <span>#{l.index} · {l.drumCount} drums{kgPerDrum > 0 ? ` (${(l.drumCount * kgPerDrum).toFixed(0)} kg)` : ''} · <span className={l.quality === 'normal' ? 'text-gray-700' : 'text-amber-700'}>{l.quality}</span>{l.notes ? ` · ${l.notes}` : ''}</span>
+          <span>#{l.index} · {lotKg(l).toFixed(0)} kg · <span className={l.quality === 'normal' ? 'text-gray-700' : 'text-amber-700'}>{l.quality}</span>{l.notes ? ` · ${l.notes}` : ''}</span>
           {editing === null && (
             <span className="flex gap-3">
               <button type="button" onClick={() => startEdit(l)} className="text-xs text-blue-600">edit</button>
@@ -121,12 +135,11 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
 
       {editing !== null && (
         <div className="border border-blue-200 bg-blue-50/40 rounded-lg p-3 space-y-2">
-          <label className="block text-xs text-gray-600">Drums in this sub-lot
-            <input type="number" step="1" min="1" value={drumCount}
-              onChange={e => setDrumCount(e.target.value === '' ? '' : Number(e.target.value))}
+          <label className="block text-xs text-gray-600">Kgs in this sub-lot
+            <input type="number" step="0.1" min="0" value={kg}
+              onChange={e => setKg(e.target.value === '' ? '' : Number(e.target.value))}
               className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           </label>
-          {draftKg !== null && <p className="text-xs text-gray-500">≈ {draftKg.toFixed(0)} kg ({kgPerDrum} kg/drum)</p>}
           <div>
             <p className="text-xs text-gray-600 mb-1">Flour quality</p>
             <div className="grid grid-cols-3 gap-2">
@@ -160,12 +173,26 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
         </div>
       )}
 
+      {editing === null && (
+        <div className="border border-gray-200 rounded-lg p-3 space-y-2">
+          <p className="text-xs font-medium text-gray-500">Post-run sieve clean</p>
+          {skipClean
+            ? <p className="text-[11px] text-gray-500">Skipped — same variety sieves next; the next Sieve Setup pre-clean re-verifies.</p>
+            : <ChecklistField items={CLEAN_ITEMS} checked={cleanChecks} onChange={setCleanChecks} />}
+          <label className="flex items-center gap-2 text-xs text-gray-600">
+            <input type="checkbox" checked={skipClean} onChange={e => setSkipClean(e.target.checked)} />
+            No clean needed (same variety sieves next)
+          </label>
+        </div>
+      )}
+
       <button onClick={handleComplete}
-        disabled={loading || editing !== null || chokerKg === ''}
+        disabled={loading || editing !== null || chokerKg === '' || !cleanReady}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Sieve Run'}
       </button>
-      {chokerKg === '' && editing === null && <p className="text-[11px] text-amber-600">Enter choker kg (0 if none) to complete.</p>}
+      {editing === null && chokerKg === '' && <p className="text-[11px] text-amber-600">Enter choker kg (0 if none) to complete.</p>}
+      {editing === null && chokerKg !== '' && !cleanReady && <p className="text-[11px] text-amber-600">Confirm the post-run clean (or tick “no clean needed”) to complete.</p>}
     </div>
   )
 }

@@ -151,19 +151,18 @@ router.patch('/:id', requireAuth, async (req, res) => {
   }
 })
 
-// Append a hopper load (miller only, running only)
+// Append a hopper load (miller only, running only). The miller enters kg directly now.
 router.post('/:id/loads', requireAuth, async (req, res) => {
   if (!hasRole(res, 'miller')) return res.status(403).json({ error: 'forbidden' })
-  const sacks = Number(req.body?.sacks)
-  const kgPerSack = Number(req.body?.kgPerSack)
-  if (!Number.isFinite(sacks) || sacks <= 0 || !Number.isFinite(kgPerSack) || kgPerSack <= 0) {
+  const kg = Number(req.body?.kg)
+  if (!Number.isFinite(kg) || kg <= 0) {
     return res.status(400).json({ error: 'invalid_value' })
   }
   try {
     const filter = { _id: req.params.id, orgId: res.locals.orgId, status: 'running' }
     const updated = await MillRun.findOneAndUpdate(
       filter as any,
-      { $push: { hopperLoads: { sacks, kgPerSack, kg: sacks * kgPerSack, at: new Date() } } },
+      { $push: { hopperLoads: { kg, at: new Date() } } },
       { new: true }
     )
     if (!updated) return res.status(409).json({ error: 'not_running' })

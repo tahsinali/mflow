@@ -4,7 +4,10 @@ const SubLotSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob', required: true, index: true },
   index: { type: Number, required: true },
-  drumCount: { type: Number, required: true },
+  // Sievers enter kg directly now. `drumCount` is legacy (kept for old lots); accounting reads `kg`
+  // and falls back to drumCount × kgPerDrum via services/subLotKg.ts.
+  kg: { type: Number },
+  drumCount: { type: Number },
   quality: { type: String, enum: ['normal', 'coarse', 'fine'], required: true },
   notes: { type: String, default: '' },
   status: { type: String, enum: ['pending', 'released', 'held'], default: 'pending' },

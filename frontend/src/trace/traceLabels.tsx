@@ -22,7 +22,7 @@ export const stageById = (id: StageId) => STAGES.find(s => s.id === id)!
 // taskType → { friendly step name, which stage it belongs to }
 const TASK_META: Record<string, { label: string; stage: StageId }> = {
   qm_incoming_goods_check:     { label: 'Incoming Goods Check', stage: 'intake' },
-  qm_grain_inspection:         { label: 'Grain Inspection',     stage: 'intake' },
+  qm_grain_inspection:         { label: 'Grain Lot Assignment', stage: 'intake' },
   miller_milling:              { label: 'Milling',              stage: 'milling' },
   blender_blend_mix:           { label: 'Blend & Mix',          stage: 'packing' },
   siever_sieve_setup:          { label: 'Sieve Setup',          stage: 'sieving' },

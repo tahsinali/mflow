@@ -3,7 +3,7 @@ import type { TaskFormProps } from '../types'
 
 // "Ask QM to review Batch Code" card (packer_print_sample_pouches): the packer prints + photographs the
 // sample, the QM eyeballs it, and the packer confirms the QM signed off before mass coding proceeds.
-// The QM-approval checkbox lives HERE (the review step), not on the later Apply Batch Code card.
+// The QM-approval checkbox lives HERE (the review step), not on the later Batch coding card.
 // (The batch-code details are already rendered above the form by TaskCard via BATCH_CODE_STEPS.)
 export default function SampleReviewForm({ onSubmit, loading }: TaskFormProps) {
   const [qmApproved, setQmApproved] = useState(false)

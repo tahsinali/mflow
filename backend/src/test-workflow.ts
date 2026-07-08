@@ -20,8 +20,11 @@ test('flour sieve-prep merged into one Sieve Setup; sample print+photo merged in
   assert.ok(!types.includes('siever_log_choker'), 'log-choker task should be folded into sieve run')
   const moisture = flourWorkflow.find(t => t.taskType === 'qm_flour_moisture_test')!
   assert.deepEqual(moisture.dependsOn, ['siever_sieve_run'], 'moisture gate now follows the sieve run directly')
-  // Post-run clean is untouched (it follows the moisture gate).
-  assert.ok(types.includes('siever_clean_sieve_post_run'))
+  // #1: Post-run clean is folded into the Sieve Run card as checkboxes — no standalone task, and the
+  // moisture gate is the sieving-track leaf (nothing depends on it; it feeds the shared flour pool).
+  assert.ok(!types.includes('siever_clean_sieve_post_run'), 'post-run clean folded into the sieve run card')
+  assert.equal(flourWorkflow.filter(t => t.dependsOn.includes('qm_flour_moisture_test')).length, 0,
+    'nothing depends on the moisture gate — it feeds the pool')
   // The upload-photo task was folded into print-sample.
   assert.ok(!types.includes('packer_upload_sample_photo'), 'upload-photo task should be merged away')
   // W3: the QM photo-REVIEW task is folded away too — Apply Batch Code follows the sample print

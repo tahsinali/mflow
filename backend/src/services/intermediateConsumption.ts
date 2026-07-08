@@ -1,4 +1,5 @@
 import ProductConfig from '../models/ProductConfig'
+import { subLotKg } from "./subLotKg"
 import ProductionJob from '../models/ProductionJob'
 import SubLot from '../models/SubLot'
 import SubLotLedger from '../models/SubLotLedger'
@@ -33,7 +34,7 @@ export async function drawIntermediateFefo(
   // W2: only draw QC-passed intermediate flour. `qcPassed !== false` includes pre-W2 lots (field
   // missing) so existing stock isn't stranded; new lots are excluded until their moisture gate clears.
   const lots = await SubLot.find({ orgId, jobId: { $in: jobIds }, qcPassed: { $ne: false } })
-    .sort({ createdAt: 1, _id: 1 }).select('_id jobId drumCount createdAt').lean()
+    .sort({ createdAt: 1, _id: 1 }).select('_id jobId drumCount kg createdAt').lean()
 
   if (!lots.length) {
     await emitFlag({ orgId, type: 'traceability_gap', severity: 'warning', audience: ['inventory_manager', 'supervisor', 'ops_manager', 'plant_manager'],
@@ -47,7 +48,7 @@ export async function drawIntermediateFefo(
   for (let i = 0; i < lots.length; i++) {
     if (need <= 0) break
     const lot = lots[i]
-    const produced = (Number(lot.drumCount) || 0) * perDrum
+    const produced = subLotKg(lot.kg, lot.drumCount, perDrum)
     const remaining = await subLotRemainingKg(orgId, String(lot._id), produced)
     const isLast = i === lots.length - 1
     // Take what this lot has; the LAST lot absorbs any remainder (may go negative) so total == requiredKg.

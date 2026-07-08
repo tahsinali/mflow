@@ -1,4 +1,5 @@
 import PoDraft from '../models/PoDraft'
+import { subLotKg } from "./subLotKg"
 import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
 import SubLot from '../models/SubLot'
@@ -120,14 +121,14 @@ export async function summarizeLeftBehind(orgId: string, po: any): Promise<{
   for (const job of jobs) {
     const variety = (job.get('grainVariety') as string | null) ?? null
     const [subs, fills, haltedTaskCount] = await Promise.all([
-      SubLot.find({ jobId: job._id }).select('drumCount'),
+      SubLot.find({ jobId: job._id }).select('drumCount kg'),
       // W4: stranded WIP units come from the fill tally (in-flight jobs) or the merged Pack card
       // tally (new-graph jobs) — prefer fill when present so a mid-transition job isn't double-counted.
       PackTally.find({ jobId: job._id, taskType: { $in: ['packer_fill_pouches', 'packer_box_and_carton'] } }).select('taskType count'),
       Task.countDocuments({ jobId: job._id, status: 'expired' }),
     ])
-    const drums = subs.reduce((s, sl) => s + (sl.get('drumCount') as number), 0)
-    producedKg += drums * (variety ? (kgPerDrum.get(variety) ?? 0) : 0)
+    const perDrum = variety ? (kgPerDrum.get(variety) ?? 0) : 0
+    producedKg += subs.reduce((s, sl) => s + subLotKg(sl.get('kg'), sl.get('drumCount'), perDrum), 0)
     const fillRows = fills.filter(f => (f.get('taskType') as string) === 'packer_fill_pouches')
     const packedRows = fillRows.length ? fillRows : fills.filter(f => (f.get('taskType') as string) === 'packer_box_and_carton')
     strandedPackedUnits += packedRows.reduce((s, f) => s + (f.get('count') as number), 0)

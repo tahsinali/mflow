@@ -26,6 +26,7 @@ export function capacityUnits(reqs: { onHand: number; perUnit: number }[]): numb
 
 // ── Async orchestrators ──────────────────────────────────────────────────────────────────────
 import mongoose from 'mongoose'
+import { subLotKg } from './subLotKg'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import MaterialLedger from '../models/MaterialLedger'
@@ -266,9 +267,9 @@ export async function evaluateBlend(
   const recipe = cfg?.blendRecipe ?? []
   const kgPerDrum = Number(cfg?.kgPerDrum) || 0
 
-  // remaining = target kg − this job's already-produced output (its sub-lots × kgPerDrum)
-  const subs = await SubLot.find({ orgId, jobId: job._id }).select('drumCount').lean()
-  const producedKg = subs.reduce((s, sl) => s + (Number(sl.drumCount) || 0) * kgPerDrum, 0)
+  // remaining = target kg − this job's already-produced output (its sub-lots' kg)
+  const subs = await SubLot.find({ orgId, jobId: job._id }).select('drumCount kg').lean()
+  const producedKg = subs.reduce((s, sl) => s + subLotKg(sl.kg, sl.drumCount, kgPerDrum), 0)
   const remaining = Math.max(0, (Number(job.qty) || 0) - producedKg)
 
   if (!recipe.length) return { maxKg: remaining, remaining, shortages: [] }

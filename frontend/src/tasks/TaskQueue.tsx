@@ -22,8 +22,10 @@ type Task = BaseTask & {
 // Only these task types fold into a consolidated per-variety run (miller/siever). Everything else
 // renders as an individual card/ribbon.
 const MILL_TYPES = new Set(['miller_milling'])
-// Task types whose live material availability is fetched + shown as an advisory shortage on the card.
-const GATED_PACKING = new Set(['packer_fill_pouches', 'packer_box_and_carton', 'packer_code_all_pouches', 'blender_blend_mix'])
+// Task types whose live material availability is fetched — drives the advisory shortage warning AND
+// the done/target progress on the card (remaining = target − tallied). Includes the count-based pack
+// steps (Apply Stickers has no material gate, but the probe still gives it its running count).
+const GATED_PACKING = new Set(['packer_fill_pouches', 'packer_box_and_carton', 'packer_code_all_pouches', 'packer_apply_labels', 'blender_blend_mix'])
 const SIEVE_TYPES = new Set([
   'siever_sieve_setup',
   'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',

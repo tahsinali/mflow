@@ -10,25 +10,28 @@ import SubLotLedger from './models/SubLotLedger'
 import MillRun from './models/MillRun'
 import SystemFlag from './models/SystemFlag'
 import { createTasksForJob } from './services/taskEngine'
+import { stageJobToStep } from './demo/stageJob'
 
-// End-to-end walkthrough seed (W4 verification): one in-house Ragi 500g job that starts at MILLING and
-// flows through sieving → moisture QC → batch code → coding → labels → the MERGED Pack card (fill+seal+
-// carton) → parallel non-blocking QC Gate. Runs against mflow_dev (MONGODB_DB in backend/.env).
+// End-to-end walkthrough seed (runs against mflow_dev). Creates:
+//   E2E-1   — a Ragi 500g job at the START (milling) to walk the whole graph.
+//   E2E-2   — a Ragi 500g job PRE-STAGED at packing (Apply Batch Code ready) to jump straight to the
+//             packing lane: Apply Batch Code → Apply Stickers → Pack & Carton → QC Gate.
+//   E2E-SUP — a bit of QC-passed Ragi flour in the shared pool so E2E-2's Pack card doesn't soft-block.
 //
 //   cd backend && npx ts-node src/seed-e2e-walkthrough.ts
 //
-// Log in as tahsin@millstory.in (has every role + the cartoning skill) to walk all steps solo.
+// Log in as tahsin@millstory.in (every role + the cartoning skill) to walk all steps solo.
 const ORG = 'millstory-bangalore'
 const SKU = 'RAGI-500-STICKER'   // blank-pouch ragi SKU: front_label + back_label + 500g clear pouch
 const PACK_G = 500
-const TARGET_UNITS = 100         // → 5 cartons at 20/carton (reconciles cleanly)
+const TARGET_UNITS = 100         // → 5 cartons at 20/carton
+const SHORT_IDS = ['E2E-1', 'E2E-2', 'E2E-SUP']
 
 async function seed() {
   await connectDB()
 
-  // Regenerate cleanly: purge any prior walkthrough job(s) + their operational children so re-running
-  // gives a single fresh E2E-1 rather than stacking duplicates.
-  const priorIds = (await ProductionJob.find({ orgId: ORG, shortId: 'E2E-1' }).select('_id').lean()).map(j => j._id)
+  // Regenerate cleanly: purge any prior walkthrough jobs + their operational children.
+  const priorIds = (await ProductionJob.find({ orgId: ORG, shortId: { $in: SHORT_IDS } }).select('_id').lean()).map(j => j._id)
   if (priorIds.length) {
     await Promise.all([
       Task.deleteMany({ jobId: { $in: priorIds } }),
@@ -39,7 +42,7 @@ async function seed() {
       SystemFlag.deleteMany({ 'payload.jobId': { $in: priorIds.map(String) } }),
       ProductionJob.deleteMany({ _id: { $in: priorIds } }),
     ])
-    console.log(`   purged ${priorIds.length} prior E2E-1 job(s)`)
+    console.log(`   purged ${priorIds.length} prior walkthrough job(s)`)
   }
 
   // Packs-per-carton for 500g so the merged Pack card can reconcile sealed pouches vs cartons.
@@ -50,40 +53,45 @@ async function seed() {
   )
 
   const now = Date.now()
-  const job = await ProductionJob.create({
-    orgId: ORG,
-    shortId: 'E2E-1',
-    product: 'Ragi Flour 500g',
-    productCategory: 'flour',
-    qty: 50, unit: 'kg',
-    grainVariety: 'ragi',
-    packForm: 'pouch',
-    packSizeGrams: PACK_G,
-    targetUnits: TARGET_UNITS,
-    productionMode: 'in_house',
-    clientName: 'Walkthrough Foods',
-    clientGstin: '29AAAAA0000A1Z5',
-    clientSku: SKU,
-    poNumber: 'E2E-PO-1',
-    hsn: '1102',
-    gstRate: 5,
-    coo: 'India',
-    unitSellPrice: 60,
-    deliveryDeadline: new Date(now + 5 * 24 * 60 * 60 * 1000),
-    isTest: true,          // purgeable test data
-    createdBy: 'seed-e2e',
+  const deadline = new Date(now + 5 * 24 * 60 * 60 * 1000)
+  const base = {
+    orgId: ORG, product: 'Ragi Flour 500g', productCategory: 'flour', qty: 50, unit: 'kg',
+    grainVariety: 'ragi', packForm: 'pouch', packSizeGrams: PACK_G, targetUnits: TARGET_UNITS,
+    productionMode: 'in_house', clientName: 'Walkthrough Foods', clientGstin: '29AAAAA0000A1Z5',
+    clientSku: SKU, poNumber: 'E2E-PO-1', hsn: '1102', gstRate: 5, coo: 'India', unitSellPrice: 60,
+    deliveryDeadline: deadline, isTest: true, createdBy: 'seed-e2e',
+  }
+
+  // ── E2E-1: full walkthrough from milling ──
+  const job1 = await ProductionJob.create({ ...base, shortId: 'E2E-1' } as any)
+  await createTasksForJob(String(job1._id), ORG, 'flour')
+
+  // ── E2E-SUP: QC-passed Ragi flour in the shared pool (so E2E-2's Pack card has flour to draw) ──
+  const sup = await ProductionJob.create({
+    ...base, shortId: 'E2E-SUP', product: 'Ragi Flour (pool stock)', qty: 210, targetUnits: 0,
+    millingOnly: true, status: 'completed',
+  } as any)
+  await SubLot.create({
+    orgId: ORG, jobId: sup._id, index: 1, kg: 210, quality: 'normal', status: 'pending',
+    qcPassed: true, createdBy: 'seed-e2e',
   } as any)
 
-  await createTasksForJob(String(job._id), ORG, 'flour')
-  const tasks = await Task.find({ jobId: job._id }).sort({ sequence: 1 }).select('taskType status sequence roleRequired').lean()
+  // ── E2E-2: pre-staged at packing (Apply Batch Code ready), with batch-code label fields set ──
+  const packing = new Date(now)
+  const expiry = new Date(now + 180 * 24 * 60 * 60 * 1000)
+  const job2 = await ProductionJob.create({
+    ...base, shortId: 'E2E-2', poNumber: 'E2E-PO-2',
+    batchCode: 'RGI-E2E-02', batchCodeApproved: true, packingDate: packing, shelfLifeDays: 180,
+    expiryDate: expiry, mrp: 75,
+  } as any)
+  await createTasksForJob(String(job2._id), ORG, 'flour')
+  await stageJobToStep(String(job2._id), 'packer_code_all_pouches', 'ready')
 
-  console.log(`\n✅ Walkthrough job created: ${job.get('shortId')}  (id ${job._id})`)
-  console.log(`   Ragi 500g · ${TARGET_UNITS} units target · in-house · SKU ${SKU} · 20 packs/carton\n`)
-  console.log('   Task graph (start at the first "ready" task):')
-  for (const t of tasks) {
-    console.log(`     [${String(t.status).padEnd(11)}] seq ${String(t.sequence).padEnd(5)} ${String(t.taskType).padEnd(28)} (${t.roleRequired})`)
-  }
-  console.log('\n   Log in as tahsin@millstory.in — you hold every role + the cartoning skill.\n')
+  console.log(`\n✅ Seeded ${SHORT_IDS.join(', ')} (org ${ORG})`)
+  console.log(`   E2E-1  — walk from milling (id ${job1._id})`)
+  console.log(`   E2E-2  — jump to packing: Apply Batch Code → Apply Stickers → Pack & Carton → QC Gate (id ${job2._id})`)
+  console.log(`   E2E-SUP — 210 kg QC-passed Ragi flour in the pool\n`)
+  console.log('   Log in as tahsin@millstory.in — every role + the cartoning skill.\n')
   await mongoose.connection.close()
   process.exit(0)
 }

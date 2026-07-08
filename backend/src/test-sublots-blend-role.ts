@@ -43,17 +43,17 @@ test('miller + blend job → 200 (blend role allowed)', async () => {
   const blendJobId = await seedBlendJob()
   const res = await as(MILLER)
     .post('/api/sublots')
-    .send({ jobId: blendJobId, drumCount: 2, quality: 'normal' })
+    .send({ jobId: blendJobId, kg: 2, quality: 'normal' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(200)
   expect(res.body).toHaveProperty('_id')
-  expect(res.body.drumCount).toBe(2)
+  expect(res.body.kg).toBe(2)
 })
 
 test('miller + milled job → 403 (miller not allowed for milled)', async () => {
   const milledJobId = await seedMilledJob()
   const res = await as(MILLER)
     .post('/api/sublots')
-    .send({ jobId: milledJobId, drumCount: 1, quality: 'normal' })
+    .send({ jobId: milledJobId, kg: 1, quality: 'normal' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(403)
   expect(res.body.error).toBe('forbidden')
 })
@@ -62,17 +62,17 @@ test('siever + milled job → 200 (siever role allowed for milled)', async () =>
   const milledJobId = await seedMilledJob()
   const res = await as(SIEVER)
     .post('/api/sublots')
-    .send({ jobId: milledJobId, drumCount: 3, quality: 'fine' })
+    .send({ jobId: milledJobId, kg: 3, quality: 'fine' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(200)
   expect(res.body).toHaveProperty('_id')
-  expect(res.body.drumCount).toBe(3)
+  expect(res.body.kg).toBe(3)
 })
 
 test('siever + blend job → 403 (siever not allowed for blend)', async () => {
   const blendJobId = await seedBlendJob()
   const res = await as(SIEVER)
     .post('/api/sublots')
-    .send({ jobId: blendJobId, drumCount: 1, quality: 'coarse' })
+    .send({ jobId: blendJobId, kg: 1, quality: 'coarse' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(403)
   expect(res.body.error).toBe('forbidden')
 })
@@ -83,14 +83,14 @@ test('miller + blend job → 200 (PATCH pending SubLot)', async () => {
   const SubLot = (await import('./models/SubLot')).default
   const subLot = await SubLot.create({
     orgId: ORG, jobId: blendJobId, index: 1,
-    drumCount: 1, quality: 'normal', notes: '',
+    kg: 1, quality: 'normal', notes: '',
     status: 'pending', createdBy: 'seed',
   })
   const res = await as(MILLER)
     .patch(`/api/sublots/${subLot._id}`)
-    .send({ drumCount: 5, quality: 'coarse', notes: 'updated' })
+    .send({ kg: 5, quality: 'coarse', notes: 'updated' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(200)
-  expect(res.body.drumCount).toBe(5)
+  expect(res.body.kg).toBe(5)
   expect(res.body.quality).toBe('coarse')
 })
 
@@ -100,12 +100,12 @@ test('siever + blend job → 403 (PATCH SubLot)', async () => {
   const SubLot = (await import('./models/SubLot')).default
   const subLot = await SubLot.create({
     orgId: ORG, jobId: blendJobId, index: 1,
-    drumCount: 1, quality: 'normal', notes: '',
+    kg: 1, quality: 'normal', notes: '',
     status: 'pending', createdBy: 'seed',
   })
   const res = await as(SIEVER)
     .patch(`/api/sublots/${subLot._id}`)
-    .send({ drumCount: 2, quality: 'fine' })
+    .send({ kg: 2, quality: 'fine' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(403)
   expect(res.body.error).toBe('forbidden')
 })
@@ -116,7 +116,7 @@ test('miller + blend job → 200 (DELETE pending SubLot)', async () => {
   const SubLot = (await import('./models/SubLot')).default
   const subLot = await SubLot.create({
     orgId: ORG, jobId: blendJobId, index: 1,
-    drumCount: 1, quality: 'normal', notes: '',
+    kg: 1, quality: 'normal', notes: '',
     status: 'pending', createdBy: 'seed',
   })
   const res = await as(MILLER)
@@ -131,7 +131,7 @@ test('siever + blend job → 403 (DELETE SubLot)', async () => {
   const SubLot = (await import('./models/SubLot')).default
   const subLot = await SubLot.create({
     orgId: ORG, jobId: blendJobId, index: 1,
-    drumCount: 1, quality: 'normal', notes: '',
+    kg: 1, quality: 'normal', notes: '',
     status: 'pending', createdBy: 'seed',
   })
   const res = await as(SIEVER)

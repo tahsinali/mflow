@@ -37,8 +37,12 @@ export const flourWorkflow: TaskTemplate[] = [
   // the run; choker kg is now entered on the run card. (In-flight jobs created before this keep their
   // own siever_log_choker task — its form + handler + consolidation entry stay registered.)
   { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_sieve_setup'], displayName: 'Sieve Run', stage: 'sieving' },
+  // Intermediate Goods QC is the sieving-track LEAF: it clears the moisture CCP (flags this run's
+  // sub-lots QC-passed) and feeds the shared intermediate-flour pool that packing draws from — nothing
+  // in the graph depends on it. Post-Run Sieve Clean is no longer a separate card; its cleaning checks
+  // are folded into the Sieve Run card. (In-flight jobs created before this keep their own
+  // siever_clean_sieve_post_run task — its form + handler stay registered.)
   { taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', sequence: 16, dependsOn: ['siever_sieve_run'], displayName: 'Intermediate Goods Quality Check', stage: 'sieving' },
-  { taskType: 'siever_clean_sieve_post_run', roleRequired: 'siever', sequence: 17, dependsOn: ['qm_flour_moisture_test'], displayName: 'Post-Run Sieve Clean', stage: 'sieving' },
   // QM assigns + releases the batch code for this job (not system-generated). ROOT task: the
   // batch-coding track runs early, in PARALLEL with milling/sieving, so coding is ready by the time
   // flour is. Filling (below) is the convergence point that waits on both coding-done and flour-ready.
