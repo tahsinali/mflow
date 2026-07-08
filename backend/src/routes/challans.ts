@@ -132,7 +132,8 @@ router.post('/split', requireAuth, async (req, res) => {
 
   // Group challan lines by source PO. A line's dispatchedUnits is the REMAINING units for that PO/SKU
   // (ordered − already dispatched to the PO, capped by packed − already dispatched overall); weight is
-  // derived from it (per-PO carton counts aren't tracked, so they're left for the dispatcher to set).
+  // derived from it. W4f: cartons are apportioned pro-rata (cartonCount × units/packedUnits, rounded)
+  // as a starting estimate the dispatcher can adjust on the challan.
   const linesByPo = new Map<string, any[]>()
   for (const j of jobs) {
     const allocs = ((j.get('sourceAllocations') as any[]) ?? [])
@@ -154,10 +155,14 @@ router.post('/split', requireAuth, async (req, res) => {
       const units = Math.max(0, Math.min(orderedRemaining, packedLeft))
       packedLeft -= units
       if (units <= 0) continue                                 // nothing left to dispatch for this PO/SKU
+      const jobCartons = Number(j.get('cartonCount')) || 0
+      const jobPacked = Number(j.get('packedUnits')) || 0
       const line = {
         jobId: j._id, clientSku: j.get('clientSku'), productLabel: j.get('product'),
         batchCode: j.get('batchCode'), packSizeGrams: j.get('packSizeGrams'),
         dispatchedUnits: units, dispatchedWeightKg: (units * packG) / 1000,
+        // Pro-rata carton estimate for this partial line (dispatcher can adjust on the challan).
+        dispatchedCartons: jobCartons > 0 && jobPacked > 0 ? Math.round((jobCartons * units) / jobPacked) : undefined,
         unitSellPrice: j.get('unitSellPrice'), hsn: j.get('hsn'),
         gstRate: j.get('gstRate'), coo: j.get('coo') ?? 'India',
       }

@@ -101,7 +101,8 @@ test('materials pure-function assertions', () => {
     ['back_label', 'front_label', 'jar_label', 'printed_pouch'])
   assert.deepEqual(categoriesForTask('packer_fill_pouches'), ['blank_pouch', 'jar'])
   assert.deepEqual(categoriesForTask('packer_seal_pouches'), [])
-  assert.deepEqual(categoriesForTask('packer_box_and_carton'), [])
+  // W4: the merged Pack card fills too, so it consumes the blank containers (new-graph jobs).
+  assert.deepEqual(categoriesForTask('packer_box_and_carton'), ['blank_pouch', 'jar'])
 
   // leftoverDelta: clamps at 0.
   assert.equal(leftoverDelta(1000, 800), 200)

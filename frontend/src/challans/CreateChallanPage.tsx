@@ -85,7 +85,7 @@ export default function CreateChallanPage() {
                 onChange={() => toggle(j._id)} />
               <div className="min-w-0">
                 <p className="text-sm text-gray-900">{j.shortId ? `${j.shortId} · ` : ''}{skuName(j)}</p>
-                <p className="text-[11px] text-gray-400 font-mono">{j.clientName} · {j.clientSku} · {j.packedUnits ?? 0} units{j.batchCode ? ` · ${j.batchCode}` : ''}</p>
+                <p className="text-[11px] text-gray-400 font-mono">{j.clientName} · {j.clientSku} · {j.packedUnits ?? 0} units{j.cartonCount ? ` · ${j.cartonCount} cartons` : ''}{j.batchCode ? ` · ${j.batchCode}` : ''}</p>
                 {fmtDispatch(j.deliveryDeadline) && <p className="text-[11px] text-gray-500">Dispatch by {fmtDispatch(j.deliveryDeadline)}</p>}
                 {allocs.length > 1 && (
                   <p className="text-[11px] text-blue-600">→ {allocs.length} warehouses: {allocs.map(a => `${a.poNumber} ${a.units}`).join(', ')}</p>

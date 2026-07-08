@@ -10,7 +10,7 @@ function titleCase(s: string): string {
 // reads consistently everywhere: blue tint, variety-colored left border, code chip, a "Completed"
 // pill + a single Reopen that fans the reopen back across the run's sibling jobs. The contributing
 // sub-orders live in the expandable detail.
-export default function CompletedRunCard({ run, role, onReopen }: { run: VarietyRun; role: string; onReopen: () => void }) {
+export default function CompletedRunCard({ run, role, onReopen, canReopen = true }: { run: VarietyRun; role: string; onReopen: () => void; canReopen?: boolean }) {
   const runLabel = role === 'siever' ? 'Sieve run' : 'Mill run'
   const vs = varietyStyle(run.variety)
   const code = run.leadTask.jobId?.shortId?.split('-')[0] ?? run.variety.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase()
@@ -24,7 +24,11 @@ export default function CompletedRunCard({ run, role, onReopen }: { run: Variety
       <p className="font-semibold text-gray-900">{runLabel}</p>
       <span className="inline-flex items-center gap-2 mt-1">
         <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">Completed</span>
-        <button onClick={onReopen} className="text-xs font-medium text-blue-600">Reopen</button>
+        <button onClick={canReopen ? onReopen : undefined} disabled={!canReopen}
+          title={canReopen ? undefined : 'Can’t reopen — a later step has already started'}
+          className={`text-xs font-medium ${canReopen ? 'text-blue-600' : 'text-gray-300 cursor-not-allowed'}`}>
+          Reopen
+        </button>
       </span>
 
       <details className="mt-3">

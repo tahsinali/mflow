@@ -95,11 +95,15 @@ export function applyReceipt(
 
 // Which packing-material categories are physically consumed at each packing task.
 // Labels (pouch front/back or jar) + printed pouch are coded at seq-22; blank containers (pouch or
-// jar) are filled at seq-23. Consumables are never auto-deducted (manual flag only); seal/carton
-// consume nothing tracked.
+// jar) are filled at the fill step. Consumables are never auto-deducted (manual flag only).
+// W4: fill/seal/carton merged into packer_box_and_carton — the blank containers are now consumed
+// there for new-graph jobs. In-flight jobs still carry a fill task that owns the pouch deduction, so
+// the merged card renders in legacy carton-only mode for them (submits no pouch materials) to avoid
+// a double deduction. Carton material itself stays untracked.
 const TASK_CATEGORIES: Record<string, string[]> = {
   packer_code_all_pouches: ['front_label', 'back_label', 'jar_label', 'printed_pouch'],
   packer_fill_pouches: ['blank_pouch', 'jar'],
+  packer_box_and_carton: ['blank_pouch', 'jar'],
 }
 
 export function categoriesForTask(taskType: string): string[] {

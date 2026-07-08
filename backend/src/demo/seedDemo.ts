@@ -114,7 +114,7 @@ export async function seedDemoData() {
   await createTasksForJob(String(d2._id), DEMO_ORG, 'flour')
   await stageJobToStep(String(d2._id), 'siever_sieve_run', 'ready')   // SIEVING stage
 
-  // SH-D3: Acme · Besan 500g · packing — packer_fill_pouches ready
+  // SH-D3: Acme · Besan 500g · packing — merged Pack card ready (W4: fill/seal/carton in one step)
   const d3 = await ProductionJob.create({
     orgId: DEMO_ORG,
     shortId: 'SH-D3',
@@ -138,7 +138,7 @@ export async function seedDemoData() {
     createdBy: 'seed-demo',
   })
   await createTasksForJob(String(d3._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(d3._id), 'packer_fill_pouches', 'ready')   // PACKING stage
+  await stageJobToStep(String(d3._id), 'packer_box_and_carton', 'ready')   // PACKING stage (merged Pack card)
 
   // SH-D4: Globex · Sooji 1kg · completed + dispatched, with challan + reconciled GRN
   const d4 = await ProductionJob.create({

@@ -65,7 +65,9 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     SubLot.find({ orgId }).select('jobId drumCount qcPassed'),
     ProductConfig.find({ orgId }).select('productKey kgPerDrum productType blendRecipe'),
     StockAdjustment.find({ orgId }).select('grainVariety deltaKg'),
-    PackTally.find({ orgId, taskType: 'packer_fill_pouches' }).select('jobId count'),
+    // W4: in-progress packed-units come from the fill tally (in-flight jobs) or the merged Pack card
+    // tally (new-graph jobs). Completed jobs use packedTotalKg below, so this only matters mid-pack.
+    PackTally.find({ orgId, taskType: { $in: ['packer_fill_pouches', 'packer_box_and_carton'] } }).select('jobId taskType count'),
   ])
 
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
@@ -109,11 +111,18 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     }
   }
 
-  // In-progress fill units per job (used when packing not yet finalized).
-  const fillUnitsByJob = new Map<string, number>()
+  // In-progress packed units per job (used when packing not yet finalized). Prefer the fill tally
+  // (in-flight jobs) and fall back to the merged Pack card tally (new-graph jobs) — never sum both,
+  // since they'd be the same physical units counted twice for a job mid-transition.
+  const fillByJob = new Map<string, number>(), packByJob = new Map<string, number>()
   for (const f of fills) {
     const k = String(f.get('jobId'))
-    fillUnitsByJob.set(k, (fillUnitsByJob.get(k) ?? 0) + (f.get('count') as number))
+    const m = (f.get('taskType') as string) === 'packer_fill_pouches' ? fillByJob : packByJob
+    m.set(k, (m.get(k) ?? 0) + (f.get('count') as number))
+  }
+  const fillUnitsByJob = new Map<string, number>()
+  for (const k of new Set([...fillByJob.keys(), ...packByJob.keys()])) {
+    fillUnitsByJob.set(k, fillByJob.has(k) ? fillByJob.get(k)! : (packByJob.get(k) ?? 0))
   }
 
   // Consumed: completed packing uses packedTotalKg; in-progress packing uses fill PackTally.
@@ -162,11 +171,17 @@ export async function projectShortfall(
 
   const tasks = await Task.find({
     orgId,
-    taskType: { $in: ['packer_fill_pouches', 'siever_sieve_run'] },
+    // W4: flour demand comes from the fill step (in-flight jobs) or the merged Pack card (new-graph
+    // jobs); sieve_run is the supply side. box_and_carton demand is skipped for jobs that have a fill
+    // task (their draw is modeled at fill) so a mid-transition job isn't double-counted.
+    taskType: { $in: ['packer_fill_pouches', 'packer_box_and_carton', 'siever_sieve_run'] },
     status: { $nin: ['done', 'expired'] },
     dueDate: { $ne: null },
   }).select('jobId taskType dueDate')
 
+  const fillTaskJobIds = new Set(
+    (await Task.find({ orgId, taskType: 'packer_fill_pouches' }).select('jobId').lean()).map(t => String(t.jobId)),
+  )
   const jobs = await ProductionJob.find({ orgId }).select('_id grainVariety qty')
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
 
@@ -181,6 +196,9 @@ export async function projectShortfall(
     if (!due) continue
     const day = isoDay(due)
     if (day < startIso || day > endIso) continue
+    const tt = t.get('taskType') as string
+    // In-flight jobs draw at fill — skip their Pack card so demand isn't counted twice.
+    if (tt === 'packer_box_and_carton' && fillTaskJobIds.has(String(t.get('jobId')))) continue
     const job = jobById.get(String(t.get('jobId')))
     const variety = job?.get('grainVariety') as string | undefined
     if (!variety) continue
@@ -189,7 +207,7 @@ export async function projectShortfall(
     const dayMap = byVarDay.get(variety)!
     if (!dayMap.has(day)) dayMap.set(day, { supply: 0, demand: 0 })
     const cell = dayMap.get(day)!
-    if (t.get('taskType') === 'packer_fill_pouches') cell.demand += qty
+    if (tt === 'packer_fill_pouches' || tt === 'packer_box_and_carton') cell.demand += qty
     else cell.supply += qty
   }
 

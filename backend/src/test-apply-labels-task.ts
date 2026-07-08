@@ -7,7 +7,8 @@ import Task from './models/Task'
 import { createTasksForJob } from './services/taskEngine'
 
 // WS-6 21b: the stickering step (packer_apply_labels) is created for every job EXCEPT printed-pouch
-// jobs (detected from the SKU's BOM). Fill always depends on coding; on labels only when present.
+// jobs (detected from the SKU's BOM). W4: fill/seal/carton merged into the terminal Pack card
+// (packer_box_and_carton), so the Pack card always depends on coding; on labels only when present.
 
 const ORG = 'org-labels'
 
@@ -27,24 +28,24 @@ const taskTypes = async (jobId: string) => (await Task.find({ jobId }).lean()).m
 beforeAll(async () => { await connectDB() })
 
 describe('conditional Apply Labels step (#21b)', () => {
-  it('includes packer_apply_labels for a blank-pouch job; fill depends on it + coding', async () => {
+  it('includes packer_apply_labels for a blank-pouch job; Pack card depends on it + coding', async () => {
     const job = await makeJobWithPouch('SKU-BLANK', 'blank_pouch')
     expect(await taskTypes(String(job._id))).toContain('packer_apply_labels')
     const labels = await Task.findOne({ jobId: job._id, taskType: 'packer_apply_labels' }).lean()
     const code = await Task.findOne({ jobId: job._id, taskType: 'packer_code_all_pouches' }).lean()
-    const fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' }).lean()
-    const fillDeps = (fill!.dependsOn ?? []).map(String)
-    expect(fillDeps).toContain(String(labels!._id))
-    expect(fillDeps).toContain(String(code!._id))
+    const pack = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' }).lean()
+    const packDeps = (pack!.dependsOn ?? []).map(String)
+    expect(packDeps).toContain(String(labels!._id))
+    expect(packDeps).toContain(String(code!._id))
   })
 
-  it('omits packer_apply_labels for a printed-pouch job; fill depends on coding alone (no moisture gate)', async () => {
+  it('omits packer_apply_labels for a printed-pouch job; Pack card depends on coding alone (no moisture gate)', async () => {
     const job = await makeJobWithPouch('SKU-PRINTED', 'printed_pouch')
     expect(await taskTypes(String(job._id))).not.toContain('packer_apply_labels')
     const code = await Task.findOne({ jobId: job._id, taskType: 'packer_code_all_pouches' }).lean()
-    const fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' }).lean()
-    const fillDeps = (fill!.dependsOn ?? []).map(String)
-    expect(fillDeps).toContain(String(code!._id))       // coding dependency preserved
-    expect(fillDeps).toHaveLength(1)                    // coding only (labels absent; moisture no longer a fill dep)
+    const pack = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' }).lean()
+    const packDeps = (pack!.dependsOn ?? []).map(String)
+    expect(packDeps).toContain(String(code!._id))       // coding dependency preserved
+    expect(packDeps).toHaveLength(1)                    // coding only (labels absent; moisture no longer a Pack dep)
   })
 })

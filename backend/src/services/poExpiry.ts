@@ -121,12 +121,16 @@ export async function summarizeLeftBehind(orgId: string, po: any): Promise<{
     const variety = (job.get('grainVariety') as string | null) ?? null
     const [subs, fills, haltedTaskCount] = await Promise.all([
       SubLot.find({ jobId: job._id }).select('drumCount'),
-      PackTally.find({ jobId: job._id, taskType: 'packer_fill_pouches' }).select('count'),
+      // W4: stranded WIP units come from the fill tally (in-flight jobs) or the merged Pack card
+      // tally (new-graph jobs) — prefer fill when present so a mid-transition job isn't double-counted.
+      PackTally.find({ jobId: job._id, taskType: { $in: ['packer_fill_pouches', 'packer_box_and_carton'] } }).select('taskType count'),
       Task.countDocuments({ jobId: job._id, status: 'expired' }),
     ])
     const drums = subs.reduce((s, sl) => s + (sl.get('drumCount') as number), 0)
     producedKg += drums * (variety ? (kgPerDrum.get(variety) ?? 0) : 0)
-    strandedPackedUnits += fills.reduce((s, f) => s + (f.get('count') as number), 0)
+    const fillRows = fills.filter(f => (f.get('taskType') as string) === 'packer_fill_pouches')
+    const packedRows = fillRows.length ? fillRows : fills.filter(f => (f.get('taskType') as string) === 'packer_box_and_carton')
+    strandedPackedUnits += packedRows.reduce((s, f) => s + (f.get('count') as number), 0)
     jobSummaries.push({
       jobId: String(job._id), variety,
       statusBeforeExpiry: (job.get('statusBeforeExpiry') as string | null) ?? null,

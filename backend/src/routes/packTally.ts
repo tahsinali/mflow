@@ -6,6 +6,7 @@ import MaterialLedger from '../models/MaterialLedger'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { consumptionDeltas, categoriesForTask } from '../services/materials'
 import PackingMaterial from '../models/PackingMaterial'
+import Task from '../models/Task'
 
 const router = Router()
 
@@ -75,7 +76,10 @@ router.post('/', requireAuth, async (req, res) => {
     // — you can't seal more than you filled, or carton more than you sealed. (The code/label↔fill
     // links are article-type-dependent and use the leftover mechanism instead, so they're not capped.)
     const predTask = QTY_PREDECESSOR[fields.taskType]
-    if (predTask) {
+    // W4: merged-graph jobs have no separate fill/seal task — the terminal Pack card IS the sealed-count
+    // entry point, so there's no upstream tally to cap against. Only enforce the physical-flow cap when
+    // the predecessor step actually exists for this job (i.e. in-flight jobs created before the merge).
+    if (predTask && await Task.exists({ orgId: res.locals.orgId, jobId: job._id, taskType: predTask })) {
       const sumOf = async (tt: string) => {
         const rows = await PackTally.find({ orgId: res.locals.orgId, jobId: job._id, taskType: tt }).select('count').lean()
         return rows.reduce((s, r) => s + (r.count as number), 0)

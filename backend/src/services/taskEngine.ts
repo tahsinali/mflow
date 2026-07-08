@@ -1,4 +1,5 @@
 import Task from '../models/Task'
+import User from '../models/User'
 import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
 import SubLot from '../models/SubLot'
@@ -17,6 +18,7 @@ import { categoriesForTask, leftoverDelta } from './materials'
 import { recordProduction } from './finishedGoods'
 import ProductConfig from '../models/ProductConfig'
 import { drawIntermediateFefo } from './intermediateConsumption'
+import { packsPerCarton, reconcileCartons } from './cartonConfig'
 import { provisionBlendComponents } from './provisionMilling'
 
 const GATING_TASK_TYPES = new Set([
@@ -152,6 +154,15 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
 // dispatch — are claimable by more than one role), so the atomic claim guards only
 // status + unclaimed.
 export async function startTask(taskId: string, userId: string, userName: string, orgId: string) {
+  // Traceability: record WHO claimed the step. Prefer the token's displayName; if it's blank (a user
+  // without the displayName claim on their token), resolve it from the User record so the trace report
+  // always shows a name instead of an empty "By:". Covers both the Start button and the ribbon quick
+  // action (which starts the task before completing it).
+  let operatorName = (userName || '').trim()
+  if (!operatorName) {
+    const u = await User.findOne({ firebaseUid: userId }).select('displayName').lean()
+    operatorName = ((u?.displayName as string | undefined) ?? '').trim()
+  }
   const updated = await Task.findOneAndUpdate(
     {
       _id: taskId,
@@ -163,7 +174,7 @@ export async function startTask(taskId: string, userId: string, userName: string
       $set: {
         status: 'in_progress',
         assignedTo: userId,
-        assignedToName: userName,
+        assignedToName: operatorName,
         startedAt: new Date(),
       }
     },
@@ -266,11 +277,18 @@ async function applyCompletionEffects(
     catch (err) { console.error('[consumeBlend] non-fatal:', err) }
   }
 
-  // Box & Carton: finished-goods rollup from this job's carton tally entries.
+  // Box & Carton: finished-goods rollup from this job's Pack-card tally entries.
   if (task.taskType === 'packer_box_and_carton') {
     const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_box_and_carton' })
     const packedUnits = tallies.reduce((s, t) => s + (t.get('count') as number), 0)
-    const cartonCount = tallies.reduce((s, t) => s + ((t.get('cartons') as number) || 0), 0)
+    // W4: the merged Pack card enters SEALED POUCHES as `count` and TOTAL CARTONS as a single figure
+    // (completionData.cartonCount) — sealed and cartons are independent quantities that reconcile via
+    // packs-per-carton. In-flight jobs use the old BoxCartonForm, which stamps `cartons` on each tally
+    // row and sends no cartonCount, so we fall back to summing the rows.
+    const cartonFromCompletion = Number(completionData.cartonCount)
+    const cartonCount = Number.isFinite(cartonFromCompletion) && cartonFromCompletion > 0
+      ? cartonFromCompletion
+      : tallies.reduce((s, t) => s + ((t.get('cartons') as number) || 0), 0)
     const job = await ProductionJob.findById(task.jobId)
     const packSizeGrams = (job?.get('packSizeGrams') as number) || 0
     // Box & Carton is now the TERMINAL production step (WS-2 #10): mark the job `completed` so it
@@ -288,6 +306,24 @@ async function applyCompletionEffects(
       shortfallUnits,
       ...(packSizeGrams ? { packedTotalKg: (packedUnits * packSizeGrams) / 1000 } : {}),
     })
+    // W4d: sealed-pouches vs cartons reconciliation. The card WARNS live; if the packer submits an
+    // unreconciled count anyway, raise an alarm here (server-side, so it's enforced regardless of the
+    // UI). Only meaningful when the pack size has a carton config and cartons were recorded.
+    if (cartonCount > 0 && packedUnits > 0) {
+      try {
+        const perCarton = await packsPerCarton(task.orgId, packSizeGrams)
+        const rec = reconcileCartons(packedUnits, cartonCount, perCarton)
+        if (rec.status === 'mismatch') {
+          await emitFlag({
+            orgId: task.orgId, type: 'carton_reconcile_mismatch', severity: 'warning',
+            audience: ['supervisor', 'ops_manager', 'plant_manager'], source: 'packing',
+            message: `${job?.get('shortId') ?? 'Job'} — ${packedUnits} sealed vs ${cartonCount} cartons doesn't reconcile (expected ~${rec.expectedCartons} at ${perCarton}/carton). Verify the carton count.`,
+            payload: { jobId: String(task.jobId), packedUnits, cartonCount, perCarton, expectedCartons: rec.expectedCartons },
+            createdBy: userId,
+          })
+        }
+      } catch (err) { console.error('[carton reconcile] non-fatal:', err) }
+    }
     if (shortfallUnits > 0) {
       try {
         await emitFlag({
@@ -312,6 +348,58 @@ async function applyCompletionEffects(
           productionMode: job.get('productionMode'),
         }, userId)
       } catch (err) { console.error('[recordProduction] non-fatal:', err) }
+    }
+
+    // W4: fill/seal/carton merged into this terminal card. For NEW merged-graph jobs (no separate
+    // packer_fill_pouches task) the flour-consumption trigger lives HERE, keyed off the sealed count
+    // (this card's tally `count`). In-flight jobs created before W4 still carry a fill task whose
+    // handler owns consumption — skip when a fill task exists, so we never double-draw.
+    const hasFillTask = await Task.exists({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_fill_pouches' })
+    if (!hasFillTask) {
+      // Coded-but-unsealed leftover flag (partial fulfillment): coding materials left on articles that
+      // were never sealed → reuse/discard for the inventory manager. Mirrors the old fill-completion flag,
+      // now comparing coded vs the terminal sealed/packed count.
+      const codeTallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_code_all_pouches' })
+      const coded = codeTallies.reduce((s, t) => s + (t.get('count') as number), 0)
+      const delta = leftoverDelta(coded, packedUnits)
+      if (delta > 0) {
+        const sku = job?.get('clientSku') as string | undefined
+        const codingCats = categoriesForTask('packer_code_all_pouches')
+        const codingMats = await PackingMaterial.find({ orgId: task.orgId, category: { $in: codingCats as any } })
+          .select('_id').lean()
+        const codingIds = new Set(codingMats.map(m => String(m._id)))
+        const bom = sku ? await MaterialBom.findOne({ orgId: task.orgId, productSku: sku }).lean() : null
+        const materials = (bom?.lines ?? [])
+          .filter((l: any) => codingIds.has(String(l.materialId)) && l.isDefault !== false)
+          .map((l: any) => ({ materialId: String(l.materialId), qtyPerUnit: Number(l.qty) }))
+        await emitFlag({
+          orgId: task.orgId, type: 'packing_leftover', severity: 'warning',
+          audience: ['inventory_manager'], source: 'packing',
+          message: `${delta} coded ${sku ?? 'article'}(s) left over — reuse or discard`,
+          payload: { jobId: String(task.jobId), batchCode: job?.get('batchCode') ?? null, coded, filled: packedUnits, delta, materials },
+          createdBy: userId,
+        })
+      }
+      // Repack flow-through: draw runKg from the lots declared at qm_incoming_goods_check. No-op for
+      // in_house (mode guard). Non-fatal — a consumption fault can't block packing.
+      try {
+        const j = await ProductionJob.findById(task.jobId).select('targetUnits packSizeGrams productionMode').lean()
+        if (j && (j.productionMode === 'repack' || j.productionMode === 'outsourced')) {
+          const runKg = ((Number(j.targetUnits) || 0) * (Number(j.packSizeGrams) || 0)) / 1000
+          await consumeDeclaredForRun(task.orgId, String(task.jobId), runKg, userId)
+        }
+      } catch (err) { console.error('[consumeDeclaredForRun:pack] non-fatal:', err) }
+      // Lot-level FEFO traceability draw: which intermediate-flour SubLots this pack consumed. In-house
+      // only (repack/outsourced draw raw material, not the flour pool). Non-fatal + idempotent
+      // (drawIntermediateFefo guards on consumingJobId+reason).
+      try {
+        const j = await ProductionJob.findById(task.jobId).select('grainVariety packSizeGrams productionMode').lean() as
+          { grainVariety?: string; packSizeGrams?: number; productionMode?: string } | null
+        if (j?.grainVariety && j.packSizeGrams && j.productionMode !== 'repack' && j.productionMode !== 'outsourced') {
+          const sealedKg = (packedUnits * Number(j.packSizeGrams)) / 1000
+          await drawIntermediateFefo(task.orgId, j.grainVariety, sealedKg, String(task.jobId), 'fill_consumption', userId, String(task._id))
+        }
+      } catch (err) { console.error('[intermediate draw:pack] non-fatal:', err) }
     }
   }
 

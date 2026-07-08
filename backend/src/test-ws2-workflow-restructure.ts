@@ -11,17 +11,20 @@ const ORG = 'millstory-bangalore'
 
 // ---- #10: production graph ends at Box & Carton (no dispatch task) across all modes ----
 
-test('flour workflow ends at Box & Carton — dispatcher_dispatch removed', () => {
+// W4: the QC Gate is now a parallel stop AFTER the Pack card, so the terminal PACKER step (which marks
+// the job completed) is packer_box_and_carton even though qm_qc_gate_2 trails it in the array.
+test('flour: dispatcher_dispatch removed; the Pack card is the terminal packer step', () => {
   const types = flourWorkflow.map(t => t.taskType)
   assert.ok(!types.includes('dispatcher_dispatch'), 'no dispatch task in flour graph')
-  assert.equal(types[types.length - 1], 'packer_box_and_carton', 'Box & Carton is terminal')
+  const packer = flourWorkflow.filter(t => t.roleRequired === 'packer').map(t => t.taskType)
+  assert.equal(packer[packer.length - 1], 'packer_box_and_carton', 'Pack card is the terminal packer step')
 })
 
-test('outsourced + repack workflows also end at Box & Carton', () => {
+test('outsourced + repack: no dispatch task; the Pack card is the terminal packer step', () => {
   for (const [name, wf] of [['outsourced', outsourcedWorkflow], ['repack', repackWorkflow]] as const) {
-    const types = wf.map(t => t.taskType)
-    assert.ok(!types.includes('dispatcher_dispatch'), `${name} has no dispatch task`)
-    assert.equal(types[types.length - 1], 'packer_box_and_carton', `${name} ends at Box & Carton`)
+    assert.ok(!wf.some(t => t.taskType === 'dispatcher_dispatch'), `${name} has no dispatch task`)
+    const packer = wf.filter(t => t.roleRequired === 'packer').map(t => t.taskType)
+    assert.equal(packer[packer.length - 1], 'packer_box_and_carton', `${name} terminal packer step is the Pack card`)
   }
 })
 
@@ -32,12 +35,12 @@ test('qm_release_batch_code is a root task (parallel to grain inspection)', () =
   assert.deepEqual(release.dependsOn, [], 'release batch code no longer waits on moisture QC')
 })
 
-test('packer_fill_pouches converges on coding-complete AND labels only (parallelized off this job\'s moisture QC)', () => {
-  const fill = flourWorkflow.find(t => t.taskType === 'packer_fill_pouches')!
+test('the merged Pack card converges on coding + labels only (parallelized off this job\'s moisture QC)', () => {
+  const pack = flourWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
   assert.deepEqual(
-    [...fill.dependsOn].sort(),
+    [...pack.dependsOn].sort(),
     ['packer_apply_labels', 'packer_code_all_pouches'].sort(),
-    'fill waits on coding + label application only; it no longer waits on this job\'s moisture gate',
+    'the Pack card waits on coding + label application only; not this job\'s moisture gate',
   )
 })
 
@@ -76,13 +79,13 @@ test('fill unlocks after coding + labels complete, independent of this job\'s mo
 
   // Finish coding only — fill stays locked (labels still pending).
   await complete('packer_code_all_pouches')
-  let fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  let fill = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })
   assert.equal(fill!.status, 'locked', 'fill stays locked with only coding done')
 
   // Apply labels (a non-printed-pouch job includes the stickering step) — fill unlocks immediately,
   // WITHOUT waiting on this job's moisture QC (still pending/untouched at this point).
   await complete('packer_apply_labels')
-  fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  fill = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })
   assert.equal(fill!.status, 'ready', 'fill unlocks on coding + labels alone, ahead of the moisture gate')
 
   const moisture = await Task.findOne({ jobId: job._id, taskType: 'qm_flour_moisture_test' })
@@ -110,10 +113,10 @@ test('repack fill unlocks after coding + labels (missing moisture dep dropped at
   // Repack also includes the stickering step (no BOM → treated as non-printed). Fill converges on
   // coding + labels; the absent moisture gate was dropped at wiring (countDocuments asserted above).
   await complete('packer_code_all_pouches')
-  let fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  let fill = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })
   assert.equal(fill!.status, 'locked', 'fill still waits on label application')
   await complete('packer_apply_labels')
-  fill = await Task.findOne({ jobId: job._id, taskType: 'packer_fill_pouches' })
+  fill = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })
   assert.equal(fill!.status, 'ready', 'repack fill unlocks after coding + labels (no moisture)')
 })
 

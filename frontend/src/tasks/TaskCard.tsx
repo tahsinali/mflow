@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Target } from 'lucide-react'
 import { apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { TASK_FORMS } from './taskForms'
@@ -75,7 +76,7 @@ const SKILL_GATE_LABEL: Record<string, string> = {
 // `onComplete` runs after a task is completed (callers may animate the card away). `onStart` runs
 // after a task is *started* — it must be a plain refetch, NOT the completion animation. When omitted
 // it falls back to `onComplete` (fine for the non-merged queue, where onComplete is just a refetch).
-export default function TaskCard({ task, onComplete, onStart, merged = false, mergedJobIds, targetOverride, reopenable = false, onReopen, onCompletingChange, initialExpanded = false, avail }: { task: Task; onComplete: (jobId?: string) => void; onStart?: (jobId?: string) => void; merged?: boolean; mergedJobIds?: string[]; targetOverride?: number; reopenable?: boolean; onReopen?: () => void; onCompletingChange?: (delta: number) => void; initialExpanded?: boolean; avail?: TaskAvailability }) {
+export default function TaskCard({ task, onComplete, onStart, onRelease, merged = false, mergedJobIds, targetOverride, reopenable = false, onReopen, onCompletingChange, initialExpanded = false, avail }: { task: Task; onComplete: (jobId?: string) => void; onStart?: (jobId?: string) => void; onRelease?: () => void; merged?: boolean; mergedJobIds?: string[]; targetOverride?: number; reopenable?: boolean; onReopen?: () => void; onCompletingChange?: (delta: number) => void; initialExpanded?: boolean; avail?: TaskAvailability }) {
   const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [startErr, setStartErr] = useState<string | null>(null)
@@ -133,14 +134,22 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
   const isPackTask = PACK_TASK_TYPES.has(task.taskType)
   // Client name intentionally omitted — the SKU short label (e.g. "NOICE Sharbati") already carries
   // the trade name (NOICE = Moksh), so showing clientName too just duplicates it.
-  const jobMeta = !job ? '' : (isPackTask && job.targetUnits != null
-    ? [
-        `${job.targetUnits} units of ${product}`,
-        fmtWeight(job.packSizeGrams),
-      ].filter(Boolean).join(' · ')
-    : [
-        job.qty != null ? `${job.qty} ${job.unit ?? 'kg'}` : '',
-      ].filter(Boolean).join(' · '))
+  // The target quantity is the card's key actionable number, so it gets its own prominent pill (below).
+  // Pack tasks target units, other tasks target the job qty (kg). On an in-progress unit-based task the
+  // pill doubles as live progress — "<done> / <target> units" — using the tallied-so-far count that the
+  // availability probe already reports (remaining = target − done). The product name is already in the
+  // subtitle, so only the pack size rides along as context.
+  const isUnitTarget = isPackTask && job?.targetUnits != null
+  const targetNum = isUnitTarget ? job!.targetUnits! : (job?.qty ?? null)
+  const targetUnit = isUnitTarget ? 'units' : (job?.unit ?? 'kg')
+  const doneUnits = task.status === 'in_progress' && isUnitTarget && avail
+    ? Math.max(0, job!.targetUnits! - avail.remaining)
+    : null
+  const targetLabel = targetNum == null ? ''
+    : doneUnits != null
+      ? `${doneUnits.toLocaleString()} / ${targetNum.toLocaleString()} ${targetUnit}`
+      : `${targetNum.toLocaleString()} ${targetUnit}`
+  const targetContext = isPackTask && job?.packSizeGrams ? fmtWeight(job.packSizeGrams) : ''
   // #1/#12: the PO dispatch-by date is the single unifying goal on every card. job.deliveryDeadline
   // IS the dispatch target (jobs schedule backward from it). Expiry is no longer shown on worker cards.
   const dispatchBy = job?.deliveryDeadline
@@ -169,23 +178,6 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
     }
   }
 
-  // Release an in-progress task back to the pool (emergency / pulled away). Progress is saved; any
-  // same-role worker can pick it up from the "incomplete task" ribbon.
-  const handleRelease = async () => {
-    if (!window.confirm(`Release this ${merged ? 'run' : 'task'} back to the pool? Your progress so far is saved, and anyone with your role can pick it up.`)) return
-    setLoading(true)
-    try {
-      // A merged run releases the whole claimed run (lead + siblings), not just the lead task.
-      if (merged) await apiPost(`/tasks/${task._id}/merged-release`, {})
-      else await apiPost(`/tasks/${task._id}/release`, {})
-      onComplete(task.jobId?._id)
-    } catch (err) {
-      console.error('Failed to release task', err)
-    } finally {
-      setLoading(false)
-    }
-  }
-
   const handleTapDone = async (completionData: Record<string, unknown> = { method: 'tap_done' }) => {
     setLoading(true)
     setCompleteErr(null)
@@ -201,7 +193,7 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
       // block. Completion is the ONLY time a card moves. Terminal step dwells longer for the challan prompt.
       setPhase('done')
       onCompletingChange?.(1)  // pause the parent's 30s poll so it can't yank the card mid-dwell
-      const dwell = 1200   // completed card holds "Task Completed" briefly, then collapses (was 3.2s/4.2s)
+      const dwell = 1000   // completed card holds "Task Completed" briefly, then collapses (1s, matching the 1s entrance fade; was 1.2s/3.2s)
       setTimeout(() => setPhase('removing'), dwell)
       setTimeout(() => { onCompletingChange?.(-1); onComplete(task.jobId?._id) }, dwell + 480)
     } catch (err) {
@@ -252,8 +244,14 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
           {dispatchBy && (
             <p className="text-[11px] font-semibold text-gray-600 mb-0.5">🚚 Ship by {fmtDate(dispatchBy)}</p>
           )}
-          {jobMeta && <p className="text-[11px] text-gray-400 mb-0.5">{jobMeta}</p>}
-          <p className="font-semibold text-gray-900">{displayName}</p>
+          {targetLabel && (
+            <span className="inline-flex items-center gap-1.5 mb-1 rounded-md bg-gray-100 border border-gray-200 px-2 py-0.5">
+              <Target className="w-3.5 h-3.5 text-gray-500 shrink-0" strokeWidth={2.5} />
+              <span className="text-base font-bold text-gray-900 leading-tight">{targetLabel}</span>
+              {targetContext && <span className="text-xs font-normal text-gray-500">· {targetContext}</span>}
+            </span>
+          )}
+          <p className="font-semibold text-gray-900 mt-0.5">{displayName}</p>
           {job?.rushClamped && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-red-600 text-white">RUSH</span>
           )}
@@ -282,9 +280,18 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
                 {task.completionData?.result === 'not_tested' && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Completed w/o test</span>
                 )}
-                {onReopen && (
-                  <button onClick={onReopen} className="text-xs font-medium text-blue-600">Reopen</button>
-                )}
+                {(() => {
+                  // Always show a Reopen affordance on a completed card (orientation), but grey it out
+                  // when the task can't be reopened — a later step already started, or it's terminal.
+                  const canReopen = task.canReopen !== false && !!onReopen
+                  return (
+                    <button onClick={canReopen ? onReopen : undefined} disabled={!canReopen}
+                      title={canReopen ? undefined : 'Can’t reopen — a later step has already started'}
+                      className={`text-xs font-medium ${canReopen ? 'text-blue-600' : 'text-gray-300 cursor-not-allowed'}`}>
+                      Reopen
+                    </button>
+                  )
+                })()}
               </span>
               {task.completedAt && (
                 <p className="text-[11px] text-gray-500 mt-0.5">Completed {fmtDateTime(task.completedAt)}</p>
@@ -295,10 +302,20 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
               )}
             </>
           ) : (
-            <span className={`inline-block mt-1 text-xs px-2 py-0.5 rounded-full ${
-              task.status === 'in_progress' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
-            }`}>
-              {task.status === 'in_progress' ? 'In Progress' : 'To do'}
+            <span className="inline-flex items-center gap-2 mt-1 flex-wrap">
+              <span className={`inline-block text-xs px-2 py-0.5 rounded-full ${
+                task.status === 'in_progress' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
+              }`}>
+                {task.status === 'in_progress' ? 'In Progress' : 'To do'}
+              </span>
+              {/* One-tap release: hands the claimed task back to the Available pool for peers. Partial
+                  work (pack tallies etc.) survives — it's keyed by job, not the claimer. */}
+              {task.status === 'in_progress' && onRelease && (
+                <button onClick={e => { e.stopPropagation(); onRelease() }}
+                  className="text-xs font-medium text-gray-500 hover:text-red-600 underline decoration-dotted">
+                  Release
+                </button>
+              )}
             </span>
           )}
         </div>
@@ -350,12 +367,6 @@ export default function TaskCard({ task, onComplete, onStart, merged = false, me
               </button>
             )
           })()}
-          {task.status === 'in_progress' && (
-            <button onClick={handleRelease} disabled={loading}
-              className="w-full text-xs font-medium text-gray-500 underline py-1">
-              Release task — I can’t finish this now
-            </button>
-          )}
           <HelpButton jobId={job?._id} context={`${job?.shortId ? job.shortId + ' · ' : ''}${displayName}`} />
         </div>
       )}

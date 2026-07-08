@@ -10,7 +10,9 @@ import { evaluateTask, STOCK_ALARM_AUDIENCE } from './availability'
 // payload.taskId; auto-resolves when a task regains capacity. The UI block state is derived live
 // per-read; this is the supervisor alarm.
 
-const GATED = ['packer_fill_pouches', 'packer_code_all_pouches']
+// W4: packer_box_and_carton is the merged fill/seal/carton card — the flour-draw step for new-graph
+// jobs — so a flour-starved Pack card raises the supervisor alarm just as fill used to.
+const GATED = ['packer_fill_pouches', 'packer_box_and_carton', 'packer_code_all_pouches']
 const SOURCE = 'task_gate'
 
 export async function syncBlockedTaskFlags(orgId: string): Promise<{ raised: number; resolved: number }> {

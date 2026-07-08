@@ -30,8 +30,8 @@ test('a blend-variety job gets the blend workflow (blender_blend_mix root, no mi
   assert.ok(types.includes('blender_blend_mix'), 'has the blend step')
   assert.ok(!types.includes('miller_milling'), 'no milling')
   assert.ok(!types.includes('siever_sieve_run'), 'no sieving')
-  assert.ok(types.includes('packer_fill_pouches'), 'still has the packing line')
-  assert.ok(types.includes('packer_box_and_carton'), 'still has carton')
+  assert.ok(types.includes('packer_code_all_pouches'), 'still has the packing line')
+  assert.ok(types.includes('packer_box_and_carton'), 'still has the merged Pack card')
   const blend = tasks.find(t => t.taskType === 'blender_blend_mix')!
   assert.equal(blend.status, 'ready', 'blend step is a root task (unlocked)')
 

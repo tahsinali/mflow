@@ -63,17 +63,17 @@ export const flourWorkflow: TaskTemplate[] = [
   // siever_clean_sieve_post_run (this job's sieve line), just not fill. In printed-pouch jobs (no
   // apply_labels) the missing dep is silently dropped at wiring time, so fill waits on whatever
   // remains — the correct behavior.
-  { taskType: 'packer_fill_pouches', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'packer_apply_labels'], displayName: 'Fill Pouches/Jars', stage: 'packing' },
-  { taskType: 'packer_seal_pouches', roleRequired: 'packer', sequence: 24, dependsOn: ['packer_fill_pouches'], displayName: 'Seal Pouches', stage: 'packing' },
-  // #7/#8: Metal Detection is merged INTO the QC Gate as a discrete logged CCP checkbox (saves a
-  // click) — there is no longer a standalone qm_metal_detection task in new jobs. The QC Gate form
-  // records `metalDetection` pass/fail separately so the CCP audit trail survives. (In-flight jobs
-  // created before this change keep their own qm_metal_detection task — its handlers stay registered.)
-  { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['packer_seal_pouches'], displayName: 'QC Gate', stage: 'packing' },
-  // Box & Carton is the TERMINAL production step (WS-2 #10). The dispatch task is removed —
-  // dispatch is now the Challan action (routes/challans.ts), which finalizes the PO + flow-through
-  // consumption on dispatch. On completion the job is marked `completed` (challan-eligible).
-  { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 27, dependsOn: ['qm_qc_gate_2'], displayName: 'Box & Carton', stage: 'packing' },
+  // W4: Fill + Seal + Carton are MERGED into one terminal Pack card (packer_box_and_carton) — the
+  // packer enters sealed pouches + cartons on a single card. The separate packer_fill_pouches /
+  // packer_seal_pouches tasks are dropped from the new-job graph; their forms + handlers + the fill
+  // consumption trigger stay registered for in-flight jobs. `packer_box_and_carton` keeps its taskType
+  // (terminal: marks the job `completed` + books FG) and now depends on the coding/label track directly.
+  { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'packer_apply_labels'], displayName: 'Pack — Fill, Seal & Carton', stage: 'packing' },
+  // #7/#8: Metal Detection is merged INTO the QC Gate as a discrete logged CCP checkbox. W4: QC Gate is
+  // now a PARALLEL, NON-BLOCKING stop — it depends on the Pack card (surfaces once packed) but NOTHING
+  // depends on it, so it never holds the packer or dispatch. A fail still quarantines the job (qc_hold),
+  // so QC catches issues without blocking the line. (In-flight jobs keep their own qm_metal_detection.)
+  { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['packer_box_and_carton'], displayName: 'QC Gate', stage: 'packing' },
 ]
 
 // Milling-only (make-to-stock): the milling + sieving stages of the flour workflow, terminating after
@@ -130,15 +130,16 @@ const MOISTURE_GATE = flourWorkflow.find(t => t.taskType === 'qm_flour_moisture_
 // own blender_blend_mix step — there is no shared pool to draw from. If fill were left decoupled here
 // (inheriting PACKING_AND_DISPATCH's parallelized dependsOn unchanged), a blend job could be filled/
 // sealed/cartoned without ever mixing, since consumeBlend's component draw only fires at the mix step.
-// So we re-add qm_flour_moisture_test (which in this graph depends on blender_blend_mix) to fill's
-// dependsOn, forcing mix → moisture gate → fill for blends specifically. Spread a NEW object rather
-// than mutating the shared PACKING_AND_DISPATCH/flourWorkflow task — mutating it would re-break the
-// in-house parallelization that flourWorkflow (and repackWorkflow, which reuses the same array) rely on.
+// So we re-add qm_flour_moisture_test (which in this graph depends on blender_blend_mix) to the PACK
+// card's dependsOn (W4: fill/seal/carton merged into packer_box_and_carton), forcing mix → moisture
+// gate → pack for blends specifically. Spread a NEW object rather than mutating the shared
+// PACKING_AND_DISPATCH/flourWorkflow task — mutating it would re-break the in-house parallelization
+// that flourWorkflow (and repackWorkflow, which reuses the same array) rely on.
 export const blendWorkflow: TaskTemplate[] = [
   { taskType: 'blender_blend_mix', roleRequired: 'packer', sequence: 4, dependsOn: [], displayName: 'Blend & Mix', stage: 'packing' },
   { ...MOISTURE_GATE, dependsOn: ['blender_blend_mix'] },
   ...PACKING_AND_DISPATCH.map(t =>
-    t.taskType === 'packer_fill_pouches'
+    t.taskType === 'packer_box_and_carton'
       ? { ...t, dependsOn: [...t.dependsOn, 'qm_flour_moisture_test'] }
       : t),
 ]

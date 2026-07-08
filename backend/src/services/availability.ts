@@ -53,13 +53,24 @@ export interface GatedJob {
   productionMode?: string | null
 }
 
-// Checkout: flour (kg) already committed to OTHER in-progress fills of this variety, so a new fill's
+// Checkout: flour (kg) already committed to OTHER in-progress draws of this variety, so a new draw's
 // available pool is on-hand minus this. Still-owed = (targetUnits − tallied) × packSize, per job.
+// W4: the flour draw happens at the fill step for in-flight jobs, or — post-merge — at the terminal
+// Pack card (packer_box_and_carton) for new-graph jobs (no fill task). A job that HAS a fill task
+// draws at fill; its Pack card must NOT be double-counted (its flour is/was drawn at fill).
 export async function committedFlourKg(orgId: string, variety: string, exceptJobId: string): Promise<number> {
-  const fills = await Task.find({ orgId, taskType: 'packer_fill_pouches', status: 'in_progress' }).select('jobId').lean()
-  const jobIds = fills.map(f => String(f.jobId)).filter(id => id !== exceptJobId)
+  const [fills, packs] = await Promise.all([
+    Task.find({ orgId, taskType: 'packer_fill_pouches', status: 'in_progress' }).select('jobId').lean(),
+    Task.find({ orgId, taskType: 'packer_box_and_carton', status: 'in_progress' }).select('jobId').lean(),
+  ])
+  const fillJobIds = new Set(fills.map(f => String(f.jobId)))
+  // Per job, the tally step where flour is drawn: fill if the job has a fill task, else the Pack card.
+  const drawStep = new Map<string, 'packer_fill_pouches' | 'packer_box_and_carton'>()
+  for (const f of fills) drawStep.set(String(f.jobId), 'packer_fill_pouches')
+  for (const p of packs) { const id = String(p.jobId); if (!fillJobIds.has(id)) drawStep.set(id, 'packer_box_and_carton') }
+  const jobIds = [...drawStep.keys()].filter(id => id !== exceptJobId)
   if (!jobIds.length) return 0
-  // Only in-house jobs draw from the intermediate flour pool; repack/outsourced fills pull from raw
+  // Only in-house jobs draw from the intermediate flour pool; repack/outsourced draws pull from raw
   // material (see evaluateTask's branch), so their commitments must NOT deflate flour availability.
   const jobs = await ProductionJob.find({
     _id: { $in: jobIds }, orgId, grainVariety: variety,
@@ -67,7 +78,8 @@ export async function committedFlourKg(orgId: string, variety: string, exceptJob
   }).select('_id targetUnits packSizeGrams').lean()
   let committed = 0
   for (const j of jobs) {
-    const tallies = await PackTally.find({ orgId, jobId: j._id, taskType: 'packer_fill_pouches' }).select('count').lean()
+    const step = drawStep.get(String(j._id))!
+    const tallies = await PackTally.find({ orgId, jobId: j._id, taskType: step }).select('count').lean()
     const tallied = tallies.reduce((s, t) => s + (Number(t.count) || 0), 0)
     const owed = Math.max(0, (Number(j.targetUnits) || 0) - tallied)
     committed += (owed * (Number(j.packSizeGrams) || 0)) / 1000
@@ -103,9 +115,14 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
     }
   }
 
-  // Fill consumes the variety's material: intermediate flour for in-house, but the RAW material drawn
-  // from shared lots for repack/outsourced (which produce no intermediate flour).
-  if (taskType === 'packer_fill_pouches' && job.grainVariety && job.packSizeGrams) {
+  // The flour draw consumes the variety's material: intermediate flour for in-house, but the RAW
+  // material drawn from shared lots for repack/outsourced (which produce no intermediate flour). W4:
+  // the draw step is fill for in-flight jobs, or the terminal Pack card (packer_box_and_carton) for
+  // new-graph jobs. Only gate the Pack card on flour when the job has NO fill task — otherwise fill
+  // already drew, and re-adding the flour input would spuriously block the Pack card.
+  const isFlourDrawStep = taskType === 'packer_fill_pouches' ||
+    (taskType === 'packer_box_and_carton' && !(await Task.exists({ orgId, jobId: job._id as any, taskType: 'packer_fill_pouches' })))
+  if (isFlourDrawStep && job.grainVariety && job.packSizeGrams) {
     const perUnit = Number(job.packSizeGrams) / 1000
     let onHand = 0
     if (job.productionMode === 'repack' || job.productionMode === 'outsourced') {

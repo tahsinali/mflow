@@ -36,7 +36,7 @@ function shipBadge(days: number): ShipBadge {
   return { text: `In ${days} days`, badge: 'bg-gray-100 text-gray-600', border: 'border-l-gray-300' }
 }
 
-export default function VarietyRunCard({ run, role, onComplete }: { run: VarietyRun; role: string; onComplete: () => void }) {
+export default function VarietyRunCard({ run, role, onComplete, onRelease }: { run: VarietyRun; role: string; onComplete: () => void; onRelease?: () => void }) {
   const isSiever = role === 'siever'
   const runLabel = isSiever ? 'sieve run' : 'mill run'
   const nowVerb = isSiever ? 'to sieve now' : 'to mill now'
@@ -150,6 +150,15 @@ export default function VarietyRunCard({ run, role, onComplete }: { run: Variety
       {/* The actual work — current lead step, completing via merged-complete. The snapshot of
           contributing jobs scopes the backend fan-out to exactly what's shown here, so a
           same-variety PO landing after this render isn't silently swept into the completion. */}
+      {/* One-tap release for a claimed run — hands the whole run back to the pool for peers. */}
+      {run.leadTask.status === 'in_progress' && onRelease && (
+        <div className="mt-2 text-right">
+          <button onClick={onRelease} className="text-xs font-medium text-gray-500 hover:text-red-600 underline decoration-dotted">
+            Release run
+          </button>
+        </div>
+      )}
+
       <div className="mt-3">
         <TaskCard
           task={run.leadTask}

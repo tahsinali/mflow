@@ -16,7 +16,8 @@ const QUICK_PASS: Record<string, string> = {
   qm_trial_psd_check: 'Proceed w/o test',
   qm_grain_inspection: 'Proceed w/o test',
   qm_incoming_goods_check: 'Proceed w/o test',         // repack/outsourced: same lot-declare + quick path as grain inspection
-  packer_print_sample_pouches: '✓ Send to QM',   // packer asks the QM to verify the batch code
+  // packer_print_sample_pouches has no ribbon quick-action — nothing is actually sent to the QM from
+  // this card, so a "Send to QM" one-tap was misleading. The packer Opens it and taps Verified.
   qm_review_batch_code_photo: '✓ Approve',       // QM one-tap approve (fail → full form)
 }
 
@@ -32,7 +33,15 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
   const { user } = useAuth()
   const job = task.jobId
   const vs = varietyStyle(job?.grainVariety)
-  const label = TASK_DISPLAY[task.taskType] ?? task.taskType
+  // Ribbon label = task name + the finished-goods identity (curated SKU short-label, else the product
+  // name — NOT the clientSku code, which can be a packing-method BOM key like "…-STICKER"), so a worker
+  // can tell which job a drop belongs to at a glance. Matches the finished-goods label the cards show.
+  // Abbreviate the long names to keep it on one line: Intermediate Goods → IG, Quality Check → QC.
+  const skuTag = job?.skuShortLabel || job?.product
+  const taskName = (TASK_DISPLAY[task.taskType] ?? task.taskType)
+    .replace(/Intermediate Goods/g, 'IG')
+    .replace(/Quality Check/g, 'QC')
+  const label = skuTag ? `${taskName} · ${skuTag}` : taskName
   const released = !!task.releasedAt
   // Icon-only badge — frees horizontal space for the urgent pill + ship date + Quick Pass, especially
   // on mobile. A crisp glowing/pulsing lightning bolt for a new drop (↩ for a released task); full
@@ -103,7 +112,11 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
   }
 
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5">
+    // The whole strip is tappable (opens the full card) — no separate Open button, which frees the
+    // width for the label. The quick-action button stops propagation so it still fires on its own.
+    <div role="button" tabIndex={0} onClick={onOpen}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen() } }}
+      className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 cursor-pointer active:bg-amber-100">
       <span title={badgeTitle} aria-label={badgeTitle} className="shrink-0 flex items-center">
         {released
           ? <RotateCcw className="w-4 h-4 text-gray-400" />
@@ -116,15 +129,11 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
         {dispatchBy && <span className="text-gray-400"> · 🚚 {fmtDate(dispatchBy)}</span>}
       </span>
       {canQuickPass && (
-        <button onClick={handleQuickPass} disabled={busy}
+        <button onClick={e => { e.stopPropagation(); handleQuickPass() }} disabled={busy}
           className="text-xs font-semibold text-slate-700 border border-slate-300 bg-white rounded-md px-3 py-1 whitespace-nowrap active:bg-slate-100 disabled:opacity-50">
           {busy ? '…' : quickLabel}
         </button>
       )}
-      <button onClick={onOpen}
-        className="text-xs font-semibold text-amber-800 border border-amber-300 bg-white rounded-md px-3 py-1 whitespace-nowrap active:bg-amber-100">
-        Open
-      </button>
     </div>
   )
 }

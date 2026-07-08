@@ -73,7 +73,10 @@ router.get('/availability', requireAuth, async (req, res) => {
   // Blend mix reports component availability via evaluateBlend (intermediate flours + additives);
   // the packing tasks (MATERIAL_GATED) via evaluateTask. Same normalized shape either way.
   const tasks = await Task.find({
-    _id: { $in: ids }, orgId: res.locals.orgId, taskType: { $in: [...MATERIAL_GATED, 'blender_blend_mix'] },
+    _id: { $in: ids }, orgId: res.locals.orgId,
+    // W4: the terminal Pack card (packer_box_and_carton) is the merged fill/seal/carton flour-draw
+    // step for new-graph jobs, so it reports live flour+packing capacity here too.
+    taskType: { $in: [...MATERIAL_GATED, 'packer_box_and_carton', 'blender_blend_mix'] },
   }).select('jobId taskType').lean()
   const jobIds = [...new Set(tasks.map(t => String(t.jobId)))]
   const jobs = jobIds.length
@@ -172,14 +175,19 @@ router.get('/reopenable', requireAuth, async (req, res) => {
     const inFlight = ['pending', 'in_progress'].includes(jobStatus)
     const terminalCompleted = t.taskType === 'packer_box_and_carton' && jobStatus === 'completed'
     if (!inFlight && !terminalCompleted) continue
-    if (inFlight) {
+    // Keep every completed step of an in-flight job in the Completed section (orientation — the worker
+    // sees what they've already done), even once its next step has begun. Only the ones whose downstream
+    // hasn't started yet are actually reopenable; the rest (and the terminal pack step) show a disabled
+    // Reopen button. Reopening after a dependent started would break the chain, so it's blocked.
+    let canReopen = false
+    if (inFlight && !terminalCompleted) {
       const started = await Task.exists({
         jobId: t.jobId, dependsOn: t._id, status: { $in: ['in_progress', 'done'] },
       })
-      if (started) continue
+      canReopen = !started
     }
     const o = t.toObject() as any
-    o.canReopen = !terminalCompleted
+    o.canReopen = canReopen
     out.push(o)
   }
   res.json(out)

@@ -44,7 +44,9 @@ export const DEFAULT_DURATION_MODEL: Record<string, DurationModel> = {
   packer_seal_pouches:          { setupMinutes: 10, perUnitMinutes: 0.05 },
   qm_metal_detection:           { setupMinutes: 20, perUnitMinutes: 0 },
   qm_qc_gate_2:                 { setupMinutes: 20, perUnitMinutes: 0 },
-  packer_box_and_carton:        { setupMinutes: 15, perUnitMinutes: 0.03 },
+  // W4: merged Fill + Seal + Carton card — estimate combines the three old steps (fill 0.10 + seal
+  // 0.05 + carton 0.03 ≈ 0.18/unit, single setup). Rough; managers can calibrate via the rate config.
+  packer_box_and_carton:        { setupMinutes: 25, perUnitMinutes: 0.18 },
   dispatcher_dispatch:          { setupMinutes: 30, perUnitMinutes: 0 },
   inventory_receive_goods:      { setupMinutes: 30, perUnitMinutes: 0 },
   qm_incoming_goods_check:      { setupMinutes: 20, perUnitMinutes: 0 },
