@@ -64,7 +64,11 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const setLotRowValue = (id: string, lotId: string) => setLotRows(prev => prev.map(r => r.id === id ? { ...r, lotId } : r))
 
   const hasLot = lotRows.some(r => r.lotId)
-  const ready = !!result && hasLot
+  // Outsourced (bought-in / white-label) products have NO raw grain lot to declare — their incoming
+  // goods check is a receiving QC only; the finished stock comes from the white-label receipt and is
+  // drawn at dispatch. So the lot requirement (and selector) applies to in-house milling + repack only.
+  const isOutsourced = (task.jobId as any)?.productionMode === 'outsourced'
+  const ready = !!result && (isOutsourced || hasLot)
 
   // Scope the lots to THIS job's grain variety so a Sharbati inspection only offers Sharbati lots
   // (not sugar/leaven/etc.). If the variety has no lots of its own, fall back to all so we never block.
@@ -140,6 +144,9 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
           <button type="button" onClick={() => setResult('not_tested')} className={seg(result === 'not_tested')}>Proceed w/o test</button>
         </div>
       </div>
+      {isOutsourced ? (
+        <p className="text-[11px] text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5">Outsourced product — no grain lot to declare. This is a receiving QC check; finished stock is booked from the white-label receipt and drawn at dispatch.</p>
+      ) : (
       <div>
         <p className="text-xs text-gray-600 mb-1">{task.taskType === 'qm_incoming_goods_check' ? 'Lots received' : 'Lots milled'}</p>
         {lotsStatus === 'error' && (
@@ -181,8 +188,9 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         )}
         <p className="text-xs text-gray-400 mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. Add more than one lot (+) if the order needs it — consumption draws them oldest-first.</p>
       </div>
+      )}
       {result === 'fail' && <p className="text-xs text-red-600">Submitting will quarantine the lot (qc_hold) and halt the chain.</p>}
-      {!!result && !hasLot && <p className="text-xs text-amber-600">Select at least one lot milled before submitting.</p>}
+      {!isOutsourced && !!result && !hasLot && <p className="text-xs text-amber-600">Select at least one lot milled before submitting.</p>}
       <button onClick={submit} disabled={loading || !ready}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit Inspection'}
