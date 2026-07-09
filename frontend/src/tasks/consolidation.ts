@@ -83,7 +83,7 @@ export function groupByVariety(tasks: Task[], horizonDays: number = NEAR_DAYS): 
   const runs: VarietyRun[] = []
 
   for (const [variety, group] of groups) {
-    // 2. Deterministic lead: deadline asc, then qty desc, then job _id asc (stable tiebreak).
+    // 2a. Display order for the orders list: deadline asc, then qty desc, then job _id asc.
     const sorted = [...group].sort((a, b) => {
       const da = jobDeadline(a)
       const db = jobDeadline(b)
@@ -93,7 +93,20 @@ export function groupByVariety(tasks: Task[], horizonDays: number = NEAR_DAYS): 
       if (qa !== qb) return qb - qa
       return (a.jobId?._id ?? '').localeCompare(b.jobId?._id ?? '')
     })
-    const leadTask = sorted[0]
+    // 2b. Lead = the step to act on FIRST, chosen by WORKFLOW ORDER, not deadline. An already-claimed
+    // (in_progress) step wins; otherwise the earliest incomplete step by `sequence` (Sieve Setup before
+    // Sieve Run), then earliest deadline as tiebreak. This keeps the run card's form on the first step —
+    // it never opens on a later/aux step (e.g. a folded-in post-run clean) just because it's due sooner.
+    const leadTask = [...group].sort((a, b) => {
+      const ap = a.status === 'in_progress' ? 0 : 1
+      const bp = b.status === 'in_progress' ? 0 : 1
+      if (ap !== bp) return ap - bp
+      if (a.sequence !== b.sequence) return a.sequence - b.sequence
+      const da = jobDeadline(a)
+      const db = jobDeadline(b)
+      if (da !== db) return da - db
+      return (a.jobId?._id ?? '').localeCompare(b.jobId?._id ?? '')
+    })[0]
 
     // 3. Near-horizon split + day buckets.
     let toNowKg = 0

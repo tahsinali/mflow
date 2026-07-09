@@ -26,9 +26,12 @@ const MILL_TYPES = new Set(['miller_milling'])
 // the done/target progress on the card (remaining = target − tallied). Includes the count-based pack
 // steps (Apply Stickers has no material gate, but the probe still gives it its running count).
 const GATED_PACKING = new Set(['packer_fill_pouches', 'packer_box_and_carton', 'packer_code_all_pouches', 'packer_apply_labels', 'blender_blend_mix'])
+// Only the two real steps of a sieve run consolidate into the run card: Setup then Run. The post-run
+// clean and log-choker are folded into the Sieve Run form (#1), so they're no longer run steps — any
+// legacy standalone task of those types renders as its own card instead of hijacking the run's lead.
 const SIEVE_TYPES = new Set([
   'siever_sieve_setup',
-  'siever_sieve_run', 'siever_log_choker', 'siever_clean_sieve_post_run',
+  'siever_sieve_run',
 ])
 
 export default function TaskQueue() {
