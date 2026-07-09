@@ -3,7 +3,7 @@ import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { assignChallanNo, assignInvoiceNo } from '../services/challanNumber'
+import { assignChallanNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
@@ -262,6 +262,18 @@ router.post('/finalize', requireAuth, async (req, res) => {
   const orgId = res.locals.orgId
   const ids = Array.isArray(req.body?.challanIds) ? req.body.challanIds.map(String) : []
   const close = req.body?.close === true
+  // Selective per-PO close: close only these member POs after dispatch (the Review page's per-PO
+  // "fully shipped" checkboxes). `close: true` still closes the whole batch (kept for compatibility).
+  const closeSet = Array.isArray(req.body?.closePoNumbers) ? new Set(req.body.closePoNumbers.map(String)) : null
+  // Optional back-dated dispatch: managers entering records late. Accept a date, reject a clearly
+  // future one (tolerate today's date regardless of timezone), else default to now.
+  let dispatchedAt = new Date()
+  if (req.body?.dispatchedAt != null) {
+    const d = new Date(req.body.dispatchedAt)
+    if (isNaN(d.getTime())) return res.status(400).json({ error: 'bad_dispatch_date' })
+    if (d.getTime() > Date.now() + 24 * 60 * 60 * 1000) return res.status(400).json({ error: 'future_dispatch_date' })
+    dispatchedAt = d
+  }
   if (!ids.length) return res.status(400).json({ error: 'no_challans' })
   const challans = await Challan.find({ _id: { $in: ids }, orgId, status: 'draft' })
   if (challans.length !== ids.length) return res.status(404).json({ error: 'not_found' })
@@ -311,26 +323,31 @@ router.post('/finalize', requireAuth, async (req, res) => {
   const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined
   const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : undefined
   for (const c of challans) {
-    c.set({ invoiceNo: await assignInvoiceNo(orgId), gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched', dispatchedBy: res.locals.uid, dispatchedAt: new Date(),
+    // Dispatch is bookkeeping-only now — no GST invoice is issued, so no invoiceNo is assigned.
+    c.set({ gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched', dispatchedBy: res.locals.uid, dispatchedAt,
             ...(ewayBillNo ? { ewayBillNo } : {}), ...(externalInvoiceNo ? { externalInvoiceNo } : {}) })
     await c.save()
     for (const l of (c.get('lines') as any[])) {
-      try { await recordDispatch(orgId, l.jobId, Number(l.dispatchedUnits) || 0, c._id, res.locals.uid) } catch (e) { console.error('[recordDispatch] non-fatal:', e) }
+      try { await recordDispatch(orgId, l.jobId, Number(l.dispatchedUnits) || 0, c._id, res.locals.uid, dispatchedAt) } catch (e) { console.error('[recordDispatch] non-fatal:', e) }
       await refreshJobDispatchState(orgId, String(l.jobId))
       try { await completeDispatchTask(orgId, String(l.jobId), res.locals.uid) } catch (e) { console.error('[completeDispatchTask] non-fatal:', e) }
     }
   }
 
-  if (close) {
+  // Close the whole batch (close:true) or just the selected member POs (closePoNumbers).
+  let closedCount = 0
+  if (close || closeSet) {
     const seen = new Set<string>()
     for (const c of challans) {
       const po = ((c.get('poNumbers') as string[]) ?? [])[0]; const g = c.get('clientGstin') as string
-      const key = `${po}|${g}`; if (!po || seen.has(key)) continue; seen.add(key)
+      if (!po) continue
+      if (!close && closeSet && !closeSet.has(po)) continue
+      const key = `${po}|${g}`; if (seen.has(key)) continue; seen.add(key)
       const draft = await draftForMemberPo(orgId, po, g)
-      if (draft) await closeMemberPo(orgId, String(draft._id), po, g)
+      if (draft) { await closeMemberPo(orgId, String(draft._id), po, g); closedCount++ }
     }
   }
-  res.json({ ok: true, dispatched: challans.length, closed: close })
+  res.json({ ok: true, dispatched: challans.length, closed: closedCount })
 })
 
 // Per-PO dispatch events for History expansion.
@@ -417,7 +434,7 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
   if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
   const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined
   const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : undefined
-  c.set({ invoiceNo: await assignInvoiceNo(orgId), gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
+  c.set({ gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
           dispatchedBy: res.locals.uid, dispatchedAt: new Date(),
           ...(ewayBillNo ? { ewayBillNo } : {}), ...(externalInvoiceNo ? { externalInvoiceNo } : {}) })
   await c.save()

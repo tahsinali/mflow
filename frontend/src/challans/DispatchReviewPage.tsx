@@ -10,10 +10,14 @@ export default function DispatchReviewPage() {
   const [params] = useSearchParams()
   const nav = useNavigate()
   const ids = useMemo(() => (params.get('ids') ?? '').split(',').filter(Boolean), [params])
+  const today = useMemo(() => new Date().toISOString().slice(0, 10), [])
   const [challans, setChallans] = useState<Challan[]>([])
   // edits: challanId -> lineIndex -> entered units
   const [edits, setEdits] = useState<Record<string, Record<number, number>>>({})
   const [caps, setCaps] = useState<Record<string, Record<number, number>>>({})
+  // Manual close overrides; when a PO isn't overridden its checkbox follows "fully shipped" live.
+  const [closeOverride, setCloseOverride] = useState<Record<string, boolean>>({})
+  const [dispatchDate, setDispatchDate] = useState(today)
   const [eway, setEway] = useState(''); const [extInv, setExtInv] = useState('')
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
 
@@ -36,6 +40,15 @@ export default function DispatchReviewPage() {
   const anyInvalid = challans.some(ch => ch.lines.some((_, i) => lineInvalid(ch._id, i)))
   const nothing = challans.every(ch => ch.lines.every((_, i) => (edits[ch._id]?.[i] ?? 0) === 0))
 
+  // A PO is "fully shipped" when every line ships its whole remaining cap (and there's something to
+  // ship). The Close checkbox defaults to that, so leaving the prefilled full quantities auto-selects
+  // close; dialling a line down auto-clears it — until the user toggles the box, then their choice wins.
+  const isFull = (ch: Challan) =>
+    ch.lines.every((_, i) => edits[ch._id]?.[i] === caps[ch._id]?.[i]) &&
+    ch.lines.some((_, i) => (caps[ch._id]?.[i] ?? 0) > 0)
+  const willClose = (ch: Challan) => closeOverride[ch._id] ?? isFull(ch)
+  const toggleClose = (cid: string, v: boolean) => setCloseOverride(prev => ({ ...prev, [cid]: v }))
+
   const setLine = (cid: string, i: number, raw: string) =>
     setEdits(prev => ({ ...prev, [cid]: { ...prev[cid], [i]: raw === '' ? NaN : Math.floor(Number(raw)) } }))
 
@@ -52,39 +65,26 @@ export default function DispatchReviewPage() {
       if (j.error === 'validation') msg = 'Some lines exceed the remaining ordered or packed quantity — correct the highlighted values.'
       else if (j.error === 'po_closed') msg = `PO ${j.poNumber} is already closed.`
       else if (j.error === 'pricing_missing') msg = `Missing price/HSN/GST on: ${(j.skus ?? []).join(', ')}`
+      else if (j.error === 'future_dispatch_date') msg = 'Dispatch date can’t be in the future.'
+      else if (j.error === 'bad_dispatch_date') msg = 'Enter a valid dispatch date.'
     } catch { /* raw */ }
     return msg
   }
+
+  // Single action: record the dispatch for every PO, and close the ones ticked "fully shipped".
   async function recordDispatch() {
     setErr(''); setBusy(true)
     try {
       await saveEdits()
-      await apiPost('/challans/finalize', { challanIds: challans.map(c => c._id), close: false, ewayBillNo: eway || undefined, externalInvoiceNo: extInv || undefined })
+      const closePoNumbers = challans.filter(willClose).map(c => c.poNumbers[0]).filter(Boolean)
+      await apiPost('/challans/finalize', {
+        challanIds: challans.map(c => c._id),
+        closePoNumbers,
+        dispatchedAt: dispatchDate !== today ? dispatchDate : undefined, // omit for today → keep real time
+        ewayBillNo: eway || undefined,
+        externalInvoiceNo: extInv || undefined,
+      })
       nav('/dispatch-history')
-    } catch (x) {
-      setErr(parseFinalizeError(x)); setBusy(false)
-    }
-  }
-  async function closeOne(ch: Challan) {
-    if (ch.lines.some((_, i) => lineInvalid(ch._id, i))) return
-    setErr(''); setBusy(true)
-    try {
-      await apiPatch(`/challans/${ch._id}`, { lines: ch.lines.map((_, i) => ({ index: i, dispatchedUnits: edits[ch._id][i] })) })
-      await apiPost('/challans/finalize', { challanIds: [ch._id], close: false, ewayBillNo: eway || undefined, externalInvoiceNo: extInv || undefined })
-      // Finalize succeeded: this challan is now dispatched, not draft. Drop it from the
-      // batch regardless of what close-po does below, so it never blocks a retry or the
-      // remaining batch's Record Dispatch (both operate on status:'draft' challans only).
-      const remaining = challans.filter(c => c._id !== ch._id)
-      setChallans(remaining)
-      try {
-        await apiPost('/challans/close-po', { poNumber: ch.poNumbers[0], clientGstin: ch.clientGstin })
-        if (remaining.length === 0) nav('/dispatch-history')
-        else setBusy(false)
-      } catch (closeErr) {
-        const reason = parseFinalizeError(closeErr)
-        setErr(`PO ${ch.poNumbers.join(', ')} was dispatched but not closed (${reason}) — close it from Dispatch History.`)
-        setBusy(false)
-      }
     } catch (x) {
       setErr(parseFinalizeError(x)); setBusy(false)
     }
@@ -109,8 +109,10 @@ export default function DispatchReviewPage() {
         <div key={ch._id} className="bg-white rounded border p-2 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="text-sm font-medium">PO {ch.poNumbers.join(', ')} · {ch.clientName ?? '—'}</div>
-            <button disabled={busy || ch.lines.some((_, i) => lineInvalid(ch._id, i))} onClick={() => closeOne(ch)}
-              className="text-xs border border-green-700 text-green-700 disabled:border-gray-300 disabled:text-gray-400 rounded px-2 py-1 shrink-0">Close</button>
+            <label className="flex items-center gap-1.5 text-xs text-gray-600 shrink-0 cursor-pointer">
+              <input type="checkbox" checked={willClose(ch)} onChange={e => toggleClose(ch._id, e.target.checked)} />
+              Close (fully shipped)
+            </label>
           </div>
           {ch.lines.map((l, i) => (
             <div key={i} className="flex items-center justify-between gap-2">
@@ -122,6 +124,11 @@ export default function DispatchReviewPage() {
         </div>
       ))}
       <div className="bg-white rounded border p-2 space-y-2">
+        <label className="text-xs text-gray-500 block">Dispatch date
+          <input type="date" max={today} value={dispatchDate} onChange={e => setDispatchDate(e.target.value)}
+            className="border border-gray-200 rounded px-2 py-1 text-sm w-full mt-0.5" />
+        </label>
+        {dispatchDate !== today && <p className="text-[11px] text-amber-600">Back-dating this dispatch to {dispatchDate}.</p>}
         <input className="border border-gray-200 rounded px-2 py-1 text-sm w-full" placeholder="E-way bill no (optional)" value={eway} onChange={e => setEway(e.target.value)} />
         <input className="border border-gray-200 rounded px-2 py-1 text-sm w-full" placeholder="External invoice no (optional)" value={extInv} onChange={e => setExtInv(e.target.value)} />
       </div>

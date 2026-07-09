@@ -171,7 +171,7 @@ export default function DispatchHistoryPage() {
                       : kids[k].map(d => (
                         <tr key={d.challanId} className="border-t border-gray-50 bg-gray-50/50">
                           <td className={td}></td>
-                          <td className={td}><Link className="text-blue-600" to={`/dispatch/${d.challanId}`}>{d.invoiceNo ?? d.challanNo}</Link></td>
+                          <td className={td}><Link className="text-blue-600" to={`/dispatch/${d.challanId}`}>{d.challanNo ?? d.invoiceNo ?? '—'}</Link></td>
                           <td className={td} colSpan={3}></td>
                           <td className={`${td} text-right`}>{inr(d.dispatchedValue)}</td>
                           <td className={`${td} text-right`}>{inr(d.receivedValue)}</td>

@@ -77,9 +77,16 @@ export async function recordWhiteLabelReceipt(orgId: string, input: {
 // - Production jobs (in_house/repack): deduct from the job's own production lot.
 //   No-op if the job never produced an FG lot.
 export async function recordDispatch(
-  orgId: string, jobId: ObjId, units: number, challanId: ObjId, createdBy: string,
+  orgId: string, jobId: ObjId, units: number, challanId: ObjId, createdBy: string, at?: Date,
 ): Promise<void> {
   if (!(units > 0)) return
+
+  // Append a "dispatched" ledger row. When the dispatch is back-dated (`at`), stamp the row's
+  // createdAt to the actual ship date (timestamps disabled so Mongoose doesn't overwrite it) — the FG
+  // value report buckets flows by ledger createdAt, so a late-entered dispatch lands in the right day.
+  const writeLedger = (doc: Record<string, unknown>) =>
+    at ? FinishedGoodsLedger.create([{ ...doc, createdAt: at }], { timestamps: false })
+       : FinishedGoodsLedger.create(doc)
 
   // Load the job to determine production mode.
   const job = await ProductionJob.findOne({ _id: jobId, orgId }).select('productionMode clientSku').lean()
@@ -101,7 +108,7 @@ export async function recordDispatch(
       if (!isLast && onHand <= 0) continue
       const take = isLast ? remaining : Math.min(onHand, remaining)
       if (take <= 0) continue
-      await FinishedGoodsLedger.create({
+      await writeLedger({
         orgId, lotId: lot._id, jobId, challanId, delta: -take, reason: 'dispatched', createdBy,
       })
       remaining -= take
@@ -126,7 +133,7 @@ export async function recordDispatch(
   // Production jobs (in_house/repack): deduct from the job's own production lot.
   const lot = await FinishedGoodsLot.findOne({ orgId, jobId })
   if (!lot) return
-  await FinishedGoodsLedger.create({
+  await writeLedger({
     orgId, lotId: lot._id, jobId, challanId, delta: -units, reason: 'dispatched',
     createdBy,
   })
