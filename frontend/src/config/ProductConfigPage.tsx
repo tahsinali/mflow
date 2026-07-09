@@ -63,7 +63,7 @@ interface BlendRecipeEditor {
   saving: boolean
   error: string | null
 }
-interface BlendRecipeEditorRow { id: number; kind: 'intermediate' | 'additive'; ref: string; fraction: number | '' }
+interface BlendRecipeEditorRow { id: number; kind: 'intermediate' | 'grain' | 'additive'; ref: string; fraction: number | '' }
 
 let recipeRowSeq = 0
 const nextRecipeRowId = () => ++recipeRowSeq
@@ -81,7 +81,7 @@ function initRecipeEditor(cfg: Cfg): BlendRecipeEditor {
     }
   }
   return {
-    rows: [{ id: nextRecipeRowId(), kind: 'intermediate', ref: '', fraction: '' }],
+    rows: [{ id: nextRecipeRowId(), kind: 'grain', ref: '', fraction: '' }],
     saving: false,
     error: null,
   }
@@ -320,7 +320,7 @@ export default function ProductConfigPage() {
                   }}
                   className={`px-2 py-0.5 rounded text-xs font-medium ${isBlend ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-600'}`}
                 >
-                  Blend
+                  Assembled
                 </button>
               </div>
 
@@ -336,7 +336,7 @@ export default function ProductConfigPage() {
                 <div className="mt-1 flex items-center gap-2 flex-wrap">
                   {c.blendRecipe && c.blendRecipe.length > 0 && (
                     <span className="text-xs text-gray-500">
-                      Recipe: {c.blendRecipe.map(r => `${r.ref} (${(r.fraction * 100).toFixed(0)}%)`).join(', ')}
+                      Recipe: {c.blendRecipe.map(r => `${r.kind === 'additive' ? (rawMaterials.find(m => m._id === r.ref)?.name ?? r.ref) : r.ref} (${(r.fraction * 100).toFixed(0)}%)`).join(', ')}
                     </span>
                   )}
                   <button
@@ -351,16 +351,17 @@ export default function ProductConfigPage() {
               {/* Blend-recipe inline editor */}
               {isBlend && isRecipeExpanded && recipeEd && (
                 <div className="mt-2 bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
-                  <p className="text-xs font-medium text-gray-600">Blend recipe components</p>
+                  <p className="text-xs font-medium text-gray-600">Assembled recipe components — grains milled to order, additives drawn from lots</p>
                   <div className="space-y-1">
                     {recipeEd.rows.map(row => (
                       <div key={row.id} className="flex gap-1 items-center">
                         {/* Kind select */}
                         <select
                           value={row.kind}
-                          onChange={e => updateRecipeRow(c.productKey, row.id, { kind: e.target.value as 'intermediate' | 'additive', ref: '' })}
-                          className="w-28 border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white shrink-0"
+                          onChange={e => updateRecipeRow(c.productKey, row.id, { kind: e.target.value as 'intermediate' | 'grain' | 'additive', ref: '' })}
+                          className="w-36 border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white shrink-0"
                         >
+                          <option value="grain">Grain (milled to order)</option>
                           <option value="intermediate">Intermediate flour</option>
                           <option value="additive">Additive</option>
                         </select>
@@ -371,7 +372,7 @@ export default function ProductConfigPage() {
                           className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white"
                         >
                           <option value="">Select…</option>
-                          {row.kind === 'intermediate'
+                          {row.kind === 'intermediate' || row.kind === 'grain'
                             ? configs
                                 .filter(ac => ac.productKey !== c.productKey && ac.productType !== 'blend')
                                 .map(ac => (
@@ -396,7 +397,7 @@ export default function ProductConfigPage() {
                         <button
                           onClick={() => {
                             const rows = recipeEd.rows.filter(r => r.id !== row.id)
-                            updateRecipeEditor(c.productKey, { rows: rows.length ? rows : [{ id: nextRecipeRowId(), kind: 'intermediate', ref: '', fraction: '' }] })
+                            updateRecipeEditor(c.productKey, { rows: rows.length ? rows : [{ id: nextRecipeRowId(), kind: 'grain', ref: '', fraction: '' }] })
                           }}
                           className="text-red-500 text-xs px-1"
                           aria-label="Remove row"
@@ -406,7 +407,7 @@ export default function ProductConfigPage() {
                   </div>
                   <div className="flex items-center justify-between">
                     <button
-                      onClick={() => updateRecipeEditor(c.productKey, { rows: [...recipeEd.rows, { id: nextRecipeRowId(), kind: 'intermediate', ref: '', fraction: '' }] })}
+                      onClick={() => updateRecipeEditor(c.productKey, { rows: [...recipeEd.rows, { id: nextRecipeRowId(), kind: 'grain', ref: '', fraction: '' }] })}
                       className="text-xs text-blue-600"
                     >+ add row</button>
                     <span className={`text-xs font-medium ${Math.abs(recipeSum(recipeEd.rows) - 1) <= 0.01 ? 'text-green-700' : 'text-amber-700'}`}>
