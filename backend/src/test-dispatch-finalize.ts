@@ -65,13 +65,14 @@ describe('POST /api/challans/finalize', () => {
     expect(after.body.some((j: any) => String(j._id) === String(job._id))).toBe(false)   // PO closed → dropped
   })
 
-  it('all-dispatched does NOT auto-close; only finalize close=true or expiry closes', async () => {
+  it('a fully-dispatched PO auto-closes (all_dispatched) even with close=false', async () => {
     const org = await makeOrg()
     const draft = await PoDraft.create({ orgId: org, poNumber: 'PO-K', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', sourcePos: [{ poNumber: 'PO-K', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 10, unitPrice: 100, gstRate: 5 }] }] })
     const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-K', clientGstin: 'G1', clientSku: 'S1', status: 'completed', packedUnits: 10, sourceAllocations: [{ poNumber: 'PO-K', clientGstin: 'G1', units: 10 }] })
     await draft.updateOne({ createdJobIds: [job._id] })
     const ch = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-K'], status: 'draft', gstMode: 'inter', createdBy: 'seed', lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
-    await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(ch._id)], close: false })   // keep-open
-    expect((await PoDraft.findById(draft._id))!.get('status')).toBe('created')                               // NOT auto-closed
+    await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(ch._id)], close: false })   // no explicit close…
+    expect((await PoDraft.findById(draft._id))!.get('status')).toBe('completed')                            // …but full dispatch auto-closes it
+    expect(await PoCloseout.findOne({ orgId: org, poNumber: 'PO-K' })).not.toBeNull()                       // with an all_dispatched snapshot
   })
 })

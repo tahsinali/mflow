@@ -10,9 +10,9 @@ interface ListPo {
   lineCount: number; totalUnits: number; totalRevenue: number; lines: ListLine[]
 }
 
-type StatusGroup = 'active' | 'expired' | 'completed' | 'all'
+type StatusGroup = 'active' | 'pastdue' | 'completed' | 'all'
 const STATUS_OPTS: { v: StatusGroup; label: string }[] = [
-  { v: 'active', label: 'Active' }, { v: 'expired', label: 'Expired' },
+  { v: 'active', label: 'Active' }, { v: 'pastdue', label: 'Past due' },
   { v: 'completed', label: 'Completed' }, { v: 'all', label: 'All' },
 ]
 const STATUS_CLS: Record<string, string> = {
@@ -20,6 +20,11 @@ const STATUS_CLS: Record<string, string> = {
   expired: 'bg-red-100 text-red-700', completed: 'bg-gray-200 text-gray-600',
 }
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
+const todayISO = () => new Date().toISOString().slice(0, 10)
+// Past due = still open (review/created) but past its expiry date. Expiry no longer closes a PO, so this
+// is a soft, derived flag for visibility — the PO stays fully workable.
+const isPastDue = (po: { status: string; poExpiryDate?: string | null }) =>
+  (po.status === 'created' || po.status === 'review') && !!po.poExpiryDate && po.poExpiryDate.slice(0, 10) < todayISO()
 // Created stamp in IST, e.g. "26 Jun 2026, 1:20 pm" — when the PO entered the system.
 const createdVal = (d?: string | null) => {
   if (!d) return null
@@ -160,7 +165,10 @@ export default function PoListPage() {
               className="flex-1 min-w-0 p-3 text-left hover:bg-gray-50">
               <div className="flex justify-between items-baseline gap-2">
                 <span className="text-sm font-medium text-gray-900 truncate">{po.poNumber || '(no PO#)'}</span>
-                <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
+                <span className="shrink-0 flex items-center gap-1">
+                  {isPastDue(po) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">PAST DUE</span>}
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
+                </span>
               </div>
               <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
               <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>

@@ -7,7 +7,7 @@ interface Row {
   poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
   closeReason: 'all_dispatched' | 'expired' | null
   orderedValue: number; dispatchedValue: number; receivedValue: number | null
-  mlotTotal: number | null; grnUploaded: boolean; activityAt: string; challanIds: string[]
+  mlotTotal: number | null; grnUploaded: boolean; dispatchTargetDate: string; challanIds: string[]
 }
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
@@ -123,7 +123,7 @@ export default function DispatchHistoryPage() {
             <th className={`${th} text-right`}>Received (GRN)</th>
             <th className={th}>Upload GRN</th>
             <th className={`${th} text-right`}>MLOT</th>
-            <th className={th}>Date</th>
+            <th className={th}>Target Date</th>
           </tr></thead>
           <tbody>
             {rows.map(r => {
@@ -161,7 +161,7 @@ export default function DispatchHistoryPage() {
                       : <span className="text-gray-400">—</span>
                   }</td>
                   <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : ''}`}>{inr(r.mlotTotal)}</td>
-                  <td className={td}>{fmtDate(r.activityAt)}</td>
+                  <td className={td}>{fmtDate(r.dispatchTargetDate)}</td>
                 </tr>
                 {open[k] && (
                   kids[k] == null

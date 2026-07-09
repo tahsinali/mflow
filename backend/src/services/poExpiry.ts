@@ -8,10 +8,6 @@ import ProductConfig from '../models/ProductConfig'
 import PoCloseout from '../models/PoCloseout'
 import { writeCloseoutsForRun, memberPosFromDraft } from './poCloseout'
 
-const HALTABLE_JOB = ['pending', 'in_progress', 'qc_hold']
-const HALTABLE_TASK = ['locked', 'ready', 'in_progress', 'blocked']
-const UNFINISHED_JOB = ['pending', 'in_progress', 'qc_hold']
-
 // 00:00 IST (UTC+5:30) for the IST day containing `now`, as a UTC Date.
 export function startOfTodayIST(now: Date = new Date()): Date {
   const OFF = 5.5 * 60 * 60 * 1000
@@ -19,45 +15,19 @@ export function startOfTodayIST(now: Date = new Date()): Date {
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - OFF)
 }
 
+// Expiry is now NON-destructive: a PO past its expiry date stays fully open (status unchanged, jobs and
+// tasks untouched) so records can still be logged late for bookkeeping. This just reports which open POs
+// are past due — the UI shows a soft "past due" badge from the same date. Closing a PO is manual, or
+// automatic once it's fully dispatched (maybeCompletePo). Kept as the scheduled sweep's handler; it no
+// longer mutates any state.
 export async function sweepExpiredPos(orgId?: string, now: Date = new Date()): Promise<{ expiredPoIds: string[] }> {
   const filter: Record<string, unknown> = {
     status: { $in: ['review', 'created'] },
     poExpiryDate: { $lt: startOfTodayIST(now) },
   }
   if (orgId) filter.orgId = orgId
-  const candidates = await PoDraft.find(filter)
-
-  const expiredPoIds: string[] = []
-  for (const po of candidates) {
-    const jobIds = (po.get('createdJobIds') as any[]) ?? []
-    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }) : []
-    if (jobs.length > 0 && !jobs.some(j => UNFINISHED_JOB.includes(j.get('status') as string))) continue
-
-    for (const job of jobs) {
-      if (HALTABLE_JOB.includes(job.get('status') as string)) {
-        job.set('statusBeforeExpiry', job.get('status'))
-        job.set('status', 'expired')
-        await job.save()
-        // Mongoose 9.7 requires updatePipeline:true to accept an aggregation-pipeline update
-        await Task.updateMany(
-          { jobId: job._id, status: { $in: HALTABLE_TASK } } as any,
-          [{ $set: { statusBeforeExpiry: '$status', status: 'expired' } }] as any,
-          { updatePipeline: true },
-        )
-      }
-    }
-    const upd = await PoDraft.updateOne(
-      { _id: po._id, status: { $in: ['review', 'created'] } },
-      { $set: { status: 'expired', expiredAt: now } },
-    )
-    if (upd.modifiedCount) {
-      expiredPoIds.push(String(po._id))
-      try {
-        await writeCloseoutsForRun(po.get('orgId') as string, String(po._id), 'expired', now)
-      } catch (e) { console.error('[closeout snapshot write - sweep]', e) }
-    }
-  }
-  return { expiredPoIds }
+  const pastDue = await PoDraft.find(filter).select('_id').lean()
+  return { expiredPoIds: pastDue.map(p => String(p._id)) }
 }
 
 export async function reopenPo(

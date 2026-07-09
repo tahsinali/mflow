@@ -12,6 +12,7 @@ import { reconcile, aggregateReceived, challanDispatchedValue, grnMatchStrategy 
 import { pdfHash } from '../services/poDedup'
 import { refreshCloseoutReconForChallan } from '../services/poCloseout'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
+import { maybeCompletePo } from '../services/poExpiry'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -347,6 +348,12 @@ router.post('/finalize', requireAuth, async (req, res) => {
       if (draft) { await closeMemberPo(orgId, String(draft._id), po, g); closedCount++ }
     }
   }
+  // Auto-close a PO once ALL its jobs are fully dispatched (reason all_dispatched). Guarded on
+  // status:'created', so it skips POs just closed above / already completed, and never touches an
+  // open-but-not-fully-dispatched PO (which stays open for late records — expiry no longer closes it).
+  for (const jobId of jobIds) {
+    try { await maybeCompletePo(orgId, jobId) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
+  }
   res.json({ ok: true, dispatched: challans.length, closed: closedCount })
 })
 
@@ -451,6 +458,7 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
     try { await recordDispatch(orgId, ln.jobId, Number(ln.dispatchedUnits) || 0, c._id, res.locals.uid) }
     catch (err) { console.error('[recordDispatch] non-fatal:', err) }
     await completeDispatchTask(orgId, String(ln.jobId), res.locals.uid)
+    try { await maybeCompletePo(orgId, String(ln.jobId)) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
   }
   res.json(c)
 })

@@ -10,7 +10,7 @@ import { aggregatePoLines, allocationsForSku } from '../services/poRun'
 import { assignShortId } from '../services/shortId'
 import { createTasksForJob } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
-import { sweepExpiredPos, reopenPo, summarizeLeftBehind } from '../services/poExpiry'
+import { sweepExpiredPos, reopenPo, summarizeLeftBehind, startOfTodayIST } from '../services/poExpiry'
 import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
 import { deleteJobsCascade } from '../services/jobCascade'
 import { cleanupTaskTimers } from '../services/timerCleanup'
@@ -222,7 +222,14 @@ const STATUS_GROUPS: Record<string, string[]> = {
 router.get('/list', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const q: any = { orgId: res.locals.orgId }
-  q.status = { $in: STATUS_GROUPS[String(req.query.status ?? 'active')] ?? STATUS_GROUPS.active }
+  const statusKey = String(req.query.status ?? 'active')
+  if (statusKey === 'pastdue') {
+    // Past due = still open but past its expiry date (expiry no longer closes POs — they stay workable).
+    q.status = { $in: ['review', 'created'] }
+    q.poExpiryDate = { $lt: startOfTodayIST() }
+  } else {
+    q.status = { $in: STATUS_GROUPS[statusKey] ?? STATUS_GROUPS.active }
+  }
   if (req.query.client) q.clientName = String(req.query.client)
   const from = req.query.from ? new Date(String(req.query.from)) : null
   const to = req.query.to ? new Date(String(req.query.to)) : null

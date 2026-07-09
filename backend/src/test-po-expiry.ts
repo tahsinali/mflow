@@ -18,55 +18,60 @@ async function reset() {
 
 async function makePo(opts: { expiryDaysFromNow: number; jobStatus: string; poStatus?: string }) {
   const expiry = new Date(startOfTodayIST().getTime() + opts.expiryDaysFromNow * 864e5)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Test', productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: expiry, grainVariety: 'sharbati', status: opts.jobStatus as any, createdBy: 'qa',
   })
   const openTask = await Task.create({ orgId: ORG, jobId: job._id, taskType: 't_open', roleRequired: 'miller', status: 'ready' as any, sequence: 1 })
-  const doneTask = await Task.create({ orgId: ORG, jobId: job._id, taskType: 't_done', roleRequired: 'miller', status: 'done' as any, sequence: 2 })
   const po = await PoDraft.create({
     orgId: ORG, poNumber: 'QA-PO', poExpiryDate: expiry, status: (opts.poStatus ?? 'created') as any,
     createdJobIds: [job._id], createdBy: 'qa',
   })
-  return { poId: String(po._id), jobId: String(job._id), openTaskId: String(openTask._id), doneTaskId: String(doneTask._id) }
+  return { poId: String(po._id), jobId: String(job._id), openTaskId: String(openTask._id) }
 }
 
-test('PO expiry sweep: expires past-due POs and reopens correctly', async () => {
+// Expiry is now non-destructive: a past-due PO stays fully open (status unchanged, jobs + tasks
+// untouched) so records can be logged late for bookkeeping. The sweep only REPORTS past-due open POs.
+test('expiry sweep is non-destructive: past-due POs stay open + workable', async () => {
   await connectDB()
   await reset()
-
   assert.ok(startOfTodayIST().getTime() <= Date.now(), 'start-of-today IST should be <= now')
 
-  const a = await makePo({ expiryDaysFromNow: -1, jobStatus: 'in_progress' })
-  const b = await makePo({ expiryDaysFromNow: -1, jobStatus: 'completed' })
-  const c = await makePo({ expiryDaysFromNow: 0, jobStatus: 'in_progress' })
+  const a = await makePo({ expiryDaysFromNow: -1, jobStatus: 'in_progress' }) // past due
+  const b = await makePo({ expiryDaysFromNow: -1, jobStatus: 'completed' })    // past due, produced
+  await makePo({ expiryDaysFromNow: 5, jobStatus: 'in_progress' })             // future — not reported
 
-  const r1 = await sweepExpiredPos(ORG)
-  assert.deepEqual(r1.expiredPoIds.sort(), [a.poId].sort(), 'only past-due unfinished PO expires')
+  const r = await sweepExpiredPos(ORG)
+  assert.deepEqual(r.expiredPoIds.sort(), [a.poId, b.poId].sort(), 'reports past-due open POs, not future ones')
 
-  const poA = await PoDraft.findById(a.poId)
-  assert.equal(poA!.get('status'), 'expired')
-  assert.ok(poA!.get('expiredAt'))
-  assert.equal((await ProductionJob.findById(a.jobId))!.get('status'), 'expired')
-  assert.equal((await ProductionJob.findById(a.jobId))!.get('statusBeforeExpiry'), 'in_progress')
-  assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'expired')
-  assert.equal((await Task.findById(a.openTaskId))!.get('statusBeforeExpiry'), 'ready')
-  assert.equal((await Task.findById(a.doneTaskId))!.get('status'), 'done', 'done task untouched')
+  // Nothing is mutated: POs stay open, jobs + tasks untouched.
+  assert.equal((await PoDraft.findById(a.poId))!.get('status'), 'created', 'PO stays open')
+  assert.ok(!(await PoDraft.findById(a.poId))!.get('expiredAt'), 'no expiredAt stamped')
+  assert.equal((await ProductionJob.findById(a.jobId))!.get('status'), 'in_progress', 'job not halted')
+  assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'ready', 'task not halted')
 
-  assert.equal((await PoDraft.findById(b.poId))!.get('status'), 'created', 'all-completed PO not expired')
-  assert.equal((await PoDraft.findById(c.poId))!.get('status'), 'created', 'due-today PO not expired')
+  assert.deepEqual((await sweepExpiredPos(ORG)).expiredPoIds.sort(), [a.poId, b.poId].sort(), 'idempotent — still just reports')
+})
 
-  assert.deepEqual((await sweepExpiredPos(ORG)).expiredPoIds, [], 'second sweep is a no-op')
+// reopenPo still exists for POs that expired under the OLD destructive sweep (legacy data + the
+// one-off backfill that reopens them). It restores the halted jobs/tasks and reopens the PO.
+test('reopenPo restores a legacy-expired PO and its halted jobs/tasks', async () => {
+  await connectDB()
+  await reset()
+  const expiry = new Date(startOfTodayIST().getTime() - 864e5)
+  const job = await ProductionJob.create({ orgId: ORG, product: 'Test', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: expiry, grainVariety: 'sharbati', status: 'expired' as any, statusBeforeExpiry: 'in_progress', createdBy: 'qa' })
+  const task = await Task.create({ orgId: ORG, jobId: job._id, taskType: 't_open', roleRequired: 'miller', status: 'expired' as any, statusBeforeExpiry: 'ready', sequence: 1 })
+  const po = await PoDraft.create({ orgId: ORG, poNumber: 'QA-PO', poExpiryDate: expiry, status: 'expired' as any, expiredAt: new Date(), createdJobIds: [job._id], createdBy: 'qa' })
 
-  await assert.rejects(reopenPo(ORG, a.poId, new Date(startOfTodayIST().getTime() - 864e5), 'qa'), /invalid_expiry_date/)
+  await assert.rejects(reopenPo(ORG, String(po._id), new Date(startOfTodayIST().getTime() - 864e5), 'qa'), /invalid_expiry_date/)
   const newDate = new Date(startOfTodayIST().getTime() + 7 * 864e5)
-  await reopenPo(ORG, a.poId, newDate, 'qa')
-  assert.equal((await PoDraft.findById(a.poId))!.get('status'), 'created')
-  assert.equal((await PoDraft.findById(a.poId))!.get('expiredAt'), null)
-  assert.equal((await ProductionJob.findById(a.jobId))!.get('status'), 'in_progress')
-  assert.equal((await ProductionJob.findById(a.jobId))!.get('statusBeforeExpiry'), null)
-  assert.equal((await Task.findById(a.openTaskId))!.get('status'), 'ready')
+  await reopenPo(ORG, String(po._id), newDate, 'qa')
 
-  await assert.rejects(reopenPo(ORG, b.poId, newDate, 'qa'), /not_expired/)
+  assert.equal((await PoDraft.findById(po._id))!.get('status'), 'created')
+  assert.equal((await PoDraft.findById(po._id))!.get('expiredAt'), null)
+  assert.equal((await ProductionJob.findById(job._id))!.get('status'), 'in_progress')
+  assert.equal((await ProductionJob.findById(job._id))!.get('statusBeforeExpiry'), null)
+  assert.equal((await Task.findById(task._id))!.get('status'), 'ready')
+
+  await assert.rejects(reopenPo(ORG, String(po._id), newDate, 'qa'), /not_expired/)
 })

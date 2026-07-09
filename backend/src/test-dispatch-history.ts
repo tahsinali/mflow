@@ -39,21 +39,26 @@ test('buildDispatchHistory: one row per member PO, closed from snapshot, open de
   expect(byPo['PO-OPEN'].mlotTotal).toBeNull()         // MLOT only for closed
 })
 
-test('buildDispatchHistory: an open PO with a future target date is dated by its last actual dispatch (not filtered from a recent window)', async () => {
+test('buildDispatchHistory: rows are dated + filtered by the PO target date (not the dispatch date)', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
-  // Open PO scheduled far in the future, but a challan was actually dispatched on 2026-07-01.
+  // Open PO with target date 2026-12-31, but a challan actually dispatched on 2026-07-01.
   await PoDraft.create({ orgId: ORG, poNumber: 'PO-FUTURE', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', dispatchTargetDate: new Date('2026-12-31'),
     sourcePos: [{ poNumber: 'PO-FUTURE', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
   const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-12-31'), createdBy: 'seed',
     poNumber: 'PO-FUTURE', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-FUTURE', clientGstin: 'G1', units: 100 }] })
   await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-FUTURE'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-01T10:00:00Z'),
     lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 30, unitSellPrice: 100, gstRate: 5 }] })
-  // A window that covers the dispatch date but NOT the future target date must still include the row.
-  const rows = await buildDispatchHistory(ORG, new Date('2026-06-15'), new Date('2026-07-06T23:59:59Z'))
-  const r = rows.find(x => x.poNumber === 'PO-FUTURE')
+
+  // A window over the DISPATCH date but not the TARGET date now EXCLUDES the row (filter is by target date).
+  const outOfWindow = await buildDispatchHistory(ORG, new Date('2026-06-15'), new Date('2026-07-06T23:59:59Z'))
+  expect(outOfWindow.find(x => x.poNumber === 'PO-FUTURE')).toBeUndefined()
+
+  // A window over the TARGET date includes it, dated by that target date.
+  const inWindow = await buildDispatchHistory(ORG, new Date('2026-12-01'), new Date('2027-01-01'))
+  const r = inWindow.find(x => x.poNumber === 'PO-FUTURE')
   expect(r).toBeDefined()
-  expect(r!.activityAt).toBe(new Date('2026-07-01T10:00:00Z').toISOString())
+  expect(r!.dispatchTargetDate).toBe(new Date('2026-12-31').toISOString())
 })
 
 test('buildDispatchHistory: a closed PO with dispatched < ordered shows MLOT = the dispatch gap (no snapshot)', async () => {
