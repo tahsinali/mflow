@@ -11,7 +11,6 @@ interface Blocked { poNumber?: string; jobCount?: number }
 // Server guard codes when adding a PO to a run → plain-language messages.
 const ADD_ERRORS: Record<string, string> = {
   mixed_client: 'That PO is for a different client (GSTIN). A run can only combine POs from the same client.',
-  date_mismatch: 'That PO has a different dispatch date. Only POs with the same dispatch date can share one run.',
   duplicate_po: 'That PO is already part of this run.',
 }
 

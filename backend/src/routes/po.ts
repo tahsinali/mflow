@@ -26,13 +26,6 @@ const VIEW_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
 const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
 
-// Day-granular key for comparing the (untrusted) parsed dispatch dates of two POs in a run.
-function dayKey(d: Date | string | null | undefined): string | null {
-  if (!d) return null
-  const dt = new Date(d)
-  return isNaN(dt.getTime()) ? null : dt.toISOString().slice(0, 10)
-}
-
 // One member PO's RAW parsed lines, kept verbatim on sourcePos for the later dispatch split.
 function rawLine(l: any) {
   return { clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null }
@@ -103,16 +96,19 @@ router.post('/upload', requireAuth, async (req, res) => {
 
   try {
     // Add-to-run (#run): attach this PO to an existing in-review run so the floor produces the
-    // combined quantity once. Guarded — every member PO must share the same client (clientGstin) and
-    // the same parsed dispatch date; on mismatch we refuse and leave the run untouched.
+    // combined quantity once. Guarded on the same client (clientGstin) only; different dispatch dates
+    // are allowed and collapse to the earliest (below).
     if (runId) {
       const run = await PoDraft.findOne({ _id: runId, orgId, status: 'review' })
       if (!run) return res.status(404).json({ error: 'not_found' })
       const parsed = await parsePoPdf(dataBase64)
       if ((parsed.clientGstin || '') !== (run.get('clientGstin') || '')) return res.status(409).json({ error: 'mixed_client' })
-      const runDay = dayKey(run.get('parsedDispatchDate'))
-      const newDay = dayKey(parsed.dispatchDate)
-      if (!runDay || !newDay || runDay !== newDay) return res.status(409).json({ error: 'date_mismatch' })
+      // Member POs may carry DIFFERENT dispatch dates — that's allowed now (no date-match block). Track
+      // the EARLIEST dispatch date across all members and default the run's target delivery date to it,
+      // so every job the run produces inherits the earliest; the manager can still change it in review.
+      const runDate = run.get('parsedDispatchDate') as Date | null
+      const newDate = parsed.dispatchDate ? new Date(parsed.dispatchDate) : null
+      const earliestDate = [runDate, newDate].filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0] ?? null
 
       // toObject() — the loaded members are Mongoose subdocs; aggregatePoLines spreads each line, which
       // would drop the schema fields on a subdoc. Plain objects keep clientSku/description/qty intact.
@@ -125,7 +121,7 @@ router.post('/upload', requireAuth, async (req, res) => {
       })
       const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
       const lines = await determineLines(orgId, parsed.clientGstin, parsed.clientName, aggregated)
-      run.set({ sourcePos, lines, poNumber: runPoNumber(sourcePos) })
+      run.set({ sourcePos, lines, poNumber: runPoNumber(sourcePos), parsedDispatchDate: earliestDate, ...(earliestDate ? { dispatchTargetDate: earliestDate } : {}) })
       run.markModified('sourcePos'); run.markModified('lines')
       await run.save()
       return res.json(run)

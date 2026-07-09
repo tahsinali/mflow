@@ -69,18 +69,20 @@ describe('PO run — add another PO at upload (#run)', () => {
     expect(reload!.sourcePos).toHaveLength(1) // untouched
   })
 
-  it('refuses a 2nd PO with a different dispatch date (date_mismatch), run unchanged', async () => {
+  it('accepts a 2nd PO with a different dispatch date and collapses the run to the EARLIEST', async () => {
     const org = 'org-run-date'
-    parseMock.mockResolvedValueOnce(parsedPo({ poNumber: 'D1', dispatchDate: '2026-06-30' }))
+    parseMock.mockResolvedValueOnce(parsedPo({ poNumber: 'D1', dispatchDate: '2026-07-01' }))
     const r1 = await as(pm(org)).post('/api/po/upload').send({ dataBase64: 'ZGF0ZS1h' })
     const runId = r1.body._id
 
-    parseMock.mockResolvedValueOnce(parsedPo({ poNumber: 'D2', dispatchDate: '2026-07-01' }))
+    // Second PO is EARLIER — no longer rejected; it's added and the run's target date becomes the earliest.
+    parseMock.mockResolvedValueOnce(parsedPo({ poNumber: 'D2', dispatchDate: '2026-06-30' }))
     const r2 = await as(pm(org)).post('/api/po/upload').send({ dataBase64: 'ZGF0ZS1i', runId })
-    expect(r2.status).toBe(409)
-    expect(r2.body.error).toBe('date_mismatch')
+    expect(r2.status).toBe(200)
     const reload = await PoDraft.findById(runId).lean()
-    expect(reload!.sourcePos).toHaveLength(1) // untouched
+    expect(reload!.sourcePos).toHaveLength(2)
+    expect(new Date(reload!.dispatchTargetDate as Date).toISOString().slice(0, 10)).toBe('2026-06-30') // earliest
+    expect(new Date(reload!.parsedDispatchDate as Date).toISOString().slice(0, 10)).toBe('2026-06-30')
   })
 
   it('stamps each job with per-PO sourceAllocations when creating a multi-PO run', async () => {
