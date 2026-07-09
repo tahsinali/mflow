@@ -55,10 +55,13 @@ function jobQty(task: Task): number {
   return task.jobId?.qty ?? 0
 }
 
-// Bucketing date (ms) for a task — its backward-scheduled stage due date, falling back to the
-// job's delivery deadline for legacy tasks. Missing -> +Infinity for sorting.
+// Bucketing date (ms) for a task — the job's DISPATCH date (deliveryDeadline = the PO target date),
+// so every stage of a job shows/sorts by the one ship date the worker cares about. We deliberately do
+// NOT use the per-stage backward-scheduled `task.dueDate` here: it differs by stage (milling is due a
+// day before quality), which made the miller's run card and the QM's task card show different dates
+// for the same job. Fall back to `task.dueDate` only for legacy jobs missing a deadline. -> +Infinity.
 function jobDeadline(task: Task): number {
-  const raw = task.dueDate ?? task.jobId?.deliveryDeadline
+  const raw = task.jobId?.deliveryDeadline ?? task.dueDate
   if (!raw) return Infinity
   const ms = Date.parse(raw)
   return Number.isNaN(ms) ? Infinity : ms

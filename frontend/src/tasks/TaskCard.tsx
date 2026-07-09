@@ -122,7 +122,10 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
   // WS-6 status colour system. Two independent signals on separate channels so they don't collide:
   // variety stays on the left border; STATE is the pill; LATENESS is a subtle full-card background
   // tint (completed overrides — a done task is blue regardless of former lateness).
-  const dueIso = task.dueDate ?? job?.deliveryDeadline ?? job?.expiryDate
+  // Lateness is measured against the job's DISPATCH date (the "Ship by" date shown below), the same
+  // date every role sees — NOT the per-stage backward-scheduled task.dueDate (that differs by stage,
+  // so the same job looked "late" to the miller a day before the QM). dueDate is only a legacy fallback.
+  const dueIso = job?.deliveryDeadline ?? task.dueDate ?? job?.expiryDate
   const overdueMs = dueIso ? Date.now() - Date.parse(dueIso) : -Infinity
   const lateness: 'none' | 'late' | 'very_late' =
     overdueMs >= 864e5 ? 'very_late' : overdueMs > 0 ? 'late' : 'none'
