@@ -160,12 +160,27 @@ export default function TaskQueue() {
   // Runs stack the SAME way as individual cards — no longer pinned above them. Available: newest-ready
   // first; Your Tasks: most-recently-claimed (startedAt) first, so the card you just opened is on top.
   const ms = (s?: string) => (s ? Date.parse(s) : 0)
+  // Available ribbons are grouped by task TYPE (all Release Batch Code together, all Apply Labels
+  // together, …) so a long unclaimed pool stays scannable instead of a readyAt-jumbled list. Type
+  // groups are ordered by their soonest target date, and within a group ribbons show earliest target
+  // first. Target = the job's dispatch date (deliveryDeadline), the same date every role now sees.
+  const targetMs = (t: Task) => {
+    const d = t.jobId?.deliveryDeadline ?? t.dueDate ?? t.jobId?.expiryDate
+    const p = d ? Date.parse(d) : NaN
+    return Number.isNaN(p) ? Infinity : p
+  }
   const availableEntries = [
-    ...availableRuns.map(e => ({ ts: ms((e.run.leadTask as Task).readyAt),
+    ...availableRuns.map(e => ({ type: `${e.role}_run`, target: e.run.soonestDeadline,
       node: <RunRibbon key={`${e.role}-run-${e.run.leadTask._id}`} run={e.run} role={e.role} onClaim={() => claimRun(e.run.leadTask._id, e.run.nearJobIds)} /> })),
-    ...availableTasks.map(t => ({ ts: ms(t.readyAt),
+    ...availableTasks.map(t => ({ type: t.taskType, target: targetMs(t),
       node: <IncomingRibbon key={t._id} task={t} onOpen={() => claimTask(t)} onQuickDone={fetchTasks} /> })),
-  ].sort((a, b) => b.ts - a.ts)
+  ]
+  const groupMinTarget = new Map<string, number>()
+  for (const e of availableEntries) groupMinTarget.set(e.type, Math.min(groupMinTarget.get(e.type) ?? Infinity, e.target))
+  availableEntries.sort((a, b) =>
+    (groupMinTarget.get(a.type)! - groupMinTarget.get(b.type)!) ||  // soonest-due type group first
+    a.type.localeCompare(b.type) ||                                 // stable tie → same types stay clustered
+    (a.target - b.target))                                          // within a type: earliest target first
   const yourEntries = [
     ...yourRuns.map(e => ({ ts: ms((e.run.leadTask as Task).startedAt),
       node: <VarietyRunCard key={`${e.role}-run-${e.run.leadTask._id}`} run={e.run} role={e.role} onComplete={fetchTasks} onRelease={() => releaseRun(e.run.leadTask._id)} /> })),
