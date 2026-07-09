@@ -103,6 +103,12 @@ router.post('/upload', requireAuth, async (req, res) => {
       if (!run) return res.status(404).json({ error: 'not_found' })
       const parsed = await parsePoPdf(dataBase64)
       if ((parsed.clientGstin || '') !== (run.get('clientGstin') || '')) return res.status(409).json({ error: 'mixed_client' })
+      // Guard: this PO is already a MEMBER of a COMPLETED run (produced + dispatched) — re-adding it
+      // would duplicate that work. (Same guard on the new-run path below.)
+      if (parsed.poNumber) {
+        const doneRun = await PoDraft.findOne({ orgId, status: 'completed', 'sourcePos.poNumber': parsed.poNumber }).sort({ createdAt: -1 })
+        if (doneRun) return res.status(409).json({ error: 'po_already_completed', poNumber: parsed.poNumber, runLabel: doneRun.get('poNumber') })
+      }
       // Member POs may carry DIFFERENT dispatch dates — that's allowed now (no date-match block). Track
       // the EARLIEST dispatch date across all members and default the run's target delivery date to it,
       // so every job the run produces inherits the earliest; the manager can still change it in review.
@@ -139,6 +145,15 @@ router.post('/upload', requireAuth, async (req, res) => {
     }
 
     const parsed = await parsePoPdf(dataBase64)
+
+    // Guard: refuse to re-create a PO that's already a MEMBER of a COMPLETED run (fully produced +
+    // dispatched). The exact-poNumber dedup below misses combined multi-PO drafts (whose poNumber is a
+    // joined "A + B + C" string), which is what let a re-uploaded, already-shipped PO spawn duplicate
+    // jobs. `force` can still override for a deliberate re-order.
+    if (parsed.poNumber && !force) {
+      const doneRun = await PoDraft.findOne({ orgId, status: 'completed', 'sourcePos.poNumber': parsed.poNumber }).sort({ createdAt: -1 })
+      if (doneRun) return res.status(409).json({ error: 'po_already_completed', poNumber: parsed.poNumber, runLabel: doneRun.get('poNumber'), draftId: String(doneRun._id) })
+    }
 
     if (!existing && parsed.poNumber) {
       existing = await PoDraft.findOne({ orgId, poNumber: parsed.poNumber }).sort({ createdAt: -1 })

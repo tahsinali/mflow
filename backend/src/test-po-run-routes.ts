@@ -85,6 +85,19 @@ describe('PO run — add another PO at upload (#run)', () => {
     expect(new Date(reload!.parsedDispatchDate as Date).toISOString().slice(0, 10)).toBe('2026-06-30')
   })
 
+  it('blocks re-uploading a PO that already belongs to a COMPLETED run (no duplicate jobs)', async () => {
+    const org = 'org-run-dupe'
+    parseMock.mockResolvedValueOnce(parsedPo({ poNumber: 'DUP1' }))
+    const r1 = await as(pm(org)).post('/api/po/upload').send({ dataBase64: 'ZHVwZS1h' })
+    // Simulate it having been produced + dispatched (run closed).
+    await PoDraft.findByIdAndUpdate(r1.body._id, { status: 'completed' })
+
+    parseMock.mockResolvedValueOnce(parsedPo({ poNumber: 'DUP1' }))
+    const r2 = await as(pm(org)).post('/api/po/upload').send({ dataBase64: 'ZHVwZS1i' })
+    expect(r2.status).toBe(409)
+    expect(r2.body.error).toBe('po_already_completed')
+  })
+
   it('stamps each job with per-PO sourceAllocations when creating a multi-PO run', async () => {
     const org = 'org-run-create'
     parseMock.mockResolvedValueOnce(parsedPo({ poNumber: 'CA' }))

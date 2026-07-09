@@ -12,6 +12,7 @@ interface Blocked { poNumber?: string; jobCount?: number }
 const ADD_ERRORS: Record<string, string> = {
   mixed_client: 'That PO is for a different client (GSTIN). A run can only combine POs from the same client.',
   duplicate_po: 'That PO is already part of this run.',
+  po_already_completed: 'That PO was already produced and dispatched in a completed run — re-uploading it would duplicate the work.',
 }
 
 function fileToB64(file: File): Promise<string> {
@@ -43,6 +44,7 @@ export default function PoUploadPage() {
       try {
         const body = JSON.parse(e?.message ?? '{}')
         if (body.error === 'po_already_created') { setBlocked({ poNumber: body.poNumber, jobCount: body.jobCount }); return }
+        if (body.error === 'po_already_completed') { setErr(`PO ${body.poNumber} was already produced and dispatched (run ${body.runLabel ?? ''}). Re-uploading it would duplicate that work, so it was blocked.`); return }
       } catch { /* not JSON */ }
       setErr("Couldn't parse the PO. Check it's a text PDF, the Anthropic key is set, and the backend is connected.")
     } finally { setBusy(false) }
