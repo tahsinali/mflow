@@ -35,12 +35,20 @@ test('refreshJobDispatchState: partial until cumulative reaches packed, then dis
   expect(j!.get('status')).toBe('dispatched')
 })
 
-test('validateDispatchLines: per-PO over-order and per-SKU over-packed both caught', () => {
-  // PO-A ordered-remaining 60, PO-B 40, packed-remaining 100 for SKU S1.
-  const base = (po: string, entered: number, ro: number) => ({ poNumber: po, clientSku: 'S1', entered, remainingOrdered: ro, remainingPacked: 100 })
+test('validateDispatchLines: per-PO over-order and per-JOB over-packed both caught', () => {
+  // One job J1 (SKU S1) spread over PO-A (ordered-remaining 60) + PO-B (40); packed-remaining 100.
+  const base = (po: string, entered: number, ro: number) => ({ jobId: 'J1', poNumber: po, clientSku: 'S1', entered, remainingOrdered: ro, remainingPacked: 100 })
   expect(validateDispatchLines([base('PO-A', 60, 60), base('PO-B', 40, 40)]).ok).toBe(true)         // exact
   expect(validateDispatchLines([base('PO-A', 70, 60), base('PO-B', 40, 40)]).violations[0].reason).toBe('over_ordered')  // PO-A over its order
-  const over = validateDispatchLines([base('PO-A', 60, 60), base('PO-B', 50, 40)])                  // PO-B over order AND total 110 > packed 100
+  const over = validateDispatchLines([base('PO-A', 60, 60), base('PO-B', 50, 40)])                  // PO-B over order AND job total 110 > packed 100
   expect(over.ok).toBe(false)
   expect(over.violations.some(v => v.reason === 'over_packed')).toBe(true)
+})
+
+test('validateDispatchLines: two DIFFERENT jobs sharing a SKU each dispatch their own packed (no false over-packed)', () => {
+  // The batch-dispatch bug: J1 and J2 are both SKU S1, each packed 95, each fully ordered on its own PO.
+  // Cap 2 is per JOB, so 95 + 95 must NOT trip "over packed" (each job's 95 <= its own packed 95).
+  const ln = (jobId: string, po: string, n: number) =>
+    ({ jobId, poNumber: po, clientSku: 'S1', entered: n, remainingOrdered: n, remainingPacked: 95 })
+  expect(validateDispatchLines([ln('J1', 'PO-1', 95), ln('J2', 'PO-2', 95)]).ok).toBe(true)
 })

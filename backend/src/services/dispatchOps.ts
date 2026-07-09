@@ -98,18 +98,20 @@ export async function closeMemberPo(orgId: string, draftId: string, poNumber: st
   if (closedCount >= members.length) await PoDraft.updateOne({ _id: draft._id, status: 'created' }, { $set: { status: 'completed' } })
 }
 
-export interface DispatchEntry { poNumber: string; clientSku: string; entered: number; remainingOrdered: number; remainingPacked: number }
+export interface DispatchEntry { jobId: string; poNumber: string; clientSku: string; entered: number; remainingOrdered: number; remainingPacked: number }
 export interface DispatchViolation { poNumber: string; clientSku: string; reason: 'over_ordered' | 'over_packed'; limit: number; entered: number }
 
-// Cap 1 (per-PO): entered <= remainingOrdered for that PO+SKU. Cap 2 (production): Σ entered per SKU across
-// POs <= remainingPacked for that SKU.
+// Cap 1 (per-PO): entered <= remainingOrdered for that PO+SKU. Cap 2 (production): Σ entered per JOB
+// across its POs <= that job's remainingPacked. Cap 2 is keyed by JOB, not SKU — several jobs can share
+// a clientSku (e.g. many 5 kg orders), and each has its own packed cap; keying by SKU wrongly summed
+// them together and false-flagged "over packed" when dispatching same-SKU jobs in one batch.
 export function validateDispatchLines(entries: DispatchEntry[]): { ok: boolean; violations: DispatchViolation[] } {
   const violations: DispatchViolation[] = []
   for (const e of entries) {
     if (e.entered > e.remainingOrdered) violations.push({ poNumber: e.poNumber, clientSku: e.clientSku, reason: 'over_ordered', limit: e.remainingOrdered, entered: e.entered })
   }
-  const bySku = new Map<string, { sum: number; packed: number }>()
-  for (const e of entries) { const g = bySku.get(e.clientSku) ?? { sum: 0, packed: e.remainingPacked }; g.sum += e.entered; bySku.set(e.clientSku, g) }
-  for (const [sku, g] of bySku) if (g.sum > g.packed) violations.push({ poNumber: '*', clientSku: sku, reason: 'over_packed', limit: g.packed, entered: g.sum })
+  const byJob = new Map<string, { sum: number; packed: number; clientSku: string }>()
+  for (const e of entries) { const g = byJob.get(e.jobId) ?? { sum: 0, packed: e.remainingPacked, clientSku: e.clientSku }; g.sum += e.entered; byJob.set(e.jobId, g) }
+  for (const [, g] of byJob) if (g.sum > g.packed) violations.push({ poNumber: '*', clientSku: g.clientSku, reason: 'over_packed', limit: g.packed, entered: g.sum })
   return { ok: violations.length === 0, violations }
 }

@@ -301,7 +301,7 @@ router.post('/finalize', requireAuth, async (req, res) => {
       const entered = Number(l.dispatchedUnits) || 0
       const remainingOrdered = (ordered.get(l.clientSku) ?? Infinity) - (dispToPo.get(l.clientSku) ?? 0)
       const remainingPacked = (packedByJob.get(String(l.jobId)) ?? Infinity) - (alreadyByJob.get(String(l.jobId)) ?? 0)
-      entries.push({ poNumber: po, clientSku: l.clientSku, entered, remainingOrdered, remainingPacked })
+      entries.push({ jobId: String(l.jobId), poNumber: po, clientSku: l.clientSku, entered, remainingOrdered, remainingPacked })
     }
   }
   const v = validateDispatchLines(entries)
