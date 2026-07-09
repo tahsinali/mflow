@@ -24,8 +24,9 @@ export default function RunRibbon({ run, role, onClaim }: { run: VarietyRun; rol
       <Zap className="w-5 h-5 animate-pulse shrink-0" strokeWidth={2}
         style={{ color: '#1e90ff', filter: 'drop-shadow(0 0 4px rgba(30,144,255,0.9))' }} />
       <span className="flex-1 min-w-0 truncate text-xs text-gray-700">
-        <b className="font-mono" style={{ color: vs.idText }}>{code}</b> · {runLabel} · {titleCase(run.variety)} · {n} {n === 1 ? 'order' : 'orders'}
+        <b className="font-mono" style={{ color: vs.idText }}>{code}</b>
         {ship !== Infinity && <span className="text-gray-400"> · 🚚 {fmtDate(ship)}</span>}
+        {' · '}{runLabel} · {titleCase(run.variety)} · {n} {n === 1 ? 'order' : 'orders'}
       </span>
     </div>
   )
