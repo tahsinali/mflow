@@ -15,6 +15,14 @@ export function startOfTodayIST(now: Date = new Date()): Date {
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - OFF)
 }
 
+// 00:00 IST on the most recent Sunday (start of the current IST week), as a UTC Date. Matches the
+// weekly short-id reset, so "this week" means the same window everywhere.
+export function startOfWeekIST(now: Date = new Date()): Date {
+  const OFF = 5.5 * 60 * 60 * 1000
+  const ist = new Date(now.getTime() + OFF)
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - ist.getUTCDay()) - OFF)
+}
+
 // Expiry is now NON-destructive: a PO past its expiry date stays fully open (status unchanged, jobs and
 // tasks untouched) so records can still be logged late for bookkeeping. This just reports which open POs
 // are past due — the UI shows a soft "past due" badge from the same date. Closing a PO is manual, or

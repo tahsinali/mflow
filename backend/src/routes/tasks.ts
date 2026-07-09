@@ -8,6 +8,7 @@ import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask, evaluateBlend } from '../services/availability'
 import { recordCompletionVariance } from '../services/completionVariance'
+import { startOfWeekIST } from '../services/poExpiry'
 
 // Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
 // reconciled against target on completion (under/over variance alarm).
@@ -161,7 +162,10 @@ const SIEVER_NON_RUN_STEPS = new Set(['siever_sieve_setup', 'siever_log_choker',
 
 router.get('/reopenable', requireAuth, async (req, res) => {
   const { orgId, uid } = res.locals
-  const done = await Task.find({ orgId, assignedTo: uid, status: 'done' })
+  // Scope the Completed section: only tasks finished THIS WEEK (Sunday reset, matching the short-id
+  // reset — keeps codes unambiguous and the list bounded) whose job's PO is still OPEN. A job that has
+  // shipped (dispatched → PO auto-closes) or been cancelled (PO closed short) drops off.
+  const done = await Task.find({ orgId, assignedTo: uid, status: 'done', completedAt: { $gte: startOfWeekIST() } })
     .populate('jobId').sort({ completedAt: -1 })
   const out = []
   for (const t of done) {
@@ -170,11 +174,10 @@ router.get('/reopenable', requireAuth, async (req, res) => {
     if (SIEVER_NON_RUN_STEPS.has(t.taskType)) continue   // only the Sieve Run is siever-reopenable
     const jobStatus = job.status ?? ''
     const inFlight = ['pending', 'in_progress'].includes(jobStatus)
-    // On a finished job, keep the two last-stage steps visible in Completed for orientation: the
-    // terminal Pack card AND the QC Gate (which runs after Pack marks the job completed — without this
-    // it fell out of the section entirely). Neither is reopenable from here.
-    const jobDone = ['completed', 'dispatched'].includes(jobStatus)
-    const terminalCompleted = jobDone && (t.taskType === 'packer_box_and_carton' || t.taskType === 'qm_qc_gate_2')
+    // A completed-but-not-yet-shipped job's PO is still open, so keep its terminal steps visible for
+    // orientation: the Pack card AND the QC Gate (which runs after Pack marks the job completed). Once
+    // the job dispatches (PO closes), they drop out — the "open POs only" scope. Neither is reopenable.
+    const terminalCompleted = jobStatus === 'completed' && (t.taskType === 'packer_box_and_carton' || t.taskType === 'qm_qc_gate_2')
     if (!inFlight && !terminalCompleted) continue
     // Keep every completed step of an in-flight job in the Completed section (orientation — the worker
     // sees what they've already done), even once its next step has begun. Only the ones whose downstream
