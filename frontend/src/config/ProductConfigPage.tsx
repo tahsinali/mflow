@@ -21,7 +21,6 @@ interface Cfg {
   productType?: 'milled' | 'blend'
   blendRecipe?: BlendRecipeRow[]
 }
-interface Audit { _id: string; param?: string; oldValue: unknown; newValue: unknown; changedBy: string; createdAt: string }
 interface RawMaterial { _id: string; name: string; varietyKey: string }
 
 type MappingMode = 'none' | 'single' | 'blend'
@@ -96,7 +95,8 @@ export default function ProductConfigPage() {
   const [min, setMin] = useState<number | ''>('')
   const [yieldP, setYieldP] = useState<number | ''>('')
   const [pending, setPending] = useState<{ key: string; minStockKg: number; yieldPct: number } | null>(null)
-  const [audit, setAudit] = useState<Audit[]>([])
+  // Inline min-stock / yield editor for an already-defined config (keyed by productKey).
+  const [cfgEdit, setCfgEdit] = useState<{ key: string; min: string; yieldP: string } | null>(null)
   const [expandedMapping, setExpandedMapping] = useState<string | null>(null)
   const [editors, setEditors] = useState<Record<string, MappingEditor>>({})
   const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null)
@@ -119,7 +119,14 @@ export default function ProductConfigPage() {
     await apiPost(`/product-config/${pending.key}`, { minStockKg: pending.minStockKg, yieldPct: pending.yieldPct })
     setPending(null); setProductKey(''); setMin(''); setYieldP(''); load()
   }
-  const showAudit = async (key: string) => setAudit(await apiGet<Audit[]>(`/product-config/${key}/audit`))
+  const saveCfgEdit = async () => {
+    if (!cfgEdit) return
+    await apiPost(`/product-config/${cfgEdit.key}`, {
+      minStockKg: cfgEdit.min === '' ? 0 : Number(cfgEdit.min),
+      yieldPct: cfgEdit.yieldP === '' ? 0.92 : Number(cfgEdit.yieldP) / 100,
+    })
+    setCfgEdit(null); load()
+  }
 
   // Delete a product config. The server refuses (409 in_use) if SKU mappings/jobs reference it; we
   // surface the counts and let the user force through.
@@ -267,10 +274,31 @@ export default function ProductConfigPage() {
                   )}
                 </span>
                 <span className="flex gap-2 shrink-0">
-                  <button onClick={() => showAudit(c.productKey)} className="text-xs text-blue-600">history</button>
+                  <button onClick={() => setCfgEdit({ key: c.productKey, min: String(c.minStockKg ?? 0), yieldP: String(Math.round((c.yieldPct ?? 0.92) * 100)) })} className="text-xs text-blue-600">Edit</button>
                   <button onClick={() => delConfig(c.productKey)} className="text-xs text-red-600">delete</button>
                 </span>
               </div>
+
+              {/* Inline edit: min stock + yield for an existing config */}
+              {cfgEdit?.key === c.productKey && (
+                <div className="mt-2 bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
+                  <p className="text-xs font-medium text-gray-600">Edit {c.productKey}</p>
+                  <label className="block text-xs text-gray-600">Min stock (kg) — safety floor for shortfall alerts
+                    <input type="number" min={0} value={cfgEdit.min}
+                      onChange={e => setCfgEdit({ ...cfgEdit, min: e.target.value })}
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  </label>
+                  <label className="block text-xs text-gray-600">Extraction yield % (grain load = flour ÷ yield)
+                    <input type="number" min={1} max={100} value={cfgEdit.yieldP}
+                      onChange={e => setCfgEdit({ ...cfgEdit, yieldP: e.target.value })}
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button onClick={saveCfgEdit} className="bg-blue-600 text-white rounded-lg py-1.5 text-xs">Save</button>
+                    <button onClick={() => setCfgEdit(null)} className="border rounded-lg py-1.5 text-xs">Cancel</button>
+                  </div>
+                </div>
+              )}
 
               {/* Product-type toggle: Milled vs Blend */}
               <div className="mt-1.5 flex gap-1 items-center">
@@ -539,19 +567,6 @@ export default function ProductConfigPage() {
         })}
         {configs.length === 0 && <p className="text-sm text-gray-400">None yet.</p>}
       </div>
-
-      {audit.length > 0 && (
-        <div className="bg-white rounded-lg p-4 shadow-sm">
-          <p className="text-xs font-medium text-gray-500 mb-2">Change history</p>
-          <ul className="text-xs text-gray-500 space-y-1">
-            {audit.map(a => (
-              <li key={a._id}>
-                {a.param === 'psdSpec' ? 'PSD ranges updated' : a.param === 'raw_mapping' ? `Raw mapping → ${String(a.newValue)}` : a.param === 'lotSizeDrums' ? `Lot size → ${String(a.newValue)} drums (legacy)` : a.param === 'kgPerDrum' ? `${String(a.newValue)} kg/drum (legacy)` : 'Config updated'} · by {a.changedBy} · {new Date(a.createdAt).toLocaleString()}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </div>
   )
 }

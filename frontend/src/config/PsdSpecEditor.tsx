@@ -27,7 +27,7 @@ export default function PsdSpecEditor({ productKey, spec, onSaved }: { productKe
     finally { setSaving(false) }
   }
 
-  if (!open) return <button onClick={() => setOpen(true)} className="text-xs text-blue-600">edit PSD ranges</button>
+  if (!open) return <button onClick={() => setOpen(true)} className="text-xs text-blue-600">Set PSD ranges</button>
   return (
     <div className="mt-2 border-t pt-2 space-y-1">
       {PSD_FIELDS.map(f => {
