@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiDelete, BASE_URL } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { auth } from '../firebase'
@@ -35,8 +35,22 @@ export interface Po {
   approvedByName?: string
   approvedAt?: string
 }
-export interface PoItem { id: string; name: string }
+export interface PoItem {
+  id: string; name: string
+  unit?: string
+  onHand?: number
+  status?: 'ok' | 'amber' | 'red' | 'out'
+  parLevel?: number
+  preferredVendorId?: string
+}
 interface Vendor { _id: string; name: string }
+
+// One editable row in the multi-item PO builder.
+interface CartRow { itemId: string; vendorId: string; qty: string; cost: string; gst: string }
+const STOCK_PILL: Record<string, string> = {
+  ok: 'bg-gray-100 text-gray-500', amber: 'bg-amber-100 text-amber-700',
+  red: 'bg-red-100 text-red-700', out: 'bg-red-100 text-red-700 font-bold',
+}
 
 export interface PoWorkbenchConfig {
   title: string
@@ -49,6 +63,8 @@ export interface PoWorkbenchConfig {
   itemNoun?: string                    // singular noun for the picker, e.g. 'material' | 'SKU'
   qtyLabel?: string                    // e.g. 'Qty' | 'Units'
   generateDraftsEndpoint?: string      // present ⇒ show the "generate from low stock" button
+  richStock?: boolean                  // raw + packing: loadItems carries on-hand/status/par/preferred
+                                       // vendor, so the builder shows stock, status, and a suggested qty
   // Inline receive against an approved PO (managers only), POSTing to `${apiBase}/:id/receive`:
   //   'qty'        → per-line qty (packing / raw / intermediate)
   //   'whitelabel' → per-line qty + batch code (white-label FG receipt)
@@ -217,9 +233,12 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
 
   const [generating, setGenerating] = useState(false)
   const [genErr, setGenErr] = useState<string | null>(null)
-  const [adhoc, setAdhoc] = useState({ vendorId: '', itemId: '', qty: '', cost: '', gst: '' })
-  const [adhocBusy, setAdhocBusy] = useState(false)
-  const [adhocErr, setAdhocErr] = useState<string | null>(null)
+  // Multi-item PO builder ("cart"): add several items, each with a vendor (defaults to preferred),
+  // qty, ₹/unit and GST; Create Draft PO(s) groups them into one draft PO per vendor.
+  const [cart, setCart] = useState<CartRow[]>([])
+  const [search, setSearch] = useState('')
+  const [cartBusy, setCartBusy] = useState(false)
+  const [cartErr, setCartErr] = useState<string | null>(null)
 
   const [draftLines, setDraftLines] = useState<Record<string, PoLine[]>>({})
   const [busy, setBusy] = useState<string | null>(null)   // `${action}:${poId}` while a row action runs
@@ -262,18 +281,57 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
     finally { setGenerating(false) }
   }
 
-  const submitAdhoc = async (e: React.FormEvent) => {
-    e.preventDefault(); setAdhocErr(null)
-    const qty = Number(adhoc.qty)
-    const cost = Number(adhoc.cost)
-    if (!adhoc.vendorId || !adhoc.itemId || !(qty > 0)) { setAdhocErr(`Pick vendor, ${noun} and qty > 0.`); return }
-    if (!(cost > 0)) { setAdhocErr('Enter a cost (₹/unit).'); return }
-    setAdhocBusy(true)
+  const itemById = useMemo(() => new Map(items.map(i => [i.id, i])), [items])
+  // Suggested reorder qty = par − on-hand (negative when overstocked). null when stock/par unknown.
+  const toOrder = (it?: PoItem): number | null =>
+    it && it.parLevel != null && it.onHand != null ? it.parLevel - it.onHand : null
+  const searchMatches = search.trim()
+    ? items.filter(i => i.name.toLowerCase().includes(search.trim().toLowerCase()) && !cart.some(r => r.itemId === i.id)).slice(0, 8)
+    : []
+
+  const addToCart = (it: PoItem) => {
+    const sug = toOrder(it)
+    setCart(c => [...c, { itemId: it.id, vendorId: it.preferredVendorId ?? '', qty: sug != null && sug > 0 ? String(sug) : '', cost: '', gst: '' }])
+    setSearch('')
+  }
+  const setRow = (i: number, patch: Partial<CartRow>) => setCart(c => c.map((r, idx) => idx === i ? { ...r, ...patch } : r))
+  const removeRow = (i: number) => setCart(c => c.filter((_, idx) => idx !== i))
+
+  // Create Draft PO(s): group the cart by vendor → one draft PO per vendor via the existing /adhoc.
+  const createPos = async () => {
+    setCartErr(null)
+    if (cart.length === 0) { setCartErr(`Add at least one ${noun}.`); return }
+    for (const r of cart) {
+      if (!r.vendorId) { setCartErr(`Every ${noun} needs a vendor.`); return }
+      if (!(Number(r.qty) > 0)) { setCartErr(`Every ${noun} needs a quantity greater than 0.`); return }
+      if (!(Number(r.cost) > 0)) { setCartErr(`Every ${noun} needs a ₹/unit.`); return }
+    }
+    const byVendor = new Map<string, CartRow[]>()
+    for (const r of cart) { const g = byVendor.get(r.vendorId) ?? []; g.push(r); byVendor.set(r.vendorId, g) }
+    setCartBusy(true)
     try {
-      await apiPost(`${config.apiBase}/adhoc`, { vendorId: adhoc.vendorId, lines: [{ materialId: adhoc.itemId, qtyOrdered: qty, estUnitCost: cost, gstRate: Number(adhoc.gst) || 0 }] })
-      setAdhoc({ vendorId: '', itemId: '', qty: '', cost: '', gst: '' }); await load()
-    } catch (e: unknown) { setAdhocErr(e instanceof Error ? e.message : 'Failed to create PO.') }
-    finally { setAdhocBusy(false) }
+      for (const [vendorId, rows] of byVendor) {
+        await apiPost(`${config.apiBase}/adhoc`, { vendorId, lines: rows.map(r => ({ materialId: r.itemId, qtyOrdered: Number(r.qty), estUnitCost: Number(r.cost), gstRate: Number(r.gst) || 0 })) })
+      }
+      const n = byVendor.size
+      setCart([]); setBanner(`Created ${n} draft PO${n === 1 ? '' : 's'} (grouped by vendor). Review, submit or approve below.`)
+      await load()
+    } catch (e: unknown) { setCartErr(e instanceof Error ? e.message : 'Failed to create POs.') }
+    finally { setCartBusy(false) }
+  }
+
+  // Plain-text PO for pasting into WhatsApp/email to a vendor (approved stage).
+  const copyText = async (po: Po) => {
+    const rows = (po.lines ?? []).map(l => {
+      const cost = l.unitCost ?? l.estUnitCost
+      return `• ${nameMap.get(l.materialId) ?? l.materialId} — ${l.qtyOrdered}${cost != null ? ` @ ₹${cost}` : ''}${l.gstRate ? ` +${l.gstRate}% GST` : ''}`
+    }).join('\n')
+    const total = rupees((po.lines ?? []).reduce((s, l) => s + lineValue(l), 0))
+    const text = `${config.title}\nPO ${po.poNumber}\nVendor: ${po.vendorId?.name ?? '—'}\nDate: ${fmtDate(po.createdAt)}\n\n${rows}\n\nTotal (incl. GST): ${total}`
+    try {
+      await navigator.clipboard.writeText(text)
+      setFlash('PO copied to clipboard'); window.setTimeout(() => setFlash(null), 4000)
+    } catch { setBanner('Copy failed — your browser blocked clipboard access.') }
   }
 
   const updateLineQty = (poId: string, idx: number, qty: number) =>
@@ -354,39 +412,80 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
         </div>
       )}
 
-      {/* Raise a PO for one item */}
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="text-sm font-medium text-gray-700">Raise a PO for one {noun}</p>
-        <form onSubmit={submitAdhoc} className="space-y-2">
-          <select value={adhoc.vendorId} onChange={e => setAdhoc(a => ({ ...a, vendorId: e.target.value }))}
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
-            <option value="">— vendor —</option>
-            {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
-          </select>
-          <select value={adhoc.itemId} onChange={e => setAdhoc(a => ({ ...a, itemId: e.target.value }))}
-            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
-            <option value="">— {noun} —</option>
-            {items.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
-          </select>
-          <div className="flex gap-2">
-            <input type="number" min={1} placeholder={qtyLabel} value={adhoc.qty}
-              onChange={e => setAdhoc(a => ({ ...a, qty: e.target.value }))}
-              className="w-20 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
-            <input type="number" min={0} step="0.01" placeholder="₹/unit" value={adhoc.cost}
-              onChange={e => setAdhoc(a => ({ ...a, cost: e.target.value }))}
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
-            <input type="number" min={0} max={100} step="0.5" placeholder="GST %" value={adhoc.gst}
-              onChange={e => setAdhoc(a => ({ ...a, gst: e.target.value }))}
-              className="w-20 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
-          </div>
-          {Number(adhoc.qty) > 0 && Number(adhoc.cost) > 0 && (
-            <p className="text-[11px] text-gray-500 text-right">Line total (incl. GST): {rupees(lineValue({ qtyOrdered: Number(adhoc.qty), estUnitCost: Number(adhoc.cost), gstRate: Number(adhoc.gst) }))}</p>
+      {/* Multi-item PO builder — add several items, create one draft PO per vendor */}
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <p className="text-sm font-medium text-gray-700">Build purchase orders — add {noun}s, grouped by vendor</p>
+
+        {/* Search / combobox to add items */}
+        <div className="relative">
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder={`Search ${noun}s to add…`}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          {searchMatches.length > 0 && (
+            <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-60 overflow-auto">
+              {searchMatches.map(it => {
+                const sug = toOrder(it)
+                return (
+                  <button key={it.id} onClick={() => addToCart(it)}
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 flex items-center justify-between gap-2">
+                    <span className="truncate">{it.name}</span>
+                    {config.richStock && it.status && (
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[11px] text-gray-400 tabular-nums">{it.onHand ?? 0}{it.unit ? ` ${it.unit}` : ''}</span>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${STOCK_PILL[it.status] ?? ''}`}>{it.status}</span>
+                        {sug != null && <span className={`text-[11px] tabular-nums ${sug > 0 ? 'text-gray-600' : 'text-gray-300'}`}>order {sug}</span>}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
           )}
-          <button type="submit" disabled={adhocBusy}
-            className="w-full bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
-            {adhocBusy ? 'Creating…' : 'Create draft PO'}</button>
-          {adhocErr && <p className="text-xs text-red-600">{adhocErr}</p>}
-        </form>
+        </div>
+
+        {/* Cart rows */}
+        {cart.map((r, i) => {
+          const it = itemById.get(r.itemId)
+          const sug = toOrder(it)
+          return (
+            <div key={i} className="border border-gray-100 rounded-lg p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium text-gray-800 truncate">{it?.name ?? r.itemId}</span>
+                <button onClick={() => removeRow(i)} className="text-gray-300 hover:text-red-600 shrink-0" title="Remove">✕</button>
+              </div>
+              {config.richStock && it?.status && (
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className="text-gray-400 tabular-nums">on hand {it.onHand ?? 0}{it.unit ? ` ${it.unit}` : ''}</span>
+                  <span className={`px-1.5 py-0.5 rounded-full ${STOCK_PILL[it.status] ?? ''}`}>{it.status}</span>
+                  {sug != null && <span className={`tabular-nums ${sug > 0 ? 'text-gray-600' : 'text-red-500'}`}>to order {sug}{it.unit ? ` ${it.unit}` : ''}</span>}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select value={r.vendorId} onChange={e => setRow(i, { vendorId: e.target.value })}
+                  className={`flex-1 min-w-[8rem] border rounded px-2 py-1 text-sm bg-white ${r.vendorId ? 'border-gray-200' : 'border-amber-300'}`}>
+                  <option value="">— vendor —</option>
+                  {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
+                </select>
+                <input type="number" min={1} placeholder={qtyLabel} value={r.qty} onChange={e => setRow(i, { qty: e.target.value })}
+                  className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+                <input type="number" min={0} step="0.01" placeholder="₹/unit" value={r.cost} onChange={e => setRow(i, { cost: e.target.value })}
+                  className={`w-20 border rounded px-2 py-1 text-sm text-right tabular-nums ${Number(r.cost) > 0 ? 'border-gray-200' : 'border-amber-300'}`} />
+                <input type="number" min={0} max={100} step="0.5" placeholder="GST%" value={r.gst} onChange={e => setRow(i, { gst: e.target.value })}
+                  className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+              </div>
+            </div>
+          )
+        })}
+
+        {cart.length > 0 && (
+          <p className="text-[11px] text-gray-400">
+            {(() => { const nv = new Set(cart.filter(r => r.vendorId).map(r => r.vendorId)).size
+              return `${cart.length} ${noun}${cart.length === 1 ? '' : 's'} → ${nv} draft PO${nv === 1 ? '' : 's'} by vendor` })()}
+          </p>
+        )}
+        {cartErr && <p className="text-xs text-red-600">{cartErr}</p>}
+        <button onClick={createPos} disabled={cartBusy || cart.length === 0}
+          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+          {cartBusy ? 'Creating…' : 'Create Draft PO(s)'}</button>
       </div>
 
       {/* Date-range filter over PO history */}
@@ -435,7 +534,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 <table className="w-full text-sm">
                   <thead><tr className="bg-gray-50 border-b border-gray-100">
                     <th className="text-left px-3 py-2 text-xs font-medium text-gray-500">{noun[0].toUpperCase() + noun.slice(1)}</th>
-                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">Ordered</th>
+                    <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">To Order</th>
                     <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">₹/unit</th>
                     <th className="text-right px-2 py-2 text-xs font-medium text-gray-500">GST %</th>
                   </tr></thead>
@@ -522,9 +621,14 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
             {(po.status === 'approved' || po.status === 'sent' || po.status === 'partially_received') && (
               <div className="space-y-1">
                 {isApprover && (
-                  <button onClick={() => download(po)} disabled={busy === `download:${po._id}`}
-                    className="w-full border border-blue-200 text-blue-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
-                    {busy === `download:${po._id}` ? 'Downloading…' : 'Download PDF'}</button>
+                  <div className="flex gap-2">
+                    <button onClick={() => download(po)} disabled={busy === `download:${po._id}`}
+                      className="flex-1 border border-blue-200 text-blue-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                      {busy === `download:${po._id}` ? 'Downloading…' : 'Download PDF'}</button>
+                    <button onClick={() => copyText(po)}
+                      className="flex-1 border border-gray-200 text-gray-700 rounded-lg py-2 text-sm font-medium">
+                      Copy as text</button>
+                  </div>
                 )}
                 {config.receiveMode && isApprover && (
                   <ReceivePanel po={po} apiBase={config.apiBase} mode={config.receiveMode}
