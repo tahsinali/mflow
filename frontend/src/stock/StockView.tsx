@@ -11,8 +11,11 @@ export default function StockView() {
   const [reason, setReason] = useState<string>('found_stock')
   const [err, setErr] = useState<string | null>(null)
 
+  const [loadErr, setLoadErr] = useState<string | null>(null)
   const load = async () => {
-    setData(await getStock())
+    setLoadErr(null)
+    try { setData(await getStock()) }
+    catch { setLoadErr("Couldn't load stock — check your access (Intermediate-Goods stock needs a manager or inventory role) or the connection."); return }
     try { setFlags(await getFlags()) } catch { /* ignore */ }
   }
   useEffect(() => { load() }, [])
@@ -39,6 +42,7 @@ export default function StockView() {
     downloadCsv(`intermediate-goods-stock-${csvStamp()}.csv`, csv)
   }
 
+  if (loadErr) return <div className="p-4 text-sm text-red-600">{loadErr}</div>
   if (!data) return <div className="p-4 text-sm text-gray-500">Loading stock…</div>
   const varieties = Object.keys(data.stock).sort()
 
