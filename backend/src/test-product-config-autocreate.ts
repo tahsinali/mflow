@@ -26,7 +26,8 @@ test('ensureProductConfig: creates stub for new in_house variety, idempotent, re
   assert.ok(created, 'expected a config to be created')
   const cfg = await ProductConfig.findOne({ orgId: ORG, productKey: V })
   assert.ok(cfg)
-  assert.equal(cfg!.get('kgPerDrum'), 70)
+  // Drums→kg: the stub no longer seeds a kgPerDrum (deprecated); it's just a needsReview placeholder.
+  assert.equal(cfg!.get('kgPerDrum'), undefined)
   assert.equal(cfg!.get('needsReview'), true)
   const audit = await ConfigAuditLog.findOne({ orgId: ORG, key: V, param: 'created' })
   assert.ok(audit, 'expected a created audit entry')

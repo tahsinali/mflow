@@ -43,11 +43,15 @@ router.get('/:productKey', requireAuth, async (req, res) => {
   res.json(cfg)
 })
 
-// Upsert kgPerDrum (plant/ops manager) + audit; also clears needsReview on auto-created stubs
+// Save product config (plant/ops manager) + audit; also clears needsReview on auto-created stubs.
+// kgPerDrum is DEPRECATED (drums→kg) — still accepted for back-compat but no longer required.
 router.post('/:productKey', requireAuth, async (req, res) => {
   if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  const kgPerDrum = Number(req.body?.kgPerDrum)
-  if (!Number.isFinite(kgPerDrum) || kgPerDrum <= 0) return res.status(400).json({ error: 'invalid_value' })
+  let kgPerDrum: number | undefined
+  if (req.body?.kgPerDrum !== undefined && req.body?.kgPerDrum !== '') {
+    kgPerDrum = Number(req.body.kgPerDrum)
+    if (!Number.isFinite(kgPerDrum) || kgPerDrum <= 0) return res.status(400).json({ error: 'invalid_value' })
+  }
   // Optional safety-stock floor; only applied when supplied.
   let minStockKg: number | undefined
   if (req.body?.minStockKg !== undefined && req.body?.minStockKg !== '') {
@@ -64,12 +68,13 @@ router.post('/:productKey', requireAuth, async (req, res) => {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { kgPerDrum, needsReview: false, updatedBy: res.locals.uid, ...(minStockKg !== undefined ? { minStockKg } : {}), ...(yieldPct !== undefined ? { yieldPct } : {}) } },
+      { $set: { needsReview: false, updatedBy: res.locals.uid, ...(kgPerDrum !== undefined ? { kgPerDrum } : {}), ...(minStockKg !== undefined ? { minStockKg } : {}), ...(yieldPct !== undefined ? { yieldPct } : {}) } },
       { upsert: true }
     )
     await ConfigAuditLog.create({
       orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
-      param: 'kgPerDrum', oldValue: existing?.kgPerDrum ?? null, newValue: kgPerDrum,
+      param: 'config', oldValue: null,
+      newValue: { ...(kgPerDrum !== undefined ? { kgPerDrum } : {}), ...(minStockKg !== undefined ? { minStockKg } : {}), ...(yieldPct !== undefined ? { yieldPct } : {}) },
       changedBy: (res.locals.displayName || res.locals.uid) as string,
     })
     res.json({ ok: true })
@@ -165,7 +170,7 @@ router.post('/:productKey/psd-spec', requireAuth, async (req, res) => {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { psdSpec, updatedBy: res.locals.uid }, $setOnInsert: { kgPerDrum: existing?.kgPerDrum ?? 0 } },
+      { $set: { psdSpec, updatedBy: res.locals.uid } },
       { upsert: true }
     )
     await ConfigAuditLog.create({
@@ -180,30 +185,6 @@ router.post('/:productKey/psd-spec', requireAuth, async (req, res) => {
   }
 })
 
-// Upsert lotSizeDrums (manager only) + audit
-router.post('/:productKey/lot-size', requireAuth, async (req, res) => {
-  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  const lotSizeDrums = Number(req.body?.lotSizeDrums)
-  if (!Number.isFinite(lotSizeDrums) || lotSizeDrums <= 0) return res.status(400).json({ error: 'invalid_value' })
-  try {
-    const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
-    await ProductConfig.findOneAndUpdate(
-      { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { lotSizeDrums, updatedBy: res.locals.uid }, $setOnInsert: { kgPerDrum: existing?.kgPerDrum ?? 0 } },
-      { upsert: true }
-    )
-    await ConfigAuditLog.create({
-      orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
-      param: 'lotSizeDrums', oldValue: existing?.get('lotSizeDrums') ?? null, newValue: lotSizeDrums,
-      changedBy: (res.locals.displayName || res.locals.uid) as string,
-    })
-    res.json({ ok: true })
-  } catch (err) {
-    console.error('[product-config lot-size update]', err)
-    res.status(400).json({ error: 'config_update_failed' })
-  }
-})
-
 // WS-6 21b: toggle whether this product is machine-filled (vs manual). Drives the fill task's
 // fillMethod at job creation, which routes machine-fill / manual-fill packers via skill affinity.
 router.post('/:productKey/machine-filled', requireAuth, async (req, res) => {
@@ -214,7 +195,7 @@ router.post('/:productKey/machine-filled', requireAuth, async (req, res) => {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { machineFilled, updatedBy: res.locals.uid }, $setOnInsert: { kgPerDrum: existing?.kgPerDrum ?? 0 } },
+      { $set: { machineFilled, updatedBy: res.locals.uid } },
       { upsert: true }
     )
     await ConfigAuditLog.create({

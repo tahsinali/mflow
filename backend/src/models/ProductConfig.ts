@@ -4,7 +4,9 @@ import { PSD_DEFAULT_SPEC } from '../constants/psd'
 const ProductConfigSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   productKey: { type: String, required: true },   // grainVariety, e.g. 'ragi'
-  kgPerDrum: { type: Number, required: true },
+  // DEPRECATED (drums→kg migration, 2026-07): sub-lots are measured in kg directly. Retained
+  // (optional) only so historical audit rows + any un-backfilled legacy sub-lot fallback still read.
+  kgPerDrum: { type: Number },
   minStockKg: { type: Number, default: 0 },       // safety-stock floor; projected on-hand below this = "short"
   yieldPct: { type: Number, default: 0.92 },       // extraction/yield; raw grain required = flour × (1 + (1 − yieldPct))
   psdSpec: { type: mongoose.Schema.Types.Mixed, default: () => JSON.parse(JSON.stringify(PSD_DEFAULT_SPEC)) },

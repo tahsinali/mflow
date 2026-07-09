@@ -260,7 +260,7 @@ export default function TracePage() {
           {trace.subLots.length > 0 && (
             <Card title="Sub-lots" count={trace.subLots.length}>
               {trace.subLots.map((s, i) => (
-                <p key={i} className="text-xs text-gray-600">#{s.index} · {s.drumCount} drum(s) · {s.quality} · {pretty(s.status)}{s.notes ? ` · ${s.notes}` : ''}</p>
+                <p key={i} className="text-xs text-gray-600">#{s.index} · {(s.kg ?? 0).toLocaleString('en-IN')} kg · {s.quality} · {pretty(s.status)}{s.notes ? ` · ${s.notes}` : ''}</p>
               ))}
             </Card>
           )}

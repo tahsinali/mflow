@@ -138,7 +138,7 @@ export async function determineLine(
     await emitFlag({
       orgId, type: 'needs_product_config', severity: 'warning', source: 'po_ingestion',
       audience: ['quality_manager', 'plant_manager'],
-      message: `New variety needs product config (kg/drum, PSD): ${proposed.grainVariety}`,
+      message: `New variety needs product config (PSD): ${proposed.grainVariety}`,
       payload: { grainVariety: proposed.grainVariety },
     })
   }
@@ -169,12 +169,12 @@ export async function ensureProductConfig(
   if (!grainVariety) return null   // guaranteed by needsProductConfig, narrows the type
   try {
     const cfg = await ProductConfig.create({
-      orgId, productKey: grainVariety, kgPerDrum: 70,
+      orgId, productKey: grainVariety,
       needsReview: true, updatedBy: byUid,
     })
     await ConfigAuditLog.create({
       orgId, scope: 'product_config', key: grainVariety, param: 'created',
-      oldValue: null, newValue: 70, changedBy: byUid,
+      oldValue: null, newValue: grainVariety, changedBy: byUid,
     })
     return cfg
   } catch (e: any) {

@@ -5,23 +5,17 @@ import { priorBag, priorNum } from './prior'
 
 export default function LogChokerForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
-  const productKey = task.jobId?.grainVariety ?? ''
   const jobId = task.jobId?._id ?? ''
   const [flourKg, setFlourKg] = useState<number>(typeof prior.flourKg === 'number' ? prior.flourKg : 0)
   const [chokerKg, setChokerKg] = useState<number | ''>(priorNum(prior, 'chokerKg'))
 
   useEffect(() => {
     if (!jobId) return
-    // Sieved flour = total sub-lot drums × kg/drum (reference only).
-    Promise.all([
-      productKey
-        ? apiGet<{ kgPerDrum?: number }>(`/product-config/${productKey}`).then(c => c.kgPerDrum ?? 0).catch(() => 0)
-        : Promise.resolve(0),
-      apiGet<{ drumCount: number }[]>(`/sublots?jobId=${jobId}`).then(ls => ls.reduce((s, l) => s + l.drumCount, 0)).catch(() => 0),
-    ]).then(([kgPerDrum, totalDrums]) => {
-      if (kgPerDrum > 0) setFlourKg(totalDrums * kgPerDrum)
-    })
-  }, [jobId, productKey])
+    // Sieved flour = total sub-lot kg (reference only).
+    apiGet<{ kg?: number }[]>(`/sublots?jobId=${jobId}`)
+      .then(ls => setFlourKg(ls.reduce((s, l) => s + (l.kg ?? 0), 0)))
+      .catch(() => {})
+  }, [jobId])
 
   const submit = () => {
     if (chokerKg === '') return
