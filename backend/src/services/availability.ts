@@ -277,7 +277,8 @@ export async function evaluateBlend(
   const stock = await computeStock(orgId)
   const inputs: { kind: 'intermediate' | 'additive'; ref: string; perKg: number; onHand: number }[] = []
   for (const c of recipe) {
-    if (c.kind === 'intermediate') {
+    if (c.kind === 'intermediate' || c.kind === 'grain') {
+      // 'grain' (milled to order) and 'intermediate' both draw the QC-passed flour pool.
       inputs.push({ kind: 'intermediate', ref: c.ref, perKg: c.fraction, onHand: stock[c.ref]?.qcPassedOnHand ?? 0 })   // W2: blend draws QC-passed flour too
     } else {
       const rows = await RawMaterialLedger.find({ orgId, rawMaterialId: c.ref }).select('delta').lean()

@@ -319,9 +319,10 @@ export async function consumeBlend(orgId: string, jobId: string, userId: string)
       if (shortfall > 0) {
         await flagDiscrepancy(orgId, jobId, userId, `Blend additive ${c.ref}: short by ${shortfall.toFixed(2)} kg — open lots were insufficient.`)
       }
-    } else if (c.kind === 'intermediate') {
+    } else if (c.kind === 'intermediate' || c.kind === 'grain') {
+      // 'grain' (milled to order) and 'intermediate' are both drawn from the derived flour pool.
       // Lot-level traceability: record which producing-variety SubLots this blend's component drew.
-      // (computeStock still derives the aggregate intermediate consumption; this is the trace layer.)
+      // (computeStock still derives the aggregate pool consumption; this is the trace layer.)
       // Isolated try/catch: this is a NON-critical trace draw — a fault here must never abort the loop
       // and skip a later component's real-stock additive draw (which is inventory-accounting-critical).
       try {

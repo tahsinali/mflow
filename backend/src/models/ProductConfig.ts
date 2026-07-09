@@ -25,12 +25,15 @@ const ProductConfigSchema = new mongoose.Schema({
   // blend task-graph + consumption. Default 'milled' so every existing config is unchanged.
   productType: { type: String, enum: ['milled', 'blend'], default: 'milled' },
   // Components for a productType:'blend'. fraction = share of OUTPUT kg (Σ ≈ 1.0).
-  //  - kind 'intermediate': ref = source variety productKey; drawn from the derived flour pool.
-  //  - kind 'additive':     ref = RawMaterial _id (string); drawn FEFO from raw stock at blend completion.
+  //  - kind 'grain':        ref = grain variety (productKey). MILLED TO ORDER — drawn from the derived
+  //                         flour pool, and the shortfall is provisioned as a per-composite milling job
+  //                         (consolidated by variety on the run card). Debited from the pool like intermediate.
+  //  - kind 'intermediate': ref = source variety productKey; drawn from the derived flour pool (no auto-mill).
+  //  - kind 'additive':     ref = RawMaterial _id (string); drawn FEFO from stock at blend completion.
   blendRecipe: {
     type: [{
       _id: false,
-      kind: { type: String, enum: ['intermediate', 'additive'], required: true },
+      kind: { type: String, enum: ['intermediate', 'grain', 'additive'], required: true },
       ref: { type: String, required: true },
       fraction: { type: Number, required: true },
     }],

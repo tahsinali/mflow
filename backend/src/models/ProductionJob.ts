@@ -18,6 +18,10 @@ const ProductionJobSchema = new mongoose.Schema({
   outsourced: { type: Boolean, default: false },  // back-compat mirror of productionMode === 'outsourced'
   productionMode: { type: String, enum: ['in_house', 'outsourced', 'repack'], default: 'in_house' },
   millingOnly: { type: Boolean, default: false },   // make-to-stock milling job (no packing); set by demand provisioning
+  // The composite (blend) job this milling-only job was provisioned for. Set for kind:'grain' components
+  // so re-provisioning the same composite is idempotent while distinct composites each get their own
+  // grain milling job (consolidated by variety on the run card).
+  provisionedFor: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   deliveryDeadline: { type: Date, required: true },
   plannedDate: Date,
   plannedEquipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },

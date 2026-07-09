@@ -107,7 +107,8 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     const outputKg = producedByJob.get(String(job._id)) ?? 0
     if (outputKg <= 0) continue
     for (const c of recipe) {
-      if (c.kind !== 'intermediate') continue
+      // 'grain' (milled to order) and 'intermediate' are both drawn from the derived flour pool.
+      if (c.kind !== 'intermediate' && c.kind !== 'grain') continue
       consumed[c.ref] = (consumed[c.ref] ?? 0) + outputKg * c.fraction
     }
   }

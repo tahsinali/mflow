@@ -244,13 +244,13 @@ router.post('/:productKey/blend-recipe', requireAuth, async (req, res) => {
   const raw: unknown = req.body?.blendRecipe
   if (!Array.isArray(raw) || raw.length === 0) return res.status(400).json({ error: 'invalid_value' })
 
-  const recipe: { kind: 'intermediate' | 'additive'; ref: string; fraction: number }[] = []
+  const recipe: { kind: 'intermediate' | 'grain' | 'additive'; ref: string; fraction: number }[] = []
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') return res.status(400).json({ error: 'invalid_value' })
     const kind = (entry as any).kind
     const fraction = Number((entry as any).fraction)
     const ref = String((entry as any).ref ?? '')
-    if (kind !== 'intermediate' && kind !== 'additive') return res.status(400).json({ error: 'invalid_value' })
+    if (kind !== 'intermediate' && kind !== 'grain' && kind !== 'additive') return res.status(400).json({ error: 'invalid_value' })
     if (!Number.isFinite(fraction) || fraction <= 0) return res.status(400).json({ error: 'invalid_value' })
     if (!ref) return res.status(400).json({ error: 'invalid_value' })
     recipe.push({ kind, ref, fraction })
@@ -258,9 +258,10 @@ router.post('/:productKey/blend-recipe', requireAuth, async (req, res) => {
   const sum = recipe.reduce((acc, r) => acc + r.fraction, 0)
   if (Math.abs(sum - 1) > 0.01) return res.status(400).json({ error: 'invalid_value' })
 
-  // Validate refs: intermediate → existing productKey; additive → existing RawMaterial _id.
+  // Validate refs: intermediate/grain → existing productKey (grain gets milled to order);
+  // additive → existing RawMaterial _id.
   for (const c of recipe) {
-    if (c.kind === 'intermediate') {
+    if (c.kind === 'intermediate' || c.kind === 'grain') {
       const exists = await ProductConfig.exists({ orgId: res.locals.orgId, productKey: c.ref })
       if (!exists) return res.status(400).json({ error: 'invalid_value', field: c.ref })
     } else {

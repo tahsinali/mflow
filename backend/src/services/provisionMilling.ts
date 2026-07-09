@@ -23,13 +23,19 @@ export async function provisionBlendComponents(
   const stock = await computeStock(orgId)
   const created: string[] = []
   for (const c of recipe) {
-    if (c.kind !== 'intermediate' || c.fraction <= 0) continue
+    // 'grain' (composite, milled to order) + 'intermediate' both draw the pool first and mill the
+    // shortfall; 'additive' is drawn from lots at the mix step, never milled.
+    if ((c.kind !== 'intermediate' && c.kind !== 'grain') || c.fraction <= 0) continue
     const demand = outputKg * c.fraction
     const onHand = stock[c.ref]?.onHand ?? 0
     const shortfall = demand - onHand
     if (shortfall <= 0) continue
-    // Dedupe: skip if an open milling-only job for this variety already exists.
-    const existing = await ProductionJob.exists({ orgId, millingOnly: true, grainVariety: c.ref, status: { $in: ['pending', 'in_progress'] } })
+    // Dedupe: 'intermediate' is deduped GLOBALLY (one open milling job per variety). 'grain' is deduped
+    // PER-COMPOSITE (idempotent for this blend), so distinct composites each get their own grain job —
+    // they consolidate by variety on the run card at completion.
+    const existing = c.kind === 'grain'
+      ? await ProductionJob.exists({ orgId, millingOnly: true, grainVariety: c.ref, provisionedFor: blendJobId })
+      : await ProductionJob.exists({ orgId, millingOnly: true, grainVariety: c.ref, status: { $in: ['pending', 'in_progress'] } })
     if (existing) continue
     const shortId = await assignShortId(orgId, c.ref)
     const job = await ProductionJob.create({
@@ -37,6 +43,7 @@ export async function provisionBlendComponents(
       qty: shortfall, unit: 'kg', grainVariety: c.ref,
       deliveryDeadline: blend.deliveryDeadline, productionMode: 'in_house',
       millingOnly: true, priority: (blend as any).priority ?? 'normal', createdBy: userId,
+      ...(c.kind === 'grain' ? { provisionedFor: blendJobId } : {}),
     })
     created.push(String(job._id))
   }
