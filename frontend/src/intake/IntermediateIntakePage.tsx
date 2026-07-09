@@ -1,28 +1,29 @@
 // frontend/src/intake/IntermediateIntakePage.tsx
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
+import { getRawStock } from '../rawmaterials/api'
+import type { RawMaterialStock } from '../rawmaterials/api'
 import PoWorkbench, { type PoItem } from '../po/PoWorkbench'
 
-interface Mat { _id: string; name: string; varietyKey: string; category: string }
 interface Vendor { _id: string; name: string }
 
-// Intermediate-goods PO line-items = the non-grain bulk materials we buy in and pack in-house
-// (grain is milled, not packed as-is). Shared with the direct-receipt form's material picker.
+// Intermediate-goods materials = additives + other non-grain bulk materials we buy in (grain is milled,
+// not packed as-is). ?exclude=grain returns them with on-hand. Shared with the direct-receipt picker.
 const loadPoItems = async (): Promise<PoItem[]> => {
-  const r = await apiGet<{ items: Mat[] }>('/raw-materials')
-  return (r.items ?? []).filter(m => m.category !== 'grain').map(m => ({ id: m._id, name: m.name }))
+  const r = await getRawStock('exclude=grain')
+  return (r.items ?? []).map(m => ({ id: m._id, name: m.name, unit: m.unit, onHand: m.onHand, status: m.status, parLevel: m.parLevel }))
 }
 
 export default function IntermediateIntakePage() {
-  const [mats, setMats] = useState<Mat[]>([])
+  const [mats, setMats] = useState<RawMaterialStock[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
   // NOTE: backend uses qtyReceived (not receivedKg) — confirmed in routes/rawMaterials.ts:395
   const [form, setForm] = useState({ rawMaterialId: '', qtyReceived: '', vendorId: '', supplierBatchRef: '', unitCost: '' })
   const [msg, setMsg] = useState<string | null>(null); const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false)
 
   const load = async () => {
-    const [r, v] = await Promise.all([apiGet<{ items: Mat[] }>('/raw-materials'), apiGet<{ vendors: Vendor[] }>('/materials/vendors')])
-    setMats(r.items.filter(m => m.category !== 'grain'))   // intermediate-intake = non-grain materials
+    const [s, v] = await Promise.all([getRawStock('exclude=grain'), apiGet<{ vendors: Vendor[] }>('/materials/vendors')])
+    setMats(s.items)   // intermediate = additives + other non-grain materials, with on-hand
     setVendors(v.vendors)
   }
   useEffect(() => { load() }, [])
@@ -45,7 +46,22 @@ export default function IntermediateIntakePage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
       <h1 className="font-semibold text-gray-900">Intermediate Goods</h1>
-      <p className="text-xs text-gray-400">Receive a bulk pre-ground/loose material we pack in-house (e.g. haldi). Many orders draw from this stock.</p>
+      <p className="text-xs text-gray-400">Receive a bulk pre-ground/loose material or additive we pack/blend in-house (e.g. haldi, sugar, baking soda). Many orders draw from this stock.</p>
+
+      {/* Current intermediate-goods on-hand (additives + other non-grain materials) */}
+      {mats.length > 0 && (
+        <div className="bg-white rounded-lg p-4 shadow-sm max-w-md">
+          <p className="text-sm font-medium text-gray-700 mb-2">Current stock ({mats.length})</p>
+          <div className="space-y-0.5">
+            {mats.map(m => (
+              <div key={m._id} className="flex justify-between text-sm border-b border-gray-100 last:border-0 py-1">
+                <span className="capitalize">{m.name}</span>
+                <span className={`tabular-nums ${m.onHand <= 0 ? 'text-red-600' : 'text-gray-700'}`}>{Math.round(m.onHand).toLocaleString('en-IN')} {m.unit || 'kg'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Direct receipt (no PO) */}
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2 max-w-md">

@@ -15,9 +15,12 @@ export interface GrainLot {
 }
 export interface Vendor { _id: string; name: string }
 
-export const getRawStock = () => apiGet<{ items: RawMaterialStock[] }>('/raw-materials')
-export const getLots = (status?: string) =>
-  apiGet<{ items: GrainLot[] }>(`/raw-materials/lots${status ? `?status=${status}` : ''}`)
+// filter: 'exclude=additive' (raw view) | 'category=additive' (intermediate view) | undefined (all).
+export const getRawStock = (filter?: string) => apiGet<{ items: RawMaterialStock[] }>(`/raw-materials${filter ? `?${filter}` : ''}`)
+export const getLots = (status?: string, filter?: string) => {
+  const qs = [status ? `status=${status}` : '', filter ?? ''].filter(Boolean).join('&')
+  return apiGet<{ items: GrainLot[] }>(`/raw-materials/lots${qs ? `?${qs}` : ''}`)
+}
 export const getVendors = () => apiGet<{ vendors: Vendor[] }>('/materials/vendors')
 
 export interface InwardingBody {

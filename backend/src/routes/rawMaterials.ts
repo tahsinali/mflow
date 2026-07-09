@@ -20,12 +20,19 @@ const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
-router.get('/', requireAuth, async (_req, res) => {
+router.get('/', requireAuth, async (req, res) => {
   if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
+    // Additives are surfaced under Intermediate Goods, not Raw. Callers pass ?category=additive to get
+    // ONLY additives (the intermediate view), or ?exclude=additive for everything else (the raw view).
+    const matFilter: Record<string, unknown> = { orgId, active: true }
+    const onlyCat = String(req.query.category || '')
+    const exclude = String(req.query.exclude || '')
+    if (onlyCat) matFilter.category = onlyCat
+    else if (exclude) matFilter.category = { $ne: exclude }
     const [materials, deltas] = await Promise.all([
-      RawMaterial.find({ orgId, active: true }).sort({ name: 1 }).lean(),
+      RawMaterial.find(matFilter).sort({ name: 1 }).lean(),
       RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
     ])
     const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
@@ -164,7 +171,7 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
   try {
     const orgId = res.locals.orgId
     const [materials, deltas] = await Promise.all([
-      RawMaterial.find({ orgId, active: true, preferredVendorId: { $ne: null } }).lean(),
+      RawMaterial.find({ orgId, active: true, category: { $ne: 'additive' }, preferredVendorId: { $ne: null } }).lean(),
       RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
     ])
     const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
@@ -203,7 +210,8 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
     if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
     const vendor = await Vendor.findOne({ _id: vendorId, orgId }).lean()
     if (!vendor) return res.status(400).json({ error: 'invalid_value' })
-    const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId }).select('_id').lean()
+    // Raw POs exclude additives (they reorder via the Intermediate Goods PO flow).
+    const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId, category: { $ne: 'additive' } }).select('_id').lean()
     const ok = new Set(found.map(m => String(m._id)))
     if (lines.some(l => !ok.has(l.materialId)))
       return res.status(400).json({ error: 'invalid_value' })
@@ -266,7 +274,7 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
       const lines = parsePoLines(req.body.lines)
       // IDOR guard: every line must reference a RawMaterial in the caller's org — a PATCH must not
       // be able to inject another tenant's materialId (which the PDF would then resolve + disclose).
-      const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId: res.locals.orgId }).select('_id').lean()
+      const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId: res.locals.orgId, category: { $ne: 'additive' } }).select('_id').lean()
       const ok = new Set(found.map(m => String(m._id)))
       if (lines.some(l => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
       po.set('lines', lines)
@@ -407,20 +415,26 @@ router.get('/lots', requireAuth, async (req, res) => {
     const q: Record<string, unknown> = { orgId }
     const status = String(req.query.status || '')
     if (['open', 'exhausted', 'closed', 'quarantined'].includes(status)) q.status = status
+    const onlyCat = String(req.query.category || '')
+    const exclude = String(req.query.exclude || '')
     const [lots, deltas, materials] = await Promise.all([
       GrainLot.find(q).sort({ createdAt: -1 }).lean(),
       RawMaterialLedger.find({ orgId }).select('lotId delta').lean(),
-      RawMaterial.find({ orgId }).select('name varietyKey').lean(),
+      RawMaterial.find({ orgId }).select('name varietyKey category').lean(),
     ])
     const remaining = computeRemainingByLot(deltas.map(d => ({ lotId: d.lotId, delta: d.delta })))
     const nameById = new Map(materials.map(m => [String(m._id), m.name as string]))
     const varietyById = new Map(materials.map(m => [String(m._id), (m as any).varietyKey as string]))
-    const items = lots.map(l => ({
+    const catById = new Map(materials.map(m => [String(m._id), (m as any).category as string]))
+    let items = lots.map(l => ({
       ...l,
       materialName: nameById.get(String(l.rawMaterialId)) ?? '—',
       varietyKey: varietyById.get(String(l.rawMaterialId)) ?? null,
       remaining: remaining[l.lotId] ?? 0,
     }))
+    // Same raw/intermediate split as the material list: additive lots belong to Intermediate Goods.
+    if (onlyCat) items = items.filter(l => catById.get(String(l.rawMaterialId)) === onlyCat)
+    else if (exclude) items = items.filter(l => catById.get(String(l.rawMaterialId)) !== exclude)
     res.json({ items })
   } catch (err) {
     console.error('[raw lots list]', err)

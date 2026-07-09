@@ -25,6 +25,22 @@ async function seedRawLot(orgId: string, rmId: any, lotId: string, qty: number, 
   }
 }
 
+test('additive lots are valued under INTERMEDIATE goods, not raw', async () => {
+  await connectDB()
+  const orgId = 'val-additive'
+  const wheat = await RawMaterial.create({ orgId, name: 'Wheat', varietyKey: 'wheat', category: 'grain', createdBy: 'qa' })
+  const sugar = await RawMaterial.create({ orgId, name: 'Sugar', varietyKey: 'sugar', category: 'additive', createdBy: 'qa' })
+  await seedRawLot(orgId, wheat._id, 'W1', 100, 50, 0)   // 100 @ 50 = 5000 → raw
+  await seedRawLot(orgId, sugar._id, 'S1', 20, 30, 0)    // 20 @ 30 = 600 → intermediate
+
+  const v = await computeInventoryValuation(orgId)
+  assert.equal(v.categories.raw.total, 5000, 'grain stays raw')
+  assert.equal(v.categories.intermediate.total, 600, 'additive → intermediate bucket')
+  assert.ok(!v.categories.raw.items.some(i => i.name === 'Sugar'), 'sugar not counted as raw')
+  assert.ok(v.categories.intermediate.items.some(i => i.name === 'Sugar'), 'sugar appears under intermediate')
+  assert.equal(v.grandTotal, 5600)
+})
+
 test('raw materials valued at actual lot cost; exhausted lot contributes 0', async () => {
   await connectDB()
   const orgId = 'val-raw'

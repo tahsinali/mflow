@@ -24,12 +24,13 @@ export function istEndOfDay(asOf: Date): Date {
 export interface ValuationItem {
   materialId: string; name: string; onHand: number; value: number; unitCost?: number
 }
-export interface MissingCost { category: 'raw' | 'packing' | 'finished'; name: string; onHand: number }
+export interface MissingCost { category: 'raw' | 'intermediate' | 'packing' | 'finished'; name: string; onHand: number }
 export interface Valuation {
   asOf: Date
   grandTotal: number
   categories: {
     raw: { total: number; items: ValuationItem[] }
+    intermediate: { total: number; items: ValuationItem[] }
     packing: { total: number; items: ValuationItem[] }
     finished: { total: number; items: ValuationItem[] }
   }
@@ -49,33 +50,42 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
   const [rawDeltas, lots, rawMaterials] = await Promise.all([
     RawMaterialLedger.find({ orgId, ...ledgerFilter }).select('lotId delta').lean(),
     GrainLot.find({ orgId }).select('lotId rawMaterialId unitCost').lean(),
-    RawMaterial.find({ orgId }).select('name').lean(),
+    RawMaterial.find({ orgId }).select('name category').lean(),
   ])
   const remainingByLot = computeRemainingByLot(rawDeltas.map(d => ({ lotId: d.lotId as string, delta: d.delta as number })))
   const rmName = new Map(rawMaterials.map(m => [String(m._id), m.name as string]))
+  const rmCategory = new Map(rawMaterials.map(m => [String(m._id), (m as any).category as string]))
 
-  // Accumulate per material: total on-hand, valued portion, and on-hand whose lots lack a cost.
-  const rawAcc = new Map<string, { onHand: number; value: number; missingOnHand: number }>()
+  // Accumulate per material. Additive lots belong to Intermediate Goods; grain/other stay raw.
+  type Acc = { onHand: number; value: number; missingOnHand: number }
+  const rawAcc = new Map<string, Acc>()
+  const intAcc = new Map<string, Acc>()
   for (const lot of lots) {
     const remaining = remainingByLot[lot.lotId as string] ?? 0
     if (remaining <= 0) continue
     const matId = String(lot.rawMaterialId)
-    const acc = rawAcc.get(matId) ?? { onHand: 0, value: 0, missingOnHand: 0 }
+    const bucket = rmCategory.get(matId) === 'additive' ? intAcc : rawAcc
+    const acc = bucket.get(matId) ?? { onHand: 0, value: 0, missingOnHand: 0 }
     acc.onHand += remaining
     const cost = Number(lot.unitCost)
     if (Number.isFinite(cost) && cost > 0) acc.value += remaining * cost
     else acc.missingOnHand += remaining
-    rawAcc.set(matId, acc)
+    bucket.set(matId, acc)
   }
-  const rawItems: ValuationItem[] = []
-  let rawTotal = 0
-  for (const [matId, acc] of rawAcc) {
-    const name = rmName.get(matId) ?? matId
-    rawItems.push({ materialId: matId, name, onHand: acc.onHand, value: acc.value })
-    rawTotal += acc.value
-    if (acc.missingOnHand > 0) missingCost.push({ category: 'raw', name, onHand: acc.missingOnHand })
+  const buildLotItems = (accMap: Map<string, Acc>, cat: 'raw' | 'intermediate') => {
+    const items: ValuationItem[] = []
+    let total = 0
+    for (const [matId, acc] of accMap) {
+      const name = rmName.get(matId) ?? matId
+      items.push({ materialId: matId, name, onHand: acc.onHand, value: acc.value })
+      total += acc.value
+      if (acc.missingOnHand > 0) missingCost.push({ category: cat, name, onHand: acc.missingOnHand })
+    }
+    items.sort((a, b) => b.value - a.value)
+    return { items, total }
   }
-  rawItems.sort((a, b) => b.value - a.value)
+  const { items: rawItems, total: rawTotal } = buildLotItems(rawAcc, 'raw')
+  const { items: intItems, total: intTotal } = buildLotItems(intAcc, 'intermediate')
 
   // ── Packing materials: standard cost (no lots). ──
   const [packDeltas, packMaterials] = await Promise.all([
@@ -131,9 +141,10 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
   return {
     // Last instant of the as-of IST day (cutoff is exclusive), else now.
     asOf: cutoff ? new Date(cutoff.getTime() - 1) : new Date(),
-    grandTotal: rawTotal + packTotal + finishedTotal,
+    grandTotal: rawTotal + intTotal + packTotal + finishedTotal,
     categories: {
       raw: { total: rawTotal, items: rawItems },
+      intermediate: { total: intTotal, items: intItems },
       packing: { total: packTotal, items: packItems },
       finished: { total: finishedTotal, items: finishedItems },
     },
