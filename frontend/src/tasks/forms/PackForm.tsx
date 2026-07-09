@@ -65,11 +65,13 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
   const needed = perCarton && perCarton > 0 ? Math.ceil(filled / perCarton) : null
   const totalKg = packG ? (filled * packG) / 1000 : 0
 
-  // Cartons must be able to HOLD all the packets (partial last carton fine) — a short count hard-blocks
-  // completion. When the pack size has no carton config, there's nothing to check against.
+  // The packer enters units and cartons independently; the configured units/carton is only a background
+  // sanity check that WARNS (never blocks). Too few cartons to hold the packets, or clearly more cartons
+  // than the packets need, each raise an advisory — the packer can still complete.
   const cartonsShort = needed != null && cartonsN > 0 && cartonsN < needed
+  const cartonsExcess = needed != null && cartonsN > needed
   const complete = () => {
-    if (cartonsN <= 0 || cartonsShort) return
+    if (cartonsN <= 0) return
     onSubmit({ cartonCount: cartonsN, fillMethod: machine ? 'machine' : 'manual', filledUnits: filled, sealOk, method: 'pack' })
   }
 
@@ -123,15 +125,15 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
             <input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className={inp} />
           </label>
           {perCarton == null
-            ? <p className="text-[11px] text-gray-400">No carton config for {packG} g — enter the count; it won’t be capacity-checked.</p>
+            ? <p className="text-[11px] text-gray-400">No carton config for {packG} g — the count isn’t sanity-checked.</p>
             : cartonsN > 0 && (
-              <p className={`text-[11px] font-medium ${cartonsShort ? 'text-red-600' : 'text-gray-500'}`}>
-                {cartonsShort
-                  ? `✕ ${cartonsN} carton(s) can’t hold ${filled} packet(s) — need at least ${needed} at ${perCarton}/carton.`
-                  : `Fits — ${cartonsN} carton(s) hold ${filled} at ${perCarton}/carton (need ${needed}).`}
-              </p>
+              cartonsShort
+                ? <p className="text-[11px] font-medium text-amber-600">⚠ {cartonsN} carton(s) may not hold {filled} packet(s) — about {needed} needed at {perCarton}/carton. Double-check, or continue.</p>
+                : cartonsExcess
+                  ? <p className="text-[11px] font-medium text-amber-600">⚠ {cartonsN} cartons looks high for {filled} packet(s) — about {needed} would hold them at {perCarton}/carton. Double-check, or continue.</p>
+                  : <p className="text-[11px] text-gray-500">Fits — {cartonsN} carton(s) hold {filled} at {perCarton}/carton.</p>
             )}
-          <button onClick={complete} disabled={loading || cartonsN <= 0 || cartonsShort}
+          <button onClick={complete} disabled={loading || cartonsN <= 0}
             className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
             {loading ? 'Saving…' : 'Complete Pack & Carton'}
           </button>
