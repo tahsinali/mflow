@@ -8,6 +8,7 @@ import RawMaterial from './models/RawMaterial'
 import GrainLot from './models/GrainLot'
 import RawMaterialLedger from './models/RawMaterialLedger'
 import SubLot from './models/SubLot'
+import Task from './models/Task'
 import { consumeBlend } from './services/rawConsumption'
 
 const ORG = 'org-blend-consume'
@@ -28,6 +29,7 @@ async function cleanup() {
     ProductionJob.deleteMany({ orgId: ORG }), ProductConfig.deleteMany({ orgId: ORG }),
     RawMaterial.deleteMany({ orgId: ORG }), GrainLot.deleteMany({ orgId: ORG }),
     RawMaterialLedger.deleteMany({ orgId: ORG }), SubLot.deleteMany({ orgId: ORG }),
+    Task.deleteMany({ orgId: ORG }),
   ])
 }
 
@@ -66,6 +68,32 @@ test('consumeBlend debits additives FEFO by output×fraction; idempotent; no int
   assert.equal(await remaining('SUG-1'), 0)
   assert.equal(await remaining('SUG-2'), 100)
 
+  await cleanup()
+})
+
+test('consumeBlend draws the DECLARED additive lot first, FEFO only for the shortfall', async () => {
+  await connectDB()
+  await cleanup()
+  // FEFO would pick SUG-1 (oldest); operator physically used SUG-2 and declares it on the mix task.
+  const sugar = await seedAdditive('sugar', [
+    { lotId: 'SUG-1', qty: 30, receivedAt: new Date('2026-01-01') },
+    { lotId: 'SUG-2', qty: 100, receivedAt: new Date('2026-02-01') },
+  ])
+  await ProductConfig.create({
+    orgId: ORG, productKey: 'pancake', kgPerDrum: 50, updatedBy: 'qa', productType: 'blend',
+    blendRecipe: [{ kind: 'additive', ref: String(sugar._id), fraction: 0.3 }],
+  })
+  const job = await ProductionJob.create({ orgId: ORG, product: 'Pancake 1kg', productCategory: 'mix', qty: 100, unit: 'kg', grainVariety: 'pancake', productionMode: 'in_house', deliveryDeadline: new Date(), createdBy: 'qa' })
+  await SubLot.create({ orgId: ORG, jobId: job._id, index: 1, drumCount: 2, quality: 'normal', createdBy: 'qa' }) // 100 kg output → 30 kg sugar
+  await Task.create({
+    orgId: ORG, jobId: job._id, taskType: 'blender_blend_mix', roleRequired: 'packer', status: 'done', sequence: 4,
+    completionData: { declaredLots: [{ lotId: 'SUG-2', rawMaterialId: String(sugar._id) }] },
+  })
+
+  await consumeBlend(ORG, String(job._id), 'qa')
+
+  assert.equal(await remaining('SUG-1'), 30, 'FEFO lot untouched — operator declared a different lot')
+  assert.equal(await remaining('SUG-2'), 70, 'declared lot drawn first (100 − 30)')
   await cleanup()
 })
 

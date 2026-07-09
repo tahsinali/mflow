@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet, apiPost, apiPatch, apiDelete } from '../../api/client'
+import { getLots, getRawStock } from '../../rawmaterials/api'
+import type { GrainLot } from '../../rawmaterials/api'
 
 interface SubLot {
   _id: string
@@ -10,6 +12,14 @@ interface SubLot {
   notes: string
   status: string
 }
+
+type BlendComp = { kind: 'intermediate' | 'additive'; ref: string; fraction: number }
+interface Cfg { lotSizeDrums?: number; kgPerDrum?: number; blendRecipe?: BlendComp[] }
+// One declared-lot row per ADDITIVE in the blend recipe — so the operator confirms the actual lot of
+// sugar/leaven/etc. they used (HACCP), FEFO-preselected, instead of the system silently assuming FEFO.
+interface AddRow { id: string; lotId: string; rawMaterialId: string; name: string }
+const receivedMs = (l: GrainLot) => new Date(l.receivedAt ?? 0).getTime()
+const fifoSort = (a: GrainLot, b: GrainLot) => receivedMs(a) - receivedMs(b)
 
 const QUALITIES: Array<'normal' | 'coarse' | 'fine'> = ['normal', 'coarse', 'fine']
 
@@ -24,14 +34,41 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
   const [quality, setQuality] = useState<'normal' | 'coarse' | 'fine'>('normal')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
+  // Additive-lot declaration (blends with additive components only).
+  const [openLots, setOpenLots] = useState<GrainLot[]>([])
+  const [addRows, setAddRows] = useState<AddRow[]>([])
 
   const loadLots = () => { if (jobId) apiGet<SubLot[]>(`/sublots?jobId=${jobId}`).then(setLots).catch(() => {}) }
   useEffect(() => {
-    if (productKey) apiGet<{ lotSizeDrums?: number; kgPerDrum?: number }>(`/product-config/${productKey}`)
-      .then(c => { setLotSize(c.lotSizeDrums ?? 2); setKgPerDrum(c.kgPerDrum ?? 0) }).catch(() => {})
     loadLots()
+    if (!productKey) return
+    // Config (kg/drum + recipe) + open lots + raw names, so each additive gets a FIFO-preselected row.
+    Promise.all([
+      apiGet<Cfg>(`/product-config/${productKey}`).catch(() => null),
+      getLots('open').then(r => r.items).catch(() => [] as GrainLot[]),
+      getRawStock().then(r => r.items).catch(() => [] as { _id: string; name: string }[]),
+    ]).then(([c, lots, raws]) => {
+      if (c) { setLotSize(c.lotSizeDrums ?? 2); setKgPerDrum(c.kgPerDrum ?? 0) }
+      setOpenLots(lots)
+      const additives = (c?.blendRecipe ?? []).filter(x => x.kind === 'additive' && x.ref)
+      if (additives.length > 0) {
+        const names = new Map(raws.map(r => [String(r._id), r.name]))
+        setAddRows(additives.map(a => {
+          const rmId = String(a.ref)
+          const fifo = lots.filter(l => String(l.rawMaterialId) === rmId && l.remaining > 0).sort(fifoSort)[0]
+          return { id: crypto.randomUUID(), lotId: fifo ? fifo.lotId : '', rawMaterialId: rmId, name: names.get(rmId) ?? fifo?.materialName ?? 'additive' }
+        }))
+      } else {
+        setAddRows([])
+      }
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey, jobId])
+
+  const addLotsFor = (rmId: string): GrainLot[] =>
+    openLots.filter(l => String(l.rawMaterialId) === rmId && l.remaining > 0).sort(fifoSort)
+  const setAddRowLot = (id: string, lotId: string) => setAddRows(prev => prev.map(r => r.id === id ? { ...r, lotId } : r))
+  const declaredLots = addRows.filter(r => r.lotId).map(r => ({ lotId: r.lotId, rawMaterialId: r.rawMaterialId }))
 
   const startAdd = () => { setEditing('new'); setDrumCount(lotSize); setQuality('normal'); setNotes('') }
   const startEdit = (l: SubLot) => { setEditing(l._id); setDrumCount(l.drumCount); setQuality(l.quality); setNotes(l.notes) }
@@ -69,7 +106,7 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
         `Blend output ≈ ${blendedKg.toFixed(0)} kg but the job target is ${target.toFixed(0)} kg (${diffPct.toFixed(0)}% off). ` +
         `Please double-check the drum counts before completing.\n\nComplete anyway?`)) return
     }
-    onSubmit({ subLotCount: lots.length, totalDrums, blendedKg, method: 'blend_run_form' })
+    onSubmit({ subLotCount: lots.length, totalDrums, blendedKg, method: 'blend_run_form', declaredLots })
   }
 
   return (
@@ -135,6 +172,39 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
           <div className="grid grid-cols-2 gap-2">
             <button onClick={save} disabled={busy || !valid} className="bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">{busy ? 'Saving…' : 'Save sub-lot'}</button>
             <button onClick={() => setEditing(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {addRows.length > 0 && (
+        <div className="border-t border-gray-100 pt-3">
+          <p className="text-xs text-gray-600 mb-1">Additive lots used</p>
+          <p className="text-[11px] text-gray-500 mb-1.5">One row per additive in the mix — the oldest (FIFO) lot is pre-selected. Confirm or change the lot you actually used; leave blank if not in stock (it'll draw FIFO).</p>
+          <div className="space-y-1.5">
+            {addRows.map(row => {
+              const opts = addLotsFor(row.rawMaterialId)
+              const noStock = opts.length === 0
+              return (
+                <div key={row.id}>
+                  <div className="flex items-center justify-between mb-0.5">
+                    <span className="text-[11px] font-semibold text-gray-600 capitalize">{row.name}</span>
+                    {noStock && <span className="text-[11px] text-amber-600">no open lot — receive stock</span>}
+                  </div>
+                  <select
+                    value={row.lotId}
+                    onChange={e => setAddRowLot(row.id, e.target.value)}
+                    className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+                  >
+                    <option value="">{noStock ? '— no lot in stock —' : '— select lot (oldest first) —'}</option>
+                    {opts.map((l, i) => (
+                      <option key={l._id} value={l.lotId}>
+                        {i === 0 ? '▶ ' : ''}{l.lotId} · {l.remaining.toLocaleString()} kg{l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )
+            })}
           </div>
         </div>
       )}

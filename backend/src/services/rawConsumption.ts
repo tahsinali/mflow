@@ -49,7 +49,10 @@ import { emitFlag } from './flags'
 import { drawIntermediateFefo } from './intermediateConsumption'
 
 export async function declaredLotsForJob(orgId: string, jobId: string): Promise<DeclaredLot[]> {
-  const insp = await Task.findOne({ orgId, jobId, taskType: { $in: ['qm_grain_inspection', 'qm_incoming_goods_check'] } }).select('completionData').lean()
+  // Milled jobs declare lots at inspection; assembly-blend jobs declare their ADDITIVE lots on the
+  // Blend & Mix task instead (a blend has no grain inspection). A job is one or the other, so the $in
+  // resolves to exactly one source.
+  const insp = await Task.findOne({ orgId, jobId, taskType: { $in: ['qm_grain_inspection', 'qm_incoming_goods_check', 'blender_blend_mix'] } }).select('completionData').lean()
   const raw = (insp?.completionData as { declaredLots?: unknown })?.declaredLots
   if (!Array.isArray(raw)) return []
   return raw
@@ -237,22 +240,28 @@ export async function reconcileInHouseConsumption(orgId: string, jobId: string, 
   await flagDiscrepancy(orgId, String(jobId), userId, `In-house job milled ${milled} kg but dispatched with NO grain consumption recorded — raw stock was not deducted. Check the product→raw mapping + declared lot, then backfill.`)
 }
 
-// Draw `required` kg of an ADDITIVE RawMaterial from its OPEN lots, oldest-first (FEFO). Writes one
-// consumption ledger row per lot touched and exhausts depleted lots. Returns the unmet shortfall (0 if fully drawn).
-async function drawAdditiveFefo(orgId: string, rawMaterialId: string, required: number, jobId: string, userId: string): Promise<number> {
+// Draw `required` kg of an ADDITIVE RawMaterial from its OPEN lots. Any operator-DECLARED lots (from the
+// Blend & Mix form) are drawn first, in the order declared, for HACCP-accurate traceability; the rest is
+// covered oldest-first (FEFO). Declared ids that don't belong to this material / aren't open are ignored
+// (the caller flags them). Writes one consumption ledger row per lot touched, exhausts depleted lots, and
+// returns the unmet shortfall (0 if fully drawn).
+async function drawAdditiveFefo(orgId: string, rawMaterialId: string, required: number, jobId: string, userId: string, declaredLotIds: string[] = []): Promise<number> {
   const lots = await GrainLot.find({ orgId, rawMaterialId, status: 'open' }).sort({ receivedAt: 1, createdAt: 1 }).select('lotId').lean()
+  const fefoIds = lots.map(l => String(l.lotId))
+  const declaredValid = declaredLotIds.filter(id => fefoIds.includes(id))
+  const ordered = [...declaredValid, ...fefoIds.filter(id => !declaredValid.includes(id))]
   let need = required
-  for (const lot of lots) {
+  for (const lotId of ordered) {
     if (need <= 0) break
-    const avail = await lotRemaining(orgId, lot.lotId as string)
+    const avail = await lotRemaining(orgId, lotId)
     if (avail <= 0) continue
     const take = Math.min(avail, need)
     await RawMaterialLedger.create({
-      orgId, rawMaterialId, lotId: lot.lotId, delta: -take, reason: 'consumption', jobId, createdBy: userId,
+      orgId, rawMaterialId, lotId, delta: -take, reason: 'consumption', jobId, createdBy: userId,
     })
     need -= take
     if (avail - take <= 0) {
-      await GrainLot.findOneAndUpdate({ orgId, lotId: lot.lotId, status: 'open' }, { $set: { status: 'exhausted' } })
+      await GrainLot.findOneAndUpdate({ orgId, lotId, status: 'open' }, { $set: { status: 'exhausted' } })
     }
   }
   return Math.max(0, need)
@@ -280,12 +289,33 @@ export async function consumeBlend(orgId: string, jobId: string, userId: string)
   const outputKg = subs.reduce((s, sl) => s + subLotKg(sl.kg, sl.drumCount, kgPerDrum), 0)
   if (outputKg <= 0) return
 
+  // Operator-declared additive lots (Blend & Mix form) → drawn before FEFO. Trust the GrainLot doc's
+  // material, not the client-sent rawMaterialId. Group valid ones by material; a declared lot that is
+  // unknown/closed or not an additive in this recipe is flagged and left to FEFO.
+  const additiveMatIds = new Set(recipe.filter(c => c.kind === 'additive').map(c => String(c.ref)))
+  const declaredByMat = new Map<string, string[]>()
+  const declared = await declaredLotsForJob(orgId, jobId)
+  if (declared.length > 0) {
+    const lotDocs = await GrainLot.find({ orgId, lotId: { $in: [...new Set(declared.map(d => d.lotId))] } }).select('lotId rawMaterialId status').lean()
+    const byLot = new Map(lotDocs.map(l => [String(l.lotId), l]))
+    const offRecipe: string[] = []
+    for (const d of declared) {
+      const lot = byLot.get(d.lotId)
+      const mat = lot ? String(lot.rawMaterialId) : ''
+      if (!lot || lot.status !== 'open' || !additiveMatIds.has(mat)) { offRecipe.push(d.lotId); continue }
+      declaredByMat.set(mat, [...(declaredByMat.get(mat) ?? []), d.lotId])
+    }
+    if (offRecipe.length > 0) {
+      await flagDiscrepancy(orgId, jobId, userId, `Declared blend lot(s) ${offRecipe.join(', ')} are unknown, not open, or not an additive in this recipe — ignored (drawn FEFO instead).`)
+    }
+  }
+
   for (const c of recipe) {
     if (c.fraction <= 0) continue
     const required = outputKg * c.fraction
     if (required <= 0) continue
     if (c.kind === 'additive') {
-      const shortfall = await drawAdditiveFefo(orgId, c.ref, required, jobId, userId)
+      const shortfall = await drawAdditiveFefo(orgId, c.ref, required, jobId, userId, declaredByMat.get(String(c.ref)) ?? [])
       if (shortfall > 0) {
         await flagDiscrepancy(orgId, jobId, userId, `Blend additive ${c.ref}: short by ${shortfall.toFixed(2)} kg — open lots were insufficient.`)
       }

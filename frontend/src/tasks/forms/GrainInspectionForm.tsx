@@ -2,8 +2,9 @@ import { useState, useEffect, useRef } from 'react'
 import type { TaskFormProps } from '../types'
 import NumberField from '../fields/NumberField'
 import { priorBag, priorNum, priorEnum } from './prior'
-import { getLots } from '../../rawmaterials/api'
+import { getLots, getRawStock } from '../../rawmaterials/api'
 import type { GrainLot } from '../../rawmaterials/api'
+import { apiGet } from '../../api/client'
 
 type Num = number | ''
 const NUM_KEYS = ['moisture', 'foreignMatter', 'broken', 'liveInsects', 'weevilled', 'admixture', 'discoloured', 'bulkDensity'] as const
@@ -14,15 +15,52 @@ const SENSORY: [string, string][] = [
   ['chalkage', 'Chalkage'], ['brokenKernels', 'Broken kernels'], ['tunneling', 'Excessive tunneling'],
 ]
 
-interface LotRow { id: string; lotId: string }
+// A lot row. For a multi-grain BLEND, rows are bound to a recipe ingredient (rawMaterialId +
+// ingredientName) so each grain gets its own row + ingredient-scoped lot dropdown, auto-seeded so the
+// QM never has to remember all N ingredients. For a single-grain product rows are freeform (no binding).
+interface LotRow { id: string; lotId: string; rawMaterialId?: string; ingredientName?: string }
+type RecipeItem = { rawMaterialId: string; fraction: number }
+
+const uuid = () => crypto.randomUUID()
+const receivedMs = (l: GrainLot) => new Date(l.receivedAt ?? 0).getTime()
+const fifoSort = (a: GrainLot, b: GrainLot) => receivedMs(a) - receivedMs(b)
 
 function restoreLotRows(prior: Record<string, unknown>): LotRow[] {
   const raw = prior.declaredLots
-  if (!Array.isArray(raw) || raw.length === 0) return [{ id: crypto.randomUUID(), lotId: '' }]
+  if (!Array.isArray(raw) || raw.length === 0) return [{ id: uuid(), lotId: '' }]
   const rows = (raw as { lotId?: unknown }[])
-    .map(d => ({ id: crypto.randomUUID(), lotId: String(d.lotId ?? '') }))
+    .map(d => ({ id: uuid(), lotId: String(d.lotId ?? '') }))
     .filter(r => r.lotId)
-  return rows.length > 0 ? rows : [{ id: crypto.randomUUID(), lotId: '' }]
+  return rows.length > 0 ? rows : [{ id: uuid(), lotId: '' }]
+}
+
+// Blend (grainRecipe) → one row per ingredient, in recipe order. Restore a prior declaration if there is
+// one (keyed by rawMaterialId, keeping every prior lot of that grain); otherwise pre-select the FIFO lot
+// for that grain, or leave the row OPEN (empty) when no lot is in stock — so the QM still sees the grain.
+function buildBlendRows(
+  recipe: RecipeItem[], lots: GrainLot[], rawNames: Map<string, string>, prior: Record<string, unknown>,
+): LotRow[] {
+  const priorLots = Array.isArray(prior.declaredLots) ? prior.declaredLots as { lotId?: unknown; rawMaterialId?: unknown }[] : []
+  const priorByRm = new Map<string, string[]>()
+  for (const d of priorLots) {
+    const rm = String(d.rawMaterialId ?? ''); const lid = String(d.lotId ?? '')
+    if (!rm || !lid) continue
+    priorByRm.set(rm, [...(priorByRm.get(rm) ?? []), lid])
+  }
+  const fifoFor = (rmId: string) => lots.filter(l => String(l.rawMaterialId) === rmId && l.remaining > 0).sort(fifoSort)[0]
+  const rows: LotRow[] = []
+  for (const ing of recipe) {
+    const rmId = String(ing.rawMaterialId)
+    const name = rawNames.get(rmId) ?? lots.find(l => String(l.rawMaterialId) === rmId)?.materialName ?? 'grain'
+    const priors = priorByRm.get(rmId)
+    if (priors && priors.length) {
+      for (const lid of priors) rows.push({ id: uuid(), lotId: lid, rawMaterialId: rmId, ingredientName: name })
+    } else {
+      const f = fifoFor(rmId)
+      rows.push({ id: uuid(), lotId: f ? f.lotId : '', rawMaterialId: rmId, ingredientName: name })
+    }
+  }
+  return rows.length ? rows : [{ id: uuid(), lotId: '' }]
 }
 
 export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFormProps) {
@@ -43,14 +81,28 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const [openLots, setOpenLots] = useState<GrainLot[]>([])
   const [lotsStatus, setLotsStatus] = useState<'loading' | 'ok' | 'error'>('loading')
   const [lotRows, setLotRows] = useState<LotRow[]>(() => restoreLotRows(prior))
+  const jobVariety = (task.jobId as any)?.grainVariety as string | undefined
   const fetchedRef = useRef(false)
   useEffect(() => {
     if (fetchedRef.current) return
     fetchedRef.current = true
-    getLots('open')
-      .then(r => { setOpenLots(r.items); setLotsStatus('ok') })
+    // Load open lots (always), plus — so a blend can seed its ingredient rows — the product's grain
+    // recipe and raw-material names. Config 404s / stock 403s are non-fatal (fall back to freeform).
+    const cfgP = jobVariety
+      ? apiGet<{ grainRecipe?: RecipeItem[] }>(`/product-config/${encodeURIComponent(jobVariety)}`).catch(() => null)
+      : Promise.resolve(null)
+    const rawP = getRawStock().then(r => r.items).catch(() => [] as { _id: string; name: string }[])
+    Promise.all([getLots('open'), cfgP, rawP])
+      .then(([lotsRes, cfg, rawItems]) => {
+        setOpenLots(lotsRes.items); setLotsStatus('ok')
+        const recipe = (cfg?.grainRecipe ?? []).filter(r => r?.rawMaterialId)
+        if (recipe.length > 0) {
+          const names = new Map(rawItems.map(i => [String(i._id), i.name]))
+          setLotRows(buildBlendRows(recipe, lotsRes.items, names, prior))
+        }
+      })
       .catch(() => setLotsStatus('error'))
-  }, [])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const fields: [string, string][] = [
     ['moisture', 'Moisture %'], ['foreignMatter', 'Foreign matter %'],
@@ -59,11 +111,13 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
     ['discoloured', 'Discoloured %'], ['bulkDensity', 'Bulk density (kg/L)'],
   ]
 
-  const addLotRow = () => setLotRows(prev => [...prev, { id: crypto.randomUUID(), lotId: '' }])
+  const addLotRow = () => setLotRows(prev => [...prev, { id: uuid(), lotId: '' }])
   const removeLotRow = (id: string) => setLotRows(prev => prev.length > 1 ? prev.filter(r => r.id !== id) : prev)
   const setLotRowValue = (id: string, lotId: string) => setLotRows(prev => prev.map(r => r.id === id ? { ...r, lotId } : r))
 
   const hasLot = lotRows.some(r => r.lotId)
+  // A blend seeds ingredient-bound rows; presence of any binding switches on per-ingredient dropdowns.
+  const isBlend = lotRows.some(r => !!r.rawMaterialId)
   // Outsourced (bought-in / white-label) products have NO raw grain lot to declare — their incoming
   // goods check is a receiving QC only; the finished stock comes from the white-label receipt and is
   // drawn at dispatch. So the lot requirement (and selector) applies to in-house milling + repack only.
@@ -72,20 +126,24 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
 
   // Scope the lots to THIS job's grain variety so a Sharbati inspection only offers Sharbati lots
   // (not sugar/leaven/etc.). If the variety has no lots of its own, fall back to all so we never block.
-  const jobVariety = (task.jobId as any)?.grainVariety as string | undefined
   const varietyLots = jobVariety ? openLots.filter(l => l.varietyKey === jobVariety) : []
   const scopedLots = varietyLots.length ? varietyLots : openLots
-  // FIFO: list open lots oldest-receipt-first, each with its available quantity, so the QM picks the
-  // right lot (not just the first one). estGrainKg = this job's kg, used to warn on a near-empty lot.
-  // Suppress exhausted lots (remaining <= 0) — an 'open' lot can be drained to zero without being closed.
-  const fifoLots = [...scopedLots].filter(l => l.remaining > 0).sort((a, b) => new Date(a.receivedAt ?? 0).getTime() - new Date(b.receivedAt ?? 0).getTime())
+  // FIFO for freeform (single-grain) rows: open lots oldest-receipt-first, exhausted (remaining<=0) hidden.
+  const fifoLots = [...scopedLots].filter(l => l.remaining > 0).sort(fifoSort)
+  // Options for a given row: an ingredient-bound row lists only that grain's open lots; a freeform row
+  // lists the variety-scoped FIFO pool.
+  const rowLots = (row: LotRow): GrainLot[] =>
+    row.rawMaterialId
+      ? openLots.filter(l => String(l.rawMaterialId) === row.rawMaterialId && l.remaining > 0).sort(fifoSort)
+      : fifoLots
   const estGrainKg = Number(task.jobId?.qty) || 0
-  const remainingFor = (lotId: string): number | null => fifoLots.find(l => l.lotId === lotId)?.remaining ?? null
-  // Aggregate across the selected lots: if their combined available kg can't cover the job, prompt the
-  // QM to add another lot (consumption draws them FIFO). Distinct lots only (don't double-count).
+  const remainingFor = (lotId: string): number | null => openLots.find(l => l.lotId === lotId)?.remaining ?? null
+  // Single-grain shortfall nudge: if the selected lots can't cover the job, prompt for another (FIFO
+  // draws them in order). Skipped for blends — each grain needs only its fraction, so a whole-job total
+  // is meaningless there.
   const selectedRemaining = [...new Set(lotRows.map(r => r.lotId).filter(Boolean))]
     .reduce((s, id) => s + (remainingFor(id) ?? 0), 0)
-  const shortKg = hasLot && estGrainKg > 0 ? Math.max(0, estGrainKg - selectedRemaining) : 0
+  const shortKg = !isBlend && hasLot && estGrainKg > 0 ? Math.max(0, estGrainKg - selectedRemaining) : 0
 
   const submit = () => {
     if (!ready) return
@@ -149,48 +207,63 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
       ) : (
       <div>
         <p className="text-xs text-gray-600 mb-1">{task.taskType === 'qm_incoming_goods_check' ? 'Lots received' : 'Lots milled'}</p>
+        {isBlend && (
+          <p className="text-[11px] text-gray-500 mb-1.5">This blend uses {lotRows.filter(r => r.rawMaterialId).length} grains — a row for each is filled in below. Confirm or change each lot; a grain with no open stock is left blank.</p>
+        )}
         {lotsStatus === 'error' && (
           <p className="text-xs text-red-500 mb-1">Couldn't load open lots — try refreshing.</p>
         )}
-        {lotsStatus === 'ok' && fifoLots.length === 0 && (
+        {lotsStatus === 'ok' && !isBlend && fifoLots.length === 0 && (
           <p className="text-xs text-amber-600 mb-1">No open lots with stock available.</p>
         )}
         <div className="space-y-1.5">
-          {lotRows.map((row, idx) => (
-            <div key={row.id} className="flex items-center gap-2">
-              <select
-                value={row.lotId}
-                onChange={e => setLotRowValue(row.id, e.target.value)}
-                className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
-              >
-                <option value="">— select lot (oldest first) —</option>
-                {fifoLots.map((l, i) => (
-                  <option key={l._id} value={l.lotId}>
-                    {i === 0 ? '▶ ' : ''}{l.lotId} · {l.remaining.toLocaleString()} kg{l.materialName && l.materialName !== '—' ? ` · ${l.materialName}` : ''}{l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
-                  </option>
-                ))}
-              </select>
-              {lotRows.length > 1 && (
-                <button type="button" onClick={() => removeLotRow(row.id)}
-                  className="text-gray-400 hover:text-red-500 text-lg leading-none shrink-0">×</button>
-              )}
-              {idx === lotRows.length - 1 && (
-                <button type="button" onClick={addLotRow}
-                  className="text-green-600 hover:text-green-700 text-lg leading-none shrink-0">+</button>
-              )}
-            </div>
-          ))}
+          {lotRows.map((row, idx) => {
+            const opts = rowLots(row)
+            const noStock = !!row.rawMaterialId && opts.length === 0
+            return (
+              <div key={row.id}>
+                {row.ingredientName && (
+                  <div className="flex items-center justify-between mb-0.5">
+                    <span className="text-[11px] font-semibold text-gray-600 capitalize">{row.ingredientName}</span>
+                    {noStock && <span className="text-[11px] text-amber-600">no open lot — receive stock</span>}
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <select
+                    value={row.lotId}
+                    onChange={e => setLotRowValue(row.id, e.target.value)}
+                    className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+                  >
+                    <option value="">{noStock ? '— no lot in stock —' : '— select lot (oldest first) —'}</option>
+                    {opts.map((l, i) => (
+                      <option key={l._id} value={l.lotId}>
+                        {i === 0 ? '▶ ' : ''}{l.lotId} · {l.remaining.toLocaleString()} kg{l.materialName && l.materialName !== '—' && !row.ingredientName ? ` · ${l.materialName}` : ''}{l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {lotRows.length > 1 && (
+                    <button type="button" onClick={() => removeLotRow(row.id)}
+                      className="text-gray-400 hover:text-red-500 text-lg leading-none shrink-0">×</button>
+                  )}
+                  {idx === lotRows.length - 1 && (
+                    <button type="button" onClick={addLotRow}
+                      className="text-green-600 hover:text-green-700 text-lg leading-none shrink-0">+</button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
         </div>
         {shortKg > 0 && (
           <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mt-1">
             ⚠ Selected lots total <b>{selectedRemaining.toLocaleString()} kg</b> — this job needs ~<b>{estGrainKg.toLocaleString()} kg</b> ({shortKg.toLocaleString()} kg short). Add another lot with the <b>+</b>.
           </p>
         )}
-        <p className="text-xs text-gray-400 mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. Add more than one lot (+) if the order needs it — consumption draws them oldest-first.</p>
+        <p className="text-xs text-gray-400 mt-1">Lots are oldest-first (FIFO) with available kg; ▶ marks the FIFO lot. {isBlend ? 'Each grain of the blend has its own row; use + for a second lot of a grain.' : 'Add more than one lot (+) if the order needs it — consumption draws them oldest-first.'}</p>
       </div>
       )}
       {result === 'fail' && <p className="text-xs text-red-600">Submitting will quarantine the lot (qc_hold) and halt the chain.</p>}
-      {!isOutsourced && !!result && !hasLot && <p className="text-xs text-amber-600">Select at least one lot milled before submitting.</p>}
+      {!isOutsourced && !!result && !hasLot && <p className="text-xs text-amber-600">Select at least one lot before submitting.</p>}
       <button onClick={submit} disabled={loading || !ready}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Submit Inspection'}
