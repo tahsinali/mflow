@@ -304,9 +304,10 @@ export default function ProductConfigPage() {
               <div className="mt-1.5 flex gap-1 items-center">
                 <span className="text-xs text-gray-500 mr-1">Type:</span>
                 <button
+                  onClick={() => { if (!isBlend) setExpandedRecipe(null) }}
                   disabled={isBlend}
-                  title={isBlend ? 'To change type, delete and re-create' : undefined}
-                  className={`px-2 py-0.5 rounded text-xs font-medium ${!isBlend ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-400 cursor-not-allowed opacity-50'}`}
+                  title={isBlend ? 'Already assembled — to go back to milled, delete and re-create' : undefined}
+                  className={`px-2 py-0.5 rounded text-xs font-medium ${isBlend ? 'bg-white border border-gray-200 text-gray-400 cursor-not-allowed opacity-50' : !isRecipeExpanded ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-600'}`}
                 >
                   Milled
                 </button>
@@ -318,7 +319,7 @@ export default function ProductConfigPage() {
                       setExpandedMapping(null)
                     }
                   }}
-                  className={`px-2 py-0.5 rounded text-xs font-medium ${isBlend ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-600'}`}
+                  className={`px-2 py-0.5 rounded text-xs font-medium ${isBlend || isRecipeExpanded ? 'bg-blue-600 text-white' : 'bg-white border border-gray-200 text-gray-600'}`}
                 >
                   Assembled
                 </button>
@@ -349,7 +350,7 @@ export default function ProductConfigPage() {
               )}
 
               {/* Blend-recipe inline editor */}
-              {isBlend && isRecipeExpanded && recipeEd && (
+              {isRecipeExpanded && recipeEd && (
                 <div className="mt-2 bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
                   <p className="text-xs font-medium text-gray-600">Assembled recipe components — grains milled to order, additives drawn from lots</p>
                   <div className="space-y-1">
@@ -431,8 +432,8 @@ export default function ProductConfigPage() {
                 </div>
               )}
 
-              {/* Raw material mapping summary + unmatched warning (milled only) */}
-              {!isBlend && (
+              {/* Raw material mapping summary + unmatched warning (milled only; hidden while converting to Assembled) */}
+              {!isBlend && !isRecipeExpanded && (
               <div className="mt-1 flex items-center gap-2 flex-wrap">
                 {c.rawMaterialId && !c.grainRecipe?.length && (
                   <span className="text-xs text-gray-500">
