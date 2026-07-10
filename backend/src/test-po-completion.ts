@@ -34,4 +34,17 @@ test('po completes only when all active jobs dispatched', async () => {
   const cpo = await PoDraft.create({ orgId: ORG, poNumber: 'QA-C', poExpiryDate: future, status: 'created', createdJobIds: [cj._id], createdBy: 'qa' })
   await maybeCompletePo(ORG, String(cj._id))
   assert.equal((await PoDraft.findById(cpo._id))!.get('status'), 'created', 'all-cancelled -> not completed')
+
+  // A dispatched-but-short job that still OWES a makeup (shortfall > 0, no remainder spawned) keeps the
+  // PO open so "Produce remainder" stays available. Only once the makeup is spawned (remainderJobId set)
+  // does the PO complete.
+  const sj = await ProductionJob.create({ orgId: ORG, product: 'P', productCategory: 'flour', qty: 1, unit: 'kg',
+    deliveryDeadline: future, grainVariety: 'ragi', status: 'dispatched' as any, targetUnits: 628, packedUnits: 251, shortfallUnits: 377, createdBy: 'qa' })
+  const spo = await PoDraft.create({ orgId: ORG, poNumber: 'QA-S', poExpiryDate: future, status: 'created', createdJobIds: [sj._id], createdBy: 'qa' })
+  await maybeCompletePo(ORG, String(sj._id))
+  assert.equal((await PoDraft.findById(spo._id))!.get('status'), 'created', 'short job owing a makeup -> not completed')
+
+  await ProductionJob.findByIdAndUpdate(sj._id, { remainderJobId: j1._id })
+  await maybeCompletePo(ORG, String(sj._id))
+  assert.equal((await PoDraft.findById(spo._id))!.get('status'), 'completed', 'makeup spawned -> PO completes')
 })

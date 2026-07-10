@@ -72,9 +72,13 @@ export async function reopenPo(
 export async function maybeCompletePo(orgId: string, jobId: string): Promise<void> {
   const po = await PoDraft.findOne({ orgId, createdJobIds: jobId, status: 'created' })
   if (!po) return
-  const jobs = await ProductionJob.find({ _id: { $in: po.get('createdJobIds') as any[] } }).select('status')
+  const jobs = await ProductionJob.find({ _id: { $in: po.get('createdJobIds') as any[] } }).select('status shortfallUnits remainderJobId')
   const active = jobs.filter(j => j.get('status') !== 'cancelled')
-  if (active.length > 0 && active.every(j => j.get('status') === 'dispatched')) {
+  // A short job that hasn't spawned its makeup still owes units — the PO isn't fulfilled even though the
+  // job is dispatched. Keep it open (so "Produce remainder" stays available) until either the makeup is
+  // spawned (remainderJobId set) or the manager closes the PO short by hand.
+  const owesMakeup = (j: any) => (Number(j.get('shortfallUnits')) || 0) > 0 && !j.get('remainderJobId')
+  if (active.length > 0 && active.every(j => j.get('status') === 'dispatched') && !active.some(owesMakeup)) {
     po.set('status', 'completed')
     await po.save()
     try {
