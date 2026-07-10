@@ -13,7 +13,7 @@ import { ADJUST_REASON_SET } from '../config/adjustReasons'
 const router = Router()
 const STOCK_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
 // Floor roles that read on-hand / raise shortfall + declared-empty signals.
-const FLOOR_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'miller', 'siever', 'packer']
+const FLOOR_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer']
 
 // Per-variety on-hand + shortfall projection.
 router.get('/', requireAuth, async (_req, res) => {
