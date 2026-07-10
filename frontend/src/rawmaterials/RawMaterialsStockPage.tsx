@@ -32,8 +32,8 @@ export default function RawMaterialsStockPage() {
 
   const load = async () => {
     try {
-      // Additives live under Intermediate Goods now — keep them off the Raw Materials page.
-      const [s, l, v] = await Promise.all([getRawStock('exclude=additive'), getLots(undefined, 'exclude=additive'), getVendors()])
+      // Raw Materials = grain only. Additives + repack items live under Intermediate Goods.
+      const [s, l, v] = await Promise.all([getRawStock('category=grain'), getLots(undefined, 'category=grain'), getVendors()])
       setMaterials(s.items); setLots(l.items); setVendors(v.vendors)
     } catch { setErr("Couldn't load raw-material stock.") }
   }

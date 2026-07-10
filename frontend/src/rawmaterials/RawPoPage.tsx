@@ -3,7 +3,7 @@ import PoWorkbench, { type PoItem } from '../po/PoWorkbench'
 
 interface RawItem { _id: string; name: string; unit?: string; onHand?: number; status?: 'ok' | 'amber' | 'red' | 'out'; parLevel?: number; preferredVendorId?: string | null }
 const loadItems = async (): Promise<PoItem[]> => {
-  const r = await apiGet<{ items: RawItem[] }>('/raw-materials?exclude=additive')
+  const r = await apiGet<{ items: RawItem[] }>('/raw-materials?category=grain')
   return (r.items ?? []).map(m => ({
     id: m._id, name: m.name, unit: m.unit, onHand: m.onHand, status: m.status,
     parLevel: m.parLevel, preferredVendorId: m.preferredVendorId ? String(m.preferredVendorId) : undefined,

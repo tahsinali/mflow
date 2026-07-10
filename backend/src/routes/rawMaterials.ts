@@ -171,7 +171,7 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
   try {
     const orgId = res.locals.orgId
     const [materials, deltas] = await Promise.all([
-      RawMaterial.find({ orgId, active: true, category: { $ne: 'additive' }, preferredVendorId: { $ne: null } }).lean(),
+      RawMaterial.find({ orgId, active: true, category: 'grain', preferredVendorId: { $ne: null } }).lean(),
       RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
     ])
     const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
@@ -210,8 +210,8 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
     if (!vendorId || lines.length === 0) return res.status(400).json({ error: 'invalid_value' })
     const vendor = await Vendor.findOne({ _id: vendorId, orgId }).lean()
     if (!vendor) return res.status(400).json({ error: 'invalid_value' })
-    // Raw POs exclude additives (they reorder via the Intermediate Goods PO flow).
-    const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId, category: { $ne: 'additive' } }).select('_id').lean()
+    // Raw POs are grain-only; additives + repack items reorder via the Intermediate Goods PO flow.
+    const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId, category: 'grain' }).select('_id').lean()
     const ok = new Set(found.map(m => String(m._id)))
     if (lines.some(l => !ok.has(l.materialId)))
       return res.status(400).json({ error: 'invalid_value' })
@@ -274,7 +274,7 @@ router.patch('/po/:id', requireAuth, async (req, res) => {
       const lines = parsePoLines(req.body.lines)
       // IDOR guard: every line must reference a RawMaterial in the caller's org — a PATCH must not
       // be able to inject another tenant's materialId (which the PDF would then resolve + disclose).
-      const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId: res.locals.orgId, category: { $ne: 'additive' } }).select('_id').lean()
+      const found = await RawMaterial.find({ _id: { $in: lines.map(l => l.materialId) }, orgId: res.locals.orgId, category: 'grain' }).select('_id').lean()
       const ok = new Set(found.map(m => String(m._id)))
       if (lines.some(l => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
       po.set('lines', lines)

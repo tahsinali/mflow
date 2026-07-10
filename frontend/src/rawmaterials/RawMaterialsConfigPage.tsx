@@ -42,10 +42,11 @@ function VarietyKeyPicker({ value, onChange, keys }: { value: string; onChange: 
 
 export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw' | 'intermediate' }) {
   const isInt = scope === 'intermediate'
-  // Additives live under Intermediate Goods now; grain/other under Raw. Same page, filtered by scope.
-  const catFilter = isInt ? 'category=additive' : 'exclude=additive'
-  const noun = isInt ? 'additive' : 'raw material'
-  const CAT_OPTIONS = isInt ? (['additive'] as const) : (['grain', 'other'] as const)
+  // Raw = grain only. Intermediate = non-grain: additives + repack items ('other'). Same page, by scope.
+  const catFilter = isInt ? 'exclude=grain' : 'category=grain'
+  const noun = isInt ? 'material' : 'raw material'
+  const CAT_OPTIONS = isInt ? (['additive', 'other'] as const) : (['grain'] as const)
+  const CAT_LABELS: Record<string, string> = { grain: 'Grain', additive: 'Additive', other: 'Repack item' }
   const [items, setItems] = useState<RawMaterial[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [productKeys, setProductKeys] = useState<string[]>([])
@@ -125,7 +126,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <h1 className="font-semibold text-gray-900">{isInt ? 'Additives Config' : 'Raw Materials Config'}</h1>
+      <h1 className="font-semibold text-gray-900">{isInt ? 'Intermediate Materials' : 'Raw Materials Config'}</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
@@ -142,7 +143,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
           <label className="text-xs text-gray-500">Category
             <select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value as typeof CATEGORIES[number] }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-              {CAT_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+              {CAT_OPTIONS.map(c => <option key={c} value={c}>{CAT_LABELS[c] ?? c}</option>)}
             </select></label>
           <label className="text-xs text-gray-500">Unit
             <input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
@@ -182,7 +183,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
 
       {items.length > 0 && (
         <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-500">Configured {isInt ? 'additives' : 'raw materials'}</p>
+          <p className="text-xs font-medium text-gray-500">Configured {isInt ? 'materials' : 'raw materials'}</p>
           {items.map(m => (
             <div key={m._id} className="py-2 border-t first:border-t-0">
               {editing === m._id ? (
@@ -197,7 +198,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
                     <label className="text-xs text-gray-500">Category
                       <select value={editForm.category ?? 'grain'} onChange={e => setEditForm(f => ({ ...f, category: e.target.value }))}
                         className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm">
-                        {CAT_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+                        {CAT_OPTIONS.map(c => <option key={c} value={c}>{CAT_LABELS[c] ?? c}</option>)}
                       </select></label>
                     <label className="text-xs text-gray-500 col-span-2">Unit
                       <input value={editForm.unit ?? ''} onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}
