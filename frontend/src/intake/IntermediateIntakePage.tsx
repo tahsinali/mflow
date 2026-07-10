@@ -48,18 +48,26 @@ export default function IntermediateIntakePage() {
       <h1 className="font-semibold text-gray-900">Intermediate Goods</h1>
       <p className="text-xs text-gray-400">Receive a bulk pre-ground/loose material or additive we pack/blend in-house (e.g. haldi, sugar, baking soda). Many orders draw from this stock.</p>
 
-      {/* Current intermediate-goods on-hand (additives + other non-grain materials) */}
+      {/* Current on-hand, split into Raw Materials Intermediate (non-additive) and Additives. */}
       {mats.length > 0 && (
-        <div className="bg-white rounded-lg p-4 shadow-sm max-w-md">
-          <p className="text-sm font-medium text-gray-700 mb-2">Current stock ({mats.length})</p>
-          <div className="space-y-0.5">
-            {mats.map(m => (
-              <div key={m._id} className="flex justify-between text-sm border-b border-gray-100 last:border-0 py-1">
-                <span className="capitalize">{m.name}</span>
-                <span className={`tabular-nums ${m.onHand <= 0 ? 'text-red-600' : 'text-gray-700'}`}>{Math.round(m.onHand).toLocaleString('en-IN')} {m.unit || 'kg'}</span>
+        <div className="bg-white rounded-lg p-4 shadow-sm max-w-md space-y-3">
+          <p className="text-sm font-medium text-gray-700">Current stock ({mats.length})</p>
+          {[
+            { title: 'Raw Materials Intermediate', items: mats.filter(m => m.category !== 'additive') },
+            { title: 'Additives', items: mats.filter(m => m.category === 'additive') },
+          ].map(g => g.items.length > 0 && (
+            <div key={g.title}>
+              <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-1">{g.title} ({g.items.length})</p>
+              <div className="space-y-0.5">
+                {g.items.map(m => (
+                  <div key={m._id} className="flex justify-between text-sm border-b border-gray-100 last:border-0 py-1">
+                    <span className="capitalize">{m.name}</span>
+                    <span className={`tabular-nums ${m.onHand <= 0 ? 'text-red-600' : 'text-gray-700'}`}>{Math.round(m.onHand).toLocaleString('en-IN')} {m.unit || 'kg'}</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -69,7 +77,12 @@ export default function IntermediateIntakePage() {
         <label className="text-xs text-gray-500">Material
           <select value={form.rawMaterialId} onChange={e => setForm(f => ({ ...f, rawMaterialId: e.target.value }))} className={inp}>
             <option value="">Select material</option>
-            {mats.map(m => <option key={m._id} value={m._id}>{m.name} ({m.varietyKey})</option>)}
+            <optgroup label="Raw Materials Intermediate">
+              {mats.filter(m => m.category !== 'additive').map(m => <option key={m._id} value={m._id}>{m.name} ({m.varietyKey})</option>)}
+            </optgroup>
+            <optgroup label="Additives">
+              {mats.filter(m => m.category === 'additive').map(m => <option key={m._id} value={m._id}>{m.name} ({m.varietyKey})</option>)}
+            </optgroup>
           </select></label>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-gray-500">Quantity (kg)
