@@ -1,4 +1,5 @@
-import { useState, Fragment } from 'react'
+import { useState, useEffect, Fragment } from 'react'
+import { useParams } from 'react-router-dom'
 import { Check, FileText } from 'lucide-react'
 import { apiGet, apiGetBlob } from '../api/client'
 import {
@@ -45,14 +46,15 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 export default function TracePage() {
-  const [code, setCode] = useState('')
+  const params = useParams()
+  const [code, setCode] = useState(params.code ?? '')
   const [trace, setTrace] = useState<Trace | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
 
-  const search = async () => {
-    const c = code.trim()
+  const search = async (override?: string) => {
+    const c = (override ?? code).trim()
     if (!c) return
     setLoading(true); setErr(null); setTrace(null)
     try {
@@ -63,6 +65,9 @@ export default function TracePage() {
         : "Couldn't load the trace — check the backend connection.")
     } finally { setLoading(false) }
   }
+
+  // Deep-link: /trace/:code (e.g. from the Jobs list) prefills and runs the search.
+  useEffect(() => { if (params.code) { setCode(params.code); search(params.code) } }, [params.code])
 
   const downloadPdf = async () => {
     if (!trace) return
@@ -99,7 +104,7 @@ export default function TracePage() {
       <div className="bg-white rounded-lg p-3 shadow-sm flex gap-2">
         <input className="border border-gray-200 rounded px-2 py-1.5 text-sm flex-1" placeholder="Batch code, short ID (e.g. SH-7), or PO number"
           value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()} />
-        <button onClick={search} disabled={loading}
+        <button onClick={() => search()} disabled={loading}
           className="bg-gray-900 text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-50">
           {loading ? 'Tracing…' : 'Trace'}</button>
       </div>

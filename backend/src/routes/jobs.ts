@@ -118,6 +118,44 @@ router.get('/', requireAuth, async (req, res) => {
   res.json(jobs)
 })
 
+// Browsable/searchable job list for lookup (managers + supervisor). Optional q searches shortId /
+// poNumber / clientSku / batchCode; status + clientGstin narrow it. Returns display fields with the
+// SKU label resolved (ClientSkuMapping), plus the client roster present, for the filters.
+const JOB_LIST_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor']
+router.get('/list', requireAuth, async (req, res) => {
+  if (!JOB_LIST_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const filter: Record<string, unknown> = { orgId }
+  const status = String(req.query.status || '')
+  if (status) filter.status = status
+  const clientGstin = String(req.query.clientGstin || '')
+  if (clientGstin) filter.clientGstin = clientGstin
+  const q = String(req.query.q || '').trim()
+  if (q) {
+    const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+    filter.$or = [{ shortId: rx }, { poNumber: rx }, { clientSku: rx }, { batchCode: rx }]
+  }
+  const jobs = await ProductionJob.find(filter)
+    .select('shortId status product grainVariety clientSku clientName clientGstin poNumber packSizeGrams targetUnits packedUnits shortfallUnits dispatchState deliveryDeadline')
+    .sort({ deliveryDeadline: 1, createdAt: -1 }).limit(300).lean()
+  const skus = [...new Set(jobs.map(j => j.clientSku as string).filter(Boolean))]
+  const skuMaps = skus.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel productLabel').lean() : []
+  const labelBySku = new Map<string, string>()
+  for (const m of skuMaps) { const l = (m.shortLabel || m.productLabel) as string | undefined; if (l) labelBySku.set(m.clientSku as string, l) }
+  const clientByGstin = new Map<string, string>()
+  for (const j of jobs) { if (j.clientGstin && !clientByGstin.has(j.clientGstin as string)) clientByGstin.set(j.clientGstin as string, (j.clientName as string) ?? (j.clientGstin as string)) }
+  res.json({
+    jobs: jobs.map(j => ({
+      _id: String(j._id), shortId: j.shortId ?? null, status: j.status,
+      skuLabel: labelBySku.get(j.clientSku as string) ?? j.product ?? j.grainVariety ?? null,
+      clientName: j.clientName ?? null, clientGstin: j.clientGstin ?? null, poNumber: j.poNumber ?? null,
+      packSizeGrams: j.packSizeGrams ?? null, targetUnits: j.targetUnits ?? null, packedUnits: j.packedUnits ?? null,
+      shortfallUnits: j.shortfallUnits ?? null, dispatchState: j.dispatchState ?? null, deliveryDeadline: j.deliveryDeadline ?? null,
+    })),
+    clients: [...clientByGstin.entries()].map(([clientGstin, clientName]) => ({ clientGstin, clientName })).sort((a, b) => a.clientName.localeCompare(b.clientName)),
+  })
+})
+
 router.get('/:id', requireAuth, async (req, res) => {
   const job = await ProductionJob.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!job) return res.status(404).json({ error: 'Not found' })

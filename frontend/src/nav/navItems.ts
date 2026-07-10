@@ -15,6 +15,7 @@ import {
   Layers,
   Settings,
   ScanSearch,
+  Search,
   Users,
   Building2,
   Wrench,
@@ -77,6 +78,7 @@ export const NAV: NavSectionDef[] = [
     entries: [
       { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Track Progress', path: '/po/progress', icon: BarChart3, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      { label: 'Find a Job', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       {
         label: 'Dispatch',
         icon: Truck,

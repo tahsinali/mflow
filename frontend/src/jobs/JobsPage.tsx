@@ -1,0 +1,113 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Search } from 'lucide-react'
+import { apiGet } from '../api/client'
+
+interface JobRow {
+  _id: string; shortId: string | null; status: string
+  skuLabel: string | null; clientName: string | null; clientGstin: string | null; poNumber: string | null
+  packSizeGrams: number | null; targetUnits: number | null; packedUnits: number | null
+  shortfallUnits: number | null; dispatchState: string | null; deliveryDeadline: string | null
+}
+interface Client { clientGstin: string; clientName: string }
+interface JobsResp { jobs: JobRow[]; clients: Client[] }
+
+// Status → chip. Dispatch state refines "completed" (packed, awaiting/partial dispatch).
+const STATUS_CHIP: Record<string, string> = {
+  pending: 'bg-gray-100 text-gray-600', in_progress: 'bg-amber-100 text-amber-700',
+  qc_hold: 'bg-red-100 text-red-700', completed: 'bg-blue-100 text-blue-700',
+  dispatched: 'bg-green-100 text-green-700', cancelled: 'bg-gray-100 text-gray-400 line-through',
+  expired: 'bg-gray-100 text-gray-400',
+}
+const STATUSES = ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled']
+const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'
+const fmtPack = (g?: number | null) => g ? (g >= 1000 ? `${g / 1000}kg` : `${g}g`) : ''
+const humanStatus = (s: string) => s.replace(/_/g, ' ')
+
+export default function JobsPage() {
+  const [jobs, setJobs] = useState<JobRow[]>([])
+  const [clients, setClients] = useState<Client[]>([])
+  const [q, setQ] = useState('')
+  const [status, setStatus] = useState('')
+  const [clientGstin, setClientGstin] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = async (search = q) => {
+    setLoading(true); setErr(null)
+    const params = new URLSearchParams()
+    if (search.trim()) params.set('q', search.trim())
+    if (status) params.set('status', status)
+    if (clientGstin) params.set('clientGstin', clientGstin)
+    try {
+      const r = await apiGet<JobsResp>(`/jobs/list${params.toString() ? `?${params}` : ''}`)
+      setJobs(r.jobs)
+      // Keep the client roster stable (from an unfiltered load) so the dropdown doesn't shrink to one.
+      if (!clientGstin && !search.trim()) setClients(r.clients)
+    } catch { setErr("Couldn't load jobs — managers & supervisors only.") }
+    finally { setLoading(false) }
+  }
+  // Refetch when a filter changes; the search box submits on Enter / button.
+  useEffect(() => { load() }, [status, clientGstin]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
+      <div className="flex justify-between items-baseline">
+        <h1 className="font-semibold text-gray-900">Jobs</h1>
+        <span className="text-xs text-gray-400">{jobs.length}{jobs.length === 300 ? '+' : ''} shown</span>
+      </div>
+      <p className="text-xs text-gray-400">Find any job by short ID, PO, SKU or batch code — any status. Tap a row for its full trace.</p>
+
+      <div className="flex gap-2">
+        <div className="flex-1 flex items-center gap-2 bg-white border border-gray-200 rounded-lg px-2">
+          <Search className="w-4 h-4 text-gray-400 shrink-0" />
+          <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && load()}
+            placeholder="SH-1, PO number, SKU, batch code…" className="flex-1 py-2 text-sm outline-none bg-transparent" />
+          {q && <button onClick={() => { setQ(''); load('') }} className="text-xs text-gray-400 shrink-0">clear</button>}
+        </div>
+        <button onClick={() => load()} className="bg-gray-900 text-white rounded-lg px-4 text-sm font-medium">Search</button>
+      </div>
+      <div className="flex gap-2">
+        <select value={status} onChange={e => setStatus(e.target.value)} className="flex-1 text-xs border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
+          <option value="">All statuses</option>
+          {STATUSES.map(s => <option key={s} value={s} className="capitalize">{humanStatus(s)}</option>)}
+        </select>
+        <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="flex-1 text-xs border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
+          <option value="">All clients</option>
+          {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+        </select>
+      </div>
+
+      {err && <p className="text-xs text-red-600">{err}</p>}
+      {loading && <p className="text-sm text-gray-400">Loading…</p>}
+      {!loading && jobs.length === 0 && !err && <p className="text-sm text-gray-400">No jobs match.</p>}
+
+      <div className="bg-white rounded-lg shadow-sm divide-y divide-gray-100">
+        {jobs.map(j => {
+          const short = (j.shortfallUnits ?? 0) > 0
+          return (
+            <Link key={j._id} to={`/trace/${encodeURIComponent(j.shortId ?? j._id)}`}
+              className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50">
+              <span className="text-[11px] text-gray-400 tabular-nums w-12 shrink-0">{fmtDate(j.deliveryDeadline)}</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-gray-800 truncate">
+                  {j.shortId && <span className="font-medium">{j.shortId}</span>}
+                  {j.shortId ? ' · ' : ''}<span className="capitalize">{j.skuLabel ?? '—'}</span>
+                  {j.packSizeGrams ? <span className="text-gray-400"> · {fmtPack(j.packSizeGrams)}</span> : ''}
+                </p>
+                <p className="text-[11px] text-gray-400 truncate">
+                  {j.clientName ?? '—'}{j.poNumber ? ` · ${j.poNumber}` : ''}
+                  {j.packedUnits != null && j.targetUnits != null ? ` · ${j.packedUnits}/${j.targetUnits}` : ''}
+                  {short ? <span className="text-red-600 font-medium"> · {j.shortfallUnits} short</span> : ''}
+                </p>
+              </div>
+              <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 capitalize ${STATUS_CHIP[j.status] ?? 'bg-gray-100 text-gray-500'}`}>
+                {j.status === 'completed' && j.dispatchState === 'partially_dispatched' ? 'partial' : humanStatus(j.status)}
+              </span>
+            </Link>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

@@ -9,6 +9,7 @@ import ProductConfigPage from './config/ProductConfigPage'
 import SystemAdminPage from './admin/SystemAdminPage'
 import StockView from './stock/StockView'
 import CreateJobPage from './jobs/CreateJobPage'
+import JobsPage from './jobs/JobsPage'
 import SkuCatalogPage from './catalog/SkuCatalogPage'
 import PoUploadPage from './po/PoUploadPage'
 import PoReviewPage from './po/PoReviewPage'
@@ -78,6 +79,7 @@ export default function App() {
             <Route path="/admin/users" element={<UsersAdminPage />} />
             <Route path="/vendors" element={<VendorsPage />} />
             <Route path="/stock" element={<StockView />} />
+            <Route path="/jobs" element={<JobsPage />} />
             <Route path="/jobs/new" element={<CreateJobPage />} />
             <Route path="/jobs/held" element={<HeldJobsPage />} />
             <Route path="/finished-goods/config" element={<SkuCatalogPage />} />
@@ -111,6 +113,7 @@ export default function App() {
             <Route path="/dispatch/review" element={<DispatchReviewPage />} />
             <Route path="/dispatch/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
+            <Route path="/trace/:code" element={<TracePage />} />
             <Route path="/watchtower" element={<WatchTowerPage />} />
             <Route path="/watchtower/durations" element={<DurationConfigPage />} />
             <Route path="/watchtower/rates" element={<RateReportPage />} />
