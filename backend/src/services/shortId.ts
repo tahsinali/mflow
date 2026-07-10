@@ -15,21 +15,31 @@ export function varietyCode(variety?: string | null): string {
   return (letters.slice(0, 2) || 'GN').toUpperCase()
 }
 
-// IST (UTC+5:30) week key: the YYYYMMDD of the most recent Sunday. The short-id counter resets once a
-// week (Sunday) rather than daily — a card commonly stays open across several days, so a daily reset
-// made yesterday's "SH-1" collide with today's different "SH-1". Weekly keeps codes unique all week.
-function istWeekKey(now: Date): string {
-  const ist = new Date(now.getTime() + 5.5 * 60 * 60 * 1000)
-  const sunday = new Date(ist.getTime() - ist.getUTCDay() * 24 * 60 * 60 * 1000) // getUTCDay: 0=Sun → roll back to Sunday
-  return `${sunday.getUTCFullYear()}${String(sunday.getUTCMonth() + 1).padStart(2, '0')}${String(sunday.getUTCDate()).padStart(2, '0')}`
+const SHORTID_CYCLE = 99 // codes run 1..99 then wrap; 98 numbers of gap before a number is reused.
+
+// Short id like "SH-7" for a new job. Atomic per (org, variety code); the number cycles 1..99 and wraps
+// back to 1 (no time-based reset). At the mill's throughput 98 numbers is a long gap, so by the time a
+// number comes round again the earlier job of that number is long dispatched — reuse collisions vanish
+// in practice while codes stay short for the floor. `now` is accepted for signature stability, unused.
+export async function assignShortId(orgId: string, variety: string | null | undefined, _now: Date = new Date()): Promise<string> {
+  const code = varietyCode(variety)
+  const key = `shortid:${orgId}:${code}`
+  const c = await Counter.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { upsert: true, new: true })
+  const n = ((Number(c.get('seq')) - 1) % SHORTID_CYCLE) + 1
+  return `${code}-${n}`
 }
 
-// Stable, weekly-reset short id like "SH-7" for a new job. Atomic per (org, code, IST week).
-export async function assignShortId(orgId: string, variety: string | null | undefined, now: Date = new Date()): Promise<string> {
-  const code = varietyCode(variety)
-  const key = `shortid:${orgId}:${code}:${istWeekKey(now)}`
-  const c = await Counter.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { upsert: true, new: true })
-  return `${code}-${c.get('seq')}`
+// A makeup/remainder child's code suffixes its parent's: SH-24 -> SH-24a -> SH-24b, keeping the whole
+// lineage under one number. Pure — each job spawns at most one makeup, so the chain is linear. Only
+// trailing lowercase letters are treated as the suffix, so the uppercase variety code is never touched.
+export function childShortId(parentShortId: string): string {
+  const m = parentShortId.match(/^(.*?)([a-z]*)$/)
+  const base = m?.[1] ?? parentShortId
+  const suffix = m?.[2] ?? ''
+  if (!suffix) return base + 'a'
+  const last = suffix[suffix.length - 1]
+  if (last === 'z') return base + suffix + 'a'                                        // …z -> …za
+  return base + suffix.slice(0, -1) + String.fromCharCode(last.charCodeAt(0) + 1)     // …a -> …b
 }
 
 // Stable, monotonic lot id like "GRN-WH-001" for a received batch. Atomic per (org, variety code).

@@ -9,7 +9,7 @@ import { createTasksForJob, releaseHeldJob } from '../services/taskEngine'
 import { stageJobToStep } from '../demo/stageJob'
 import { workflowFor } from '../workflows/flour'
 import { computeStock } from '../services/stock'
-import { assignShortId } from '../services/shortId'
+import { assignShortId, childShortId } from '../services/shortId'
 import { requireAuth, hasRole } from '../middleware/auth'
 import MillRun from '../models/MillRun'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -222,7 +222,10 @@ router.post('/:id/produce-remainder', requireAuth, async (req, res) => {
     if (parent.get('remainderJobId')) return res.status(409).json({ error: 'remainder_exists' })
 
     const packG = Number(parent.get('packSizeGrams')) || 0
-    const shortId = await assignShortId(res.locals.orgId, parent.get('grainVariety'))
+    // Makeup child inherits its parent's number with a letter suffix (SH-24 -> SH-24a) so the lineage
+    // reads at a glance; fall back to a fresh code only if the parent somehow has no short id.
+    const parentShort = parent.get('shortId') as string | null
+    const shortId = parentShort ? childShortId(parentShort) : await assignShortId(res.locals.orgId, parent.get('grainVariety'))
     const child = await ProductionJob.create({
       shortId,
       orgId: res.locals.orgId,

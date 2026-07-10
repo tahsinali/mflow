@@ -135,8 +135,15 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
       recommendationStale: hasRec && rec.stateSignature !== sig,
     })
   }
+  // Sort by what's shipping first: soonest dispatch date, then most-at-risk within the same date.
+  // Undated POs sort last. Mirrors how the user scans the page ("what ships next, am I good there?").
   const order: Record<RiskLevel, number> = { behind: 0, at_risk: 1, on_track: 2 }
-  return rows.sort((x, y) => order[x.riskLevel] - order[y.riskLevel])
+  return rows.sort((x, y) => {
+    const dx = x.dispatchTargetDate ? new Date(x.dispatchTargetDate).getTime() : Infinity
+    const dy = y.dispatchTargetDate ? new Date(y.dispatchTargetDate).getTime() : Infinity
+    if (dx !== dy) return dx - dy
+    return order[x.riskLevel] - order[y.riskLevel]
+  })
 }
 
 export interface RecResult { riskLevel: RiskLevel; summary: string; actions: { text: string; urgency: string }[] }
