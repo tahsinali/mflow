@@ -240,6 +240,12 @@ router.post('/:id/produce-remainder', requireAuth, async (req, res) => {
       gstRate: parent.get('gstRate') ?? undefined,
       coo: parent.get('coo'),
       grainVariety: parent.get('grainVariety'),
+      // Carry the parent's PO allocation onto the makeup. Without it the dispatch-eligibility filter
+      // falls back to the child's own packed count as "ordered", and a PO that already had a partial
+      // dispatch (parent's units) would net negative and hide the makeup from Prepare Dispatch.
+      sourceAllocations: (parent.get('sourceAllocations') as any[] | undefined)?.map(a => ({
+        poNumber: a.poNumber, clientGstin: a.clientGstin, units: a.units,
+      })),
       packSizeGrams: packG, targetUnits: shortfall, packForm: parent.get('packForm'),
       productionMode: parent.get('productionMode'),
       outsourced: parent.get('outsourced'),

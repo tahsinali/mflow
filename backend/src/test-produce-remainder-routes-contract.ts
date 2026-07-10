@@ -90,6 +90,21 @@ describe('produce-remainder — integrity invariants', () => {
     expect(again.body.error).toBe('remainder_exists')
   })
 
+  it('child inherits the parent sourceAllocations (so a partial-dispatch PO still shows the makeup as dispatchable)', async () => {
+    const ORG = 'org-rem-allocs'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-alloc' }
+    const allocs = [{ poNumber: 'PO-ALLOC', clientGstin: '29AAGCF0834Q1Z4', units: 1000 }]
+    const parent = await makeJob(ORG, { status: 'completed', targetUnits: 1000, packedUnits: 372, shortfallUnits: 628,
+      packSizeGrams: 1000, grainVariety: 'ragi', poNumber: 'PO-ALLOC', clientSku: 'SKU-ALLOC',
+      clientGstin: '29AAGCF0834Q1Z4', sourceAllocations: allocs })
+    await addFlour(ORG, 'ragi', 1000)
+    const res = await as(pm).post(`/api/jobs/${parent._id}/produce-remainder`)
+    expect(res.status).toBe(200)
+    const child = await ProductionJob.findById(res.body.childJobId).lean()
+    expect(child!.sourceAllocations).toBeTruthy()
+    expect(child!.sourceAllocations!.map(a => ({ poNumber: a.poNumber, clientGstin: a.clientGstin, units: a.units }))).toEqual(allocs)
+  })
+
   it('starts the makeup at MILLING when the intermediate flour is short (not just pouches)', async () => {
     const ORG = 'org-rem-flourshort'
     const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-fs' }
