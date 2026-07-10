@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getAllAlerts, type StockAlert, type MaterialAlert } from './api'
+import { packCatLabel } from '../lib/packingCategory'
 
 // Dedicated all-stock alerts view (open to every role). Sections: milled flour to produce, then each
 // purchased-material type to reorder. Polls in-app like the floor banner.
@@ -7,15 +8,18 @@ const statusPill = (s: string) =>
   s === 'out' ? 'bg-red-100 text-red-700 font-bold' : s === 'red' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
 const statusLabel = (s: string) => s === 'out' ? 'out' : s === 'red' ? 'low' : 'getting low'
 
-function MaterialSection({ title, items }: { title: string; items: MaterialAlert[] }) {
+function MaterialSection({ title, items, showCat }: { title: string; items: MaterialAlert[]; showCat?: boolean }) {
   if (items.length === 0) return null
   return (
     <section className="bg-white rounded-lg shadow-sm">
       <p className="text-xs font-bold text-gray-700 uppercase tracking-wide px-4 pt-3 pb-1">{title} ({items.length})</p>
       <div className="divide-y divide-gray-100">
-        {items.map(m => (
-          <div key={m.name} className="flex items-center justify-between px-4 py-2.5">
-            <span className="text-sm capitalize text-gray-800">{m.name}</span>
+        {items.map((m, i) => (
+          <div key={`${m.name}-${i}`} className="flex items-center justify-between px-4 py-2.5">
+            <span className="text-sm text-gray-800">
+              <span className="capitalize">{m.name}</span>
+              {showCat && m.category && <span className="text-gray-400"> — {packCatLabel(m.category)}</span>}
+            </span>
             <div className="flex items-center gap-2 shrink-0">
               <span className="text-xs tabular-nums text-gray-500">{m.status === 'out' ? '0' : Math.round(m.onHand)} {m.unit || ''}</span>
               <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${statusPill(m.status)}`}>{statusLabel(m.status)}</span>
@@ -88,7 +92,7 @@ export default function StockAlertsPage() {
       <MaterialSection title="Raw Materials — Reorder" items={grain} />
       <MaterialSection title="Repack Items — Reorder" items={repack} />
       <MaterialSection title="Additives — Reorder" items={additive} />
-      <MaterialSection title="Packing Materials — Reorder" items={packing} />
+      <MaterialSection title="Packing Materials — Reorder" items={packing} showCat />
     </div>
   )
 }

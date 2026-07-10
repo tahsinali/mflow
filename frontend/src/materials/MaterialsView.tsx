@@ -3,6 +3,7 @@ import { apiGet, apiPost, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { MaterialCombobox } from './MaterialCombobox'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
+import { packCatLabel } from '../lib/packingCategory'
 
 interface Material {
   _id: string
@@ -197,7 +198,9 @@ export default function MaterialsView() {
       <a href={isInv ? '/admin' : '/tasks'} className="text-sm text-blue-600">← Back</a>
 
       {alerts && alerts.projected.length > 0 && (() => {
-        const nameById = new Map(items.map(m => [m._id, m.name]))
+        // Label = name + its packing type (front label / back label / pouch …), so same-named labels
+        // and pouches are distinguishable in the alert.
+        const labelById = new Map(items.map(m => [m._id, `${m.name}${m.category ? ` — ${packCatLabel(m.category)}` : ''}`]))
         return (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 space-y-1">
             <p className="text-sm font-semibold text-amber-800">
@@ -206,7 +209,7 @@ export default function MaterialsView() {
             <ul className="list-disc list-inside space-y-0.5">
               {alerts.projected.map(p => (
                 <li key={p.materialId} className="text-sm text-amber-700">
-                  {nameById.get(p.materialId) ?? p.materialId}
+                  {labelById.get(p.materialId) ?? p.materialId}
                 </li>
               ))}
             </ul>

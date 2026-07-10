@@ -109,12 +109,12 @@ router.get('/alerts-all', requireAuth, async (_req, res) => {
 
     // Packing materials at/below amber.
     const [packMats, packDeltas] = await Promise.all([
-      PackingMaterial.find({ orgId, active: true }).select('name amberThreshold redThreshold unit').lean(),
+      PackingMaterial.find({ orgId, active: true }).select('name category amberThreshold redThreshold unit').lean(),
       MaterialLedger.find({ orgId }).select('materialId delta').lean(),
     ])
     const packOnHand = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
     const packingMaterials = packMats
-      .map(m => ({ name: m.name as string, unit: (m.unit as string) ?? 'units',
+      .map(m => ({ name: m.name as string, category: (m.category as string) ?? '', unit: (m.unit as string) ?? 'units',
         onHand: packOnHand[String(m._id)] ?? 0, status: evaluateStatus(packOnHand[String(m._id)] ?? 0, m.amberThreshold as number, m.redThreshold as number) }))
       .filter(m => m.status === 'amber' || m.status === 'red' || m.status === 'out')
       .sort((a, b) => a.onHand - b.onHand)
