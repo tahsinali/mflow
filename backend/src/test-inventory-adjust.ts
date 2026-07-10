@@ -55,6 +55,33 @@ describe('raw-material lot adjustment (#12)', () => {
     expect((await as(pm).post(`/api/raw-materials/lots/${lotId}/adjust`).send({ delta: 0, reason: 'damaged' })).status).toBe(400)
   })
 
+  it('reactivates an exhausted lot when a positive adjustment lifts remaining above zero', async () => {
+    // An over-drawn lot goes exhausted (and can hold a negative balance). It must still be adjustable,
+    // and a top-up that brings it back above zero should reopen it so it is drawable + correctly labelled.
+    const mat = await makeRawMaterial(ORG, { varietyKey: 'wheat-exh' })
+    const lotId = 'GRN-EXH-1'
+    await GrainLot.create({ orgId: ORG, rawMaterialId: mat._id, lotId, qtyReceived: 50, status: 'exhausted', receivedBy: 'seed' })
+    await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: mat._id, lotId, delta: 50, reason: 'receipt', createdBy: 'seed' })
+    await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: mat._id, lotId, delta: -60, reason: 'consumption', createdBy: 'seed' }) // over-drawn → -10
+
+    const res = await as(pm).post(`/api/raw-materials/lots/${lotId}/adjust`).send({ delta: 30, reason: 'found_stock' })
+    expect(res.status).toBe(200)
+    expect(await remaining(lotId)).toBe(20)                                   // -10 + 30
+    expect((await GrainLot.findOne({ orgId: ORG, lotId }).lean())!.status).toBe('open')
+  })
+
+  it('leaves an exhausted lot exhausted when the adjustment keeps it at or below zero', async () => {
+    const mat = await makeRawMaterial(ORG, { varietyKey: 'wheat-exh2' })
+    const lotId = 'GRN-EXH-2'
+    await GrainLot.create({ orgId: ORG, rawMaterialId: mat._id, lotId, qtyReceived: 50, status: 'exhausted', receivedBy: 'seed' })
+    await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: mat._id, lotId, delta: 50, reason: 'receipt', createdBy: 'seed' })
+    await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: mat._id, lotId, delta: -60, reason: 'consumption', createdBy: 'seed' }) // -10
+
+    const res = await as(pm).post(`/api/raw-materials/lots/${lotId}/adjust`).send({ delta: 5, reason: 'found_stock' }) // -10 + 5 = -5
+    expect(res.status).toBe(200)
+    expect((await GrainLot.findOne({ orgId: ORG, lotId }).lean())!.status).toBe('exhausted')
+  })
+
   it('404s on a lot from another org', async () => {
     const other = await makeRawMaterial('org-other', { varietyKey: 'x' })
     await GrainLot.create({ orgId: 'org-other', rawMaterialId: other._id, lotId: 'GRN-OTHER', qtyReceived: 1, status: 'open', receivedBy: 's' })

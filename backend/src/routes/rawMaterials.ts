@@ -413,8 +413,11 @@ router.get('/lots', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const q: Record<string, unknown> = { orgId }
-    const status = String(req.query.status || '')
-    if (['open', 'exhausted', 'closed', 'quarantined'].includes(status)) q.status = status
+    // status accepts a single value or a comma list (e.g. "open,exhausted" — the adjustable set).
+    const statuses = String(req.query.status || '').split(',').map(s => s.trim())
+      .filter(s => ['open', 'exhausted', 'closed', 'quarantined'].includes(s))
+    if (statuses.length === 1) q.status = statuses[0]
+    else if (statuses.length > 1) q.status = { $in: statuses }
     const onlyCat = String(req.query.category || '')
     const exclude = String(req.query.exclude || '')
     const [lots, deltas, materials] = await Promise.all([
@@ -458,6 +461,13 @@ router.post('/lots/:lotId/adjust', requireAuth, async (req, res) => {
       delta, reason: 'adjustment', note: `${reason}: ${ADJUST_REASON_LABELS[reason as AdjustReason]}`,
       createdBy: res.locals.uid,
     })
+    // A top-up that lifts an over-drawn (exhausted) lot back above zero reopens it, so the re-added
+    // stock is drawable (FEFO only draws 'open' lots) and the lot is no longer mislabelled as empty.
+    if (lot.get('status') === 'exhausted' && delta > 0) {
+      const rows = await RawMaterialLedger.find({ orgId: res.locals.orgId, lotId: lot.get('lotId') }).select('delta').lean()
+      const remaining = rows.reduce((s, r) => s + (Number(r.delta) || 0), 0)
+      if (remaining > 0) await GrainLot.updateOne({ orgId: res.locals.orgId, lotId: lot.get('lotId') }, { $set: { status: 'open' } })
+    }
     res.json({ ok: true })
   } catch (err) {
     console.error('[raw lot adjust]', err)

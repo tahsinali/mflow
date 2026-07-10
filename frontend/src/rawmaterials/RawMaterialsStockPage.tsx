@@ -217,8 +217,9 @@ export default function RawMaterialsStockPage() {
         <select value={adj.lotId} onChange={e => setAdj(a => ({ ...a, lotId: e.target.value }))}
           className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
           <option value="">Select lot…</option>
-          {lots.filter(l => l.status === 'open').map(l => (
-            <option key={l._id} value={l.lotId}>{l.lotId} · {l.materialName} (rem {Math.round(l.remaining)})</option>
+          {/* open + exhausted: an over-drawn lot goes exhausted (may be negative) and must stay adjustable. */}
+          {lots.filter(l => l.status === 'open' || l.status === 'exhausted').map(l => (
+            <option key={l._id} value={l.lotId}>{l.lotId} · {l.materialName} (rem {Math.round(l.remaining)}{l.status === 'exhausted' ? ', empty' : ''})</option>
           ))}
         </select>
         <div className="flex gap-2">

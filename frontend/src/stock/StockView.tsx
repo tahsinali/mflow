@@ -35,12 +35,12 @@ function MaterialAdjustForm({ title, lots, onDone }: { title: string; lots: Grai
     <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
       <p className="font-semibold text-sm">{title}</p>
       {lots.length === 0 ? (
-        <p className="text-xs text-gray-400">No open lots to adjust — take stock in via a PO first.</p>
+        <p className="text-xs text-gray-400">No lots to adjust — take stock in via a PO first.</p>
       ) : (
         <>
           <select value={adj.lotId} onChange={e => setAdj(a => ({ ...a, lotId: e.target.value }))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
             <option value="">Select lot…</option>
-            {lots.map(l => <option key={l._id} value={l.lotId}>{l.materialName} · {l.lotId} (rem {Math.round(l.remaining)})</option>)}
+            {lots.map(l => <option key={l._id} value={l.lotId}>{l.materialName} · {l.lotId} (rem {Math.round(l.remaining)}{l.status === 'exhausted' ? ', empty' : ''})</option>)}
           </select>
           <div className="flex gap-2">
             <input type="number" value={adj.delta} onChange={e => setAdj(a => ({ ...a, delta: e.target.value }))} placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
@@ -73,7 +73,8 @@ export default function StockView() {
     try { setData(await getStock()) }
     catch { setLoadErr("Couldn't load stock — check your access (Intermediate-Goods stock needs a manager or inventory role) or the connection."); return }
     try { setMats((await getRawStock('exclude=grain')).items) } catch { /* ignore */ }
-    try { setMatLots((await getLots('open', 'exclude=grain')).items) } catch { /* ignore */ }
+    // open + exhausted: an over-drawn lot goes exhausted (possibly negative) and must stay adjustable.
+    try { setMatLots((await getLots('open,exhausted', 'exclude=grain')).items) } catch { /* ignore */ }
     try { setFlags(await getFlags()) } catch { /* ignore */ }
   }
   useEffect(() => { load() }, [])
