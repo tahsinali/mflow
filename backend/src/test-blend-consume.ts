@@ -8,6 +8,7 @@ import RawMaterial from './models/RawMaterial'
 import GrainLot from './models/GrainLot'
 import RawMaterialLedger from './models/RawMaterialLedger'
 import SubLot from './models/SubLot'
+import SubLotLedger from './models/SubLotLedger'
 import Task from './models/Task'
 import { consumeBlend } from './services/rawConsumption'
 
@@ -29,7 +30,7 @@ async function cleanup() {
     ProductionJob.deleteMany({ orgId: ORG }), ProductConfig.deleteMany({ orgId: ORG }),
     RawMaterial.deleteMany({ orgId: ORG }), GrainLot.deleteMany({ orgId: ORG }),
     RawMaterialLedger.deleteMany({ orgId: ORG }), SubLot.deleteMany({ orgId: ORG }),
-    Task.deleteMany({ orgId: ORG }),
+    SubLotLedger.deleteMany({ orgId: ORG }), Task.deleteMany({ orgId: ORG }),
   ])
 }
 
@@ -94,6 +95,55 @@ test('consumeBlend draws the DECLARED additive lot first, FEFO only for the shor
 
   assert.equal(await remaining('SUG-1'), 30, 'FEFO lot untouched — operator declared a different lot')
   assert.equal(await remaining('SUG-2'), 70, 'declared lot drawn first (100 − 30)')
+  await cleanup()
+})
+
+test('consumeBlend draws a GRAIN component flour from the pool (blend_intermediate ledger)', async () => {
+  await connectDB()
+  await cleanup()
+  // Producing job puts 100 kg of 'jowar' flour (QC-passed) into the pool.
+  const producer = await ProductionJob.create({ orgId: ORG, product: 'Jowar Flour', productCategory: 'flour', qty: 100, unit: 'kg', grainVariety: 'jowar', productionMode: 'in_house', deliveryDeadline: new Date(), createdBy: 'qa' } as any)
+  await ProductConfig.create({ orgId: ORG, productKey: 'jowar', productType: 'milled', kgPerDrum: 50, updatedBy: 'qa' } as any)
+  await SubLot.create({ orgId: ORG, jobId: producer._id, index: 1, kg: 100, quality: 'normal', status: 'pending', qcPassed: true, createdBy: 'qa' } as any)
+
+  // Assembled 'jowarblend' = 1.0 jowar (grain). Output 40 kg → draws 40 kg jowar flour from the pool.
+  await ProductConfig.create({ orgId: ORG, productKey: 'jowarblend', productType: 'blend', kgPerDrum: 50, updatedBy: 'qa', blendRecipe: [{ kind: 'grain', ref: 'jowar', fraction: 1 }] } as any)
+  const job = await ProductionJob.create({ orgId: ORG, product: 'Jowar Blend', productCategory: 'mix', qty: 40, unit: 'kg', grainVariety: 'jowarblend', productionMode: 'in_house', deliveryDeadline: new Date(), createdBy: 'qa' })
+  await SubLot.create({ orgId: ORG, jobId: job._id, index: 1, kg: 40, quality: 'normal', createdBy: 'qa' })
+
+  await consumeBlend(ORG, String(job._id), 'qa')
+
+  const rows = await SubLotLedger.find({ orgId: ORG, consumingJobId: job._id, reason: 'blend_intermediate' }).lean()
+  assert.equal(rows.reduce((s, r) => s + (r.kg as number), 0), 40, 'grain flour (40 kg) drawn from the pool at mix')
+  await cleanup()
+})
+
+test('consumeBlend deducts a REPACK component from its lots, like an additive', async () => {
+  await connectDB()
+  await cleanup()
+  // spice mix = 0.5 turmeric (repack, category 'other') + 0.5 baking soda (additive). Both draw lots.
+  const turmeric = await RawMaterial.create({ orgId: ORG, name: 'Turmeric', varietyKey: 'turmeric', category: 'other', createdBy: 'qa' })
+  await GrainLot.create({ orgId: ORG, rawMaterialId: turmeric._id, lotId: 'TUR-1', qtyReceived: 60, status: 'open', receivedBy: 'qa', receivedAt: new Date('2026-01-01') })
+  await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: turmeric._id, lotId: 'TUR-1', delta: 60, reason: 'receipt', createdBy: 'qa' })
+  const soda = await seedAdditive('soda', [{ lotId: 'SOD-1', qty: 60, receivedAt: new Date('2026-01-01') }])
+
+  await ProductConfig.create({
+    orgId: ORG, productKey: 'spicemix', kgPerDrum: 50, updatedBy: 'qa', productType: 'blend',
+    blendRecipe: [
+      { kind: 'repack', ref: String(turmeric._id), fraction: 0.5 },
+      { kind: 'additive', ref: String(soda._id), fraction: 0.5 },
+    ],
+  })
+  const job = await ProductionJob.create({ orgId: ORG, product: 'Spice Mix', productCategory: 'mix', qty: 100, unit: 'kg', grainVariety: 'spicemix', productionMode: 'in_house', deliveryDeadline: new Date(), createdBy: 'qa' })
+  await SubLot.create({ orgId: ORG, jobId: job._id, index: 1, kg: 100, quality: 'normal', createdBy: 'qa' }) // 100 kg output
+
+  await consumeBlend(ORG, String(job._id), 'qa')
+
+  // each needs 100 × 0.5 = 50 → drawn from its lot; both DEDUCTED (consumption ledger rows written)
+  assert.equal(await remaining('TUR-1'), 10, 'repack (turmeric) lot deducted 50')
+  assert.equal(await remaining('SOD-1'), 10, 'additive (soda) lot deducted 50')
+  assert.ok(await RawMaterialLedger.exists({ orgId: ORG, rawMaterialId: turmeric._id, reason: 'consumption' }), 'repack wrote a consumption row')
+  assert.ok(await RawMaterialLedger.exists({ orgId: ORG, rawMaterialId: soda._id, reason: 'consumption' }), 'additive wrote a consumption row')
   await cleanup()
 })
 
