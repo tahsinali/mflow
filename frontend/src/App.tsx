@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './auth/AuthContext'
 import LoginPage from './auth/LoginPage'
 import ProtectedRoute from './auth/ProtectedRoute'
 import TaskQueue from './tasks/TaskQueue'
+import AllTasksPage from './tasks/AllTasksPage'
 import ProductConfigPage from './config/ProductConfigPage'
 import SystemAdminPage from './admin/SystemAdminPage'
 import StockView from './stock/StockView'
@@ -64,6 +65,7 @@ export default function App() {
           <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
             <Route path="/" element={<RoleRouter />} />
             <Route path="/tasks" element={<TaskQueue />} />
+            <Route path="/tasks/all" element={<AllTasksPage />} />
             {/* Empty role landings → redirect to each role's best existing page. */}
             <Route path="/ops" element={<Navigate to="/po/monitor" replace />} />
             <Route path="/quality" element={<Navigate to="/tasks" replace />} />

@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Task from './models/Task'
+import User from './models/User'
 import { anon, as, makeTask, makeJob } from './test/http'
 
 // L2 route-contract tests for the task-engine routes — strategy-doc risk #1. The 28-task workflow
@@ -159,5 +160,48 @@ describe('task routes — concurrent claim is atomic (one winner)', () => {
     const reloaded = await Task.findById(t._id).lean()
     expect(reloaded!.status).toBe('in_progress')
     expect(['miller-a', 'miller-a2']).toContain(reloaded!.assignedTo) // a single, consistent owner
+  })
+})
+
+describe('All Tasks — manager assign / release', () => {
+  const pmA = { roles: ['plant_manager'], orgId: ORG_A, uid: 'pm-a' }
+  const omA = { roles: ['ops_manager'], orgId: ORG_A, uid: 'om-a' }
+
+  it('non-manager cannot list all tasks (403)', async () => {
+    const res = await as(millerA).get('/api/tasks/all')
+    expect(res.status).toBe(403)
+  })
+
+  it('manager assigns a ready task to a worker → in-progress + that worker', async () => {
+    await User.create({ orgId: ORG_A, firebaseUid: 'worker-assign', email: 'wa@x.com', displayName: 'Worker Assign', roles: ['miller'] })
+    const t = await makeTask(ORG_A) // ready, roleRequired miller
+    const res = await as(pmA).post(`/api/tasks/${t._id}/assign`).send({ uid: 'worker-assign' })
+    expect(res.status).toBe(200)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('in_progress')
+    expect(reloaded!.assignedTo).toBe('worker-assign')
+    expect(reloaded!.assignedToName).toBe('Worker Assign')
+  })
+
+  it('assigning an already-claimed task returns 409', async () => {
+    await User.create({ orgId: ORG_A, firebaseUid: 'worker-2', email: 'w2@x.com', displayName: 'Worker Two', roles: ['miller'] })
+    const t = await makeTask(ORG_A, { status: 'in_progress', assignedTo: 'someone', assignedToName: 'Someone' })
+    const res = await as(pmA).post(`/api/tasks/${t._id}/assign`).send({ uid: 'worker-2' })
+    expect(res.status).toBe(409)
+  })
+
+  it('manager force-releases ANY in-progress task back to ready (not scoped to owner)', async () => {
+    const t = await makeTask(ORG_A, { status: 'in_progress', assignedTo: 'somebody-else', assignedToName: 'Somebody' })
+    const res = await as(omA).post(`/api/tasks/${t._id}/force-release`)
+    expect(res.status).toBe(200)
+    const reloaded = await Task.findById(t._id).lean()
+    expect(reloaded!.status).toBe('ready')
+    expect(reloaded!.assignedTo).toBeUndefined()
+  })
+
+  it('non-manager cannot force-release (403)', async () => {
+    const t = await makeTask(ORG_A, { status: 'in_progress', assignedTo: 'x', assignedToName: 'X' })
+    const res = await as(millerA).post(`/api/tasks/${t._id}/force-release`)
+    expect(res.status).toBe(403)
   })
 })

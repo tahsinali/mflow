@@ -19,6 +19,9 @@ const router = Router()
 // Dispatch (legacy dispatcher_dispatch task) is handled by supervisors + managers — the dispatcher
 // role was retired and dispatch moved to the page-based Prepare Dispatch / Review / History flow.
 const DISPATCH_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
+// The "All Tasks" manager view (see everyone's tasks, assign/release) is plant + ops managers only.
+const MGR_ROLES = ['plant_manager', 'ops_manager']
+const isMgr = (res: { locals: { roles?: string[] } }) => (res.locals.roles ?? []).some(r => MGR_ROLES.includes(r))
 
 // Attach each populated job's curated SKU short label (ClientSkuMapping.shortLabel, keyed by
 // clientSku) so task cards can show a concise name instead of the long `product` string.
@@ -358,6 +361,58 @@ router.post('/:id/merged-reopen', requireAuth, async (req, res) => {
     console.error('[task merged-reopen]', err)
     res.status(400).json({ error: 'task_reopen_failed' })
   }
+})
+
+// ── Manager "All Tasks" view ──────────────────────────────────────────────────────────────────────
+// Every active task (ready + in-progress) with who has it, plus the worker roster for assignment.
+router.get('/all', requireAuth, async (_req, res) => {
+  if (!isMgr(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const [tasks, users] = await Promise.all([
+    Task.find({ orgId, status: { $in: ['ready', 'in_progress'] } })
+      .populate('jobId', 'shortId product grainVariety deliveryDeadline status')
+      .sort({ taskType: 1, createdAt: 1 }).lean(),
+    User.find({ orgId, isActive: { $ne: false } }).select('firebaseUid displayName roles').sort({ displayName: 1 }).lean(),
+  ])
+  res.json({
+    tasks: tasks.map(t => {
+      const j = t.jobId as any
+      return {
+        _id: String(t._id), taskType: t.taskType, roleRequired: t.roleRequired, status: t.status,
+        assignedTo: (t as any).assignedTo ?? null, assignedToName: (t as any).assignedToName ?? null,
+        job: j ? { shortId: j.shortId ?? null, product: j.product ?? null, grainVariety: j.grainVariety ?? null, deliveryDeadline: j.deliveryDeadline ?? null } : null,
+      }
+    }),
+    workers: users.map(u => ({ uid: u.firebaseUid as string, displayName: u.displayName as string, roles: (u.roles as string[]) ?? [] })),
+  })
+})
+
+// Assign a READY task to a worker (manager override; bypasses the skill gate). startTask is atomic
+// (ready + unassigned → in-progress + assignee) and throws if the task is no longer available.
+router.post('/:id/assign', requireAuth, async (req, res) => {
+  if (!isMgr(res)) return res.status(403).json({ error: 'forbidden' })
+  const uid = String(req.body?.uid || '')
+  if (!uid) return res.status(400).json({ error: 'uid_required' })
+  const worker = await User.findOne({ orgId: res.locals.orgId, firebaseUid: uid }).select('displayName').lean()
+  if (!worker) return res.status(400).json({ error: 'unknown_worker' })
+  try {
+    await startTask(req.params.id as string, uid, (worker.displayName as string) || '', res.locals.orgId)
+    res.json({ ok: true })
+  } catch {
+    return res.status(409).json({ error: 'not_assignable' })   // no longer ready / already claimed
+  }
+})
+
+// Force-release ANY in-progress task back to the pool (manager override; not scoped to the owner).
+router.post('/:id/force-release', requireAuth, async (req, res) => {
+  if (!isMgr(res)) return res.status(403).json({ error: 'forbidden' })
+  const now = new Date()
+  const t = await Task.findOneAndUpdate(
+    { _id: req.params.id, orgId: res.locals.orgId, status: 'in_progress' } as any,
+    { $set: { status: 'ready', readyAt: now, releasedAt: now }, $unset: { assignedTo: '', assignedToName: '', startedAt: '' } },
+  )
+  if (!t) return res.status(409).json({ error: 'not_releasable' })
+  res.json({ ok: true })
 })
 
 export default router
