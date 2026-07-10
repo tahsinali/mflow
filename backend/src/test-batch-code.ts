@@ -47,6 +47,7 @@ test('millStoryProductCode resolves case/space-insensitively; unmapped -> null',
   // Composite-product variety slugs (grainVariety) resolve to their existing codes.
   assert.equal(millStoryProductCode('2xProteinAtta'), '2XP')
   assert.equal(millStoryProductCode('Sp_Moong_Chilla'), 'SMC')
+  assert.equal(millStoryProductCode('mp-wheat'), 'MPW')
 })
 
 test('suggestBatchCode: NOICE (packing date) + Mill Story (milling date) both compose; blanks -> null', () => {

@@ -51,7 +51,7 @@ export const MILL_STORY_PRODUCT_CODES: Record<string, string> = {
   'multigrain': 'MGN', 'besan': 'BSN', 'low gi multigrain': 'LGI', 'makhana': 'MKH',
   'sprouted ragi': 'SRG', 'turmeric powder': 'TUP', 'sprouted moong chilla mix': 'SMC', 'cumin powder': 'CUP',
   // Variety-slug aliases so grainVariety resolves for composite products whose slug != the product name.
-  '2xproteinatta': '2XP', 'sp_moong_chilla': 'SMC',
+  '2xproteinatta': '2XP', 'sp_moong_chilla': 'SMC', 'mp-wheat': 'MPW', 'whole wheat mp atta': 'MPW',
   'thalipeeth mix': 'THP', 'coriander powder': 'COP', 'singhara atta': 'SGR', 'kashmiri chilli powder': 'KCP',
   'kuttu atta': 'KTU', 'guntur chilli powder': 'GCP', 'lokwan atta': 'LKW', 'garam masala': 'GMM',
   'maize atta': 'MZE',
