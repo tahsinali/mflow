@@ -117,7 +117,7 @@ export const NAV: NavSectionDef[] = [
           { label: 'Stock Levels', path: '/stock', icon: Layers, roles: INV },
           { label: 'Add/Update Stock', path: '/intake/intermediate', icon: PackagePlus, roles: INV_CONFIG },
           { label: 'Config', path: '/intermediate-goods/config', icon: Settings, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager'] },
-          { label: 'Materials', path: '/intermediate-materials/config', icon: Cog, roles: INV_CONFIG },
+          { label: 'Additives Config', path: '/intermediate-materials/config', icon: Cog, roles: INV_CONFIG },
         ],
       },
       {

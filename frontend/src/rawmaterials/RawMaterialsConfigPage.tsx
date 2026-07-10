@@ -44,7 +44,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
   const isInt = scope === 'intermediate'
   // Additives live under Intermediate Goods now; grain/other under Raw. Same page, filtered by scope.
   const catFilter = isInt ? 'category=additive' : 'exclude=additive'
-  const noun = isInt ? 'material' : 'raw material'
+  const noun = isInt ? 'additive' : 'raw material'
   const CAT_OPTIONS = isInt ? (['additive'] as const) : (['grain', 'other'] as const)
   const [items, setItems] = useState<RawMaterial[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
@@ -125,7 +125,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <h1 className="font-semibold text-gray-900">{isInt ? 'Intermediate Goods — Materials' : 'Raw Materials Config'}</h1>
+      <h1 className="font-semibold text-gray-900">{isInt ? 'Additives Config' : 'Raw Materials Config'}</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
@@ -182,7 +182,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
 
       {items.length > 0 && (
         <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-500">Configured {isInt ? 'materials' : 'raw materials'}</p>
+          <p className="text-xs font-medium text-gray-500">Configured {isInt ? 'additives' : 'raw materials'}</p>
           {items.map(m => (
             <div key={m._id} className="py-2 border-t first:border-t-0">
               {editing === m._id ? (
