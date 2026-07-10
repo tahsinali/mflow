@@ -7,7 +7,7 @@ interface Row {
   poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
   closeReason: 'all_dispatched' | 'expired' | null
   orderedValue: number; dispatchedValue: number; receivedValue: number | null
-  mlotTotal: number | null; grnUploaded: boolean; dispatchTargetDate: string; challanIds: string[]
+  mlotTotal: number | null; grnUploaded: boolean; dispatchTargetDate: string; dispatchedAt: string | null; challanIds: string[]
 }
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
@@ -123,6 +123,7 @@ export default function DispatchHistoryPage() {
             <th className={`${th} text-right`}>Received (GRN)</th>
             <th className={th}>Upload GRN</th>
             <th className={`${th} text-right`}>MLOT</th>
+            <th className={th}>Dispatched On</th>
             <th className={th}>Target Date</th>
           </tr></thead>
           <tbody>
@@ -161,13 +162,14 @@ export default function DispatchHistoryPage() {
                       : <span className="text-gray-400">—</span>
                   }</td>
                   <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : ''}`}>{inr(r.mlotTotal)}</td>
-                  <td className={td}>{fmtDate(r.dispatchTargetDate)}</td>
+                  <td className={`${td} font-medium`}>{r.dispatchedAt ? fmtDate(r.dispatchedAt) : '—'}</td>
+                  <td className={`${td} text-gray-500`}>{fmtDate(r.dispatchTargetDate)}</td>
                 </tr>
                 {open[k] && (
                   kids[k] == null
-                    ? <tr key={`${k}-loading`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>Loading…</td></tr>
+                    ? <tr key={`${k}-loading`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={11}>Loading…</td></tr>
                     : kids[k].length === 0
-                      ? <tr key={`${k}-empty`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>No dispatch events.</td></tr>
+                      ? <tr key={`${k}-empty`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={11}>No dispatch events.</td></tr>
                       : kids[k].map(d => (
                         <tr key={d.challanId} className="border-t border-gray-50 bg-gray-50/50">
                           <td className={td}></td>
@@ -183,14 +185,15 @@ export default function DispatchHistoryPage() {
                             </label>
                           }</td>
                           <td className={td}></td>
-                          <td className={td}>{d.dispatchedAt ? fmtDate(d.dispatchedAt) : '—'}</td>
+                          <td className={`${td} font-medium`}>{d.dispatchedAt ? fmtDate(d.dispatchedAt) : '—'}</td>
+                          <td className={td}></td>
                         </tr>
                       ))
                 )}
               </Fragment>
               )
             })}
-            {!loading && rows.length === 0 && <tr><td className={td} colSpan={10}>No POs in this range.</td></tr>}
+            {!loading && rows.length === 0 && <tr><td className={td} colSpan={11}>No POs in this range.</td></tr>}
           </tbody>
         </table>
       </div>

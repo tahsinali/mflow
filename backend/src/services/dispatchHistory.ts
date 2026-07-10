@@ -1,20 +1,22 @@
 import PoDraft from '../models/PoDraft'
 import PoCloseout from '../models/PoCloseout'
+import Challan from '../models/Challan'
 import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
 
 export interface DispatchHistoryRow {
   poNumber: string; clientGstin: string; clientName: string | null
   status: 'open' | 'closed'; closeReason: 'all_dispatched' | 'expired' | null
   orderedValue: number; dispatchedValue: number; receivedValue: number | null
-  mlotTotal: number | null; grnUploaded: boolean; dispatchTargetDate: string; challanIds: string[]
+  mlotTotal: number | null; grnUploaded: boolean
+  dispatchTargetDate: string; dispatchedAt: string | null; challanIds: string[]
 }
 
 const key = (po: string, gstin: string) => `${po}|||${gstin}`
 
 // One row per member PO across the org. Closed POs read their frozen PoCloseout; open POs derive live.
-// Rows are dated, filtered, and sorted by the PO's dispatch TARGET date (falling back to its creation
-// date only when a legacy PO has none) — so the date column and the today/yesterday/range filters all
-// key off the same thing the user reads.
+// The date filter/sort key off ACTUAL dispatch date (when goods actually shipped), NOT the PO's target
+// date — a future-dated PO shipped in partial loads should appear under the day it was dispatched. Each
+// row carries its latest dispatch date (within the window); target date stays as a separate column.
 export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date): Promise<DispatchHistoryRow[]> {
   // NOT .lean() on drafts: memberPosFromDraft (services/poCloseout.ts) calls draft.get(...), which
   // requires a hydrated Mongoose document — matches how every other caller of that helper invokes it.
@@ -46,7 +48,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         orderedValue: snap.orderedValue as number, dispatchedValue: snap.dispatchedValue as number,
         receivedValue: (snap.receivedValue as number | null) ?? null, mlotTotal: snap.mlotTotal as number,
         grnUploaded: (snap.receivedValue as number | null) != null,
-        dispatchTargetDate: targetDate,
+        dispatchTargetDate: targetDate, dispatchedAt: null,
         challanIds: ((snap.challanIds as any[]) ?? []).map(String),
       })
     } else {
@@ -62,17 +64,33 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
         orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue,
         mlotTotal, grnUploaded: d.receivedValue != null,
-        dispatchTargetDate: targetDate,
+        dispatchTargetDate: targetDate, dispatchedAt: null,
         challanIds: d.challanIds,
       })
     }
   }
 
-  const filtered = rows.filter(r => {
-    const t = new Date(r.dispatchTargetDate).getTime()
-    if (from && t < from.getTime()) return false
-    if (to && t > to.getTime()) return false
-    return true
-  })
-  return filtered.sort((a, b) => new Date(b.dispatchTargetDate).getTime() - new Date(a.dispatchTargetDate).getTime())
+  // Actual dispatch dates per PO come from its challans' dispatchedAt (a consolidated challan shares one
+  // dispatchedAt across its POs). Load them once and map by challan id.
+  const allChallanIds = [...new Set(rows.flatMap(r => r.challanIds))]
+  const challans = allChallanIds.length
+    ? await Challan.find({ orgId, _id: { $in: allChallanIds } }).select('dispatchedAt').lean()
+    : []
+  const dispAtById = new Map(challans.map(c => [String(c._id), c.dispatchedAt ? new Date(c.dispatchedAt as Date).getTime() : null]))
+
+  const fromMs = from?.getTime(), toMs = to?.getTime()
+  const windowed = fromMs != null || toMs != null
+  const out: DispatchHistoryRow[] = []
+  for (const r of rows) {
+    const dates = r.challanIds.map(id => dispAtById.get(id)).filter((t): t is number => t != null)
+    const inWindow = dates.some(t => (fromMs == null || t >= fromMs) && (toMs == null || t <= toMs))
+    if (windowed && !inWindow) continue                                   // nothing shipped in this range
+    // Shown date = latest dispatch at or before the window end (so a "yesterday" filter reads yesterday,
+    // even if the PO also shipped again today); fall back to the overall latest.
+    const capped = dates.filter(t => toMs == null || t <= toMs)
+    const shown = capped.length ? Math.max(...capped) : (dates.length ? Math.max(...dates) : null)
+    out.push({ ...r, dispatchedAt: shown != null ? new Date(shown).toISOString() : null })
+  }
+  // Most recently dispatched first; never-dispatched rows (only present when no window is set) sort last.
+  return out.sort((a, b) => (b.dispatchedAt ? Date.parse(b.dispatchedAt) : -Infinity) - (a.dispatchedAt ? Date.parse(a.dispatchedAt) : -Infinity))
 }

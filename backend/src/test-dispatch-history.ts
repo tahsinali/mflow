@@ -39,10 +39,10 @@ test('buildDispatchHistory: one row per member PO, closed from snapshot, open de
   expect(byPo['PO-OPEN'].mlotTotal).toBeNull()         // MLOT only for closed
 })
 
-test('buildDispatchHistory: rows are dated + filtered by the PO target date (not the dispatch date)', async () => {
+test('buildDispatchHistory: filtered + dated by ACTUAL dispatch date, not the PO target date', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
-  // Open PO with target date 2026-12-31, but a challan actually dispatched on 2026-07-01.
+  // Future-dated PO (target 2026-12-31) actually dispatched on 2026-07-01 — the future-PO + partial-load case.
   await PoDraft.create({ orgId: ORG, poNumber: 'PO-FUTURE', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', dispatchTargetDate: new Date('2026-12-31'),
     sourcePos: [{ poNumber: 'PO-FUTURE', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
   const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-12-31'), createdBy: 'seed',
@@ -50,15 +50,40 @@ test('buildDispatchHistory: rows are dated + filtered by the PO target date (not
   await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-FUTURE'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-01T10:00:00Z'),
     lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 30, unitSellPrice: 100, gstRate: 5 }] })
 
-  // A window over the DISPATCH date but not the TARGET date now EXCLUDES the row (filter is by target date).
-  const outOfWindow = await buildDispatchHistory(ORG, new Date('2026-06-15'), new Date('2026-07-06T23:59:59Z'))
-  expect(outOfWindow.find(x => x.poNumber === 'PO-FUTURE')).toBeUndefined()
-
-  // A window over the TARGET date includes it, dated by that target date.
-  const inWindow = await buildDispatchHistory(ORG, new Date('2026-12-01'), new Date('2027-01-01'))
-  const r = inWindow.find(x => x.poNumber === 'PO-FUTURE')
+  // A window over the DISPATCH date now INCLUDES the row, dated by the dispatch date; target is a separate field.
+  const inDispatch = await buildDispatchHistory(ORG, new Date('2026-06-15'), new Date('2026-07-06T23:59:59Z'))
+  const r = inDispatch.find(x => x.poNumber === 'PO-FUTURE')
   expect(r).toBeDefined()
+  expect(r!.dispatchedAt).toBe(new Date('2026-07-01T10:00:00Z').toISOString())
   expect(r!.dispatchTargetDate).toBe(new Date('2026-12-31').toISOString())
+
+  // A window over the TARGET date but NOT the dispatch date now EXCLUDES it.
+  const outTarget = await buildDispatchHistory(ORG, new Date('2026-12-01'), new Date('2027-01-01'))
+  expect(outTarget.find(x => x.poNumber === 'PO-FUTURE')).toBeUndefined()
+})
+
+test('buildDispatchHistory: multiple partial loads — a day filter shows the load shipped that day', async () => {
+  await connectDB()
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  await PoDraft.create({ orgId: ORG, poNumber: 'PO-MULTI', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', dispatchTargetDate: new Date('2026-12-31'),
+    sourcePos: [{ poNumber: 'PO-MULTI', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] }] })
+  const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-12-31'), createdBy: 'seed',
+    poNumber: 'PO-MULTI', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-MULTI', clientGstin: 'G1', units: 100 }] })
+  // Two partial loads on different days.
+  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-MULTI'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-01T09:00:00Z'),
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 30, unitSellPrice: 100, gstRate: 5 }] })
+  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-MULTI'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-05T09:00:00Z'),
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 40, unitSellPrice: 100, gstRate: 5 }] })
+
+  // Filtering to Jul 1 shows the PO dated Jul 1 (even though it also shipped Jul 5).
+  const day1 = await buildDispatchHistory(ORG, new Date('2026-07-01T00:00:00Z'), new Date('2026-07-01T23:59:59Z'))
+  expect(day1.find(x => x.poNumber === 'PO-MULTI')?.dispatchedAt).toBe(new Date('2026-07-01T09:00:00Z').toISOString())
+  // Filtering to Jul 5 shows it dated Jul 5.
+  const day5 = await buildDispatchHistory(ORG, new Date('2026-07-05T00:00:00Z'), new Date('2026-07-05T23:59:59Z'))
+  expect(day5.find(x => x.poNumber === 'PO-MULTI')?.dispatchedAt).toBe(new Date('2026-07-05T09:00:00Z').toISOString())
+  // Filtering to Jul 3 (no load) excludes it.
+  const day3 = await buildDispatchHistory(ORG, new Date('2026-07-03T00:00:00Z'), new Date('2026-07-03T23:59:59Z'))
+  expect(day3.find(x => x.poNumber === 'PO-MULTI')).toBeUndefined()
 })
 
 test('buildDispatchHistory: a closed PO with dispatched < ordered shows MLOT = the dispatch gap (no snapshot)', async () => {
