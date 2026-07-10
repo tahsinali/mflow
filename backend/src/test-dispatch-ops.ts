@@ -21,6 +21,22 @@ test('dispatchedToPo + dispatchedTotalByJob + isPoClosed', async () => {
   expect(await isPoClosed(ORG, 'PO-A', 'G1')).toBe(true)
 })
 
+test('dispatchedToPo attributes each line to its job PO — a consolidated (multi-PO) challan does not over-credit', async () => {
+  await connectDB()
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  const mk = (po: string, packed: number) => ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 1, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: po, clientSku: 'S1', clientGstin: 'G1', status: 'completed', packedUnits: packed })
+  const jobA = await mk('PO-A', 100)
+  const jobB = await mk('PO-B', 100)
+  // ONE consolidated challan spanning both POs, both lines the SAME SKU. Naive summing would credit
+  // BOTH POs with 30+50=80; correct attribution gives each PO only its own job's units.
+  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-A', 'PO-B'], status: 'dispatched', createdBy: 'seed', lines: [
+    { jobId: jobA._id, clientSku: 'S1', dispatchedUnits: 30 },
+    { jobId: jobB._id, clientSku: 'S1', dispatchedUnits: 50 },
+  ] })
+  expect((await dispatchedToPo(ORG, 'PO-A', 'G1')).get('S1')).toBe(30)
+  expect((await dispatchedToPo(ORG, 'PO-B', 'G1')).get('S1')).toBe(50)
+})
+
 test('refreshJobDispatchState: partial until cumulative reaches packed, then dispatched', async () => {
   await connectDB()
   await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])

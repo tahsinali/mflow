@@ -6,11 +6,26 @@ import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
 
 const DISPATCHED = ['dispatched', 'reconciled', 'discrepancy'] as const
 
-// Units already dispatched to ONE PO, keyed by clientSku (over that PO's dispatched challans).
+// Units already dispatched to ONE PO, keyed by clientSku. A challan can be CONSOLIDATED across several
+// POs (poNumbers has many entries), and a line carries only its jobId — so we must attribute each line to
+// the PO(s) its job belongs to and count a line for `poNumber` only when its job serves that PO.
+// (Summing every line of any challan that merely CONTAINS this PO over-credited it with the other POs'
+// units — a consolidated 5-PO challan made a makeup job look fully dispatched and vanish from dispatch.)
 export async function dispatchedToPo(orgId: string, poNumber: string, clientGstin: string): Promise<Map<string, number>> {
   const challans = await Challan.find({ orgId, clientGstin, poNumbers: poNumber, status: { $in: DISPATCHED } }).select('lines').lean()
+  const jobIds = [...new Set(challans.flatMap(c => (c.lines as any[]).map(l => String(l.jobId))))]
+  const jobs = jobIds.length ? await ProductionJob.find({ orgId, _id: { $in: jobIds } }).select('poNumber sourceAllocations').lean() : []
+  const servesPo = new Set<string>()
+  for (const j of jobs) {
+    const allocs = (j.sourceAllocations as any[]) ?? []
+    const pos = allocs.length ? allocs.map(a => a.poNumber) : [(j as any).poNumber]
+    if (pos.includes(poNumber)) servesPo.add(String(j._id))
+  }
   const m = new Map<string, number>()
-  for (const c of challans) for (const l of (c.lines as any[])) m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
+  for (const c of challans) for (const l of (c.lines as any[])) {
+    if (!servesPo.has(String(l.jobId))) continue
+    m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
+  }
   return m
 }
 
