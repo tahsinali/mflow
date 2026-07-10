@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getStock, addAdjustment, getFlags, resolveFlag, type StockResponse, type StockFlag } from './api'
-import { getRawStock } from '../rawmaterials/api'
-import type { RawMaterialStock } from '../rawmaterials/api'
+import { getRawStock, getLots, adjustLot } from '../rawmaterials/api'
+import type { RawMaterialStock, GrainLot } from '../rawmaterials/api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
 import { toCsv, downloadCsv, csvStamp, kg2, CsvButton } from '../lib/csv'
 
@@ -10,6 +10,9 @@ export default function StockView() {
   const [flags, setFlags] = useState<StockFlag[]>([])
   // Purchased intermediate materials (additives + non-grain 'other'), lot-based on-hand.
   const [mats, setMats] = useState<RawMaterialStock[]>([])
+  const [matLots, setMatLots] = useState<GrainLot[]>([])
+  const [matAdj, setMatAdj] = useState({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
+  const [matErr, setMatErr] = useState<string | null>(null)
   const [variety, setVariety] = useState('')
   const [delta, setDelta] = useState('')
   const [reason, setReason] = useState<string>('found_stock')
@@ -21,6 +24,7 @@ export default function StockView() {
     try { setData(await getStock()) }
     catch { setLoadErr("Couldn't load stock — check your access (Intermediate-Goods stock needs a manager or inventory role) or the connection."); return }
     try { setMats((await getRawStock('exclude=grain')).items) } catch { /* ignore */ }
+    try { setMatLots((await getLots('open', 'exclude=grain')).items) } catch { /* ignore */ }
     try { setFlags(await getFlags()) } catch { /* ignore */ }
   }
   useEffect(() => { load() }, [])
@@ -33,6 +37,15 @@ export default function StockView() {
     if (!variety || !Number.isFinite(d) || d === 0) { setErr('Pick a variety and a non-zero kg.'); return }
     try { await addAdjustment(variety, d, reason); setDelta(''); await load() }
     catch { setErr("Couldn't save — check your permissions.") }
+  }
+
+  // Lot-based adjustment for purchased intermediate materials (additives + 'other'), mirroring raw.
+  const submitMatAdj = async () => {
+    setMatErr(null)
+    const d = Number(matAdj.delta)
+    if (!matAdj.lotId || !Number.isFinite(d) || d === 0) { setMatErr('Pick a lot and a non-zero ± qty.'); return }
+    try { await adjustLot(matAdj.lotId, d, matAdj.reason); setMatAdj({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key }); await load() }
+    catch { setMatErr("Couldn't save — check your permissions.") }
   }
 
   const exportCsv = () => {
@@ -93,6 +106,29 @@ export default function StockView() {
         </div>
       ))}
 
+      {matLots.length > 0 && (
+        <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+          <p className="font-semibold text-sm">Adjust material stock (physical count)</p>
+          <select value={matAdj.lotId} onChange={e => setMatAdj(a => ({ ...a, lotId: e.target.value }))}
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <option value="">Select lot…</option>
+            {matLots.map(l => (
+              <option key={l._id} value={l.lotId}>{l.materialName} · {l.lotId} (rem {Math.round(l.remaining)})</option>
+            ))}
+          </select>
+          <div className="flex gap-2">
+            <input type="number" value={matAdj.delta} onChange={e => setMatAdj(a => ({ ...a, delta: e.target.value }))}
+              placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            <select value={matAdj.reason} onChange={e => setMatAdj(a => ({ ...a, reason: e.target.value }))}
+              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
+            </select>
+          </div>
+          {matErr && <p className="text-xs text-red-600">{matErr}</p>}
+          <button onClick={submitMatAdj} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Record adjustment</button>
+        </div>
+      )}
+
       <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide pt-1">Milled flour (produced)</p>
       {varieties.length === 0 && <p className="text-sm text-gray-400">No milled flour in stock yet.</p>}
 
@@ -133,7 +169,7 @@ export default function StockView() {
       })}
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="font-semibold text-sm">Adjust stock (physical count)</p>
+        <p className="font-semibold text-sm">Adjust milled flour (physical count)</p>
         <select value={variety} onChange={e => setVariety(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
           <option value="">Select variety…</option>
           {varieties.map(v => <option key={v} value={v}>{v}</option>)}
