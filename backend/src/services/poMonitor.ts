@@ -45,8 +45,8 @@ export function classifyPoRisk(tasks: TaskLite[], now: Date = new Date(), ctx: P
   //    Escalate against the dispatch deadline so a past-due, unfulfilled PO can't read as "on track".
   const active = (ctx.jobs ?? []).filter(j => j.status !== 'cancelled')
   const owesMakeup = active.some(j => (Number(j.shortfallUnits) || 0) > 0 && !j.remainderJobId)
-  const undispatched = active.some(j => (Number(j.packedUnits) || 0) > 0 && j.dispatchState !== 'dispatched')
-  if (owesMakeup || undispatched) {
+  const notShipped = active.some(j => j.dispatchState !== 'dispatched') // still-owed units: in production, packed-but-unshipped, or short
+  if (owesMakeup || notShipped) {
     const sot = startOfTodayIST(now).getTime()
     const dd = ctx.dispatchTargetDate ? new Date(ctx.dispatchTargetDate).getTime() : null
     if (dd != null && dd < sot) level = worst(level, 'behind')                              // past dispatch date, still owed
@@ -91,6 +91,9 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
   for (const po of pos) {
     const jobIds = (po.get('createdJobIds') as any[]) ?? []
     const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status shortId targetUnits packedUnits shortfallUnits remainderJobId dispatchState clientSku product packSizeGrams') : []
+    // Skip a dead run: a 'created' PO whose jobs were ALL cancelled (e.g. a superseded duplicate) isn't
+    // live production — showing it on the tracker (green, past-due) is just noise.
+    if (jobIds.length > 0 && jobs.every(j => j.get('status') === 'cancelled')) continue
     // SKU short label (e.g. "NOICE Sharbati") for the tracker, preferred over the bare grain variety.
     const skus = [...new Set(jobs.map(j => j.get('clientSku') as string).filter(Boolean))]
     const skuMaps = skus.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel') : []

@@ -23,6 +23,13 @@ test('po-monitor: classifyTask, classifyPoRisk, stateSignature', () => {
   const allDone = [{ status: 'done', dueDate: new Date(sot - day) }]
   const shortJob = { status: 'completed', packedUnits: 10, shortfallUnits: 305, dispatchState: 'not_dispatched' }
   const shippedJob = { status: 'dispatched', packedUnits: 39, shortfallUnits: 0, dispatchState: 'dispatched' }
+  const inProduction = { status: 'in_progress', packedUnits: 0, shortfallUnits: 0, dispatchState: 'not_dispatched' }
+
+  // Past dispatch date + a job still in production (nothing packed yet, nothing shipped) → behind, even
+  // if its tasks carry no due date (the schedule signal alone would miss it).
+  assert.equal(
+    classifyPoRisk([], now, { dispatchTargetDate: new Date(sot - 5 * day), jobs: [inProduction] }), 'behind',
+    'past deadline, still in production, nothing shipped → behind')
 
   // Past dispatch deadline + still-undispatched quantity → behind, even though all tasks are done.
   assert.equal(

@@ -377,9 +377,11 @@ router.get('/all', requireAuth, async (_req, res) => {
   // Floor-facing SKU label per clientSku (same source as the PO tracker), so cards read "Sharb 1kg"
   // rather than the bare product/grain.
   const skus = [...new Set(tasks.map(t => (t.jobId as any)?.clientSku as string).filter(Boolean))]
-  const skuMaps = skus.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel').lean() : []
+  const skuMaps = skus.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel productLabel').lean() : []
   const labelBySku = new Map<string, string>()
-  for (const m of skuMaps) { if (m.shortLabel) labelBySku.set(m.clientSku as string, m.shortLabel as string) }
+  // Prefer the short floor label; fall back to the (required) full productLabel so the SKU name always
+  // shows — e.g. "Sharbati 1kg Pouch" — rather than the bare product.
+  for (const m of skuMaps) { const l = (m.shortLabel || m.productLabel) as string | undefined; if (l) labelBySku.set(m.clientSku as string, l) }
   // Client roster present in the current task set — keyed by GSTIN (the de-facto client key), for the filter.
   const clientByGstin = new Map<string, string>()
   for (const t of tasks) {
