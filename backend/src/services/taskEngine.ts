@@ -725,6 +725,27 @@ export async function releaseMergedRun(leadTaskId: string, userId: string, orgId
   }
 }
 
+// Manager force-release of a WHOLE consolidated run (any owner) — same as releaseMergedRun but not
+// scoped to the caller. Releases every in-progress task of the lead's type + variety back to the pool.
+export async function forceReleaseMergedRun(leadTaskId: string, orgId: string) {
+  const lead = await Task.findById(leadTaskId)
+  if (!lead) throw new Error('Lead task not found')
+  const leadJob = await ProductionJob.findById(lead.jobId)
+  const variety = leadJob?.get('grainVariety') as string | undefined
+  if (!variety) throw new Error('Lead job has no variety')
+  const now = new Date()
+  const jobs = await ProductionJob.find({ orgId, grainVariety: variety }).select('_id')
+  let released = 0
+  for (const j of jobs) {
+    const r = await Task.findOneAndUpdate(
+      { orgId, jobId: j._id, taskType: lead.taskType, status: 'in_progress' } as any,
+      { $set: { status: 'ready', readyAt: now, releasedAt: now }, $unset: { assignedTo: '', assignedToName: '', startedAt: '' } },
+    )
+    if (r) released++
+  }
+  return released
+}
+
 // Per-task reopen body shared by reopenTask and the merged-run fan-out: re-checks that no
 // dependent has started, atomically transitions the (still-`done`) task back to `in_progress`,
 // re-locks the `ready` dependents this completion had unlocked, and writes the reopen audit.

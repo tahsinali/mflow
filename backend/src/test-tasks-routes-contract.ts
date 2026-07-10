@@ -204,4 +204,38 @@ describe('All Tasks — manager assign / release', () => {
     const res = await as(millerA).post(`/api/tasks/${t._id}/force-release`)
     expect(res.status).toBe(403)
   })
+
+  it('manager assigns a whole mill RUN — lead + same-variety sibling both claimed', async () => {
+    await User.create({ orgId: ORG_A, firebaseUid: 'run-miller', email: 'rm@x.com', displayName: 'Run Miller', roles: ['miller'] })
+    const jobA = await makeJob(ORG_A, { grainVariety: 'jowar' })
+    const jobB = await makeJob(ORG_A, { grainVariety: 'jowar' })
+    const lead = await makeTask(ORG_A, { jobId: jobA._id, taskType: 'miller_milling' })
+    const sib = await makeTask(ORG_A, { jobId: jobB._id, taskType: 'miller_milling' })
+    const res = await as(pmA).post(`/api/tasks/${lead._id}/assign-run`).send({ uid: 'run-miller' })
+    expect(res.status).toBe(200)
+    expect((await Task.findById(lead._id).lean())!.assignedTo).toBe('run-miller')
+    expect((await Task.findById(sib._id).lean())!.assignedTo).toBe('run-miller')  // sibling claimed too
+  })
+
+  it('manager force-releases a whole mill RUN (any owner) → all back to ready', async () => {
+    const jobA = await makeJob(ORG_A, { grainVariety: 'bajra' })
+    const jobB = await makeJob(ORG_A, { grainVariety: 'bajra' })
+    const lead = await makeTask(ORG_A, { jobId: jobA._id, taskType: 'miller_milling', status: 'in_progress', assignedTo: 'x', assignedToName: 'X' })
+    const sib = await makeTask(ORG_A, { jobId: jobB._id, taskType: 'miller_milling', status: 'in_progress', assignedTo: 'x', assignedToName: 'X' })
+    const res = await as(omA).post(`/api/tasks/${lead._id}/force-release-run`)
+    expect(res.status).toBe(200)
+    expect((await Task.findById(lead._id).lean())!.status).toBe('ready')
+    expect((await Task.findById(sib._id).lean())!.status).toBe('ready')
+  })
+
+  it('eligibleUids on /all is scoped to role-matching workers — no leakage of other roles', async () => {
+    await User.create({ orgId: ORG_A, firebaseUid: 'elig-miller', email: 'em@x.com', displayName: 'Elig Miller', roles: ['miller'] })
+    await User.create({ orgId: ORG_A, firebaseUid: 'elig-packer', email: 'ep@x.com', displayName: 'Elig Packer', roles: ['packer'] })
+    const t = await makeTask(ORG_A, { roleRequired: 'miller' }) // no skill-gated type → role match only
+    const res = await as(pmA).get('/api/tasks/all')
+    expect(res.status).toBe(200)
+    const row = (res.body.tasks as any[]).find(x => x._id === String(t._id))
+    expect(row.eligibleUids).toContain('elig-miller')
+    expect(row.eligibleUids).not.toContain('elig-packer')
+  })
 })

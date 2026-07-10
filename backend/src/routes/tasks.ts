@@ -3,7 +3,7 @@ import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import User from '../models/User'
-import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun, startMergedRun, releaseMergedRun } from '../services/taskEngine'
+import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun, startMergedRun, releaseMergedRun, forceReleaseMergedRun } from '../services/taskEngine'
 import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask, evaluateBlend } from '../services/availability'
@@ -372,18 +372,24 @@ router.get('/all', requireAuth, async (_req, res) => {
     Task.find({ orgId, status: { $in: ['ready', 'in_progress'] } })
       .populate('jobId', 'shortId product grainVariety deliveryDeadline status')
       .sort({ taskType: 1, createdAt: 1 }).lean(),
-    User.find({ orgId, isActive: { $ne: false } }).select('firebaseUid displayName roles').sort({ displayName: 1 }).lean(),
+    User.find({ orgId, isActive: { $ne: false } }).select('firebaseUid displayName roles skills').sort({ displayName: 1 }).lean(),
   ])
+  const roster = users.map(u => ({ uid: u.firebaseUid as string, displayName: u.displayName as string, roles: (u.roles as string[]) ?? [], skills: (u.skills as string[]) ?? [] }))
+  // Eligible for a task = the worker's role covers it AND (no skill gate, or they hold the skill) — the
+  // same rule that governs whether the worker would see/do the task on their own queue. No fallback.
+  const eligibleFor = (taskType: string, roleRequired: string, fillMethod?: 'machine' | 'manual') =>
+    roster.filter(w => w.roles.includes(roleRequired) && (!TASK_TYPE_SKILLS[taskType] || skillMatchesTask(w.skills, { taskType, fillMethod }))).map(w => w.uid)
   res.json({
     tasks: tasks.map(t => {
       const j = t.jobId as any
       return {
         _id: String(t._id), taskType: t.taskType, roleRequired: t.roleRequired, status: t.status,
         assignedTo: (t as any).assignedTo ?? null, assignedToName: (t as any).assignedToName ?? null,
+        eligibleUids: eligibleFor(t.taskType as string, t.roleRequired as string, (t as any).fillMethod),
         job: j ? { shortId: j.shortId ?? null, product: j.product ?? null, grainVariety: j.grainVariety ?? null, deliveryDeadline: j.deliveryDeadline ?? null } : null,
       }
     }),
-    workers: users.map(u => ({ uid: u.firebaseUid as string, displayName: u.displayName as string, roles: (u.roles as string[]) ?? [] })),
+    workers: roster.map(w => ({ uid: w.uid, displayName: w.displayName, roles: w.roles })),
   })
 })
 
@@ -413,6 +419,34 @@ router.post('/:id/force-release', requireAuth, async (req, res) => {
   )
   if (!t) return res.status(409).json({ error: 'not_releasable' })
   res.json({ ok: true })
+})
+
+// Assign a WHOLE consolidated mill/sieve run to a worker (manager override). startMergedRun claims the
+// lead + all same-variety ready siblings of that task type.
+router.post('/:id/assign-run', requireAuth, async (req, res) => {
+  if (!isMgr(res)) return res.status(403).json({ error: 'forbidden' })
+  const uid = String(req.body?.uid || '')
+  if (!uid) return res.status(400).json({ error: 'uid_required' })
+  const worker = await User.findOne({ orgId: res.locals.orgId, firebaseUid: uid }).select('displayName').lean()
+  if (!worker) return res.status(400).json({ error: 'unknown_worker' })
+  try {
+    await startMergedRun(req.params.id as string, uid, (worker.displayName as string) || '', res.locals.orgId)
+    res.json({ ok: true })
+  } catch {
+    return res.status(409).json({ error: 'not_assignable' })
+  }
+})
+
+// Force-release a WHOLE consolidated mill/sieve run back to the pool (manager override, any owner).
+router.post('/:id/force-release-run', requireAuth, async (req, res) => {
+  if (!isMgr(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const released = await forceReleaseMergedRun(req.params.id as string, res.locals.orgId)
+    if (released === 0) return res.status(409).json({ error: 'not_releasable' })
+    res.json({ ok: true, released })
+  } catch {
+    return res.status(400).json({ error: 'release_run_failed' })
+  }
 })
 
 export default router
