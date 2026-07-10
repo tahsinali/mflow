@@ -100,7 +100,9 @@ router.patch('/:id/active', requireAuth, async (req, res) => {
   try {
     await getAuth().updateUser(user.get('firebaseUid'), { disabled: !isActive })
     if (!isActive) await getAuth().revokeRefreshTokens(user.get('firebaseUid'))
-    user.set('isActive', isActive); await user.save()
+    // Atomic $set so a status toggle never re-validates the whole doc — a legacy field (e.g. a retired
+    // role left on an old account) must not block activate/deactivate.
+    await User.updateOne({ _id: user._id }, { $set: { isActive } })
     res.json({ id: String(user._id), isActive })
   } catch (err) {
     console.error('[users PATCH active]', err)
