@@ -8,7 +8,7 @@ import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { applyReceipt } from '../services/materials'
 import { recordWhiteLabelReceipt } from '../services/finishedGoods'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp } from '../services/materialPoLifecycle'
 
 // Purchase-order flow for WHITE-LABEL goods — outsourced finished goods we buy in from a supplier
 // and receive directly into FG stock. PO lines reference ClientSkuMapping (outsourced SKUs). The PDF
@@ -137,6 +137,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       const rc = valid.find((v: { index: number }) => v.index === i)
       if (rc?.cost != null) l.unitCost = rc.cost
     })
+    po.set(receiptStamp(res))
     po.set('status', applied.status)
     await po.save()
     res.json({ status: applied.status })

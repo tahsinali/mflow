@@ -34,6 +34,8 @@ export interface Po {
   createdByName?: string
   approvedByName?: string
   approvedAt?: string
+  receivedByName?: string
+  receivedAt?: string
 }
 export interface PoItem {
   id: string; name: string
@@ -581,6 +583,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
             <p className="text-[11px] text-gray-400">
               {po.createdByName ? `Raised by ${po.createdByName}` : 'Raised'}
               {po.approvedByName && po.approvedAt ? ` · Approved by ${po.approvedByName} on ${fmtDate(po.approvedAt)}` : ''}
+              {po.receivedByName && po.receivedAt ? ` · Received by ${po.receivedByName} on ${fmtDate(po.receivedAt)}` : ''}
               {po.status === 'pending_approval' ? ' · Awaiting manager approval' : ''}
             </p>
 

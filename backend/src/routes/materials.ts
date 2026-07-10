@@ -12,7 +12,7 @@ import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggest
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp } from '../services/materialPoLifecycle'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -582,6 +582,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       l.qtyReceived = result.lines[i].qtyReceived
       if (costByIdx[i] != null) l.unitCost = costByIdx[i]
     })
+    po.set(receiptStamp(res))
     po.set('status', result.status)
     await po.save()
     res.json({ status: result.status })

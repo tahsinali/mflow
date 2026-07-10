@@ -69,6 +69,12 @@ function approvalStamp(res: Response) {
   return { status: 'approved', approvedBy: res.locals.uid, approvedByName: res.locals.displayName || '', approvedAt: new Date() }
 }
 
+// The receipt stamp written on every goods receipt (records the latest receiver). Shared by all four
+// PO-kind receive routes.
+export function receiptStamp(res: Response) {
+  return { receivedBy: res.locals.uid, receivedByName: res.locals.displayName || '', receivedAt: new Date() }
+}
+
 // Submit a draft. Approver ⇒ straight to approved (stamps the approval trail). Non-approver ⇒
 // pending_approval, and the route relays PENDING_APPROVAL_MESSAGE. Returns a discriminated result.
 export async function submitPoByKind(res: Response, kind: string, id: string | string[]) {

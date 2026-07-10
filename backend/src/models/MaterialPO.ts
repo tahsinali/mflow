@@ -31,6 +31,10 @@ const MaterialPOSchema = new mongoose.Schema({
   approvedBy: { type: String },
   approvedByName: { type: String },
   approvedAt: { type: Date },
+  // Who last recorded a goods receipt against this PO (updated on each receive, incl. partials).
+  receivedBy: { type: String },
+  receivedByName: { type: String },
+  receivedAt: { type: Date },
   pdfGeneratedAt: { type: Date },
 }, { timestamps: true })
 

@@ -13,7 +13,7 @@ import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/m
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp } from '../services/materialPoLifecycle'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -336,9 +336,9 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const fresh = await MaterialPO.findOne({ _id: po._id, orgId })
     if (fresh) {
       const fl = fresh.get('lines') as any[]
-      let dirty = false
-      for (const r of valid) if (r.cost != null && fl[r.index]) { fl[r.index].unitCost = r.cost; dirty = true }
-      if (dirty) await fresh.save()
+      for (const r of valid) if (r.cost != null && fl[r.index]) fl[r.index].unitCost = r.cost
+      fresh.set(receiptStamp(res))
+      await fresh.save()
     }
     res.json({ status: fresh ? fresh.get('status') : undefined })
   } catch (err: any) {
