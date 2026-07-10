@@ -2,8 +2,12 @@ import { Router } from 'express'
 import Organization from '../models/Organization'
 import StockAdjustment from '../models/StockAdjustment'
 import StockFlag from '../models/StockFlag'
+import RawMaterial from '../models/RawMaterial'
+import RawMaterialLedger from '../models/RawMaterialLedger'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
+import { computeOnHandByMaterial } from '../services/rawStock'
+import { evaluateStatus } from '../services/materials'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 
 const router = Router()
@@ -48,10 +52,26 @@ router.get('/alerts', requireAuth, async (_req, res) => {
     const horizonDays = (org?.get('settings')?.stockHorizonDays as number) ?? 3
     const stock = await computeStock(res.locals.orgId)
     const projection = await projectShortfall(res.locals.orgId, stock, horizonDays)
-    const alerts = Object.keys(projection)
+    // Milled flour projected short within the horizon → "produce more".
+    const flour = Object.keys(projection)
       .filter(v => projection[v].shortfallDay)
       .map(v => ({ grainVariety: v, shortfallDay: projection[v].shortfallDay, onHand: projection[v].onHand }))
-    res.json(alerts)
+
+    // Purchased materials (raw grain, repack, additive) at/below their red threshold → "reorder".
+    const [mats, deltas] = await Promise.all([
+      RawMaterial.find({ orgId: res.locals.orgId, active: true }).select('name category amberThreshold redThreshold unit').lean(),
+      RawMaterialLedger.find({ orgId: res.locals.orgId }).select('rawMaterialId delta').lean(),
+    ])
+    const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
+    const materials = mats
+      .map(m => {
+        const oh = onHand[String(m._id)] ?? 0
+        return { name: m.name as string, category: (m.category as string) ?? 'other', unit: (m.unit as string) ?? 'kg', onHand: oh, status: evaluateStatus(oh, m.amberThreshold as number, m.redThreshold as number) }
+      })
+      .filter(m => m.status === 'red' || m.status === 'out')
+      .sort((a, b) => a.onHand - b.onHand)
+
+    res.json({ flour, materials })
   } catch (err) {
     console.error('[stock alerts]', err)
     res.status(400).json({ error: 'stock_failed' })

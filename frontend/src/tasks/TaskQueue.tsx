@@ -141,6 +141,7 @@ export default function TaskQueue() {
   // ---- categorize ----
   const isMiller = !!user?.roles.includes('miller')
   const isSiever = !!user?.roles.includes('siever')
+  const isPacker = !!user?.roles.includes('packer')
   const millTasks = isMiller ? tasks.filter(t => MILL_TYPES.has(t.taskType)) : []
   const sieveTasks = isSiever ? tasks.filter(t => SIEVE_TYPES.has(t.taskType)) : []
   const consolidatedIds = new Set([...millTasks, ...sieveTasks].map(t => t._id))
@@ -228,7 +229,7 @@ export default function TaskQueue() {
     <div>
       <MillStatusBar />
       <MillCheckWatcher />
-      {isRunUser && <LowStockBanner />}
+      {(isRunUser || isPacker) && <LowStockBanner />}
 
       <div className="p-4 space-y-3">
         <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">

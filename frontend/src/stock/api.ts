@@ -15,7 +15,9 @@ export const addAdjustment = (grainVariety: string, deltaKg: number, reason: str
 // Floor: per-variety on-hand + low-stock alerts.
 export const getOnHand = () => apiGet<Record<string, number>>('/stock/on-hand')
 export interface StockAlert { grainVariety: string; shortfallDay: string | null; onHand: number }
-export const getAlerts = () => apiGet<StockAlert[]>('/stock/alerts')
+export interface MaterialAlert { name: string; category: string; unit: string; onHand: number; status: string }
+export interface AlertsResponse { flour: StockAlert[]; materials: MaterialAlert[] }
+export const getAlerts = () => apiGet<AlertsResponse>('/stock/alerts')
 
 // Declared-empty cross-check (packer) + supervisor flag resolution.
 export const declareEmpty = (grainVariety: string) =>
