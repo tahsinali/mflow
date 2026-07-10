@@ -40,11 +40,16 @@ function VarietyKeyPicker({ value, onChange, keys }: { value: string; onChange: 
   )
 }
 
-export default function RawMaterialsConfigPage() {
+export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw' | 'intermediate' }) {
+  const isInt = scope === 'intermediate'
+  // Additives live under Intermediate Goods now; grain/other under Raw. Same page, filtered by scope.
+  const catFilter = isInt ? 'category=additive' : 'exclude=additive'
+  const noun = isInt ? 'material' : 'raw material'
+  const CAT_OPTIONS = isInt ? (['additive'] as const) : (['grain', 'other'] as const)
   const [items, setItems] = useState<RawMaterial[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [productKeys, setProductKeys] = useState<string[]>([])
-  const [form, setForm] = useState({ ...EMPTY })
+  const [form, setForm] = useState({ ...EMPTY, category: (isInt ? 'additive' : 'grain') as typeof CATEGORIES[number] })
   const [err, setErr] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
@@ -52,7 +57,7 @@ export default function RawMaterialsConfigPage() {
 
   const load = async () => {
     const [r, v, p] = await Promise.all([
-      apiGet<{ items: RawMaterial[] }>('/raw-materials'),
+      apiGet<{ items: RawMaterial[] }>(`/raw-materials?${catFilter}`),
       apiGet<{ vendors: Vendor[] }>('/materials/vendors'),
       apiGet<{ productKey: string }[]>('/product-config'),
     ])
@@ -120,11 +125,11 @@ export default function RawMaterialsConfigPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <h1 className="font-semibold text-gray-900">Raw Materials Config</h1>
+      <h1 className="font-semibold text-gray-900">{isInt ? 'Intermediate Goods — Materials' : 'Raw Materials Config'}</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="font-semibold text-sm">Add raw material</p>
+        <p className="font-semibold text-sm">Add {noun}</p>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-gray-500">Name
             <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
@@ -137,7 +142,7 @@ export default function RawMaterialsConfigPage() {
           <label className="text-xs text-gray-500">Category
             <select value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value as typeof CATEGORIES[number] }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+              {CAT_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
             </select></label>
           <label className="text-xs text-gray-500">Unit
             <input value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
@@ -172,12 +177,12 @@ export default function RawMaterialsConfigPage() {
         {err && <p className="text-xs text-red-600">{err}</p>}
         <button onClick={add} disabled={saving}
           className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
-          {saving ? 'Saving…' : 'Add raw material'}</button>
+          {saving ? 'Saving…' : `Add ${noun}`}</button>
       </div>
 
       {items.length > 0 && (
         <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-500">Configured raw materials</p>
+          <p className="text-xs font-medium text-gray-500">Configured {isInt ? 'materials' : 'raw materials'}</p>
           {items.map(m => (
             <div key={m._id} className="py-2 border-t first:border-t-0">
               {editing === m._id ? (
@@ -192,7 +197,7 @@ export default function RawMaterialsConfigPage() {
                     <label className="text-xs text-gray-500">Category
                       <select value={editForm.category ?? 'grain'} onChange={e => setEditForm(f => ({ ...f, category: e.target.value }))}
                         className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm">
-                        {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                        {CAT_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
                       </select></label>
                     <label className="text-xs text-gray-500 col-span-2">Unit
                       <input value={editForm.unit ?? ''} onChange={e => setEditForm(f => ({ ...f, unit: e.target.value }))}

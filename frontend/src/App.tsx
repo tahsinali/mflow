@@ -94,6 +94,7 @@ export default function App() {
             <Route path="/finished-goods" element={<FinishedGoodsStockPage />} />
             <Route path="/finished-goods/value" element={<FinishedGoodsValuePage />} />
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />
+            <Route path="/intermediate-materials/config" element={<RawMaterialsConfigPage scope="intermediate" />} />
             <Route path="/raw-materials/invoices" element={<VendorInvoiceUploadPage />} />
             <Route path="/raw-materials/invoices/review/:id" element={<VendorInvoiceReviewPage />} />
             <Route path="/materials/invoices" element={<PackingInvoiceUploadPage />} />
