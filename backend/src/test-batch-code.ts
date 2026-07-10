@@ -40,6 +40,13 @@ test('millStoryProductCode resolves case/space-insensitively; unmapped -> null',
   assert.equal(millStoryProductCode('2X Protein Atta'), '2XP')
   assert.equal(millStoryProductCode('Nonexistent Product'), null)
   assert.equal(millStoryProductCode(null), null)
+  // Resolvable by grain variety (the batch-suggestion route tries grainVariety first) — regression for
+  // jowar (map had only 'jowar flour') and khapli (map key was misspelled 'khapali').
+  assert.equal(millStoryProductCode('jowar'), 'JWR')
+  assert.equal(millStoryProductCode('khapli'), 'KHP')
+  // Composite-product variety slugs (grainVariety) resolve to their existing codes.
+  assert.equal(millStoryProductCode('2xProteinAtta'), '2XP')
+  assert.equal(millStoryProductCode('Sp_Moong_Chilla'), 'SMC')
 })
 
 test('suggestBatchCode: NOICE (packing date) + Mill Story (milling date) both compose; blanks -> null', () => {

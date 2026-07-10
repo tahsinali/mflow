@@ -43,11 +43,15 @@ export function millStoryBatchCode(d: BatchDate, productCode: string): string {
 // Approved 3-letter Mill Story product codes (verified from the "Mill Story Batch Code Format" doc).
 // Keyed by lowercased product name. Pack-size-agnostic — one code per product.
 export const MILL_STORY_PRODUCT_CODES: Record<string, string> = {
-  'sabudana': 'SBD', 'jowar flour': 'JWR', 'sharbati': 'SHB', 'whole wheat kesar': 'WWK',
+  // Keyed by grain variety (resolved first) AND common product names — the batch-suggestion route tries
+  // grainVariety, then product. 'jowar'/'khapli' are the variety keys; 'khapli' fixes the old 'khapali' typo.
+  'sabudana': 'SBD', 'jowar': 'JWR', 'jowar flour': 'JWR', 'sharbati': 'SHB', 'whole wheat kesar': 'WWK',
   'ragi': 'RGI', '2x protein atta': '2XP', 'sattu': 'STU', 'chocolate buckwheat pancake': 'CBP',
-  'khapali': 'KHP', 'vanilla multigrain pancake': 'VMP', 'rajgira': 'RJR', 'banana millet pancake': 'BMP',
+  'khapli': 'KHP', 'vanilla multigrain pancake': 'VMP', 'rajgira': 'RJR', 'banana millet pancake': 'BMP',
   'multigrain': 'MGN', 'besan': 'BSN', 'low gi multigrain': 'LGI', 'makhana': 'MKH',
   'sprouted ragi': 'SRG', 'turmeric powder': 'TUP', 'sprouted moong chilla mix': 'SMC', 'cumin powder': 'CUP',
+  // Variety-slug aliases so grainVariety resolves for composite products whose slug != the product name.
+  '2xproteinatta': '2XP', 'sp_moong_chilla': 'SMC',
   'thalipeeth mix': 'THP', 'coriander powder': 'COP', 'singhara atta': 'SGR', 'kashmiri chilli powder': 'KCP',
   'kuttu atta': 'KTU', 'guntur chilli powder': 'GCP', 'lokwan atta': 'LKW', 'garam masala': 'GMM',
   'maize atta': 'MZE',
