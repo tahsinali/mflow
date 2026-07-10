@@ -148,6 +148,7 @@ export const NAV: NavSectionDef[] = [
     section: 'Setup',
     entries: [
       { label: 'Users & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager'] },
+      { label: 'Vendors', path: '/vendors', icon: Building2, roles: ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager'] },
       { label: 'Company Profile', path: '/company', icon: Building2, roles: ['plant_manager'] },
       { label: 'Company Admin', path: '/admin', icon: Wrench, roles: ['plant_manager'] },
     ],

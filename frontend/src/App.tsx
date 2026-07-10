@@ -30,6 +30,7 @@ import FinishedGoodsStockPage from './finishedgoods/FinishedGoodsStockPage'
 import FinishedGoodsValuePage from './finishedgoods/FinishedGoodsValuePage'
 import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
+import VendorsPage from './vendors/VendorsPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
 import CreateChallanPage from './challans/CreateChallanPage'
 import DispatchReviewPage from './challans/DispatchReviewPage'
@@ -73,6 +74,7 @@ export default function App() {
             <Route path="/config" element={<Navigate to="/intermediate-goods/config" replace />} />
             <Route path="/admin" element={<SystemAdminPage />} />
             <Route path="/admin/users" element={<UsersAdminPage />} />
+            <Route path="/vendors" element={<VendorsPage />} />
             <Route path="/stock" element={<StockView />} />
             <Route path="/jobs/new" element={<CreateJobPage />} />
             <Route path="/jobs/held" element={<HeldJobsPage />} />

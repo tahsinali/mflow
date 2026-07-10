@@ -52,13 +52,6 @@ const EMPTY_MATERIAL = {
   unitCost: 0,
 }
 
-const EMPTY_VENDOR = {
-  name: '',
-  address: '',
-  gstin: '',
-  contact: '',
-}
-
 export default function MaterialsConfigPage() {
   const [materials, setMaterials] = useState<Material[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
@@ -74,10 +67,6 @@ export default function MaterialsConfigPage() {
   const [editErr, setEditErr] = useState<string | null>(null)
   const [editSaving, setEditSaving] = useState(false)
 
-  // Add vendor form
-  const [vendorForm, setVendorForm] = useState({ ...EMPTY_VENDOR })
-  const [vendorErr, setVendorErr] = useState<string | null>(null)
-  const [vendorSaving, setVendorSaving] = useState(false)
 
   const load = async () => {
     const [matRes, venRes] = await Promise.all([
@@ -176,26 +165,6 @@ export default function MaterialsConfigPage() {
       setEditErr(e instanceof Error ? e.message : 'Failed to delete material.')
     } finally {
       setEditSaving(false)
-    }
-  }
-
-  const addVendor = async () => {
-    setVendorErr(null)
-    if (!vendorForm.name.trim()) { setVendorErr('Vendor name is required.'); return }
-    setVendorSaving(true)
-    try {
-      await apiPost('/materials/vendors', {
-        name: vendorForm.name.trim(),
-        address: vendorForm.address.trim() || undefined,
-        gstin: vendorForm.gstin.trim() || undefined,
-        contact: vendorForm.contact.trim() || undefined,
-      })
-      setVendorForm({ ...EMPTY_VENDOR })
-      await load()
-    } catch (e: unknown) {
-      setVendorErr(e instanceof Error ? e.message : 'Failed to save vendor.')
-    } finally {
-      setVendorSaving(false)
     }
   }
 
@@ -475,59 +444,6 @@ export default function MaterialsConfigPage() {
         <p className="text-sm text-gray-400">No materials yet.</p>
       )}
 
-      {/* ── Add vendor ── */}
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="font-semibold text-sm">Add vendor</p>
-        <label className="text-xs text-gray-500 block">Vendor name
-          <input
-            value={vendorForm.name}
-            onChange={e => setVendorForm(f => ({ ...f, name: e.target.value }))}
-            placeholder="e.g. Rainier Foods"
-            className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
-          />
-        </label>
-        <label className="text-xs text-gray-500 block">Address <span className="text-gray-400">(optional)</span>
-          <input
-            value={vendorForm.address}
-            onChange={e => setVendorForm(f => ({ ...f, address: e.target.value }))}
-            className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
-          />
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">GSTIN <span className="text-gray-400">(optional)</span>
-            <input
-              value={vendorForm.gstin}
-              onChange={e => setVendorForm(f => ({ ...f, gstin: e.target.value }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
-            />
-          </label>
-          <label className="text-xs text-gray-500">Contact <span className="text-gray-400">(optional)</span>
-            <input
-              value={vendorForm.contact}
-              onChange={e => setVendorForm(f => ({ ...f, contact: e.target.value }))}
-              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
-            />
-          </label>
-        </div>
-        {vendorErr && <p className="text-xs text-red-600">{vendorErr}</p>}
-        <button
-          onClick={addVendor}
-          disabled={vendorSaving}
-          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40"
-        >
-          {vendorSaving ? 'Saving…' : 'Add vendor'}
-        </button>
-      </div>
-
-      {/* ── Vendor list ── */}
-      {vendors.length > 0 && (
-        <div className="bg-white rounded-lg p-4 shadow-sm">
-          <p className="text-xs font-medium text-gray-500 mb-2">Vendors ({vendors.length})</p>
-          {vendors.map(v => (
-            <div key={v._id} className="py-1.5 border-t first:border-t-0 text-sm text-gray-700">{v.name}</div>
-          ))}
-        </div>
-      )}
     </div>
   )
 }
