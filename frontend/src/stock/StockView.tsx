@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react'
 import { getStock, addAdjustment, getFlags, resolveFlag, type StockResponse, type StockFlag } from './api'
+import { getRawStock } from '../rawmaterials/api'
+import type { RawMaterialStock } from '../rawmaterials/api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
 import { toCsv, downloadCsv, csvStamp, kg2, CsvButton } from '../lib/csv'
 
 export default function StockView() {
   const [data, setData] = useState<StockResponse | null>(null)
   const [flags, setFlags] = useState<StockFlag[]>([])
+  // Purchased intermediate materials (additives + non-grain 'other'), lot-based on-hand.
+  const [mats, setMats] = useState<RawMaterialStock[]>([])
   const [variety, setVariety] = useState('')
   const [delta, setDelta] = useState('')
   const [reason, setReason] = useState<string>('found_stock')
@@ -16,6 +20,7 @@ export default function StockView() {
     setLoadErr(null)
     try { setData(await getStock()) }
     catch { setLoadErr("Couldn't load stock — check your access (Intermediate-Goods stock needs a manager or inventory role) or the connection."); return }
+    try { setMats((await getRawStock('exclude=grain')).items) } catch { /* ignore */ }
     try { setFlags(await getFlags()) } catch { /* ignore */ }
   }
   useEffect(() => { load() }, [])
@@ -70,7 +75,26 @@ export default function StockView() {
         </div>
       )}
 
-      {varieties.length === 0 && <p className="text-sm text-gray-400">No stock yet.</p>}
+      {/* Purchased intermediate materials (received via PO), split by category. */}
+      {[
+        { title: 'Raw Materials Intermediate', items: mats.filter(m => m.category !== 'additive') },
+        { title: 'Additives', items: mats.filter(m => m.category === 'additive') },
+      ].map(g => g.items.length > 0 && (
+        <div key={g.title} className="bg-white rounded-lg p-4 shadow-sm">
+          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">{g.title} ({g.items.length})</p>
+          <div className="space-y-0.5">
+            {g.items.map(m => (
+              <div key={m._id} className="flex justify-between text-sm border-b border-gray-100 last:border-0 py-1">
+                <span className="capitalize">{m.name}</span>
+                <span className={`tabular-nums ${m.onHand <= 0 ? 'text-red-600' : 'text-gray-700'}`}>{Math.round(m.onHand).toLocaleString('en-IN')} {m.unit || 'kg'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+
+      <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide pt-1">Milled flour (produced)</p>
+      {varieties.length === 0 && <p className="text-sm text-gray-400">No milled flour in stock yet.</p>}
 
       {varieties.map(v => {
         const s = data.stock[v]
