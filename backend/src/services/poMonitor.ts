@@ -21,14 +21,39 @@ export function classifyTask(t: TaskLite, now: Date = new Date()): 'overdue' | '
   return 'on_track'
 }
 
-export function classifyPoRisk(tasks: TaskLite[], now: Date = new Date()): RiskLevel {
-  let atRisk = false
+// Fulfilment inputs for the risk overlay — a job's shipped/owed state, not its task schedule.
+export interface JobLite {
+  status: string; packedUnits?: number | null; shortfallUnits?: number | null
+  remainderJobId?: unknown; dispatchState?: string | null
+}
+export interface PoRiskContext { dispatchTargetDate?: Date | null; jobs?: JobLite[] }
+
+const RISK_ORDER: Record<RiskLevel, number> = { on_track: 0, at_risk: 1, behind: 2 }
+const worst = (a: RiskLevel, b: RiskLevel): RiskLevel => (RISK_ORDER[a] >= RISK_ORDER[b] ? a : b)
+
+export function classifyPoRisk(tasks: TaskLite[], now: Date = new Date(), ctx: PoRiskContext = {}): RiskLevel {
+  // 1) Schedule risk from task due dates.
+  let level: RiskLevel = 'on_track'
   for (const t of tasks) {
     const f = classifyTask(t, now)
-    if (f === 'overdue') return 'behind'
-    if (f === 'at_risk') atRisk = true
+    if (f === 'overdue') { level = 'behind'; break }
+    if (f === 'at_risk') level = 'at_risk'
   }
-  return atRisk ? 'at_risk' : 'on_track'
+
+  // 2) Fulfilment overlay. Schedule alone misses a PO whose tasks are all done but whose ordered
+  //    quantity hasn't shipped — a short job with no makeup spawned, or packed stock still undispatched.
+  //    Escalate against the dispatch deadline so a past-due, unfulfilled PO can't read as "on track".
+  const active = (ctx.jobs ?? []).filter(j => j.status !== 'cancelled')
+  const owesMakeup = active.some(j => (Number(j.shortfallUnits) || 0) > 0 && !j.remainderJobId)
+  const undispatched = active.some(j => (Number(j.packedUnits) || 0) > 0 && j.dispatchState !== 'dispatched')
+  if (owesMakeup || undispatched) {
+    const sot = startOfTodayIST(now).getTime()
+    const dd = ctx.dispatchTargetDate ? new Date(ctx.dispatchTargetDate).getTime() : null
+    if (dd != null && dd < sot) level = worst(level, 'behind')                              // past dispatch date, still owed
+    else if (dd != null && dd < sot + AT_RISK_DAYS * 864e5) level = worst(level, 'at_risk') // deadline within 2 days
+    else if (owesMakeup) level = worst(level, 'at_risk')                                    // stalled short line, no plan to fulfil
+  }
+  return level
 }
 
 export function stateSignature(tasks: TaskLite[]): string {
@@ -65,7 +90,7 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
   const rows: MonitorRow[] = []
   for (const po of pos) {
     const jobIds = (po.get('createdJobIds') as any[]) ?? []
-    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status shortId targetUnits packedUnits shortfallUnits remainderJobId clientSku product packSizeGrams') : []
+    const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status shortId targetUnits packedUnits shortfallUnits remainderJobId dispatchState clientSku product packSizeGrams') : []
     // SKU short label (e.g. "NOICE Sharbati") for the tracker, preferred over the bare grain variety.
     const skus = [...new Set(jobs.map(j => j.get('clientSku') as string).filter(Boolean))]
     const skuMaps = skus.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel') : []
@@ -83,7 +108,14 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
     const hasRec = !!(rec && rec.generatedAt)
     rows.push({
       _id: String(po._id), poNumber: po.get('poNumber') ?? undefined, clientName: po.get('clientName') ?? undefined,
-      dispatchTargetDate: po.get('dispatchTargetDate') ?? undefined, riskLevel: classifyPoRisk(allTasks, now),
+      dispatchTargetDate: po.get('dispatchTargetDate') ?? undefined,
+      riskLevel: classifyPoRisk(allTasks, now, {
+        dispatchTargetDate: po.get('dispatchTargetDate'),
+        jobs: jobs.map(j => ({
+          status: j.get('status'), packedUnits: j.get('packedUnits'), shortfallUnits: j.get('shortfallUnits'),
+          remainderJobId: j.get('remainderJobId'), dispatchState: j.get('dispatchState'),
+        })),
+      }),
       jobs: jobs.map(job => ({
         jobId: String(job._id), shortId: (job.get('shortId') as string | null) ?? null,
         variety: (job.get('grainVariety') as string | null) ?? null, status: job.get('status'),
@@ -129,7 +161,7 @@ export async function recommendForPo(orgId: string, poId: string, now: Date = ne
   const po = await PoDraft.findOne({ _id: poId, orgId })
   if (!po) throw new Error('not_found')
   const jobIds = (po.get('createdJobIds') as any[]) ?? []
-  const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status') : []
+  const jobs = jobIds.length ? await ProductionJob.find({ _id: { $in: jobIds } }).select('grainVariety status packedUnits shortfallUnits remainderJobId dispatchState') : []
   const tasksByJob = new Map<string, any[]>()
   const allTasks: TaskLite[] = []
   for (const job of jobs) {
@@ -138,7 +170,13 @@ export async function recommendForPo(orgId: string, poId: string, now: Date = ne
     for (const t of ts) allTasks.push({ status: t.get('status'), dueDate: t.get('dueDate') })
   }
   const sig = stateSignature(allTasks)
-  const risk = classifyPoRisk(allTasks, now)
+  const risk = classifyPoRisk(allTasks, now, {
+    dispatchTargetDate: po.get('dispatchTargetDate'),
+    jobs: jobs.map(j => ({
+      status: j.get('status'), packedUnits: j.get('packedUnits'), shortfallUnits: j.get('shortfallUnits'),
+      remainderJobId: j.get('remainderJobId'), dispatchState: j.get('dispatchState'),
+    })),
+  })
 
   let result: RecResult = { riskLevel: risk, summary: 'LLM advice unavailable — showing schedule risk only.', actions: [] }
   const apiKey = process.env.ANTHROPIC_API_KEY

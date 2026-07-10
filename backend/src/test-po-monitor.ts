@@ -18,6 +18,37 @@ test('po-monitor: classifyTask, classifyPoRisk, stateSignature', () => {
   assert.equal(classifyPoRisk([{ status: 'locked', dueDate: new Date(sot + day) }], now), 'at_risk')
   assert.equal(classifyPoRisk([{ status: 'done', dueDate: new Date(sot - day) }], now), 'on_track')
 
+  // Fulfilment overlay: schedule alone (all tasks done) says on_track, but the ordered quantity may not
+  // have shipped. The risk badge must escalate on outstanding quantity relative to the dispatch deadline.
+  const allDone = [{ status: 'done', dueDate: new Date(sot - day) }]
+  const shortJob = { status: 'completed', packedUnits: 10, shortfallUnits: 305, dispatchState: 'not_dispatched' }
+  const shippedJob = { status: 'dispatched', packedUnits: 39, shortfallUnits: 0, dispatchState: 'dispatched' }
+
+  // Past dispatch deadline + still-undispatched quantity → behind, even though all tasks are done.
+  assert.equal(
+    classifyPoRisk(allDone, now, { dispatchTargetDate: new Date(sot - 5 * day), jobs: [shortJob] }), 'behind',
+    'past deadline with unshipped quantity → behind')
+
+  // Deadline within 2 days + outstanding quantity → at_risk.
+  assert.equal(
+    classifyPoRisk(allDone, now, { dispatchTargetDate: new Date(sot + day), jobs: [shortJob] }), 'at_risk',
+    'deadline soon with outstanding quantity → at_risk')
+
+  // A short job with no makeup spawned is a stalled order line → at_risk even with a comfortable deadline.
+  assert.equal(
+    classifyPoRisk(allDone, now, { dispatchTargetDate: new Date(sot + 20 * day), jobs: [shortJob] }), 'at_risk',
+    'unfulfilled shortfall, no makeup → at_risk')
+
+  // Short job that HAS spawned its makeup is no longer owing → deadline far → on_track.
+  assert.equal(
+    classifyPoRisk(allDone, now, { dispatchTargetDate: new Date(sot + 20 * day), jobs: [{ ...shortJob, remainderJobId: 'x', packedUnits: 0, dispatchState: 'dispatched' }] }), 'on_track',
+    'makeup spawned, nothing to ship → on_track')
+
+  // Fully dispatched, nothing outstanding → on_track even past the deadline.
+  assert.equal(
+    classifyPoRisk(allDone, now, { dispatchTargetDate: new Date(sot - 5 * day), jobs: [shippedJob] }), 'on_track',
+    'nothing outstanding → on_track regardless of deadline')
+
   const t = [{ status: 'ready', dueDate: new Date(sot) }, { status: 'locked', dueDate: new Date(sot + day) }]
   assert.equal(stateSignature(t), stateSignature([...t].reverse()), 'signature order-independent')
   assert.notEqual(
