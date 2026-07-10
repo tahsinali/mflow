@@ -8,7 +8,6 @@ import CompletedRunCard from './CompletedRunCard'
 import IncomingRibbon from './IncomingRibbon'
 import { groupByVariety } from './consolidation'
 import MillStatusBar from '../miller/MillStatusBar'
-import LowStockBanner from '../stock/LowStockBanner'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
 import type { Task as BaseTask, TaskAvailability } from './types'
 
@@ -156,8 +155,6 @@ export default function TaskQueue() {
   // ---- categorize ----
   const isMiller = !!user?.roles.includes('miller')
   const isSiever = !!user?.roles.includes('siever')
-  const isPacker = !!user?.roles.includes('packer')
-  const isQM = !!user?.roles.includes('quality_manager')
   const millTasks = isMiller ? filteredTasks.filter(t => MILL_TYPES.has(t.taskType)) : []
   const sieveTasks = isSiever ? filteredTasks.filter(t => SIEVE_TYPES.has(t.taskType)) : []
   const consolidatedIds = new Set([...millTasks, ...sieveTasks].map(t => t._id))
@@ -239,13 +236,10 @@ export default function TaskQueue() {
     </div>
   )
 
-  const isRunUser = isMiller || isSiever
-
   return (
     <div>
       <MillStatusBar />
       <MillCheckWatcher />
-      {(isRunUser || isPacker || isQM) && <LowStockBanner />}
 
       <div className="p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
