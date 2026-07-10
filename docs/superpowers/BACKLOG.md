@@ -2,6 +2,29 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
+## SHIPPED — 2026-07-10 ops-polish batch (live: mflow-api-00097-c58 + frontend 0dbf9f0)
+
+Ad-hoc live-usage fixes/features raised interactively with Tahsin, all committed to `main` + deployed
+(targeted suites + tsc + build green per change; full suite not re-run). See memory `mflow_ops_polish_jul10`.
+
+- **#15 remainder flow — DONE earlier + hardened here.** Makeup children now inherit parent PO
+  `sourceAllocations` + suffix the parent id (SH-24 → SH-24a); a PO no longer auto-completes while a
+  short job still owes a makeup, so "Produce remainder" stays available across partial loads.
+- **Dispatch attribution root-cause fix.** `dispatchedToPo` over-credited a PO from consolidated
+  multi-PO challans (summed every line), hiding makeup jobs from Prepare Dispatch. Now attributes each
+  line to the PO its job serves. (Was the real cause behind SH-1/SH-31 "not dispatchable".)
+- **PO risk badge** factors dispatch deadline + outstanding qty (past-due & unshipped → BEHIND) + skips
+  dead all-cancelled drafts. **PO Progress** sorts by dispatch date then risk.
+- **Dispatch History** filters/dates by ACTUAL dispatch date + "Dispatched On" column.
+- **"Received By"** stamped on goods receipt + shown on PO cards (all 4 receive routes).
+- **Find a Job** page (`/jobs`) + `/trace/:code` deep-link. **Client filter** on All/My Tasks.
+- **Stock Alerts** page (`/stock-alerts`, all users, all stock types); low-stock banner removed from My
+  Tasks; packing alerts show category (front/back label). **Batch codes** mapped for jowar/khapli/2x
+  protein/chilla/mp-wheat.
+- **Short codes** now rolling 1..99 per variety (no weekly reset) — see memory `mflow_short_code_scheme`.
+- **Prod data one-offs:** reopened PO-121961 (undo premature short close) + gave SH-31 allocations;
+  discarded 2 phantom duplicate PoDrafts.
+
 ## 0. Team-usage feedback — 2026-06-26 (1-day pilot — ALL SHIPPED to branch `feat/team-feedback-2026-06-26`)
 
 15 items from the team's first day on the system, captured with Tahsin. **STATUS: all built + committed
@@ -37,7 +60,8 @@ Numbering is the brainstorm order. Cross-refs point at existing line-items so we
   back if reproduced. **One real latent risk noted for #15:** box & carton completing with `packedUnits=0`
   (no carton tally) creates NO FG lot via `recordProduction` → a job shows zero FG even pre-challan;
   guard against zero-count cartoning belongs with #15.
-- [ ] **#15 — Quantity-aware completion + remainder flow.** Job completion is purely task-graph-driven:
+- [x] **#15 — Quantity-aware completion + remainder flow. SHIPPED** (shortfall flag + PO-tracker surface +
+  Produce Remainder backorder child; hardened 2026-07-10 — see SHIPPED section at top). Job completion is purely task-graph-driven:
   `packer_box_and_carton` sets `status:'completed'` with **no check that `packedUnits >= targetUnits`**
   (`taskEngine.ts:239-266`), and a completed job **can't be reopened** (`reopenTask` throws "Job not
   editable" for non pending/in_progress — `taskEngine.ts:642-659`). So short-fills complete silently and
