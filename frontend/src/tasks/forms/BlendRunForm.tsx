@@ -13,7 +13,7 @@ interface SubLot {
   status: string
 }
 
-type BlendComp = { kind: 'intermediate' | 'additive'; ref: string; fraction: number }
+type BlendComp = { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }
 interface Cfg { blendRecipe?: BlendComp[] }
 // One declared-lot row per ADDITIVE in the blend recipe — so the operator confirms the actual lot of
 // sugar/leaven/etc. they used (HACCP), FIFO-preselected, instead of the system silently assuming FIFO.
@@ -47,7 +47,7 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
       getRawStock().then(r => r.items).catch(() => [] as { _id: string; name: string }[]),
     ]).then(([c, lts, raws]) => {
       setOpenLots(lts)
-      const additives = (c?.blendRecipe ?? []).filter(x => x.kind === 'additive' && x.ref)
+      const additives = (c?.blendRecipe ?? []).filter(x => (x.kind === 'additive' || x.kind === 'repack') && x.ref)
       if (additives.length > 0) {
         const names = new Map(raws.map(r => [String(r._id), r.name]))
         setAddRows(additives.map(a => {
@@ -170,7 +170,7 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
 
       {addRows.length > 0 && (
         <div className="border-t border-gray-100 pt-3">
-          <p className="text-xs text-gray-600 mb-1">Additive lots used</p>
+          <p className="text-xs text-gray-600 mb-1">Additive / repack lots used</p>
           <p className="text-[11px] text-gray-500 mb-1.5">One row per additive in the mix — the oldest (FIFO) lot is pre-selected. Confirm or change the lot you actually used; leave blank if not in stock (it'll draw FIFO).</p>
           <div className="space-y-1.5">
             {addRows.map(row => {

@@ -3,7 +3,7 @@ import { apiGet, apiPost, apiDelete } from '../api/client'
 import PsdSpecEditor from './PsdSpecEditor'
 import type { PsdSpec } from '../tasks/fields/psdFields'
 
-interface BlendRecipeRow { kind: 'intermediate' | 'additive'; ref: string; fraction: number }
+interface BlendRecipeRow { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }
 
 interface Cfg {
   _id: string
@@ -21,7 +21,7 @@ interface Cfg {
   productType?: 'milled' | 'blend'
   blendRecipe?: BlendRecipeRow[]
 }
-interface RawMaterial { _id: string; name: string; varietyKey: string }
+interface RawMaterial { _id: string; name: string; varietyKey: string; category?: string }
 
 type MappingMode = 'none' | 'single' | 'blend'
 interface BlendRow { id: number; rawMaterialId: string; fraction: number | '' }
@@ -63,7 +63,7 @@ interface BlendRecipeEditor {
   saving: boolean
   error: string | null
 }
-interface BlendRecipeEditorRow { id: number; kind: 'intermediate' | 'grain' | 'additive'; ref: string; fraction: number | '' }
+interface BlendRecipeEditorRow { id: number; kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number | '' }
 
 let recipeRowSeq = 0
 const nextRecipeRowId = () => ++recipeRowSeq
@@ -337,7 +337,7 @@ export default function ProductConfigPage() {
                 <div className="mt-1 flex items-center gap-2 flex-wrap">
                   {c.blendRecipe && c.blendRecipe.length > 0 && (
                     <span className="text-xs text-gray-500">
-                      Recipe: {c.blendRecipe.map(r => `${r.kind === 'additive' ? (rawMaterials.find(m => m._id === r.ref)?.name ?? r.ref) : r.ref} (${(r.fraction * 100).toFixed(0)}%)`).join(', ')}
+                      Recipe: {c.blendRecipe.map(r => `${r.kind === 'additive' || r.kind === 'repack' ? (rawMaterials.find(m => m._id === r.ref)?.name ?? r.ref) : r.ref} (${(r.fraction * 100).toFixed(0)}%)`).join(', ')}
                     </span>
                   )}
                   <button
@@ -359,11 +359,11 @@ export default function ProductConfigPage() {
                         {/* Kind select */}
                         <select
                           value={row.kind}
-                          onChange={e => updateRecipeRow(c.productKey, row.id, { kind: e.target.value as 'intermediate' | 'grain' | 'additive', ref: '' })}
+                          onChange={e => updateRecipeRow(c.productKey, row.id, { kind: e.target.value as 'grain' | 'repack' | 'additive', ref: '' })}
                           className="w-36 border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white shrink-0"
                         >
-                          <option value="grain">Grain (milled to order)</option>
-                          <option value="intermediate">Intermediate flour</option>
+                          <option value="grain">Grain</option>
+                          <option value="repack">Repack item</option>
                           <option value="additive">Additive</option>
                         </select>
                         {/* Ref select */}
@@ -373,15 +373,23 @@ export default function ProductConfigPage() {
                           className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs bg-white"
                         >
                           <option value="">Select…</option>
-                          {row.kind === 'intermediate' || row.kind === 'grain'
-                            ? configs
-                                .filter(ac => ac.productKey !== c.productKey && ac.productType !== 'blend')
-                                .map(ac => (
-                                  <option key={ac.productKey} value={ac.productKey}>{ac.productKey}</option>
+                          {row.kind === 'grain'
+                            ? rawMaterials
+                                .filter(m => m.category === 'grain')
+                                .map(m => (
+                                  <option key={m._id} value={m.varietyKey}>{m.name}</option>
                                 ))
-                            : rawMaterials.map(m => (
-                                <option key={m._id} value={m._id}>{m.name} ({m.varietyKey})</option>
-                              ))
+                            : row.kind === 'repack'
+                              ? rawMaterials
+                                  .filter(m => m.category === 'other')
+                                  .map(m => (
+                                    <option key={m._id} value={m._id}>{m.name}</option>
+                                  ))
+                              : rawMaterials
+                                  .filter(m => m.category === 'additive')
+                                  .map(m => (
+                                    <option key={m._id} value={m._id}>{m.name}</option>
+                                  ))
                           }
                         </select>
                         {/* Fraction */}

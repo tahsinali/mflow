@@ -292,7 +292,7 @@ export async function consumeBlend(orgId: string, jobId: string, userId: string)
   // Operator-declared additive lots (Blend & Mix form) → drawn before FEFO. Trust the GrainLot doc's
   // material, not the client-sent rawMaterialId. Group valid ones by material; a declared lot that is
   // unknown/closed or not an additive in this recipe is flagged and left to FEFO.
-  const additiveMatIds = new Set(recipe.filter(c => c.kind === 'additive').map(c => String(c.ref)))
+  const additiveMatIds = new Set(recipe.filter(c => c.kind === 'additive' || c.kind === 'repack').map(c => String(c.ref)))
   const declaredByMat = new Map<string, string[]>()
   const declared = await declaredLotsForJob(orgId, jobId)
   if (declared.length > 0) {
@@ -314,10 +314,11 @@ export async function consumeBlend(orgId: string, jobId: string, userId: string)
     if (c.fraction <= 0) continue
     const required = outputKg * c.fraction
     if (required <= 0) continue
-    if (c.kind === 'additive') {
+    if (c.kind === 'additive' || c.kind === 'repack') {
+      // Additives + repack items are both drawn FEFO from their own material lots at mix completion.
       const shortfall = await drawAdditiveFefo(orgId, c.ref, required, jobId, userId, declaredByMat.get(String(c.ref)) ?? [])
       if (shortfall > 0) {
-        await flagDiscrepancy(orgId, jobId, userId, `Blend additive ${c.ref}: short by ${shortfall.toFixed(2)} kg — open lots were insufficient.`)
+        await flagDiscrepancy(orgId, jobId, userId, `Blend component ${c.ref}: short by ${shortfall.toFixed(2)} kg — open lots were insufficient.`)
       }
     } else if (c.kind === 'intermediate' || c.kind === 'grain') {
       // 'grain' (milled to order) and 'intermediate' are both drawn from the derived flour pool.
