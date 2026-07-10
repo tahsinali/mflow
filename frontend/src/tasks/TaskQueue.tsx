@@ -52,6 +52,8 @@ export default function TaskQueue() {
   const onCompletingChange = (delta: number) => { completingRef.current += delta }
   // The just-claimed task opens expanded in "Your Tasks" so the worker can act immediately.
   const [expandId, setExpandId] = useState<string | null>(null)
+  // Optional client focus (by GSTIN, the client key). Only surfaces when the queue spans ≥2 clients.
+  const [clientFilter, setClientFilter] = useState('')
 
   const fetchTasks = async () => {
     try {
@@ -138,15 +140,28 @@ export default function TaskQueue() {
     return () => clearInterval(interval)
   }, [])
 
+  // ---- client focus ----
+  // Distinct clients across the whole queue (active + completed) for the dropdown; keyed by GSTIN.
+  const clientMap = new Map<string, string>()
+  for (const t of [...tasks, ...reopenable]) {
+    const g = t.jobId?.clientGstin
+    if (g && !clientMap.has(g)) clientMap.set(g, t.jobId?.clientName ?? g)
+  }
+  const clients = [...clientMap.entries()].map(([clientGstin, clientName]) => ({ clientGstin, clientName }))
+    .sort((a, b) => a.clientName.localeCompare(b.clientName))
+  const matchesClient = (t: Task) => !clientFilter || t.jobId?.clientGstin === clientFilter
+  const filteredTasks = tasks.filter(matchesClient)
+  const filteredReopenable = reopenable.filter(matchesClient)
+
   // ---- categorize ----
   const isMiller = !!user?.roles.includes('miller')
   const isSiever = !!user?.roles.includes('siever')
   const isPacker = !!user?.roles.includes('packer')
   const isQM = !!user?.roles.includes('quality_manager')
-  const millTasks = isMiller ? tasks.filter(t => MILL_TYPES.has(t.taskType)) : []
-  const sieveTasks = isSiever ? tasks.filter(t => SIEVE_TYPES.has(t.taskType)) : []
+  const millTasks = isMiller ? filteredTasks.filter(t => MILL_TYPES.has(t.taskType)) : []
+  const sieveTasks = isSiever ? filteredTasks.filter(t => SIEVE_TYPES.has(t.taskType)) : []
   const consolidatedIds = new Set([...millTasks, ...sieveTasks].map(t => t._id))
-  const regularTasks = tasks.filter(t => !consolidatedIds.has(t._id))
+  const regularTasks = filteredTasks.filter(t => !consolidatedIds.has(t._id))
   // Three states → three sections. /my only returns ready + in-progress-mine, so this is a clean split.
   const availableTasks = regularTasks.filter(t => t.status === 'ready')      // unclaimed pool (ribbons)
   const yourTasks = regularTasks.filter(t => t.status === 'in_progress')     // claimed by me (cards)
@@ -194,15 +209,15 @@ export default function TaskQueue() {
   // individual cards together. Reopen is greyed when a later step already started (see canReopen).
   const taskTs = (t: Task) => (t.completedAt ? Date.parse(t.completedAt) : 0)
   const completedEntries = [
-    ...groupByVariety(reopenable.filter(t => MILL_TYPES.has(t.taskType)), runHorizon).map(run => ({
+    ...groupByVariety(filteredReopenable.filter(t => MILL_TYPES.has(t.taskType)), runHorizon).map(run => ({
       ts: Math.max(...run.tasks.map(taskTs)),
       node: <CompletedRunCard key={`mill-${run.variety}`} run={run} role="miller" canReopen={run.tasks.some(t => t.canReopen !== false)} onReopen={() => reopenMerged(run.leadTask._id)} />,
     })),
-    ...groupByVariety(reopenable.filter(t => SIEVE_TYPES.has(t.taskType)), runHorizon).map(run => ({
+    ...groupByVariety(filteredReopenable.filter(t => SIEVE_TYPES.has(t.taskType)), runHorizon).map(run => ({
       ts: Math.max(...run.tasks.map(taskTs)),
       node: <CompletedRunCard key={`sieve-${run.variety}`} run={run} role="siever" canReopen={run.tasks.some(t => t.canReopen !== false)} onReopen={() => reopenMerged(run.leadTask._id)} />,
     })),
-    ...reopenable.filter(t => !MILL_TYPES.has(t.taskType) && !SIEVE_TYPES.has(t.taskType)).map(t => ({
+    ...filteredReopenable.filter(t => !MILL_TYPES.has(t.taskType) && !SIEVE_TYPES.has(t.taskType)).map(t => ({
       ts: taskTs(t),
       node: <TaskCard key={t._id} task={t} reopenable onReopen={() => reopen(t._id)} onComplete={fetchTasks} />,
     })),
@@ -233,9 +248,18 @@ export default function TaskQueue() {
       {(isRunUser || isPacker || isQM) && <LowStockBanner />}
 
       <div className="p-4 space-y-3">
-        <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
-          My Tasks ({tasks.length})
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
+            My Tasks ({filteredTasks.length}{clientFilter ? ` of ${tasks.length}` : ''})
+          </h2>
+          {clients.length >= 2 && (
+            <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[10rem]">
+              <option value="">All clients</option>
+              {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+            </select>
+          )}
+        </div>
 
         {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
         {claimErr && <div className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{claimErr}</div>}
@@ -259,7 +283,7 @@ export default function TaskQueue() {
         )}
 
         {/* ── COMPLETED ── your finished trail, newest first. ── */}
-        {!error && reopenable.length > 0 && (
+        {!error && completedEntries.length > 0 && (
           <div className="space-y-3">
             {divider(`${poss} Completed Tasks`, true)}
             {completedEntries.map(e => e.node)}

@@ -12,7 +12,7 @@ export interface Task {
   completedAt?: string // when the task was completed (ISO) — shown on completed cards
   jobId: {
     _id: string; product: string; shortId?: string; grainVariety?: string; qty?: number; unit?: string; priority?: 'urgent' | 'normal' | 'low'
-    clientName?: string; expiryDate?: string; deliveryDeadline?: string
+    clientName?: string; clientGstin?: string; expiryDate?: string; deliveryDeadline?: string
     targetUnits?: number; packSizeGrams?: number; packForm?: string; batchCode?: string; mfgDate?: string
     packingDate?: string; shelfLifeDays?: number; mrp?: number  // batch-code label fields (WS-3)
     clientSku?: string
