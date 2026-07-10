@@ -16,6 +16,7 @@ import {
   Settings,
   ScanSearch,
   Search,
+  Bell,
   Users,
   Building2,
   Wrench,
@@ -68,6 +69,7 @@ export const NAV: NavSectionDef[] = [
     section: 'Work',
     entries: [
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: ALL_ROLES },
+      { label: 'Stock Alerts', path: '/stock-alerts', icon: Bell, roles: ALL_ROLES },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: ['plant_manager', 'ops_manager'] },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
       { label: 'Live Alarms', path: '/flags', icon: AlertTriangle, roles: MGRS },

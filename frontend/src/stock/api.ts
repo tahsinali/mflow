@@ -19,6 +19,10 @@ export interface MaterialAlert { name: string; category: string; unit: string; o
 export interface AlertsResponse { flour: StockAlert[]; materials: MaterialAlert[] }
 export const getAlerts = () => apiGet<AlertsResponse>('/stock/alerts')
 
+// Consolidated alerts across all stock types for the Stock Alerts page (open to all users).
+export interface AllAlertsResponse { flour: StockAlert[]; rawMaterials: MaterialAlert[]; packingMaterials: MaterialAlert[] }
+export const getAllAlerts = () => apiGet<AllAlertsResponse>('/stock/alerts-all')
+
 // Declared-empty cross-check (packer) + supervisor flag resolution.
 export const declareEmpty = (grainVariety: string) =>
   apiPost<{ flagged: boolean; onHand: number }>('/stock/declared-empty', { grainVariety })

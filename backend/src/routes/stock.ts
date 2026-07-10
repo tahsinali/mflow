@@ -4,10 +4,12 @@ import StockAdjustment from '../models/StockAdjustment'
 import StockFlag from '../models/StockFlag'
 import RawMaterial from '../models/RawMaterial'
 import RawMaterialLedger from '../models/RawMaterialLedger'
+import PackingMaterial from '../models/PackingMaterial'
+import MaterialLedger from '../models/MaterialLedger'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
 import { computeOnHandByMaterial } from '../services/rawStock'
-import { evaluateStatus } from '../services/materials'
+import { evaluateStatus, computeOnHand } from '../services/materials'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 
 const router = Router()
@@ -74,6 +76,52 @@ router.get('/alerts', requireAuth, async (_req, res) => {
     res.json({ flour, materials })
   } catch (err) {
     console.error('[stock alerts]', err)
+    res.status(400).json({ error: 'stock_failed' })
+  }
+})
+
+// Consolidated stock alerts across ALL stock types for the dedicated Stock Alerts page. Read-only and
+// open to any authenticated org user. Sections: milled flour (produce more) + purchased materials
+// (raw grain / repack / additive) + packing materials, each low material at/below amber with its status.
+router.get('/alerts-all', requireAuth, async (_req, res) => {
+  try {
+    const orgId = res.locals.orgId
+    const org = await Organization.findOne({ slug: orgId })
+    const horizonDays = (org?.get('settings')?.stockHorizonDays as number) ?? 3
+    const stock = await computeStock(orgId)
+    const projection = await projectShortfall(orgId, stock, horizonDays)
+    const flour = Object.keys(projection)
+      .filter(v => projection[v].shortfallDay)
+      .map(v => ({ grainVariety: v, shortfallDay: projection[v].shortfallDay, onHand: projection[v].onHand }))
+      .sort((a, b) => (a.shortfallDay ?? '').localeCompare(b.shortfallDay ?? ''))
+
+    // Raw grain / repack / additive at/below amber (grouped by category on the page).
+    const [rawMats, rawDeltas] = await Promise.all([
+      RawMaterial.find({ orgId, active: true }).select('name category amberThreshold redThreshold unit').lean(),
+      RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+    ])
+    const rawOnHand = computeOnHandByMaterial(rawDeltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
+    const rawMaterials = rawMats
+      .map(m => ({ name: m.name as string, category: (m.category as string) ?? 'other', unit: (m.unit as string) ?? 'kg',
+        onHand: rawOnHand[String(m._id)] ?? 0, status: evaluateStatus(rawOnHand[String(m._id)] ?? 0, m.amberThreshold as number, m.redThreshold as number) }))
+      .filter(m => m.status === 'amber' || m.status === 'red' || m.status === 'out')
+      .sort((a, b) => a.onHand - b.onHand)
+
+    // Packing materials at/below amber.
+    const [packMats, packDeltas] = await Promise.all([
+      PackingMaterial.find({ orgId, active: true }).select('name amberThreshold redThreshold unit').lean(),
+      MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+    ])
+    const packOnHand = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
+    const packingMaterials = packMats
+      .map(m => ({ name: m.name as string, unit: (m.unit as string) ?? 'units',
+        onHand: packOnHand[String(m._id)] ?? 0, status: evaluateStatus(packOnHand[String(m._id)] ?? 0, m.amberThreshold as number, m.redThreshold as number) }))
+      .filter(m => m.status === 'amber' || m.status === 'red' || m.status === 'out')
+      .sort((a, b) => a.onHand - b.onHand)
+
+    res.json({ flour, rawMaterials, packingMaterials })
+  } catch (err) {
+    console.error('[stock alerts-all]', err)
     res.status(400).json({ error: 'stock_failed' })
   }
 })

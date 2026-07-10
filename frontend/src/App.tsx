@@ -8,6 +8,7 @@ import AllTasksPage from './tasks/AllTasksPage'
 import ProductConfigPage from './config/ProductConfigPage'
 import SystemAdminPage from './admin/SystemAdminPage'
 import StockView from './stock/StockView'
+import StockAlertsPage from './stock/StockAlertsPage'
 import CreateJobPage from './jobs/CreateJobPage'
 import JobsPage from './jobs/JobsPage'
 import SkuCatalogPage from './catalog/SkuCatalogPage'
@@ -79,6 +80,7 @@ export default function App() {
             <Route path="/admin/users" element={<UsersAdminPage />} />
             <Route path="/vendors" element={<VendorsPage />} />
             <Route path="/stock" element={<StockView />} />
+            <Route path="/stock-alerts" element={<StockAlertsPage />} />
             <Route path="/jobs" element={<JobsPage />} />
             <Route path="/jobs/new" element={<CreateJobPage />} />
             <Route path="/jobs/held" element={<HeldJobsPage />} />
