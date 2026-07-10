@@ -370,10 +370,22 @@ router.get('/all', requireAuth, async (_req, res) => {
   const orgId = res.locals.orgId
   const [tasks, users] = await Promise.all([
     Task.find({ orgId, status: { $in: ['ready', 'in_progress'] } })
-      .populate('jobId', 'shortId product grainVariety deliveryDeadline status')
+      .populate('jobId', 'shortId product grainVariety deliveryDeadline status clientSku clientName clientGstin')
       .sort({ taskType: 1, createdAt: 1 }).lean(),
     User.find({ orgId, isActive: { $ne: false } }).select('firebaseUid displayName roles skills').sort({ displayName: 1 }).lean(),
   ])
+  // Floor-facing SKU label per clientSku (same source as the PO tracker), so cards read "Sharb 1kg"
+  // rather than the bare product/grain.
+  const skus = [...new Set(tasks.map(t => (t.jobId as any)?.clientSku as string).filter(Boolean))]
+  const skuMaps = skus.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel').lean() : []
+  const labelBySku = new Map<string, string>()
+  for (const m of skuMaps) { if (m.shortLabel) labelBySku.set(m.clientSku as string, m.shortLabel as string) }
+  // Client roster present in the current task set — keyed by GSTIN (the de-facto client key), for the filter.
+  const clientByGstin = new Map<string, string>()
+  for (const t of tasks) {
+    const j = t.jobId as any
+    if (j?.clientGstin && !clientByGstin.has(j.clientGstin)) clientByGstin.set(j.clientGstin, j.clientName ?? j.clientGstin)
+  }
   const roster = users.map(u => ({ uid: u.firebaseUid as string, displayName: u.displayName as string, roles: (u.roles as string[]) ?? [], skills: (u.skills as string[]) ?? [] }))
   // Eligible for a task = the worker's role covers it AND (no skill gate, or they hold the skill) — the
   // same rule that governs whether the worker would see/do the task on their own queue. No fallback.
@@ -386,10 +398,17 @@ router.get('/all', requireAuth, async (_req, res) => {
         _id: String(t._id), taskType: t.taskType, roleRequired: t.roleRequired, status: t.status,
         assignedTo: (t as any).assignedTo ?? null, assignedToName: (t as any).assignedToName ?? null,
         eligibleUids: eligibleFor(t.taskType as string, t.roleRequired as string, (t as any).fillMethod),
-        job: j ? { shortId: j.shortId ?? null, product: j.product ?? null, grainVariety: j.grainVariety ?? null, deliveryDeadline: j.deliveryDeadline ?? null } : null,
+        job: j ? {
+          shortId: j.shortId ?? null,
+          product: j.product ?? null, grainVariety: j.grainVariety ?? null,
+          skuLabel: labelBySku.get(j.clientSku) ?? null,
+          clientName: j.clientName ?? null, clientGstin: j.clientGstin ?? null,
+          deliveryDeadline: j.deliveryDeadline ?? null,
+        } : null,
       }
     }),
     workers: roster.map(w => ({ uid: w.uid, displayName: w.displayName, roles: w.roles })),
+    clients: [...clientByGstin.entries()].map(([clientGstin, clientName]) => ({ clientGstin, clientName })).sort((a, b) => a.clientName.localeCompare(b.clientName)),
   })
 })
 
