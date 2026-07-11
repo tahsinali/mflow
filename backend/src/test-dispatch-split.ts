@@ -3,6 +3,7 @@ import { connectDB } from './db'
 import { as, makeOrg } from './test/http'
 import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
+import PoDraft from './models/PoDraft'
 
 const op = (org: string) => ({ roles: ['plant_manager'], orgId: org })
 
@@ -27,6 +28,29 @@ describe('POST /api/challans/split (remaining + idempotent)', () => {
     expect(r.body.challans).toHaveLength(1)
     expect(r.body.challans[0].lines[0].dispatchedUnits).toBe(60)          // 100 ordered − 40 dispatched
     expect(await Challan.findById(stale._id)).toBeNull()                   // stale draft replaced
+  })
+
+  it('caps a no-allocation makeup job against the PO order, not packed − siblings (JW-2a bug)', async () => {
+    const org = await makeOrg()
+    // PO ordered 500 of S1.
+    await PoDraft.create({ orgId: org, poNumber: 'PO-M', clientGstin: 'G1', clientName: 'Acme', status: 'created',
+      createdBy: 'seed', lines: [{ clientSku: 'S1', qty: 500 }] })
+    // Sibling job (the makeup's parent/grandparent) already dispatched 97 for S1 on PO-M. dispatchedToPo
+    // only counts lines whose jobId is a real job serving the PO, so the sibling must exist as a job.
+    const sibling = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-M', clientGstin: 'G1', clientName: 'Acme',
+      clientSku: 'S1', status: 'dispatched', packedUnits: 97, unitSellPrice: 100, hsn: '1101', gstRate: 5 })
+    await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-M'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed',
+      lines: [{ jobId: sibling._id, clientSku: 'S1', dispatchedUnits: 97, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
+    // Makeup job: packed 154 of a 403 target, NO sourceAllocations (single-PO makeup chain).
+    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-M', clientGstin: 'G1', clientName: 'Acme',
+      clientSku: 'S1', status: 'completed', packedUnits: 154, targetUnits: 403, unitSellPrice: 100, hsn: '1101', gstRate: 5 })
+
+    const r = await as(op(org)).post('/api/challans/split').send({ jobIds: [String(job._id)] })
+    expect(r.status).toBe(200)
+    // min(order-remaining 500−97=403, packed-left 154) = 154 — you can ship all you packed. Was 57 (154−97).
+    expect(r.body.challans[0].lines[0].dispatchedUnits).toBe(154)
   })
 
   it('DELETE removes a draft but refuses a dispatched challan', async () => {

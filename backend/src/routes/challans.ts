@@ -139,7 +139,19 @@ router.post('/split', requireAuth, async (req, res) => {
   for (const j of jobs) {
     const allocs = ((j.get('sourceAllocations') as any[]) ?? [])
       .filter(a => a.poNumber)
-    const effective = allocs.length ? allocs : [{ poNumber: j.get('poNumber'), units: j.get('packedUnits') ?? 0 }]
+    let effective: any[] = allocs
+    if (!effective.length) {
+      // No per-PO allocation (single-PO job): the "order" for this SKU is the PO's ORDERED qty, not this
+      // job's packed count. Using packedUnits capped a makeup job at packed − siblings-already-dispatched
+      // (JW-2a: 154 − 97 = 57) because orderedRemaining below subtracts PO/SKU-level dispatch, which
+      // includes sibling makeup jobs. Look up the real order so the cap is min(order-remaining, packed-left);
+      // fall back to packedUnits only if the draft is gone.
+      const po = String(j.get('poNumber') ?? '')
+      const sku = String(j.get('clientSku') ?? '')
+      const draft = po ? await draftForMemberPo(orgId, po, String(j.get('clientGstin') ?? '')) : null
+      const ordered = draft ? (orderedForPoBySku(draft, po).get(sku) ?? 0) : 0
+      effective = [{ poNumber: po, units: ordered || (Number(j.get('packedUnits')) || 0) }]
+    }
     const packG = Number(j.get('packSizeGrams')) || 0
     const dispByPo = new Map<string, Map<string, number>>()   // po -> (sku -> dispatched)
     // Apportion the job's still-packed-but-undispatched units across its member POs (in allocation
