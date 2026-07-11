@@ -43,11 +43,28 @@ describe('produce-remainder — auth & isolation', () => {
 })
 
 describe('produce-remainder — integrity invariants', () => {
-  it('refuses a job that is not completed (409)', async () => {
+  it('refuses a job that is not completed and not dispatched (409)', async () => {
     const j = await makeJob(ORG_A, { status: 'in_progress', targetUnits: 300, packedUnits: 0, shortfallUnits: 300 })
     const res = await as(pmA).post(`/api/jobs/${j._id}/produce-remainder`)
     expect(res.status).toBe(409)
     expect(res.body.error).toBe('job_not_completed')
+  })
+
+  it('spawns for a dispatched job whose status field lagged (dispatchState wins over status)', async () => {
+    // Real incident (JW-2): job was dispatched (dispatchState:'dispatched', all packed units shipped),
+    // then reopened from qc_hold so its status reverted to 'in_progress'. It still needs a makeup for the
+    // un-produced remainder, so eligibility must read dispatchState, not just status.
+    const ORG = 'org-rem-dispatched'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-disp' }
+    const parent = await makeJob(ORG, { status: 'in_progress', dispatchState: 'dispatched',
+      targetUnits: 470, packedUnits: 67, shortfallUnits: 403, packSizeGrams: 1000, grainVariety: 'jowar',
+      poNumber: 'PO-DISP', clientSku: 'SKU-DISP' })
+    await addFlour(ORG, 'jowar', 500) // cover the remainder → packing start
+    const res = await as(pm).post(`/api/jobs/${parent._id}/produce-remainder`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const child = await ProductionJob.findById(res.body.childJobId).lean()
+    expect(child!.targetUnits).toBe(403)
+    expect(String(child!.parentJobId)).toBe(String(parent._id))
   })
 
   it('refuses a completed job with no shortfall (409)', async () => {

@@ -252,7 +252,13 @@ router.post('/:id/produce-remainder', requireAuth, async (req, res) => {
   try {
     const parent = await ProductionJob.findOne({ _id: req.params.id, orgId: res.locals.orgId })
     if (!parent) return res.status(404).json({ error: 'not_found' })
-    if (!['completed', 'dispatched'].includes(parent.get('status') as string)) {
+    // Eligible once the job's output is final: packing done (completed) or its units have shipped. Read
+    // dispatchState (the authoritative dispatch tracker), not just status — a dispatched job that was
+    // later reopened from qc_hold keeps dispatchState:'dispatched' while its status reverts to
+    // in_progress, and it still legitimately needs a makeup for the un-produced remainder.
+    const parentStatus = parent.get('status') as string
+    const parentDispatched = parent.get('dispatchState') === 'dispatched'
+    if (!['completed', 'dispatched'].includes(parentStatus) && !parentDispatched) {
       return res.status(409).json({ error: 'job_not_completed' })
     }
     const shortfall = Number(parent.get('shortfallUnits')) || 0
