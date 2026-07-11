@@ -3,7 +3,7 @@ import { getStock, addAdjustment, getFlags, resolveFlag, type StockResponse, typ
 import { getRawStock, getLots, adjustLot } from '../rawmaterials/api'
 import type { RawMaterialStock, GrainLot } from '../rawmaterials/api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
-import { toCsv, downloadCsv, csvStamp, kg2, CsvButton } from '../lib/csv'
+import { toCsv, downloadCsv, csvStamp, kg1, kg2, CsvButton } from '../lib/csv'
 
 // On-hand list for a group of lot-based materials (repack items / additives).
 function MaterialList({ items }: { items: RawMaterialStock[] }) {
@@ -13,7 +13,7 @@ function MaterialList({ items }: { items: RawMaterialStock[] }) {
       {items.map(m => (
         <div key={m._id} className="flex justify-between text-sm border-b border-gray-100 last:border-0 py-1">
           <span className="capitalize">{m.name}</span>
-          <span className={`tabular-nums ${m.onHand <= 0 ? 'text-red-600' : 'text-gray-700'}`}>{Math.round(m.onHand).toLocaleString('en-IN')} {m.unit || 'kg'}</span>
+          <span className={`tabular-nums ${m.onHand <= 0 ? 'text-red-600' : 'text-gray-700'}`}>{kg1(m.onHand)} {m.unit || 'kg'}</span>
         </div>
       ))}
     </div>
@@ -153,12 +153,12 @@ export default function StockView() {
                 : <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-700">covered</span>}
             </div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span className={`text-2xl font-bold ${s.onHand < 0 ? 'text-red-600' : ''}`}>{Math.round(s.onHand)}</span><span className="text-xs text-gray-400">kg on hand</span>
+              <span className={`text-2xl font-bold ${s.onHand < 0 ? 'text-red-600' : ''}`}>{kg1(s.onHand)}</span><span className="text-xs text-gray-400">kg on hand</span>
             </div>
             {Math.round(s.onHand - s.qcPassedOnHand) > 0 && (
               <p className="text-[11px] mt-0.5">
-                <span className="text-green-700 font-medium">{Math.round(s.qcPassedOnHand)} kg QC-passed</span>
-                <span className="text-amber-600"> · {Math.round(s.onHand - s.qcPassedOnHand)} kg pending QC</span>
+                <span className="text-green-700 font-medium">{kg1(s.qcPassedOnHand)} kg QC-passed</span>
+                <span className="text-amber-600"> · {kg1(s.onHand - s.qcPassedOnHand)} kg pending QC</span>
                 <span className="text-gray-400"> (only QC-passed is drawable for fill)</span>
               </p>
             )}

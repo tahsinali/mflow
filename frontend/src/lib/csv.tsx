@@ -41,6 +41,10 @@ export const csvStamp = () => new Date().toISOString().slice(0, 10) // YYYY-MM-D
 export const kg2 = (n: number | null | undefined) =>
   n != null && Number.isFinite(n) ? Math.round(n * 100) / 100 : ''
 
+// Display a kg figure with one decimal + Indian thousands separators (e.g. 1,234.5). '0.0' for non-finite.
+export const kg1 = (n: number | null | undefined) =>
+  n != null && Number.isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '0.0'
+
 export function CsvButton({ onClick, label = 'Download CSV', disabled }: { onClick: () => void; label?: string; disabled?: boolean }) {
   return (
     <button onClick={onClick} disabled={disabled}
