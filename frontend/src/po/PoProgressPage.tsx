@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { TASK_DISPLAY } from '../tasks/TaskCard'
 
@@ -57,14 +57,15 @@ export default function PoProgressPage() {
   const [open, setOpen] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  const [remErr, setRemErr] = useState<string | null>(null)
 
   const load = () => apiGet<MonitorRow[]>('/po/monitor').then(r => { setRows(r); setLoaded(true) })
   useEffect(() => { load() }, [])
 
   const produceRemainder = async (jobId: string) => {
-    setBusy(jobId)
+    setBusy(jobId); setRemErr(null)
     try { await apiPost(`/jobs/${jobId}/produce-remainder`); await load() }
-    catch { /* surfaced server-side; keep the view stable */ }
+    catch (e) { setRemErr(apiErrorMessage(e)) }
     finally { setBusy(null) }
   }
 
@@ -74,6 +75,9 @@ export default function PoProgressPage() {
         <h1 className="font-semibold text-gray-900">Sales Order Progress</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
+      {remErr && (
+        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{remErr}</p>
+      )}
       {loaded && rows.length === 0 && <p className="text-sm text-gray-400">No active Sales Orders.</p>}
       {rows.map(po => {
         const risk = RISK[po.riskLevel] ?? RISK.on_track

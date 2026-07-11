@@ -81,7 +81,13 @@ const ERR_MESSAGES: Record<string, string> = {
   forbidden: "You don't have permission to do this for this job — check you're logged in with the right role.",
   invalid_value: 'Enter a weight greater than 0.',
   job_not_found: 'This job could not be found — try reloading.',
+  not_found: 'This job could not be found — try reloading.',
   not_found_or_locked: 'This item was already completed or removed — reload to see the latest.',
+  // produce-remainder
+  job_not_completed: "Can't make a remainder yet — this job isn't finished (still in production or on QC hold). Release/finish it first.",
+  no_shortfall: 'This job has no shortfall — there is nothing to produce.',
+  remainder_exists: 'A remainder job was already created for this job.',
+  produce_remainder_failed: 'Could not create the remainder job — please try again. If it keeps failing, tell the office.',
 }
 export function apiErrorMessage(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e)
