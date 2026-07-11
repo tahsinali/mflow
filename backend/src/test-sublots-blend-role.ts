@@ -1,7 +1,11 @@
 /**
  * test-sublots-blend-role.ts
- * Task 1: SubLot write-path role gate by job's productType (blend → miller, milled → siever).
- * TDD: RED before implementation, GREEN after.
+ * SubLot write-path role gate by job's productType (blend → packer, milled → siever).
+ *
+ * The blend-mix step (blender_blend_mix) is roleRequired:'packer' in the packing stage — the packer
+ * running that step is who adds the blend's sub-lots, so the write-path must accept 'packer'. (It was
+ * originally 'miller' when blend lived in the milling stage; the role migrated to packer but this gate
+ * was left behind, silently 403-ing packers on blend jobs like "2X Protein Atta".)
  *
  * Note: setup.ts afterEach wipes ALL collections, so each test seeds its own data inline.
  */
@@ -12,7 +16,7 @@ import ProductionJob from './models/ProductionJob'
 import ProductConfig from './models/ProductConfig'
 
 const ORG = 'org-sublot-blendrole'
-const MILLER = { roles: ['miller'], orgId: ORG }
+const PACKER = { roles: ['packer'], orgId: ORG }
 const SIEVER = { roles: ['siever'], orgId: ORG }
 
 async function seedBlendJob() {
@@ -39,9 +43,9 @@ async function seedMilledJob() {
   return job._id.toString()
 }
 
-test('miller + blend job → 200 (blend role allowed)', async () => {
+test('packer + blend job → 200 (blend role allowed)', async () => {
   const blendJobId = await seedBlendJob()
-  const res = await as(MILLER)
+  const res = await as(PACKER)
     .post('/api/sublots')
     .send({ jobId: blendJobId, kg: 2, quality: 'normal' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(200)
@@ -49,9 +53,9 @@ test('miller + blend job → 200 (blend role allowed)', async () => {
   expect(res.body.kg).toBe(2)
 })
 
-test('miller + milled job → 403 (miller not allowed for milled)', async () => {
+test('packer + milled job → 403 (packer not allowed for milled)', async () => {
   const milledJobId = await seedMilledJob()
-  const res = await as(MILLER)
+  const res = await as(PACKER)
     .post('/api/sublots')
     .send({ jobId: milledJobId, kg: 1, quality: 'normal' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(403)
@@ -77,7 +81,7 @@ test('siever + blend job → 403 (siever not allowed for blend)', async () => {
   expect(res.body.error).toBe('forbidden')
 })
 
-test('miller + blend job → 200 (PATCH pending SubLot)', async () => {
+test('packer + blend job → 200 (PATCH pending SubLot)', async () => {
   await connectDB()
   const blendJobId = await seedBlendJob()
   const SubLot = (await import('./models/SubLot')).default
@@ -86,7 +90,7 @@ test('miller + blend job → 200 (PATCH pending SubLot)', async () => {
     kg: 1, quality: 'normal', notes: '',
     status: 'pending', createdBy: 'seed',
   })
-  const res = await as(MILLER)
+  const res = await as(PACKER)
     .patch(`/api/sublots/${subLot._id}`)
     .send({ kg: 5, quality: 'coarse', notes: 'updated' })
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(200)
@@ -110,7 +114,7 @@ test('siever + blend job → 403 (PATCH SubLot)', async () => {
   expect(res.body.error).toBe('forbidden')
 })
 
-test('miller + blend job → 200 (DELETE pending SubLot)', async () => {
+test('packer + blend job → 200 (DELETE pending SubLot)', async () => {
   await connectDB()
   const blendJobId = await seedBlendJob()
   const SubLot = (await import('./models/SubLot')).default
@@ -119,7 +123,7 @@ test('miller + blend job → 200 (DELETE pending SubLot)', async () => {
     kg: 1, quality: 'normal', notes: '',
     status: 'pending', createdBy: 'seed',
   })
-  const res = await as(MILLER)
+  const res = await as(PACKER)
     .delete(`/api/sublots/${subLot._id}`)
   expect(res.status, `body: ${JSON.stringify(res.body)}`).toBe(200)
   expect(res.body.ok).toBe(true)

@@ -75,6 +75,21 @@ export async function apiDelete<T>(path: string): Promise<T> {
   return res.json()
 }
 
+// The api* helpers throw Error(responseBody); the backend sends opaque codes like {"error":"forbidden"}.
+// Turn that into a short operator-facing sentence so save failures aren't swallowed into silence.
+const ERR_MESSAGES: Record<string, string> = {
+  forbidden: "You don't have permission to do this for this job — check you're logged in with the right role.",
+  invalid_value: 'Enter a weight greater than 0.',
+  job_not_found: 'This job could not be found — try reloading.',
+  not_found_or_locked: 'This item was already completed or removed — reload to see the latest.',
+}
+export function apiErrorMessage(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e)
+  let code = raw
+  try { const parsed = JSON.parse(raw); code = parsed?.error ?? raw } catch { /* not JSON — use raw */ }
+  return ERR_MESSAGES[code] ?? 'Could not save — please try again. If it keeps failing, tell the office.'
+}
+
 // Fetch an authenticated binary endpoint (e.g. a generated PDF) and open it in a new tab.
 export async function apiDownload(path: string): Promise<void> {
   const token = await getToken()

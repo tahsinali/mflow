@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
-import { apiGet, apiPost, apiPatch, apiDelete } from '../../api/client'
+import { apiGet, apiPost, apiPatch, apiDelete, apiErrorMessage } from '../../api/client'
 import ChecklistField from '../fields/ChecklistField'
 
 // #1: the post-run sieve clean is folded into this card as checkboxes — it's no longer a separate task.
@@ -30,6 +30,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   const [quality, setQuality] = useState<'normal' | 'coarse' | 'fine'>('normal')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')  // surfaces save/delete failures instead of swallowing them
   // W1: choker (byproduct) output is logged on the run card now (the separate Log Choker task was folded in).
   const [chokerKg, setChokerKg] = useState<number | ''>('')
   // #1: post-run sieve clean, folded in from the (now removed) standalone clean card.
@@ -44,25 +45,25 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey, jobId])
 
-  const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setNotes('') }
-  const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(lotKg(l)) || ''); setQuality(l.quality); setNotes(l.notes) }
+  const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setNotes(''); setErr('') }
+  const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(lotKg(l)) || ''); setQuality(l.quality); setNotes(l.notes); setErr('') }
   const valid = kg !== '' && Number(kg) > 0
 
   const save = async () => {
     if (!valid) return
-    setBusy(true)
+    setBusy(true); setErr('')
     try {
       const body = { kg: Number(kg), quality, notes: notes.trim() }
       if (editing === 'new') await apiPost('/sublots', { jobId, ...body })
       else await apiPatch(`/sublots/${editing}`, body)
       setEditing(null); loadLots()
-    } catch (e) { console.error(e) } finally { setBusy(false) }
+    } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(false) }
   }
 
   const del = async (id: string) => {
     if (!window.confirm('Delete this sub-lot?')) return
-    setBusy(true)
-    try { await apiDelete(`/sublots/${id}`); loadLots() } catch (e) { console.error(e) } finally { setBusy(false) }
+    setBusy(true); setErr('')
+    try { await apiDelete(`/sublots/${id}`); loadLots() } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(false) }
   }
 
   const sievedKg = lots.reduce((s, l) => s + lotKg(l), 0)
@@ -113,6 +114,8 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
       <p className="text-xs font-medium text-gray-500">
         Sub-lots ({lots.length} · {sievedKg.toFixed(0)} kg)
       </p>
+
+      {err && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
 
       {lots.map(l => (
         <div key={l._id} className="flex items-center justify-between border border-gray-200 rounded-lg px-3 py-2 text-sm">

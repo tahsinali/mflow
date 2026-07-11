@@ -26,7 +26,7 @@ router.get('/', requireAuth, async (req, res) => {
   res.json(lots)
 })
 
-// Create a sub-lot (miller for blend jobs, siever for milled jobs)
+// Create a sub-lot (packer for blend jobs, siever for milled jobs)
 router.post('/', requireAuth, async (req, res) => {
   const fields = validate(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
@@ -35,7 +35,9 @@ router.post('/', requireAuth, async (req, res) => {
     const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
     const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
-    const requiredRole = cfg?.productType === 'blend' ? 'miller' : 'siever'
+    // Role must match the task that logs these sub-lots in workflows/flour.ts: blend → packer
+    // (blender_blend_mix, packing stage), milled → siever (siever_sieve_run).
+    const requiredRole = cfg?.productType === 'blend' ? 'packer' : 'siever'
     if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
     const count = await SubLot.countDocuments({ orgId: res.locals.orgId, jobId: job._id })
     const lot = await SubLot.create({
@@ -50,7 +52,7 @@ router.post('/', requireAuth, async (req, res) => {
   }
 })
 
-// Edit a pending sub-lot (miller for blend jobs, siever for milled jobs)
+// Edit a pending sub-lot (packer for blend jobs, siever for milled jobs)
 router.patch('/:id', requireAuth, async (req, res) => {
   const fields = validate(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
@@ -60,7 +62,9 @@ router.patch('/:id', requireAuth, async (req, res) => {
     const job = await ProductionJob.findOne({ _id: subLot.jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
     const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
-    const requiredRole = cfg?.productType === 'blend' ? 'miller' : 'siever'
+    // Role must match the task that logs these sub-lots in workflows/flour.ts: blend → packer
+    // (blender_blend_mix, packing stage), milled → siever (siever_sieve_run).
+    const requiredRole = cfg?.productType === 'blend' ? 'packer' : 'siever'
     if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
     if (subLot.status !== 'pending') return res.status(404).json({ error: 'not_found_or_locked' })
     const updated = await SubLot.findOneAndUpdate(
@@ -76,7 +80,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
   }
 })
 
-// Delete a pending sub-lot (miller for blend jobs, siever for milled jobs)
+// Delete a pending sub-lot (packer for blend jobs, siever for milled jobs)
 router.delete('/:id', requireAuth, async (req, res) => {
   try {
     const subLot = await SubLot.findOne({ _id: req.params.id, orgId: res.locals.orgId })
@@ -84,7 +88,9 @@ router.delete('/:id', requireAuth, async (req, res) => {
     const job = await ProductionJob.findOne({ _id: subLot.jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
     const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety }).select('productType').lean()
-    const requiredRole = cfg?.productType === 'blend' ? 'miller' : 'siever'
+    // Role must match the task that logs these sub-lots in workflows/flour.ts: blend → packer
+    // (blender_blend_mix, packing stage), milled → siever (siever_sieve_run).
+    const requiredRole = cfg?.productType === 'blend' ? 'packer' : 'siever'
     if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
     if (subLot.status !== 'pending') return res.status(404).json({ error: 'not_found_or_locked' })
     const deleted = await SubLot.findOneAndDelete({ _id: req.params.id, orgId: res.locals.orgId, status: 'pending' })

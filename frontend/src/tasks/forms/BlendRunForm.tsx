@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
-import { apiGet, apiPost, apiPatch, apiDelete } from '../../api/client'
+import { apiGet, apiPost, apiPatch, apiDelete, apiErrorMessage } from '../../api/client'
 import { getLots, getRawStock } from '../../rawmaterials/api'
 import type { GrainLot } from '../../rawmaterials/api'
 
@@ -32,6 +32,7 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
   const [quality, setQuality] = useState<'normal' | 'coarse' | 'fine'>('normal')
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')  // surfaces save/delete failures instead of swallowing them
   // Additive-lot declaration (blends with additive components only).
   const [openLots, setOpenLots] = useState<GrainLot[]>([])
   const [addRows, setAddRows] = useState<AddRow[]>([])
@@ -67,25 +68,25 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
   const setAddRowLot = (id: string, lotId: string) => setAddRows(prev => prev.map(r => r.id === id ? { ...r, lotId } : r))
   const declaredLots = addRows.filter(r => r.lotId).map(r => ({ lotId: r.lotId, rawMaterialId: r.rawMaterialId }))
 
-  const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setNotes('') }
-  const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(l.kg ?? 0) || ''); setQuality(l.quality); setNotes(l.notes) }
+  const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setNotes(''); setErr('') }
+  const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(l.kg ?? 0) || ''); setQuality(l.quality); setNotes(l.notes); setErr('') }
   const valid = kg !== '' && Number(kg) > 0
 
   const save = async () => {
     if (!valid) return
-    setBusy(true)
+    setBusy(true); setErr('')
     try {
       const body = { kg: Number(kg), quality, notes: notes.trim() }
       if (editing === 'new') await apiPost('/sublots', { jobId, ...body })
       else await apiPatch(`/sublots/${editing}`, body)
       setEditing(null); loadLots()
-    } catch (e) { console.error(e) } finally { setBusy(false) }
+    } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(false) }
   }
 
   const del = async (id: string) => {
     if (!window.confirm('Delete this sub-lot?')) return
-    setBusy(true)
-    try { await apiDelete(`/sublots/${id}`); loadLots() } catch (e) { console.error(e) } finally { setBusy(false) }
+    setBusy(true); setErr('')
+    try { await apiDelete(`/sublots/${id}`); loadLots() } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(false) }
   }
 
   const blendedKg = lots.reduce((s, l) => s + (l.kg ?? 0), 0)
@@ -126,6 +127,8 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
         </p>
         {editing === null && <button type="button" onClick={startAdd} className="text-sm text-blue-600">+ Add sub-lot</button>}
       </div>
+
+      {err && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
 
       {lots.map(l => (
         <div key={l._id} className="flex items-center justify-between border border-gray-200 rounded-lg px-3 py-2 text-sm">
