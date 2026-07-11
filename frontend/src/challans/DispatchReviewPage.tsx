@@ -15,8 +15,6 @@ export default function DispatchReviewPage() {
   // edits: challanId -> lineIndex -> entered units
   const [edits, setEdits] = useState<Record<string, Record<number, number>>>({})
   const [caps, setCaps] = useState<Record<string, Record<number, number>>>({})
-  // Manual close overrides; when a PO isn't overridden its checkbox follows "fully shipped" live.
-  const [closeOverride, setCloseOverride] = useState<Record<string, boolean>>({})
   const [dispatchDate, setDispatchDate] = useState(today)
   const [eway, setEway] = useState(''); const [extInv, setExtInv] = useState('')
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
@@ -40,15 +38,6 @@ export default function DispatchReviewPage() {
   const anyInvalid = challans.some(ch => ch.lines.some((_, i) => lineInvalid(ch._id, i)))
   const nothing = challans.every(ch => ch.lines.every((_, i) => (edits[ch._id]?.[i] ?? 0) === 0))
 
-  // A PO is "fully shipped" when every line ships its whole remaining cap (and there's something to
-  // ship). The Close checkbox defaults to that, so leaving the prefilled full quantities auto-selects
-  // close; dialling a line down auto-clears it — until the user toggles the box, then their choice wins.
-  const isFull = (ch: Challan) =>
-    ch.lines.every((_, i) => edits[ch._id]?.[i] === caps[ch._id]?.[i]) &&
-    ch.lines.some((_, i) => (caps[ch._id]?.[i] ?? 0) > 0)
-  const willClose = (ch: Challan) => closeOverride[ch._id] ?? isFull(ch)
-  const toggleClose = (cid: string, v: boolean) => setCloseOverride(prev => ({ ...prev, [cid]: v }))
-
   const setLine = (cid: string, i: number, raw: string) =>
     setEdits(prev => ({ ...prev, [cid]: { ...prev[cid], [i]: raw === '' ? NaN : Math.floor(Number(raw)) } }))
 
@@ -71,15 +60,16 @@ export default function DispatchReviewPage() {
     return msg
   }
 
-  // Single action: record the dispatch for every PO, and close the ones ticked "fully shipped".
+  // Single action: record the dispatch for every PO. Dispatching NEVER closes a PO — jobs stay open
+  // until they're actually dispatched, and a PO auto-completes on its own (maybeCompletePo) only once
+  // every one of its jobs is fully dispatched. Closing a PO short is a separate, explicit action on the
+  // Dispatch History page.
   async function recordDispatch() {
     setErr(''); setBusy(true)
     try {
       await saveEdits()
-      const closePoNumbers = challans.filter(willClose).map(c => c.poNumbers[0]).filter(Boolean)
       await apiPost('/challans/finalize', {
         challanIds: challans.map(c => c._id),
-        closePoNumbers,
         dispatchedAt: dispatchDate !== today ? dispatchDate : undefined, // omit for today → keep real time
         ewayBillNo: eway || undefined,
         externalInvoiceNo: extInv || undefined,
@@ -107,13 +97,7 @@ export default function DispatchReviewPage() {
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
       {challans.map(ch => (
         <div key={ch._id} className="bg-white rounded border p-2 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-sm font-medium">PO {ch.poNumbers.join(', ')} · {ch.clientName ?? '—'}</div>
-            <label className="flex items-center gap-1.5 text-xs text-gray-600 shrink-0 cursor-pointer">
-              <input type="checkbox" checked={willClose(ch)} onChange={e => toggleClose(ch._id, e.target.checked)} />
-              Close (fully shipped)
-            </label>
-          </div>
+          <div className="text-sm font-medium">PO {ch.poNumbers.join(', ')} · {ch.clientName ?? '—'}</div>
           {ch.lines.map((l, i) => (
             <div key={i} className="flex items-center justify-between gap-2">
               <span className="text-xs">{skuName({ productLabel: l.productLabel, clientSku: l.clientSku, packSizeGrams: l.packSizeGrams })} <span className="text-gray-400">(max {caps[ch._id]?.[i] ?? 0})</span></span>
