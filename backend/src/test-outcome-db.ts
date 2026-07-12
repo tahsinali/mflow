@@ -34,12 +34,13 @@ test('a short line is lagged with a kg gap', async () => {
   const due = new Date('2026-07-10T06:00:00Z')
   await makePoDraft(orgId, {
     status: 'created', poNumber: 'PO-2', clientName: 'Zepto', dispatchTargetDate: due,
-    lines: [{ clientSku: 'S1', qty: 100, packSizeGrams: 1000, productLabel: 'Ragi 1kg', jobId }],
+    lines: [{ clientSku: 'S1', qty: 100, packSizeGrams: 1000, productLabel: 'Ragi Atta', jobId }],
   })
   await makeChallan(orgId, { status: 'dispatched', dispatchedAt: new Date('2026-07-10T03:00:00Z'), lines: [{ jobId, dispatchedUnits: 60 }] })
   const o = await computeOutcome7d(orgId, now)
   assert.equal(o.onTimeRate, 0)
   assert.equal(o.lagged.length, 1)
+  assert.equal(o.lagged[0].product, 'Ragi Atta 1kg') // SKU name incl. pack size
   assert.equal(o.lagged[0].reason, 'short')
   assert.equal(o.lagged[0].gapKg, 40) // (100−60)×1000/1000
 })

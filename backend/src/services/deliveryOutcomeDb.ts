@@ -3,6 +3,7 @@ import Challan from '../models/Challan'
 import type { OutcomeSection } from './dailyReview'
 import { startOfIstDay } from './fgValueReport'
 import { buildOutcome7d, type EnrichedLine } from './deliveryOutcome'
+import { skuName } from './productionProgress'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -40,7 +41,7 @@ export async function computeOutcome7d(orgId: string, now: Date): Promise<Outcom
       const final = moves.reduce((s, m) => s + m.units, 0)
       lines.push({
         customer: po.clientName ?? '',
-        product: l.productLabel ?? l.clientSku ?? 'Line',
+        product: skuName(l.productLabel, l.clientSku, Number(l.packSizeGrams ?? 0)),
         dueDate: due,
         qty: Number(l.qty ?? 0),
         packSizeGrams: Number(l.packSizeGrams ?? 0),

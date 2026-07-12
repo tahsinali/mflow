@@ -44,6 +44,18 @@ test('shipped kg reflects dispatched units from challans', async () => {
   assert.equal(cards[0].lines[0].shippedKg, 120)
 })
 
+test('aggregated SO lists source PO numbers, not the concatenated label', async () => {
+  await connectDB()
+  const orgId = 'ord-agg'
+  await makePoDraft(orgId, {
+    status: 'created', poNumber: 'A + B', clientName: 'Moksh', dispatchTargetDate: new Date('2026-07-13T06:00:00Z'),
+    sourcePos: [{ poNumber: 'A', clientGstin: 'G1', lines: [] }, { poNumber: 'B', clientGstin: 'G1', lines: [] }],
+    lines: [],
+  })
+  const c = (await computeOrders(orgId, now)).find(x => x.customer === 'Moksh')!
+  assert.deepEqual(c.poNumbers, ['A', 'B']) // not ['A + B', 'A', 'B']
+})
+
 test('excludes SOs whose dispatch date is outside ±7 days', async () => {
   await connectDB()
   const orgId = 'ord-2'

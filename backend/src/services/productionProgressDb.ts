@@ -4,7 +4,7 @@ import ProductionJob from '../models/ProductionJob'
 import SubLot from '../models/SubLot'
 import PoDraft from '../models/PoDraft'
 import type { ThroughputTile, ProductRollup, OrderCard, OrderLine } from './dailyReview'
-import { computeJobFillKg, soCode, bucketByDispatch } from './productionProgress'
+import { computeJobFillKg, soCode, bucketByDispatch, skuName } from './productionProgress'
 import { startOfIstDay } from './fgValueReport'
 
 const H = 3600 * 1000
@@ -20,11 +20,6 @@ function deltaPct(cur: number, prev: number): number | null {
   return Math.round(((cur - prev) / prev) * 100)
 }
 
-// pack size grams → readable ("400g", "1kg", "5kg") to disambiguate same-label SKUs
-function fmtPack(g: number): string {
-  if (!g) return ''
-  return g % 1000 === 0 ? `${g / 1000}kg` : `${g}g`
-}
 
 // dispatched units per job — summed across dispatched challans (for the "shipped" fill segment)
 async function shippedUnitsByJobMap(orgId: string, jobIds: any[]): Promise<Map<string, number>> {
@@ -152,14 +147,15 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
         job ? (sievedByJob.get(String((job as any)._id)) ?? 0) : 0,
         job ? ((shippedByJob.get(String((job as any)._id)) ?? 0) * packG) / 1000 : 0,
       )
-      const label = String(l.productLabel ?? l.clientSku ?? 'Line')
-      const pack = fmtPack(Number(l.packSizeGrams ?? 0))
-      return { product: pack ? `${label} ${pack}` : label, ...fill }
+      return { product: skuName(l.productLabel, l.clientSku, Number(l.packSizeGrams ?? 0)), ...fill }
     })
-    const poNumbers = [...new Set(
-      [(po as any).poNumber, ...(((po as any).sourcePos ?? []).map((s: any) => s.poNumber))]
-        .filter(Boolean).map(String),
-    )]
+    // sourcePos holds the individual customer POs; the top-level poNumber is their
+    // concatenation ("A + B + C"), so prefer the source list and only fall back to
+    // poNumber for single-PO runs — otherwise the concatenation repeats the individuals.
+    const srcPos = (((po as any).sourcePos ?? []).map((s: any) => s.poNumber)).filter(Boolean).map(String)
+    const poNumbers = srcPos.length > 0
+      ? [...new Set<string>(srcPos)]
+      : ((po as any).poNumber ? [String((po as any).poNumber)] : [])
     cards.push({
       soCode: soCode((po as any).clientName ?? '', dd ?? now),
       customer: (po as any).clientName ?? '',

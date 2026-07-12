@@ -42,3 +42,16 @@ export function bucketByDispatch(dispatchDate: Date | null, now: Date): 'past' |
   if (day === today) return 'today'
   return 'future'
 }
+
+// pack size grams → readable ("400g", "1kg", "5kg") to disambiguate same-label SKUs
+export function fmtPack(g: number): string {
+  if (!g) return ''
+  return g % 1000 === 0 ? `${g / 1000}kg` : `${g}g`
+}
+
+// product label + pack size → a distinguishable SKU-ish name (e.g. "Sharbati Atta 1kg")
+export function skuName(productLabel: string | null | undefined, clientSku: string | null | undefined, packSizeGrams: number): string {
+  const label = String(productLabel ?? clientSku ?? 'Line')
+  const pack = fmtPack(Number(packSizeGrams ?? 0))
+  return pack ? `${label} ${pack}` : label
+}
