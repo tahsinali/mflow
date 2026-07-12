@@ -69,15 +69,25 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
 }
 
 export async function computeProductFill(orgId: string): Promise<ProductRollup[]> {
-  // Jobs belonging to OPEN sales orders (PoDraft status review/created) — regardless of
-  // the JOB's own status. An SO stays open until its last job is done, so completed/
-  // dispatched lines of a still-open SO are included (they read as 100% packed).
-  const openSos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] } }).select('createdJobIds').lean()
-  const jobIds = openSos.flatMap((p: any) => (p.createdJobIds ?? []))
-  // jobId → its owning SO, so a product's SO count is DISTINCT sales orders, not job lines
-  // (a single SO can have several jobs for the same product — e.g. two Kashmiri Chili packs).
+  // The committed demand of OPEN sales orders (PoDraft status review/created), keyed to the
+  // job each ORDER LINE points at — regardless of that job's own status (an SO stays open
+  // until its last job is done, so completed/dispatched lines still count and read as packed).
+  // We read po.lines, NOT createdJobIds: createdJobIds also holds makeup/child jobs
+  // (parentJobId set) that re-produce part of an existing line, which would double-count the
+  // target — the same source the per-SO cards use, so the two views agree.
+  const openSos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] } }).select('lines').lean()
+  // jobId → its owning SO, so a product's SO count is DISTINCT sales orders, not job lines.
   const soByJob = new Map<string, string>()
-  for (const p of openSos as any[]) for (const jid of (p.createdJobIds ?? [])) soByJob.set(String(jid), String(p._id))
+  const jobIdSet = new Set<string>()
+  for (const p of openSos as any[]) {
+    for (const l of (p.lines ?? [])) {
+      if (!l.jobId) continue
+      const jid = String(l.jobId)
+      jobIdSet.add(jid)
+      if (!soByJob.has(jid)) soByJob.set(jid, String(p._id))
+    }
+  }
+  const jobIds = [...jobIdSet]
   const jobs = await ProductionJob.find({ _id: { $in: jobIds } })
     .select('grainVariety product clientSku targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
   const subLots = await SubLot.find({ jobId: { $in: jobIds } }).select('jobId kg').lean()
