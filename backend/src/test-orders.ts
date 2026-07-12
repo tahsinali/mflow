@@ -15,7 +15,7 @@ test('builds an SO card with per-line fill for an in-window open PO', async () =
   await makePoDraft(orgId, {
     status: 'created', poNumber: 'PO-9', clientName: 'Moksh',
     dispatchTargetDate: new Date('2026-07-14T06:00:00Z'),
-    lines: [{ clientSku: 'S1', qty: 200, packSizeGrams: 1000, productLabel: 'Sharbati 1kg', jobId: job._id }],
+    lines: [{ clientSku: 'S1', qty: 200, packSizeGrams: 1000, productLabel: 'Sharbati Atta', jobId: job._id }],
   })
 
   const cards = await computeOrders(orgId, now)
@@ -25,7 +25,7 @@ test('builds an SO card with per-line fill for an in-window open PO', async () =
   assert.equal(c.customer, 'Moksh')
   assert.equal(c.bucket, 'future')
   assert.equal(c.lines.length, 1)
-  assert.deepEqual(c.lines[0], { product: 'Sharbati 1kg', targetKg: 200, milledKg: 150, sievedKg: 120, packedKg: 90 })
+  assert.deepEqual(c.lines[0], { product: 'Sharbati Atta 1kg', targetKg: 200, milledKg: 150, sievedKg: 120, packedKg: 90 })
 })
 
 test('excludes SOs whose dispatch date is outside ±7 days', async () => {

@@ -20,6 +20,12 @@ function deltaPct(cur: number, prev: number): number | null {
   return Math.round(((cur - prev) / prev) * 100)
 }
 
+// pack size grams → readable ("400g", "1kg", "5kg") to disambiguate same-label SKUs
+function fmtPack(g: number): string {
+  if (!g) return ''
+  return g % 1000 === 0 ? `${g / 1000}kg` : `${g}g`
+}
+
 export async function computeThroughput24h(orgId: string, now: Date): Promise<ThroughputTile[]> {
   // Window = [start of yesterday 00:00 IST, now] — always covers the full prior day plus
   // today-so-far, so it never reads zero in the morning (today empty) or the evening
@@ -122,7 +128,9 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
         },
         job ? (sievedByJob.get(String((job as any)._id)) ?? 0) : 0,
       )
-      return { product: l.productLabel ?? l.clientSku ?? 'Line', ...fill }
+      const label = String(l.productLabel ?? l.clientSku ?? 'Line')
+      const pack = fmtPack(Number(l.packSizeGrams ?? 0))
+      return { product: pack ? `${label} ${pack}` : label, ...fill }
     })
     cards.push({
       soCode: soCode((po as any).clientName ?? '', dd ?? now),
