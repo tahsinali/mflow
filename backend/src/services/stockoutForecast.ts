@@ -48,3 +48,32 @@ export function explodeDemand(line: DemandLine): Draw[] {
   }
   return draws
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+export interface BreachResult {
+  breachDate: Date | null
+  daysToBreach: number | null
+  color: 'red' | 'amber' | 'green'
+  triggerPo: string | null
+}
+
+export function computeBreach(
+  onHand: number,
+  floor: number,
+  draws: Draw[],
+  leadTimeDays: number,
+  today: Date,
+): BreachResult {
+  const sorted = [...draws].sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime())
+  let balance = onHand
+  for (const dr of sorted) {
+    balance -= dr.qty
+    if (balance < floor) {
+      const daysToBreach = Math.ceil((dr.dueDate.getTime() - today.getTime()) / DAY_MS)
+      const color = daysToBreach <= leadTimeDays ? 'red' : 'amber'
+      return { breachDate: dr.dueDate, daysToBreach, color, triggerPo: dr.poNumber }
+    }
+  }
+  return { breachDate: null, daysToBreach: null, color: 'green', triggerPo: null }
+}
