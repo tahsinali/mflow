@@ -89,6 +89,41 @@ export interface MaterialSpec {
   leadTimeDays: number
 }
 
+export interface RecipeConfig {
+  productType: 'milled' | 'blend'
+  yieldPct: number
+  rawMaterialId?: string | null
+  grainRecipe: { rawMaterialId: string; fraction: number }[]
+  blendRecipe: { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }[]
+}
+
+export function resolveRecipe(cfg: RecipeConfig, rawIdByVariety: Record<string, string>): ResolvedComponent[] {
+  const y = cfg.yieldPct
+  if (cfg.productType === 'milled') {
+    if (cfg.grainRecipe.length > 0) {
+      return cfg.grainRecipe.map((g) => ({
+        inputId: g.rawMaterialId, category: 'grain' as const, fraction: g.fraction, appliesYield: true, yieldPct: y,
+      }))
+    }
+    if (cfg.rawMaterialId) {
+      return [{ inputId: cfg.rawMaterialId, category: 'grain', fraction: 1, appliesYield: true, yieldPct: y }]
+    }
+    return []
+  }
+  // blend
+  const out: ResolvedComponent[] = []
+  for (const c of cfg.blendRecipe) {
+    if (c.kind === 'grain' || c.kind === 'intermediate') {
+      const inputId = rawIdByVariety[c.ref]
+      if (!inputId) continue // unmapped variety — cannot draw
+      out.push({ inputId, category: 'grain', fraction: c.fraction, appliesYield: true, yieldPct: y })
+    } else {
+      out.push({ inputId: c.ref, category: c.kind, fraction: c.fraction, appliesYield: false, yieldPct: y })
+    }
+  }
+  return out
+}
+
 const COLOR_RANK: Record<'red' | 'amber' | 'green', number> = { red: 0, amber: 1, green: 2 }
 
 export function aggregateStockoutForecast(args: {
