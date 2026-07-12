@@ -7,6 +7,7 @@ import { assignChallanNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
+import { spawnRemainderJob } from '../services/makeup'
 import { parseGrnPdf } from '../services/grnParse'
 import { reconcile, aggregateReceived, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
 import { pdfHash } from '../services/poDedup'
@@ -360,6 +361,26 @@ router.post('/finalize', requireAuth, async (req, res) => {
       if (draft) { await closeMemberPo(orgId, String(draft._id), po, g); closedCount++ }
     }
   }
+  // Auto-spawn makeup CHILD jobs for the un-produced remainder of any dispatched job whose PO was
+  // NOT closed in this finalize. Checking "close" (whole batch or per-PO) means "accept the short",
+  // so those are skipped. spawnRemainderJob no-ops when there's no shortfall or a makeup already
+  // exists, so calling it for every dispatched job is safe. Runs BEFORE maybeCompletePo so the new
+  // pending child keeps the PO open (an un-fulfilled order must not auto-close).
+  const closedPoSet: Set<string> = close
+    ? new Set(challans.map(c => ((c.get('poNumbers') as string[]) ?? [])[0]).filter(Boolean))
+    : (closeSet as Set<string> | null) ?? new Set<string>()
+  const makeupSeen = new Set<string>()
+  for (const c of challans) {
+    const po = ((c.get('poNumbers') as string[]) ?? [])[0]
+    if (po && closedPoSet.has(po)) continue // PO is being closed short — no makeup
+    for (const l of (c.get('lines') as any[])) {
+      const jid = String(l.jobId)
+      if (makeupSeen.has(jid)) continue
+      makeupSeen.add(jid)
+      try { await spawnRemainderJob(orgId, jid, res.locals.uid) } catch (e) { console.error('[auto makeup] non-fatal:', e) }
+    }
+  }
+
   // Auto-close a PO once ALL its jobs are fully dispatched (reason all_dispatched). Guarded on
   // status:'created', so it skips POs just closed above / already completed, and never touches an
   // open-but-not-fully-dispatched PO (which stays open for late records — expiry no longer closes it).

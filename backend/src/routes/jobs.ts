@@ -10,6 +10,7 @@ import { stageJobToStep } from '../demo/stageJob'
 import { workflowFor } from '../workflows/flour'
 import { computeStock } from '../services/stock'
 import { assignShortId, childShortId } from '../services/shortId'
+import { spawnRemainderJob } from '../services/makeup'
 import { requireAuth, hasRole } from '../middleware/auth'
 import MillRun from '../models/MillRun'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -250,90 +251,19 @@ router.post('/:id/release', requireAuth, async (req, res) => {
 router.post('/:id/produce-remainder', requireAuth, async (req, res) => {
   if (!['plant_manager', 'ops_manager'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const parent = await ProductionJob.findOne({ _id: req.params.id, orgId: res.locals.orgId })
-    if (!parent) return res.status(404).json({ error: 'not_found' })
-    // Eligible once the job's output is final: packing done (completed) or its units have shipped. Read
-    // dispatchState (the authoritative dispatch tracker), not just status — a dispatched job that was
-    // later reopened from qc_hold keeps dispatchState:'dispatched' while its status reverts to
-    // in_progress, and it still legitimately needs a makeup for the un-produced remainder.
-    const parentStatus = parent.get('status') as string
-    const parentDispatched = parent.get('dispatchState') === 'dispatched'
-    if (!['completed', 'dispatched'].includes(parentStatus) && !parentDispatched) {
-      return res.status(409).json({ error: 'job_not_completed' })
+    const r = await spawnRemainderJob(res.locals.orgId, String(req.params.id), res.locals.uid)
+    if (!r.ok) {
+      // Map the shared service's skip reasons back to the tracker's expected HTTP errors.
+      const map: Record<string, { code: number; error: string }> = {
+        not_found: { code: 404, error: 'not_found' },
+        not_completed: { code: 409, error: 'job_not_completed' },
+        no_shortfall: { code: 409, error: 'no_shortfall' },
+        remainder_exists: { code: 409, error: 'remainder_exists' },
+      }
+      const m = map[r.reason]
+      return res.status(m.code).json({ error: m.error })
     }
-    const shortfall = Number(parent.get('shortfallUnits')) || 0
-    if (shortfall <= 0) return res.status(409).json({ error: 'no_shortfall' })
-    if (parent.get('remainderJobId')) return res.status(409).json({ error: 'remainder_exists' })
-
-    const packG = Number(parent.get('packSizeGrams')) || 0
-    // Makeup child inherits its parent's number with a letter suffix (SH-24 -> SH-24a) so the lineage
-    // reads at a glance; fall back to a fresh code only if the parent somehow has no short id.
-    const parentShort = parent.get('shortId') as string | null
-    const shortId = parentShort ? childShortId(parentShort) : await assignShortId(res.locals.orgId, parent.get('grainVariety'))
-    const child = await ProductionJob.create({
-      shortId,
-      orgId: res.locals.orgId,
-      product: parent.get('product'),
-      productCategory: parent.get('productCategory'),
-      qty: packG ? (shortfall * packG) / 1000 : shortfall, unit: parent.get('unit'),
-      priority: parent.get('priority'),
-      deliveryDeadline: parent.get('deliveryDeadline'),
-      clientName: parent.get('clientName'),
-      poNumber: parent.get('poNumber'),
-      clientSku: parent.get('clientSku'),
-      clientGstin: parent.get('clientGstin'),
-      unitSellPrice: parent.get('unitSellPrice') ?? undefined,
-      hsn: parent.get('hsn') ?? undefined,
-      gstRate: parent.get('gstRate') ?? undefined,
-      coo: parent.get('coo'),
-      grainVariety: parent.get('grainVariety'),
-      // Carry the parent's PO allocation onto the makeup. Without it the dispatch-eligibility filter
-      // falls back to the child's own packed count as "ordered", and a PO that already had a partial
-      // dispatch (parent's units) would net negative and hide the makeup from Prepare Dispatch.
-      sourceAllocations: (parent.get('sourceAllocations') as any[] | undefined)?.map(a => ({
-        poNumber: a.poNumber, clientGstin: a.clientGstin, units: a.units,
-      })),
-      packSizeGrams: packG, targetUnits: shortfall, packForm: parent.get('packForm'),
-      productionMode: parent.get('productionMode'),
-      outsourced: parent.get('outsourced'),
-      parentJobId: parent._id,
-      createdBy: res.locals.uid,
-    })
-    await createTasksForJob(child._id.toString(), res.locals.orgId, child.get('productCategory') as string)
-    // #15: where does the makeup start? If the leftover intermediate flour covers the shortfall — the
-    // shortage was packing-side (pouches ran out, or the shift ended) — skip straight to PACKING so we
-    // don't re-mill grain that was already milled (which would double-consume it); the Fill step then
-    // draws the leftover flour (and waits there via the stock gate if pouches are still short). But if
-    // the FLOUR itself was short, leave the full milling→packing graph so the makeup makes more flour.
-    const variety = parent.get('grainVariety') as string | undefined
-    const needFlourKg = packG > 0 ? (shortfall * packG) / 1000 : 0
-    let flourOnHandKg = Infinity // on any lookup error, fall back to the (common) packing-start path
-    if (variety && needFlourKg > 0) {
-      try { flourOnHandKg = (await computeStock(res.locals.orgId))[variety]?.onHand ?? 0 }
-      catch (err) { console.error('[produce-remainder stock] non-fatal:', err); flourOnHandKg = Infinity }
-    }
-    const flourShort = needFlourKg > 0 && flourOnHandKg < needFlourKg - 0.01
-    const mode = (parent.get('productionMode') as 'in_house' | 'outsourced' | 'repack') ?? 'in_house'
-    const packingEntry = workflowFor(mode).find(t => t.stage === 'packing')?.taskType
-    if (packingEntry && !flourShort) {
-      try { await stageJobToStep(child._id.toString(), packingEntry, 'ready') }
-      catch (err) { console.error('[produce-remainder stage] non-fatal:', err) }
-    }
-    await ProductionJob.findByIdAndUpdate(parent._id, { remainderJobId: child._id })
-    // Surface the child on the parent PO's tracker (buildMonitorRows reads createdJobIds).
-    const poNumber = parent.get('poNumber')
-    if (poNumber) {
-      await PoDraft.findOneAndUpdate(
-        { orgId: res.locals.orgId, poNumber, status: 'created' },
-        { $push: { createdJobIds: child._id } },
-      )
-    }
-    // Resolve the standing shortfall flag for the parent — the remainder is now in production.
-    await SystemFlag.updateMany(
-      { orgId: res.locals.orgId, type: 'production_shortfall', status: { $in: ['open', 'acknowledged'] }, 'payload.jobId': String(parent._id) },
-      { $set: { status: 'resolved', resolvedBy: res.locals.uid, resolvedAt: new Date() } },
-    )
-    res.json({ ok: true, childJobId: child._id, shortId, startStage: flourShort ? 'milling' : 'packing' })
+    res.json({ ok: true, childJobId: r.childJobId, shortId: r.shortId, startStage: r.startStage })
   } catch (err) {
     console.error('[produce remainder]', err)
     res.status(400).json({ error: 'produce_remainder_failed' })
