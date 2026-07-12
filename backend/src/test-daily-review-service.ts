@@ -34,3 +34,11 @@ test('computeDailyReview populates production section arrays', async () => {
   assert.ok(Array.isArray(p.production.orders))
   assert.ok(Array.isArray(p.production.allOpenByProduct))
 })
+
+test('computeDailyReview populates outcome7d shape', async () => {
+  await connectDB()
+  const p = await computeDailyReview('empty-outcome-org', { now: new Date('2026-07-12T12:00:00Z') })
+  assert.equal(p.outcome7d.sparkline7d.length, 7)
+  assert.ok(Array.isArray(p.outcome7d.lagged))
+  assert.equal(p.outcome7d.onTimeRate, null) // no due lines → null
+})
