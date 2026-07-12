@@ -5,6 +5,7 @@ import SubLot from '../models/SubLot'
 import PoDraft from '../models/PoDraft'
 import type { ThroughputTile, ProductRollup, OrderCard, OrderLine } from './dailyReview'
 import { computeJobFillKg, soCode, bucketByDispatch } from './productionProgress'
+import { startOfIstDay } from './fgValueReport'
 
 const H = 3600 * 1000
 const STAGES: { stage: ThroughputTile['stage']; taskType: string; unit: 'kg' | 'units' }[] = [
@@ -20,8 +21,12 @@ function deltaPct(cur: number, prev: number): number | null {
 }
 
 export async function computeThroughput24h(orgId: string, now: Date): Promise<ThroughputTile[]> {
-  const curFrom = new Date(now.getTime() - 24 * H)
-  const prevFrom = new Date(now.getTime() - 48 * H)
+  // Window = [start of yesterday 00:00 IST, now] — always covers the full prior day plus
+  // today-so-far, so it never reads zero in the morning (today empty) or the evening
+  // (a rolling-24h would have dropped yesterday's shift). Delta compares the equal-length
+  // span immediately before curFrom.
+  const curFrom = new Date(startOfIstDay(now).getTime() - DAY)
+  const prevFrom = new Date(curFrom.getTime() - (now.getTime() - curFrom.getTime()))
   const tiles: ThroughputTile[] = []
 
   for (const s of STAGES) {

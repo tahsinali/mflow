@@ -19,7 +19,7 @@ function stageName(stage: string): string {
 function deltaText(deltaPct: number | null): string {
   if (deltaPct === null) return '—'
   const sign = deltaPct >= 0 ? '▲' : '▼'
-  return `${sign} ${Math.abs(deltaPct)}% vs prev 24h`
+  return `${sign} ${Math.abs(deltaPct)}% vs prior period`
 }
 
 // ── sub-components ────────────────────────────────────────────────────────────
@@ -249,7 +249,7 @@ export function ProductionProgress({
     <section>
       {/* throughput tiles */}
       <div style={{ fontSize: '11.5px', color: 'var(--dr-muted)', margin: '0 0 10px' }}>
-        Throughput · <b>rolling last 24 hours</b>
+        Throughput · <b>since 12 AM yesterday</b>
       </div>
 
       {production.throughput24h.length > 0 ? (
