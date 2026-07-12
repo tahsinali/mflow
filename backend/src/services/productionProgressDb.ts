@@ -134,8 +134,12 @@ const DAY = 24 * H
 export async function computeOrders(orgId: string, now: Date): Promise<OrderCard[]> {
   const lo = new Date(now.getTime() - 7 * DAY)
   const hi = new Date(now.getTime() + 7 * DAY)
+  // Carousel spans 7 days past → 7 days future by dispatch date. Include CLOSED SOs
+  // (completed/expired) too, not just open ones — past-window SOs have usually closed once
+  // dispatched, so an open-only filter left the past side of the carousel empty. Discarded SOs
+  // are excluded. Closed SOs keep their lines + jobs, so they render their historical fill.
   const pos = await PoDraft.find({
-    orgId, status: { $in: ['review', 'created'] },
+    orgId, status: { $in: ['review', 'created', 'completed', 'expired'] },
     dispatchTargetDate: { $gte: lo, $lte: hi },
   }).sort({ dispatchTargetDate: 1 }).lean()
 

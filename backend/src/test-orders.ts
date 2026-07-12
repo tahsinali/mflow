@@ -66,3 +66,18 @@ test('excludes SOs whose dispatch date is outside ±7 days', async () => {
   const cards = await computeOrders(orgId, now)
   assert.equal(cards.find(c => c.soCode.startsWith('ZE')), undefined)
 })
+
+test('includes CLOSED (completed/expired) SOs within the past-7-day window', async () => {
+  await connectDB()
+  const orgId = 'ord-closed'
+  // completed 3 days ago (in the past window) — should still appear on the carousel's past side
+  await makePoDraft(orgId, { status: 'completed', poNumber: 'PO-DONE', clientName: 'Moksh', dispatchTargetDate: new Date('2026-07-09T06:00:00Z'), lines: [] })
+  // expired 2 days ago — also included
+  await makePoDraft(orgId, { status: 'expired', poNumber: 'PO-EXP', clientName: 'Zepto', dispatchTargetDate: new Date('2026-07-10T06:00:00Z'), lines: [] })
+  // discarded is NOT shown
+  await makePoDraft(orgId, { status: 'discarded', poNumber: 'PO-DISC', clientName: 'Blinkit', dispatchTargetDate: new Date('2026-07-10T06:00:00Z'), lines: [] })
+  const cards = await computeOrders(orgId, now)
+  assert.ok(cards.find(c => c.customer === 'Moksh' && c.bucket === 'past'), 'completed past SO shown')
+  assert.ok(cards.find(c => c.customer === 'Zepto'), 'expired past SO shown')
+  assert.equal(cards.find(c => c.customer === 'Blinkit'), undefined, 'discarded SO hidden')
+})
