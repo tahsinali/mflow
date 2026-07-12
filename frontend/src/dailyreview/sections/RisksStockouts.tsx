@@ -20,13 +20,6 @@ const TAB_CATEGORY_MAP: Record<TabKey, StockoutRow['category']> = {
   packing:  'packing',
 }
 
-const CATEGORY_LABEL: Record<StockoutRow['category'], string> = {
-  grain:    'raw grain',
-  repack:   'repack',
-  additive: 'additive',
-  packing:  'packing material',
-}
-
 // ── shared style helpers ──────────────────────────────────────────────────────
 
 const cardStyle: React.CSSProperties = {
@@ -89,7 +82,7 @@ function RunwayRow({ row }: { row: StockoutRow }) {
           fontWeight: 400,
           fontSize:   '11.5px',
         }}>
-          {CATEGORY_LABEL[row.category]}
+          {row.typeLabel}
         </small>
       </div>
 

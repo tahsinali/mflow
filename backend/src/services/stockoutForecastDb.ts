@@ -31,10 +31,13 @@ export async function computeStockoutForecast(orgId: string, now: Date): Promise
     ...raws.map(r => ({
       inputId: String(r._id), name: r.name,
       category: (r.category === 'additive' ? 'additive' : r.category === 'other' ? 'repack' : 'grain') as MaterialSpec['category'],
+      typeLabel: (r.category === 'additive' ? 'additive' : r.category === 'other' ? 'repack' : 'raw grain'),
       onHand: rawOnHand[String(r._id)] ?? 0, floor: r.redThreshold ?? 0, leadTimeDays: r.leadTimeDays ?? 0,
     })),
     ...packs.map(p => ({
       inputId: String(p._id), name: p.name, category: 'packing' as const,
+      // granular packing type — e.g. 'front label', 'back label', 'jar', 'printed pouch'
+      typeLabel: String(p.category ?? 'packing material').replace(/_/g, ' '),
       onHand: packOnHand[String(p._id)] ?? 0, floor: p.redThreshold ?? 0, leadTimeDays: p.leadTimeDays ?? 0,
     })),
   ]

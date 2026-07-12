@@ -22,6 +22,14 @@ function deltaText(deltaPct: number | null): string {
   return `${sign} ${Math.abs(deltaPct)}% vs prior period`
 }
 
+// dispatch date → readable IST date, no time (e.g. "Tue, 14 Jul")
+function fmtDispatch(iso: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return '—'
+  return d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' })
+}
+
 // ── sub-components ────────────────────────────────────────────────────────────
 
 function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['throughput24h'] }) {
@@ -361,7 +369,7 @@ export function ProductionProgress({
                             marginTop: '2px',
                           }}
                         >
-                          {order.customer} · {order.dispatchDate}
+                          {order.customer} · {fmtDispatch(order.dispatchDate)}
                         </small>
                       )
                     })()}
@@ -438,10 +446,12 @@ export function ProductionProgress({
                 borderBottom: '1px solid var(--dr-line)',
               }}
             >
-              {activeOrder.soCode} · {activeOrder.customer}{' '}
+              {activeOrder.soCode} · {activeOrder.customer}
+              <span style={{ color: 'var(--dr-accent)', fontWeight: 800, marginLeft: '8px' }}>
+                📅 dispatch {fmtDispatch(activeOrder.dispatchDate)}
+              </span>
               <span style={{ color: 'var(--dr-muted)', fontWeight: 400 }}>
-                · dispatch {activeOrder.dispatchDate} · {activeOrder.lines.length} line
-                {activeOrder.lines.length !== 1 ? 's' : ''}
+                {' '}· {activeOrder.lines.length} line{activeOrder.lines.length !== 1 ? 's' : ''}
               </span>
             </div>
             {activeOrder.lines.length === 0 ? (

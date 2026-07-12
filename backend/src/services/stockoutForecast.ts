@@ -84,6 +84,7 @@ export interface MaterialSpec {
   inputId: string
   name: string
   category: Category
+  typeLabel: string
   onHand: number
   floor: number
   leadTimeDays: number
@@ -145,6 +146,7 @@ export function aggregateStockoutForecast(args: {
       inputId: m.inputId,
       name: m.name,
       category: m.category,
+      typeLabel: m.typeLabel,
       onHand: m.onHand,
       breachDate: b.breachDate ? b.breachDate.toISOString() : null,
       daysToBreach: b.daysToBreach,

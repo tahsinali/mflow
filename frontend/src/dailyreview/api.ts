@@ -8,7 +8,7 @@ export interface ProductRollup { product: string; targetKg: number; milledKg: nu
 export interface LaggedLine { soCode: string; customer: string; product: string; dueDate: string; reason: 'late' | 'short' | 'expired'; gapKg: number }
 export interface OutcomeSection { onTimeRate: number | null; onTimeRateKg: number | null; lines: { onTime: number; total: number }; sparkline7d: number[]; lagged: LaggedLine[] }
 export type StockoutColor = 'red' | 'amber' | 'green'
-export interface StockoutRow { inputId: string; name: string; category: 'grain' | 'repack' | 'additive' | 'packing'; onHand: number; breachDate: string | null; daysToBreach: number | null; leadTimeDays: number; color: StockoutColor; triggerPo: string | null }
+export interface StockoutRow { inputId: string; name: string; category: 'grain' | 'repack' | 'additive' | 'packing'; typeLabel: string; onHand: number; breachDate: string | null; daysToBreach: number | null; leadTimeDays: number; color: StockoutColor; triggerPo: string | null }
 export interface ExceptionRow { soCode: string; customer: string; product: string; detail: string }
 export interface RiskSection { stockouts: StockoutRow[]; notReadySoon: ExceptionRow[]; overdueBacklog: ExceptionRow[]; producedNotDispatched: ExceptionRow[]; shortfallExpiring: ExceptionRow[] }
 export interface DailyReviewPayload {

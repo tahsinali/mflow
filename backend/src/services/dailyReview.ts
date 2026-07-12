@@ -21,6 +21,7 @@ export interface LaggedLine { soCode: string; customer: string; product: string;
 export interface OutcomeSection { onTimeRate: number | null; onTimeRateKg: number | null; lines: { onTime: number; total: number }; sparkline7d: number[]; lagged: LaggedLine[] }
 export interface StockoutRow {
   inputId: string; name: string; category: 'grain' | 'repack' | 'additive' | 'packing'
+  typeLabel: string // granular material type shown as sublabel (e.g. 'front label', 'jar', 'raw grain')
   onHand: number; breachDate: string | null; daysToBreach: number | null
   leadTimeDays: number; color: 'red' | 'amber' | 'green'; triggerPo: string | null
 }
