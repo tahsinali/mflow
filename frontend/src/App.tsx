@@ -42,6 +42,7 @@ import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import DispatchHistoryPage from './challans/DispatchHistoryPage'
 import TracePage from './trace/TracePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
+import DailyReviewPage from './dailyreview/DailyReviewPage'
 import DurationConfigPage from './watchtower/DurationConfigPage'
 import RateReportPage from './watchtower/RateReportPage'
 import InventoryValuationPage from './inventory/InventoryValuationPage'
@@ -116,6 +117,7 @@ export default function App() {
             <Route path="/dispatch/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
             <Route path="/trace/:code" element={<TracePage />} />
+            <Route path="/daily-review" element={<DailyReviewPage />} />
             <Route path="/watchtower" element={<WatchTowerPage />} />
             <Route path="/watchtower/durations" element={<DurationConfigPage />} />
             <Route path="/watchtower/rates" element={<RateReportPage />} />

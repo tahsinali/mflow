@@ -20,6 +20,7 @@ import {
   Users,
   Building2,
   Wrench,
+  LayoutDashboard,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -72,6 +73,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Stock Alerts', path: '/stock-alerts', icon: Bell, roles: ALL_ROLES },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: ['plant_manager', 'ops_manager'] },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
+      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
       { label: 'Live Alarms', path: '/flags', icon: AlertTriangle, roles: MGRS },
     ],
   },
