@@ -2,8 +2,9 @@ import Task from '../models/Task'
 import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import SubLot from '../models/SubLot'
-import type { ThroughputTile, ProductRollup } from './dailyReview'
-import { computeJobFillKg } from './productionProgress'
+import PoDraft from '../models/PoDraft'
+import type { ThroughputTile, ProductRollup, OrderCard, OrderLine } from './dailyReview'
+import { computeJobFillKg, soCode, bucketByDispatch } from './productionProgress'
 
 const H = 3600 * 1000
 const STAGES: { stage: ThroughputTile['stage']; taskType: string; unit: 'kg' | 'units' }[] = [
@@ -78,4 +79,54 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
     byVariety.set(variety, row)
   }
   return [...byVariety.values()].sort((a, b) => (a.packedKg / (a.targetKg || 1)) - (b.packedKg / (b.targetKg || 1)))
+}
+
+const DAY = 24 * H
+
+export async function computeOrders(orgId: string, now: Date): Promise<OrderCard[]> {
+  const lo = new Date(now.getTime() - 7 * DAY)
+  const hi = new Date(now.getTime() + 7 * DAY)
+  const pos = await PoDraft.find({
+    orgId, status: { $in: ['review', 'created'] },
+    dispatchTargetDate: { $gte: lo, $lte: hi },
+  }).sort({ dispatchTargetDate: 1 }).lean()
+
+  // gather jobs referenced by all lines, + their sieved totals
+  const jobIds = pos.flatMap(po => ((po as any).lines ?? []).map((l: any) => l.jobId).filter(Boolean))
+  const jobs = await ProductionJob.find({ _id: { $in: jobIds } })
+    .select('targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
+  const jobById = new Map(jobs.map(j => [String(j._id), j]))
+  const subLots = await SubLot.find({ jobId: { $in: jobIds } }).select('jobId kg').lean()
+  const sievedByJob = new Map<string, number>()
+  for (const sl of subLots) {
+    const k = String((sl as any).jobId)
+    sievedByJob.set(k, (sievedByJob.get(k) ?? 0) + ((sl as any).kg ?? 0))
+  }
+
+  const cards: OrderCard[] = []
+  for (const po of pos) {
+    const dd: Date | null = (po as any).dispatchTargetDate ?? null
+    const lines: OrderLine[] = ((po as any).lines ?? []).map((l: any) => {
+      const job = l.jobId ? jobById.get(String(l.jobId)) : undefined
+      const fill = computeJobFillKg(
+        {
+          targetUnits: Number(l.qty ?? 0),
+          packSizeGrams: Number(l.packSizeGrams ?? (job as any)?.packSizeGrams ?? 0),
+          milledTotalKg: (job as any)?.milledTotalKg ?? 0,
+          packedTotalKg: (job as any)?.packedTotalKg ?? 0,
+        },
+        job ? (sievedByJob.get(String((job as any)._id)) ?? 0) : 0,
+      )
+      return { product: l.productLabel ?? l.clientSku ?? 'Line', ...fill }
+    })
+    cards.push({
+      soCode: soCode((po as any).clientName ?? '', dd ?? now),
+      customer: (po as any).clientName ?? '',
+      dispatchDate: dd ? dd.toISOString() : '',
+      bucket: bucketByDispatch(dd, now),
+      status: (po as any).status,
+      lines,
+    })
+  }
+  return cards
 }
