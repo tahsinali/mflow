@@ -1,0 +1,50 @@
+import { startOfIstDay } from './fgValueReport'
+
+export interface ThroughputTile {
+  stage: 'milled' | 'sieved' | 'batch_coded' | 'packed' | 'dispatched'
+  value: number
+  unit: 'kg' | 'units'
+  count: number
+  countLabel: string
+  deltaPct: number | null
+}
+export interface OrderLine { product: string; targetKg: number; milledKg: number; sievedKg: number; packedKg: number }
+export interface OrderCard {
+  soCode: string; customer: string; dispatchDate: string
+  bucket: 'past' | 'today' | 'future'; status: string; lines: OrderLine[]
+}
+export interface ProductRollup { product: string; targetKg: number; milledKg: number; sievedKg: number; packedKg: number; openSoCount: number }
+export interface LaggedLine { soCode: string; customer: string; product: string; dueDate: string; reason: 'late' | 'short' | 'expired'; gapKg: number }
+export interface OutcomeSection { onTimeRate: number | null; onTimeRateKg: number | null; lines: { onTime: number; total: number }; sparkline7d: number[]; lagged: LaggedLine[] }
+export interface StockoutRow {
+  inputId: string; name: string; category: 'grain' | 'repack' | 'additive' | 'packing'
+  onHand: number; breachDate: string | null; daysToBreach: number | null
+  leadTimeDays: number; color: 'red' | 'amber' | 'green'; triggerPo: string | null
+}
+export interface ExceptionRow { soCode: string; customer: string; product: string; detail: string }
+export interface RiskSection {
+  stockouts: StockoutRow[]; notReadySoon: ExceptionRow[]; overdueBacklog: ExceptionRow[]
+  producedNotDispatched: ExceptionRow[]; shortfallExpiring: ExceptionRow[]
+}
+export interface DailyReviewPayload {
+  date: string
+  production: { throughput24h: ThroughputTile[]; orders: OrderCard[]; allOpenByProduct: ProductRollup[] }
+  outcome7d: OutcomeSection
+  risks: RiskSection
+  value?: { currency: 'INR' }
+}
+
+export async function computeDailyReview(
+  orgId: string,
+  opts: { now?: Date; includeValue?: boolean } = {},
+): Promise<DailyReviewPayload> {
+  const now = opts.now ?? new Date()
+  const payload: DailyReviewPayload = {
+    date: startOfIstDay(now).toISOString(),
+    production: { throughput24h: [], orders: [], allOpenByProduct: [] },
+    outcome7d: { onTimeRate: null, onTimeRateKg: null, lines: { onTime: 0, total: 0 }, sparkline7d: [], lagged: [] },
+    risks: { stockouts: [], notReadySoon: [], overdueBacklog: [], producedNotDispatched: [], shortfallExpiring: [] },
+  }
+  if (opts.includeValue) payload.value = { currency: 'INR' }
+  return payload
+}
