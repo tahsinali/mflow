@@ -5,6 +5,7 @@ import type { Role } from '../auth/AuthContext'
 export const ROLE_LANDING: Record<Role, string> = {
   plant_manager: '/watchtower',
   ops_manager: '/watchtower',
+  analyst: '/tasks',
   quality_manager: '/tasks',
   supervisor: '/tasks',
   inventory_manager: '/stock',

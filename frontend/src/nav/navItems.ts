@@ -54,7 +54,7 @@ export function isGroup(entry: NavEntry): entry is NavGroup {
 }
 
 const ALL_ROLES: Role[] = [
-  'plant_manager', 'ops_manager', 'quality_manager', 'supervisor',
+  'plant_manager', 'ops_manager', 'analyst', 'quality_manager', 'supervisor',
   'inventory_manager', 'miller', 'siever', 'packer',
 ]
 
