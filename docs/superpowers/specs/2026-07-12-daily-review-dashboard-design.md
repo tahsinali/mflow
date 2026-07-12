@@ -11,12 +11,13 @@ reports. It is *read together, once each morning*, projected on a shared screen,
 top-to-bottom, as the meeting agenda. It answers three questions:
 
 1. **How did yesterday go?** — did we deliver what was *due*?
-2. **How is this week tracking?** — are we on pace to meet the week's commitments?
-3. **What needs attention today?** — what will *stop* us from delivering next
-   (stockouts, at-risk POs, backlog)?
+2. **Are we ready for what's due next?** — for lines due today & tomorrow, are they
+   packed / in production / not started?
+3. **How is this week tracking?** — are we on pace to meet the week's commitments?
+4. **What will stop us?** — stockouts, at-risk POs, backlog.
 
-The first two are **lagging** (retrospective); the third is **leading** (the
-reason the meeting exists — act today so tomorrow's review looks good).
+Q1 and Q3 are **lagging** (retrospective); Q2 and Q4 are **leading** (the reason the
+meeting exists — act today so tomorrow's review looks good).
 
 ### What this is NOT
 
@@ -96,7 +97,7 @@ kg(line)         = line.qty × packSizeGrams / 1000
   (`sourceAllocations` maps units back to member POs) → `Challan.lines[]`
   (`jobId`, `dispatchedUnits`, and challan-level `dispatchedAt`).
 
-## 4. Layout — Three Zones (top-to-bottom = agenda)
+## 4. Layout — Four Zones (top-to-bottom = agenda)
 
 ### Zone 1 — Yesterday (lag)
 - **Donut/gauge:** on-time fulfillment rate % (the one legitimate pie — 2 slices,
@@ -109,7 +110,30 @@ kg(line)         = line.qty × packSizeGrams / 1000
   stage/owner** (from the job's current task/stage) so it becomes a follow-up, plus
   fill-% and shortfall.
 
-### Zone 2 — This Week (outlook)
+### Zone 2 — Due Next: readiness for today & tomorrow (get-ahead view)
+The most actionable forward panel: for every line **due to dispatch today and
+tomorrow**, are we *ready*? This is where the room decides what to push today so
+tomorrow ships. **Readiness classification** per line, straight from the job's state
+(no time-to-complete forecast needed for v1):
+
+- **Ready to ship** — `packedUnits ≥ targetUnits` (packed, awaiting dispatch) → green
+- **In production** — job `in_progress`/`qc_hold`, not yet fully packed → amber
+- **Not started** — job `pending`, no tasks advanced → red (highest risk)
+- **Short-packed** — job done but `packedUnits < targetUnits` (shortfall, needs
+  remainder) → red
+- **Already shipped** — dispatched early → done/green
+
+**Visual:** one **stacked readiness bar per day** (Today, Tomorrow) —
+Ready │ In production │ Not started │ Short — plus a **drill list** per PO/line
+sorted worst-first (Not started → In production → Ready). Horizon default = **today +
+tomorrow**; the next 1–2 days peek below.
+
+**No double-count with Zone 4:** Due Next is the *complete* readiness picture for the
+imminent horizon (including the reassuring greens); Zone 4's at-risk list is the
+*exception* set for the *later* open book (due later this week, already clearly
+behind). Near-horizon lines live here; later-horizon risks live there.
+
+### Zone 3 — This Week (outlook)
 - **Week-to-date fulfillment rate** (same formula, Mon→today).
 - **Stacked pace bar:** the week's committed volume split into
   `shipped │ remaining │ at-risk`, against **days left** — the "will we make it"
@@ -117,12 +141,13 @@ kg(line)         = line.qty × packSizeGrams / 1000
 - **Per-day vertical bars** for the rest of the week: due volume by day, so the room
   sees where the crunch lands.
 
-### Zone 3 — Risks & Stockouts (lead — the action zone)
+### Zone 4 — Risks & Stockouts (lead — the action zone)
 - **Input stockout forecast (new engine, §5):** **runway bars** — horizontal
   days-to-breach per input, colored by lead time (red/amber/green), **sorted
   soonest-first**. One line per at-risk input: *"Sharbati wheat — short for orders
   due Thu (breaches in 4d, lead time 6d)."*
-- **POs at risk of missing dispatch date** — due soon, not yet produced/shipped.
+- **POs at risk of missing dispatch date** — due *later this week* (beyond
+  tomorrow) yet already clearly behind. (Today/tomorrow readiness is Zone 2.)
 - **Overdue backlog** — lines already past `dispatchTargetDate`, still unshipped
   (the chronic-miss list a "due yesterday" cohort would hide).
 - **Produced-not-dispatched** — packed, stuck in FG, ageing.
@@ -216,11 +241,15 @@ returns all three zones.
 {
   date,
   yesterday: { rate, rateKg, sparkline7d[], perProduct[], misses[] },
+  dueNext:   { horizon, byDay:[ { date, ready, inProduction, notStarted,
+                                  short, alreadyShipped, lines[] } ] },
   week:      { rateToDate, pace:{ shipped, remaining, atRisk, daysLeft }, byDay[] },
   risks: {
     stockouts[]:            { inputId, name, category, onHand, breachDate,
                               daysToBreach, leadTimeDays, color, triggerPo },
     posAtRisk[], overdueBacklog[], producedNotDispatched[], shortfall[], expiring[]
+    // posAtRisk = later-horizon (beyond tomorrow) lines already behind;
+    // today/tomorrow readiness lives in dueNext, not here
   }
   // *Value fields present only for plant_manager
 }
