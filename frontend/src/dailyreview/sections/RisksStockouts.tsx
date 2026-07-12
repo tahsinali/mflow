@@ -4,18 +4,16 @@ import { RunwayBar } from '../components/RunwayBar'
 
 // ── constants ─────────────────────────────────────────────────────────────────
 
-type TabKey = 'all' | 'grain' | 'repack' | 'additive' | 'packing'
+type TabKey = 'grain' | 'repack' | 'additive' | 'packing'
 
 const TABS: { key: TabKey; label: string }[] = [
-  { key: 'all',      label: 'All' },
   { key: 'grain',    label: 'Raw grain' },
   { key: 'repack',   label: 'Repack' },
   { key: 'additive', label: 'Additives' },
   { key: 'packing',  label: 'Packing' },
 ]
 
-const TAB_CATEGORY_MAP: Record<TabKey, StockoutRow['category'] | null> = {
-  all:      null,
+const TAB_CATEGORY_MAP: Record<TabKey, StockoutRow['category']> = {
   grain:    'grain',
   repack:   'repack',
   additive: 'additive',
@@ -169,18 +167,16 @@ function ExceptionCard({ title, rows }: { title: string; rows: ExceptionRow[] })
 // ── RisksStockouts ────────────────────────────────────────────────────────────
 
 export function RisksStockouts({ risks }: { risks: RiskSection }) {
-  const [activeTab, setActiveTab] = useState<TabKey>('all')
+  const [activeTab, setActiveTab] = useState<TabKey>('grain')
 
   // filtered rows for the active tab
   const categoryFilter = TAB_CATEGORY_MAP[activeTab]
-  const filteredRows = categoryFilter == null
-    ? risks.stockouts
-    : risks.stockouts.filter(r => r.category === categoryFilter)
+  const filteredRows = risks.stockouts.filter(r => r.category === categoryFilter)
 
   // per-tab metadata: count + red dot presence
   function tabMeta(key: TabKey) {
     const cat = TAB_CATEGORY_MAP[key]
-    const rows = cat == null ? risks.stockouts : risks.stockouts.filter(r => r.category === cat)
+    const rows = risks.stockouts.filter(r => r.category === cat)
     return { count: rows.length, hasRed: rows.some(r => r.color === 'red') }
   }
 
