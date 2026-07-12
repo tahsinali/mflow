@@ -15,6 +15,8 @@ export interface OrderLine { product: string; targetKg: number; milledKg: number
 export interface OrderCard {
   soCode: string; customer: string; dispatchDate: string; poNumbers: string[]
   bucket: 'past' | 'today' | 'future'; status: string; lines: OrderLine[]
+  // whole-SO roll-up for the card header: shipped-vs-required in both units (packs) and kg
+  totals: { requiredUnits: number; shippedUnits: number; requiredKg: number; shippedKg: number }
 }
 export interface ProductRollup { product: string; targetKg: number; milledKg: number; sievedKg: number; packedKg: number; shippedKg: number; openSoCount: number }
 export interface LaggedLine { soCode: string; customer: string; product: string; dueDate: string; reason: 'late' | 'short' | 'expired'; gapKg: number }

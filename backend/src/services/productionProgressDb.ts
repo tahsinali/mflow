@@ -155,21 +155,31 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
   const cards: OrderCard[] = []
   for (const po of pos) {
     const dd: Date | null = (po as any).dispatchTargetDate ?? null
+    let requiredUnits = 0, shippedUnits = 0
     const lines: OrderLine[] = ((po as any).lines ?? []).map((l: any) => {
       const job = l.jobId ? jobById.get(String(l.jobId)) : undefined
       const packG = Number(l.packSizeGrams ?? (job as any)?.packSizeGrams ?? 0)
+      const reqUnits = Number(l.qty ?? 0)
+      const shipUnits = job ? (shippedByJob.get(String((job as any)._id)) ?? 0) : 0
       const fill = computeJobFillKg(
         {
-          targetUnits: Number(l.qty ?? 0),
+          targetUnits: reqUnits,
           packSizeGrams: packG,
           milledTotalKg: (job as any)?.milledTotalKg ?? 0,
           packedTotalKg: (job as any)?.packedTotalKg ?? 0,
         },
         job ? (sievedByJob.get(String((job as any)._id)) ?? 0) : 0,
-        job ? ((shippedByJob.get(String((job as any)._id)) ?? 0) * packG) / 1000 : 0,
+        (shipUnits * packG) / 1000,
       )
+      requiredUnits += reqUnits
+      shippedUnits += shipUnits
       return { product: skuName(l.productLabel, l.clientSku, Number(l.packSizeGrams ?? 0)), ...fill }
     })
+    const totals = {
+      requiredUnits, shippedUnits,
+      requiredKg: lines.reduce((s, x) => s + x.targetKg, 0),
+      shippedKg: lines.reduce((s, x) => s + x.shippedKg, 0),
+    }
     // sourcePos holds the individual customer POs; the top-level poNumber is their
     // concatenation ("A + B + C"), so prefer the source list and only fall back to
     // poNumber for single-PO runs — otherwise the concatenation repeats the individuals.
@@ -185,6 +195,7 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
       bucket: bucketByDispatch(dd, now),
       status: (po as any).status,
       lines,
+      totals,
     })
   }
   return cards

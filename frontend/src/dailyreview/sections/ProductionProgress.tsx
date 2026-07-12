@@ -463,6 +463,36 @@ export function ProductionProgress({
                 </div>
               )}
             </div>
+            {/* prominent whole-SO roll-up: shipped vs required, units + kg */}
+            {activeOrder.totals && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  gap: '24px',
+                  flexWrap: 'wrap',
+                  margin: '0 0 14px',
+                  padding: '10px 14px',
+                  background: 'var(--dr-greenbg)',
+                  borderRadius: '8px',
+                }}
+              >
+                <span style={{ fontSize: '10.5px', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700, color: 'var(--dr-muted)' }}>
+                  Shipped vs required
+                </span>
+                <span style={{ fontSize: '20px', fontWeight: 800, color: 'var(--dr-ink)', lineHeight: 1 }}>
+                  {Math.round(activeOrder.totals.shippedUnits).toLocaleString()} / {Math.round(activeOrder.totals.requiredUnits).toLocaleString()}
+                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--dr-muted)', marginLeft: '4px' }}>units</span>
+                </span>
+                <span style={{ fontSize: '20px', fontWeight: 800, color: 'var(--dr-ink)', lineHeight: 1 }}>
+                  {Math.round(activeOrder.totals.shippedKg).toLocaleString()} / {Math.round(activeOrder.totals.requiredKg).toLocaleString()}
+                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--dr-muted)', marginLeft: '4px' }}>kg</span>
+                </span>
+                <span style={{ marginLeft: 'auto', fontSize: '14px', fontWeight: 800, color: SHIPPED_COLOR }}>
+                  {Math.round((activeOrder.totals.shippedKg / (activeOrder.totals.requiredKg || 1)) * 100)}% shipped
+                </span>
+              </div>
+            )}
             {activeOrder.lines.length === 0 ? (
               <p style={{ color: 'var(--dr-muted)', fontSize: '13px' }}>No lines on this order.</p>
             ) : (
