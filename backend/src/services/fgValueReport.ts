@@ -9,14 +9,25 @@ import ClientSkuMapping from '../models/ClientSkuMapping'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 
-const IST_MS = 5.5 * 60 * 60 * 1000
-const DAY_MS = 24 * 60 * 60 * 1000
+export const IST_MS = 5.5 * 60 * 60 * 1000
+export const DAY_MS = 24 * 60 * 60 * 1000
 
 // Start of the IST calendar day containing `d`, returned as a real (UTC) instant.
 export function startOfIstDay(d: Date): Date {
   const ist = new Date(d.getTime() + IST_MS)
   const istMidnight = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate())
   return new Date(istMidnight - IST_MS)
+}
+
+export function startOfIstWeek(d: Date): Date {
+  const day = startOfIstDay(d)
+  const dow = new Date(day.getTime() + IST_MS).getUTCDay() // 0=Sun..6=Sat, in IST
+  const daysBack = dow === 0 ? 6 : dow - 1                 // Monday = start of week
+  return new Date(day.getTime() - daysBack * DAY_MS)
+}
+
+export function rollingWindowIst(now: Date, hours: number): { from: Date; to: Date } {
+  return { from: new Date(now.getTime() - hours * 3600 * 1000), to: now }
 }
 
 export type PriceKey = 'nlc' | 'mrp' | 'selling'
