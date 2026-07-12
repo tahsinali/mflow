@@ -1,5 +1,6 @@
 import { startOfIstDay } from './fgValueReport'
 import { computeStockoutForecast } from './stockoutForecastDb'
+import { computeThroughput24h, computeProductFill, computeOrders } from './productionProgressDb'
 
 export interface ThroughputTile {
   stage: 'milled' | 'sieved' | 'batch_coded' | 'packed' | 'dispatched'
@@ -47,6 +48,9 @@ export async function computeDailyReview(
     risks: { stockouts: [], notReadySoon: [], overdueBacklog: [], producedNotDispatched: [], shortfallExpiring: [] },
   }
   payload.risks.stockouts = await computeStockoutForecast(orgId, now)
+  payload.production.throughput24h = await computeThroughput24h(orgId, now)
+  payload.production.orders = await computeOrders(orgId, now)
+  payload.production.allOpenByProduct = await computeProductFill(orgId)
   if (opts.includeValue) payload.value = { currency: 'INR' }
   return payload
 }

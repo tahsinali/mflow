@@ -7,7 +7,7 @@ test('skeleton payload has all three sections, empty', async () => {
   await connectDB()
   const p = await computeDailyReview('org-x', { now: new Date('2026-07-12T03:00:00Z') })
   assert.ok(typeof p.date === 'string')
-  assert.deepEqual(p.production.throughput24h, [])
+  assert.equal(p.production.throughput24h.length, 5) // 5 zeroed tiles for an empty org
   assert.deepEqual(p.production.orders, [])
   assert.deepEqual(p.production.allOpenByProduct, [])
   assert.deepEqual(p.outcome7d.lagged, [])
@@ -25,4 +25,12 @@ test('computeDailyReview includes stockouts array from the engine', async () => 
   await connectDB()
   const p = await computeDailyReview('empty-org-stockout', { now: new Date('2026-07-12T03:00:00Z') })
   assert.ok(Array.isArray(p.risks.stockouts))
+})
+
+test('computeDailyReview populates production section arrays', async () => {
+  await connectDB()
+  const p = await computeDailyReview('empty-prod-org', { now: new Date('2026-07-12T12:00:00Z') })
+  assert.equal(p.production.throughput24h.length, 5) // milled, sieved, batch_coded, packed, dispatched
+  assert.ok(Array.isArray(p.production.orders))
+  assert.ok(Array.isArray(p.production.allOpenByProduct))
 })
