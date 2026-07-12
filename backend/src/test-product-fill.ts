@@ -20,7 +20,21 @@ test('aggregates jobs of OPEN sales orders, incl. dispatched/completed lines', a
   assert.equal(ragi.milledKg, 110) // 60 + 50 — dispatched job included
   assert.equal(ragi.sievedKg, 40)
   assert.equal(ragi.packedKg, 80)  // 30 + 50
-  assert.equal(ragi.openSoCount, 2)
+  assert.equal(ragi.openSoCount, 1) // both jobs live in ONE SO → 1 distinct SO, not 2 lines
+})
+
+test('openSoCount counts DISTINCT sales orders, not job lines', async () => {
+  await connectDB()
+  const orgId = 'pf-distinct'
+  // same product spread across TWO open SOs, one of which has two lines
+  const a1 = await makeJob(orgId, { grainVariety: 'kashmiri', product: 'Kashmiri Chili', status: 'dispatched', targetUnits: 400, packSizeGrams: 100 })
+  const a2 = await makeJob(orgId, { grainVariety: 'kashmiri', product: 'Kashmiri Chili', status: 'completed', targetUnits: 325, packSizeGrams: 100 })
+  const b1 = await makeJob(orgId, { grainVariety: 'kashmiri', product: 'Kashmiri Chili', status: 'in_progress', targetUnits: 200, packSizeGrams: 100 })
+  await makePoDraft(orgId, { status: 'created', createdJobIds: [a1._id, a2._id] }) // 2 lines, 1 SO
+  await makePoDraft(orgId, { status: 'created', createdJobIds: [b1._id] })          // 1 line, 1 SO
+  const rows = await computeProductFill(orgId)
+  const kc = rows.find(r => r.product === 'Kashmiri Chili')!
+  assert.equal(kc.openSoCount, 2) // two SOs — not three job lines
 })
 
 test('jobs NOT in an open SO are excluded', async () => {

@@ -74,6 +74,10 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
   // dispatched lines of a still-open SO are included (they read as 100% packed).
   const openSos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] } }).select('createdJobIds').lean()
   const jobIds = openSos.flatMap((p: any) => (p.createdJobIds ?? []))
+  // jobId → its owning SO, so a product's SO count is DISTINCT sales orders, not job lines
+  // (a single SO can have several jobs for the same product — e.g. two Kashmiri Chili packs).
+  const soByJob = new Map<string, string>()
+  for (const p of openSos as any[]) for (const jid of (p.createdJobIds ?? [])) soByJob.set(String(jid), String(p._id))
   const jobs = await ProductionJob.find({ _id: { $in: jobIds } })
     .select('grainVariety product clientSku targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
   const subLots = await SubLot.find({ jobId: { $in: jobIds } }).select('jobId kg').lean()
@@ -85,6 +89,7 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
   const shippedByJob = await shippedUnitsByJobMap(orgId, jobIds)
 
   const byVariety = new Map<string, ProductRollup>()
+  const soSetByKey = new Map<string, Set<string>>()
   for (const j of jobs) {
     // group milled items by variety (one bar per grain — you mill it once); non-milled
     // items (spices/repack, no variety) keep their own identity via product/SKU
@@ -102,9 +107,15 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
     row.sievedKg += fill.sievedKg
     row.packedKg += fill.packedKg
     row.shippedKg += fill.shippedKg
-    row.openSoCount += 1
     byVariety.set(key, row)
+    const soId = soByJob.get(String(j._id))
+    if (soId) {
+      const set = soSetByKey.get(key) ?? new Set<string>()
+      set.add(soId)
+      soSetByKey.set(key, set)
+    }
   }
+  for (const [key, row] of byVariety) row.openSoCount = soSetByKey.get(key)?.size ?? 0
   return [...byVariety.values()].sort((a, b) => (a.packedKg / (a.targetKg || 1)) - (b.packedKg / (b.targetKg || 1)))
 }
 
