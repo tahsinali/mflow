@@ -3,319 +3,287 @@
 - **Date:** 2026-07-12
 - **Status:** Draft (awaiting review)
 - **Author:** Tahsin + Claude (brainstorm)
+- **Prototype:** hand-rolled HTML mockup (light + dark) produced during brainstorm;
+  structure is authoritative, styling is indicative. Explanatory captions in the
+  mockup are prototype aids — in production they become tooltips or are dropped.
 
 ## 1. Purpose
 
 A single-page **daily group standup** dashboard for the plant manager and their
-reports. It is *read together, once each morning*, projected on a shared screen,
-top-to-bottom, as the meeting agenda. It answers three questions:
+reports. Read together, once each morning, projected on a shared screen, top-to-bottom
+as the meeting agenda. It tells one story in three acts — **Produce → Deliver →
+Protect**:
 
-1. **How did yesterday go?** — did we deliver what was *due*?
-2. **Are we ready for what's due next?** — for lines due today & tomorrow, are they
-   packed / in production / not started?
-3. **How is this week tracking?** — are we on pace to meet the week's commitments?
-4. **What will stop us?** — stockouts, at-risk POs, backlog.
+1. **Production Progress** — *are we producing on schedule?* (the daily heartbeat)
+2. **Delivery Outcome** — *did we keep our delivery promises?* (lagging scorecard)
+3. **Risks & Stockouts** — *what will stop us next?* (forward risk)
 
-Q1 and Q3 are **lagging** (retrospective); Q2 and Q4 are **leading** (the reason the
-meeting exists — act today so tomorrow's review looks good).
+Section 1 is **leading/operational** (what's happening now, what to push today).
+Section 2 is **lagging** (how we did). Section 3 is **forward** (what to fix today so
+tomorrow's review looks good).
 
 ### What this is NOT
-
-- **Not Watch Tower.** Watch Tower is the live, 45-second-refresh floor monitor
-  (constraints, stale tasks). This is the opposite cadence: read once, at start
-  of day, a retrospective + short outlook. Keep the boundary sharp; do not
-  duplicate Watch Tower content.
-- **Not a BI explorer.** The original ask (daily/weekly/monthly/this-month/
-  last-month/custom + arbitrary period-over-period comparison) is a *browse*
-  tool. This is a *fixed report*, same shape every morning. Arbitrary ranges and
-  period-over-period comparison are **explicitly deferred** to a later "Trends"
-  surface (see §10). This dashboard gets a 7-day sparkline for context instead.
-- **Not task-completion tracking.** Today's `PoProgressPage` task-% ("done tasks
-  / total tasks") answers "how busy is the floor," not "did we deliver." Task-%
-  is **demoted to a drill-down** — it only matters *where* in the 28-task flow a
-  PO is stuck, once that PO is already flagged as behind.
+- **Not Watch Tower** — that's the live 45-second floor monitor. This is a
+  read-once, start-of-day retrospective + short outlook. Don't duplicate it.
+- **Not a BI explorer** — arbitrary date ranges and period-over-period comparison are
+  deferred to a future **Trends** surface (§10). Sparklines give trend context here.
+- **Not task-% tracking** — `PoProgressPage`'s "done tasks / total" is demoted to a
+  drill-down; it only matters *where* a flagged order is stuck.
 
 ## 2. Audience, Access & Money Gating
 
 - **Meeting login:** `analyst@millstory.in` (renamed from `analytics@millstory.in`).
-- **New role `analyst`.** Assigned to the meeting account and to select users
-  (e.g. the operations manager). Non-privileged w.r.t. money.
-- **Page access:** roles `analyst`, `plant_manager`, `ops_manager`.
-- **Money (₹) gating — plant_manager ONLY on this dashboard.** The dashboard is
-  **units-led**; ₹ is *never* rendered for `analyst`/`ops_manager`. Enforced
-  **server-side**: the endpoint omits all value fields from the payload unless the
-  caller `hasRole('plant_manager')`. ₹ never reaches the browser for non-managers,
-  so the projected meeting screen (driven by `analyst@`) shows no ₹.
-  - Note: `ops_manager` currently sees ₹ on the *existing* FG value report
-    (`VALUE_ROLES = ['plant_manager','ops_manager']` in
-    `backend/src/routes/finishedGoods.ts`). We **do not change** that here — the
-    broad money-visibility sweep is a separate future effort. This dashboard uses
-    its **own** gate constant `DAILY_REVIEW_VALUE_ROLES = ['plant_manager']`.
+- **New role `analyst`** — assigned to the meeting account and to select users (e.g.
+  the operations manager). Money-blind.
+- **Page access:** `analyst`, `plant_manager`, `ops_manager`.
+- **Money (₹) gating — `plant_manager` ONLY on this dashboard.** Units-led; ₹ is never
+  rendered for `analyst`/`ops_manager`. Enforced **server-side** — the endpoint omits
+  all value fields unless the caller `hasRole('plant_manager')`, so ₹ never reaches the
+  projected screen (driven by `analyst@`). Uses its own gate
+  `DAILY_REVIEW_VALUE_ROLES = ['plant_manager']`; the legacy
+  `VALUE_ROLES = ['plant_manager','ops_manager']` on the FG value report is **left
+  untouched** (the broad money-visibility sweep is a separate future effort). See
+  memory `mflow_rupee_visibility_gating`.
 
-### Why units-led (the mixed-basket problem)
+### Why units-led (mixed-basket rule)
+Across a mixed SKU basket, **₹ is the only truly summable common denominator** — and
+it's gated to the PM. So the honest cross-product headline is a **rate/percentage**
+(comparable across any basket). Absolute quantities appear only where they're
+single-product (a per-product/per-line kg bar) or single-station (batch-code piece
+count). Never a summed cross-product unit count as a headline.
 
-Across a mixed basket of SKUs, **₹ is the only truly summable common denominator**
-— and it's gated to the plant manager. kg is misleading (kg of different products
-aren't comparable in value); summed "units" are also misleading (a 500g pouch and
-a 1kg jar both count as "1 unit"). Therefore the honest units-led headline is a
-**rate (percentage)**, which *is* comparable across any basket. Absolute volumes
-appear as secondary context and in per-product breakdowns, never as the single
-top-line.
+## 3. Cross-Cutting Rules (apply everywhere)
 
-## 3. The North-Star Metric: On-Time Fulfillment Rate
+1. **Cumulative-from-PO-open.** Anything measured *against an order* (fill, shipped,
+   on-time) counts **cumulatively from the PO's open date**. A calendar window only
+   bounds the **cohort of orders** (by dispatch date) — never the *counting window*
+   for progress against them. (A PO opened last week, part-shipped last week, due this
+   week must show those earlier shipments.)
+2. **Window semantics by metric type:**
+   - *Recent activity* (throughput) → **rolling window ending at view-time** (last
+     24 h), never a calendar-day (empty in the morning).
+   - *Reliability* (on-time) → **rolling last 7 days** cohort by dispatch date.
+   - *Progress* (fill) → **cumulative**, no window.
+3. **Units of measure:** flour stages in **kg**; batch-coding in **pieces/units**
+   (labels + pouches); cross-product headlines as **%**. ₹ only for `plant_manager`.
 
-**Definition (locked):**
+## 4. Section 1 — Production Progress (primary)
 
-- **Grain = PO line.** One SKU on one PO = one promise. A 4-line PO with 3 lines
-  shipped contributes 75%, not pass/fail. (Clients accept partial POs, so per-line
-  is the honest measure; per-order would discard delivered value.)
-- **Anchor = `dispatchTargetDate`** (the promised ship date), *not* when goods
-  happened to ship. The question is "did what was *due* go out?"
-- **On-time rule (binary):** a line is fulfilled-on-time if
-  `cumulative dispatchedUnits ≥ ordered qty` **by end of its target IST day.** A
-  half-shipped promise is a broken promise; partial fill-% is shown in the detail
-  row but does not earn partial credit in the rate.
-- **Weighting:** headline weighted by **line count** (each promise equal). A
-  **kg-weighted toggle** is available (big orders move the needle more). The
-  ₹-weighted version is the plant-manager-only twin of the same number.
+### 4a. Throughput strip — rolling last 24 h
+Tiles for each pipeline milestone, headline value + secondary count + **Δ vs previous
+24 h** (▲/▼ %, green up / red down):
 
-**Formulas:**
+| Milled (kg) | Sieved (kg) | **Batch-coded (units)** | Packed (kg) | Dispatched (kg) |
+|---|---|---|---|---|
+| N runs · across orders | N runs · across orders | labels + pouches | N packing tasks | N shipments |
 
-```
-Cohort(period)   = PO lines whose dispatchTargetDate ∈ period (IST days)
-onTime(line)     = ( Σ dispatchedUnits for line's job(s), across challans whose
-                     Challan.dispatchedAt ≤ endOfIstDay(line.dispatchTargetDate) )
-                   ≥ line.qty
-rate(period)     = count(lines in Cohort where onTime) / count(Cohort)      [count-weighted]
-rate_kg(period)  = Σ kg(onTime lines) / Σ kg(Cohort lines)                  [kg-weighted]
-kg(line)         = line.qty × packSizeGrams / 1000
-```
+- **kg for flour stages; units for batch-coded** (labels + pouches summed — it's a
+  per-piece station, the one intentional non-kg tile). Label the unit explicitly.
+- **Δ caveat:** for throughput, *down isn't automatically bad* (may reflect less
+  demand). Colour is a velocity pulse, not a verdict — switch to neutral grey if it
+  ever misleads.
+- "across orders" note reflects attribution: **mill/sieve runs are batches serving
+  multiple POs**; packing/coding are per-PO/per-line.
 
-- **Yesterday** cohort = the single prior IST day.
-- **Week-to-date** cohort = `[startOfIstWeek(Mon) .. today]`.
-- Line → job → challan mapping: `PoDraft.createdJobIds` → `ProductionJob`
-  (`sourceAllocations` maps units back to member POs) → `Challan.lines[]`
-  (`jobId`, `dispatchedUnits`, and challan-level `dispatchedAt`).
+### 4b. Sales-order carousel
+A time-ordered strip of orders **by dispatch date: past 7 days → today → next 7 days**.
 
-## 4. Layout — Four Zones (top-to-bottom = agenda)
+- **Past** entries (closed/expired) show *outcomes* — for reviewing what happened.
+- **Today/future** entries show *production fill* toward dispatch.
+- **"All open SOs"** (default) = product aggregate across all open orders (not in the
+  timeline — open orders only, since closed/expired have no remaining production).
+- **Navigation:** ◄ ► buttons **and** keyboard ← →, moving focus one order at a time
+  and scrolling it into view. Today's order is visually highlighted.
+- **SO short-code scheme (display layer):** *customer initials + month-letter +
+  dispatch-day* — e.g. **MOG14** = Moksh · July (G) · 14th. Derived for display from
+  `PoDraft` (which has a long/opaque `poNumber`); not stored.
 
-### Zone 1 — Yesterday (lag)
-- **Donut/gauge:** on-time fulfillment rate % (the one legitimate pie — 2 slices,
-  room-readable). count-weighted, with kg toggle.
-- **7-day sparkline** of the rate beside the donut (context; replaces the deferred
-  period-over-period comparison).
-- **Horizontal bars, one per product**, on-time % (or shipped-vs-ordered), **sorted
-  worst-first** — the mixed basket shown honestly.
-- **Misses list:** lines due yesterday not fully shipped, each carrying its **stuck
-  stage/owner** (from the job's current task/stage) so it becomes a follow-up, plus
-  fill-% and shortfall.
+### 4c. Fill bars (the core visual)
+Per **product** (in "All") or per **line** (in an SO view). A stacked progress bar
+toward the order's target, in **kg**:
 
-### Zone 2 — Due Next: readiness for today & tomorrow (get-ahead view)
-The most actionable forward panel: for every line **due to dispatch today and
-tomorrow**, are we *ready*? This is where the room decides what to push today so
-tomorrow ships. **Readiness classification** per line, straight from the job's state
-(no time-to-complete forecast needed for v1):
+- **Stage order left→right: Milled → Sieved → Packed** (matches the physical line;
+  packed is the leading edge pushing toward the target on the right).
+- **Nested semantics:** milled ⊇ sieved ⊇ packed. The visible segments are the *gaps
+  between stages* (disjoint "furthest-stage" buckets): milled-not-sieved,
+  sieved-not-packed, packed; remainder = not-yet-milled.
+- **Shading (Option B — privilege "done"):** packed = **solid** (green), sieved =
+  **medium** (amber), milled = **faint** (blue). So the eye reads *solid = shippable*;
+  a fully-milled-but-unpacked order shows a faint-blue full bar with **no** green —
+  clearly "nothing done." The bar can't look complete unless it *is*.
+- **Target marker** = fixed line at the **right edge**; the solid-green (packed) fill
+  only touches it at **100% packed**.
+- **Worked example** (3,600 kg order; 2,000 milled / 1,500 sieved / 800 packed →
+  faint 14% · amber 19% · green 22% · empty 44%; label "800 / 3,600 kg packed · 22%").
+- **Sort:** worst-first (least packed on top).
+- **Drill-down:** click a product → its per-SO breakdown (and an SO view shows that
+  order's line items). Task-completion % is a further drill only when an order is
+  flagged behind.
 
-- **Ready to ship** — `packedUnits ≥ targetUnits` (packed, awaiting dispatch) → green
-- **In production** — job `in_progress`/`qc_hold`, not yet fully packed → amber
-- **Not started** — job `pending`, no tasks advanced → red (highest risk)
-- **Short-packed** — job done but `packedUnits < targetUnits` (shortfall, needs
-  remainder) → red
-- **Already shipped** — dispatched early → done/green
+## 5. Section 2 — Delivery Outcome · last 7 days (lagging scorecard)
 
-**Visual:** one **stacked readiness bar per day** (Today, Tomorrow) —
-Ready │ In production │ Not started │ Short — plus a **drill list** per PO/line
-sorted worst-first (Not started → In production → Ready). Horizon default = **today +
-tomorrow**; the next 1–2 days peek below.
+Purely backward-looking — *did promised orders ship on time?* No forward/"at-risk"
+content (that was a category error; it lives in §6).
 
-**No double-count with Zone 4:** Due Next is the *complete* readiness picture for the
-imminent horizon (including the reassuring greens); Zone 4's at-risk list is the
-*exception* set for the *later* open book (due later this week, already clearly
-behind). Near-horizon lines live here; later-horizon risks live there.
+- **On-time donut** — % of order-**lines** due in the **rolling last 7 days** that were
+  **fully shipped by their dispatch date** (binary per line; cumulative shipments count
+  — §3.1). Count-weighted with a **Count/kg toggle**. Plus a **7-day sparkline**.
+- **"What lagged" list** — the specific missed lines: SO code · customer · product ·
+  due date · **reason** (late / short / expired) · gap. Shows N of M · "+ more".
+- The by-product "where we slipped" aggregate view was **cut** (confusing; the line
+  list is what the room wants).
+- This is the **lightest** section — a glanceable scorecard, not a full-height zone.
 
-### Zone 3 — This Week (outlook)
-- **Week-to-date fulfillment rate** (same formula, Mon→today).
-- **Stacked pace bar:** the week's committed volume split into
-  `shipped │ remaining │ at-risk`, against **days left** — the "will we make it"
-  read.
-- **Per-day vertical bars** for the rest of the week: due volume by day, so the room
-  sees where the crunch lands.
+## 6. Section 3 — Risks & Stockouts (forward)
 
-### Zone 4 — Risks & Stockouts (lead — the action zone)
-- **Input stockout forecast (new engine, §5):** **runway bars** — horizontal
-  days-to-breach per input, colored by lead time (red/amber/green), **sorted
-  soonest-first**. One line per at-risk input: *"Sharbati wheat — short for orders
-  due Thu (breaches in 4d, lead time 6d)."*
-- **POs at risk of missing dispatch date** — due *later this week* (beyond
-  tomorrow) yet already clearly behind. (Today/tomorrow readiness is Zone 2.)
-- **Overdue backlog** — lines already past `dispatchTargetDate`, still unshipped
-  (the chronic-miss list a "due yesterday" cohort would hide).
-- **Produced-not-dispatched** — packed, stuck in FG, ageing.
-- **Shortfall / expiring** — short-packed lines awaiting remainder; POs about to
-  lapse (`poExpiryDate` near).
+### 6a. Input runway — stockout forecast (the new engine)
+**Runway bars**: days-to-breach per input, coloured by lead time. **Tabbed by material
+type** (long list): **All** (default; cross-category, soonest-first) · **Raw grain** ·
+**Repack** · **Additives** · **Packing**. Tabs carry a **count** and a **red dot** when
+that category holds a red item. Tabs map to `RawMaterial.category`
+(`grain`/`additive`/`other`) + `PackingMaterial`.
 
-Action items (risks/backlog/produced-not-dispatched) are **count-badged lists** you
-read and route — not charts.
+**Time-phased MRP-lite (no fixed horizon):**
+- Predict against **all open, non-expired POs** (`status ∈ {review,created}`,
+  `poExpiryDate > now`). Expiry naturally bounds the horizon — no re-tuning when
+  Blinkit moves to twice-monthly POs. 7/14-day framing is only a default display zoom.
+- **Requirements explosion** per open line (`remainingUnits = ordered − packed`;
+  `finishedKg = remainingUnits × packSizeGrams/1000`; draw dated at
+  `dispatchTargetDate`):
+  - Grain: `finishedKg / yieldPct`, split by `grainRecipe[]` / `blendRecipe[grain]`.
+  - Repack/additive: `finishedKg × fraction` (no yield).
+  - Intermediate: recurse.
+  - Packing: `remainingUnits × MaterialBom.lines[].qty`.
+- **Running balance & breach:** `onHand = Σ ledger.delta`; `floor = redThreshold ?? 0`;
+  breach = first draw-date where balance < floor (else "never").
+- **Lead-time colouring:** `daysToBreach = breachDate − today`; **RED** if
+  `≤ leadTimeDays` (can't reorder in time), **AMBER** if `> leadTimeDays`, **GREEN** if
+  never. Sorted soonest-first.
+- **Committed-demand primary; trailing run-rate is a drill-down canary** (if actual
+  burn ≫ committed draw → stock consumed without being booked; also a data-quality
+  tell — see §9).
+- **v1 simplifications (documented, not hidden):** draw bucketed at dispatch date
+  (optimistic; true consumption is earlier); on-hand only, in-transit `MaterialPO`
+  ignored (conservative); breach floor = `redThreshold`.
 
-## 5. Stockout Engine — Time-Phased MRP-Lite
+### 6b. Exception lists (count-badged)
+- **Not ready — due soon** — imminent lines (incl. today/tomorrow) not started or
+  short-packed. *(Absorbs what was a separate "Due Next" zone; today/tomorrow
+  readiness is covered by the carousel's fill bars + this list.)*
+- **Overdue backlog** — past dispatch date, still unshipped.
+- **Produced, not dispatched** — packed, ageing in FG.
+- **Shortfall / expiring** — short-packed awaiting remainder; POs about to lapse.
 
-**Principle: no fixed horizon.** Predict against **all open, non-expired POs**.
-Lay their input draw on a date axis, run a **running balance** per input, and report
-the **first date the balance crosses the safety floor** — the *breach date*. Expiry
-naturally bounds the horizon (open POs rarely extend beyond a couple weeks because
-they expire), so nothing needs re-tuning when Blinkit Gourmet moves to twice-monthly
-POs. The 7/14-day framing is only a **default display zoom**, never a calc cutoff.
+## 7. API
 
-**Committed-demand is the primary signal**; trailing run-rate is a **drill-down
-canary** (if actual burn ≫ committed draw, stock is being consumed without being
-booked — also a data-quality flag; see §9).
+**`GET /api/daily-review?date=YYYY-MM-DD`** (default today, IST) — one endpoint, all
+three sections.
 
-### Requirements explosion
-
-For each open PO line (`status ∈ {review, created}`, `poExpiryDate > now`):
-
-```
-remainingUnits = max(0, line.qty − alreadyPacked(line))     // only unproduced units draw inputs
-finishedKg     = remainingUnits × packSizeGrams / 1000
-drawDate       = line.dispatchTargetDate                    // v1 simplification (see below)
-```
-
-Per-input draw from the finished SKU's recipe:
-
-- **Grain** (milled / blend `kind:'grain'`): `grainKg = finishedKg / yieldPct`,
-  split across `grainRecipe[]` / `blendRecipe[kind:'grain']` by `fraction`.
-- **Repack / additive** (`blendRecipe[kind:'repack'|'additive']`):
-  `materialKg = finishedKg × fraction` (no yield applied).
-- **Intermediate** (`kind:'intermediate'`): recurse into that product's recipe.
-- **Packing materials:** from `MaterialBom` for the SKU —
-  `qtyDraw = remainingUnits × MaterialBom.lines[].qty` per material.
-
-### Running balance & breach
-
-```
-onHand(input)    = Σ ledger.delta         // RawMaterialLedger (grain/repack/additive)
-                                           // or MaterialLedger (packing materials)
-floor(input)     = redThreshold ?? 0       // safety floor; breach = crossing this, not literal zero
-timeline(input)  = draws sorted by drawDate
-balance(t)       = onHand − Σ draw(≤ t)
-breachDate       = first drawDate where balance < floor   (or null = never breaches)
-```
-
-### Lead-time coloring (urgency)
-
-Every material carries `leadTimeDays` (`RawMaterial.leadTimeDays`,
-`PackingMaterial.leadTimeDays`). Urgency = can we still reorder in time?
-
-```
-daysToBreach = breachDate − today
-RED    : breachDate ≠ null AND daysToBreach ≤ leadTimeDays   // too late to reorder — will stall
-AMBER  : breachDate ≠ null AND daysToBreach >  leadTimeDays   // still time to act
-GREEN  : breachDate = null                                    // never breaches across all open POs
-```
-
-### v1 simplifications (documented, not hidden)
-
-- Draw is bucketed at `dispatchTargetDate`. True consumption is earlier (at
-  production time). This is *optimistic*; a production-lead offset is a future
-  refinement.
-- On-hand only; **in-transit replenishment** (open `MaterialPO` / grain receipts)
-  is ignored — *conservative* (shows worse than reality). Netting incoming supply
-  is a future refinement.
-- Breach floor = `redThreshold` (fallback 0). Amber/par thresholds can refine the
-  band later.
-
-## 6. API
-
-**`GET /api/daily-review?date=YYYY-MM-DD`** (default: today, IST). Single endpoint
-returns all three zones.
-
-- **Access gate:** `hasRole(analyst) || hasRole(plant_manager) || hasRole(ops_manager)`.
-- **Money gate:** value fields (`*Value`, ₹) included **only if**
-  `hasRole('plant_manager')` (`DAILY_REVIEW_VALUE_ROLES = ['plant_manager']`).
-  Non-managers get a payload with those keys omitted entirely.
-- Reuse `startOfIstDay` from `backend/src/services/fgValueReport.ts`; add a
-  `startOfIstWeek` helper (Mon boundary) alongside it.
-- Response shape (sketch):
-
+- **Access gate:** `hasRole(analyst|plant_manager|ops_manager)`.
+- **Money gate:** value fields present only if `hasRole('plant_manager')`
+  (`DAILY_REVIEW_VALUE_ROLES = ['plant_manager']`).
+- Reuse `startOfIstDay` (`services/fgValueReport.ts`); add `startOfIstWeek` and a
+  rolling `sinceHoursIst(24)` / `sinceDaysIst(7)` helper.
+- Sketch:
 ```
 {
   date,
-  yesterday: { rate, rateKg, sparkline7d[], perProduct[], misses[] },
-  dueNext:   { horizon, byDay:[ { date, ready, inProduction, notStarted,
-                                  short, alreadyShipped, lines[] } ] },
-  week:      { rateToDate, pace:{ shipped, remaining, atRisk, daysLeft }, byDay[] },
+  production: {
+    throughput24h: [ { stage, kg|units, count, unit, deltaPct } ],   // milled/sieved/coded/packed/dispatched
+    orders: [ { soCode, customer, dispatchDate, bucket:past|today|future, status,
+                lines:[ { product, targetKg, milledKg, sievedKg, packedKg } ] } ],
+    allOpenByProduct: [ { product, targetKg, milledKg, sievedKg, packedKg, openSoCount } ]
+  },
+  outcome7d: { onTimeRate, onTimeRateKg, lines:{onTime,total}, sparkline7d[],
+               lagged:[ { soCode, customer, product, dueDate, reason, gapKg } ] },
   risks: {
-    stockouts[]:            { inputId, name, category, onHand, breachDate,
-                              daysToBreach, leadTimeDays, color, triggerPo },
-    posAtRisk[], overdueBacklog[], producedNotDispatched[], shortfall[], expiring[]
-    // posAtRisk = later-horizon (beyond tomorrow) lines already behind;
-    // today/tomorrow readiness lives in dueNext, not here
+    stockouts:[ { inputId, name, category, onHand, breachDate, daysToBreach,
+                  leadTimeDays, color, triggerPo } ],   // color = red|amber|green
+    notReadySoon[], overdueBacklog[], producedNotDispatched[], shortfallExpiring[]
   }
   // *Value fields present only for plant_manager
 }
 ```
+- Service `services/dailyReview.ts`; route `routes/dailyReview.ts`.
 
-Backend service: `backend/src/services/dailyReview.ts` (composition of the metric,
-week, and stockout-projection functions). Route: `backend/src/routes/dailyReview.ts`.
+## 8. Frontend & UI
 
-## 7. Frontend
+**Stack (already in the repo — reuse, add nothing):** React 19 · Tailwind v4 ·
+Radix + `tailwind-merge` (shadcn/ui pattern) · **Recharts** · lucide-react · React
+Router 7.
 
-- New page `frontend/src/dailyreview/DailyReviewPage.tsx`, route + nav entry gated
-  to `analyst` / `plant_manager` / `ops_manager`.
-- **Charts:** bars for comparisons, one donut for the headline rate, runway bars for
-  stockout, sparkline for trend. **No multi-slice pies** (unreadable on a projector;
-  sorted horizontal bars convey the same and put the worst offender on top). Reuse
-  the app's existing charting approach if one exists; otherwise pick a lightweight
-  lib in the plan phase.
-- Client does **no** money filtering — it simply renders whatever fields the payload
-  contains (₹ absent for non-managers).
+| Element | Build with |
+|---|---|
+| Cards / section shells | shadcn/ui `Card` |
+| Runway tabs, Count/kg toggle | shadcn/ui `Tabs`, `ToggleGroup` |
+| Status chips, count badges | shadcn/ui `Badge` |
+| SO carousel + arrows, tooltips | `ScrollArea` + `Button` + `Tooltip`; lucide chevrons; keyboard ← → |
+| On-time **donut**, **sparkline**, throughput/day **bars** | **Recharts** |
+| Stage-fill bars, runway bars | **hand-rolled Tailwind divs** (proportional/stacked — Recharts is overkill) |
+| Icons, ▲▼ deltas | lucide-react |
 
-## 8. Data-Model Reference (verified 2026-07-12)
-
-| Concern | File · field |
-| --- | --- |
-| Roles enum | `backend/src/services/roles.ts` `ROLES` + `ROLE_PRIORITY`; `models/User.ts` `roles:[String]` enum; `frontend/src/auth/AuthContext.tsx` `Role` |
-| Role check | `backend/src/middleware/auth.ts` `hasRole(res, role)` |
-| Existing money gate | `backend/src/routes/finishedGoods.ts` `VALUE_ROLES` (untouched) |
-| Lead times | `models/RawMaterial.ts` `leadTimeDays`; `models/PackingMaterial.ts` `leadTimeDays` |
-| Stock thresholds | `RawMaterial`/`PackingMaterial` `parLevel`, `amberThreshold`, `redThreshold`; `ProductConfig.minStockKg` |
-| Grain/repack/additive on-hand | `models/RawMaterialLedger.ts` Σ`delta` (category `grain`/`other`/`additive` on `RawMaterial`); lots in `models/GrainLot.ts` |
-| Packing on-hand | `models/MaterialLedger.ts` Σ`delta`; `models/PackingMaterial.ts` `unit` (default `pieces`) |
-| Recipe (grain draw) | `models/ProductConfig.ts` `yieldPct`, `grainRecipe[]`, `blendRecipe[{kind,ref,fraction}]` |
-| Packing draw | `models/MaterialBom.ts` `lines[{materialId, qty}]` per `productSku` |
-| Open POs / expiry | `models/PoDraft.ts` `status`(`review`/`created` = open), `dispatchTargetDate`, `poExpiryDate`, per-line `qty` |
-| Dispatch / fulfillment | `models/Challan.ts` `lines[{jobId, dispatchedUnits}]`, `dispatchedAt` |
-| IST helper | `backend/src/services/fgValueReport.ts` `startOfIstDay` (add `startOfIstWeek`) |
+- **Page:** `frontend/src/dailyreview/DailyReviewPage.tsx`; nav + route gated to
+  `analyst`/`plant_manager`/`ops_manager`. Client does **no** money filtering — renders
+  whatever the payload contains.
+- **Theming:** semantic CSS-variable **design tokens** (Tailwind v4 `@theme`) —
+  `--stage-milled/sieved/packed`, `--status-red/amber/green`, `--accent` (wheat),
+  surface/track/marker. **Light default; dark is a user toggle** (a "projector mode"
+  for bright rooms) — theme swap is just a token-set change. Persist choice per user.
 
 ## 9. Risks & Dependencies
 
-- **Prediction accuracy = stock-deduction accuracy.** The stockout engine is only
-  as good as on-hand ledgers and BOM correctness. Known past gaps (milling not
-  deducting grain — see `mflow_grain_mapping_consumption`) mean the first week's
-  numbers may read "wrong" until deductions are clean. The dashboard *exposes*
-  these gaps rather than hiding them — the run-rate-vs-committed-draw canary is the
-  built-in tell.
-- **`packSizeGrams` / SKU pack size** must be resolvable per line for kg
-  conversion — confirm the source (job vs ClientSkuMapping) during the plan.
-- **MaterialBom coverage** — SKUs missing a BOM won't project packing-material draw;
-  the plan should surface uncovered SKUs rather than silently drop them.
+- **Prediction accuracy = stock-deduction accuracy.** The stockout engine is only as
+  good as on-hand ledgers + BOM correctness; known past gaps (milling not deducting
+  grain — `mflow_grain_mapping_consumption`) mean early numbers may read "wrong" until
+  deductions are clean. The run-rate-vs-committed canary is the built-in tell.
+- **`packSizeGrams` per line** must be resolvable for kg conversion — confirm source
+  (job vs `ClientSkuMapping`) in the plan.
+- **`MaterialBom` coverage** — SKUs without a BOM won't project packing-material draw;
+  surface uncovered SKUs rather than silently dropping them.
+- **Batch-coded throughput source** — confirm where coded-label/coded-pouch counts
+  live (batch-code task completions vs a ledger) in the plan.
 
-## 10. Out of Scope / Deferred
+## 10. Persistence
 
-- Period-over-period comparison and arbitrary date ranges (daily/weekly/monthly/
-  this-vs-last) → future **Trends** surface.
-- Replenishment *planning* (order quantities, vendors, PO generation) → separate
-  procurement tool. This dashboard only *alerts*.
-- Finished-goods stockout (make-to-stock) — out of scope; inputs only.
-- In-transit supply netting, production-lead offset (see §5 simplifications).
-- Broad app-wide money-visibility sweep (tightening `ops_manager` ₹ access) →
-  separate effort.
+- **MVP = runtime.** Nearly everything is a projection of already-persisted,
+  timestamped data (jobs, tasks, ledgers, challans, POs). Past closed/expired order
+  outcomes read from **`PoCloseout`** (already frozen). No new storage.
+- **Phase 2 = nightly per-SO-line snapshot** (target + milled/sieved/packed/dispatched,
+  written by a Cloud Scheduler sweep). Needed only for (a) true day-by-day trajectories
+  and (b) correctness against target edits / expiry / hard-deletes, and as the Trends
+  substrate. Not required for MVP.
 
-## 11. Setup / Migration Steps
+## 11. Out of Scope / Deferred
 
-1. Add `analyst` to `ROLES`, `ROLE_PRIORITY`, `User` enum, and frontend `Role` type.
-2. **Prod (run separately, org-scoped):** rename account
-   `analytics@millstory.in` → `analyst@millstory.in`; assign `analyst` role to it
-   and to the operations manager's account. Scope by `orgId` (prod `mflow` DB holds
-   two orgs — `millstory-bangalore` live, `millstory-demo`).
-3. Add nav entry + route gated to `analyst`/`plant_manager`/`ops_manager`.
+- Period-over-period comparison & arbitrary ranges → **Trends** surface.
+- Nightly snapshot (phase 2); replenishment *planning* (order qty/vendors); finished-
+  goods stockout; in-transit supply netting; production-lead offset.
+- By-product "where we slipped" view (cut); separate "Due Next" zone (merged into §6b).
+- Broad app-wide ₹-visibility sweep (tightening `ops_manager`).
+
+## 12. Data-Model Reference (verified 2026-07-12)
+
+| Concern | File · field |
+| --- | --- |
+| Roles | `services/roles.ts` `ROLES`+`ROLE_PRIORITY`; `models/User.ts` `roles[]`; `frontend/src/auth/AuthContext.tsx` `Role` |
+| Role check | `middleware/auth.ts` `hasRole(res, role)` |
+| Existing money gate (untouched) | `routes/finishedGoods.ts` `VALUE_ROLES` |
+| Lead times | `models/RawMaterial.ts` `leadTimeDays`; `models/PackingMaterial.ts` `leadTimeDays` |
+| Stock floors | `RawMaterial`/`PackingMaterial` `parLevel`,`amberThreshold`,`redThreshold`; `ProductConfig.minStockKg` |
+| Grain/repack/additive on-hand | `models/RawMaterialLedger.ts` Σ`delta` (category `grain`/`other`/`additive`); lots `models/GrainLot.ts` |
+| Packing on-hand | `models/MaterialLedger.ts` Σ`delta`; `models/PackingMaterial.ts` `unit` |
+| Recipe (grain draw) | `models/ProductConfig.ts` `yieldPct`,`grainRecipe[]`,`blendRecipe[{kind,ref,fraction}]` |
+| Packing draw | `models/MaterialBom.ts` `lines[{materialId,qty}]` per `productSku` |
+| Open POs / expiry | `models/PoDraft.ts` `status`(`review`/`created`=open),`dispatchTargetDate`,`poExpiryDate`, per-line `qty`, `poNumber` |
+| Dispatch / fulfilment | `models/Challan.ts` `lines[{jobId,dispatchedUnits,dispatchedWeightKg}]`,`dispatchedAt` |
+| Production progress | `models/ProductionJob.ts` `targetUnits`,`packedUnits`,`shortfallUnits`,`dispatchState`; `models/Task.ts` `completedAt`,`volume`,`unitBasis` |
+| Closed-order outcomes | `models/PoCloseout.ts` `orderedUnits`,`dispatchedUnits`,`dispatchGap`,`closeReason` |
+| IST helper | `services/fgValueReport.ts` `startOfIstDay` (add `startOfIstWeek`, rolling helpers) |
+
+## 13. Setup / Migration
+
+1. Add `analyst` to `ROLES`, `ROLE_PRIORITY`, `User` enum, frontend `Role`.
+2. **Prod (run separately, org-scoped):** rename `analytics@millstory.in` →
+   `analyst@millstory.in`; assign `analyst` to it and the operations manager. Scope by
+   `orgId` (prod `mflow` DB holds `millstory-bangalore` live + `millstory-demo`).
+3. Nav entry + route gated to `analyst`/`plant_manager`/`ops_manager`.
