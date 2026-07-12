@@ -1,0 +1,89 @@
+import RawMaterial from '../models/RawMaterial'
+import PackingMaterial from '../models/PackingMaterial'
+import RawMaterialLedger from '../models/RawMaterialLedger'
+import MaterialLedger from '../models/MaterialLedger'
+import PoDraft from '../models/PoDraft'
+import ProductionJob from '../models/ProductionJob'
+import ProductConfig from '../models/ProductConfig'
+import MaterialBom from '../models/MaterialBom'
+import { computeOnHandByMaterial } from './rawStock'
+import { computeOnHand } from './materials'
+import type { StockoutRow } from './dailyReview'
+import {
+  aggregateStockoutForecast, resolveRecipe,
+  type DemandLine, type MaterialSpec, type RecipeConfig, type BomLine,
+} from './stockoutForecast'
+
+export async function computeStockoutForecast(orgId: string, now: Date): Promise<StockoutRow[]> {
+  // --- materials + on-hand ---
+  const [raws, packs] = await Promise.all([
+    RawMaterial.find({ orgId, active: true }).lean(),
+    PackingMaterial.find({ orgId, active: true }).lean(),
+  ])
+  const [rawLedgers, matLedgers] = await Promise.all([
+    RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+    MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+  ])
+  const rawOnHand = computeOnHandByMaterial(rawLedgers.map(l => ({ rawMaterialId: String(l.rawMaterialId), delta: l.delta })))
+  const packOnHand = computeOnHand(matLedgers.map(l => ({ materialId: String(l.materialId), delta: l.delta })))
+
+  const materials: MaterialSpec[] = [
+    ...raws.map(r => ({
+      inputId: String(r._id), name: r.name,
+      category: (r.category === 'additive' ? 'additive' : r.category === 'other' ? 'repack' : 'grain') as MaterialSpec['category'],
+      onHand: rawOnHand[String(r._id)] ?? 0, floor: r.redThreshold ?? 0, leadTimeDays: r.leadTimeDays ?? 0,
+    })),
+    ...packs.map(p => ({
+      inputId: String(p._id), name: p.name, category: 'packing' as const,
+      onHand: packOnHand[String(p._id)] ?? 0, floor: p.redThreshold ?? 0, leadTimeDays: p.leadTimeDays ?? 0,
+    })),
+  ]
+
+  // --- lookup maps for recipe resolution ---
+  const rawIdByVariety: Record<string, string> = {}
+  for (const r of raws) if (r.varietyKey) rawIdByVariety[r.varietyKey] = String(r._id)
+  const configs = await ProductConfig.find({ orgId }).lean()
+  const cfgByKey = new Map(configs.map(c => [c.productKey, c]))
+  const boms = await MaterialBom.find({ orgId }).lean()
+  const bomBySku = new Map(boms.map(b => [b.productSku, b]))
+
+  // --- open, non-expired POs → demand lines ---
+  const pos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, poExpiryDate: { $gt: now } }).lean()
+  const jobs = await ProductionJob.find({ orgId }).select('clientSku packedUnits').lean()
+  const packedBySku = new Map<string, number>()
+  for (const j of jobs) if (j.clientSku) packedBySku.set(j.clientSku, (packedBySku.get(j.clientSku) ?? 0) + (j.packedUnits ?? 0))
+
+  const demands: DemandLine[] = []
+  for (const po of pos) {
+    const dueDate: Date = po.dispatchTargetDate ?? po.poExpiryDate ?? now
+    for (const line of (po.lines ?? [])) {
+      const remainingUnits = Math.max(0, Number(line.qty ?? 0) - (packedBySku.get(line.clientSku) ?? 0))
+      if (remainingUnits <= 0) continue
+      const cfg = line.grainVariety ? cfgByKey.get(line.grainVariety) : undefined
+      let recipe: ReturnType<typeof resolveRecipe> = []
+      if (cfg) {
+        const recipeCfg: RecipeConfig = {
+          productType: cfg.productType as RecipeConfig['productType'],
+          yieldPct: cfg.yieldPct ?? 0.92,
+          rawMaterialId: cfg.rawMaterialId ? String(cfg.rawMaterialId) : null,
+          grainRecipe: (cfg.grainRecipe ?? []).map((g: { rawMaterialId: unknown; fraction: number }) => ({
+            rawMaterialId: String(g.rawMaterialId), fraction: g.fraction,
+          })),
+          blendRecipe: (cfg.blendRecipe ?? []).map((b: { kind: string; ref: string; fraction: number }) => ({
+            kind: b.kind as 'intermediate' | 'grain' | 'repack' | 'additive', ref: b.ref, fraction: b.fraction,
+          })),
+        }
+        recipe = resolveRecipe(recipeCfg, rawIdByVariety)
+      }
+      const bom = bomBySku.get(line.clientSku)
+      const bomLines: BomLine[] = bom ? bom.lines.map((bl: { materialId: unknown; qty: unknown }) => ({ inputId: String(bl.materialId), qtyPerUnit: Number(bl.qty) })) : []
+      demands.push({
+        poNumber: po.poNumber ?? String(po._id), dueDate,
+        remainingUnits, packSizeGrams: Number(line.packSizeGrams ?? 0),
+        recipe, bomLines,
+      })
+    }
+  }
+
+  return aggregateStockoutForecast({ demands, materials, today: now })
+}
