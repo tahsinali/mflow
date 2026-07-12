@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { PieChart, Pie, Cell, LineChart, Line } from 'recharts'
 import type { OutcomeSection, LaggedLine } from '../api'
 
@@ -31,10 +32,12 @@ function reasonChipStyle(reason: LaggedLine['reason']): React.CSSProperties {
 // ── main export ───────────────────────────────────────────────────────────────
 
 export function DeliveryOutcome({ outcome }: { outcome: OutcomeSection }) {
-  const rate = outcome.onTimeRate ?? 0
+  const [mode, setMode] = useState<'count' | 'kg'>('count')
+  const rawRate = mode === 'count' ? outcome.onTimeRate : outcome.onTimeRateKg
+  const noData = rawRate === null
+  const rate = rawRate ?? 0
   const donut = [{ v: rate }, { v: 100 - rate }]
   const spark = outcome.sparkline7d.map((v, i) => ({ i, v }))
-  const noData = outcome.onTimeRate === null
 
   return (
     <section>
@@ -54,6 +57,22 @@ export function DeliveryOutcome({ outcome }: { outcome: OutcomeSection }) {
             padding: '16px 18px',
           }}
         >
+          {/* count / kg toggle */}
+          <div style={{ display: 'inline-flex', border: '1px solid var(--dr-line)', borderRadius: '8px', overflow: 'hidden', fontSize: '12px', marginBottom: '10px' }}>
+            {(['count', 'kg'] as const).map((m) => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                style={{
+                  border: 'none', cursor: 'pointer', padding: '5px 12px', font: 'inherit', fontSize: '12px',
+                  background: mode === m ? 'var(--dr-ink)' : 'transparent',
+                  color: mode === m ? 'var(--dr-card)' : 'var(--dr-muted)',
+                }}
+              >
+                {m === 'count' ? 'Count' : 'kg'}
+              </button>
+            ))}
+          </div>
           <div
             style={{
               display: 'flex',

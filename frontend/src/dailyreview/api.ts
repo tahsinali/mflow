@@ -2,9 +2,9 @@ import { apiGet } from '../api/client'
 
 export type Stage = 'milled' | 'sieved' | 'batch_coded' | 'packed' | 'dispatched'
 export interface ThroughputTile { stage: Stage; value: number; unit: 'kg' | 'units'; count: number; countLabel: string; deltaPct: number | null }
-export interface OrderLine { product: string; targetKg: number; milledKg: number; sievedKg: number; packedKg: number }
-export interface OrderCard { soCode: string; customer: string; dispatchDate: string; bucket: 'past' | 'today' | 'future'; status: string; lines: OrderLine[] }
-export interface ProductRollup { product: string; targetKg: number; milledKg: number; sievedKg: number; packedKg: number; openSoCount: number }
+export interface OrderLine { product: string; targetKg: number; milledKg: number; sievedKg: number; packedKg: number; shippedKg: number }
+export interface OrderCard { soCode: string; customer: string; dispatchDate: string; poNumbers: string[]; bucket: 'past' | 'today' | 'future'; status: string; lines: OrderLine[] }
+export interface ProductRollup { product: string; targetKg: number; milledKg: number; sievedKg: number; packedKg: number; shippedKg: number; openSoCount: number }
 export interface LaggedLine { soCode: string; customer: string; product: string; dueDate: string; reason: 'late' | 'short' | 'expired'; gapKg: number }
 export interface OutcomeSection { onTimeRate: number | null; onTimeRateKg: number | null; lines: { onTime: number; total: number }; sparkline7d: number[]; lagged: LaggedLine[] }
 export type StockoutColor = 'red' | 'amber' | 'green'

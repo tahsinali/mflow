@@ -26,6 +26,18 @@ function fmtPack(g: number): string {
   return g % 1000 === 0 ? `${g / 1000}kg` : `${g}g`
 }
 
+// dispatched units per job — summed across dispatched challans (for the "shipped" fill segment)
+async function shippedUnitsByJobMap(orgId: string, jobIds: any[]): Promise<Map<string, number>> {
+  const chs = await Challan.find({ orgId, status: 'dispatched', 'lines.jobId': { $in: jobIds } }).select('lines').lean()
+  const m = new Map<string, number>()
+  for (const ch of chs) for (const l of ((ch as any).lines ?? [])) {
+    if (!l.jobId) continue
+    const k = String(l.jobId)
+    m.set(k, (m.get(k) ?? 0) + (l.dispatchedUnits ?? 0))
+  }
+  return m
+}
+
 export async function computeThroughput24h(orgId: string, now: Date): Promise<ThroughputTile[]> {
   // Window = [start of yesterday 00:00 IST, now] — always covers the full prior day plus
   // today-so-far, so it never reads zero in the morning (today empty) or the evening
@@ -75,6 +87,7 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
     const k = String((sl as any).jobId)
     sievedByJob.set(k, (sievedByJob.get(k) ?? 0) + ((sl as any).kg ?? 0))
   }
+  const shippedByJob = await shippedUnitsByJobMap(orgId, jobIds)
 
   const byVariety = new Map<string, ProductRollup>()
   for (const j of jobs) {
@@ -82,15 +95,18 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
     // items (spices/repack, no variety) keep their own identity via product/SKU
     const key = String((j as any).grainVariety || (j as any).product || (j as any).clientSku || 'unknown')
     const displayName = String((j as any).product || (j as any).grainVariety || (j as any).clientSku || 'Unknown')
+    const packG = Number((j as any).packSizeGrams ?? 0)
     const fill = computeJobFillKg(
-      { targetUnits: (j as any).targetUnits ?? 0, packSizeGrams: (j as any).packSizeGrams ?? 0, milledTotalKg: (j as any).milledTotalKg ?? 0, packedTotalKg: (j as any).packedTotalKg ?? 0 },
+      { targetUnits: (j as any).targetUnits ?? 0, packSizeGrams: packG, milledTotalKg: (j as any).milledTotalKg ?? 0, packedTotalKg: (j as any).packedTotalKg ?? 0 },
       sievedByJob.get(String(j._id)) ?? 0,
+      ((shippedByJob.get(String(j._id)) ?? 0) * packG) / 1000,
     )
-    const row = byVariety.get(key) ?? { product: displayName, targetKg: 0, milledKg: 0, sievedKg: 0, packedKg: 0, openSoCount: 0 }
+    const row = byVariety.get(key) ?? { product: displayName, targetKg: 0, milledKg: 0, sievedKg: 0, packedKg: 0, shippedKg: 0, openSoCount: 0 }
     row.targetKg += fill.targetKg
     row.milledKg += fill.milledKg
     row.sievedKg += fill.sievedKg
     row.packedKg += fill.packedKg
+    row.shippedKg += fill.shippedKg
     row.openSoCount += 1
     byVariety.set(key, row)
   }
@@ -118,29 +134,37 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
     const k = String((sl as any).jobId)
     sievedByJob.set(k, (sievedByJob.get(k) ?? 0) + ((sl as any).kg ?? 0))
   }
+  const shippedByJob = await shippedUnitsByJobMap(orgId, jobIds)
 
   const cards: OrderCard[] = []
   for (const po of pos) {
     const dd: Date | null = (po as any).dispatchTargetDate ?? null
     const lines: OrderLine[] = ((po as any).lines ?? []).map((l: any) => {
       const job = l.jobId ? jobById.get(String(l.jobId)) : undefined
+      const packG = Number(l.packSizeGrams ?? (job as any)?.packSizeGrams ?? 0)
       const fill = computeJobFillKg(
         {
           targetUnits: Number(l.qty ?? 0),
-          packSizeGrams: Number(l.packSizeGrams ?? (job as any)?.packSizeGrams ?? 0),
+          packSizeGrams: packG,
           milledTotalKg: (job as any)?.milledTotalKg ?? 0,
           packedTotalKg: (job as any)?.packedTotalKg ?? 0,
         },
         job ? (sievedByJob.get(String((job as any)._id)) ?? 0) : 0,
+        job ? ((shippedByJob.get(String((job as any)._id)) ?? 0) * packG) / 1000 : 0,
       )
       const label = String(l.productLabel ?? l.clientSku ?? 'Line')
       const pack = fmtPack(Number(l.packSizeGrams ?? 0))
       return { product: pack ? `${label} ${pack}` : label, ...fill }
     })
+    const poNumbers = [...new Set(
+      [(po as any).poNumber, ...(((po as any).sourcePos ?? []).map((s: any) => s.poNumber))]
+        .filter(Boolean).map(String),
+    )]
     cards.push({
       soCode: soCode((po as any).clientName ?? '', dd ?? now),
       customer: (po as any).clientName ?? '',
       dispatchDate: dd ? dd.toISOString() : '',
+      poNumbers,
       bucket: bucketByDispatch(dd, now),
       status: (po as any).status,
       lines,

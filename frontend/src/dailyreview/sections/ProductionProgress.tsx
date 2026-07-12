@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { DailyReviewPayload } from '../api'
-import { StageFillBar } from '../components/StageFillBar'
+import { StageFillBar, SHIPPED_COLOR } from '../components/StageFillBar'
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -125,9 +125,10 @@ interface ProdRowProps {
   milledKg: number
   sievedKg: number
   packedKg: number
+  shippedKg: number
 }
 
-function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg }: ProdRowProps) {
+function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg, shippedKg }: ProdRowProps) {
   const safeTarget = targetKg || 1
   const pct = Math.round((packedKg / safeTarget) * 100)
   return (
@@ -163,6 +164,7 @@ function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg }: 
         milledKg={milledKg}
         sievedKg={sievedKg}
         packedKg={packedKg}
+        shippedKg={shippedKg}
       />
       {/* meta */}
       <div style={{ fontSize: '12px', color: 'var(--dr-muted)', textAlign: 'right' }}>
@@ -181,7 +183,8 @@ function StageLegend() {
   const items: { color: string; label: string }[] = [
     { color: 'var(--dr-millblue)', label: 'Milled, not sieved' },
     { color: 'var(--dr-sievamber)', label: 'Sieved, not packed' },
-    { color: 'var(--dr-green)', label: 'Packed — done & shippable' },
+    { color: 'var(--dr-green)', label: 'Packed, not shipped' },
+    { color: SHIPPED_COLOR, label: 'Shipped (dispatched)' },
     { color: 'var(--dr-track)', label: 'Not started' },
   ]
   return (
@@ -431,6 +434,7 @@ export function ProductionProgress({
                   milledKg={row.milledKg}
                   sievedKg={row.sievedKg}
                   packedKg={row.packedKg}
+                  shippedKg={row.shippedKg}
                 />
               ))
             )}
@@ -453,6 +457,11 @@ export function ProductionProgress({
               <span style={{ color: 'var(--dr-muted)', fontWeight: 400 }}>
                 {' '}· {activeOrder.lines.length} line{activeOrder.lines.length !== 1 ? 's' : ''}
               </span>
+              {activeOrder.poNumbers.length > 0 && (
+                <div style={{ fontSize: '11.5px', fontWeight: 400, color: 'var(--dr-muted)', marginTop: '3px' }}>
+                  PO {activeOrder.poNumbers.join(', ')}
+                </div>
+              )}
             </div>
             {activeOrder.lines.length === 0 ? (
               <p style={{ color: 'var(--dr-muted)', fontSize: '13px' }}>No lines on this order.</p>
@@ -465,6 +474,7 @@ export function ProductionProgress({
                   milledKg={line.milledKg}
                   sievedKg={line.sievedKg}
                   packedKg={line.packedKg}
+                  shippedKg={line.shippedKg}
                 />
               ))
             )}

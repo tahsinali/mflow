@@ -24,12 +24,13 @@ export function soCode(clientName: string, dispatchDate: Date): string {
 
 export interface JobFillInput { targetUnits: number; packSizeGrams: number; milledTotalKg: number; packedTotalKg: number }
 
-export function computeJobFillKg(job: JobFillInput, sievedKg: number): { targetKg: number; milledKg: number; sievedKg: number; packedKg: number } {
+export function computeJobFillKg(job: JobFillInput, sievedKg: number, shippedKg: number): { targetKg: number; milledKg: number; sievedKg: number; packedKg: number; shippedKg: number } {
   return {
     targetKg: (job.targetUnits * job.packSizeGrams) / 1000,
     milledKg: job.milledTotalKg,
     sievedKg,
     packedKg: job.packedTotalKg,
+    shippedKg,
   }
 }
 

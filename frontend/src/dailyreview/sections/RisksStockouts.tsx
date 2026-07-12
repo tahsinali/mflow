@@ -177,7 +177,7 @@ export function RisksStockouts({ risks }: { risks: RiskSection }) {
     <section>
       {/* ── Input runway card ───────────────────────────────────────────────── */}
       <div style={cardStyle}>
-        <h3 style={h3Style}>Input runway · days to breach vs lead time</h3>
+        <h3 style={h3Style}>Stockout Forecast · days to breach vs lead time to order</h3>
 
         {/* tab bar */}
         <div style={{

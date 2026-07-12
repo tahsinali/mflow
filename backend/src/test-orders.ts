@@ -1,7 +1,7 @@
 import { test } from 'vitest'
 import assert from 'assert'
 import { connectDB } from './db'
-import { makeJob, makePoDraft } from './test/http'
+import { makeJob, makePoDraft, makeChallan } from './test/http'
 import SubLot from './models/SubLot'
 import { computeOrders } from './services/productionProgressDb'
 
@@ -23,9 +23,25 @@ test('builds an SO card with per-line fill for an in-window open PO', async () =
   const c = cards[0]
   assert.equal(c.soCode, 'MOG14')
   assert.equal(c.customer, 'Moksh')
+  assert.deepEqual(c.poNumbers, ['PO-9'])
   assert.equal(c.bucket, 'future')
   assert.equal(c.lines.length, 1)
-  assert.deepEqual(c.lines[0], { product: 'Sharbati Atta 1kg', targetKg: 200, milledKg: 150, sievedKg: 120, packedKg: 90 })
+  assert.deepEqual(c.lines[0], { product: 'Sharbati Atta 1kg', targetKg: 200, milledKg: 150, sievedKg: 120, packedKg: 90, shippedKg: 0 })
+})
+
+test('shipped kg reflects dispatched units from challans', async () => {
+  await connectDB()
+  const orgId = 'ord-ship'
+  const job = await makeJob(orgId, { grainVariety: 'sharbati', targetUnits: 200, packSizeGrams: 1000, milledTotalKg: 200, packedTotalKg: 200, status: 'dispatched' })
+  await makePoDraft(orgId, {
+    status: 'created', poNumber: 'PO-S', clientName: 'Moksh', dispatchTargetDate: new Date('2026-07-13T06:00:00Z'),
+    lines: [{ clientSku: 'S1', qty: 200, packSizeGrams: 1000, productLabel: 'Sharbati Atta', jobId: job._id }],
+  })
+  // 120 units dispatched → 120 kg shipped (× 1000g / 1000)
+  await makeChallan(orgId, { status: 'dispatched', dispatchedAt: new Date('2026-07-13T03:00:00Z'), lines: [{ jobId: job._id, dispatchedUnits: 120 }] as any })
+  const cards = await computeOrders(orgId, now)
+  assert.equal(cards[0].lines[0].packedKg, 200)
+  assert.equal(cards[0].lines[0].shippedKg, 120)
 })
 
 test('excludes SOs whose dispatch date is outside ±7 days', async () => {

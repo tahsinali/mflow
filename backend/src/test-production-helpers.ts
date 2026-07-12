@@ -11,8 +11,8 @@ test('soCode = 2 client initials + month letter + IST day', () => {
 })
 
 test('computeJobFillKg converts units→kg and passes sieved through', () => {
-  const r = computeJobFillKg({ targetUnits: 300, packSizeGrams: 1000, milledTotalKg: 120, packedTotalKg: 80 }, 95)
-  assert.deepEqual(r, { targetKg: 300, milledKg: 120, sievedKg: 95, packedKg: 80 })
+  const r = computeJobFillKg({ targetUnits: 300, packSizeGrams: 1000, milledTotalKg: 120, packedTotalKg: 80 }, 95, 40)
+  assert.deepEqual(r, { targetKg: 300, milledKg: 120, sievedKg: 95, packedKg: 80, shippedKg: 40 })
 })
 
 test('bucketByDispatch splits on IST day boundaries', () => {

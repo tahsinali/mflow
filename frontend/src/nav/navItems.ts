@@ -70,7 +70,7 @@ export const NAV: NavSectionDef[] = [
     section: 'Work',
     entries: [
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: ALL_ROLES },
-      { label: 'Stock Alerts', path: '/stock-alerts', icon: Bell, roles: ALL_ROLES },
+      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: ALL_ROLES },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: ['plant_manager', 'ops_manager'] },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
       { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
