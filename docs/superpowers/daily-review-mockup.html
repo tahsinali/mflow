@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daily Review — Mockup</title>
+<style>
+  :root{
+    --bg:#eef0f3; --card:#fff; --ink:#1f2430; --muted:#6b7280; --line:#e4e7ec;
+    --green:#16a34a; --greenbg:#dcfce7; --amber:#d97706; --amberbg:#fef3c7;
+    --red:#dc2626; --redbg:#fee2e2; --purple:#7c3aed; --purplebg:#ede9fe;
+    --accent:#7c4a1e; --accentbg:#f6ede3; --blue:#2563eb; --millblue:#aecbf0; --sievamber:#f5a623;
+    --track:var(--track); --marker:var(--marker); --badgefg:#4b5563; --softbg:#faf8f4;
+  }
+  body.dark{
+    --bg:#0f131b; --card:#191f2b; --ink:#e6eaf1; --muted:#95a0b2; --line:#2b313d;
+    --green:#34d17e; --greenbg:#123024; --amber:#f4b740; --amberbg:#382a0e;
+    --red:#f4736e; --redbg:#3a1817; --purple:#a78bfa; --purplebg:#241d3d;
+    --accent:#cf9455; --accentbg:#2a2013; --blue:#60a5fa; --millblue:#5b7ba3; --sievamber:#d1962f;
+    --track:#272e3b; --marker:#e6eaf1; --badgefg:#c2cad6; --softbg:#1e2530;
+  }
+  body{transition:background .2s,color .2s}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1200px;margin:0 auto;padding:20px 24px 80px}
+  header.top{display:flex;align-items:center;justify-content:space-between;gap:16px;
+    padding:14px 20px;background:var(--accent);color:#fff;border-radius:14px;margin-bottom:6px}
+  header.top h1{margin:0;font-size:20px;letter-spacing:.2px}
+  header.top .sub{font-size:13px;opacity:.85;margin-top:2px}
+  .who{display:flex;align-items:center;gap:10px;font-size:13px}
+  .pill{background:rgba(255,255,255,.18);padding:5px 10px;border-radius:999px;white-space:nowrap}
+  .mock{font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:#b45309;
+    background:var(--card)4e0;border:1px solid #f4d59a;padding:4px 10px;border-radius:999px;
+    display:inline-block;margin:10px 0 18px}
+  .zone{margin-top:26px}
+  .zh{display:flex;align-items:baseline;gap:12px;margin:0 0 12px}
+  .zh .num{width:26px;height:26px;flex:none;border-radius:8px;background:var(--ink);color:#fff;
+    font-size:13px;font-weight:700;display:grid;place-items:center}
+  .zh h2{margin:0;font-size:18px}
+  .zh .agenda{color:var(--muted);font-size:13px}
+  .grid{display:grid;gap:16px}
+  .g2{grid-template-columns:340px 1fr}
+  .g2b{grid-template-columns:1fr 1fr}
+  .g-week{grid-template-columns:1fr 1fr}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  @media(max-width:900px){.g2,.g2b,.g-week,.g4{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .card h3{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+  /* counters */
+  .counters{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px}
+  @media(max-width:900px){.counters{grid-template-columns:repeat(2,1fr)}}
+  .counter{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .counter .n{font-size:26px;font-weight:800;line-height:1}
+  .counter .n .u{font-size:14px;color:var(--muted);font-weight:600;margin-left:2px}
+  .counter .d{font-size:11.5px;font-weight:700;margin-top:6px;display:flex;align-items:center;gap:4px}
+  .counter .d.up{color:var(--green)} .counter .d.down{color:var(--red)}
+  .counter .d span{font-weight:400;color:var(--muted)}
+  .counter .l{font-size:12.5px;color:var(--ink);margin-top:4px;font-weight:600}
+  .counter .s{font-size:10px;color:#9aa1ab;margin-top:2px;text-transform:uppercase;letter-spacing:.3px}
+  /* carousel */
+  .carousel{display:flex;align-items:center;gap:6px;overflow:auto;padding:6px 0;margin:2px 0 6px}
+  .arw{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 11px;cursor:pointer;color:var(--muted);flex:none}
+  .day{flex:none;text-align:center;padding:6px 10px;border-radius:10px;border:1px solid transparent;
+    font-size:11px;color:var(--muted);cursor:pointer;min-width:52px}
+  .day .dn{font-weight:700;color:var(--ink);font-size:14px}
+  .day.today{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .day.today .dn{color:#fff}
+  .day.future{opacity:.6}
+  .caphint{font-size:11.5px;color:var(--muted);margin:0 0 12px}
+  .socar{flex:none;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 13px;
+    cursor:pointer;font-size:12px;color:var(--muted);text-align:left;min-width:104px}
+  .socar b{color:var(--ink);font-size:14px;display:block;line-height:1.1}
+  .socar small{display:block;font-size:10.5px;color:var(--muted);margin-top:2px}
+  .socar .cnt{font-size:11px;background:var(--track);color:var(--badgefg);border-radius:999px;padding:1px 7px;font-weight:700;margin-left:4px}
+  .socar.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .socar.active b,.socar.active small{color:#fff}
+  .sopanel{display:none} .sopanel.active{display:block}
+  .sohdr{font-size:13px;font-weight:700;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  .sohdr span{color:var(--muted);font-weight:400}
+  .readguide{background:var(--softbg);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-top:14px}
+  .rgtitle{font-size:12.5px;font-weight:700;margin-bottom:6px}
+  .rgnote{font-size:11.5px;color:var(--muted);margin-top:4px}
+  .codiv{flex:none;font-size:10px;letter-spacing:.5px;color:#fff;background:var(--accent);
+    border-radius:6px;padding:5px 8px;font-weight:700;align-self:center}
+  .socar.done b{color:var(--green)} .socar.done{opacity:.9}
+  .socar.short small,.socar.expired small{color:var(--red);font-weight:600}
+  .socar.expired{opacity:.75} .socar.expired b{text-decoration:line-through}
+  .socar.istoday{border-color:var(--accent);border-width:2px;background:var(--accentbg)}
+  .socar.istoday small b{color:var(--accent)}
+  /* production stage bars */
+  .prod{display:grid;grid-template-columns:150px 1fr 150px;align-items:center;gap:12px;margin:11px 0;font-size:13px}
+  .prod .pname{font-weight:600}
+  .prod .pname small{display:block;color:var(--muted);font-weight:400;font-size:11px}
+  .ptrack{position:relative;background:var(--track);border-radius:7px;height:24px;overflow:hidden;display:flex}
+  .ptrack::after{content:"";position:absolute;right:0;top:0;bottom:0;width:3px;background:var(--marker);z-index:3}
+  .pseg{height:100%}
+  .ps-pack{background:var(--green)} .ps-siev{background:var(--sievamber)} .ps-mill{background:var(--millblue)}
+  .ptick{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--marker);z-index:2}
+  .ptick::after{content:"need";position:absolute;top:-13px;left:-10px;font-size:9px;color:var(--marker);white-space:nowrap}
+  .prod .pmeta{font-size:12px;color:var(--muted);text-align:right}
+  .prod .pmeta b{color:var(--ink)}
+  .stagelegend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin:10px 0 2px}
+  .stagelegend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+  /* drill */
+  .drill{background:var(--softbg);border:1px dashed var(--line);border-radius:12px;padding:14px 16px;margin-top:14px}
+  .drill h4{margin:0 0 3px;font-size:13.5px}
+  .drill .dhint{font-size:11.5px;color:var(--muted);margin-bottom:10px}
+  /* donut / spark / bars / lists / stacks / pace / vbars / runway / tabs */
+  .donutwrap{display:flex;align-items:center;gap:18px}
+  .donut{position:relative;width:150px;height:150px;flex:none}
+  .donut .ctr{position:absolute;inset:0;display:grid;place-content:center;text-align:center}
+  .donut .big{font-size:34px;font-weight:800;line-height:1}
+  .donut .lbl{font-size:11px;color:var(--muted);margin-top:3px}
+  .d-track{stroke:var(--track)} .d-val{stroke:var(--green)}
+  .spark-line{stroke:var(--green)} .spark-dot{fill:var(--green)}
+  .toggle{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:12px;margin-bottom:10px}
+  .toggle span{padding:5px 12px}
+  .toggle .on{background:var(--ink);color:#fff}
+  .metric-side{font-size:12px;color:var(--muted)}
+  .metric-side b{display:block;font-size:20px;color:var(--ink);font-weight:700}
+  .row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:13.5px}
+  .row:first-of-type{border-top:none}
+  .row .grow{flex:1;min-width:0}
+  .row .t{font-weight:600}
+  .row .m{color:var(--muted);font-size:12.5px}
+  .chip{font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap}
+  .c-green{background:var(--greenbg);color:var(--green)}
+  .c-amber{background:var(--amberbg);color:var(--amber)}
+  .c-red{background:var(--redbg);color:var(--red)}
+  .c-purple{background:var(--purplebg);color:var(--purple)}
+  .badge{font-size:11px;background:var(--track);color:var(--badgefg);border-radius:999px;padding:2px 8px;font-weight:700}
+  .stack{display:flex;height:30px;border-radius:8px;overflow:hidden;margin:6px 0 4px;font-size:12px;color:#fff;font-weight:700}
+  .stack div{display:grid;place-items:center;min-width:26px}
+  .s-ready{background:var(--green)} .s-prod{background:var(--amber)}
+  .s-not{background:var(--red)} .s-short{background:var(--purple)}
+  .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted);margin-top:8px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+  .daytitle{font-weight:700;font-size:13px;margin-bottom:2px}
+  .daysub{font-size:12px;color:var(--muted)}
+  .pace{display:flex;height:34px;border-radius:8px;overflow:hidden;font-size:12px;color:#fff;font-weight:700}
+  .pace div{display:grid;place-items:center}
+  .p-ship{background:var(--green)} .p-rem{background:#94a3b8} .p-risk{background:var(--red)}
+  .vbars{display:flex;align-items:flex-end;gap:14px;height:150px;padding-top:8px}
+  .vbars .col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
+  .vbars .bar{width:100%;max-width:52px;background:var(--blue);border-radius:6px 6px 0 0}
+  .vbars .cap{font-size:12px;margin-top:6px;color:var(--muted);text-align:center}
+  .vbars .val{font-size:12px;font-weight:700;margin-bottom:4px}
+  .runway{display:grid;grid-template-columns:150px 1fr 150px;align-items:center;gap:12px;margin:11px 0;font-size:13px}
+  .runway .name{font-weight:600}
+  .runway .name small{display:block;color:var(--muted);font-weight:400;font-size:11.5px}
+  .rtrack{position:relative;background:var(--track);border-radius:6px;height:20px}
+  .rfill{height:100%;border-radius:6px}
+  .rf-red{background:var(--red)} .rf-amber{background:var(--amber)} .rf-green{background:var(--green)}
+  .lead{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--marker)}
+  .lead::after{content:"lead";position:absolute;top:-14px;left:-8px;font-size:9px;color:var(--marker)}
+  .runway .meta{font-size:12px;color:var(--muted);text-align:right}
+  .runway .meta b{color:var(--ink)}
+  .foot{color:var(--muted);font-size:12px;margin-top:8px}
+  .tabs{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 14px;border-bottom:1px solid var(--line)}
+  .tab{border:none;background:none;font:inherit;font-size:13px;padding:8px 13px;cursor:pointer;
+    color:var(--muted);border-bottom:2px solid transparent;display:inline-flex;align-items:center;gap:7px;margin-bottom:-1px}
+  .tab.active{color:var(--ink);font-weight:700;border-bottom-color:var(--accent)}
+  .tab .cnt{font-size:11px;background:var(--track);color:var(--badgefg);border-radius:999px;padding:1px 7px;font-weight:700}
+  .tab .dot{width:8px;height:8px;border-radius:50%;background:var(--red)}
+  .panel{display:none} .panel.active{display:block}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <h1>Daily Review</h1>
+      <div class="sub">Standup · Monday 12 Jul 2026 · 8:30 AM</div>
+    </div>
+    <div class="who">
+      <span class="pill">👤 analyst@millstory.in</span>
+      <span class="pill">Units view · ₹ hidden</span>
+      <button id="themebtn" class="pill" style="cursor:pointer;border:none;font:inherit;color:#fff">🌙 Dark</button>
+    </div>
+  </header>
+  <span class="mock">Mockup · sample data · not live</span>
+
+  <!-- ZONE 1 : PRODUCTION PROGRESS -->
+  <section class="zone">
+    <div class="zh"><div class="num">1</div><h2>Production Progress</h2>
+      <span class="agenda">The daily heartbeat — what did we produce, is every open order filling on schedule?</span></div>
+
+    <div class="caphint" style="margin:0 0 10px">Throughput · <b>rolling last 24 hours</b> (so the morning standup sees the full prior day/shift, not an empty "today")</div>
+    <div class="counters">
+      <div class="counter"><div class="n">4,200<span class="u">kg</span></div><div class="l">Milled</div><div class="s">6 runs · across orders</div><div class="d down">▼ 9% <span>vs prev 24h</span></div></div>
+      <div class="counter"><div class="n">3,800<span class="u">kg</span></div><div class="l">Sieved</div><div class="s">5 runs · across orders</div><div class="d up">▲ 4% <span>vs prev 24h</span></div></div>
+      <div class="counter"><div class="n">9,400<span class="u">units</span></div><div class="l">Batch-coded</div><div class="s">6,200 labels + 3,200 pouches</div><div class="d up">▲ 11% <span>vs prev 24h</span></div></div>
+      <div class="counter"><div class="n">3,100<span class="u">kg</span></div><div class="l">Packed</div><div class="s">18 packing tasks</div><div class="d down">▼ 15% <span>vs prev 24h</span></div></div>
+      <div class="counter"><div class="n">5,400<span class="u">kg</span></div><div class="l">Dispatched</div><div class="s">3 shipments</div><div class="d up">▲ 22% <span>vs prev 24h</span></div></div>
+    </div>
+
+    <div class="card">
+      <div class="carousel" id="socar-strip">
+        <button class="arw" id="so-prev">◄</button>
+        <button class="socar active" data-target="so-all">All open SOs <span class="cnt">5</span></button>
+        <button class="socar done" data-target="so-re06"><b>REG06</b><small>Reliance · Sat 6 · ✓ dispatched</small></button>
+        <button class="socar short" data-target="so-ze08"><b>ZEG08</b><small>Zepto · Mon 8 · short</small></button>
+        <button class="socar expired" data-target="so-mo10"><b>MOG10</b><small>Moksh · Wed 10 · expired</small></button>
+        <button class="socar istoday" data-target="so-bl12"><b>BLG12</b><small>Blinkit · <b>today</b> Mon 12</small></button>
+        <button class="socar" data-target="so-re13"><b>REG13</b><small>Reliance · Tue 13</small></button>
+        <button class="socar" data-target="so-mo14"><b>MOG14</b><small>Moksh · Wed 14</small></button>
+        <button class="socar" data-target="so-bl15"><b>BLG15</b><small>Blinkit · Thu 15</small></button>
+        <button class="socar" data-target="so-ze16"><b>ZEG16</b><small>Zepto · Fri 16</small></button>
+        <button class="socar" data-target="so-bl17"><b>BLG17</b><small>Blinkit · Sat 17</small></button>
+        <button class="arw" id="so-next">►</button>
+      </div>
+      <div class="caphint">Sales orders by dispatch date · <b>past 7 days</b> (closed / expired — what happened) → today → <b>next 7 days</b> · use ◄ ► or your ← → arrow keys to step through · <b>All</b> = product aggregate across open orders · code = customer + month-letter + day (MOG14 = Moksh · Jul · 14)</div>
+
+      <div class="sopanel active" id="so-all">
+      <h3>Fill vs target by product · across all open sales orders · worst-first</h3>
+
+      <div class="prod"><div class="pname">Sattu 500g<small>4 open SOs</small></div>
+        <div class="ptrack"><div class="pseg ps-mill" style="width:14%"></div><div class="pseg ps-siev" style="width:8%"></div><div class="pseg ps-pack" style="width:25%"></div></div>
+        <div class="pmeta"><b>900 / 3,600 kg</b> packed · 25%</div></div>
+
+      <div class="prod"><div class="pname">Ragi Flour 500g<small>3 open SOs</small></div>
+        <div class="ptrack"><div class="pseg ps-mill" style="width:10%"></div><div class="pseg ps-siev" style="width:14%"></div><div class="pseg ps-pack" style="width:33%"></div></div>
+        <div class="pmeta"><b>1,400 / 4,200 kg</b> packed · 33%</div></div>
+
+      <div class="prod"><div class="pname">Sharbati Atta<small>4 open SOs</small></div>
+        <div class="ptrack"><div class="pseg ps-mill" style="width:9%"></div><div class="pseg ps-siev" style="width:15%"></div><div class="pseg ps-pack" style="width:55%"></div></div>
+        <div class="pmeta"><b>7,100 / 12,800 kg</b> packed · 55%</div></div>
+
+      <div class="prod"><div class="pname">Moong Chilla 250g<small>2 open SOs</small></div>
+        <div class="ptrack"><div class="pseg ps-mill" style="width:8%"></div><div class="pseg ps-siev" style="width:17%"></div><div class="pseg ps-pack" style="width:58%"></div></div>
+        <div class="pmeta"><b>700 / 1,200 kg</b> packed · 58%</div></div>
+
+      <div class="prod"><div class="pname">Multigrain Atta 1kg<small>3 open SOs</small></div>
+        <div class="ptrack"><div class="pseg ps-mill" style="width:6%"></div><div class="pseg ps-siev" style="width:10%"></div><div class="pseg ps-pack" style="width:75%"></div></div>
+        <div class="pmeta"><b>3,800 / 5,100 kg</b> packed · 75%</div></div>
+
+      <div class="prod"><div class="pname">Chana Besan 500g<small>1 open SO</small></div>
+        <div class="ptrack"><div class="pseg ps-pack" style="width:100%"></div></div>
+        <div class="pmeta"><b>2,400 / 2,400 kg</b> · 100% ✓</div></div>
+
+      </div><!-- /so-all -->
+
+      <div class="sopanel" id="so-re06">
+        <div class="sohdr">REG06 · Reliance <span>· dispatched Sat 6 Jul · closed · fully delivered ✓</span></div>
+        <div class="prod"><div class="pname">Sharbati Atta 5kg</div>
+          <div class="ptrack"><div class="pseg ps-pack" style="width:100%"></div></div>
+          <div class="pmeta"><b>3,000 / 3,000 kg</b> · shipped 100% ✓</div></div>
+        <div class="prod"><div class="pname">Multigrain Atta 1kg</div>
+          <div class="ptrack"><div class="pseg ps-pack" style="width:100%"></div></div>
+          <div class="pmeta"><b>1,100 / 1,100 kg</b> · shipped 100% ✓</div></div>
+        <div class="foot">outcome view · shipped vs ordered · all 8 lines delivered on time</div>
+      </div>
+
+      <div class="sopanel" id="so-ze08">
+        <div class="sohdr">ZEG08 · Zepto <span>· dispatched Mon 8 Jul · closed · short by 6% <span class="chip c-red" style="margin-left:6px">short</span></span></div>
+        <div class="prod"><div class="pname">Sattu 500g</div>
+          <div class="ptrack"><div class="pseg ps-pack" style="width:78%"></div></div>
+          <div class="pmeta"><b>700 / 900 kg</b> · shipped 78% · short 200</div></div>
+        <div class="prod"><div class="pname">Ragi Flour 500g</div>
+          <div class="ptrack"><div class="pseg ps-pack" style="width:100%"></div></div>
+          <div class="pmeta"><b>1,200 / 1,200 kg</b> · shipped 100% ✓</div></div>
+        <div class="foot">outcome view · gap to right edge = never shipped</div>
+      </div>
+
+      <div class="sopanel" id="so-mo10">
+        <div class="sohdr">MOG10 · Moksh <span>· expired Wed 10 Jul · lapsed at 64% — 1,300 kg never shipped <span class="chip c-red" style="margin-left:6px">expired</span></span></div>
+        <div class="prod"><div class="pname">Sharbati Atta 1kg</div>
+          <div class="ptrack"><div class="pseg ps-pack" style="width:70%"></div></div>
+          <div class="pmeta"><b>1,540 / 2,200 kg</b> · shipped 70%</div></div>
+        <div class="prod"><div class="pname">Moong Chilla 250g</div>
+          <div class="ptrack"><div class="pseg ps-pack" style="width:52%"></div></div>
+          <div class="pmeta"><b>260 / 500 kg</b> · shipped 52%</div></div>
+        <div class="foot">outcome view · PO lapsed before full delivery</div>
+      </div>
+
+      <div class="sopanel" id="so-bl12">
+        <div class="sohdr">BLG12 · Blinkit <span>· due today Mon 12 Jul · 9 lines · overall 71% packed</span></div>
+        <div class="prod"><div class="pname">Sharbati Atta 5kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:5%"></div><div class="pseg ps-siev" style="width:12%"></div><div class="pseg ps-pack" style="width:78%"></div></div>
+          <div class="pmeta"><b>1,560 / 2,000 kg</b> · 78%</div></div>
+        <div class="prod"><div class="pname">Multigrain Atta 1kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:4%"></div><div class="pseg ps-siev" style="width:8%"></div><div class="pseg ps-pack" style="width:80%"></div></div>
+          <div class="pmeta"><b>800 / 1,000 kg</b> · 80%</div></div>
+        <div class="prod"><div class="pname">Moong Chilla 250g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:8%"></div><div class="pseg ps-siev" style="width:14%"></div><div class="pseg ps-pack" style="width:60%"></div></div>
+          <div class="pmeta"><b>120 / 200 kg</b> · 60%</div></div>
+        <div class="foot">showing 3 of 9 lines · +6 more</div>
+      </div>
+
+      <div class="sopanel" id="so-re13">
+        <div class="sohdr">REG13 · Reliance <span>· dispatch Tue 13 Jul · 10 lines · overall 68% packed</span></div>
+        <div class="prod"><div class="pname">Multigrain Atta 1kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:4%"></div><div class="pseg ps-siev" style="width:9%"></div><div class="pseg ps-pack" style="width:82%"></div></div>
+          <div class="pmeta"><b>900 / 1,100 kg</b> · 82%</div></div>
+        <div class="prod"><div class="pname">Sharbati Atta 5kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:7%"></div><div class="pseg ps-siev" style="width:16%"></div><div class="pseg ps-pack" style="width:69%"></div></div>
+          <div class="pmeta"><b>2,100 / 3,050 kg</b> · 69%</div></div>
+        <div class="prod"><div class="pname">Ragi Flour 500g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:10%"></div><div class="pseg ps-siev" style="width:14%"></div><div class="pseg ps-pack" style="width:57%"></div></div>
+          <div class="pmeta"><b>400 / 700 kg</b> · 57%</div></div>
+        <div class="prod"><div class="pname">Chana Besan 500g</div>
+          <div class="ptrack"><div class="pseg ps-pack" style="width:100%"></div></div>
+          <div class="pmeta"><b>600 / 600 kg</b> · 100% ✓</div></div>
+        <div class="foot">showing 4 of 10 lines · +6 more</div>
+      </div>
+
+      <div class="sopanel" id="so-mo14">
+        <div class="sohdr">MOG14 · Moksh <span>· dispatch Wed 14 Jul · 16 lines · overall 55% packed</span></div>
+        <div class="prod"><div class="pname">Moong Chilla 250g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:8%"></div><div class="pseg ps-siev" style="width:17%"></div><div class="pseg ps-pack" style="width:70%"></div></div>
+          <div class="pmeta"><b>350 / 500 kg</b> · 70%</div></div>
+        <div class="prod"><div class="pname">Sharbati Atta 1kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:9%"></div><div class="pseg ps-siev" style="width:15%"></div><div class="pseg ps-pack" style="width:55%"></div></div>
+          <div class="pmeta"><b>1,200 / 2,200 kg</b> · 55%</div></div>
+        <div class="prod"><div class="pname">Ragi Flour 500g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:12%"></div><div class="pseg ps-siev" style="width:14%"></div><div class="pseg ps-pack" style="width:50%"></div></div>
+          <div class="pmeta"><b>500 / 1,000 kg</b> · 50%</div></div>
+        <div class="prod"><div class="pname">Sattu 500g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:14%"></div><div class="pseg ps-siev" style="width:8%"></div><div class="pseg ps-pack" style="width:33%"></div></div>
+          <div class="pmeta"><b>300 / 900 kg</b> · 33%</div></div>
+        <div class="foot">showing 4 of 16 lines · +12 more</div>
+      </div>
+
+      <div class="sopanel" id="so-bl15">
+        <div class="sohdr">BLG15 · Blinkit <span>· dispatch Thu 15 Jul · 12 lines · overall 47% packed</span></div>
+        <div class="prod"><div class="pname">Multigrain Atta 1kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:6%"></div><div class="pseg ps-siev" style="width:12%"></div><div class="pseg ps-pack" style="width:74%"></div></div>
+          <div class="pmeta"><b>1,400 / 1,900 kg</b> · 74%</div></div>
+        <div class="prod"><div class="pname">Sharbati Atta 5kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:11%"></div><div class="pseg ps-siev" style="width:21%"></div><div class="pseg ps-pack" style="width:60%"></div></div>
+          <div class="pmeta"><b>2,600 / 4,350 kg</b> · 60%</div></div>
+        <div class="prod"><div class="pname">Moong Chilla 250g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:10%"></div><div class="pseg ps-siev" style="width:12%"></div><div class="pseg ps-pack" style="width:30%"></div></div>
+          <div class="pmeta"><b>120 / 400 kg</b> · 30%</div></div>
+        <div class="prod"><div class="pname">Sattu 500g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:12%"></div><div class="pseg ps-siev" style="width:6%"></div><div class="pseg ps-pack" style="width:25%"></div></div>
+          <div class="pmeta"><b>200 / 800 kg</b> · 25%</div></div>
+        <div class="foot">showing 4 of 12 lines · +8 more</div>
+      </div>
+
+      <div class="sopanel" id="so-ze16">
+        <div class="sohdr">ZEG16 · Zepto <span>· dispatch Fri 16 Jul · 8 lines · overall 40% packed</span></div>
+        <div class="prod"><div class="pname">Sharbati Atta 5kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:9%"></div><div class="pseg ps-siev" style="width:13%"></div><div class="pseg ps-pack" style="width:59%"></div></div>
+          <div class="pmeta"><b>1,900 / 3,200 kg</b> · 59%</div></div>
+        <div class="prod"><div class="pname">Chana Besan 500g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:10%"></div><div class="pseg ps-siev" style="width:14%"></div><div class="pseg ps-pack" style="width:42%"></div></div>
+          <div class="pmeta"><b>500 / 1,200 kg</b> · 42%</div></div>
+        <div class="prod"><div class="pname">Ragi Flour 500g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:12%"></div><div class="pseg ps-siev" style="width:10%"></div><div class="pseg ps-pack" style="width:33%"></div></div>
+          <div class="pmeta"><b>300 / 900 kg</b> · 33%</div></div>
+        <div class="foot">showing 3 of 8 lines · +5 more</div>
+      </div>
+
+      <div class="sopanel" id="so-bl17">
+        <div class="sohdr">BLG17 · Blinkit <span>· dispatch Sat 17 Jul · 7 lines · overall 22% packed</span></div>
+        <div class="prod"><div class="pname">Sharbati Atta 1kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:9%"></div><div class="pseg ps-siev" style="width:5%"></div><div class="pseg ps-pack" style="width:23%"></div></div>
+          <div class="pmeta"><b>500 / 2,200 kg</b> · 23%</div></div>
+        <div class="prod"><div class="pname">Multigrain Atta 1kg</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:8%"></div><div class="pseg ps-siev" style="width:7%"></div><div class="pseg ps-pack" style="width:21%"></div></div>
+          <div class="pmeta"><b>300 / 1,400 kg</b> · 21%</div></div>
+        <div class="prod"><div class="pname">Sattu 500g</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:10%"></div><div class="pseg ps-siev" style="width:4%"></div><div class="pseg ps-pack" style="width:14%"></div></div>
+          <div class="pmeta"><b>100 / 700 kg</b> · 14%</div></div>
+        <div class="foot">showing 3 of 7 lines · +4 more</div>
+      </div>
+
+      <div class="stagelegend">
+        <span><i style="background:var(--millblue)"></i>Milled, not sieved (faint)</span>
+        <span><i style="background:var(--sievamber)"></i>Sieved, not packed (medium)</span>
+        <span><i style="background:var(--green)"></i>Packed — done &amp; shippable (solid)</span>
+        <span><i style="background:var(--track)"></i>Not started</span>
+        <span>▮ right edge = target · solid green reaches it at 100% packed</span>
+      </div>
+
+      <div class="readguide">
+        <div class="rgtitle">How to read a bar — worked example: a 3,600 kg order, 2,000 milled · 1,500 sieved · 800 packed</div>
+        <div class="prod"><div class="pname">3,600 kg order</div>
+          <div class="ptrack"><div class="pseg ps-mill" style="width:13.9%"></div><div class="pseg ps-siev" style="width:19.4%"></div><div class="pseg ps-pack" style="width:22.2%"></div></div>
+          <div class="pmeta"><b>800 / 3,600 kg</b> packed · 22%</div></div>
+        <div class="rgnote">Filled 56% = at least milled · faint blue 14% (500 kg milled-not-sieved) · medium amber 19% (700 kg sieved-not-packed) · <b>solid green 22% (800 kg packed &amp; shippable)</b> · gap to ▮ = pipeline + 44% not yet milled. Solid green only touches the target at 100% packed.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ZONE 2 : DELIVERY OUTCOME -->
+  <section class="zone">
+    <div class="zh"><div class="num">2</div><h2>Delivery Outcome · last 7 days</h2>
+      <span class="agenda">The lagging scorecard — of orders due in the last 7 days, what shipped on time and what lagged.</span></div>
+    <div class="grid g-week">
+      <div class="card">
+        <div class="toggle"><span class="on">Count</span><span>kg</span></div>
+        <div class="donutwrap">
+          <div class="donut">
+            <svg width="150" height="150" viewBox="0 0 150 150">
+              <circle class="d-track" cx="75" cy="75" r="60" fill="none" stroke-width="18"/>
+              <circle class="d-val" cx="75" cy="75" r="60" fill="none" stroke-width="18"
+                stroke-linecap="round" stroke-dasharray="298 79" transform="rotate(-90 75 75)"/>
+            </svg>
+            <div class="ctr"><div class="big">79%</div><div class="lbl">on-time · 7d</div></div>
+          </div>
+          <div class="metric-side">
+            on-time lines<b>52 / 66</b>
+            <div style="margin-top:8px">7-day trend
+              <svg width="150" height="40" viewBox="0 0 150 40" style="display:block;margin-top:4px">
+                <polyline class="spark-line" fill="none" stroke-width="2" points="0,26 25,18 50,29 75,10 100,16 125,21 150,14"/>
+                <circle class="spark-dot" cx="150" cy="14" r="3"/>
+              </svg>
+            </div>
+          </div>
+        </div>
+        <div class="foot">On-time = an order-line fully shipped by its dispatch date · window = rolling last 7 days (lines whose dispatch date fell in that window) · Count/kg toggle.</div>
+      </div>
+      <div class="card">
+        <h3>What lagged · lines that missed their dispatch date <span style="text-transform:none;font-weight:400;color:var(--muted)">— window: orders due in the last 7 days</span></h3>
+        <div class="row"><span class="chip c-red">expired</span><div class="grow"><div class="t">MOG10 · Moksh · Sharbati Atta 1kg</div><div class="m">due Wed 10 · shipped 70% · 660 kg never shipped</div></div></div>
+        <div class="row"><span class="chip c-red">short</span><div class="grow"><div class="t">ZEG08 · Zepto · Sattu 500g</div><div class="m">due Mon 8 · closed at 78% · short 200 kg</div></div></div>
+        <div class="row"><span class="chip c-red">expired</span><div class="grow"><div class="t">MOG10 · Moksh · Moong Chilla 250g</div><div class="m">due Wed 10 · shipped 52% · lapsed</div></div></div>
+        <div class="row"><span class="chip c-amber">late</span><div class="grow"><div class="t">REG07 · Reliance · Moong Chilla 250g</div><div class="m">due Tue 7 · fully shipped, 1 day late</div></div></div>
+        <div class="row"><span class="chip c-amber">late</span><div class="grow"><div class="t">BLG09 · Blinkit · Sattu 500g</div><div class="m">due Wed 9 · fully shipped, 2 days late</div></div></div>
+        <div class="row"><span class="chip c-red">short</span><div class="grow"><div class="t">ZEG08 · Zepto · Ragi Flour 500g</div><div class="m">due Mon 8 · closed at 88% · short 120 kg</div></div></div>
+        <div class="foot">showing 6 of 14 lines · +8 more</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ZONE 3 : RISKS & STOCKOUTS -->
+  <section class="zone">
+    <div class="zh"><div class="num">3</div><h2>Risks &amp; Stockouts</h2>
+      <span class="agenda">What will stop us — act today.</span></div>
+    <div class="card">
+      <h3>Input runway · days to breach vs lead time</h3>
+      <div class="tabs">
+        <button class="tab active" data-target="p-all">All <span class="cnt">14</span><span class="dot"></span></button>
+        <button class="tab" data-target="p-grain">Raw grain <span class="cnt">4</span><span class="dot"></span></button>
+        <button class="tab" data-target="p-repack">Repack <span class="cnt">3</span></button>
+        <button class="tab" data-target="p-add">Additives <span class="cnt">2</span></button>
+        <button class="tab" data-target="p-pack">Packing <span class="cnt">5</span><span class="dot"></span></button>
+      </div>
+      <div class="panel active" id="p-all">
+        <div class="runway"><div class="name">Sharbati wheat<small>raw grain</small></div>
+          <div class="rtrack"><div class="rfill rf-red" style="width:17%"></div><div class="lead" style="left:33%"></div></div>
+          <div class="meta">breaches <b>in 2d</b> · lead <b>4d</b><br>trigger PO-118 (Thu)</div></div>
+        <div class="runway"><div class="name">1kg pouches<small>packing material</small></div>
+          <div class="rtrack"><div class="rfill rf-red" style="width:25%"></div><div class="lead" style="left:58%"></div></div>
+          <div class="meta">breaches <b>in 3d</b> · lead <b>7d</b><br>printed — slow reorder</div></div>
+        <div class="runway"><div class="name">Chilla spice mix<small>repack</small></div>
+          <div class="rtrack"><div class="rfill rf-amber" style="width:42%"></div><div class="lead" style="left:25%"></div></div>
+          <div class="meta">breaches <b>in 5d</b> · lead <b>3d</b></div></div>
+        <div class="runway"><div class="name">500g pouches<small>packing material</small></div>
+          <div class="rtrack"><div class="rfill rf-amber" style="width:58%"></div><div class="lead" style="left:33%"></div></div>
+          <div class="meta">breaches <b>in 7d</b> · lead <b>7d</b></div></div>
+        <div class="runway"><div class="name">Ragi grain<small>raw grain</small></div>
+          <div class="rtrack"><div class="rfill rf-amber" style="width:67%"></div><div class="lead" style="left:33%"></div></div>
+          <div class="meta">breaches <b>in 8d</b> · lead <b>4d</b></div></div>
+        <div class="foot">Soonest-first across all categories. Red = runs out before you can reorder · Amber = still time · | = lead time.</div>
+      </div>
+      <div class="panel" id="p-grain">
+        <div class="runway"><div class="name">Sharbati wheat<small>raw grain</small></div>
+          <div class="rtrack"><div class="rfill rf-red" style="width:17%"></div><div class="lead" style="left:33%"></div></div>
+          <div class="meta">breaches <b>in 2d</b> · lead <b>4d</b></div></div>
+        <div class="runway"><div class="name">Ragi grain<small>raw grain</small></div>
+          <div class="rtrack"><div class="rfill rf-amber" style="width:67%"></div><div class="lead" style="left:33%"></div></div>
+          <div class="meta">breaches <b>in 8d</b> · lead <b>4d</b></div></div>
+        <div class="runway"><div class="name">Wheat (MP Lokwan)<small>raw grain</small></div>
+          <div class="rtrack"><div class="rfill rf-green" style="width:85%"></div></div>
+          <div class="meta">no breach in horizon</div></div>
+        <div class="runway"><div class="name">Bajra<small>raw grain</small></div>
+          <div class="rtrack"><div class="rfill rf-green" style="width:100%"></div></div>
+          <div class="meta">no breach in horizon</div></div>
+      </div>
+      <div class="panel" id="p-repack">
+        <div class="runway"><div class="name">Chilla spice mix<small>repack</small></div>
+          <div class="rtrack"><div class="rfill rf-amber" style="width:42%"></div><div class="lead" style="left:25%"></div></div>
+          <div class="meta">breaches <b>in 5d</b> · lead <b>3d</b></div></div>
+        <div class="runway"><div class="name">Sattu premix<small>repack</small></div>
+          <div class="rtrack"><div class="rfill rf-amber" style="width:58%"></div><div class="lead" style="left:25%"></div></div>
+          <div class="meta">breaches <b>in 7d</b> · lead <b>3d</b></div></div>
+        <div class="runway"><div class="name">Roasted chana (besan)<small>repack</small></div>
+          <div class="rtrack"><div class="rfill rf-green" style="width:90%"></div></div>
+          <div class="meta">no breach in horizon</div></div>
+      </div>
+      <div class="panel" id="p-add">
+        <div class="runway"><div class="name">Iodised salt<small>additive</small></div>
+          <div class="rtrack"><div class="rfill rf-green" style="width:80%"></div></div>
+          <div class="meta">no breach in horizon</div></div>
+        <div class="runway"><div class="name">Dough conditioner<small>additive</small></div>
+          <div class="rtrack"><div class="rfill rf-green" style="width:95%"></div></div>
+          <div class="meta">no breach in horizon</div></div>
+      </div>
+      <div class="panel" id="p-pack">
+        <div class="runway"><div class="name">1kg pouches<small>packing material</small></div>
+          <div class="rtrack"><div class="rfill rf-red" style="width:25%"></div><div class="lead" style="left:58%"></div></div>
+          <div class="meta">breaches <b>in 3d</b> · lead <b>7d</b></div></div>
+        <div class="runway"><div class="name">500g pouches<small>packing material</small></div>
+          <div class="rtrack"><div class="rfill rf-amber" style="width:58%"></div><div class="lead" style="left:33%"></div></div>
+          <div class="meta">breaches <b>in 7d</b> · lead <b>7d</b></div></div>
+        <div class="runway"><div class="name">Cartons (10-pack)<small>packing material</small></div>
+          <div class="rtrack"><div class="rfill rf-amber" style="width:67%"></div><div class="lead" style="left:25%"></div></div>
+          <div class="meta">breaches <b>in 8d</b> · lead <b>3d</b></div></div>
+        <div class="runway"><div class="name">Front labels<small>packing material</small></div>
+          <div class="rtrack"><div class="rfill rf-green" style="width:88%"></div></div>
+          <div class="meta">no breach in horizon</div></div>
+        <div class="runway"><div class="name">Back labels<small>packing material</small></div>
+          <div class="rtrack"><div class="rfill rf-green" style="width:92%"></div></div>
+          <div class="meta">no breach in horizon</div></div>
+      </div>
+      <div class="foot" style="border-top:1px solid var(--line);padding-top:10px">Committed-demand basis; trailing run-rate canary available in drill-down.</div>
+    </div>
+
+    <div class="grid g4" style="margin-top:16px">
+      <div class="card"><h3>Not ready — due soon <span class="badge">4</span></h3>
+        <div class="row"><span class="chip c-red">Tue</span><div class="grow"><div class="t">ZEG16 · Zepto · Ragi 500g</div><div class="m">due Tue · not started</div></div></div>
+        <div class="row"><span class="chip c-red">Tue</span><div class="grow"><div class="t">BLG15 · Blinkit · Sattu 500g</div><div class="m">due Tue · grain not issued</div></div></div>
+        <div class="row"><div class="grow"><div class="t">REG13 · Reliance · Sattu</div><div class="m">due Thu · milling not started</div></div></div>
+        <div class="row"><div class="grow"><div class="t">MOG14 · Moksh · Ragi</div><div class="m">due Fri · behind pace</div></div></div>
+      </div>
+      <div class="card"><h3>Overdue backlog <span class="badge">1</span></h3>
+        <div class="row"><div class="grow"><div class="t">PO-109 · Reliance</div><div class="m">Multigrain — due 2d ago · 40% shipped</div></div></div>
+      </div>
+      <div class="card"><h3>Produced, not dispatched <span class="badge">2</span></h3>
+        <div class="row"><div class="grow"><div class="t">Ragi Flour 1kg ×340</div><div class="m">packed 3d ago · ageing</div></div></div>
+        <div class="row"><div class="grow"><div class="t">Chana Besan 500g ×120</div><div class="m">packed 2d ago</div></div></div>
+      </div>
+      <div class="card"><h3>Shortfall / expiring <span class="badge">2</span></h3>
+        <div class="row"><div class="grow"><div class="t">Moong Chilla · short 80u</div><div class="m">remainder job pending</div></div></div>
+        <div class="row"><div class="grow"><div class="t">PO-115 · Zepto</div><div class="m">expires tomorrow</div></div></div>
+      </div>
+    </div>
+  </section>
+
+</div>
+<script>
+document.querySelectorAll('.tab').forEach(function(t){
+  t.addEventListener('click',function(){
+    var card=t.closest('.card');
+    card.querySelectorAll('.tab').forEach(function(x){x.classList.remove('active')});
+    card.querySelectorAll('.panel').forEach(function(x){x.classList.remove('active')});
+    t.classList.add('active');
+    document.getElementById(t.dataset.target).classList.add('active');
+  });
+});
+(function(){
+  var chips=[].slice.call(document.querySelectorAll('.socar'));
+  var idx=0;
+  function show(i){
+    if(i<0)i=0; if(i>=chips.length)i=chips.length-1; idx=i;
+    document.querySelectorAll('.socar').forEach(function(x){x.classList.remove('active')});
+    document.querySelectorAll('.sopanel').forEach(function(x){x.classList.remove('active')});
+    var c=chips[idx]; c.classList.add('active');
+    document.getElementById(c.dataset.target).classList.add('active');
+    c.scrollIntoView({inline:'center',block:'nearest'});
+  }
+  chips.forEach(function(c,i){c.addEventListener('click',function(){show(i)})});
+  var p=document.getElementById('so-prev'), n=document.getElementById('so-next');
+  if(p)p.addEventListener('click',function(){show(idx-1)});
+  if(n)n.addEventListener('click',function(){show(idx+1)});
+  document.addEventListener('keydown',function(e){
+    if(e.key==='ArrowLeft'){show(idx-1);e.preventDefault();}
+    if(e.key==='ArrowRight'){show(idx+1);e.preventDefault();}
+  });
+})();
+document.getElementById('themebtn').addEventListener('click',function(){
+  var d=document.body.classList.toggle('dark');
+  this.textContent=d?'☀ Light':'🌙 Dark';
+});
+</script>
+</body>
+</html>
