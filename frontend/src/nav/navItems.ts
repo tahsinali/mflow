@@ -98,7 +98,7 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Inventory',
     entries: [
-      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: MGRS },
+      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
       {
         label: 'Raw Materials',
         icon: Boxes,

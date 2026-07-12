@@ -23,11 +23,12 @@ router.post('/shortage-sweep', async (req, res) => {
   })
 })
 
-// Inventory valuation report — "cash tied up in stock" by category. Plant + ops managers only.
+// Inventory valuation report — "cash tied up in stock" by category. Plant manager ONLY:
+// ₹ inventory value is money data, gated to plant_manager like all other rupee views.
 // Read-only; org-scoped; computed live from the ledgers each call (no snapshots).
 // `?asOf=YYYY-MM-DD` reconstructs value as of the end of that IST day; omit it for "now".
 router.get('/valuation', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) {
+  if (!hasRole(res, 'plant_manager')) {
     res.status(403).json({ error: 'forbidden' })
     return
   }

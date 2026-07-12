@@ -10,11 +10,13 @@ export interface OutcomeSection { onTimeRate: number | null; onTimeRateKg: numbe
 export type StockoutColor = 'red' | 'amber' | 'green'
 export interface StockoutRow { inputId: string; name: string; category: 'grain' | 'repack' | 'additive' | 'packing'; typeLabel: string; onHand: number; breachDate: string | null; daysToBreach: number | null; leadTimeDays: number; color: StockoutColor; triggerPo: string | null }
 export interface ExceptionRow { soCode: string; customer: string; product: string; detail: string }
+export interface IntermediateStockRow { productKey: string; name: string; onHandKg: number; floorKg: number; belowFloor: boolean }
 export interface RiskSection { stockouts: StockoutRow[]; notReadySoon: ExceptionRow[]; overdueBacklog: ExceptionRow[]; producedNotDispatched: ExceptionRow[]; shortfallExpiring: ExceptionRow[] }
 export interface DailyReviewPayload {
   date: string
   production: { throughput24h: ThroughputTile[]; orders: OrderCard[]; allOpenByProduct: ProductRollup[] }
   outcome7d: OutcomeSection
+  intermediateStock: IntermediateStockRow[]
   risks: RiskSection
   value?: { currency: string }
 }

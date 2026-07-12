@@ -26,7 +26,7 @@ export default function DailyReviewPage() {
         <div className="mt-6 space-y-6">
           <ProductionProgress production={data.production} />
           <DeliveryOutcome outcome={data.outcome7d} />
-          <RisksStockouts risks={data.risks} />
+          <RisksStockouts risks={data.risks} intermediateStock={data.intermediateStock ?? []} />
         </div>
       )}
     </div>

@@ -2,6 +2,7 @@ import { startOfIstDay } from './fgValueReport'
 import { computeStockoutForecast } from './stockoutForecastDb'
 import { computeThroughput24h, computeProductFill, computeOrders } from './productionProgressDb'
 import { computeOutcome7d } from './deliveryOutcomeDb'
+import { computeIntermediateStock } from './intermediateStockDb'
 
 export interface ThroughputTile {
   stage: 'milled' | 'sieved' | 'batch_coded' | 'packed' | 'dispatched'
@@ -27,6 +28,9 @@ export interface StockoutRow {
   onHand: number; breachDate: string | null; daysToBreach: number | null
   leadTimeDays: number; color: 'red' | 'amber' | 'green'; triggerPo: string | null
 }
+// Intermediate goods = milled/sieved flour held in stock (pooled by variety). Levels only — no
+// breach forecast (units-led; visible to all daily-review roles).
+export interface IntermediateStockRow { productKey: string; name: string; onHandKg: number; floorKg: number; belowFloor: boolean }
 export interface ExceptionRow { soCode: string; customer: string; product: string; detail: string }
 export interface RiskSection {
   stockouts: StockoutRow[]; notReadySoon: ExceptionRow[]; overdueBacklog: ExceptionRow[]
@@ -36,6 +40,7 @@ export interface DailyReviewPayload {
   date: string
   production: { throughput24h: ThroughputTile[]; orders: OrderCard[]; allOpenByProduct: ProductRollup[] }
   outcome7d: OutcomeSection
+  intermediateStock: IntermediateStockRow[]
   risks: RiskSection
   value?: { currency: 'INR' }
 }
@@ -49,9 +54,11 @@ export async function computeDailyReview(
     date: startOfIstDay(now).toISOString(),
     production: { throughput24h: [], orders: [], allOpenByProduct: [] },
     outcome7d: { onTimeRate: null, onTimeRateKg: null, lines: { onTime: 0, total: 0 }, sparkline7d: [], lagged: [] },
+    intermediateStock: [],
     risks: { stockouts: [], notReadySoon: [], overdueBacklog: [], producedNotDispatched: [], shortfallExpiring: [] },
   }
   payload.risks.stockouts = await computeStockoutForecast(orgId, now)
+  payload.intermediateStock = await computeIntermediateStock(orgId)
   payload.production.throughput24h = await computeThroughput24h(orgId, now)
   payload.production.orders = await computeOrders(orgId, now)
   payload.production.allOpenByProduct = await computeProductFill(orgId)

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { RiskSection, StockoutRow, ExceptionRow } from '../api'
+import type { RiskSection, StockoutRow, ExceptionRow, IntermediateStockRow } from '../api'
 import { RunwayBar } from '../components/RunwayBar'
 
 // ── constants ─────────────────────────────────────────────────────────────────
@@ -159,7 +159,7 @@ function ExceptionCard({ title, rows }: { title: string; rows: ExceptionRow[] })
 
 // ── RisksStockouts ────────────────────────────────────────────────────────────
 
-export function RisksStockouts({ risks }: { risks: RiskSection }) {
+export function RisksStockouts({ risks, intermediateStock }: { risks: RiskSection; intermediateStock: IntermediateStockRow[] }) {
   const [activeTab, setActiveTab] = useState<TabKey>('grain')
 
   // filtered rows for the active tab
@@ -175,6 +175,48 @@ export function RisksStockouts({ risks }: { risks: RiskSection }) {
 
   return (
     <section>
+      {/* ── Intermediate goods stock levels (levels only, no forecast) ────────── */}
+      <div style={{ ...cardStyle, marginBottom: '16px' }}>
+        <h3 style={h3Style}>Intermediate Goods · milled flour in stock</h3>
+        {intermediateStock.length === 0 ? (
+          <p style={{ color: 'var(--dr-muted)', fontSize: '13px', margin: 0 }}>No intermediate flour in stock.</p>
+        ) : (
+          <div>
+            {intermediateStock.map(r => (
+              <div
+                key={r.productKey}
+                style={{
+                  display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center',
+                  gap: '10px', padding: '7px 0', borderBottom: '1px solid var(--dr-line)', fontSize: '13px',
+                }}
+              >
+                <div>
+                  <span style={{ fontWeight: 600 }}>{r.name}</span>
+                </div>
+                <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  <b style={{ color: r.belowFloor ? 'var(--dr-red)' : 'var(--dr-ink)' }}>
+                    {Math.round(r.onHandKg).toLocaleString()} kg
+                  </b>
+                  {r.floorKg > 0 && (
+                    <small style={{ color: 'var(--dr-muted)', marginLeft: '6px' }}>
+                      floor {Math.round(r.floorKg).toLocaleString()}
+                    </small>
+                  )}
+                  {r.belowFloor && (
+                    <span style={{
+                      marginLeft: '8px', fontSize: '10.5px', fontWeight: 700,
+                      color: 'var(--dr-red)', background: 'var(--dr-redbg)', borderRadius: '999px', padding: '1px 7px',
+                    }}>
+                      below floor
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* ── Input runway card ───────────────────────────────────────────────── */}
       <div style={cardStyle}>
         <h3 style={h3Style}>Stockout Forecast · days to breach vs lead time to order</h3>
