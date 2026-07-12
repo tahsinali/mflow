@@ -1,0 +1,471 @@
+import { useEffect, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import type { DailyReviewPayload } from '../api'
+import { StageFillBar } from '../components/StageFillBar'
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+function stageName(stage: string): string {
+  const map: Record<string, string> = {
+    milled: 'Milled',
+    sieved: 'Sieved',
+    batch_coded: 'Batch-coded',
+    packed: 'Packed',
+    dispatched: 'Dispatched',
+  }
+  return map[stage] ?? stage
+}
+
+function deltaText(deltaPct: number | null): string {
+  if (deltaPct === null) return '—'
+  const sign = deltaPct >= 0 ? '▲' : '▼'
+  return `${sign} ${Math.abs(deltaPct)}% vs prev 24h`
+}
+
+// ── sub-components ────────────────────────────────────────────────────────────
+
+function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['throughput24h'] }) {
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(5, 1fr)',
+        gap: '10px',
+        marginBottom: '14px',
+      }}
+    >
+      {tiles.map((tile) => {
+        const isUp = tile.deltaPct !== null && tile.deltaPct >= 0
+        const isDown = tile.deltaPct !== null && tile.deltaPct < 0
+        return (
+          <div
+            key={tile.stage}
+            style={{
+              background: 'var(--dr-card)',
+              border: '1px solid var(--dr-line)',
+              borderRadius: '12px',
+              padding: '12px 14px',
+            }}
+          >
+            {/* headline value + unit */}
+            <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1 }}>
+              {tile.value.toLocaleString()}
+              <span
+                style={{
+                  fontSize: '14px',
+                  color: 'var(--dr-muted)',
+                  fontWeight: 600,
+                  marginLeft: '2px',
+                }}
+              >
+                {tile.unit}
+              </span>
+            </div>
+            {/* label = stage name */}
+            <div style={{ fontSize: '12.5px', color: 'var(--dr-ink)', marginTop: '4px', fontWeight: 600 }}>
+              {stageName(tile.stage)}
+            </div>
+            {/* count sub-label */}
+            <div
+              style={{
+                fontSize: '10px',
+                color: '#9aa1ab',
+                marginTop: '2px',
+                textTransform: 'uppercase',
+                letterSpacing: '0.3px',
+              }}
+            >
+              {tile.countLabel}
+            </div>
+            {/* delta */}
+            <div
+              style={{
+                fontSize: '11.5px',
+                fontWeight: 700,
+                marginTop: '6px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                color: isUp
+                  ? 'var(--dr-green)'
+                  : isDown
+                    ? 'var(--dr-red)'
+                    : 'var(--dr-muted)',
+              }}
+            >
+              {tile.deltaPct === null ? (
+                <span style={{ fontWeight: 400, color: 'var(--dr-muted)' }}>—</span>
+              ) : (
+                <>
+                  {deltaText(tile.deltaPct)}
+                </>
+              )}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── product-row used in both panels ──────────────────────────────────────────
+
+interface ProdRowProps {
+  product: string
+  subLabel?: string
+  targetKg: number
+  milledKg: number
+  sievedKg: number
+  packedKg: number
+}
+
+function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg }: ProdRowProps) {
+  const safeTarget = targetKg || 1
+  const pct = Math.round((packedKg / safeTarget) * 100)
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '150px 1fr 150px',
+        alignItems: 'center',
+        gap: '12px',
+        margin: '11px 0',
+        fontSize: '13px',
+      }}
+    >
+      {/* product name */}
+      <div style={{ fontWeight: 600 }}>
+        {product}
+        {subLabel && (
+          <small
+            style={{
+              display: 'block',
+              color: 'var(--dr-muted)',
+              fontWeight: 400,
+              fontSize: '11px',
+            }}
+          >
+            {subLabel}
+          </small>
+        )}
+      </div>
+      {/* fill bar */}
+      <StageFillBar
+        targetKg={targetKg}
+        milledKg={milledKg}
+        sievedKg={sievedKg}
+        packedKg={packedKg}
+      />
+      {/* meta */}
+      <div style={{ fontSize: '12px', color: 'var(--dr-muted)', textAlign: 'right' }}>
+        <b style={{ color: 'var(--dr-ink)' }}>
+          {Math.round(packedKg).toLocaleString()} / {Math.round(targetKg).toLocaleString()} kg
+        </b>{' '}
+        · {pct}%
+      </div>
+    </div>
+  )
+}
+
+// ── stage legend ──────────────────────────────────────────────────────────────
+
+function StageLegend() {
+  const items: { color: string; label: string }[] = [
+    { color: 'var(--dr-millblue)', label: 'Milled, not sieved' },
+    { color: 'var(--dr-sievamber)', label: 'Sieved, not packed' },
+    { color: 'var(--dr-green)', label: 'Packed — done & shippable' },
+    { color: 'var(--dr-track)', label: 'Not started' },
+  ]
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: '14px',
+        fontSize: '12px',
+        color: 'var(--dr-muted)',
+        margin: '10px 0 2px',
+      }}
+    >
+      {items.map((it) => (
+        <span key={it.label} style={{ display: 'flex', alignItems: 'center' }}>
+          <i
+            style={{
+              display: 'inline-block',
+              width: '10px',
+              height: '10px',
+              borderRadius: '3px',
+              marginRight: '5px',
+              background: it.color,
+            }}
+          />
+          {it.label}
+        </span>
+      ))}
+      <span>▮ right edge = target · solid green reaches it at 100% packed</span>
+    </div>
+  )
+}
+
+// ── main export ───────────────────────────────────────────────────────────────
+
+export function ProductionProgress({
+  production,
+}: {
+  production: DailyReviewPayload['production']
+}) {
+  const chips = [
+    { key: 'all', label: 'All open SOs' },
+    ...production.orders.map((o) => ({ key: o.soCode, label: o.soCode })),
+  ]
+
+  const [idx, setIdx] = useState(0)
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') setIdx((i) => Math.max(0, i - 1))
+      if (e.key === 'ArrowRight') setIdx((i) => Math.min(chips.length - 1, i + 1))
+    }
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [chips.length])
+
+  // clamp in case orders array shrinks
+  const safeIdx = Math.min(idx, chips.length - 1)
+  const active = chips[safeIdx]
+
+  // "All open SOs" panel — sorted worst-first (lowest packed ratio first)
+  const allRows = [...production.allOpenByProduct].sort((a, b) => {
+    const ra = a.targetKg > 0 ? a.packedKg / a.targetKg : 0
+    const rb = b.targetKg > 0 ? b.packedKg / b.targetKg : 0
+    return ra - rb
+  })
+
+  // Find the order card for the active SO code
+  const activeOrder =
+    active.key === 'all' ? null : production.orders.find((o) => o.soCode === active.key)
+
+  return (
+    <section>
+      {/* throughput tiles */}
+      <div style={{ fontSize: '11.5px', color: 'var(--dr-muted)', margin: '0 0 10px' }}>
+        Throughput · <b>rolling last 24 hours</b>
+      </div>
+
+      {production.throughput24h.length > 0 ? (
+        <ThroughputTiles tiles={production.throughput24h} />
+      ) : (
+        <p style={{ color: 'var(--dr-muted)', fontSize: '13px', marginBottom: '14px' }}>
+          No throughput data yet.
+        </p>
+      )}
+
+      {/* SO carousel card */}
+      <div
+        style={{
+          background: 'var(--dr-card)',
+          border: '1px solid var(--dr-line)',
+          borderRadius: '14px',
+          padding: '16px 18px',
+        }}
+      >
+        {/* chip strip */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            overflowX: 'auto',
+            padding: '6px 0',
+            margin: '2px 0 6px',
+          }}
+        >
+          {/* prev arrow */}
+          <button
+            onClick={() => setIdx((i) => Math.max(0, i - 1))}
+            disabled={safeIdx === 0}
+            style={{
+              border: '1px solid var(--dr-line)',
+              background: 'var(--dr-card)',
+              borderRadius: '8px',
+              padding: '8px 11px',
+              cursor: safeIdx === 0 ? 'default' : 'pointer',
+              color: 'var(--dr-muted)',
+              flex: 'none',
+              opacity: safeIdx === 0 ? 0.4 : 1,
+            }}
+            aria-label="Previous SO"
+          >
+            <ChevronLeft size={14} />
+          </button>
+
+          {/* chips */}
+          {chips.map((chip, i) => {
+            const isActive = i === safeIdx
+            return (
+              <button
+                key={chip.key}
+                onClick={() => setIdx(i)}
+                style={{
+                  flex: 'none',
+                  border: isActive ? 'none' : '1px solid var(--dr-line)',
+                  background: isActive ? 'var(--dr-accent)' : 'var(--dr-card)',
+                  borderRadius: '10px',
+                  padding: '8px 13px',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  color: isActive ? '#fff' : 'var(--dr-muted)',
+                  textAlign: 'left',
+                  minWidth: '104px',
+                  fontWeight: chip.key === 'all' ? 600 : 400,
+                }}
+              >
+                {chip.key === 'all' ? (
+                  <>
+                    {chip.label}{' '}
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        background: isActive ? 'rgba(255,255,255,0.25)' : 'var(--dr-track)',
+                        color: isActive ? '#fff' : 'var(--dr-badgefg)',
+                        borderRadius: '999px',
+                        padding: '1px 7px',
+                        fontWeight: 700,
+                        marginLeft: '4px',
+                      }}
+                    >
+                      {production.orders.length}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <b
+                      style={{
+                        color: isActive ? '#fff' : 'var(--dr-ink)',
+                        fontSize: '14px',
+                        display: 'block',
+                        lineHeight: 1.1,
+                      }}
+                    >
+                      {chip.label}
+                    </b>
+                    {(() => {
+                      const order = production.orders.find((o) => o.soCode === chip.key)
+                      if (!order) return null
+                      return (
+                        <small
+                          style={{
+                            display: 'block',
+                            fontSize: '10.5px',
+                            color: isActive ? '#fff' : 'var(--dr-muted)',
+                            marginTop: '2px',
+                          }}
+                        >
+                          {order.customer} · {order.dispatchDate}
+                        </small>
+                      )
+                    })()}
+                  </>
+                )}
+              </button>
+            )
+          })}
+
+          {/* next arrow */}
+          <button
+            onClick={() => setIdx((i) => Math.min(chips.length - 1, i + 1))}
+            disabled={safeIdx === chips.length - 1}
+            style={{
+              border: '1px solid var(--dr-line)',
+              background: 'var(--dr-card)',
+              borderRadius: '8px',
+              padding: '8px 11px',
+              cursor: safeIdx === chips.length - 1 ? 'default' : 'pointer',
+              color: 'var(--dr-muted)',
+              flex: 'none',
+              opacity: safeIdx === chips.length - 1 ? 0.4 : 1,
+            }}
+            aria-label="Next SO"
+          >
+            <ChevronRight size={14} />
+          </button>
+        </div>
+
+        {/* hint */}
+        <div style={{ fontSize: '11.5px', color: 'var(--dr-muted)', marginBottom: '12px' }}>
+          Sales orders by dispatch date · use ◄ ► or your ← → arrow keys to step through ·{' '}
+          <b>All</b> = product aggregate across open orders
+        </div>
+
+        {/* active panel */}
+        {active.key === 'all' ? (
+          <div>
+            <h3
+              style={{
+                margin: '0 0 12px',
+                fontSize: '13px',
+                textTransform: 'uppercase',
+                letterSpacing: '0.4px',
+                color: 'var(--dr-muted)',
+              }}
+            >
+              Fill vs target by product · across all open sales orders · worst-first
+            </h3>
+            {allRows.length === 0 ? (
+              <p style={{ color: 'var(--dr-muted)', fontSize: '13px' }}>No open orders.</p>
+            ) : (
+              allRows.map((row) => (
+                <ProdRow
+                  key={row.product}
+                  product={row.product}
+                  subLabel={`${row.openSoCount} open SO${row.openSoCount !== 1 ? 's' : ''}`}
+                  targetKg={row.targetKg}
+                  milledKg={row.milledKg}
+                  sievedKg={row.sievedKg}
+                  packedKg={row.packedKg}
+                />
+              ))
+            )}
+          </div>
+        ) : activeOrder ? (
+          <div>
+            <div
+              style={{
+                fontSize: '13px',
+                fontWeight: 700,
+                margin: '0 0 10px',
+                paddingBottom: '8px',
+                borderBottom: '1px solid var(--dr-line)',
+              }}
+            >
+              {activeOrder.soCode} · {activeOrder.customer}{' '}
+              <span style={{ color: 'var(--dr-muted)', fontWeight: 400 }}>
+                · dispatch {activeOrder.dispatchDate} · {activeOrder.lines.length} line
+                {activeOrder.lines.length !== 1 ? 's' : ''}
+              </span>
+            </div>
+            {activeOrder.lines.length === 0 ? (
+              <p style={{ color: 'var(--dr-muted)', fontSize: '13px' }}>No lines on this order.</p>
+            ) : (
+              activeOrder.lines.map((line, i) => (
+                <ProdRow
+                  key={i}
+                  product={line.product}
+                  targetKg={line.targetKg}
+                  milledKg={line.milledKg}
+                  sievedKg={line.sievedKg}
+                  packedKg={line.packedKg}
+                />
+              ))
+            )}
+          </div>
+        ) : (
+          <p style={{ color: 'var(--dr-muted)', fontSize: '13px' }}>Order not found.</p>
+        )}
+
+        {/* stage legend */}
+        <StageLegend />
+      </div>
+    </section>
+  )
+}
