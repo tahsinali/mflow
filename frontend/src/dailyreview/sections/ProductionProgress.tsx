@@ -49,7 +49,7 @@ function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['t
           >
             {/* headline value + unit */}
             <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1 }}>
-              {tile.value.toLocaleString()}
+              {Math.round(tile.value).toLocaleString()}
               <span
                 style={{
                   fontSize: '14px',
