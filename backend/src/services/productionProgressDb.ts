@@ -1,6 +1,9 @@
 import Task from '../models/Task'
 import Challan from '../models/Challan'
-import type { ThroughputTile } from './dailyReview'
+import ProductionJob from '../models/ProductionJob'
+import SubLot from '../models/SubLot'
+import type { ThroughputTile, ProductRollup } from './dailyReview'
+import { computeJobFillKg } from './productionProgress'
 
 const H = 3600 * 1000
 const STAGES: { stage: ThroughputTile['stage']; taskType: string; unit: 'kg' | 'units' }[] = [
@@ -44,4 +47,35 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
   tiles.push({ stage: 'dispatched', value: dCur, unit: 'units', count: dCount, countLabel: `${dCount} shipments`, deltaPct: deltaPct(dCur, dPrev) })
 
   return tiles
+}
+
+const OPEN_STATUSES = ['pending', 'in_progress', 'qc_hold'] as const
+
+export async function computeProductFill(orgId: string): Promise<ProductRollup[]> {
+  const jobs = await ProductionJob.find({ orgId, status: { $in: OPEN_STATUSES } })
+    .select('grainVariety targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
+  const jobIds = jobs.map(j => j._id)
+  const subLots = await SubLot.find({ jobId: { $in: jobIds } }).select('jobId kg').lean()
+  const sievedByJob = new Map<string, number>()
+  for (const sl of subLots) {
+    const k = String((sl as any).jobId)
+    sievedByJob.set(k, (sievedByJob.get(k) ?? 0) + ((sl as any).kg ?? 0))
+  }
+
+  const byVariety = new Map<string, ProductRollup>()
+  for (const j of jobs) {
+    const variety = (j as any).grainVariety ?? 'unknown'
+    const fill = computeJobFillKg(
+      { targetUnits: (j as any).targetUnits ?? 0, packSizeGrams: (j as any).packSizeGrams ?? 0, milledTotalKg: (j as any).milledTotalKg ?? 0, packedTotalKg: (j as any).packedTotalKg ?? 0 },
+      sievedByJob.get(String(j._id)) ?? 0,
+    )
+    const row = byVariety.get(variety) ?? { product: variety, targetKg: 0, milledKg: 0, sievedKg: 0, packedKg: 0, openSoCount: 0 }
+    row.targetKg += fill.targetKg
+    row.milledKg += fill.milledKg
+    row.sievedKg += fill.sievedKg
+    row.packedKg += fill.packedKg
+    row.openSoCount += 1
+    byVariety.set(variety, row)
+  }
+  return [...byVariety.values()].sort((a, b) => (a.packedKg / (a.targetKg || 1)) - (b.packedKg / (b.targetKg || 1)))
 }
