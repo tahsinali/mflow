@@ -1,3 +1,5 @@
+import type { StockoutRow } from './dailyReview'
+
 export type Category = 'grain' | 'repack' | 'additive' | 'packing'
 
 export interface ResolvedComponent {
@@ -76,4 +78,51 @@ export function computeBreach(
     }
   }
   return { breachDate: null, daysToBreach: null, color: 'green', triggerPo: null }
+}
+
+export interface MaterialSpec {
+  inputId: string
+  name: string
+  category: Category
+  onHand: number
+  floor: number
+  leadTimeDays: number
+}
+
+const COLOR_RANK: Record<'red' | 'amber' | 'green', number> = { red: 0, amber: 1, green: 2 }
+
+export function aggregateStockoutForecast(args: {
+  demands: DemandLine[]
+  materials: MaterialSpec[]
+  today: Date
+}): StockoutRow[] {
+  const drawsByInput = new Map<string, Draw[]>()
+  for (const line of args.demands) {
+    for (const dr of explodeDemand(line)) {
+      const arr = drawsByInput.get(dr.inputId) ?? []
+      arr.push(dr)
+      drawsByInput.set(dr.inputId, arr)
+    }
+  }
+  const rows: StockoutRow[] = args.materials.map((m) => {
+    const b = computeBreach(m.onHand, m.floor, drawsByInput.get(m.inputId) ?? [], m.leadTimeDays, args.today)
+    return {
+      inputId: m.inputId,
+      name: m.name,
+      category: m.category,
+      onHand: m.onHand,
+      breachDate: b.breachDate ? b.breachDate.toISOString() : null,
+      daysToBreach: b.daysToBreach,
+      leadTimeDays: m.leadTimeDays,
+      color: b.color,
+      triggerPo: b.triggerPo,
+    }
+  })
+  rows.sort((a, b) => {
+    if (COLOR_RANK[a.color] !== COLOR_RANK[b.color]) return COLOR_RANK[a.color] - COLOR_RANK[b.color]
+    const ad = a.daysToBreach ?? Infinity
+    const bd = b.daysToBreach ?? Infinity
+    return ad - bd
+  })
+  return rows
 }
