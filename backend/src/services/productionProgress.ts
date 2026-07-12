@@ -2,8 +2,20 @@ import { startOfIstDay } from './fgValueReport'
 
 const IST_MS = 5.5 * 60 * 60 * 1000
 
+// Multi-word / camelCase names use the first letter of each of the first two words
+// (FirstClub → FC, "First Club" → FC); single-word names use the first two letters
+// (Moksh → MO, Zepto → ZE).
+function clientInitials(clientName: string): string {
+  const name = (clientName || '').trim()
+  const words = name.split(/[\s_-]+|(?<=[a-z])(?=[A-Z])/).filter(w => /[A-Za-z]/.test(w))
+  const raw = words.length >= 2
+    ? words[0][0] + words[1][0]
+    : name.replace(/[^A-Za-z]/g, '').slice(0, 2)
+  return raw.toUpperCase().padEnd(2, 'X')
+}
+
 export function soCode(clientName: string, dispatchDate: Date): string {
-  const initials = (clientName || '').replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase().padEnd(2, 'X')
+  const initials = clientInitials(clientName)
   const ist = new Date(dispatchDate.getTime() + IST_MS)
   const monthLetter = String.fromCharCode(65 + ist.getUTCMonth()) // A=Jan
   const day = String(ist.getUTCDate()).padStart(2, '0')

@@ -6,6 +6,8 @@ test('soCode = 2 client initials + month letter + IST day', () => {
   assert.equal(soCode('Moksh', new Date('2026-07-14T04:00:00Z')), 'MOG14') // Jul→G, 14th
   assert.equal(soCode('Zepto', new Date('2026-12-01T20:00:00Z')), 'ZEL02') // 02:00 IST Dec 2 → Dec→L, 02
   assert.equal(soCode('A', new Date('2026-01-05T06:00:00Z')), 'AXA05')      // padded to 2, Jan→A
+  assert.equal(soCode('FirstClub', new Date('2026-07-13T04:00:00Z')), 'FCG13') // camelCase → first letter of each word
+  assert.equal(soCode('First Club', new Date('2026-07-13T04:00:00Z')), 'FCG13') // spaced words too
 })
 
 test('computeJobFillKg converts units→kg and passes sieved through', () => {

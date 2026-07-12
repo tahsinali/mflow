@@ -61,12 +61,14 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
   return tiles
 }
 
-const OPEN_STATUSES = ['pending', 'in_progress', 'qc_hold'] as const
-
 export async function computeProductFill(orgId: string): Promise<ProductRollup[]> {
-  const jobs = await ProductionJob.find({ orgId, status: { $in: OPEN_STATUSES } })
+  // Jobs belonging to OPEN sales orders (PoDraft status review/created) — regardless of
+  // the JOB's own status. An SO stays open until its last job is done, so completed/
+  // dispatched lines of a still-open SO are included (they read as 100% packed).
+  const openSos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] } }).select('createdJobIds').lean()
+  const jobIds = openSos.flatMap((p: any) => (p.createdJobIds ?? []))
+  const jobs = await ProductionJob.find({ _id: { $in: jobIds } })
     .select('grainVariety product clientSku targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
-  const jobIds = jobs.map(j => j._id)
   const subLots = await SubLot.find({ jobId: { $in: jobIds } }).select('jobId kg').lean()
   const sievedByJob = new Map<string, number>()
   for (const sl of subLots) {
