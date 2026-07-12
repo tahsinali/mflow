@@ -97,4 +97,22 @@ describe('POST /api/challans/split (remaining + idempotent)', () => {
     expect(byPo.get('PO-A')).toBe(50)                                      // first PO gets its full ordered share
     expect(byPo.get('PO-B')).toBe(10)                                      // remainder (60 - 50)
   })
+
+  it('excludes intermediate milling jobs (no pack size, no customer) from Prepare Dispatch', async () => {
+    const org = await makeOrg()
+    // an intermediate that milled flour for a blend — no PO, no SKU, no pack size, no packed units
+    await ProductionJob.create({ orgId: org, product: 'Milling: sp_green_moong', productCategory: 'flour', qty: 50,
+      unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', grainVariety: 'sp_green_moong', status: 'completed' })
+    // a real packed finished good made to stock (no PO but IS packed) — must still be eligible
+    const fg = await ProductionJob.create({ orgId: org, product: 'Sharbati Atta', productCategory: 'flour', qty: 100,
+      unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', clientSku: 'S9', status: 'completed',
+      packedUnits: 100, packSizeGrams: 1000, unitSellPrice: 100, hsn: '1101', gstRate: 5 })
+
+    const r = await as(op(org)).get('/api/challans/eligible')
+    expect(r.status).toBe(200)
+    const ids = (r.body as any[]).map(j => String(j._id))
+    const products = (r.body as any[]).map(j => j.product)
+    expect(products).not.toContain('Milling: sp_green_moong') // intermediate excluded
+    expect(ids).toContain(String(fg._id))                     // packed make-to-stock FG kept
+  })
 })

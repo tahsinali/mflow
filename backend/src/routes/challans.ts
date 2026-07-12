@@ -34,6 +34,13 @@ router.get('/eligible', requireAuth, async (req, res) => {
   const out: any[] = []
   for (const j of jobs) {
     const packed = Number(j.packedUnits) || 0
+    // Skip intermediate production jobs (milled flour for a blend, e.g. "Milling: sp_green_moong"):
+    // they have no pack size AND no customer linkage, so there are nothing sellable to dispatch. Without
+    // this they fall through the no-PO branch below and wrongly appear in Prepare Dispatch. (A real
+    // make-to-stock finished good has a pack size; an unpacked-but-ordered job keeps its PO/SKU.)
+    const packG = Number(j.packSizeGrams) || 0
+    const hasCustomer = !!(j.poNumber || j.clientSku || ((j.sourceAllocations as any[])?.length))
+    if (packG <= 0 && !hasCustomer) continue
     if ((alreadyByJob.get(String(j._id)) ?? 0) >= packed && packed > 0) continue   // fully dispatched
     const allocs = ((j.sourceAllocations as any[]) ?? [])
     const pos = allocs.length ? allocs.map(a => ({ po: a.poNumber as string, g: (a.clientGstin as string) ?? (j.clientGstin as string) })) : [{ po: j.poNumber as string, g: j.clientGstin as string }]
