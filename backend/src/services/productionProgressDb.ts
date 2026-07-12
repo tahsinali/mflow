@@ -65,7 +65,7 @@ const OPEN_STATUSES = ['pending', 'in_progress', 'qc_hold'] as const
 
 export async function computeProductFill(orgId: string): Promise<ProductRollup[]> {
   const jobs = await ProductionJob.find({ orgId, status: { $in: OPEN_STATUSES } })
-    .select('grainVariety targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
+    .select('grainVariety product clientSku targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
   const jobIds = jobs.map(j => j._id)
   const subLots = await SubLot.find({ jobId: { $in: jobIds } }).select('jobId kg').lean()
   const sievedByJob = new Map<string, number>()
@@ -76,18 +76,21 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
 
   const byVariety = new Map<string, ProductRollup>()
   for (const j of jobs) {
-    const variety = (j as any).grainVariety ?? 'unknown'
+    // group milled items by variety (one bar per grain — you mill it once); non-milled
+    // items (spices/repack, no variety) keep their own identity via product/SKU
+    const key = String((j as any).grainVariety || (j as any).product || (j as any).clientSku || 'unknown')
+    const displayName = String((j as any).product || (j as any).grainVariety || (j as any).clientSku || 'Unknown')
     const fill = computeJobFillKg(
       { targetUnits: (j as any).targetUnits ?? 0, packSizeGrams: (j as any).packSizeGrams ?? 0, milledTotalKg: (j as any).milledTotalKg ?? 0, packedTotalKg: (j as any).packedTotalKg ?? 0 },
       sievedByJob.get(String(j._id)) ?? 0,
     )
-    const row = byVariety.get(variety) ?? { product: variety, targetKg: 0, milledKg: 0, sievedKg: 0, packedKg: 0, openSoCount: 0 }
+    const row = byVariety.get(key) ?? { product: displayName, targetKg: 0, milledKg: 0, sievedKg: 0, packedKg: 0, openSoCount: 0 }
     row.targetKg += fill.targetKg
     row.milledKg += fill.milledKg
     row.sievedKg += fill.sievedKg
     row.packedKg += fill.packedKg
     row.openSoCount += 1
-    byVariety.set(variety, row)
+    byVariety.set(key, row)
   }
   return [...byVariety.values()].sort((a, b) => (a.packedKg / (a.targetKg || 1)) - (b.packedKg / (b.targetKg || 1)))
 }
