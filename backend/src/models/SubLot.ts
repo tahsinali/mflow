@@ -9,6 +9,9 @@ const SubLotSchema = new mongoose.Schema({
   kg: { type: Number },
   drumCount: { type: Number },
   quality: { type: String, enum: ['normal', 'coarse', 'fine'], required: true },
+  // Choker (byproduct) collected while sieving THIS sub-lot — entered per sub-lot now, not once per run.
+  // Run total = sum across the run's sub-lots (still surfaced in the sieve completionData for reconciliation).
+  chokerKg: { type: Number, default: 0 },
   notes: { type: String, default: '' },
   status: { type: String, enum: ['pending', 'released', 'held'], default: 'pending' },
   // W2: intermediate flour is only drawable by fill once its run passed the QM moisture gate

@@ -4,7 +4,7 @@ import { apiGet, apiPost, apiPatch, apiDelete, apiErrorMessage } from '../../api
 import ChecklistField from '../fields/ChecklistField'
 import ChoiceSelect from '../fields/ChoiceSelect'
 import PassFailToggle from '../fields/PassFailToggle'
-import { priorBag, priorStr, priorEnum, priorNum } from './prior'
+import { priorBag, priorStr, priorEnum } from './prior'
 
 // One-card sieve run: Sieve Setup (mesh grade + integrity + pre-run clean) is folded in on top, then
 // the sieved sub-lots, choker, and post-run clean. All facts still recorded individually in
@@ -18,6 +18,7 @@ interface SubLot {
   kg?: number          // sievers enter kg directly now
   drumCount?: number   // legacy lots
   quality: 'normal' | 'coarse' | 'fine'
+  chokerKg?: number    // choker (byproduct) collected while sieving this sub-lot
   notes: string
   status: string
 }
@@ -34,6 +35,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   // kg a sub-lot represents: entered kg, else legacy drums × kg/drum.
   const lotKg = (l: SubLot) => l.kg ?? ((l.drumCount ?? 0) * kgPerDrum)
   const [quality, setQuality] = useState<'normal' | 'coarse' | 'fine'>('normal')
+  const [chokerInput, setChokerInput] = useState<number | ''>('')  // choker (kg) for the sub-lot being added/edited
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')  // surfaces save/delete failures instead of swallowing them
@@ -44,8 +46,6 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   const [meshGrade, setMeshGrade] = useState(priorStr(prior, 'meshGrade', '40'))
   const [integrity, setIntegrity] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'integrity', ['pass', 'fail', 'not_tested'] as const) ?? 'pass')
   const [preClean, setPreClean] = useState<Record<string, boolean>>(((prior.preRunClean as any)?.checks) ?? {})
-  // Choker (byproduct) output — logged on the run card (W1). Non-blocking: empty is treated as 0.
-  const [chokerKg, setChokerKg] = useState<number | ''>(priorNum(prior, 'chokerKg', ''))
   // Post-run sieve clean, folded in.
   const [postClean, setPostClean] = useState<Record<string, boolean>>(((prior.postRunClean as any)?.checks) ?? {})
   const [skipClean, setSkipClean] = useState<boolean>(!!(prior.postRunClean as any)?.skipped)
@@ -81,19 +81,19 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
           meshGrade, integrity,
           preRunClean: { checks: preClean },
           postRunClean: skipClean ? { skipped: true } : { checks: postClean },
-          chokerKg: chokerKg === '' ? undefined : Number(chokerKg),
         },
       }).catch(() => {})
     }, 500)
     return () => clearTimeout(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meshGrade, integrity, preClean, postClean, skipClean, chokerKg])
+  }, [meshGrade, integrity, preClean, postClean, skipClean])
 
-  const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setNotes(''); setErr('') }
-  const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(lotKg(l)) || ''); setQuality(l.quality); setNotes(l.notes); setErr('') }
+  const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setChokerInput(''); setNotes(''); setErr('') }
+  const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(lotKg(l)) || ''); setQuality(l.quality); setChokerInput(l.chokerKg ?? ''); setNotes(l.notes); setErr('') }
   const valid = kg !== '' && Number(kg) > 0
 
   const sievedKg = lots.reduce((s, l) => s + lotKg(l), 0)
+  const totalChokerKg = lots.reduce((s, l) => s + (Number(l.chokerKg) || 0), 0)
   // Ceiling: sieved can't exceed grain milled (only enforced once we have a milling figure; fail-open
   // at 0 so a missing/lagging pool never blocks the siever). For an edit, discount the row's old kg.
   const editingOldKg = editing && editing !== 'new' ? lotKg(lots.find(l => l._id === editing) ?? ({} as SubLot)) : 0
@@ -106,7 +106,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
     if (!valid || wouldExceed) return
     setBusy(true); setErr('')
     try {
-      const body = { kg: Number(kg), quality, notes: notes.trim() }
+      const body = { kg: Number(kg), quality, notes: notes.trim(), chokerKg: chokerInput === '' ? 0 : Number(chokerInput) }
       if (editing === 'new') await apiPost('/sublots', { jobId, ...body })
       else await apiPatch(`/sublots/${editing}`, body)
       setEditing(null); loadLots()
@@ -141,7 +141,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
       // folded-in setup
       meshGrade, integrity, preRunClean: { checks: preClean },
       // sieve run
-      subLotCount: lots.length, sievedKg, chokerKg: chokerKg === '' ? 0 : Number(chokerKg), flourKg: sievedKg,
+      subLotCount: lots.length, sievedKg, chokerKg: totalChokerKg, flourKg: sievedKg,
       postRunClean: skipClean
         ? { skipped: true, reason: 'Same variety continuing — no clean needed' }
         : { checks: postClean },
@@ -194,14 +194,14 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
       )}
 
       <p className="text-xs font-medium text-gray-500">
-        Sub-lots ({lots.length} · {sievedKg.toFixed(0)} kg)
+        Sub-lots ({lots.length} · {sievedKg.toFixed(0)} kg{totalChokerKg > 0 ? ` · choker ${totalChokerKg.toFixed(0)} kg` : ''})
       </p>
 
       {err && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
 
       {lots.map(l => (
         <div key={l._id} className="flex items-center justify-between border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <span>#{l.index} · {lotKg(l).toFixed(0)} kg · <span className={l.quality === 'normal' ? 'text-gray-700' : 'text-amber-700'}>{l.quality}</span>{l.notes ? ` · ${l.notes}` : ''}</span>
+          <span>#{l.index} · {lotKg(l).toFixed(0)} kg · <span className={l.quality === 'normal' ? 'text-gray-700' : 'text-amber-700'}>{l.quality}</span>{l.chokerKg ? ` · choker ${Number(l.chokerKg).toFixed(0)} kg` : ''}{l.notes ? ` · ${l.notes}` : ''}</span>
           {editing === null && (
             <span className="flex gap-3">
               <button type="button" onClick={() => startEdit(l)} className="text-xs text-blue-600">edit</button>
@@ -237,6 +237,11 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
               ))}
             </div>
           </div>
+          <label className="block text-xs text-gray-600">Choker / byproduct from this sub-lot (kg) — optional
+            <input type="number" step="0.1" min="0" value={chokerInput}
+              onChange={e => setChokerInput(e.target.value === '' ? '' : Number(e.target.value))}
+              placeholder="0 if none" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          </label>
           {quality !== 'normal' && (
             <label className="block text-xs text-gray-600">Notes (optional)
               <input value={notes} onChange={e => setNotes(e.target.value)}
@@ -247,17 +252,6 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
             <button onClick={save} disabled={busy || !valid || wouldExceed} className="bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">{busy ? 'Saving…' : 'Save sub-lot'}</button>
             <button onClick={() => setEditing(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
           </div>
-        </div>
-      )}
-
-      {editing === null && (
-        <div className="border border-gray-200 rounded-lg p-3 space-y-1">
-          <label className="block text-xs text-gray-600">Choker / byproduct collected (kg) — optional
-            <input type="number" step="0.1" min="0" value={chokerKg}
-              onChange={e => setChokerKg(e.target.value === '' ? '' : Number(e.target.value))}
-              placeholder="0 if none" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          </label>
-          <p className="text-[11px] text-gray-400">Log the choker collected — loss/yield reconciliation is reviewed later by the ops manager.</p>
         </div>
       )}
 
