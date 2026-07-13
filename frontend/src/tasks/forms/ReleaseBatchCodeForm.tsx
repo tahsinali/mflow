@@ -16,7 +16,7 @@ const addDays = (iso: string, days: number): string => {
   return d.toISOString().slice(0, 10)
 }
 const prettyDate = (iso: string) =>
-  new Date(iso + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  new Date(iso + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
 
 interface Suggestion { format: 'millstory' | 'noice'; dateBasis: 'milling' | 'packing'; defaultDate: string | null; code: string | null; reason: string | null }
 

@@ -127,7 +127,7 @@ async function downloadPdf(apiBase: string, poId: string, poNumber: string) {
   URL.revokeObjectURL(url)
 }
 
-const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })
 
 // Inline "record receipt" against an approved PO — closes the loop by booking goods into stock and
 // advancing the PO's qtyReceived/status. 'qty' = simple per-line quantity; 'whitelabel' also needs

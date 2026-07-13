@@ -21,7 +21,7 @@ const QUICK_PASS: Record<string, string> = {
   qm_review_batch_code_photo: '✓ Approve',       // QM one-tap approve (fail → full form)
 }
 
-const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : ''
+const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' }) : ''
 
 // These quick-actions auto-declare the grain lot, so the one-tap is only offered when exactly ONE
 // open lot with stock exists (see the lot check below); otherwise the QM must Open the full card.

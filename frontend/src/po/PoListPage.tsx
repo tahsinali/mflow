@@ -31,7 +31,7 @@ const createdVal = (d?: string | null) => {
   const t = new Date(d)
   if (isNaN(t.getTime())) return null
   return t.toLocaleString('en-IN', {
-    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
   })
 }
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')

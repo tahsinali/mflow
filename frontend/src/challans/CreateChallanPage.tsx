@@ -12,7 +12,7 @@ interface EligibleJob {
 }
 
 const fmtDispatch = (iso?: string) =>
-  iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' }) : null
+  iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }) : null
 
 export default function CreateChallanPage() {
   const nav = useNavigate()

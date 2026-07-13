@@ -98,7 +98,7 @@ export function formatDuration(minutes: number | null | undefined): string | nul
 }
 
 const fmtTime = (d: Date) => d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
-const fmtDay = (d: Date) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+const fmtDay = (d: Date) => d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' })
 
 /** "28 Jun · 2:14 PM → 3:02 PM" (date once when same day) or a single timestamp / em-dash. */
 export function formatWhen(start: unknown, end: unknown): string {
@@ -125,7 +125,7 @@ export function formatDateTime(v: unknown): string {
 export function formatDate(v: unknown): string {
   if (!v) return '—'
   const d = new Date(v as any)
-  return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+  return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
 // Task status → reader-facing chip (text + classes). Tasks are locked|ready|in_progress|done.

@@ -23,7 +23,7 @@ const humanType = (t: string) => {
   const s = t.replace(/^(qm|miller|siever|packer|blender)_/, '').replace(/_/g, ' ')
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
-const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : ''
+const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' }) : ''
 
 export default function AllTasksPage() {
   const [tasks, setTasks] = useState<TaskRow[]>([])

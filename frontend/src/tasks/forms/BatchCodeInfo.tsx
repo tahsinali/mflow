@@ -5,7 +5,7 @@ import type { Task } from '../types'
 // MRP. Shown wherever a packer/QM acts on the batch code: the sample-photo approval steps (so the
 // packer knows what to apply before sending for approval) and mass coding.
 const fmtDate = (d?: string) =>
-  d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : null
+  d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }) : null
 
 export default function BatchCodeInfo({ job }: { job: Task['jobId'] }) {
   const code = job?.batchCode

@@ -7,7 +7,7 @@ import type { OutcomeSection, LaggedLine } from '../api'
 function formatDueDate(iso: string): string {
   const d = new Date(iso)
   if (isNaN(d.getTime())) return iso
-  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' })
 }
 
 function reasonLabel(reason: LaggedLine['reason']): string {

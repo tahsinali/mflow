@@ -20,7 +20,7 @@ const STATUS_CHIP: Record<string, string> = {
   expired: 'bg-gray-100 text-gray-400',
 }
 const STATUSES = ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled']
-const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'
+const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' }) : '—'
 const fmtPack = (g?: number | null) => g ? (g >= 1000 ? `${g / 1000}kg` : `${g}g`) : ''
 const humanStatus = (s: string) => s.replace(/_/g, ' ')
 

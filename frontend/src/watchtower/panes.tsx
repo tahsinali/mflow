@@ -14,7 +14,7 @@ const fmtMins = (m: number) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m %
 // 1000 → "1kg", 500 → "500g"
 const fmtPack = (g?: number | null) => (g ? (g >= 1000 ? `${g / 1000}kg` : `${g}g`) : '')
 const dueCtx = (iso: string) =>
-  new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 
 export function ConstraintCallout({ c }: { c: ConstraintInfo | null }) {
   if (!c || c.waiting === 0) return null

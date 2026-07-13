@@ -5,7 +5,7 @@ import { varietyStyle } from './varietyStyle'
 function titleCase(s: string): string {
   return s.replace(/\b\w/g, (c) => c.toUpperCase())
 }
-const fmtDateTime = (d?: string) => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null
+const fmtDateTime = (d?: string) => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null
 
 // Completed consolidated run, styled to match a normal completed (reopenable) TaskCard so the queue
 // reads consistently everywhere: blue tint, variety-colored left border, code chip, a "Completed"

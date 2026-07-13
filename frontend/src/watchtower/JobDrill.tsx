@@ -11,7 +11,7 @@ const relAge = (iso?: string | null) => {
   return `${Math.floor(h / 24)}d ${h % 24}h`
 }
 const fmtIst = (iso?: string | null) =>
-  iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
+  iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
 
 export default function JobDrill({ jobId, onClose }: { jobId: string; onClose: () => void }) {
   const [tl, setTl] = useState<JobTimeline | null>(null)

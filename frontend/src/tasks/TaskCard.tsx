@@ -162,8 +162,8 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
     : lateness === 'very_late' ? '#fef2f2'                     // red-50: very late
     : lateness === 'late' ? '#fffbeb'                          // amber-50: late
     : '#fff'                                                   // white: not started / on-time
-  const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
-  const fmtDateTime = (d?: string) => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+  const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
+  const fmtDateTime = (d?: string) => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
   // Packing/dispatch tasks are unit-based (pouches/jars), not kg — show "N units of <product> · <size> g".
   const isPackTask = PACK_TASK_TYPES.has(task.taskType)
   // Client name intentionally omitted — the SKU short label (e.g. "NOICE Sharbati") already carries

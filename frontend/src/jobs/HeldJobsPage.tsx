@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 
 interface Job { _id: string; shortId?: string; product: string; holdReason?: string; qty?: number; unit?: string; clientName?: string; expiryDate?: string }
 
-const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''
+const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
 const jobMetaLine = (j: Job) => [
   j.qty != null ? `${j.qty} ${j.unit ?? 'kg'}` : '',
   j.expiryDate ? `exp ${fmtDate(j.expiryDate)}` : '',

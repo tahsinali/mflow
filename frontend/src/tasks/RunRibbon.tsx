@@ -5,7 +5,7 @@ import { varietyStyle } from './varietyStyle'
 function titleCase(s: string): string {
   return s.replace(/\b\w/g, (c) => c.toUpperCase())
 }
-const fmtDate = (ms: number) => (ms === Infinity ? '' : new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }))
+const fmtDate = (ms: number) => (ms === Infinity ? '' : new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' }))
 
 // Collapsed (ribbon) form of a consolidated miller/siever run, so the Available pool reads uniformly —
 // every unclaimed item is a compact tappable strip. Tapping claims the whole run (merged-start); it

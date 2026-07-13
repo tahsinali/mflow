@@ -10,7 +10,7 @@ interface Row {
   mlotTotal: number | null; grnUploaded: boolean; dispatchTargetDate: string; dispatchedAt: string | null; challanIds: string[]
 }
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
-const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' })
 const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
 const td = 'px-3 py-2 text-sm'
 
