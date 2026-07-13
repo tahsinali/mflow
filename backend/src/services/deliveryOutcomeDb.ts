@@ -1,9 +1,11 @@
 import PoDraft from '../models/PoDraft'
 import Challan from '../models/Challan'
+import ProductionJob from '../models/ProductionJob'
 import type { OutcomeSection } from './dailyReview'
 import { startOfIstDay } from './fgValueReport'
 import { buildOutcome7d, type EnrichedLine } from './deliveryOutcome'
 import { skuName } from './productionProgress'
+import { buildChildrenIndex, subtreeIds } from './productionProgressDb'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -15,9 +17,16 @@ export async function computeOutcome7d(orgId: string, now: Date): Promise<Outcom
     dispatchTargetDate: { $gte: from, $lt: to },
   }).lean()
 
-  // collect all line jobIds, load their dispatch movements
-  const jobIds = pos.flatMap((po: any) => (po.lines ?? []).map((l: any) => l.jobId).filter(Boolean))
-  const challans = await Challan.find({ orgId, status: 'dispatched', 'lines.jobId': { $in: jobIds } })
+  // Collect line jobIds AND makeup children (createdJobIds): a short line's shortfall is re-produced
+  // and DISPATCHED by child jobs whose challan lines carry the child jobId, so counting only the line
+  // job undercounts what actually shipped — the line reads late/short even after makeup fulfilled it.
+  const allJobIds = [...new Set(pos.flatMap((po: any) => [
+    ...(po.lines ?? []).map((l: any) => l.jobId),
+    ...(po.createdJobIds ?? []),
+  ]).filter(Boolean).map(String))]
+  const jobDocs = await ProductionJob.find({ _id: { $in: allJobIds } }).select('parentJobId').lean()
+  const childrenByParent = buildChildrenIndex(jobDocs as any)
+  const challans = await Challan.find({ orgId, status: 'dispatched', 'lines.jobId': { $in: allJobIds } })
     .select('dispatchedAt lines').lean()
   // per jobId → list of { at, units }
   const movesByJob = new Map<string, { at: Date; units: number }[]>()
@@ -36,7 +45,10 @@ export async function computeOutcome7d(orgId: string, now: Date): Promise<Outcom
     const due: Date = po.dispatchTargetDate
     const dueEnd = new Date(startOfIstDay(due).getTime() + DAY_MS)
     for (const l of po.lines ?? []) {
-      const moves = l.jobId ? (movesByJob.get(String(l.jobId)) ?? []) : []
+      // roll dispatch movements across the line job + its whole makeup subtree
+      const moves = l.jobId
+        ? subtreeIds(String(l.jobId), childrenByParent).flatMap((id) => movesByJob.get(id) ?? [])
+        : []
       const byDue = moves.filter((m) => m.at && m.at < dueEnd).reduce((s, m) => s + m.units, 0)
       const final = moves.reduce((s, m) => s + m.units, 0)
       lines.push({

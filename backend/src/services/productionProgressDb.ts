@@ -33,7 +33,7 @@ async function shippedUnitsByJobMap(orgId: string, jobIds: any[]): Promise<Map<s
 // dispatches belong to the ORIGINAL line, but their TARGETS must not be added (the demand is the
 // line's, counted once). buildChildrenIndex maps parent → direct children; subtreeIds returns every
 // descendant id of a root line-job, inclusive of the root.
-function buildChildrenIndex(jobs: Array<{ _id: any; parentJobId?: any }>): Map<string, string[]> {
+export function buildChildrenIndex(jobs: Array<{ _id: any; parentJobId?: any }>): Map<string, string[]> {
   const idx = new Map<string, string[]>()
   for (const j of jobs) {
     const p = (j as any).parentJobId ? String((j as any).parentJobId) : null
@@ -44,7 +44,7 @@ function buildChildrenIndex(jobs: Array<{ _id: any; parentJobId?: any }>): Map<s
   }
   return idx
 }
-function subtreeIds(rootId: string, childrenByParent: Map<string, string[]>): string[] {
+export function subtreeIds(rootId: string, childrenByParent: Map<string, string[]>): string[] {
   const out: string[] = []
   const stack = [rootId]
   const seen = new Set<string>()
