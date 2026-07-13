@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import TaskCard from './TaskCard'
+import { apiGet } from '../api/client'
 import { daysFromToday, type VarietyRun } from './consolidation'
 import { varietyStyle } from './varietyStyle'
 
@@ -44,8 +45,21 @@ export default function VarietyRunCard({ run, role, onComplete, onRelease }: { r
   const days = run.soonestDeadline === Infinity ? Infinity : daysFromToday(run.soonestDeadline, Date.now())
   const ship = shipBadge(days === Infinity ? 99 : days)
 
-  // Siever supply gate: milled flour ready vs. the near-horizon target.
-  const ready = run.leadTask.jobId?.milledTotalKg ?? 0
+  // Siever supply gate: grain milled so far for this variety vs. the near-horizon target. Pulls the
+  // LIVE pooled milled total (not the lead job's stale, apportioned milledTotalKg, which is only set at
+  // milling completion) so it rises in real time as the miller loads — same source the Sieve Run card
+  // caps against. Polled every 15s while this is a siever run.
+  const [milledReady, setMilledReady] = useState(0)
+  useEffect(() => {
+    if (!isSiever || !run.variety) return
+    let on = true
+    const fetch = () => apiGet<{ milledKg: number }>(`/mill-runs/pool?variety=${encodeURIComponent(run.variety)}`)
+      .then(p => { if (on) setMilledReady(Number(p.milledKg) || 0) }).catch(() => {})
+    fetch()
+    const id = setInterval(fetch, 15000)
+    return () => { on = false; clearInterval(id) }
+  }, [isSiever, run.variety])
+  const ready = milledReady
   const target = run.toNowKg
   const supplyPct = target > 0 ? Math.min(100, (ready / target) * 100) : 0
 
