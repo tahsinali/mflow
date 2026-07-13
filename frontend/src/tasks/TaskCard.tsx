@@ -148,7 +148,11 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
   // availability probe already reports (remaining = target − done). The product name is already in the
   // subtitle, so only the pack size rides along as context.
   const isUnitTarget = isPackTask && job?.targetUnits != null
-  const targetNum = isUnitTarget ? job!.targetUnits! : (job?.qty ?? null)
+  // Consolidated run: the card represents the whole variety run, not the lead SKU. Show the pooled
+  // "to mill/sieve now" total (targetOverride) — the same number the parent run headline shows — and
+  // drop the single-SKU short code below. Rounded to 1 decimal (summed job qtys accrue float noise).
+  const mergedKgTarget = merged && typeof targetOverride === 'number' ? Math.round(targetOverride * 10) / 10 : null
+  const targetNum = isUnitTarget ? job!.targetUnits! : (mergedKgTarget ?? job?.qty ?? null)
   const targetUnit = isUnitTarget ? 'units' : (job?.unit ?? 'kg')
   const doneUnits = task.status === 'in_progress' && isUnitTarget && avail
     ? Math.max(0, job!.targetUnits! - avail.remaining)
@@ -246,7 +250,9 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
         <div>
           {/* Line 1: short code + task name. Line 2: SKU + PO(s). Then the target pill. */}
           <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-            {job?.shortId && (
+            {/* Single-SKU short code is meaningless on a consolidated run (the parent card lists every
+                order's code in its expandable section) — suppress it in merged mode. */}
+            {!merged && job?.shortId && (
               <span className="font-mono text-sm font-extrabold px-2 py-0.5 rounded-md" style={{ background: vs.idBg, color: vs.idText }}>{job.shortId}</span>
             )}
             <span className="font-semibold text-gray-900">{displayName}</span>
@@ -333,7 +339,7 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
       </div>
 
       {!reopenable && task.taskType === 'miller_milling' && task.jobId && (
-        <MillingProgressBar jobId={task.jobId._id} targetQty={task.jobId.qty} />
+        <MillingProgressBar jobId={task.jobId._id} targetQty={mergedKgTarget ?? task.jobId.qty} />
       )}
 
       {!reopenable && task.taskType === 'packer_fill_pouches' && job?.grainVariety && (
