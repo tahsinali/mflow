@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiDelete } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { MaterialCombobox } from './MaterialCombobox'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
@@ -70,7 +70,6 @@ export default function MaterialsView() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [flagging, setFlagging] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState<string | null>(null)
   const [alerts, setAlerts] = useState<AlertsResponse | null>(null)
 
   // Update-stock (stock-in) form state
@@ -116,23 +115,6 @@ export default function MaterialsView() {
     loadAlerts()
     loadLeftovers()
   }, [])
-
-  // Delete from the catalog: the backend hard-deletes when unused, else deactivates (keeps history).
-  const deleteMaterial = async (id: string, name: string) => {
-    if (!window.confirm(`Delete "${name}"? If it has any stock, BOM or PO history it will be deactivated (hidden but kept for records) instead of removed.`)) return
-    setDeleting(id)
-    try {
-      const res = await apiDelete<{ deleted: boolean }>(`/materials/${id}`)
-      await load()
-      window.alert(res.deleted
-        ? `"${name}" deleted.`
-        : `"${name}" had history, so it was deactivated — removed from this list, records preserved.`)
-    } catch (e: unknown) {
-      window.alert(e instanceof Error ? e.message : 'Delete failed.')
-    } finally {
-      setDeleting(null)
-    }
-  }
 
   const flagLow = async (id: string) => {
     // Task 9 wires this endpoint — placeholder for now
@@ -282,15 +264,6 @@ export default function MaterialsView() {
                           className="text-xs text-amber-600 border border-amber-200 rounded px-2 py-0.5 disabled:opacity-40"
                         >
                           Flag low
-                        </button>
-                      )}
-                      {isInv && (
-                        <button
-                          disabled={deleting === m._id}
-                          onClick={() => deleteMaterial(m._id, m.name)}
-                          className="text-xs text-red-600 disabled:opacity-40"
-                        >
-                          {deleting === m._id ? '…' : 'Delete'}
                         </button>
                       )}
                     </div>
