@@ -182,7 +182,7 @@ export async function scanInventory(orgId: string): Promise<ItemStatus[]> {
   const upcoming = await ProductionJob.find({
     orgId,
     deliveryDeadline: { $lte: until },
-    status: { $nin: ['completed', 'dispatched', 'cancelled', 'expired'] },
+    status: { $nin: ['completed', 'dispatched', 'cancelled', 'expired', 'superseded'] },
   }).select('clientSku targetUnits grainVariety packSizeGrams').lean()
 
   const out: ItemStatus[] = []

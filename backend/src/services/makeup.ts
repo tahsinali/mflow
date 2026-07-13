@@ -1,4 +1,5 @@
 import ProductionJob from '../models/ProductionJob'
+import Task from '../models/Task'
 import PoDraft from '../models/PoDraft'
 import SystemFlag from '../models/SystemFlag'
 import { createTasksForJob } from './taskEngine'
@@ -10,6 +11,26 @@ import { assignShortId, childShortId } from './shortId'
 // Don't chase a shortfall smaller than one shippable pack — a fractional/tiny remainder isn't worth a
 // whole makeup card on the floor. Applied as the minimum spawn increment (see spawnStageMakeup).
 export const MAKEUP_FLOOR_UNITS = 1
+
+// A short PARENT job that has (a) handed its shortfall to a makeup child and (b) finished all of its
+// OWN tasks is a zombie: it produced/shipped only its survived share and can never reach 'dispatched'
+// on its own (the unshipped units live in the child). Mark it 'superseded' so it stops counting as
+// active work (in-progress views) and stops blocking PO auto-completion. Idempotent + guarded to
+// non-terminal statuses, so it's safe to call on every spawn and every task completion.
+export async function maybeSupersedeParent(orgId: string, jobId: unknown): Promise<boolean> {
+  if (!jobId) return false
+  const job = await ProductionJob.findOne({ _id: jobId as any, orgId }).select('status')
+  if (!job || !['pending', 'in_progress'].includes(job.get('status') as string)) return false
+  const hasChild = await ProductionJob.exists({ orgId, parentJobId: job._id })
+  if (!hasChild) return false
+  const openTask = await Task.exists({ orgId, jobId: job._id, status: { $in: ['ready', 'in_progress', 'locked'] } })
+  if (openTask) return false
+  const r = await ProductionJob.updateOne(
+    { _id: job._id, orgId, status: { $in: ['pending', 'in_progress'] } },
+    { $set: { status: 'superseded' } },
+  )
+  return r.modifiedCount > 0
+}
 
 export type SpawnReason =
   | 'not_found' | 'not_completed' | 'no_shortfall' | 'no_unit_target' | 'below_floor'
@@ -118,6 +139,10 @@ export async function spawnStageMakeup(
     { orgId, type: 'production_shortfall', status: { $in: ['open', 'acknowledged'] }, 'payload.jobId': String(parent._id) },
     { $set: { status: 'resolved', resolvedBy: uid, resolvedAt: new Date() } },
   )
+  // If the parent already finished all its own tasks (short caught at the final stage / dispatch), it's
+  // now a handed-off zombie — supersede it. If it still has downstream tasks, this is a no-op and the
+  // supersede fires later when its last task completes (taskEngine.completeTask hook).
+  await maybeSupersedeParent(orgId, parent._id)
   return { ok: true, childJobId: childId, shortId, startStage: startAtPacking ? 'packing' : 'milling', units: increment }
 }
 

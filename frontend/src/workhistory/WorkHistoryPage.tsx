@@ -52,6 +52,7 @@ const STATUS_CHIP: Record<string, string> = {
   qc_hold: 'bg-red-100 text-red-700', completed: 'bg-blue-100 text-blue-700',
   dispatched: 'bg-green-100 text-green-700', cancelled: 'bg-gray-100 text-gray-400 line-through',
   expired: 'bg-gray-100 text-gray-400', held: 'bg-red-100 text-red-700',
+  superseded: 'bg-indigo-50 text-indigo-600',
 }
 // task status → chip + label (done reads as "Completed")
 const TASK_STATUS_CHIP: Record<string, string> = {

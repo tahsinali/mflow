@@ -73,7 +73,9 @@ export async function maybeCompletePo(orgId: string, jobId: string): Promise<voi
   const po = await PoDraft.findOne({ orgId, createdJobIds: jobId, status: 'created' })
   if (!po) return
   const jobs = await ProductionJob.find({ _id: { $in: po.get('createdJobIds') as any[] } }).select('status shortfallUnits remainderJobId')
-  const active = jobs.filter(j => j.get('status') !== 'cancelled')
+  // 'superseded' = a short parent that handed its remainder to a makeup child and finished its own run;
+  // like 'cancelled' it will never be dispatched itself, so it must not block the PO from completing.
+  const active = jobs.filter(j => !['cancelled', 'superseded'].includes(j.get('status') as string))
   // A short job that hasn't spawned its makeup still owes units — the PO isn't fulfilled even though the
   // job is dispatched. Keep it open (so "Produce remainder" stays available) until either the makeup is
   // spawned (remainderJobId set) or the manager closes the PO short by hand.

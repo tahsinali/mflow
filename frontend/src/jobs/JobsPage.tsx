@@ -17,7 +17,7 @@ const STATUS_CHIP: Record<string, string> = {
   pending: 'bg-gray-100 text-gray-600', in_progress: 'bg-amber-100 text-amber-700',
   qc_hold: 'bg-red-100 text-red-700', completed: 'bg-blue-100 text-blue-700',
   dispatched: 'bg-green-100 text-green-700', cancelled: 'bg-gray-100 text-gray-400 line-through',
-  expired: 'bg-gray-100 text-gray-400',
+  expired: 'bg-gray-100 text-gray-400', superseded: 'bg-indigo-50 text-indigo-600',
 }
 const STATUSES = ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled']
 const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' }) : '—'

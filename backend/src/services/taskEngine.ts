@@ -256,6 +256,10 @@ export async function completeTask(taskId: string, completionData: Record<string
   if (!updated) throw new Error('Task completion failed — state changed concurrently')
 
   const nextRoles = await applyCompletionEffects(task, completionData, userId, now, opts)
+  // If this job already handed a shortfall to a makeup child and this was its last open task, it's a
+  // handed-off zombie — retire it to 'superseded' so it stops reading as in-progress / blocking PO close.
+  try { const { maybeSupersedeParent } = await import('./makeup'); await maybeSupersedeParent(task.orgId, task.jobId) }
+  catch (e) { console.error('[supersede] non-fatal:', e) }
   // De-dup roles of the steps this completion unlocked — drives the "forwarded to X" toast.
   return { completedRole: String(task.get('roleRequired')), nextRoles: [...new Set(nextRoles)] }
 }

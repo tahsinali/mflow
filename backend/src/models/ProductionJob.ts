@@ -8,7 +8,7 @@ const ProductionJobSchema = new mongoose.Schema({
   unit: { type: String, default: 'kg' },
   status: {
     type: String,
-    enum: ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled', 'expired'],
+    enum: ['pending', 'in_progress', 'qc_hold', 'completed', 'dispatched', 'cancelled', 'expired', 'superseded'],
     default: 'pending'
   },
   statusBeforeExpiry: { type: String },   // set on PO expiry, cleared on reopen
