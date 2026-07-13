@@ -56,6 +56,9 @@ export default function TaskQueue() {
   // Optional product focus (by base product name, NOT SKU). Only surfaces when the queue spans ≥2
   // products. Stacks with the client filter so Client + Product narrows a big queue quickly.
   const [productFilter, setProductFilter] = useState('')
+  // Optional dispatch-date focus (by the job's dispatch date / deliveryDeadline, bucketed to the IST
+  // day). Only surfaces when the queue spans ≥2 dispatch days. Stacks with client + product.
+  const [dispatchFilter, setDispatchFilter] = useState('')
 
   const fetchTasks = async () => {
     try {
@@ -160,8 +163,23 @@ export default function TaskQueue() {
   const products = [...productSet].sort((a, b) => a.localeCompare(b))
   const matchesProduct = (t: Task) => !productFilter || t.jobId?.product === productFilter
 
-  const matches = (t: Task) => matchesClient(t) && matchesProduct(t)
-  const filtered = clientFilter || productFilter
+  // ---- dispatch-date focus ----
+  // Bucket each task by its dispatch date (deliveryDeadline) to the IST calendar day. Key = YYYY-MM-DD
+  // so options sort chronologically; label renders numerals-only DD/MM/YYYY.
+  const istDayKey = (iso?: string) => {
+    if (!iso) return ''
+    const d = new Date(iso)
+    if (isNaN(d.getTime())) return ''
+    return new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
+  }
+  const fmtDispatchDay = (key: string) => { const [y, m, d] = key.split('-'); return `${d}/${m}/${y}` }
+  const dispatchDaySet = new Set<string>()
+  for (const t of [...tasks, ...reopenable]) { const k = istDayKey(t.jobId?.deliveryDeadline); if (k) dispatchDaySet.add(k) }
+  const dispatchDays = [...dispatchDaySet].sort()  // chronological, soonest first
+  const matchesDispatch = (t: Task) => !dispatchFilter || istDayKey(t.jobId?.deliveryDeadline) === dispatchFilter
+
+  const matches = (t: Task) => matchesClient(t) && matchesProduct(t) && matchesDispatch(t)
+  const filtered = clientFilter || productFilter || dispatchFilter
   const filteredTasks = tasks.filter(matches)
   const filteredReopenable = reopenable.filter(matches)
 
@@ -272,6 +290,13 @@ export default function TaskQueue() {
                 className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
                 <option value="">All products</option>
                 {products.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            )}
+            {dispatchDays.length >= 2 && (
+              <select value={dispatchFilter} onChange={e => setDispatchFilter(e.target.value)}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                <option value="">All dispatch dates</option>
+                {dispatchDays.map(k => <option key={k} value={k}>{fmtDispatchDay(k)}</option>)}
               </select>
             )}
           </div>
