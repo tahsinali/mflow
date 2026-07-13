@@ -155,13 +155,16 @@ export default function PoReviewPage() {
         <p className="text-xs font-medium text-gray-500">Dates (enter both — not read from the PO)</p>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs font-medium text-gray-700">Dispatch target
-            <input type="date" className={`${inp} w-full`} value={dateVal(d.dispatchTargetDate)} disabled={created}
+            <input type="date" className={`${inp} w-full`} value={dateVal(d.dispatchTargetDate)}
               onChange={e => saveDates({ dispatchTargetDate: e.target.value })} /></label>
           <label className="text-xs font-medium text-gray-700">Sales Order expiry
-            <input type="date" className={`${inp} w-full`} value={dateVal(d.poExpiryDate)} disabled={created}
+            <input type="date" className={`${inp} w-full`} value={dateVal(d.poExpiryDate)}
               onChange={e => saveDates({ poExpiryDate: e.target.value })} /></label>
         </div>
-        <p className="text-[10px] text-gray-400">Scheduling works backward from the dispatch target date; Sales Order expiry drives the auto-expiry sweep.</p>
+        <p className="text-[10px] text-gray-400">
+          Scheduling works backward from the dispatch target date; Sales Order expiry drives the auto-expiry sweep.
+          {created && ' Editable after creation to fix mistakes — changing the dispatch date reschedules the created jobs.'}
+        </p>
       </div>
 
       {d.lines.map((l, i) => (

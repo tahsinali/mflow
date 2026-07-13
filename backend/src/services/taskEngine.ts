@@ -151,6 +151,41 @@ export async function createTasksForJob(jobId: string, orgId: string, productCat
   return createdTasks
 }
 
+// Recompute per-stage due dates for a job's not-yet-done tasks from its CURRENT deliveryDeadline.
+// Used when a manager corrects the dispatch date on an already-created PO — the same backward
+// schedule createTasksForJob applies at creation, re-run so the floor sees consistent due dates.
+// Done tasks are historical and left untouched.
+export async function rescheduleJobTasks(jobId: string, orgId: string): Promise<void> {
+  const job = await ProductionJob.findById(jobId)
+  if (!job?.deliveryDeadline) return
+  const org = await Organization.findOne({ slug: orgId })
+  const s = org?.get('settings') as any
+  if (!s) return
+  const pcfg = await ProductConfig.findOne({ orgId, productKey: job.get('grainVariety') })
+  const mode: ProductionMode =
+    (job.get('productionMode') as ProductionMode) ?? (job.get('outsourced') ? 'outsourced' : 'in_house')
+  let template = job.get('millingOnly')
+    ? millingOnlyWorkflow
+    : pcfg?.get('productType') === 'blend' ? blendWorkflow : workflowFor(mode)
+  if (await jobUsesPrintedPouch(orgId, job.get('clientSku'))) {
+    template = template.filter(t => t.taskType !== 'packer_apply_labels')
+  }
+  const sched: SchedulingSettings = {
+    leadTimeOffsetDays: s.leadTimeOffsetDays ?? { milling: 2, sieving: 2, packing: 1, dispatch: 0 },
+    weeklyOffDays: s.weeklyOffDays ?? [0],
+    holidays: s.holidays ?? [],
+  }
+  const { dueByStage, rushClamped } = computeStageDueDates(job.deliveryDeadline, sched, new Date())
+  const stageByType = new Map(template.map(t => [t.taskType, t.stage]))
+  const tasks = await Task.find({ jobId: job._id, status: { $ne: 'done' } })
+  for (const t of tasks) {
+    const stage = stageByType.get(t.get('taskType') as string)
+    const due = stage ? dueByStage[stage] : undefined
+    if (due) { t.set('dueDate', due); await t.save() }
+  }
+  if (job.get('rushClamped') !== rushClamped) await ProductionJob.findByIdAndUpdate(job._id, { rushClamped })
+}
+
 // Role/eligibility is validated by the route before this is called (some tasks — e.g.
 // dispatch — are claimable by more than one role), so the atomic claim guards only
 // status + unclaimed.

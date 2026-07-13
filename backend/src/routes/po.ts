@@ -8,7 +8,7 @@ import { pdfHash, dedupAction } from '../services/poDedup'
 import { determineLine, ensureProductConfig } from '../services/skuDetermination'
 import { aggregatePoLines, allocationsForSku } from '../services/poRun'
 import { assignShortId } from '../services/shortId'
-import { createTasksForJob } from '../services/taskEngine'
+import { createTasksForJob, rescheduleJobTasks } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind, startOfTodayIST } from '../services/poExpiry'
 import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
@@ -331,18 +331,39 @@ router.get('/:id', requireAuth, async (req, res) => {
   res.json({ ...draft, lines: lines.map(l => ({ ...l, shortLabel: shortBySku.get(l.clientSku) ?? null })) })
 })
 
-// Edit the (untrusted) PO dates entered in review. Scheduling + rush key off dispatchTargetDate;
-// poExpiryDate independently governs the expiry sweep.
+// Edit the (untrusted) PO dates. Scheduling + rush key off dispatchTargetDate; poExpiryDate
+// independently governs the expiry sweep. Editable in review AND after creation — a data-entry
+// mistake in either date must be fixable later. For a CREATED PO the dispatch date is denormalized
+// onto every member job (deliveryDeadline) and drives their task schedules, so we propagate: update
+// each still-active job's deadline + priority and re-run its backward schedule.
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
+  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'created'] } })
   if (!draft) return res.status(404).json({ error: 'not_found' })
+  const dispatchChanged = !!req.body?.dispatchTargetDate
   if (req.body?.dispatchTargetDate) draft.set('dispatchTargetDate', parseDispatchTarget(String(req.body.dispatchTargetDate)))
   if (req.body?.poExpiryDate) draft.set('poExpiryDate', new Date(req.body.poExpiryDate))
   const wasRush = draft.get('rush') === true
   const nowRush = isRush((draft.get('dispatchTargetDate') as Date) ?? null)
   draft.set('rush', nowRush)
   await draft.save()
+
+  // Propagate a corrected dispatch date to the already-created jobs (leave finished/cancelled jobs be).
+  if (dispatchChanged && draft.get('status') === 'created') {
+    const newDeadline = draft.get('dispatchTargetDate') as Date
+    const jobIds = ((draft.get('createdJobIds') as any[]) ?? []).filter(Boolean)
+    for (const jid of jobIds) {
+      const job = await ProductionJob.findOne({ _id: jid, orgId: res.locals.orgId })
+      if (!job) continue
+      if (['dispatched', 'cancelled', 'completed'].includes(job.get('status') as string)) continue
+      job.set('deliveryDeadline', newDeadline)
+      job.set('priority', nowRush ? 'urgent' : 'normal')
+      await job.save()
+      try { await rescheduleJobTasks(String(job._id), res.locals.orgId) }
+      catch (e) { console.error('[po date reschedule] non-fatal:', e) }
+    }
+  }
+
   if (nowRush && !wasRush) {
     await emitFlag({
       orgId: res.locals.orgId, type: 'rush_po', severity: 'critical', source: 'po_ingestion',
