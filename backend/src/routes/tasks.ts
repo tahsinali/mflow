@@ -269,6 +269,26 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
   }
 })
 
+// Save DRAFT completionData on an in-progress task so once-per-card entries (e.g. sieve setup: mesh /
+// integrity / pre-run clean) survive a page reload instead of resetting — the form rehydrates from
+// completionData (the same field `prior` reads for reopened tasks). Assigned worker only; merges into
+// the existing completionData. Never advances the task — completion still goes through /complete.
+router.patch('/:id/draft', requireAuth, async (req, res) => {
+  try {
+    const task = await Task.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!task) return res.status(404).json({ error: 'Task not found' })
+    if (task.get('assignedTo') !== res.locals.uid) return res.status(403).json({ error: 'not_assigned' })
+    if (task.get('status') !== 'in_progress') return res.status(409).json({ error: 'not_in_progress' })
+    const draft = req.body?.completionData
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return res.status(400).json({ error: 'bad_draft' })
+    await Task.findByIdAndUpdate(task._id, { $set: { completionData: { ...(task.get('completionData') || {}), ...draft } } })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[task draft]', err)
+    res.status(400).json({ error: 'task_draft_failed' })
+  }
+})
+
 // Start a consolidated per-variety run (miller/siever queues only): claims the lead AND its
 // near-horizon siblings for this worker, so the run drops off every other worker's (and shift's)
 // list — the run-card analogue of /start. snapshotJobIds scopes the claim to the jobs shown on the

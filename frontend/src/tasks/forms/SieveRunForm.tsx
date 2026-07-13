@@ -4,6 +4,7 @@ import { apiGet, apiPost, apiPatch, apiDelete, apiErrorMessage } from '../../api
 import ChecklistField from '../fields/ChecklistField'
 import ChoiceSelect from '../fields/ChoiceSelect'
 import PassFailToggle from '../fields/PassFailToggle'
+import { priorBag, priorStr, priorEnum, priorNum } from './prior'
 
 // One-card sieve run: Sieve Setup (mesh grade + integrity + pre-run clean) is folded in on top, then
 // the sieved sub-lots, choker, and post-run clean. All facts still recorded individually in
@@ -36,15 +37,18 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')  // surfaces save/delete failures instead of swallowing them
+  // Once-per-card entries rehydrate from the task's draft completionData (saved via /draft below) so a
+  // page reload mid-run doesn't wipe them — same field `prior` reads for reopened tasks.
+  const prior = priorBag(task)
   // Folded-in Sieve Setup fields (mesh grade + integrity + pre-run clean).
-  const [meshGrade, setMeshGrade] = useState('40')
-  const [integrity, setIntegrity] = useState<'pass' | 'fail' | 'not_tested'>('pass')
-  const [preClean, setPreClean] = useState<Record<string, boolean>>({})
+  const [meshGrade, setMeshGrade] = useState(priorStr(prior, 'meshGrade', '40'))
+  const [integrity, setIntegrity] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'integrity', ['pass', 'fail', 'not_tested'] as const) ?? 'pass')
+  const [preClean, setPreClean] = useState<Record<string, boolean>>(((prior.preRunClean as any)?.checks) ?? {})
   // Choker (byproduct) output — logged on the run card (W1). Non-blocking: empty is treated as 0.
-  const [chokerKg, setChokerKg] = useState<number | ''>('')
+  const [chokerKg, setChokerKg] = useState<number | ''>(priorNum(prior, 'chokerKg', ''))
   // Post-run sieve clean, folded in.
-  const [postClean, setPostClean] = useState<Record<string, boolean>>({})
-  const [skipClean, setSkipClean] = useState(false)
+  const [postClean, setPostClean] = useState<Record<string, boolean>>(((prior.postRunClean as any)?.checks) ?? {})
+  const [skipClean, setSkipClean] = useState<boolean>(!!(prior.postRunClean as any)?.skipped)
   // Live milling pool for this variety (grain milled vs sieved) — the ceiling on how much can be sieved.
   // Milling & sieving overlap, so this ticks up as the miller loads; polled every 15s.
   const [milledKg, setMilledKg] = useState(0)
@@ -67,6 +71,23 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
     const id = setInterval(fetch, 15000)
     return () => { on = false; clearInterval(id) }
   }, [productKey])
+
+  // Persist the once-per-card fields as a draft so a reload doesn't reset them. Debounced; fire-and-
+  // forget (a lost draft just means re-entering). Completion still overwrites completionData in full.
+  useEffect(() => {
+    const id = setTimeout(() => {
+      apiPatch(`/tasks/${task._id}/draft`, {
+        completionData: {
+          meshGrade, integrity,
+          preRunClean: { checks: preClean },
+          postRunClean: skipClean ? { skipped: true } : { checks: postClean },
+          chokerKg: chokerKg === '' ? undefined : Number(chokerKg),
+        },
+      }).catch(() => {})
+    }, 500)
+    return () => clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meshGrade, integrity, preClean, postClean, skipClean, chokerKg])
 
   const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setNotes(''); setErr('') }
   const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(lotKg(l)) || ''); setQuality(l.quality); setNotes(l.notes); setErr('') }
