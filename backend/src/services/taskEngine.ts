@@ -195,7 +195,7 @@ export async function startTask(taskId: string, userId: string, userName: string
   }
 }
 
-export async function completeTask(taskId: string, completionData: Record<string, unknown>, userId: string, userName: string, opts: { skipMillRollup?: boolean } = {}) {
+export async function completeTask(taskId: string, completionData: Record<string, unknown>, userId: string, userName: string, opts: { skipMillRollup?: boolean; merged?: boolean } = {}) {
   const task = await Task.findById(taskId)
   if (!task) throw new Error('Task not found')
   if (task.assignedTo !== userId) throw new Error('Not assigned to you')
@@ -255,7 +255,7 @@ type TaskDoc = Awaited<ReturnType<typeof Task.find>>[number]
 // A gating fail returns early (after setting qc_hold) so the unlock loop does not run.
 async function applyCompletionEffects(
   task: TaskDoc, completionData: Record<string, unknown>, userId: string, now: Date,
-  opts: { skipMillRollup?: boolean } = {},
+  opts: { skipMillRollup?: boolean; merged?: boolean } = {},
 ): Promise<string[]> {
   // Milling host task: milled total = sum of all hopper loads across this job's mill-runs. Suppressed
   // for a consolidated run (skipMillRollup) — completeMergedRun apportions the total across the pooled
@@ -333,7 +333,10 @@ async function applyCompletionEffects(
         }
       } catch (err) { console.error('[carton accommodation] non-fatal:', err) }
     }
-    if (shortfallUnits > 0) {
+    // Only warn about the shortfall the makeup hasn't already picked up — earlier short stages may
+    // have spawned children mid-flow, so the terminal gap is often already in production.
+    const uncoveredShortfall = shortfallUnits - (Number(job?.get('makeupSpawnedUnits')) || 0)
+    if (uncoveredShortfall > 0) {
       try {
         await emitFlag({
           orgId: task.orgId, type: 'production_shortfall', severity: packedUnits === 0 ? 'critical' : 'warning',
@@ -549,6 +552,13 @@ async function applyCompletionEffects(
     catch (err) { console.error('[qcPassed flag] non-fatal:', err) }
   }
 
+  // Eager makeup: if this stage recorded a partial quantity, spawn a backorder child for the balance
+  // NOW rather than waiting for dispatch. Non-fatal + non-blocking. Skipped for consolidated (merged)
+  // milling/sieving runs — their per-job output isn't individually recorded; each pooled job's own
+  // packing stage (never consolidated) catches the shortfall instead.
+  try { await maybeSpawnStageMakeup(task, completionData, userId, opts) }
+  catch (err) { console.error('[stage makeup] non-fatal:', err) }
+
   // Unlock tasks whose all dependencies are now done
   const allJobTasks = await Task.find({ jobId: task.jobId })
   const doneTasks = new Set(allJobTasks.filter(t => t.status === 'done').map(t => t._id.toString()))
@@ -570,6 +580,60 @@ async function applyCompletionEffects(
     }
   }
   return unlockedRoles
+}
+
+// Milling extraction fallback when a variety has no ProductConfig — mirrors MillingHostForm's default.
+const MILLING_YIELD_DEFAULT = 0.92
+
+// Per-stage makeup trigger. Works out how many units survived THIS stage and hands them to the
+// cumulative makeup core (services/makeup — lazy-imported to dodge the makeup↔taskEngine require
+// cycle). Only the quantity-bearing stages participate; setup/QC/cleaning carry no quantity. The
+// caller skips this for consolidated (merged) runs.
+async function maybeSpawnStageMakeup(
+  task: TaskDoc, completionData: Record<string, unknown>, userId: string,
+  opts: { merged?: boolean },
+): Promise<void> {
+  if (opts.merged) return
+  const type = task.taskType
+  if (!['miller_milling', 'siever_sieve_run', 'packer_code_all_pouches', 'packer_box_and_carton'].includes(type)) return
+
+  const job = await ProductionJob.findById(task.jobId)
+  if (!job) return
+  const targetUnits = Number(job.get('targetUnits')) || 0
+  if (targetUnits <= 0) return           // kg-only intermediate / milling-to-stock jobs opt out
+  const qtyFlourKg = Number(job.get('qty')) || 0
+
+  // survivedUnits = units that made it through this stage. startAtPacking says whether the makeup can
+  // draw already-milled flour (packing-side loss) or must remake flour (milling/sieving fell short).
+  let survivedUnits: number
+  let startAtPacking: boolean
+  if (type === 'miller_milling') {
+    if (qtyFlourKg <= 0) return
+    const variety = job.get('grainVariety') as string | undefined
+    const cfg = variety ? await ProductConfig.findOne({ orgId: task.orgId, productKey: variety }).select('yieldPct').lean() : null
+    const yieldPct = Number((cfg as any)?.yieldPct) || MILLING_YIELD_DEFAULT
+    const milledFlourKg = (Number(job.get('milledTotalKg')) || 0) * yieldPct   // hopper loads are grain; flour = grain × yield
+    survivedUnits = Math.round(targetUnits * Math.min(1, milledFlourKg / qtyFlourKg))
+    startAtPacking = false
+  } else if (type === 'siever_sieve_run') {
+    if (qtyFlourKg <= 0) return
+    const sievedKg = Number(completionData.sievedKg ?? completionData.flourKg) || 0
+    survivedUnits = Math.round(targetUnits * Math.min(1, sievedKg / qtyFlourKg))
+    startAtPacking = false
+  } else if (type === 'packer_code_all_pouches') {
+    const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: type }).select('count').lean()
+    // No coding tallies means coding wasn't unit-tracked on this job — defer to the terminal
+    // (box_and_carton) catch rather than treat "no data" as "zero produced" and over-spawn.
+    if (tallies.length === 0) return
+    survivedUnits = tallies.reduce((s, t) => s + (Number(t.count) || 0), 0)
+    startAtPacking = true
+  } else { // packer_box_and_carton — terminal safety net
+    survivedUnits = Number(job.get('packedUnits')) || 0
+    startAtPacking = true
+  }
+
+  const { spawnStageMakeup } = await import('./makeup')
+  await spawnStageMakeup(task.orgId, String(task.jobId), survivedUnits, startAtPacking, userId)
 }
 
 // Complete one step of a consolidated per-variety run: finish the lead task normally,
@@ -608,7 +672,7 @@ export async function completeMergedRun(
   const isMilling = lead.taskType === 'miller_milling'
 
   // Complete the lead (runs MillRun guard + unlock; milling rollup suppressed when isMilling).
-  await completeTask(leadTaskId, completionData, userId, userName, { skipMillRollup: isMilling })
+  await completeTask(leadTaskId, completionData, userId, userName, { skipMillRollup: isMilling, merged: true })
 
   // Siblings: same taskType + same variety, still actionable, excluding the lead's job —
   // and, when the operator's card snapshot is supplied, restricted to those displayed jobs.
@@ -636,7 +700,7 @@ export async function completeMergedRun(
                 completionData: { merged: true, leadJobId: String(lead.jobId) }, assignedTo: userId, assignedToName: userName } },
     )
     if (done) {
-      await applyCompletionEffects(t, { merged: true }, userId, now, { skipMillRollup: isMilling })
+      await applyCompletionEffects(t, { merged: true }, userId, now, { skipMillRollup: isMilling, merged: true })
       pooledJobIds.push(sj._id)
     }
   }

@@ -1,0 +1,143 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import mongoose from 'mongoose'
+import { connectDB } from './db'
+import ProductionJob from './models/ProductionJob'
+import PoDraft from './models/PoDraft'
+import Task from './models/Task'
+import MillRun from './models/MillRun'
+import { spawnStageMakeup } from './services/makeup'
+import { createTasksForJob, completeTask } from './services/taskEngine'
+
+// A unit-based parent (100 × 1kg) with a PO tracker, as it would look mid-flow (still in production).
+async function makeParent(org: string, over: Record<string, unknown> = {}) {
+  const parent = await ProductionJob.create({
+    orgId: org, product: 'Atta', productCategory: 'flour', qty: 100, unit: 'kg',
+    deliveryDeadline: new Date('2026-08-01'), createdBy: 'seed', poNumber: 'PO-M', clientGstin: 'G1',
+    clientName: 'Acme', clientSku: 'S1', status: 'in_progress', targetUnits: 100, packSizeGrams: 1000,
+    grainVariety: 'atta', shortId: 'SH-24', productionMode: 'in_house',
+    sourceAllocations: [{ poNumber: 'PO-M', clientGstin: 'G1', units: 100 }], ...over,
+  } as any)
+  await PoDraft.create({
+    orgId: org, poNumber: 'PO-M', clientGstin: 'G1', clientName: 'Acme', status: 'created', createdBy: 'seed',
+    createdJobIds: [parent._id], lines: [{ clientSku: 'S1', qty: 100, jobId: parent._id, packSizeGrams: 1000 }],
+  })
+  return parent
+}
+
+const children = (org: string, parentId: mongoose.Types.ObjectId) =>
+  ProductionJob.find({ orgId: org, parentJobId: parentId }).sort({ createdAt: 1 })
+
+describe('spawnStageMakeup — cumulative, per-stage backorder children', () => {
+  beforeAll(async () => { await connectDB() })
+
+  it('spawns only the NEW increment at each short stage (55/100 → 45, then 35/100 → 20)', async () => {
+    const org = 'ms-cumulative'
+    const parent = await makeParent(org)
+
+    // Milling shed 45: survived 55 of 100 → child A for 45, re-milling (startAtPacking false).
+    const a = await spawnStageMakeup(org, String(parent._id), 55, false, 'u')
+    expect(a.ok).toBe(true)
+    if (a.ok) { expect(a.units).toBe(45); expect(a.startStage).toBe('milling'); expect(a.shortId).toBe('SH-24a') }
+
+    // Batch coding then shed 20 more: survived 35 cumulative → child B for only the further 20, drawing
+    // already-milled flour (startAtPacking true). NOT another 65.
+    const b = await spawnStageMakeup(org, String(parent._id), 35, true, 'u')
+    expect(b.ok).toBe(true)
+    if (b.ok) { expect(b.units).toBe(20); expect(b.startStage).toBe('packing'); expect(b.shortId).toBe('SH-24b') }
+
+    const kids = await children(org, parent._id)
+    expect(kids.map(k => k.get('targetUnits'))).toEqual([45, 20])          // balance = 65 total
+    const p = await ProductionJob.findById(parent._id)
+    expect(p!.get('makeupSpawnedUnits')).toBe(65)
+    expect(p!.get('makeupChildJobIds').map(String)).toEqual(kids.map(k => String(k._id)))
+    expect(String(p!.get('remainderJobId'))).toBe(String(kids[0]._id))     // first child, for owesMakeup
+
+    // Both children ride the parent PO's tracker so they surface on Prepare Dispatch.
+    const po = await PoDraft.findOne({ orgId: org, poNumber: 'PO-M' })
+    for (const k of kids) expect(po!.get('createdJobIds').map(String)).toContain(String(k._id))
+  })
+
+  it('does not spawn when the stage produced the full target', async () => {
+    const org = 'ms-full'
+    const parent = await makeParent(org)
+    const r = await spawnStageMakeup(org, String(parent._id), 100, true, 'u')
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('below_floor')
+    expect(await ProductionJob.countDocuments({ orgId: org, parentJobId: parent._id })).toBe(0)
+  })
+
+  it('honours the one-unit floor: a sub-unit gap is ignored, exactly one unit is chased', async () => {
+    const org = 'ms-floor'
+    const parent = await makeParent(org)
+    const tiny = await spawnStageMakeup(org, String(parent._id), 99.6, true, 'u')   // 0.4 short → rounds to 0
+    expect(tiny.ok).toBe(false)
+    expect(await ProductionJob.countDocuments({ orgId: org, parentJobId: parent._id })).toBe(0)
+
+    const one = await spawnStageMakeup(org, String(parent._id), 99, true, 'u')       // 1 short → spawns 1
+    expect(one.ok).toBe(true)
+    if (one.ok) expect(one.units).toBe(1)
+  })
+
+  it('is idempotent: the same survived count called twice spawns one child', async () => {
+    const org = 'ms-idem'
+    const parent = await makeParent(org)
+    const first = await spawnStageMakeup(org, String(parent._id), 60, false, 'u')
+    const second = await spawnStageMakeup(org, String(parent._id), 60, false, 'u')
+    expect(first.ok).toBe(true)
+    expect(second.ok).toBe(false)                                          // 40 already covered → increment 0
+    expect(await ProductionJob.countDocuments({ orgId: org, parentJobId: parent._id })).toBe(1)
+  })
+
+  it('opts out of kg-only jobs with no unit target', async () => {
+    const org = 'ms-nounit'
+    const parent = await makeParent(org, { targetUnits: 0, packSizeGrams: 0 })
+    const r = await spawnStageMakeup(org, String(parent._id), 10, false, 'u')
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('no_unit_target')
+  })
+
+  it('a makeup child that itself falls short spawns a grandchild (chaining converges)', async () => {
+    const org = 'ms-chain'
+    const parent = await makeParent(org)
+    const a = await spawnStageMakeup(org, String(parent._id), 55, false, 'u')
+    expect(a.ok).toBe(true)
+    const childId = a.ok ? a.childJobId : ''
+    // The 45-unit child mills short too (survives 40) → grandchild for 5, unique short code.
+    const g = await spawnStageMakeup(org, childId, 40, false, 'u')
+    expect(g.ok).toBe(true)
+    if (g.ok) { expect(g.units).toBe(5); expect(await ProductionJob.exists({ orgId: org, parentJobId: childId })).toBeTruthy() }
+  })
+})
+
+describe('completeTask wiring — a partial milling run spawns a makeup immediately', () => {
+  beforeAll(async () => { await connectDB() })
+
+  it('milling 60kg grain of a 100-unit target (≈55 flour units) spawns a ~45-unit child', async () => {
+    const org = 'ms-milling'
+    const parent = await ProductionJob.create({
+      orgId: org, product: 'Atta', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-08-01'), createdBy: 'seed', poNumber: 'PO-MM', clientGstin: 'G1',
+      clientName: 'Acme', clientSku: 'S1', status: 'in_progress', targetUnits: 100, packSizeGrams: 1000,
+      grainVariety: 'atta', shortId: 'SH-30', productionMode: 'in_house',
+    } as any)
+    await createTasksForJob(String(parent._id), org, 'flour')
+
+    // A finished mill run holding 60kg of grain (default 92% yield → ~55.2 kg flour → ~55 units).
+    await MillRun.create({
+      orgId: org, jobId: parent._id, equipmentId: new mongoose.Types.ObjectId(), millNumber: 1,
+      status: 'done', hopperLoads: [{ kg: 60 }], createdBy: 'miller',
+    })
+    const milling = await Task.findOne({ orgId: org, jobId: parent._id, taskType: 'miller_milling' })
+    await Task.findByIdAndUpdate(milling!._id, {
+      $set: { status: 'in_progress', assignedTo: 'miller-u', assignedToName: 'Miller', startedAt: new Date() },
+    })
+
+    await completeTask(String(milling!._id), { milledTotalKg: 60 }, 'miller-u', 'Miller')
+
+    const child = await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })
+    expect(child).not.toBeNull()
+    expect(child!.get('targetUnits')).toBe(45)                             // 100 − round(100 × 55.2/100)
+    const p = await ProductionJob.findById(parent._id)
+    expect(p!.get('makeupSpawnedUnits')).toBe(45)
+  })
+})

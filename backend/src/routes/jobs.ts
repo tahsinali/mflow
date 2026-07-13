@@ -258,7 +258,10 @@ router.post('/:id/produce-remainder', requireAuth, async (req, res) => {
         not_found: { code: 404, error: 'not_found' },
         not_completed: { code: 409, error: 'job_not_completed' },
         no_shortfall: { code: 409, error: 'no_shortfall' },
-        remainder_exists: { code: 409, error: 'remainder_exists' },
+        no_unit_target: { code: 409, error: 'no_shortfall' },
+        // The cumulative core reports "nothing left to spawn" as below_floor — for this button that
+        // means the remainder is already in production (spawned by an earlier stage or a prior click).
+        below_floor: { code: 409, error: 'remainder_exists' },
       }
       const m = map[r.reason]
       return res.status(m.code).json({ error: m.error })

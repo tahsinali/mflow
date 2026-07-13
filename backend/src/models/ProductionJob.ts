@@ -73,6 +73,13 @@ const ProductionJobSchema = new mongoose.Schema({
   shortfallUnits: Number,
   parentJobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   remainderJobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
+  // Eager makeup: a job now spawns a makeup child the moment ANY production stage records short —
+  // not just at dispatch. `makeupSpawnedUnits` is the running total of units already sent to makeup
+  // children, so each later short stage spawns only its NEW increment (see services/makeup.ts).
+  // `remainderJobId` holds the FIRST child (back-compat for owesMakeup checks); the full lineage is
+  // in `makeupChildJobIds`.
+  makeupSpawnedUnits: { type: Number, default: 0 },
+  makeupChildJobIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' }],
   createdBy: { type: String, required: true },
   holdReason: String,
   heldByTask: { type: mongoose.Schema.Types.ObjectId, ref: 'Task' },
