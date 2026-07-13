@@ -21,6 +21,7 @@ import {
   Building2,
   Wrench,
   LayoutDashboard,
+  History,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -83,6 +84,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Track Progress', path: '/po/progress', icon: BarChart3, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Find a Job', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
+      { label: 'Work History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
       {
         label: 'Dispatch',
         icon: Truck,
