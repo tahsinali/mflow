@@ -53,6 +53,9 @@ export default function TaskQueue() {
   const [expandId, setExpandId] = useState<string | null>(null)
   // Optional client focus (by GSTIN, the client key). Only surfaces when the queue spans ≥2 clients.
   const [clientFilter, setClientFilter] = useState('')
+  // Optional product focus (by base product name, NOT SKU). Only surfaces when the queue spans ≥2
+  // products. Stacks with the client filter so Client + Product narrows a big queue quickly.
+  const [productFilter, setProductFilter] = useState('')
 
   const fetchTasks = async () => {
     try {
@@ -149,8 +152,18 @@ export default function TaskQueue() {
   const clients = [...clientMap.entries()].map(([clientGstin, clientName]) => ({ clientGstin, clientName }))
     .sort((a, b) => a.clientName.localeCompare(b.clientName))
   const matchesClient = (t: Task) => !clientFilter || t.jobId?.clientGstin === clientFilter
-  const filteredTasks = tasks.filter(matchesClient)
-  const filteredReopenable = reopenable.filter(matchesClient)
+
+  // ---- product focus ----
+  // Distinct BASE products (job.product, not the SKU/pack-size label) across the whole queue.
+  const productSet = new Set<string>()
+  for (const t of [...tasks, ...reopenable]) { const p = t.jobId?.product; if (p) productSet.add(p) }
+  const products = [...productSet].sort((a, b) => a.localeCompare(b))
+  const matchesProduct = (t: Task) => !productFilter || t.jobId?.product === productFilter
+
+  const matches = (t: Task) => matchesClient(t) && matchesProduct(t)
+  const filtered = clientFilter || productFilter
+  const filteredTasks = tasks.filter(matches)
+  const filteredReopenable = reopenable.filter(matches)
 
   // ---- categorize ----
   const isMiller = !!user?.roles.includes('miller')
@@ -242,17 +255,26 @@ export default function TaskQueue() {
       <MillCheckWatcher />
 
       <div className="p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">
-            My Tasks ({filteredTasks.length}{clientFilter ? ` of ${tasks.length}` : ''})
+            My Tasks ({filteredTasks.length}{filtered ? ` of ${tasks.length}` : ''})
           </h2>
-          {clients.length >= 2 && (
-            <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[10rem]">
-              <option value="">All clients</option>
-              {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
-            </select>
-          )}
+          <div className="flex items-center gap-2">
+            {clients.length >= 2 && (
+              <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                <option value="">All clients</option>
+                {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+              </select>
+            )}
+            {products.length >= 2 && (
+              <select value={productFilter} onChange={e => setProductFilter(e.target.value)}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                <option value="">All products</option>
+                {products.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            )}
+          </div>
         </div>
 
         {error && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
