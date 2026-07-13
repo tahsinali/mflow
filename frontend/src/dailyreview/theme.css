@@ -53,3 +53,41 @@
   color: var(--dr-ink);
   min-height: 100%;
 }
+
+/* Throughput tiles: even grid on wide screens; a swipeable snap-carousel on phones. */
+.dr-tiles {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+@media (max-width: 720px) {
+  .dr-tiles {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 46%;                 /* ~2 tiles per view, swipe for the rest */
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 6px;
+  }
+  .dr-tiles > * { scroll-snap-align: start; }
+}
+
+/* Product fill row: name | bar | meta on wide screens; name+meta over a full-width bar on phones. */
+.dr-prodrow {
+  display: grid;
+  grid-template-columns: 150px 1fr 150px;
+  align-items: center;
+  gap: 12px;
+  margin: 11px 0;
+  font-size: 13px;
+}
+@media (max-width: 640px) {
+  .dr-prodrow {
+    grid-template-columns: 1fr auto;
+    gap: 4px 10px;
+  }
+  .dr-prodrow > .dr-bar { grid-column: 1 / -1; order: 3; }
+  .dr-prodrow > .dr-meta { order: 2; }
+}

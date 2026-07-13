@@ -5,7 +5,7 @@ import { computeOutcome7d } from './deliveryOutcomeDb'
 import { computeIntermediateStock } from './intermediateStockDb'
 
 export interface ThroughputTile {
-  stage: 'milled' | 'sieved' | 'batch_coded' | 'packed' | 'dispatched'
+  stage: 'milled' | 'sieved' | 'batch_coded' | 'labeled' | 'packed' | 'dispatched'
   value: number
   unit: 'kg' | 'units'
   count: number

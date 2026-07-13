@@ -10,6 +10,7 @@ function stageName(stage: string): string {
     milled: 'Milled',
     sieved: 'Sieved',
     batch_coded: 'Batch-coded',
+    labeled: 'Labeled',
     packed: 'Packed',
     dispatched: 'Dispatched',
   }
@@ -34,14 +35,7 @@ function fmtDispatch(iso: string): string {
 
 function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['throughput24h'] }) {
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(5, 1fr)',
-        gap: '10px',
-        marginBottom: '14px',
-      }}
-    >
+    <div className="dr-tiles">
       {tiles.map((tile) => {
         const isUp = tile.deltaPct !== null && tile.deltaPct >= 0
         const isDown = tile.deltaPct !== null && tile.deltaPct < 0
@@ -132,16 +126,7 @@ function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg, sh
   const safeTarget = targetKg || 1
   const pct = Math.round((packedKg / safeTarget) * 100)
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '150px 1fr 150px',
-        alignItems: 'center',
-        gap: '12px',
-        margin: '11px 0',
-        fontSize: '13px',
-      }}
-    >
+    <div className="dr-prodrow">
       {/* product name */}
       <div style={{ fontWeight: 600 }}>
         {product}
@@ -159,15 +144,17 @@ function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg, sh
         )}
       </div>
       {/* fill bar */}
-      <StageFillBar
-        targetKg={targetKg}
-        milledKg={milledKg}
-        sievedKg={sievedKg}
-        packedKg={packedKg}
-        shippedKg={shippedKg}
-      />
+      <div className="dr-bar">
+        <StageFillBar
+          targetKg={targetKg}
+          milledKg={milledKg}
+          sievedKg={sievedKg}
+          packedKg={packedKg}
+          shippedKg={shippedKg}
+        />
+      </div>
       {/* meta */}
-      <div style={{ fontSize: '12px', color: 'var(--dr-muted)', textAlign: 'right' }}>
+      <div className="dr-meta" style={{ fontSize: '12px', color: 'var(--dr-muted)', textAlign: 'right' }}>
         <b style={{ color: 'var(--dr-ink)' }}>
           {Math.round(packedKg).toLocaleString()} / {Math.round(targetKg).toLocaleString()} kg
         </b>{' '}
@@ -230,7 +217,17 @@ export function ProductionProgress({
     ...production.orders.map((o) => ({ key: o.soCode, label: o.soCode })),
   ]
 
-  const [idx, setIdx] = useState(0)
+  // Default focus = the first SO due for dispatch TODAY; if none today, the next one due (soonest
+  // future). orders are sorted ascending by dispatch date, so findIndex gives the earliest match.
+  // +1 skips the leading "All open SOs" chip; fall back to "All" when nothing is due today/ahead.
+  const defaultIdx = (() => {
+    const orders = production.orders
+    let i = orders.findIndex((o) => o.bucket === 'today')
+    if (i < 0) i = orders.findIndex((o) => o.bucket === 'future')
+    return i >= 0 ? i + 1 : 0
+  })()
+
+  const [idx, setIdx] = useState(defaultIdx)
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {

@@ -108,8 +108,8 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
     tiles.push({ stage: 'sieved', value: cur, unit: 'kg', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev) })
   }
 
-  // batch_coded / packed — units actually logged via incremental pack tallies, by entry time
-  for (const [stage, taskType] of [['batch_coded', 'packer_code_all_pouches'], ['packed', 'packer_box_and_carton']] as const) {
+  // batch_coded / labeled / packed — units actually logged via incremental pack tallies, by entry time
+  for (const [stage, taskType] of [['batch_coded', 'packer_code_all_pouches'], ['labeled', 'packer_apply_labels'], ['packed', 'packer_box_and_carton']] as const) {
     const tallies = await PackTally.find({ orgId, taskType, createdAt: { $gte: prevFrom, $lt: now } })
       .select('count jobId createdAt').lean()
     let cur = 0, prev = 0
