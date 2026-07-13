@@ -1,4 +1,5 @@
-import Task from '../models/Task'
+import MillRun from '../models/MillRun'
+import PackTally from '../models/PackTally'
 import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import SubLot from '../models/SubLot'
@@ -8,12 +9,6 @@ import { computeJobFillKg, soCode, bucketByDispatch, skuName } from './productio
 import { startOfIstDay } from './fgValueReport'
 
 const H = 3600 * 1000
-const STAGES: { stage: ThroughputTile['stage']; taskType: string; unit: 'kg' | 'units' }[] = [
-  { stage: 'milled', taskType: 'miller_milling', unit: 'kg' },
-  { stage: 'sieved', taskType: 'siever_sieve_run', unit: 'kg' },
-  { stage: 'batch_coded', taskType: 'packer_code_all_pouches', unit: 'units' },
-  { stage: 'packed', taskType: 'packer_box_and_carton', unit: 'units' },
-]
 
 function deltaPct(cur: number, prev: number): number | null {
   if (prev === 0) return null
@@ -38,30 +33,74 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
   // today-so-far, so it never reads zero in the morning (today empty) or the evening
   // (a rolling-24h would have dropped yesterday's shift). Delta compares the equal-length
   // span immediately before curFrom.
+  //
+  // Throughput = ACTUAL production events (grain loaded, flour sieved, pouches coded/packed,
+  // units dispatched) timestamped by when they happened — NOT the planned target of "done"
+  // tasks. That distinction matters two ways: (1) it counts work-in-progress the moment it's
+  // logged instead of waiting for a whole task/run to be marked done, and (2) it avoids the
+  // double-count where one physical mill/sieve run fans out to many per-SKU sibling tasks that
+  // each carry the job's planned qty — summing those `volume`s wildly overstated throughput.
   const curFrom = new Date(startOfIstDay(now).getTime() - DAY)
   const prevFrom = new Date(curFrom.getTime() - (now.getTime() - curFrom.getTime()))
+  const inCur = (d?: Date | null) => !!d && d >= curFrom && d < now
+  const inPrev = (d?: Date | null) => !!d && d >= prevFrom && d < curFrom
   const tiles: ThroughputTile[] = []
 
-  for (const s of STAGES) {
-    const tasks = await Task.find({ orgId, taskType: s.taskType, status: 'done', completedAt: { $gte: prevFrom, $lt: now } })
-      .select('volume completedAt').lean()
-    let cur = 0, prev = 0, count = 0
-    for (const t of tasks) {
-      const v = (t as any).volume ?? 0
-      if ((t as any).completedAt >= curFrom) { cur += v; count += 1 }
-      else prev += v
+  // milled — kg of grain actually put through the mill, by hopper-load time
+  {
+    const runs = await MillRun.find({ orgId, 'hopperLoads.at': { $gte: prevFrom, $lt: now } })
+      .select('hopperLoads').lean()
+    let cur = 0, prev = 0
+    const curRuns = new Set<string>()
+    for (const r of runs) {
+      for (const l of (((r as any).hopperLoads ?? []) as Array<{ kg?: number; at?: Date }>)) {
+        const at = l.at ? new Date(l.at) : null
+        const kg = Number(l.kg) || 0
+        if (inCur(at)) { cur += kg; curRuns.add(String((r as any)._id)) }
+        else if (inPrev(at)) prev += kg
+      }
     }
-    tiles.push({ stage: s.stage, value: cur, unit: s.unit, count, countLabel: `${count} runs`, deltaPct: deltaPct(cur, prev) })
+    tiles.push({ stage: 'milled', value: cur, unit: 'kg', count: curRuns.size, countLabel: `${curRuns.size} runs`, deltaPct: deltaPct(cur, prev) })
   }
 
-  // dispatched from challans
+  // sieved — kg of flour actually logged into sub-lots, by creation time
+  {
+    const lots = await SubLot.find({ orgId, createdAt: { $gte: prevFrom, $lt: now } })
+      .select('kg jobId createdAt').lean()
+    let cur = 0, prev = 0
+    const curJobs = new Set<string>()
+    for (const l of lots) {
+      const at = (l as any).createdAt as Date
+      const kg = Number((l as any).kg) || 0
+      if (inCur(at)) { cur += kg; curJobs.add(String((l as any).jobId)) }
+      else if (inPrev(at)) prev += kg
+    }
+    tiles.push({ stage: 'sieved', value: cur, unit: 'kg', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev) })
+  }
+
+  // batch_coded / packed — units actually logged via incremental pack tallies, by entry time
+  for (const [stage, taskType] of [['batch_coded', 'packer_code_all_pouches'], ['packed', 'packer_box_and_carton']] as const) {
+    const tallies = await PackTally.find({ orgId, taskType, createdAt: { $gte: prevFrom, $lt: now } })
+      .select('count jobId createdAt').lean()
+    let cur = 0, prev = 0
+    const curJobs = new Set<string>()
+    for (const t of tallies) {
+      const at = (t as any).createdAt as Date
+      const c = Number((t as any).count) || 0
+      if (inCur(at)) { cur += c; curJobs.add(String((t as any).jobId)) }
+      else if (inPrev(at)) prev += c
+    }
+    tiles.push({ stage, value: cur, unit: 'units', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev) })
+  }
+
+  // dispatched — units on dispatched challans, by dispatch time (already event-based)
   const challans = await Challan.find({ orgId, status: 'dispatched', dispatchedAt: { $gte: prevFrom, $lt: now } })
     .select('dispatchedAt lines').lean()
   let dCur = 0, dPrev = 0, dCount = 0
   for (const ch of challans) {
     const units = ((ch as any).lines ?? []).reduce((s: number, l: any) => s + (l.dispatchedUnits ?? 0), 0)
-    if ((ch as any).dispatchedAt >= curFrom) { dCur += units; dCount += 1 }
-    else dPrev += units
+    if (inCur((ch as any).dispatchedAt)) { dCur += units; dCount += 1 }
+    else if (inPrev((ch as any).dispatchedAt)) dPrev += units
   }
   tiles.push({ stage: 'dispatched', value: dCur, unit: 'units', count: dCount, countLabel: `${dCount} shipments`, deltaPct: deltaPct(dCur, dPrev) })
 
