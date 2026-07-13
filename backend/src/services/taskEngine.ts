@@ -612,8 +612,14 @@ async function maybeSpawnStageMakeup(
     const variety = job.get('grainVariety') as string | undefined
     const cfg = variety ? await ProductConfig.findOne({ orgId: task.orgId, productKey: variety }).select('yieldPct').lean() : null
     const yieldPct = Number((cfg as any)?.yieldPct) || MILLING_YIELD_DEFAULT
-    const milledFlourKg = (Number(job.get('milledTotalKg')) || 0) * yieldPct   // hopper loads are grain; flour = grain × yield
-    survivedUnits = Math.round(targetUnits * Math.min(1, milledFlourKg / qtyFlourKg))
+    // Milling is measured on the GRAIN side. Yield is a grain-side markup: to hit `qty` kg of flour the
+    // miller loads `qty × (2 − yield)` kg of grain (the exact figure MillingHostForm shows). Loading
+    // that much grain = full target → no shortfall. (Converting grain→flour via ×yield instead would
+    // mis-invert the markup — (2 − y) × y ≠ 1 — fabricating a ~0.6% phantom shortfall on jobs that
+    // actually milled in full.) `milledTotalKg` is the grain loaded.
+    const grainNeededKg = qtyFlourKg * (2 - yieldPct)
+    const milledGrainKg = Number(job.get('milledTotalKg')) || 0
+    survivedUnits = grainNeededKg > 0 ? Math.round(targetUnits * Math.min(1, milledGrainKg / grainNeededKg)) : targetUnits
     startAtPacking = false
   } else if (type === 'siever_sieve_run') {
     if (qtyFlourKg <= 0) return

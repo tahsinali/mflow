@@ -112,32 +112,44 @@ describe('spawnStageMakeup — cumulative, per-stage backorder children', () => 
 describe('completeTask wiring — a partial milling run spawns a makeup immediately', () => {
   beforeAll(async () => { await connectDB() })
 
-  it('milling 60kg grain of a 100-unit target (≈55 flour units) spawns a ~45-unit child', async () => {
-    const org = 'ms-milling'
+  // Helper: a 100-unit (100kg) flour job with its task graph and a finished mill run of `grainKg`.
+  async function milledJob(org: string, shortId: string, poNumber: string, grainKg: number) {
     const parent = await ProductionJob.create({
       orgId: org, product: 'Atta', productCategory: 'flour', qty: 100, unit: 'kg',
-      deliveryDeadline: new Date('2026-08-01'), createdBy: 'seed', poNumber: 'PO-MM', clientGstin: 'G1',
+      deliveryDeadline: new Date('2026-08-01'), createdBy: 'seed', poNumber, clientGstin: 'G1',
       clientName: 'Acme', clientSku: 'S1', status: 'in_progress', targetUnits: 100, packSizeGrams: 1000,
-      grainVariety: 'atta', shortId: 'SH-30', productionMode: 'in_house',
+      grainVariety: 'atta', shortId, productionMode: 'in_house',
     } as any)
     await createTasksForJob(String(parent._id), org, 'flour')
-
-    // A finished mill run holding 60kg of grain (default 92% yield → ~55.2 kg flour → ~55 units).
     await MillRun.create({
       orgId: org, jobId: parent._id, equipmentId: new mongoose.Types.ObjectId(), millNumber: 1,
-      status: 'done', hopperLoads: [{ kg: 60 }], createdBy: 'miller',
+      status: 'done', hopperLoads: [{ kg: grainKg }], createdBy: 'miller',
     })
     const milling = await Task.findOne({ orgId: org, jobId: parent._id, taskType: 'miller_milling' })
     await Task.findByIdAndUpdate(milling!._id, {
       $set: { status: 'in_progress', assignedTo: 'miller-u', assignedToName: 'Miller', startedAt: new Date() },
     })
+    await completeTask(String(milling!._id), { milledTotalKg: grainKg }, 'miller-u', 'Miller')
+    return parent
+  }
 
-    await completeTask(String(milling!._id), { milledTotalKg: 60 }, 'miller-u', 'Miller')
-
+  it('milling only 60kg of the 108kg grain needed spawns a 44-unit child', async () => {
+    const org = 'ms-milling'
+    // grainNeeded = 100 × (2 − 0.92) = 108kg → survived round(100 × 60/108) = 56 → short 44.
+    const parent = await milledJob(org, 'SH-30', 'PO-MM', 60)
     const child = await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })
     expect(child).not.toBeNull()
-    expect(child!.get('targetUnits')).toBe(45)                             // 100 − round(100 × 55.2/100)
+    expect(child!.get('targetUnits')).toBe(44)
     const p = await ProductionJob.findById(parent._id)
-    expect(p!.get('makeupSpawnedUnits')).toBe(45)
+    expect(p!.get('makeupSpawnedUnits')).toBe(44)
+  })
+
+  it('milling the FULL grain target spawns nothing (no phantom yield-rounding shortfall)', async () => {
+    const org = 'ms-milling-full'
+    // Loading exactly the 108kg grain the app asks for = full flour target → no makeup.
+    const parent = await milledJob(org, 'SH-31', 'PO-MF', 108)
+    expect(await ProductionJob.countDocuments({ orgId: org, parentJobId: parent._id })).toBe(0)
+    const p = await ProductionJob.findById(parent._id)
+    expect(p!.get('makeupSpawnedUnits') || 0).toBe(0)
   })
 })
