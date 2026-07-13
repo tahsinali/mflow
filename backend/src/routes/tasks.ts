@@ -8,7 +8,6 @@ import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask, evaluateBlend } from '../services/availability'
 import { recordCompletionVariance } from '../services/completionVariance'
-import { startOfWeekIST } from '../services/poExpiry'
 
 // Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
 // reconciled against target on completion (under/over variance alarm).
@@ -163,12 +162,16 @@ router.get('/my', requireAuth, async (req, res) => {
 // to fix a run either. Restricting to the run makes "reopen the sieve run" reopen the run (case A).
 const SIEVER_NON_RUN_STEPS = new Set(['siever_sieve_setup', 'siever_log_choker', 'siever_clean_sieve_post_run'])
 
+const COMPLETED_WINDOW_DAYS = 15
+
 router.get('/reopenable', requireAuth, async (req, res) => {
   const { orgId, uid } = res.locals
-  // Scope the Completed section: only tasks finished THIS WEEK (Sunday reset, matching the short-id
-  // reset — keeps codes unambiguous and the list bounded) whose job's PO is still OPEN. A job that has
-  // shipped (dispatched → PO auto-closes) or been cancelled (PO closed short) drops off.
-  const done = await Task.find({ orgId, assignedTo: uid, status: 'done', completedAt: { $gte: startOfWeekIST() } })
+  // Scope the Completed section: tasks this worker finished in the last COMPLETED_WINDOW_DAYS days.
+  // (Was a weekly Sunday reset "matching the short-id reset" — but short codes no longer reset weekly,
+  // so that cutoff was obsolete.) Jobs whose PO has since shipped/closed are KEPT (view-only, not
+  // reopenable) so the worker still sees what they did.
+  const windowStart = new Date(Date.now() - COMPLETED_WINDOW_DAYS * 864e5)
+  const done = await Task.find({ orgId, assignedTo: uid, status: 'done', completedAt: { $gte: windowStart } })
     .populate('jobId').sort({ completedAt: -1 })
   const out = []
   for (const t of done) {
@@ -177,15 +180,11 @@ router.get('/reopenable', requireAuth, async (req, res) => {
     if (SIEVER_NON_RUN_STEPS.has(t.taskType)) continue   // only the Sieve Run is siever-reopenable
     const jobStatus = job.status ?? ''
     const inFlight = ['pending', 'in_progress'].includes(jobStatus)
-    // A completed-but-not-yet-shipped job's PO is still open, so keep its terminal steps visible for
-    // orientation: the Pack card AND the QC Gate (which runs after Pack marks the job completed). Once
-    // the job dispatches (PO closes), they drop out — the "open POs only" scope. Neither is reopenable.
     const terminalCompleted = jobStatus === 'completed' && (t.taskType === 'packer_box_and_carton' || t.taskType === 'qm_qc_gate_2')
-    if (!inFlight && !terminalCompleted) continue
-    // Keep every completed step of an in-flight job in the Completed section (orientation — the worker
-    // sees what they've already done), even once its next step has begun. Only the ones whose downstream
-    // hasn't started yet are actually reopenable; the rest (and the terminal pack step) show a disabled
-    // Reopen button. Reopening after a dependent started would break the chain, so it's blocked.
+    // Every completed step this worker did stays in the Completed section for orientation — including
+    // steps on jobs whose PO has since shipped/closed. Reopen is only OFFERED (canReopen) when it's
+    // still safe: the job is in-flight, it's not a terminal step, and no downstream task has started
+    // yet (reopening after a dependent started, or on a shipped/closed job, would break the chain).
     let canReopen = false
     if (inFlight && !terminalCompleted) {
       const started = await Task.exists({

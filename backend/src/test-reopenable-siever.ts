@@ -31,15 +31,16 @@ describe('GET /api/tasks/reopenable — siever sequence', () => {
   })
 })
 
-// Completed section is scoped to OPEN POs (job not yet shipped) AND tasks finished THIS week.
+// Completed section shows a worker's steps from the last 15 days, INCLUDING jobs whose PO has since
+// shipped/closed (view-only) — the weekly + open-PO-only scope was relaxed.
 const packer = (org: string) => ({ roles: ['packer'], orgId: org })
 const donePack = (orgId: string, jobId: any, completedAt: Date) =>
   Task.create({ orgId, jobId, taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 23, status: 'done', assignedTo: 'u-packer', completedAt })
 
-describe('GET /api/tasks/reopenable — open-PO + this-week scope', () => {
+describe('GET /api/tasks/reopenable — 15-day window, includes shipped/closed jobs', () => {
   beforeAll(async () => { await connectDB() })
 
-  it("keeps a completed job's terminal Pack card (PO open), drops a dispatched job's (PO closed)", async () => {
+  it("keeps a dispatched (closed-PO) job's card too, view-only", async () => {
     const org = await makeOrg()
     const openJob = await makeJob(org, { status: 'completed', grainVariety: 'ragi' })
     const shippedJob = await makeJob(org, { status: 'dispatched', grainVariety: 'ragi' })
@@ -47,20 +48,24 @@ describe('GET /api/tasks/reopenable — open-PO + this-week scope', () => {
     const shippedCard = await donePack(org, shippedJob._id, new Date())
 
     const res = await as(packer(org)).get('/api/tasks/reopenable')
-    const ids = (res.body as any[]).map(t => String(t._id))
-    expect(ids).toContain(String(openCard._id))         // completed → PO open → shown
-    expect(ids).not.toContain(String(shippedCard._id))  // dispatched → PO closed → hidden
+    const body = res.body as any[]
+    const ids = body.map(t => String(t._id))
+    expect(ids).toContain(String(openCard._id))       // completed → shown
+    expect(ids).toContain(String(shippedCard._id))    // dispatched → now shown too
+    expect(body.find(t => String(t._id) === String(shippedCard._id))?.canReopen).toBe(false) // but not reopenable
   })
 
-  it('excludes tasks completed before this week', async () => {
+  it('includes last week (within 15 days) but excludes older than 15 days', async () => {
     const org = await makeOrg()
     const job = await makeJob(org, { status: 'completed', grainVariety: 'ragi' })
-    const oldCard = await donePack(org, job._id, new Date(Date.now() - 8 * 24 * 60 * 60 * 1000)) // last week
-    const newCard = await donePack(org, job._id, new Date())
+    const lastWeek = await donePack(org, job._id, new Date(Date.now() - 8 * 864e5))  // 8 days ago → within window
+    const old = await donePack(org, job._id, new Date(Date.now() - 20 * 864e5))       // 20 days ago → outside
+    const fresh = await donePack(org, job._id, new Date())
 
     const res = await as(packer(org)).get('/api/tasks/reopenable')
     const ids = (res.body as any[]).map(t => String(t._id))
-    expect(ids).toContain(String(newCard._id))      // this week → shown
-    expect(ids).not.toContain(String(oldCard._id))  // before this week → hidden
+    expect(ids).toContain(String(fresh._id))
+    expect(ids).toContain(String(lastWeek._id))   // 8 days ago → now shown (was hidden by weekly reset)
+    expect(ids).not.toContain(String(old._id))    // 20 days ago → outside 15-day window
   })
 })
