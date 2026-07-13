@@ -72,6 +72,32 @@ const SKILL_GATE_LABEL: Record<string, string> = {
   packer_box_and_carton: 'Cartoning',
 }
 
+// The quantity actually recorded when a step was completed — shown on completed cards so a worker sees
+// HOW MUCH they did, not just the target. Units for packing steps, kg for milling/sieving; pull-based
+// steps (QC, inspection) carry no quantity → null (nothing shown).
+function doneSummary(task: Task): string | null {
+  const cd = (task.completionData || {}) as Record<string, unknown>
+  const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : null }
+  const units = (x: number) => `${x.toLocaleString()} units`
+  switch (task.taskType) {
+    case 'packer_code_all_pouches': { const t = n(cd.total); return t ? `${units(t)} coded` : null }
+    case 'packer_apply_labels': { const t = n(cd.total); return t ? `${units(t)} labelled` : null }
+    case 'packer_fill_pouches': { const t = n(cd.total); return t ? `${units(t)} filled` : null }
+    case 'packer_seal_pouches': { const t = n(cd.total); return t ? `${units(t)} sealed` : null }
+    case 'packer_box_and_carton': {
+      const f = n(cd.filledUnits) ?? n(task.jobId?.packedUnits)
+      const c = n(cd.cartonCount) ?? n(task.jobId?.cartonCount)
+      const parts: string[] = []
+      if (f) parts.push(`${units(f)} packed`)
+      if (c) parts.push(`${c} carton${c === 1 ? '' : 's'}`)
+      return parts.length ? parts.join(' · ') : null
+    }
+    case 'miller_milling': { const k = n(cd.milledTotalKg) ?? n(task.jobId?.milledTotalKg); return k ? `${Math.round(k)} kg milled` : null }
+    case 'siever_sieve_run': { const k = n(cd.sievedKg) ?? n(cd.flourKg); return k ? `${Math.round(k)} kg sieved` : null }
+    default: return null
+  }
+}
+
 // `onComplete` runs after a task is completed (callers may animate the card away). `onStart` runs
 // after a task is *started* — it must be a plain refetch, NOT the completion animation. When omitted
 // it falls back to `onComplete` (fine for the non-merged queue, where onComplete is just a refetch).
@@ -309,6 +335,9 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
                   )
                 })()}
               </span>
+              {(() => { const d = doneSummary(task); return d ? (
+                <p className="text-sm mt-0.5"><span className="text-gray-500">Done</span> <b className="text-gray-900">{d}</b></p>
+              ) : null })()}
               {task.completedAt && (
                 <p className="text-[11px] text-gray-500 mt-0.5">Completed {fmtDateTime(task.completedAt)}</p>
               )}
