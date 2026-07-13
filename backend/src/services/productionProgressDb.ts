@@ -28,6 +28,36 @@ async function shippedUnitsByJobMap(orgId: string, jobIds: any[]): Promise<Map<s
   return m
 }
 
+// Makeup children re-produce a short line's shortfall; each hangs off its short job via parentJobId
+// and can chain (child → grandchild → …). Their PRODUCTION (milled/sieved/packed/shipped) and
+// dispatches belong to the ORIGINAL line, but their TARGETS must not be added (the demand is the
+// line's, counted once). buildChildrenIndex maps parent → direct children; subtreeIds returns every
+// descendant id of a root line-job, inclusive of the root.
+function buildChildrenIndex(jobs: Array<{ _id: any; parentJobId?: any }>): Map<string, string[]> {
+  const idx = new Map<string, string[]>()
+  for (const j of jobs) {
+    const p = (j as any).parentJobId ? String((j as any).parentJobId) : null
+    if (!p) continue
+    const arr = idx.get(p)
+    if (arr) arr.push(String(j._id))
+    else idx.set(p, [String(j._id)])
+  }
+  return idx
+}
+function subtreeIds(rootId: string, childrenByParent: Map<string, string[]>): string[] {
+  const out: string[] = []
+  const stack = [rootId]
+  const seen = new Set<string>()
+  while (stack.length) {
+    const id = stack.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+    for (const c of (childrenByParent.get(id) ?? [])) stack.push(c)
+  }
+  return out
+}
+
 export async function computeThroughput24h(orgId: string, now: Date): Promise<ThroughputTile[]> {
   // Window = [start of yesterday 00:00 IST, now] — always covers the full prior day plus
   // today-so-far, so it never reads zero in the morning (today empty) or the evening
@@ -111,53 +141,63 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
   // The committed demand of OPEN sales orders (PoDraft status review/created), keyed to the
   // job each ORDER LINE points at — regardless of that job's own status (an SO stays open
   // until its last job is done, so completed/dispatched lines still count and read as packed).
-  // We read po.lines, NOT createdJobIds: createdJobIds also holds makeup/child jobs
-  // (parentJobId set) that re-produce part of an existing line, which would double-count the
-  // target — the same source the per-SO cards use, so the two views agree.
-  const openSos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] } }).select('lines').lean()
+  // TARGET comes from the line jobs only (createdJobIds also holds makeup children, whose targets
+  // would double-count the demand). PRODUCTION, though, must roll up the whole makeup subtree:
+  // a short line's shortfall is re-produced (and dispatched) by child jobs, so their milled/
+  // sieved/packed/shipped belong to the original line — otherwise a made-up line reads as barely
+  // started even after most of it shipped.
+  const openSos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] } }).select('lines createdJobIds').lean()
   // jobId → its owning SO, so a product's SO count is DISTINCT sales orders, not job lines.
   const soByJob = new Map<string, string>()
-  const jobIdSet = new Set<string>()
+  const lineJobIds = new Set<string>()   // roots — carry target
+  const allJobIds = new Set<string>()     // roots + makeup children — carry production
   for (const p of openSos as any[]) {
     for (const l of (p.lines ?? [])) {
       if (!l.jobId) continue
       const jid = String(l.jobId)
-      jobIdSet.add(jid)
+      lineJobIds.add(jid)
+      allJobIds.add(jid)
       if (!soByJob.has(jid)) soByJob.set(jid, String(p._id))
     }
+    for (const id of (p.createdJobIds ?? [])) if (id) allJobIds.add(String(id))
   }
-  const jobIds = [...jobIdSet]
-  const jobs = await ProductionJob.find({ _id: { $in: jobIds } })
-    .select('grainVariety product clientSku targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
-  const subLots = await SubLot.find({ jobId: { $in: jobIds } }).select('jobId kg').lean()
+  const jobs = await ProductionJob.find({ _id: { $in: [...allJobIds] } })
+    .select('grainVariety product clientSku targetUnits packSizeGrams milledTotalKg packedTotalKg parentJobId').lean()
+  const jobById = new Map(jobs.map(j => [String(j._id), j]))
+  const childrenByParent = buildChildrenIndex(jobs)
+  const subLots = await SubLot.find({ jobId: { $in: [...allJobIds] } }).select('jobId kg').lean()
   const sievedByJob = new Map<string, number>()
   for (const sl of subLots) {
     const k = String((sl as any).jobId)
     sievedByJob.set(k, (sievedByJob.get(k) ?? 0) + ((sl as any).kg ?? 0))
   }
-  const shippedByJob = await shippedUnitsByJobMap(orgId, jobIds)
+  const shippedByJob = await shippedUnitsByJobMap(orgId, [...allJobIds])
 
   const byVariety = new Map<string, ProductRollup>()
   const soSetByKey = new Map<string, Set<string>>()
-  for (const j of jobs) {
+  const keyOf = (j: any) => String(j.grainVariety || j.product || j.clientSku || 'unknown')
+  const nameOf = (j: any) => String(j.product || j.grainVariety || j.clientSku || 'Unknown')
+  for (const rootId of lineJobIds) {
+    const j = jobById.get(rootId)
+    if (!j) continue
     // group milled items by variety (one bar per grain — you mill it once); non-milled
     // items (spices/repack, no variety) keep their own identity via product/SKU
-    const key = String((j as any).grainVariety || (j as any).product || (j as any).clientSku || 'unknown')
-    const displayName = String((j as any).product || (j as any).grainVariety || (j as any).clientSku || 'Unknown')
-    const packG = Number((j as any).packSizeGrams ?? 0)
-    const fill = computeJobFillKg(
-      { targetUnits: (j as any).targetUnits ?? 0, packSizeGrams: packG, milledTotalKg: (j as any).milledTotalKg ?? 0, packedTotalKg: (j as any).packedTotalKg ?? 0 },
-      sievedByJob.get(String(j._id)) ?? 0,
-      ((shippedByJob.get(String(j._id)) ?? 0) * packG) / 1000,
-    )
-    const row = byVariety.get(key) ?? { product: displayName, targetKg: 0, milledKg: 0, sievedKg: 0, packedKg: 0, shippedKg: 0, openSoCount: 0 }
-    row.targetKg += fill.targetKg
-    row.milledKg += fill.milledKg
-    row.sievedKg += fill.sievedKg
-    row.packedKg += fill.packedKg
-    row.shippedKg += fill.shippedKg
+    const key = keyOf(j)
+    const row = byVariety.get(key) ?? { product: nameOf(j), targetKg: 0, milledKg: 0, sievedKg: 0, packedKg: 0, shippedKg: 0, openSoCount: 0 }
+    // target: the line job's own demand, once
+    row.targetKg += ((Number((j as any).targetUnits) || 0) * (Number((j as any).packSizeGrams) || 0)) / 1000
+    // production: this line job + its whole makeup subtree
+    for (const id of subtreeIds(rootId, childrenByParent)) {
+      const cj: any = jobById.get(id)
+      if (!cj) continue
+      const cPackG = Number(cj.packSizeGrams) || 0
+      row.milledKg += Number(cj.milledTotalKg) || 0
+      row.sievedKg += sievedByJob.get(id) ?? 0
+      row.packedKg += Number(cj.packedTotalKg) || 0
+      row.shippedKg += ((shippedByJob.get(id) ?? 0) * cPackG) / 1000
+    }
     byVariety.set(key, row)
-    const soId = soByJob.get(String(j._id))
+    const soId = soByJob.get(rootId)
     if (soId) {
       const set = soSetByKey.get(key) ?? new Set<string>()
       set.add(soId)
@@ -182,11 +222,17 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
     dispatchTargetDate: { $gte: lo, $lte: hi },
   }).sort({ dispatchTargetDate: 1 }).lean()
 
-  // gather jobs referenced by all lines, + their sieved totals
-  const jobIds = pos.flatMap(po => ((po as any).lines ?? []).map((l: any) => l.jobId).filter(Boolean))
+  // gather jobs referenced by all lines AND their makeup children (createdJobIds), + sieved totals.
+  // Lines carry target; the makeup subtree adds production so a line made up by child jobs shows
+  // its true fill instead of just the original job's.
+  const jobIds = [...new Set(pos.flatMap(po => [
+    ...((po as any).lines ?? []).map((l: any) => l.jobId),
+    ...((po as any).createdJobIds ?? []),
+  ]).filter(Boolean).map(String))]
   const jobs = await ProductionJob.find({ _id: { $in: jobIds } })
-    .select('targetUnits packSizeGrams milledTotalKg packedTotalKg').lean()
+    .select('targetUnits packSizeGrams milledTotalKg packedTotalKg parentJobId').lean()
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
+  const childrenByParent = buildChildrenIndex(jobs)
   const subLots = await SubLot.find({ jobId: { $in: jobIds } }).select('jobId kg').lean()
   const sievedByJob = new Map<string, number>()
   for (const sl of subLots) {
@@ -200,20 +246,27 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
     const dd: Date | null = (po as any).dispatchTargetDate ?? null
     let requiredUnits = 0, shippedUnits = 0
     const lines: OrderLine[] = ((po as any).lines ?? []).map((l: any) => {
-      const job = l.jobId ? jobById.get(String(l.jobId)) : undefined
+      const rootId = l.jobId ? String(l.jobId) : null
+      const job = rootId ? jobById.get(rootId) : undefined
       const packG = Number(l.packSizeGrams ?? (job as any)?.packSizeGrams ?? 0)
       const reqUnits = Number(l.qty ?? 0)
-      const shipUnits = job ? (shippedByJob.get(String((job as any)._id)) ?? 0) : 0
+      // roll production over the line job + its makeup subtree; target stays the line's demand
       const fill = computeJobFillKg(
-        {
-          targetUnits: reqUnits,
-          packSizeGrams: packG,
-          milledTotalKg: (job as any)?.milledTotalKg ?? 0,
-          packedTotalKg: (job as any)?.packedTotalKg ?? 0,
-        },
-        job ? (sievedByJob.get(String((job as any)._id)) ?? 0) : 0,
-        (shipUnits * packG) / 1000,
+        { targetUnits: reqUnits, packSizeGrams: packG, milledTotalKg: 0, packedTotalKg: 0 },
+        0, 0,
       )
+      let shipUnits = 0
+      if (rootId) for (const id of subtreeIds(rootId, childrenByParent)) {
+        const cj: any = jobById.get(id)
+        if (!cj) continue
+        const cPackG = Number(cj.packSizeGrams) || packG
+        fill.milledKg += Number(cj.milledTotalKg) || 0
+        fill.sievedKg += sievedByJob.get(id) ?? 0
+        fill.packedKg += Number(cj.packedTotalKg) || 0
+        const su = shippedByJob.get(id) ?? 0
+        fill.shippedKg += (su * cPackG) / 1000
+        shipUnits += su
+      }
       requiredUnits += reqUnits
       shippedUnits += shipUnits
       return { product: skuName(l.productLabel, l.clientSku, Number(l.packSizeGrams ?? 0)), ...fill }
