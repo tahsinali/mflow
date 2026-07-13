@@ -77,7 +77,9 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   // at 0 so a missing/lagging pool never blocks the siever). For an edit, discount the row's old kg.
   const editingOldKg = editing && editing !== 'new' ? lotKg(lots.find(l => l._id === editing) ?? ({} as SubLot)) : 0
   const availableKg = milledKg > 0 ? Math.max(0, milledKg - (sievedKg - editingOldKg)) : Infinity
-  const wouldExceed = valid && Number(kg) > availableKg + 0.01
+  // Compare at whole-kg resolution (the resolution we display), and only block when STRICTLY above —
+  // entering exactly the milled amount is allowed. Avoids "only 2627 milled, reduce" when you typed 2627.
+  const wouldExceed = valid && Math.round(Number(kg)) > Math.round(availableKg)
 
   const save = async () => {
     if (!valid || wouldExceed) return
