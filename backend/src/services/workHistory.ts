@@ -11,12 +11,15 @@ export interface WorkHistoryRow {
   jobId: string
   taskType: string
   taskLabel: string
+  taskStatus: string          // in_progress | done | expired | cancelled | held
+  when: string | null         // completedAt for done tasks, else startedAt — the activity time
   completedAt: string | null
   durationMinutes: number | null
   jobShortId: string | null
   product: string | null
   grainVariety: string | null
   poNumbers: string[]
+  targetDispatch: string | null
   producedLabel: string | null
   producedQty: number | null
   producedUnit: 'kg' | 'units' | null
@@ -80,22 +83,24 @@ function poNumbersOf(job: any): string[] {
 const DISPATCHED_STATES = new Set(['dispatched', 'completed'])
 
 export async function computeWorkHistory(orgId: string, f: WorkHistoryFilters): Promise<WorkHistoryRow[]> {
-  const q: Record<string, unknown> = { orgId, assignedTo: f.userId, status: 'done' }
-  if (f.from || f.to) {
-    const range: Record<string, Date> = {}
-    if (f.from) range.$gte = f.from
-    if (f.to) range.$lt = f.to
-    q.completedAt = range
+  // Any task this worker claimed and progressed — done ones (their finished work) plus in-progress /
+  // expired / cancelled / held so the status column shows the full picture. (locked/ready have no
+  // owner, so they never match assignedTo anyway.) Date range is applied on the activity time (`when`
+  // = completedAt for done, else startedAt) in JS, since in-progress tasks have no completedAt.
+  const q: Record<string, unknown> = {
+    orgId, assignedTo: f.userId,
+    status: { $in: ['in_progress', 'done', 'expired', 'cancelled', 'held'] },
   }
   const tasks = await Task.find(q)
-    .select('taskType completedAt durationMinutes completionData jobId assignedTo')
-    .sort({ completedAt: -1 })
+    .select('taskType status completedAt startedAt durationMinutes completionData jobId assignedTo')
     .limit(2000)
     .lean()
+  const whenOf = (t: any): Date | null => t.completedAt ?? t.startedAt ?? null
+  const from = f.from ?? null, to = f.to ?? null
 
   const jobIds = [...new Set(tasks.map((t) => String((t as any).jobId)).filter(Boolean))]
   const jobs = await ProductionJob.find({ _id: { $in: jobIds } })
-    .select('shortId product grainVariety status poNumber sourceAllocations packedUnits milledTotalKg')
+    .select('shortId product grainVariety status poNumber sourceAllocations packedUnits milledTotalKg deliveryDeadline')
     .lean()
   const jobById = new Map(jobs.map((j) => [String(j._id), j]))
 
@@ -114,6 +119,12 @@ export async function computeWorkHistory(orgId: string, f: WorkHistoryFilters): 
     if (shortF && !(shortId ?? '').toLowerCase().includes(shortF)) continue
     if (prodF && !(product ?? '').toLowerCase().includes(prodF)) continue
 
+    // date-range filter on the activity time
+    const when = whenOf(t)
+    if ((from || to) && !when) continue
+    if (from && when && when < from) continue
+    if (to && when && when >= to) continue
+
     const p = produced(t, job)
     const status = (job?.status as string | undefined) ?? 'unknown'
     rows.push({
@@ -121,12 +132,15 @@ export async function computeWorkHistory(orgId: string, f: WorkHistoryFilters): 
       jobId: String(t.jobId),
       taskType: t.taskType,
       taskLabel: taskLabel(t.taskType),
+      taskStatus: (t.status as string) ?? 'unknown',
+      when: when ? new Date(when).toISOString() : null,
       completedAt: t.completedAt ? new Date(t.completedAt).toISOString() : null,
       durationMinutes: typeof t.durationMinutes === 'number' ? t.durationMinutes : null,
       jobShortId: shortId,
       product,
       grainVariety: (job?.grainVariety as string | undefined) ?? null,
       poNumbers: pos,
+      targetDispatch: job?.deliveryDeadline ? new Date(job.deliveryDeadline).toISOString() : null,
       producedLabel: p.label,
       producedQty: p.qty,
       producedUnit: p.unit,
@@ -134,5 +148,6 @@ export async function computeWorkHistory(orgId: string, f: WorkHistoryFilters): 
       goodsDispatched: DISPATCHED_STATES.has(status),
     })
   }
+  rows.sort((a, b) => (b.when ? Date.parse(b.when) : 0) - (a.when ? Date.parse(a.when) : 0))
   return rows
 }

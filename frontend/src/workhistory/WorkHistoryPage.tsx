@@ -5,9 +5,9 @@ import { apiGet } from '../api/client'
 interface UserRow { uid: string; displayName: string; roles: string[]; isActive: boolean }
 interface WorkRow {
   taskId: string; jobId: string; taskType: string; taskLabel: string
-  completedAt: string | null; durationMinutes: number | null
+  taskStatus: string; when: string | null; completedAt: string | null; durationMinutes: number | null
   jobShortId: string | null; product: string | null; grainVariety: string | null
-  poNumbers: string[]; producedLabel: string | null; producedQty: number | null; producedUnit: string | null
+  poNumbers: string[]; targetDispatch: string | null; producedLabel: string | null; producedQty: number | null; producedUnit: string | null
   goodsStatus: string; goodsDispatched: boolean
 }
 
@@ -26,6 +26,13 @@ const fmtDateTime = (iso: string | null) => {
   const d = new Date(iso)
   if (isNaN(d.getTime())) return '—'
   return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+}
+// numerals-only Indian date (DD/MM/YYYY), IST, no time
+const fmtDate = (iso: string | null) => {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return '—'
+  return d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
 function rangeFor(preset: Preset, fromInput: string, toInput: string): { from?: string; to?: string } {
@@ -46,6 +53,13 @@ const STATUS_CHIP: Record<string, string> = {
   dispatched: 'bg-green-100 text-green-700', cancelled: 'bg-gray-100 text-gray-400 line-through',
   expired: 'bg-gray-100 text-gray-400', held: 'bg-red-100 text-red-700',
 }
+// task status → chip + label (done reads as "Completed")
+const TASK_STATUS_CHIP: Record<string, string> = {
+  in_progress: 'bg-amber-100 text-amber-700', done: 'bg-green-100 text-green-700',
+  expired: 'bg-gray-100 text-gray-400', cancelled: 'bg-gray-100 text-gray-400 line-through',
+  held: 'bg-red-100 text-red-700',
+}
+const taskStatusLabel = (s: string) => (s === 'done' ? 'Completed' : s.replace(/_/g, ' '))
 
 export default function WorkHistoryPage() {
   const [users, setUsers] = useState<UserRow[]>([])
@@ -112,7 +126,7 @@ export default function WorkHistoryPage() {
         <h1 className="text-lg font-semibold text-gray-900">Work History</h1>
         <a href="/tasks" className="text-sm text-blue-600">← Back</a>
       </div>
-      <p className="text-xs text-gray-500 -mt-2">Completed tasks by worker — what they made, when, and where the goods ended up.</p>
+      <p className="text-xs text-gray-500 -mt-2">Tasks by worker — what they made, when, the task's status, and where the goods ended up.</p>
 
       {/* User combobox */}
       <div ref={boxRef} className="relative max-w-sm">
@@ -187,7 +201,7 @@ export default function WorkHistoryPage() {
       ) : loading ? (
         <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-gray-400 py-8 text-center">No completed work for this worker in the selected range/filters.</p>
+        <p className="text-sm text-gray-400 py-8 text-center">No work for this worker in the selected range/filters.</p>
       ) : (
         <>
           <div className="text-xs text-gray-500">
@@ -205,7 +219,9 @@ export default function WorkHistoryPage() {
                   <th className="px-3 py-2 font-medium">Date / Time</th>
                   <th className="px-3 py-2 font-medium">PO</th>
                   <th className="px-3 py-2 font-medium">Job</th>
+                  <th className="px-3 py-2 font-medium">Target dispatch</th>
                   <th className="px-3 py-2 font-medium">Task</th>
+                  <th className="px-3 py-2 font-medium">Task status</th>
                   <th className="px-3 py-2 font-medium">Produced</th>
                   <th className="px-3 py-2 font-medium">Goods status</th>
                 </tr>
@@ -213,13 +229,19 @@ export default function WorkHistoryPage() {
               <tbody>
                 {rows.map(r => (
                   <tr key={r.taskId} className="border-b border-gray-50 last:border-0">
-                    <td className="px-3 py-2 whitespace-nowrap text-gray-600">{fmtDateTime(r.completedAt)}</td>
+                    <td className="px-3 py-2 whitespace-nowrap text-gray-600">{fmtDateTime(r.when)}</td>
                     <td className="px-3 py-2 text-gray-700">{r.poNumbers.length ? r.poNumbers.join(', ') : '—'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       <span className="font-mono text-gray-800">{r.jobShortId ?? '—'}</span>
                       {r.product && <span className="text-gray-400 block text-[11px]">{r.product}</span>}
                     </td>
+                    <td className="px-3 py-2 whitespace-nowrap text-gray-600">{fmtDate(r.targetDispatch)}</td>
                     <td className="px-3 py-2 text-gray-700">{r.taskLabel}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <span className={`text-[11px] px-2 py-0.5 rounded-full capitalize ${TASK_STATUS_CHIP[r.taskStatus] ?? 'bg-gray-100 text-gray-500'}`}>
+                        {taskStatusLabel(r.taskStatus)}
+                      </span>
+                    </td>
                     <td className="px-3 py-2 text-gray-800">{r.producedLabel ?? '—'}</td>
                     <td className="px-3 py-2 whitespace-nowrap">
                       <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATUS_CHIP[r.goodsStatus] ?? 'bg-gray-100 text-gray-500'}`}>
