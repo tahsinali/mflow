@@ -164,18 +164,19 @@ export default function TaskQueue() {
   const matchesProduct = (t: Task) => !productFilter || t.jobId?.product === productFilter
 
   // ---- dispatch-date focus ----
-  // Bucket each task by its dispatch date (deliveryDeadline) to the IST calendar day. Key = YYYY-MM-DD
-  // so options sort chronologically; label renders numerals-only DD/MM/YYYY.
+  // A native calendar picker (not a dropdown of every date — that grows unbounded over time). We
+  // bucket each task by its dispatch date (deliveryDeadline) to the IST calendar day; the picker's
+  // value is a YYYY-MM-DD day key, and we clamp its min/max to the range actually present in the
+  // queue so it can't roam into empty months.
   const istDayKey = (iso?: string) => {
     if (!iso) return ''
     const d = new Date(iso)
     if (isNaN(d.getTime())) return ''
     return new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
   }
-  const fmtDispatchDay = (key: string) => { const [y, m, d] = key.split('-'); return `${d}/${m}/${y}` }
   const dispatchDaySet = new Set<string>()
   for (const t of [...tasks, ...reopenable]) { const k = istDayKey(t.jobId?.deliveryDeadline); if (k) dispatchDaySet.add(k) }
-  const dispatchDays = [...dispatchDaySet].sort()  // chronological, soonest first
+  const dispatchDays = [...dispatchDaySet].sort()  // chronological, for the ≥2 gate + min/max clamp
   const matchesDispatch = (t: Task) => !dispatchFilter || istDayKey(t.jobId?.deliveryDeadline) === dispatchFilter
 
   const matches = (t: Task) => matchesClient(t) && matchesProduct(t) && matchesDispatch(t)
@@ -293,11 +294,22 @@ export default function TaskQueue() {
               </select>
             )}
             {dispatchDays.length >= 2 && (
-              <select value={dispatchFilter} onChange={e => setDispatchFilter(e.target.value)}
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
-                <option value="">All dispatch dates</option>
-                {dispatchDays.map(k => <option key={k} value={k}>{fmtDispatchDay(k)}</option>)}
-              </select>
+              <label className="flex items-center gap-1 text-xs text-gray-500">
+                <span className="hidden sm:inline">Dispatch</span>
+                <input
+                  type="date"
+                  value={dispatchFilter}
+                  min={dispatchDays[0]}
+                  max={dispatchDays[dispatchDays.length - 1]}
+                  onChange={e => setDispatchFilter(e.target.value)}
+                  aria-label="Filter by dispatch date"
+                  className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white text-gray-700"
+                />
+                {dispatchFilter && (
+                  <button onClick={() => setDispatchFilter('')} aria-label="Clear dispatch date"
+                    className="text-gray-400 hover:text-gray-600 px-1 leading-none">✕</button>
+                )}
+              </label>
             )}
           </div>
         </div>
