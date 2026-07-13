@@ -3,6 +3,8 @@ import mongoose from 'mongoose'
 import MillRun from '../models/MillRun'
 import Equipment from '../models/Equipment'
 import ProductionJob from '../models/ProductionJob'
+import SubLot from '../models/SubLot'
+import Task from '../models/Task'
 import Organization from '../models/Organization'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth, hasRole } from '../middleware/auth'
@@ -38,6 +40,37 @@ router.get('/', requireAuth, async (req, res) => {
   if (!isId(jobId)) return res.status(400).json({ error: 'missing_jobId' })
   const runs = await MillRun.find({ orgId: res.locals.orgId, jobId }).sort({ createdAt: 1 })
   res.json(runs)
+})
+
+// Sieve-run pool for a variety: grain milled vs flour sieved, across that variety's ACTIVE jobs (in
+// production — completed/dispatched excluded so finished cycles don't inflate it). The Sieve Run card
+// polls this so `milledKg − sievedKg` = flour milled but not yet sieved = the live ceiling on how much
+// more the siever can log. Milling & sieving overlap, so it rises as the miller loads. One sieve run
+// per variety at a time (per ops), so the variety scope is unambiguous — no per-run attribution needed.
+router.get('/pool', requireAuth, async (req, res) => {
+  const orgId = res.locals.orgId
+  const variety = String(req.query.variety ?? '').trim()
+  if (!variety) return res.json({ milledKg: 0, sievedKg: 0 })
+  // The current milling/sieving BATCH = variety jobs whose Sieve Run isn't done yet. Excludes finished
+  // cycles (already sieved, now in packing) whose grain would otherwise inflate the ceiling.
+  const activeJobs = await ProductionJob.find({ orgId, grainVariety: variety, status: { $in: ['pending', 'in_progress'] } })
+    .select('_id').lean()
+  const activeIds = activeJobs.map(j => j._id)
+  if (!activeIds.length) return res.json({ milledKg: 0, sievedKg: 0 })
+  const doneSieve = new Set(
+    (await Task.find({ orgId, jobId: { $in: activeIds }, taskType: 'siever_sieve_run', status: 'done' }).select('jobId').lean())
+      .map(t => String(t.jobId)),
+  )
+  const jobIds = activeIds.filter(id => !doneSieve.has(String(id)))
+  if (!jobIds.length) return res.json({ milledKg: 0, sievedKg: 0 })
+  const runs = await MillRun.find({ orgId, jobId: { $in: jobIds } }).select('hopperLoads').lean()
+  const milledKg = runs.reduce(
+    (s, r) => s + ((r.hopperLoads as Array<{ kg?: number }> | undefined) ?? []).reduce((a, l) => a + (Number(l.kg) || 0), 0),
+    0,
+  )
+  const lots = await SubLot.find({ orgId, jobId: { $in: jobIds } }).select('kg').lean()
+  const sievedKg = lots.reduce((s, l) => s + (Number(l.kg) || 0), 0)
+  res.json({ milledKg, sievedKg })
 })
 
 // Pull a machine into a job (miller only)

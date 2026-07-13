@@ -9,13 +9,16 @@ test('workflow selection', () => {
   assert.strictEqual(workflowFor('repack'), repackWorkflow)
 })
 
-test('flour sieve-prep merged into one Sieve Setup; sample print+photo merged into one step', () => {
+test('flour sieve setup folded into Sieve Run; sample print+photo merged into one step', () => {
   const types = flourWorkflow.map(t => t.taskType)
-  // The two pre-run sieve steps were folded into Sieve Setup (clicks-saving pass).
+  // All sieve prep folds into the single Sieve Run card now: confirm-mesh, pre-run-clean, AND the
+  // Sieve Setup step itself (mesh grade + integrity + pre-clean live on the run card).
   assert.ok(!types.includes('siever_confirm_mesh_fitted'), 'confirm-mesh task should be merged away')
   assert.ok(!types.includes('siever_clean_sieve_pre_run'), 'pre-run-clean task should be merged away')
+  assert.ok(!types.includes('siever_sieve_setup'), 'sieve setup folded into the sieve run card')
   const run = flourWorkflow.find(t => t.taskType === 'siever_sieve_run')!
-  assert.deepEqual(run.dependsOn, ['siever_sieve_setup'], 'sieve run now depends directly on sieve setup')
+  assert.deepEqual(run.dependsOn, ['qm_grain_inspection'], 'sieve run inherits setup gating (grain inspection)')
+  assert.equal(run.startsAfter, 'miller_milling', 'sieve run starts once milling begins (parallel)')
   // W1: Log Choker folded into Sieve Run — the moisture gate follows the run directly now.
   assert.ok(!types.includes('siever_log_choker'), 'log-choker task should be folded into sieve run')
   const moisture = flourWorkflow.find(t => t.taskType === 'qm_flour_moisture_test')!

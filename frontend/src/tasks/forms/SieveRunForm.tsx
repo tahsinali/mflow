@@ -2,9 +2,14 @@ import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
 import { apiGet, apiPost, apiPatch, apiDelete, apiErrorMessage } from '../../api/client'
 import ChecklistField from '../fields/ChecklistField'
+import ChoiceSelect from '../fields/ChoiceSelect'
+import PassFailToggle from '../fields/PassFailToggle'
 
-// #1: the post-run sieve clean is folded into this card as checkboxes — it's no longer a separate task.
-const CLEAN_ITEMS = ['Sieve body wiped down', 'Mesh brushed clean', 'Collection tray cleared']
+// One-card sieve run: Sieve Setup (mesh grade + integrity + pre-run clean) is folded in on top, then
+// the sieved sub-lots, choker, and post-run clean. All facts still recorded individually in
+// completionData for the HACCP record.
+const PRE_CLEAN_ITEMS = ['Sieve body wiped down', 'Mesh brushed clean', 'Collection tray cleared']
+const POST_CLEAN_ITEMS = ['Sieve body wiped down', 'Mesh brushed clean', 'Collection tray cleared']
 
 interface SubLot {
   _id: string
@@ -31,11 +36,18 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')  // surfaces save/delete failures instead of swallowing them
-  // W1: choker (byproduct) output is logged on the run card now (the separate Log Choker task was folded in).
+  // Folded-in Sieve Setup fields (mesh grade + integrity + pre-run clean).
+  const [meshGrade, setMeshGrade] = useState('40')
+  const [integrity, setIntegrity] = useState<'pass' | 'fail' | 'not_tested'>('pass')
+  const [preClean, setPreClean] = useState<Record<string, boolean>>({})
+  // Choker (byproduct) output — logged on the run card (W1). Non-blocking: empty is treated as 0.
   const [chokerKg, setChokerKg] = useState<number | ''>('')
-  // #1: post-run sieve clean, folded in from the (now removed) standalone clean card.
-  const [cleanChecks, setCleanChecks] = useState<Record<string, boolean>>({})
+  // Post-run sieve clean, folded in.
+  const [postClean, setPostClean] = useState<Record<string, boolean>>({})
   const [skipClean, setSkipClean] = useState(false)
+  // Live milling pool for this variety (grain milled vs sieved) — the ceiling on how much can be sieved.
+  // Milling & sieving overlap, so this ticks up as the miller loads; polled every 15s.
+  const [milledKg, setMilledKg] = useState(0)
 
   const loadLots = () => { if (jobId) apiGet<SubLot[]>(`/sublots?jobId=${jobId}`).then(setLots).catch(() => {}) }
   useEffect(() => {
@@ -45,12 +57,30 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey, jobId])
 
+  // Poll the live grain-milled ceiling for this variety's current batch.
+  useEffect(() => {
+    if (!productKey) return
+    let on = true
+    const fetch = () => apiGet<{ milledKg: number }>(`/mill-runs/pool?variety=${encodeURIComponent(productKey)}`)
+      .then(p => { if (on) setMilledKg(Number(p.milledKg) || 0) }).catch(() => {})
+    fetch()
+    const id = setInterval(fetch, 15000)
+    return () => { on = false; clearInterval(id) }
+  }, [productKey])
+
   const startAdd = () => { setEditing('new'); setKg(''); setQuality('normal'); setNotes(''); setErr('') }
   const startEdit = (l: SubLot) => { setEditing(l._id); setKg(Math.round(lotKg(l)) || ''); setQuality(l.quality); setNotes(l.notes); setErr('') }
   const valid = kg !== '' && Number(kg) > 0
 
+  const sievedKg = lots.reduce((s, l) => s + lotKg(l), 0)
+  // Ceiling: sieved can't exceed grain milled (only enforced once we have a milling figure; fail-open
+  // at 0 so a missing/lagging pool never blocks the siever). For an edit, discount the row's old kg.
+  const editingOldKg = editing && editing !== 'new' ? lotKg(lots.find(l => l._id === editing) ?? ({} as SubLot)) : 0
+  const availableKg = milledKg > 0 ? Math.max(0, milledKg - (sievedKg - editingOldKg)) : Infinity
+  const wouldExceed = valid && Number(kg) > availableKg + 0.01
+
   const save = async () => {
-    if (!valid) return
+    if (!valid || wouldExceed) return
     setBusy(true); setErr('')
     try {
       const body = { kg: Number(kg), quality, notes: notes.trim() }
@@ -66,35 +96,64 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
     try { await apiDelete(`/sublots/${id}`); loadLots() } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(false) }
   }
 
-  const sievedKg = lots.reduce((s, l) => s + lotKg(l), 0)
-  // Consolidated run: measure against the pooled "to sieve now" total, not just the lead job's qty.
+  // Sieved-vs-order target (the job's finished-flour goal). Consolidated run → pooled target.
   const targetKg = targetOverride ?? task.jobId?.qty
   const target = typeof targetKg === 'number' ? targetKg : null
   const overTarget = target !== null && sievedKg > target
   const barPct = target && target > 0 ? Math.min(100, (sievedKg / target) * 100) : 0
 
-  // On complete, sanity-check sieved flour vs the job's finished-flour target — warn (don't block)
-  // if they differ by more than 5%, so the siever double-checks drum counts before finishing.
-  const cleanReady = skipClean || CLEAN_ITEMS.every(i => cleanChecks[i])
+  const preCleanReady = PRE_CLEAN_ITEMS.every(i => preClean[i])
+  const postCleanReady = skipClean || POST_CLEAN_ITEMS.every(i => postClean[i])
+  const canComplete = preCleanReady && postCleanReady && editing === null
+
   const handleComplete = () => {
-    if (chokerKg === '' || !cleanReady) return
+    if (!canComplete) return
     if (target && target > 0 && kgPerDrum > 0) {
       const diffPct = Math.abs(sievedKg - target) / target * 100
       if (diffPct > 5 && !window.confirm(
         `Sieved flour ≈ ${sievedKg.toFixed(0)} kg but the job target is ${target.toFixed(0)} kg (${diffPct.toFixed(0)}% off). ` +
-        `Please double-check the drum counts before completing.\n\nComplete anyway?`)) return
+        `Please double-check the sub-lots before completing.\n\nComplete anyway?`)) return
     }
     onSubmit({
-      subLotCount: lots.length, sievedKg, chokerKg: Number(chokerKg), flourKg: sievedKg,
+      // folded-in setup
+      meshGrade, integrity, preRunClean: { checks: preClean },
+      // sieve run
+      subLotCount: lots.length, sievedKg, chokerKg: chokerKg === '' ? 0 : Number(chokerKg), flourKg: sievedKg,
       postRunClean: skipClean
         ? { skipped: true, reason: 'Same variety continuing — no clean needed' }
-        : { checks: cleanChecks },
+        : { checks: postClean },
       method: 'sieve_run_form',
     })
   }
 
   return (
     <div className="space-y-3 mt-2">
+      {/* ── Sieve Setup (folded in) ── */}
+      <div className="border border-gray-200 rounded-lg p-3 space-y-3">
+        <p className="text-xs font-semibold text-gray-500">Ready the sieve</p>
+        <ChoiceSelect label="Required mesh grade" value={meshGrade} options={['23', '28', '40', '120']} onChange={setMeshGrade} />
+        <div>
+          <p className="text-xs text-gray-600 mb-1">Mesh integrity — inspect for tears</p>
+          <PassFailToggle value={integrity} onChange={setIntegrity} passLabel="✓ Intact" failLabel="✕ Torn" />
+        </div>
+        <div>
+          <p className="text-xs text-gray-600 mb-1">Pre-run clean</p>
+          <ChecklistField items={PRE_CLEAN_ITEMS} checked={preClean} onChange={setPreClean} />
+        </div>
+      </div>
+
+      {/* ── Live milled ceiling ── */}
+      {milledKg > 0 && (
+        <div className="bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 text-xs text-amber-900">
+          <div className="flex justify-between">
+            <span>Milled so far <b>{Math.round(milledKg)} kg</b></span>
+            <span><b>{Math.round(Math.max(0, milledKg - sievedKg))} kg</b> left to sieve</span>
+          </div>
+          <p className="text-[11px] text-amber-700 mt-0.5">Can’t sieve more than has been milled — updates live as the miller loads.</p>
+        </div>
+      )}
+
+      {/* ── Sieved vs order target ── */}
       {target && kgPerDrum > 0 ? (
         <div className="bg-white rounded-lg p-3 shadow-sm">
           <div className="flex justify-between text-xs text-gray-600 mb-1">
@@ -143,6 +202,9 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
               onChange={e => setKg(e.target.value === '' ? '' : Number(e.target.value))}
               className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           </label>
+          {wouldExceed && (
+            <p className="text-[11px] text-red-600">Only {Math.round(availableKg)} kg has been milled and is left to sieve — reduce the amount.</p>
+          )}
           <div>
             <p className="text-xs text-gray-600 mb-1">Flour quality</p>
             <div className="grid grid-cols-3 gap-2">
@@ -159,7 +221,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
             </label>
           )}
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={save} disabled={busy || !valid} className="bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">{busy ? 'Saving…' : 'Save sub-lot'}</button>
+            <button onClick={save} disabled={busy || !valid || wouldExceed} className="bg-blue-600 text-white rounded-lg py-2 text-sm disabled:opacity-50">{busy ? 'Saving…' : 'Save sub-lot'}</button>
             <button onClick={() => setEditing(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
           </div>
         </div>
@@ -167,7 +229,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
 
       {editing === null && (
         <div className="border border-gray-200 rounded-lg p-3 space-y-1">
-          <label className="block text-xs text-gray-600">Choker / byproduct collected (kg)
+          <label className="block text-xs text-gray-600">Choker / byproduct collected (kg) — optional
             <input type="number" step="0.1" min="0" value={chokerKg}
               onChange={e => setChokerKg(e.target.value === '' ? '' : Number(e.target.value))}
               placeholder="0 if none" className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
@@ -180,8 +242,8 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
         <div className="border border-gray-200 rounded-lg p-3 space-y-2">
           <p className="text-xs font-medium text-gray-500">Post-run sieve clean</p>
           {skipClean
-            ? <p className="text-[11px] text-gray-500">Skipped — same variety sieves next; the next Sieve Setup pre-clean re-verifies.</p>
-            : <ChecklistField items={CLEAN_ITEMS} checked={cleanChecks} onChange={setCleanChecks} />}
+            ? <p className="text-[11px] text-gray-500">Skipped — same variety sieves next; the next Sieve Run pre-clean re-verifies.</p>
+            : <ChecklistField items={POST_CLEAN_ITEMS} checked={postClean} onChange={setPostClean} />}
           <label className="flex items-center gap-2 text-xs text-gray-600">
             <input type="checkbox" checked={skipClean} onChange={e => setSkipClean(e.target.checked)} />
             No clean needed (same variety sieves next)
@@ -190,12 +252,12 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
       )}
 
       <button onClick={handleComplete}
-        disabled={loading || editing !== null || chokerKg === '' || !cleanReady}
+        disabled={loading || !canComplete}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Sieve Run'}
       </button>
-      {editing === null && chokerKg === '' && <p className="text-[11px] text-amber-600">Enter choker kg (0 if none) to complete.</p>}
-      {editing === null && chokerKg !== '' && !cleanReady && <p className="text-[11px] text-amber-600">Confirm the post-run clean (or tick “no clean needed”) to complete.</p>}
+      {editing === null && !preCleanReady && <p className="text-[11px] text-amber-600">Complete the pre-run clean to finish.</p>}
+      {editing === null && preCleanReady && !postCleanReady && <p className="text-[11px] text-amber-600">Confirm the post-run clean (or tick “no clean needed”) to complete.</p>}
     </div>
   )
 }

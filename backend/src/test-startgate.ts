@@ -8,7 +8,7 @@ import { createTasksForJob, completeTask, startTask } from './services/taskEngin
 // Sieving must stay LOCKED until milling STARTS (startsAfter gate), even after grain inspection is done.
 const ORG = 'millstory-bangalore'
 
-test('sieve setup stays locked until milling starts (start-gate)', async () => {
+test('sieve run stays locked until milling starts (start-gate)', async () => {
   await connectDB()
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour (startgate test)', productCategory: 'flour', qty: 10, unit: 'kg',
@@ -17,9 +17,10 @@ test('sieve setup stays locked until milling starts (start-gate)', async () => {
   })
   await createTasksForJob(job._id.toString(), ORG, 'flour')
 
-  const sieve = () => Task.findOne({ jobId: job._id, taskType: 'siever_sieve_setup' })
-  assert.equal((await sieve())!.get('startsAfter'), 'miller_milling', 'sieve setup carries the start-gate')
-  assert.equal((await sieve())!.get('status'), 'locked', 'sieve setup starts locked')
+  // Sieve Setup is folded into the Sieve Run card now, so the Sieve Run carries the start-gate.
+  const sieve = () => Task.findOne({ jobId: job._id, taskType: 'siever_sieve_run' })
+  assert.equal((await sieve())!.get('startsAfter'), 'miller_milling', 'sieve run carries the start-gate')
+  assert.equal((await sieve())!.get('status'), 'locked', 'sieve run starts locked')
 
   // Complete grain inspection (not a gating task) -> milling unlocks, but sieving must NOT (milling not started).
   const gi = await Task.findOne({ jobId: job._id, taskType: 'qm_grain_inspection' })
@@ -28,9 +29,9 @@ test('sieve setup stays locked until milling starts (start-gate)', async () => {
 
   const mill = await Task.findOne({ jobId: job._id, taskType: 'miller_milling' })
   assert.equal(mill!.get('status'), 'ready', 'milling is ready after grain inspection')
-  assert.equal((await sieve())!.get('status'), 'locked', 'sieve setup STILL locked — milling not started yet')
+  assert.equal((await sieve())!.get('status'), 'locked', 'sieve run STILL locked — milling not started yet')
 
   // Start milling -> start-gate fires -> sieving unlocks.
   await startTask(mill!._id.toString(), 'u2', 'U2', ORG)
-  assert.equal((await sieve())!.get('status'), 'ready', 'sieve setup unlocks once milling starts')
+  assert.equal((await sieve())!.get('status'), 'ready', 'sieve run unlocks once milling starts')
 })

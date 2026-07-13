@@ -26,17 +26,15 @@ export const flourWorkflow: TaskTemplate[] = [
   // It does NOT wait for milling to finish, but it stays hidden until milling *starts* (startsAfter),
   // so the siever doesn't pick up a variety with nothing yet to sieve. Milled-vs-sieved variance is
   // reconciled afterward by the ops manager, not gated here.
-  // Sieve Setup combines mesh-grade selection, mesh-integrity check, and the pre-run clean into one
-  // card (all three facts still recorded in completionData) — they're one physical "ready the sieve"
-  // act done back-to-back by the same siever, so the separate confirm-mesh + pre-run-clean tasks were
-  // merged in to cut clicks. Post-run clean stays its own task (it follows the run).
-  { taskType: 'siever_sieve_setup', roleRequired: 'siever', sequence: 10, dependsOn: ['qm_grain_inspection'], startsAfter: 'miller_milling', displayName: 'Sieve Setup', stage: 'sieving' },
-  // W1: the Sieve Run card also captures choker (byproduct) output — the separate Log Choker task was
-  // folded in. It was the same siever tapping done back-to-back with no gate between, so it was one
-  // physical act split across two cards. Sieved-flour kg still comes from the sub-lots logged during
-  // the run; choker kg is now entered on the run card. (In-flight jobs created before this keep their
-  // own siever_log_choker task — its form + handler + consolidation entry stay registered.)
-  { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['siever_sieve_setup'], displayName: 'Sieve Run', stage: 'sieving' },
+  // Sieve Setup (mesh-grade + mesh-integrity + pre-run clean) is folded INTO the Sieve Run card — one
+  // physical "ready the sieve then sieve" act by the same siever, so it's a single card (mesh/integrity/
+  // pre-clean/sieved sub-lots/choker/post-clean all recorded in the run's completionData). No separate
+  // setup task on new jobs; the run inherits setup's gating (qm_grain_inspection + startsAfter milling).
+  // (In-flight jobs created before this keep their own siever_sieve_setup task — SieveSetupForm + handler
+  // stay registered.)
+  // The Sieve Run card also captures choker (byproduct) output (W1 fold) and the post-run clean.
+  // Sieved-flour kg comes from the sub-lots logged during the run.
+  { taskType: 'siever_sieve_run', roleRequired: 'siever', sequence: 13, dependsOn: ['qm_grain_inspection'], startsAfter: 'miller_milling', displayName: 'Sieve Run', stage: 'sieving' },
   // Intermediate Goods QC is the sieving-track LEAF: it clears the moisture CCP (flags this run's
   // sub-lots QC-passed) and feeds the shared intermediate-flour pool that packing draws from — nothing
   // in the graph depends on it. Post-Run Sieve Clean is no longer a separate card; its cleaning checks
