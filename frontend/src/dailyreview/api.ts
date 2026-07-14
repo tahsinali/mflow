@@ -33,3 +33,9 @@ export interface DailyReviewPayload {
 export function fetchDailyReview(): Promise<DailyReviewPayload> {
   return apiGet<DailyReviewPayload>('/daily-review')
 }
+
+// Throughput tiles for an arbitrary [from, to) window — powers the section's range selector.
+export function fetchThroughput(from: Date, to: Date): Promise<{ tiles: ThroughputTile[] }> {
+  const qs = `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`
+  return apiGet<{ tiles: ThroughputTile[] }>(`/daily-review/throughput?${qs}`)
+}

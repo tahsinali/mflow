@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import type { DailyReviewPayload } from '../api'
+import type { DailyReviewPayload, ThroughputTile } from '../api'
+import { fetchThroughput } from '../api'
 import { StageFillBar, SHIPPED_COLOR } from '../components/StageFillBar'
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -125,6 +126,100 @@ function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['t
             ))
           )}
         </div>
+      )}
+    </>
+  )
+}
+
+// ── throughput window selector ────────────────────────────────────────────────
+
+const PRESETS: { key: string; label: string; hours: number }[] = [
+  { key: '1h',  label: '1 hour',   hours: 1 },
+  { key: '6h',  label: '6 hours',  hours: 6 },
+  { key: '24h', label: '24 hours', hours: 24 },
+  { key: '3d',  label: '3 days',   hours: 72 },
+  { key: '7d',  label: '7 days',   hours: 168 },
+]
+
+// datetime-local value ("YYYY-MM-DDTHH:mm") from a Date, in the browser's local zone
+function toLocalInput(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+const fmtStamp = (d: Date) =>
+  d.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+// The initial payload already carries a rolling last-24h window, so the '24h' preset renders it
+// without a round-trip; any other choice fetches /daily-review/throughput for that [from, to).
+function ThroughputSection({ initialTiles }: { initialTiles: ThroughputTile[] }) {
+  const [tiles, setTiles] = useState<ThroughputTile[]>(initialTiles)
+  const [rangeKey, setRangeKey] = useState('24h')
+  const [rangeLabel, setRangeLabel] = useState('last 24 hours')
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [showCustom, setShowCustom] = useState(false)
+  const [from, setFrom] = useState(() => toLocalInput(new Date(Date.now() - 24 * 3600_000)))
+  const [to, setTo] = useState(() => toLocalInput(new Date()))
+
+  const load = async (f: Date, t: Date, label: string, key: string) => {
+    setLoading(true); setErr(null)
+    try {
+      const r = await fetchThroughput(f, t)
+      setTiles(r.tiles); setRangeKey(key); setRangeLabel(label)
+    } catch { setErr("Couldn't load that range.") }
+    finally { setLoading(false) }
+  }
+
+  const pickPreset = (p: typeof PRESETS[number]) => {
+    setShowCustom(false)
+    if (p.key === '24h') { setTiles(initialTiles); setRangeKey('24h'); setRangeLabel('last 24 hours'); setErr(null); return }
+    const t = new Date(); const f = new Date(t.getTime() - p.hours * 3600_000)
+    load(f, t, `last ${p.label}`, p.key)
+  }
+
+  const applyCustom = () => {
+    const f = new Date(from); const t = new Date(to)
+    if (isNaN(f.getTime()) || isNaN(t.getTime()) || t <= f) { setErr('Pick a valid range — end must be after start.'); return }
+    load(f, t, `${fmtStamp(f)} → ${fmtStamp(t)}`, 'custom')
+  }
+
+  const pill = (active: boolean): React.CSSProperties => ({
+    border: `1px solid ${active ? 'var(--dr-accent)' : 'var(--dr-line)'}`,
+    background: active ? 'var(--dr-accent)' : 'var(--dr-card)',
+    color: active ? '#fff' : 'var(--dr-ink)',
+    borderRadius: '999px', padding: '4px 12px', fontSize: '12px', fontWeight: 600, cursor: 'pointer',
+  })
+
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', margin: '0 0 10px' }}>
+        <span style={{ fontSize: '11.5px', color: 'var(--dr-muted)', marginRight: '2px' }}>Throughput ·</span>
+        {PRESETS.map(p => (
+          <button key={p.key} onClick={() => pickPreset(p)} style={pill(rangeKey === p.key && !showCustom)}>{p.label}</button>
+        ))}
+        <button onClick={() => setShowCustom(s => !s)} style={pill(rangeKey === 'custom' || showCustom)}>Custom…</button>
+        {loading && <span style={{ fontSize: '11.5px', color: 'var(--dr-muted)' }}>loading…</span>}
+      </div>
+
+      {showCustom && (
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', margin: '0 0 10px', fontSize: '12px', color: 'var(--dr-muted)' }}>
+          <label>From <input type="datetime-local" value={from} max={to} onChange={e => setFrom(e.target.value)}
+            style={{ border: '1px solid var(--dr-line)', borderRadius: '8px', padding: '4px 8px', font: 'inherit', background: 'var(--dr-card)', color: 'var(--dr-ink)' }} /></label>
+          <label>To <input type="datetime-local" value={to} onChange={e => setTo(e.target.value)}
+            style={{ border: '1px solid var(--dr-line)', borderRadius: '8px', padding: '4px 8px', font: 'inherit', background: 'var(--dr-card)', color: 'var(--dr-ink)' }} /></label>
+          <button onClick={applyCustom} style={pill(false)}>Apply</button>
+        </div>
+      )}
+
+      <div style={{ fontSize: '11.5px', color: 'var(--dr-muted)', margin: '0 0 10px' }}>
+        Showing <b>{rangeLabel}</b> · delta vs the equal span before it
+      </div>
+      {err && <p style={{ color: 'var(--dr-red)', fontSize: '12.5px', marginBottom: '10px' }}>{err}</p>}
+
+      {tiles.length > 0 ? (
+        <ThroughputTiles tiles={tiles} />
+      ) : (
+        <p style={{ color: 'var(--dr-muted)', fontSize: '13px', marginBottom: '14px' }}>No throughput data in this window.</p>
       )}
     </>
   )
@@ -287,18 +382,8 @@ export function ProductionProgress({
 
   return (
     <section>
-      {/* throughput tiles */}
-      <div style={{ fontSize: '11.5px', color: 'var(--dr-muted)', margin: '0 0 10px' }}>
-        Throughput · <b>since 12 AM yesterday</b>
-      </div>
-
-      {production.throughput24h.length > 0 ? (
-        <ThroughputTiles tiles={production.throughput24h} />
-      ) : (
-        <p style={{ color: 'var(--dr-muted)', fontSize: '13px', marginBottom: '14px' }}>
-          No throughput data yet.
-        </p>
-      )}
+      {/* throughput tiles with a selectable time window */}
+      <ThroughputSection initialTiles={production.throughput24h} />
 
       {/* SO carousel card */}
       <div

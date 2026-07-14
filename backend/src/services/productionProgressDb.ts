@@ -6,7 +6,6 @@ import SubLot from '../models/SubLot'
 import PoDraft from '../models/PoDraft'
 import type { ThroughputTile, ProductRollup, OrderCard, OrderLine } from './dailyReview'
 import { computeJobFillKg, soCode, bucketByDispatch, skuName } from './productionProgress'
-import { startOfIstDay } from './fgValueReport'
 
 const H = 3600 * 1000
 
@@ -66,11 +65,14 @@ export function subtreeIds(rootId: string, childrenByParent: Map<string, string[
   return out
 }
 
+// Rolling last-24h window — the daily-review payload default + the range selector's default preset.
 export async function computeThroughput24h(orgId: string, now: Date): Promise<ThroughputTile[]> {
-  // Window = [start of yesterday 00:00 IST, now] — always covers the full prior day plus
-  // today-so-far, so it never reads zero in the morning (today empty) or the evening
-  // (a rolling-24h would have dropped yesterday's shift). Delta compares the equal-length
-  // span immediately before curFrom.
+  return computeThroughput(orgId, new Date(now.getTime() - 24 * H), now)
+}
+
+export async function computeThroughput(orgId: string, from: Date, to: Date): Promise<ThroughputTile[]> {
+  // Counts ACTUAL production events over an arbitrary [from, to) window. Delta compares the
+  // equal-length span immediately before `from`.
   //
   // Throughput = ACTUAL production events (grain loaded, flour sieved, pouches coded/packed,
   // units dispatched) timestamped by when they happened — NOT the planned target of "done"
@@ -78,10 +80,10 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
   // logged instead of waiting for a whole task/run to be marked done, and (2) it avoids the
   // double-count where one physical mill/sieve run fans out to many per-SKU sibling tasks that
   // each carry the job's planned qty — summing those `volume`s wildly overstated throughput.
-  const curFrom = new Date(startOfIstDay(now).getTime() - DAY)
-  const prevFrom = new Date(curFrom.getTime() - (now.getTime() - curFrom.getTime()))
-  const inCur = (d?: Date | null) => !!d && d >= curFrom && d < now
-  const inPrev = (d?: Date | null) => !!d && d >= prevFrom && d < curFrom
+  const span = to.getTime() - from.getTime()
+  const prevFrom = new Date(from.getTime() - span)
+  const inCur = (d?: Date | null) => !!d && d >= from && d < to
+  const inPrev = (d?: Date | null) => !!d && d >= prevFrom && d < from
   const tiles: ThroughputTile[] = []
   // stage → (jobId → this-window qty), so each tile can drill into WHICH jobs made up its number.
   const perJob = new Map<string, Map<string, number>>()
@@ -93,7 +95,7 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
 
   // milled — kg of grain actually put through the mill, by hopper-load time
   {
-    const runs = await MillRun.find({ orgId, 'hopperLoads.at': { $gte: prevFrom, $lt: now } })
+    const runs = await MillRun.find({ orgId, 'hopperLoads.at': { $gte: prevFrom, $lt: to } })
       .select('hopperLoads jobId').lean()
     let cur = 0, prev = 0
     const curRuns = new Set<string>()
@@ -110,7 +112,7 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
 
   // sieved — kg of flour actually logged into sub-lots, by creation time
   {
-    const lots = await SubLot.find({ orgId, createdAt: { $gte: prevFrom, $lt: now } })
+    const lots = await SubLot.find({ orgId, createdAt: { $gte: prevFrom, $lt: to } })
       .select('kg jobId createdAt').lean()
     let cur = 0, prev = 0
     const curJobs = new Set<string>()
@@ -125,7 +127,7 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
 
   // batch_coded / labeled / packed — units actually logged via incremental pack tallies, by entry time
   for (const [stage, taskType] of [['batch_coded', 'packer_code_all_pouches'], ['labeled', 'packer_apply_labels'], ['packed', 'packer_box_and_carton']] as const) {
-    const tallies = await PackTally.find({ orgId, taskType, createdAt: { $gte: prevFrom, $lt: now } })
+    const tallies = await PackTally.find({ orgId, taskType, createdAt: { $gte: prevFrom, $lt: to } })
       .select('count jobId createdAt').lean()
     let cur = 0, prev = 0
     const curJobs = new Set<string>()
@@ -139,7 +141,7 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
   }
 
   // dispatched — units on dispatched challans, by dispatch time (already event-based)
-  const challans = await Challan.find({ orgId, status: 'dispatched', dispatchedAt: { $gte: prevFrom, $lt: now } })
+  const challans = await Challan.find({ orgId, status: 'dispatched', dispatchedAt: { $gte: prevFrom, $lt: to } })
     .select('dispatchedAt lines').lean()
   let dCur = 0, dPrev = 0, dCount = 0
   for (const ch of challans) {
