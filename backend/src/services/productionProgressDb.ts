@@ -237,9 +237,10 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
     // group milled items by variety (one bar per grain — you mill it once); non-milled
     // items (spices/repack, no variety) keep their own identity via product/SKU
     const key = keyOf(j)
-    const row = byVariety.get(key) ?? { product: nameOf(j), targetKg: 0, milledKg: 0, sievedKg: 0, codedKg: 0, labeledKg: 0, packedKg: 0, shippedKg: 0, openSoCount: 0 }
+    const row = byVariety.get(key) ?? { product: nameOf(j), targetKg: 0, milledKg: 0, sievedKg: 0, codedKg: 0, labeledKg: 0, packedKg: 0, shippedKg: 0, openSoCount: 0, targetUnits: 0, codedUnits: 0, labeledUnits: 0 }
     // target: the line job's own demand, once
     row.targetKg += ((Number((j as any).targetUnits) || 0) * (Number((j as any).packSizeGrams) || 0)) / 1000
+    row.targetUnits += Number((j as any).targetUnits) || 0
     // production: this line job + its whole makeup subtree
     for (const id of subtreeIds(rootId, childrenByParent)) {
       const cj: any = jobById.get(id)
@@ -249,6 +250,8 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
       row.sievedKg += sievedByJob.get(id) ?? 0
       row.codedKg += ((codedByJob.get(id) ?? 0) * cPackG) / 1000
       row.labeledKg += ((labeledByJob.get(id) ?? 0) * cPackG) / 1000
+      row.codedUnits += codedByJob.get(id) ?? 0
+      row.labeledUnits += labeledByJob.get(id) ?? 0
       row.packedKg += Number(cj.packedTotalKg) || 0
       row.shippedKg += ((shippedByJob.get(id) ?? 0) * cPackG) / 1000
     }
@@ -313,7 +316,7 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
         { targetUnits: reqUnits, packSizeGrams: packG, milledTotalKg: 0, packedTotalKg: 0 },
         0, 0,
       )
-      let shipUnits = 0
+      let shipUnits = 0, codedUnits = 0, labeledUnits = 0
       if (rootId) for (const id of subtreeIds(rootId, childrenByParent)) {
         const cj: any = jobById.get(id)
         if (!cj) continue
@@ -322,6 +325,8 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
         fill.sievedKg += sievedByJob.get(id) ?? 0
         fill.codedKg += ((codedByJob.get(id) ?? 0) * cPackG) / 1000
         fill.labeledKg += ((labeledByJob.get(id) ?? 0) * cPackG) / 1000
+        codedUnits += codedByJob.get(id) ?? 0
+        labeledUnits += labeledByJob.get(id) ?? 0
         fill.packedKg += Number(cj.packedTotalKg) || 0
         const su = shippedByJob.get(id) ?? 0
         fill.shippedKg += (su * cPackG) / 1000
@@ -329,7 +334,7 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
       }
       requiredUnits += reqUnits
       shippedUnits += shipUnits
-      return { product: skuName(l.productLabel, l.clientSku, Number(l.packSizeGrams ?? 0)), ...fill }
+      return { product: skuName(l.productLabel, l.clientSku, Number(l.packSizeGrams ?? 0)), ...fill, targetUnits: reqUnits, codedUnits, labeledUnits }
     })
     const totals = {
       requiredUnits, shippedUnits,

@@ -142,9 +142,12 @@ interface ProdRowProps {
   labeledKg: number
   packedKg: number
   shippedKg: number
+  targetUnits?: number
+  codedUnits?: number
+  labeledUnits?: number
 }
 
-function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, codedKg, labeledKg, packedKg, shippedKg }: ProdRowProps) {
+function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, codedKg, labeledKg, packedKg, shippedKg, targetUnits, codedUnits, labeledUnits }: ProdRowProps) {
   const safeTarget = targetKg || 1
   const pct = Math.round((packedKg / safeTarget) * 100)
   return (
@@ -175,6 +178,9 @@ function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, codedKg, lab
           labeledKg={labeledKg}
           packedKg={packedKg}
           shippedKg={shippedKg}
+          targetUnits={targetUnits}
+          codedUnits={codedUnits}
+          labeledUnits={labeledUnits}
         />
       </div>
       {/* meta */}
@@ -460,6 +466,9 @@ export function ProductionProgress({
                   labeledKg={row.labeledKg}
                   packedKg={row.packedKg}
                   shippedKg={row.shippedKg}
+                  targetUnits={row.targetUnits}
+                  codedUnits={row.codedUnits}
+                  labeledUnits={row.labeledUnits}
                 />
               ))
             )}
@@ -532,6 +541,9 @@ export function ProductionProgress({
                   labeledKg={line.labeledKg}
                   packedKg={line.packedKg}
                   shippedKg={line.shippedKg}
+                  targetUnits={line.targetUnits}
+                  codedUnits={line.codedUnits}
+                  labeledUnits={line.labeledUnits}
                 />
               ))
             )}

@@ -4,7 +4,7 @@ import { useState } from 'react'
 // Disjoint bands (each stage nests inside the previous): milled ⊇ sieved ⊇ coded ⊇ labeled ⊇ packed ⊇ shipped.
 export const SHIPPED_COLOR = '#0d9488' // teal — "dispatched / out the door"
 
-export function StageFillBar({ targetKg, milledKg, sievedKg, codedKg, labeledKg, packedKg, shippedKg }: { targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number }) {
+export function StageFillBar({ targetKg, milledKg, sievedKg, codedKg, labeledKg, packedKg, shippedKg, targetUnits, codedUnits, labeledUnits }: { targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number; targetUnits?: number; codedUnits?: number; labeledUnits?: number }) {
   const [hover, setHover] = useState(false)
   const t = targetKg || 1
   const mMill = Math.min(milledKg, targetKg)
@@ -21,15 +21,21 @@ export function StageFillBar({ targetKg, milledKg, sievedKg, codedKg, labeledKg,
   const ship = Math.max(0, mShip)         // shipped (dispatched)
   const pct = (v: number) => `${(v / t) * 100}%`
   const p = (v: number) => Math.round((v / t) * 100)
-  // cumulative stage totals — each is the full amount reached at that stage (nested, not a band)
+  // cumulative stage totals — each is the full amount reached at that stage (nested, not a band).
+  // Coded & Labeled are unit-based pack stages, so their tooltip reads in units (pouches/jars),
+  // not kg — the % is identical either way since both scale by pack size. `units` present ⇒ show units.
   const stages = [
     { label: 'Milled', kg: milledKg, color: 'var(--dr-millblue)' },
     { label: 'Sieved', kg: sievedKg, color: 'var(--dr-sievamber)' },
-    { label: 'Coded', kg: codedKg, color: 'var(--dr-purple)' },
-    { label: 'Labeled', kg: labeledKg, color: 'var(--dr-blue)' },
+    { label: 'Coded', kg: codedKg, color: 'var(--dr-purple)', units: codedUnits, target: targetUnits },
+    { label: 'Labeled', kg: labeledKg, color: 'var(--dr-blue)', units: labeledUnits, target: targetUnits },
     { label: 'Packed', kg: packedKg, color: 'var(--dr-green)' },
     { label: 'Shipped', kg: shippedKg, color: SHIPPED_COLOR },
-  ]
+  ] as Array<{ label: string; kg: number; color: string; units?: number; target?: number }>
+  const fmtVal = (s: { kg: number; units?: number; target?: number }) =>
+    s.units != null
+      ? `${Math.round(s.units).toLocaleString()}${s.target ? ` of ${Math.round(s.target).toLocaleString()}` : ''} units`
+      : `${Math.round(s.kg).toLocaleString()} kg`
   return (
     <div
       className="relative h-6"
@@ -57,7 +63,7 @@ export function StageFillBar({ targetKg, milledKg, sievedKg, codedKg, labeledKg,
             <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '2px 0' }}>
               <span style={{ width: 9, height: 9, borderRadius: 2, background: s.color, display: 'inline-block' }} />
               <span style={{ width: 52 }}>{s.label}</span>
-              <b>{Math.round(s.kg).toLocaleString()} kg</b>
+              <b>{fmtVal(s)}</b>
               <span style={{ color: 'var(--dr-muted)' }}>· {p(s.kg)}%</span>
             </div>
           ))}
