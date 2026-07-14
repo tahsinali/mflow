@@ -1,18 +1,22 @@
 import { useState } from 'react'
 
-// Stage-fill bar: Milled → Sieved → Packed → Shipped, left to right.
-// Disjoint bands (each stage nests inside the previous): milled ⊇ sieved ⊇ packed ⊇ shipped.
+// Stage-fill bar: Milled → Sieved → Coded → Labeled → Packed → Shipped, left to right.
+// Disjoint bands (each stage nests inside the previous): milled ⊇ sieved ⊇ coded ⊇ labeled ⊇ packed ⊇ shipped.
 export const SHIPPED_COLOR = '#0d9488' // teal — "dispatched / out the door"
 
-export function StageFillBar({ targetKg, milledKg, sievedKg, packedKg, shippedKg }: { targetKg: number; milledKg: number; sievedKg: number; packedKg: number; shippedKg: number }) {
+export function StageFillBar({ targetKg, milledKg, sievedKg, codedKg, labeledKg, packedKg, shippedKg }: { targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number }) {
   const [hover, setHover] = useState(false)
   const t = targetKg || 1
   const mMill = Math.min(milledKg, targetKg)
   const mSiev = Math.min(sievedKg, targetKg)
+  const mCode = Math.min(codedKg, targetKg)
+  const mLabl = Math.min(labeledKg, targetKg)
   const mPack = Math.min(packedKg, targetKg)
   const mShip = Math.min(shippedKg, targetKg)
   const mill = Math.max(0, mMill - mSiev) // milled, not yet sieved
-  const siev = Math.max(0, mSiev - mPack) // sieved, not yet packed
+  const siev = Math.max(0, mSiev - mCode) // sieved, not yet coded
+  const code = Math.max(0, mCode - mLabl) // coded, not yet labeled
+  const labl = Math.max(0, mLabl - mPack) // labeled, not yet packed
   const pack = Math.max(0, mPack - mShip) // packed, not yet shipped
   const ship = Math.max(0, mShip)         // shipped (dispatched)
   const pct = (v: number) => `${(v / t) * 100}%`
@@ -21,6 +25,8 @@ export function StageFillBar({ targetKg, milledKg, sievedKg, packedKg, shippedKg
   const stages = [
     { label: 'Milled', kg: milledKg, color: 'var(--dr-millblue)' },
     { label: 'Sieved', kg: sievedKg, color: 'var(--dr-sievamber)' },
+    { label: 'Coded', kg: codedKg, color: 'var(--dr-purple)' },
+    { label: 'Labeled', kg: labeledKg, color: 'var(--dr-blue)' },
     { label: 'Packed', kg: packedKg, color: 'var(--dr-green)' },
     { label: 'Shipped', kg: shippedKg, color: SHIPPED_COLOR },
   ]
@@ -33,6 +39,8 @@ export function StageFillBar({ targetKg, milledKg, sievedKg, packedKg, shippedKg
       <div className="flex h-full w-full overflow-hidden rounded-md" style={{ background: 'var(--dr-track)' }}>
         <div style={{ width: pct(mill), background: 'var(--dr-millblue)' }} />
         <div style={{ width: pct(siev), background: 'var(--dr-sievamber)' }} />
+        <div style={{ width: pct(code), background: 'var(--dr-purple)' }} />
+        <div style={{ width: pct(labl), background: 'var(--dr-blue)' }} />
         <div style={{ width: pct(pack), background: 'var(--dr-green)' }} />
         <div style={{ width: pct(ship), background: SHIPPED_COLOR }} />
       </div>

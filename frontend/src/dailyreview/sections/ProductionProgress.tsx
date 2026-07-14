@@ -34,79 +34,94 @@ function fmtDispatch(iso: string): string {
 // ── sub-components ────────────────────────────────────────────────────────────
 
 function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['throughput24h'] }) {
+  // Click a tile to drill into WHICH jobs made up its number (e.g. what got labeled today).
+  const [open, setOpen] = useState<string | null>(null)
+  const active = tiles.find((t) => t.stage === open) ?? null
   return (
-    <div className="dr-tiles">
-      {tiles.map((tile) => {
-        const isUp = tile.deltaPct !== null && tile.deltaPct >= 0
-        const isDown = tile.deltaPct !== null && tile.deltaPct < 0
-        return (
-          <div
-            key={tile.stage}
-            style={{
-              background: 'var(--dr-card)',
-              border: '1px solid var(--dr-line)',
-              borderRadius: '12px',
-              padding: '12px 14px',
-            }}
-          >
-            {/* headline value + unit */}
-            <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1 }}>
-              {Math.round(tile.value).toLocaleString()}
-              <span
+    <>
+      <div className="dr-tiles">
+        {tiles.map((tile) => {
+          const isUp = tile.deltaPct !== null && tile.deltaPct >= 0
+          const isDown = tile.deltaPct !== null && tile.deltaPct < 0
+          const isSel = tile.stage === open
+          const hasDetail = tile.breakdown.length > 0
+          return (
+            <div
+              key={tile.stage}
+              onClick={() => hasDetail && setOpen(isSel ? null : tile.stage)}
+              style={{
+                background: 'var(--dr-card)',
+                border: `1px solid ${isSel ? 'var(--dr-accent)' : 'var(--dr-line)'}`,
+                boxShadow: isSel ? '0 0 0 1px var(--dr-accent)' : 'none',
+                borderRadius: '12px',
+                padding: '12px 14px',
+                cursor: hasDetail ? 'pointer' : 'default',
+              }}
+            >
+              {/* headline value + unit */}
+              <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1 }}>
+                {Math.round(tile.value).toLocaleString()}
+                <span style={{ fontSize: '14px', color: 'var(--dr-muted)', fontWeight: 600, marginLeft: '2px' }}>
+                  {tile.unit}
+                </span>
+              </div>
+              {/* label = stage name */}
+              <div style={{ fontSize: '12.5px', color: 'var(--dr-ink)', marginTop: '4px', fontWeight: 600 }}>
+                {stageName(tile.stage)}
+              </div>
+              {/* count sub-label */}
+              <div style={{ fontSize: '10px', color: '#9aa1ab', marginTop: '2px', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+                {tile.countLabel}
+              </div>
+              {/* delta */}
+              <div
                 style={{
-                  fontSize: '14px',
-                  color: 'var(--dr-muted)',
-                  fontWeight: 600,
-                  marginLeft: '2px',
+                  fontSize: '11.5px', fontWeight: 700, marginTop: '6px', display: 'flex', alignItems: 'center', gap: '4px',
+                  color: isUp ? 'var(--dr-green)' : isDown ? 'var(--dr-red)' : 'var(--dr-muted)',
                 }}
               >
-                {tile.unit}
-              </span>
-            </div>
-            {/* label = stage name */}
-            <div style={{ fontSize: '12.5px', color: 'var(--dr-ink)', marginTop: '4px', fontWeight: 600 }}>
-              {stageName(tile.stage)}
-            </div>
-            {/* count sub-label */}
-            <div
-              style={{
-                fontSize: '10px',
-                color: '#9aa1ab',
-                marginTop: '2px',
-                textTransform: 'uppercase',
-                letterSpacing: '0.3px',
-              }}
-            >
-              {tile.countLabel}
-            </div>
-            {/* delta */}
-            <div
-              style={{
-                fontSize: '11.5px',
-                fontWeight: 700,
-                marginTop: '6px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                color: isUp
-                  ? 'var(--dr-green)'
-                  : isDown
-                    ? 'var(--dr-red)'
-                    : 'var(--dr-muted)',
-              }}
-            >
-              {tile.deltaPct === null ? (
-                <span style={{ fontWeight: 400, color: 'var(--dr-muted)' }}>—</span>
-              ) : (
-                <>
-                  {deltaText(tile.deltaPct)}
-                </>
+                {tile.deltaPct === null ? <span style={{ fontWeight: 400, color: 'var(--dr-muted)' }}>—</span> : deltaText(tile.deltaPct)}
+              </div>
+              {/* drill affordance */}
+              {hasDetail && (
+                <div style={{ fontSize: '9.5px', color: 'var(--dr-accent)', marginTop: '5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+                  {isSel ? '▲ hide' : '▼ what & where'}
+                </div>
               )}
             </div>
+          )
+        })}
+      </div>
+
+      {/* breakdown panel for the selected tile */}
+      {active && (
+        <div style={{ background: 'var(--dr-card)', border: '1px solid var(--dr-line)', borderRadius: '12px', padding: '12px 14px', marginBottom: '14px' }}>
+          <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '8px' }}>
+            {stageName(active.stage)} · {Math.round(active.value).toLocaleString()} {active.unit} — by job
           </div>
-        )
-      })}
-    </div>
+          {active.breakdown.length === 0 ? (
+            <p style={{ color: 'var(--dr-muted)', fontSize: '12.5px' }}>No per-job detail.</p>
+          ) : (
+            active.breakdown.map((b, i) => (
+              <div
+                key={`${b.shortId ?? ''}-${i}`}
+                style={{
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px',
+                  fontSize: '12.5px', padding: '4px 0',
+                  borderTop: i ? '1px solid var(--dr-line)' : 'none',
+                }}
+              >
+                <span style={{ minWidth: 0 }}>
+                  <b style={{ fontFamily: 'ui-monospace, monospace', color: 'var(--dr-ink)' }}>{b.shortId ?? '—'}</b>{' '}
+                  <span style={{ color: 'var(--dr-muted)' }}>{b.label}</span>
+                </span>
+                <b style={{ whiteSpace: 'nowrap' }}>{b.qty.toLocaleString()} {active.unit}</b>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -118,11 +133,13 @@ interface ProdRowProps {
   targetKg: number
   milledKg: number
   sievedKg: number
+  codedKg: number
+  labeledKg: number
   packedKg: number
   shippedKg: number
 }
 
-function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg, shippedKg }: ProdRowProps) {
+function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, codedKg, labeledKg, packedKg, shippedKg }: ProdRowProps) {
   const safeTarget = targetKg || 1
   const pct = Math.round((packedKg / safeTarget) * 100)
   return (
@@ -149,6 +166,8 @@ function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg, sh
           targetKg={targetKg}
           milledKg={milledKg}
           sievedKg={sievedKg}
+          codedKg={codedKg}
+          labeledKg={labeledKg}
           packedKg={packedKg}
           shippedKg={shippedKg}
         />
@@ -169,7 +188,9 @@ function ProdRow({ product, subLabel, targetKg, milledKg, sievedKg, packedKg, sh
 function StageLegend() {
   const items: { color: string; label: string }[] = [
     { color: 'var(--dr-millblue)', label: 'Milled, not sieved' },
-    { color: 'var(--dr-sievamber)', label: 'Sieved, not packed' },
+    { color: 'var(--dr-sievamber)', label: 'Sieved, not coded' },
+    { color: 'var(--dr-purple)', label: 'Coded, not labeled' },
+    { color: 'var(--dr-blue)', label: 'Labeled, not packed' },
     { color: 'var(--dr-green)', label: 'Packed, not shipped' },
     { color: SHIPPED_COLOR, label: 'Shipped (dispatched)' },
     { color: 'var(--dr-track)', label: 'Not started' },
@@ -430,6 +451,8 @@ export function ProductionProgress({
                   targetKg={row.targetKg}
                   milledKg={row.milledKg}
                   sievedKg={row.sievedKg}
+                  codedKg={row.codedKg}
+                  labeledKg={row.labeledKg}
                   packedKg={row.packedKg}
                   shippedKg={row.shippedKg}
                 />
@@ -500,6 +523,8 @@ export function ProductionProgress({
                   targetKg={line.targetKg}
                   milledKg={line.milledKg}
                   sievedKg={line.sievedKg}
+                  codedKg={line.codedKg}
+                  labeledKg={line.labeledKg}
                   packedKg={line.packedKg}
                   shippedKg={line.shippedKg}
                 />

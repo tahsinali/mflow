@@ -26,7 +26,7 @@ test('builds an SO card with per-line fill for an in-window open PO', async () =
   assert.deepEqual(c.poNumbers, ['PO-9'])
   assert.equal(c.bucket, 'future')
   assert.equal(c.lines.length, 1)
-  assert.deepEqual(c.lines[0], { product: 'Sharbati Atta 1kg', targetKg: 200, milledKg: 150, sievedKg: 120, packedKg: 90, shippedKg: 0 })
+  assert.deepEqual(c.lines[0], { product: 'Sharbati Atta 1kg', targetKg: 200, milledKg: 150, sievedKg: 120, codedKg: 0, labeledKg: 0, packedKg: 90, shippedKg: 0 })
   assert.deepEqual(c.totals, { requiredUnits: 200, shippedUnits: 0, requiredKg: 200, shippedKg: 0 })
 })
 

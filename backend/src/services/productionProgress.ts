@@ -24,11 +24,14 @@ export function soCode(clientName: string, dispatchDate: Date): string {
 
 export interface JobFillInput { targetUnits: number; packSizeGrams: number; milledTotalKg: number; packedTotalKg: number }
 
-export function computeJobFillKg(job: JobFillInput, sievedKg: number, shippedKg: number): { targetKg: number; milledKg: number; sievedKg: number; packedKg: number; shippedKg: number } {
+export function computeJobFillKg(job: JobFillInput, sievedKg: number, shippedKg: number): { targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number } {
   return {
     targetKg: (job.targetUnits * job.packSizeGrams) / 1000,
     milledKg: job.milledTotalKg,
     sievedKg,
+    // coded/labeled are unit-based intermediate pack stages; callers add them from pack tallies.
+    codedKg: 0,
+    labeledKg: 0,
     packedKg: job.packedTotalKg,
     shippedKg,
   }

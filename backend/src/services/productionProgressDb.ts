@@ -28,6 +28,14 @@ async function shippedUnitsByJobMap(orgId: string, jobIds: any[]): Promise<Map<s
   return m
 }
 
+// Units logged per job for one pack stage (batch-code / apply-labels), summed across its tallies.
+async function packTallyByJob(orgId: string, jobIds: any[], taskType: string): Promise<Map<string, number>> {
+  const rows = await PackTally.find({ orgId, jobId: { $in: jobIds }, taskType }).select('jobId count').lean()
+  const m = new Map<string, number>()
+  for (const r of rows as any[]) { const k = String(r.jobId); m.set(k, (m.get(k) ?? 0) + (Number(r.count) || 0)) }
+  return m
+}
+
 // Makeup children re-produce a short line's shortfall; each hangs off its short job via parentJobId
 // and can chain (child → grandchild → …). Their PRODUCTION (milled/sieved/packed/shipped) and
 // dispatches belong to the ORIGINAL line, but their TARGETS must not be added (the demand is the
@@ -75,22 +83,29 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
   const inCur = (d?: Date | null) => !!d && d >= curFrom && d < now
   const inPrev = (d?: Date | null) => !!d && d >= prevFrom && d < curFrom
   const tiles: ThroughputTile[] = []
+  // stage → (jobId → this-window qty), so each tile can drill into WHICH jobs made up its number.
+  const perJob = new Map<string, Map<string, number>>()
+  const bump = (stage: string, jobId: unknown, qty: number) => {
+    if (!jobId) return
+    let m = perJob.get(stage); if (!m) { m = new Map(); perJob.set(stage, m) }
+    const k = String(jobId); m.set(k, (m.get(k) ?? 0) + qty)
+  }
 
   // milled — kg of grain actually put through the mill, by hopper-load time
   {
     const runs = await MillRun.find({ orgId, 'hopperLoads.at': { $gte: prevFrom, $lt: now } })
-      .select('hopperLoads').lean()
+      .select('hopperLoads jobId').lean()
     let cur = 0, prev = 0
     const curRuns = new Set<string>()
     for (const r of runs) {
       for (const l of (((r as any).hopperLoads ?? []) as Array<{ kg?: number; at?: Date }>)) {
         const at = l.at ? new Date(l.at) : null
         const kg = Number(l.kg) || 0
-        if (inCur(at)) { cur += kg; curRuns.add(String((r as any)._id)) }
+        if (inCur(at)) { cur += kg; curRuns.add(String((r as any)._id)); bump('milled', (r as any).jobId, kg) }
         else if (inPrev(at)) prev += kg
       }
     }
-    tiles.push({ stage: 'milled', value: cur, unit: 'kg', count: curRuns.size, countLabel: `${curRuns.size} runs`, deltaPct: deltaPct(cur, prev) })
+    tiles.push({ stage: 'milled', value: cur, unit: 'kg', count: curRuns.size, countLabel: `${curRuns.size} runs`, deltaPct: deltaPct(cur, prev), breakdown: [] })
   }
 
   // sieved — kg of flour actually logged into sub-lots, by creation time
@@ -102,10 +117,10 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
     for (const l of lots) {
       const at = (l as any).createdAt as Date
       const kg = Number((l as any).kg) || 0
-      if (inCur(at)) { cur += kg; curJobs.add(String((l as any).jobId)) }
+      if (inCur(at)) { cur += kg; curJobs.add(String((l as any).jobId)); bump('sieved', (l as any).jobId, kg) }
       else if (inPrev(at)) prev += kg
     }
-    tiles.push({ stage: 'sieved', value: cur, unit: 'kg', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev) })
+    tiles.push({ stage: 'sieved', value: cur, unit: 'kg', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev), breakdown: [] })
   }
 
   // batch_coded / labeled / packed — units actually logged via incremental pack tallies, by entry time
@@ -117,10 +132,10 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
     for (const t of tallies) {
       const at = (t as any).createdAt as Date
       const c = Number((t as any).count) || 0
-      if (inCur(at)) { cur += c; curJobs.add(String((t as any).jobId)) }
+      if (inCur(at)) { cur += c; curJobs.add(String((t as any).jobId)); bump(stage, (t as any).jobId, c) }
       else if (inPrev(at)) prev += c
     }
-    tiles.push({ stage, value: cur, unit: 'units', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev) })
+    tiles.push({ stage, value: cur, unit: 'units', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev), breakdown: [] })
   }
 
   // dispatched — units on dispatched challans, by dispatch time (already event-based)
@@ -128,11 +143,38 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
     .select('dispatchedAt lines').lean()
   let dCur = 0, dPrev = 0, dCount = 0
   for (const ch of challans) {
-    const units = ((ch as any).lines ?? []).reduce((s: number, l: any) => s + (l.dispatchedUnits ?? 0), 0)
-    if (inCur((ch as any).dispatchedAt)) { dCur += units; dCount += 1 }
-    else if (inPrev((ch as any).dispatchedAt)) dPrev += units
+    const inC = inCur((ch as any).dispatchedAt), inP = inPrev((ch as any).dispatchedAt)
+    if (!inC && !inP) continue
+    let chUnits = 0
+    for (const l of (((ch as any).lines ?? []) as any[])) {
+      const u = l.dispatchedUnits ?? 0
+      chUnits += u
+      if (inC) bump('dispatched', l.jobId, u)
+    }
+    if (inC) { dCur += chUnits; dCount += 1 } else if (inP) dPrev += chUnits
   }
-  tiles.push({ stage: 'dispatched', value: dCur, unit: 'units', count: dCount, countLabel: `${dCount} shipments`, deltaPct: deltaPct(dCur, dPrev) })
+  tiles.push({ stage: 'dispatched', value: dCur, unit: 'units', count: dCount, countLabel: `${dCount} shipments`, deltaPct: deltaPct(dCur, dPrev), breakdown: [] })
+
+  // Resolve job labels once and attach each tile's contributor breakdown (largest first).
+  const allJobIds = [...new Set([...perJob.values()].flatMap((m) => [...m.keys()]))]
+  const jobs = allJobIds.length
+    ? await ProductionJob.find({ _id: { $in: allJobIds } }).select('shortId product grainVariety clientSku').lean()
+    : []
+  const labelByJob = new Map<string, { label: string; shortId: string | null }>()
+  for (const j of jobs as any[]) {
+    labelByJob.set(String(j._id), { shortId: j.shortId ?? null, label: String(j.product || j.grainVariety || j.clientSku || 'Unknown') })
+  }
+  for (const tile of tiles) {
+    const m = perJob.get(tile.stage)
+    if (!m) continue
+    tile.breakdown = [...m.entries()]
+      .map(([jid, qty]) => {
+        const info = labelByJob.get(jid)
+        return { label: info?.label ?? 'Unknown', shortId: info?.shortId ?? null, qty: tile.unit === 'kg' ? Math.round(qty) : qty }
+      })
+      .filter((b) => b.qty > 0)
+      .sort((a, b) => b.qty - a.qty)
+  }
 
   return tiles
 }
@@ -172,6 +214,8 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
     sievedByJob.set(k, (sievedByJob.get(k) ?? 0) + ((sl as any).kg ?? 0))
   }
   const shippedByJob = await shippedUnitsByJobMap(orgId, [...allJobIds])
+  const codedByJob = await packTallyByJob(orgId, [...allJobIds], 'packer_code_all_pouches')
+  const labeledByJob = await packTallyByJob(orgId, [...allJobIds], 'packer_apply_labels')
 
   const byVariety = new Map<string, ProductRollup>()
   const soSetByKey = new Map<string, Set<string>>()
@@ -183,7 +227,7 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
     // group milled items by variety (one bar per grain — you mill it once); non-milled
     // items (spices/repack, no variety) keep their own identity via product/SKU
     const key = keyOf(j)
-    const row = byVariety.get(key) ?? { product: nameOf(j), targetKg: 0, milledKg: 0, sievedKg: 0, packedKg: 0, shippedKg: 0, openSoCount: 0 }
+    const row = byVariety.get(key) ?? { product: nameOf(j), targetKg: 0, milledKg: 0, sievedKg: 0, codedKg: 0, labeledKg: 0, packedKg: 0, shippedKg: 0, openSoCount: 0 }
     // target: the line job's own demand, once
     row.targetKg += ((Number((j as any).targetUnits) || 0) * (Number((j as any).packSizeGrams) || 0)) / 1000
     // production: this line job + its whole makeup subtree
@@ -193,6 +237,8 @@ export async function computeProductFill(orgId: string): Promise<ProductRollup[]
       const cPackG = Number(cj.packSizeGrams) || 0
       row.milledKg += Number(cj.milledTotalKg) || 0
       row.sievedKg += sievedByJob.get(id) ?? 0
+      row.codedKg += ((codedByJob.get(id) ?? 0) * cPackG) / 1000
+      row.labeledKg += ((labeledByJob.get(id) ?? 0) * cPackG) / 1000
       row.packedKg += Number(cj.packedTotalKg) || 0
       row.shippedKg += ((shippedByJob.get(id) ?? 0) * cPackG) / 1000
     }
@@ -240,6 +286,8 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
     sievedByJob.set(k, (sievedByJob.get(k) ?? 0) + ((sl as any).kg ?? 0))
   }
   const shippedByJob = await shippedUnitsByJobMap(orgId, jobIds)
+  const codedByJob = await packTallyByJob(orgId, jobIds, 'packer_code_all_pouches')
+  const labeledByJob = await packTallyByJob(orgId, jobIds, 'packer_apply_labels')
 
   const cards: OrderCard[] = []
   for (const po of pos) {
@@ -262,6 +310,8 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
         const cPackG = Number(cj.packSizeGrams) || packG
         fill.milledKg += Number(cj.milledTotalKg) || 0
         fill.sievedKg += sievedByJob.get(id) ?? 0
+        fill.codedKg += ((codedByJob.get(id) ?? 0) * cPackG) / 1000
+        fill.labeledKg += ((labeledByJob.get(id) ?? 0) * cPackG) / 1000
         fill.packedKg += Number(cj.packedTotalKg) || 0
         const su = shippedByJob.get(id) ?? 0
         fill.shippedKg += (su * cPackG) / 1000

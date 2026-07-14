@@ -32,7 +32,14 @@ export interface EnrichedLine {
 const kgOf = (l: EnrichedLine) => (l.qty * l.packSizeGrams) / 1000
 
 export function buildOutcome7d(lines: EnrichedLine[], now: Date): OutcomeSection {
-  const classified = lines.map((l) => ({ l, c: classifyLine(l) }))
+  // A line whose due day hasn't ENDED yet is still in flight — not a delivery failure. It only counts
+  // as short/late once its deadline has passed (an already-fully-shipped line stays an on-time win even
+  // early; an expired-PO line stays a failure). `pending` lines are excluded from the rate, the
+  // sparkline and the lagged/"short" list — so e.g. a job due today doesn't read as short mid-day.
+  const dueEnd = (l: EnrichedLine) => startOfIstDay(l.dueDate).getTime() + DAY_MS
+  const classified = lines
+    .map((l) => ({ l, c: classifyLine(l) }))
+    .filter((x) => !(!x.c.onTime && x.c.reason !== 'expired' && now.getTime() < dueEnd(x.l)))
   const total = classified.length
   const onTime = classified.filter((x) => x.c.onTime).length
   const onTimeKg = classified.filter((x) => x.c.onTime).reduce((s, x) => s + kgOf(x.l), 0)
