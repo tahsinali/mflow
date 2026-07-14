@@ -158,13 +158,13 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
   // Resolve job labels once and attach each tile's contributor breakdown (largest first).
   const allJobIds = [...new Set([...perJob.values()].flatMap((m) => [...m.keys()]))]
   const jobs = allJobIds.length
-    ? await ProductionJob.find({ _id: { $in: allJobIds } }).select('shortId product grainVariety clientSku packSizeGrams').lean()
+    ? await ProductionJob.find({ _id: { $in: allJobIds } }).select('shortId product grainVariety clientSku clientName packSizeGrams').lean()
     : []
-  const labelByJob = new Map<string, { label: string; shortId: string | null }>()
+  const labelByJob = new Map<string, { label: string; client: string | null; shortId: string | null }>()
   for (const j of jobs as any[]) {
     // pack-size-qualified SKU name so same-product different-size jobs don't all read alike
     const sku = skuName(j.product || j.grainVariety, j.clientSku, Number(j.packSizeGrams) || 0)
-    labelByJob.set(String(j._id), { shortId: j.shortId ?? null, label: sku || 'Unknown' })
+    labelByJob.set(String(j._id), { shortId: j.shortId ?? null, label: sku || 'Unknown', client: j.clientName || null })
   }
   for (const tile of tiles) {
     const m = perJob.get(tile.stage)
@@ -172,7 +172,7 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
     tile.breakdown = [...m.entries()]
       .map(([jid, qty]) => {
         const info = labelByJob.get(jid)
-        return { label: info?.label ?? 'Unknown', shortId: info?.shortId ?? null, qty: tile.unit === 'kg' ? Math.round(qty) : qty }
+        return { label: info?.label ?? 'Unknown', client: info?.client ?? null, shortId: info?.shortId ?? null, qty: tile.unit === 'kg' ? Math.round(qty) : qty }
       })
       .filter((b) => b.qty > 0)
       .sort((a, b) => b.qty - a.qty)

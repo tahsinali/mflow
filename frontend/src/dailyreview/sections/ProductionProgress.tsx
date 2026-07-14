@@ -113,6 +113,7 @@ function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['t
               >
                 <span style={{ minWidth: 0 }}>
                   <b style={{ fontFamily: 'ui-monospace, monospace', color: 'var(--dr-ink)' }}>{b.shortId ?? '—'}</b>{' '}
+                  {b.client && <span style={{ color: 'var(--dr-ink)', fontWeight: 600 }}>{b.client} · </span>}
                   <span style={{ color: 'var(--dr-muted)' }}>{b.label}</span>
                 </span>
                 <b style={{ whiteSpace: 'nowrap' }}>{b.qty.toLocaleString()} {active.unit}</b>

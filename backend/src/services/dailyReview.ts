@@ -12,7 +12,7 @@ export interface ThroughputTile {
   countLabel: string
   deltaPct: number | null
   // per-job contributors that make up `value` this window (for the tile drill-down), largest first
-  breakdown: { label: string; shortId: string | null; qty: number }[]
+  breakdown: { label: string; client: string | null; shortId: string | null; qty: number }[]
 }
 export interface OrderLine { product: string; targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number }
 export interface OrderCard {
