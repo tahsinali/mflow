@@ -7,8 +7,10 @@ import ProductionJob from '../models/ProductionJob'
 import TaskDurationConfig from '../models/TaskDurationConfig'
 import { DEFAULT_DURATION_MODEL, TASK_UNIT_BASIS, UnitBasis } from '../services/durations'
 import { computeRateReport } from '../services/rateReport'
+import { computeProductivity } from '../services/productivityDb'
 
 const router = Router()
+const PRODUCTIVITY_MAX_SPAN_MS = 366 * 24 * 3600 * 1000
 
 // Live watch-tower state. Plant + ops managers only.
 router.get('/', requireAuth, async (_req, res) => {
@@ -89,6 +91,27 @@ router.get('/rates', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[watchtower rates]', err)
     res.status(400).json({ error: 'rate_report_failed' })
+  }
+})
+
+// Observed productivity over an arbitrary [from, to) instant window — ACTUAL logged output per hour
+// from the event stream (never task target volume, never completion-gated). Managers only.
+router.get('/productivity', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) {
+    res.status(403).json({ error: 'forbidden' })
+    return
+  }
+  const from = new Date(String(req.query.from ?? ''))
+  const to = new Date(String(req.query.to ?? ''))
+  if (isNaN(from.getTime()) || isNaN(to.getTime()) || to <= from || (to.getTime() - from.getTime()) > PRODUCTIVITY_MAX_SPAN_MS) {
+    res.status(400).json({ error: 'invalid_range' })
+    return
+  }
+  try {
+    res.json(await computeProductivity(res.locals.orgId, from, to))
+  } catch (err) {
+    console.error('[watchtower productivity]', err)
+    res.status(400).json({ error: 'productivity_failed' })
   }
 })
 

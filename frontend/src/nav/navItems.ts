@@ -150,7 +150,7 @@ export const NAV: NavSectionDef[] = [
     section: 'Productivity',
     entries: [
       { label: 'Expected Task Rates', path: '/watchtower/durations', icon: Gauge, roles: MGRS },
-      { label: 'Observed Task Rates', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
+      { label: 'Observed Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
     ],
   },
   {

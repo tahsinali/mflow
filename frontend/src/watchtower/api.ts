@@ -47,3 +47,14 @@ export function fetchRateReport(from?: string, to?: string): Promise<RateReport>
   const qs = from && to ? `?from=${from}&to=${to}` : ''
   return apiGet<RateReport>(`/watchtower/rates${qs}`)
 }
+
+// Observed productivity = actual logged output per hour, from the event stream (never task target).
+export type ProdStage = 'milled' | 'sieved' | 'batch_coded' | 'labeled' | 'packed' | 'dispatched'
+export interface WorkerRate { name: string; actual: number; perHour: number }
+export interface StageProductivity { stage: ProdStage; unit: 'kg' | 'units'; actual: number; perHour: number; workers: WorkerRate[] }
+export interface ProductivityReport { from: string; to: string; hours: number; stages: StageProductivity[] }
+
+export function fetchProductivity(from: Date, to: Date): Promise<ProductivityReport> {
+  const qs = `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`
+  return apiGet<ProductivityReport>(`/watchtower/productivity?${qs}`)
+}
