@@ -13,11 +13,14 @@ export interface ResolvedComponent {
   appliesYield: boolean
   yieldPct: number
 }
-export interface BomLine { inputId: string; qtyPerUnit: number }
+// `unitsNeeding` = units of this SKU that still require this material, netted by the production count
+// at the material's OWN consumption stage (labels by coded units, containers by packed units). This is
+// per-material because one order line consumes different materials at different stages.
+export interface BomLine { inputId: string; qtyPerUnit: number; unitsNeeding: number }
 export interface DemandLine {
   poNumber: string
   dueDate: Date
-  remainingUnits: number
+  remainingUnits: number // for recipe (grain/repack/additive) draws — netted by packed units
   packSizeGrams: number
   recipe: ResolvedComponent[]
   bomLines: BomLine[]
@@ -47,7 +50,7 @@ export function explodeDemand(line: DemandLine): Draw[] {
     draws.push({
       inputId: b.inputId,
       category: 'packing',
-      qty: line.remainingUnits * b.qtyPerUnit,
+      qty: b.unitsNeeding * b.qtyPerUnit,
       dueDate: line.dueDate,
       poNumber: line.poNumber,
     })

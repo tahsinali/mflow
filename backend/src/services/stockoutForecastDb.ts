@@ -6,8 +6,9 @@ import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import ProductConfig from '../models/ProductConfig'
 import MaterialBom from '../models/MaterialBom'
+import PackTally from '../models/PackTally'
 import { computeOnHandByMaterial } from './rawStock'
-import { computeOnHand } from './materials'
+import { computeOnHand, consumptionStageForCategory } from './materials'
 import {
   aggregateCoverage, resolveRecipe,
   type DemandLine, type MaterialSpec, type RecipeConfig, type BomLine,
@@ -53,12 +54,26 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
   const cfgByKey = new Map(configs.map(c => [c.productKey, c]))
   const boms = await MaterialBom.find({ orgId }).lean()
   const bomBySku = new Map(boms.map(b => [b.productSku, b]))
+  // packing material id → category, so each BOM line can be netted at its own consumption stage
+  const packCatById = new Map(packs.map(p => [String(p._id), String(p.category ?? '')]))
 
   // --- open, non-expired POs → demand lines ---
   const pos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, poExpiryDate: { $gt: now } }).lean()
-  const jobs = await ProductionJob.find({ orgId }).select('clientSku packedUnits').lean()
+  const jobs = await ProductionJob.find({ orgId }).select('_id clientSku packedUnits').lean()
+  // Per-SKU production progress at two stages. Labels are deducted from stock at CODING, containers at
+  // PACKING — so each material must be netted by the count at its own stage or on-hand double-counts.
   const packedBySku = new Map<string, number>()
-  for (const j of jobs) if (j.clientSku) packedBySku.set(j.clientSku, (packedBySku.get(j.clientSku) ?? 0) + (j.packedUnits ?? 0))
+  const skuByJobId = new Map<string, string | null>()
+  for (const j of jobs) {
+    skuByJobId.set(String(j._id), j.clientSku ?? null)
+    if (j.clientSku) packedBySku.set(j.clientSku, (packedBySku.get(j.clientSku) ?? 0) + (j.packedUnits ?? 0))
+  }
+  const codedTallies = await PackTally.find({ orgId, taskType: 'packer_code_all_pouches' }).select('jobId count').lean()
+  const codedBySku = new Map<string, number>()
+  for (const t of codedTallies as { jobId: unknown; count: unknown }[]) {
+    const sku = skuByJobId.get(String(t.jobId))
+    if (sku) codedBySku.set(sku, (codedBySku.get(sku) ?? 0) + (Number(t.count) || 0))
+  }
 
   const demands: DemandLine[] = []
   for (const po of pos) {
@@ -83,7 +98,13 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
         recipe = resolveRecipe(recipeCfg, rawIdByVariety)
       }
       const bom = bomBySku.get(line.clientSku)
-      const bomLines: BomLine[] = bom ? bom.lines.map((bl: { materialId: unknown; qty: unknown }) => ({ inputId: String(bl.materialId), qtyPerUnit: Number(bl.qty) })) : []
+      const orderedUnits = Number(line.qty ?? 0)
+      const bomLines: BomLine[] = bom ? bom.lines.map((bl: { materialId: unknown; qty: unknown }) => {
+        const mid = String(bl.materialId)
+        const stage = consumptionStageForCategory(packCatById.get(mid) ?? '')
+        const consumed = stage === 'coded' ? (codedBySku.get(line.clientSku) ?? 0) : (packedBySku.get(line.clientSku) ?? 0)
+        return { inputId: mid, qtyPerUnit: Number(bl.qty), unitsNeeding: Math.max(0, orderedUnits - consumed) }
+      }) : []
       demands.push({
         poNumber: po.poNumber ?? String(po._id), dueDate,
         remainingUnits, packSizeGrams: Number(line.packSizeGrams ?? 0),

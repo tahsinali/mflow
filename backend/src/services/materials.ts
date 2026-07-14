@@ -110,6 +110,14 @@ export function categoriesForTask(taskType: string): string[] {
   return TASK_CATEGORIES[taskType] ?? []
 }
 
+// The production stage at which a packing-material category is physically consumed — used to net
+// coverage demand by the RIGHT progress count. Labels + printed pouch are deducted at coding (seq-22),
+// so their demand must be netted by CODED units, not packed; everything else is consumed at fill/box.
+// Netting by the same count that drives the ledger deduction guarantees no double-count against on-hand.
+export function consumptionStageForCategory(category: string): 'coded' | 'packed' {
+  return TASK_CATEGORIES.packer_code_all_pouches.includes(category) ? 'coded' : 'packed'
+}
+
 // Coded-but-unfilled articles after a partial fill. Clamped at 0.
 export function leftoverDelta(coded: number, filled: number): number {
   return Math.max(0, coded - filled)

@@ -5,7 +5,7 @@ import { aggregateCoverage, type DemandLine, type MaterialSpec } from './service
 test('per-material rollup: short first, then below-floor, then ok', () => {
   const demands: DemandLine[] = [
     { poNumber: 'PO-A', dueDate: new Date('2026-07-14'), remainingUnits: 300, packSizeGrams: 1000,
-      recipe: [{ inputId: 'wheat', category: 'grain', fraction: 1, appliesYield: true, yieldPct: 1 }], bomLines: [{ inputId: 'pouch', qtyPerUnit: 1 }] },
+      recipe: [{ inputId: 'wheat', category: 'grain', fraction: 1, appliesYield: true, yieldPct: 1 }], bomLines: [{ inputId: 'pouch', qtyPerUnit: 1, unitsNeeding: 300 }] },
   ]
   const materials: MaterialSpec[] = [
     { inputId: 'wheat', name: 'Wheat', category: 'grain', typeLabel: 'raw grain', onHand: 100, floor: 0, leadTimeDays: 5 }, // needs 300, only 100 → short 200
@@ -39,7 +39,7 @@ test('below_floor: orders are coverable but doing so dips under the safety floor
 test('per-PO rollup: an unfulfillable PO lists its short materials', () => {
   const demands: DemandLine[] = [
     { poNumber: 'PO-117424', dueDate: new Date('2026-07-18'), remainingUnits: 274, packSizeGrams: 100,
-      recipe: [], bomLines: [{ inputId: 'label', qtyPerUnit: 1 }] },
+      recipe: [], bomLines: [{ inputId: 'label', qtyPerUnit: 1, unitsNeeding: 274 }] },
   ]
   const materials: MaterialSpec[] = [
     { inputId: 'label', name: 'Guntur Chili 100g', category: 'packing', typeLabel: 'front label', onHand: 74, floor: 100, leadTimeDays: 2 },
