@@ -69,14 +69,7 @@ function RunwayRow({ row }: { row: StockoutRow }) {
   const barTitle = `${Math.round(row.onHand).toLocaleString()} ${unit} on hand`
 
   return (
-    <div style={{
-      display:       'grid',
-      gridTemplateColumns: '150px 1fr 150px',
-      alignItems:    'center',
-      gap:           '12px',
-      margin:        '11px 0',
-      fontSize:      '13px',
-    }}>
+    <div className="dr-prodrow">
       {/* name + category sublabel */}
       <div>
         <span style={{ fontWeight: 600 }}>{row.name}</span>
@@ -91,15 +84,17 @@ function RunwayRow({ row }: { row: StockoutRow }) {
       </div>
 
       {/* runway bar */}
-      <RunwayBar
-        color={row.color}
-        daysToBreach={row.daysToBreach}
-        leadTimeDays={row.leadTimeDays}
-        title={barTitle}
-      />
+      <div className="dr-bar">
+        <RunwayBar
+          color={row.color}
+          daysToBreach={row.daysToBreach}
+          leadTimeDays={row.leadTimeDays}
+          title={barTitle}
+        />
+      </div>
 
       {/* meta text */}
-      <div style={{
+      <div className="dr-meta" style={{
         fontSize:   '12px',
         color:      'var(--dr-muted)',
         textAlign:  'right',
@@ -310,7 +305,8 @@ export function RisksStockouts({ risks, intermediateStock }: { risks: RiskSectio
       {/* ── Four exception cards ─────────────────────────────────────────────── */}
       <div style={{
         display:             'grid',
-        gridTemplateColumns: 'repeat(4, 1fr)',
+        // four across on wide screens; wrap to 2/1 columns on phones (min() avoids overflow)
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
         gap:                 '16px',
         marginTop:           '16px',
       }}>

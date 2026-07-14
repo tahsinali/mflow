@@ -44,7 +44,8 @@ export function DeliveryOutcome({ outcome }: { outcome: OutcomeSection }) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
+          // two cards side-by-side on wide screens; stack on phones (min() avoids overflow)
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
           gap: '16px',
         }}
       >
