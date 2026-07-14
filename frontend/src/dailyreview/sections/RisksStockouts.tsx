@@ -64,6 +64,10 @@ function RunwayRow({ row }: { row: StockoutRow }) {
     ? 'no breach in horizon'
     : `breaches in ${row.daysToBreach}d · lead ${row.leadTimeDays}d`
 
+  // on-hand quantity for the bar hover — packing is counted in units, everything else in kg
+  const unit = row.category === 'packing' ? 'units' : 'kg'
+  const barTitle = `${Math.round(row.onHand).toLocaleString()} ${unit} on hand`
+
   return (
     <div style={{
       display:       'grid',
@@ -91,6 +95,7 @@ function RunwayRow({ row }: { row: StockoutRow }) {
         color={row.color}
         daysToBreach={row.daysToBreach}
         leadTimeDays={row.leadTimeDays}
+        title={barTitle}
       />
 
       {/* meta text */}
