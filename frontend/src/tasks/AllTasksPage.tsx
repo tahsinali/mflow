@@ -24,12 +24,23 @@ const humanType = (t: string) => {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit' }) : ''
+// Dispatch date bucketed to the IST calendar day (YYYY-MM-DD) — same basis as My Tasks' picker.
+const istDayKey = (iso?: string | null) => {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return null
+  return new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
+}
 
 export default function AllTasksPage() {
   const [tasks, setTasks] = useState<TaskRow[]>([])
   const [workers, setWorkers] = useState<Worker[]>([])
   const [clients, setClients] = useState<Client[]>([])
   const [clientFilter, setClientFilter] = useState('')
+  // Optional product focus (base product name, not SKU) and dispatch-date focus — mirror My Tasks.
+  // Each surfaces only when the board spans ≥2 of that value; all three filters stack.
+  const [productFilter, setProductFilter] = useState('')
+  const [dispatchFilter, setDispatchFilter] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
@@ -50,8 +61,20 @@ export default function AllTasksPage() {
   const assignRun = (leadId: string, uid: string) => uid && act(leadId, 'assign-run', { uid })
   const releaseRun = (leadId: string) => act(leadId, 'force-release-run', {})
 
-  // Group by task type (after the client filter).
-  const visible = clientFilter ? tasks.filter(t => t.job?.clientGstin === clientFilter) : tasks
+  // Distinct base products + dispatch days across the whole board (for the ≥2 gates + date clamp).
+  const productSet = new Set<string>()
+  for (const t of tasks) { const p = t.job?.product; if (p) productSet.add(p) }
+  const products = [...productSet].sort((a, b) => a.localeCompare(b))
+  const dispatchDaySet = new Set<string>()
+  for (const t of tasks) { const k = istDayKey(t.job?.deliveryDeadline); if (k) dispatchDaySet.add(k) }
+  const dispatchDays = [...dispatchDaySet].sort()
+
+  // Group by task type (after client + product + dispatch-date filters; all three stack).
+  const visible = tasks.filter(t =>
+    (!clientFilter || t.job?.clientGstin === clientFilter) &&
+    (!productFilter || t.job?.product === productFilter) &&
+    (!dispatchFilter || istDayKey(t.job?.deliveryDeadline) === dispatchFilter),
+  )
   const groups = new Map<string, TaskRow[]>()
   for (const t of visible) { const g = groups.get(t.taskType) ?? []; g.push(t); groups.set(t.taskType, g) }
   const groupKeys = [...groups.keys()].sort()
@@ -86,14 +109,46 @@ export default function AllTasksPage() {
         <a href="/admin" className="text-sm text-blue-600">← Admin</a>
       </div>
       <p className="text-xs text-gray-400">Every active task across the floor. Assign an available task to a worker, or release an in-progress one. Mill &amp; sieve tasks are grouped into runs — assign/release act on the whole run.</p>
-      {clients.length > 0 && (
-        <div className="flex items-center gap-2">
-          <label className="text-xs text-gray-500">Client</label>
-          <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
-            className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
-            <option value="">All clients</option>
-            {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
-          </select>
+      {(clients.length > 0 || products.length >= 2 || dispatchDays.length >= 2) && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {clients.length > 0 && (
+            <label className="flex items-center gap-1 text-xs text-gray-500">
+              Client
+              <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                <option value="">All clients</option>
+                {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+              </select>
+            </label>
+          )}
+          {products.length >= 2 && (
+            <label className="flex items-center gap-1 text-xs text-gray-500">
+              Product
+              <select value={productFilter} onChange={e => setProductFilter(e.target.value)}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
+                <option value="">All products</option>
+                {products.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </label>
+          )}
+          {dispatchDays.length >= 2 && (
+            <label className="flex items-center gap-1 text-xs text-gray-500">
+              Dispatch
+              <input
+                type="date"
+                value={dispatchFilter}
+                min={dispatchDays[0]}
+                max={dispatchDays[dispatchDays.length - 1]}
+                onChange={e => setDispatchFilter(e.target.value)}
+                aria-label="Filter by dispatch date"
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white text-gray-700"
+              />
+              {dispatchFilter && (
+                <button onClick={() => setDispatchFilter('')} aria-label="Clear dispatch date"
+                  className="text-gray-400 hover:text-gray-600 px-1 leading-none">✕</button>
+              )}
+            </label>
+          )}
         </div>
       )}
       {err && <p className="text-xs text-red-600">{err}</p>}
