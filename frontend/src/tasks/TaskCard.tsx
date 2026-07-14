@@ -188,6 +188,22 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
       ? `${doneUnits.toLocaleString()} / ${targetNum.toLocaleString()} ${targetUnit}`
       : `${targetNum.toLocaleString()} ${targetUnit}`
   const targetContext = isPackTask && job?.packSizeGrams ? fmtWeight(job.packSizeGrams) : ''
+  // QC gates: the QM wants the ACTUAL amount produced (her inspection scope), not just the target.
+  // QC Gate (qm_qc_gate_2) runs after Box & Carton, so packedUnits/cartonCount are populated; QC Gate 1
+  // runs after milling, so milledTotalKg is the produced amount. Null (e.g. QC-before-carton variant) → hide.
+  const producedLabel: string | null = (() => {
+    if (task.taskType === 'qm_qc_gate_2') {
+      const u = job?.packedUnits
+      if (u == null) return null
+      const c = job?.cartonCount
+      return `${u.toLocaleString()} units produced${c ? ` · ${c.toLocaleString()} carton${c === 1 ? '' : 's'}` : ''}`
+    }
+    if (task.taskType === 'qm_qc_gate_1') {
+      const k = job?.milledTotalKg
+      return k != null ? `${Math.round(k).toLocaleString()} kg produced` : null
+    }
+    return null
+  })()
   // #1/#12: the PO dispatch-by date is the single unifying goal on every card. job.deliveryDeadline
   // IS the dispatch target (jobs schedule backward from it). Expiry is no longer shown on worker cards.
   const dispatchBy = job?.deliveryDeadline
@@ -292,6 +308,12 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
               <Target className="w-3.5 h-3.5 text-gray-500 shrink-0" strokeWidth={2.5} />
               <span className="text-base font-bold text-gray-900 leading-tight">{targetLabel}</span>
               {targetContext && <span className="text-xs font-normal text-gray-500">· {targetContext}</span>}
+            </span>
+          )}
+          {/* QC gate: produced amount = the QM's inspection scope. */}
+          {producedLabel && (
+            <span className="inline-flex items-center gap-1.5 mb-1 ml-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5">
+              <span className="text-sm font-bold text-emerald-800 leading-tight">📦 {producedLabel}</span>
             </span>
           )}
           {job?.rushClamped && (
