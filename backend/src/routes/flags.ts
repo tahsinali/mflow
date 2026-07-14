@@ -36,13 +36,26 @@ router.post('/help', requireAuth, async (req, res) => {
   }
 })
 
-// Open flags for this org, filtered to what the caller's role should see (managers see all).
+// Cap on how many alarms the board renders at once. The Andon board is meant to show what needs a
+// human NOW; an unbounded list becomes noise. We keep every open flag in the DB (nothing is dropped),
+// but only return the top slice — critical-first so a cap never buries a critical under info noise.
+const FLAGS_LIMIT = 50
+const SEV_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2 }
+
+// Open flags for this org, filtered to what the caller's role should see (managers see all). Ordered
+// critical → warning → info, then newest-first within a severity, and capped to FLAGS_LIMIT. `total`
+// is the full visible count so the board can say "showing 50 of N".
 router.get('/', requireAuth, async (_req, res) => {
   try {
-    const flags = await SystemFlag.find({ orgId: res.locals.orgId, status: 'open' }).sort({ createdAt: -1 })
+    const flags = await SystemFlag.find({ orgId: res.locals.orgId, status: 'open' })
     const roles = res.locals.roles as string[]
     const visible = flags.filter(f => roles.some(r => flagVisibleToRole((f.get('audience') as string[]) ?? [], r)))
-    res.json(visible)
+    visible.sort((a, b) => {
+      const sev = (SEV_RANK[a.get('severity') as string] ?? 3) - (SEV_RANK[b.get('severity') as string] ?? 3)
+      if (sev !== 0) return sev
+      return new Date(b.get('createdAt')).getTime() - new Date(a.get('createdAt')).getTime()
+    })
+    res.json({ flags: visible.slice(0, FLAGS_LIMIT), total: visible.length, limit: FLAGS_LIMIT })
   } catch (err) {
     console.error('[flags get]', err)
     res.status(400).json({ error: 'flags_failed' })

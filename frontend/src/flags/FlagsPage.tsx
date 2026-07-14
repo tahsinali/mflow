@@ -28,18 +28,23 @@ const ago = (iso: string) => {
   return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`
 }
 
+// The board renders a capped, critical-first slice; `total` is the full open count so we can note
+// how many are hidden. Older/lower-severity alarms surface as the shown ones get resolved.
+interface FlagsResponse { flags: SystemFlag[]; total: number; limit: number }
+
 export default function FlagsPage() {
-  const [flags, setFlags] = useState<SystemFlag[] | null>(null)
+  const [data, setData] = useState<FlagsResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const flags = data?.flags ?? null
 
   const load = useCallback(() => {
-    apiGet<SystemFlag[]>('/flags').then(setFlags).catch(e => setError(String(e)))
+    apiGet<FlagsResponse>('/flags').then(setData).catch(e => setError(String(e)))
   }, [])
 
   useEffect(() => {
     let live = true
-    const run = () => apiGet<SystemFlag[]>('/flags').then(d => live && setFlags(d)).catch(e => live && setError(String(e)))
+    const run = () => apiGet<FlagsResponse>('/flags').then(d => live && setData(d)).catch(e => live && setError(String(e)))
     run()
     const id = setInterval(run, 45_000) // 45s poll, same cadence as the tower
     return () => { live = false; clearInterval(id) }
@@ -63,6 +68,12 @@ export default function FlagsPage() {
           No open alarms — nothing needs a human right now.
         </div>
       ) : (
+        <>
+        {data && data.total > flags.length && (
+          <div className="rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2 text-sm">
+            Showing the top {flags.length} of {data.total} open alarms (most critical first). Resolve some to reveal the rest.
+          </div>
+        )}
         <div className="rounded-lg border border-gray-200 divide-y">
           {flags.map(f => (
             <div key={f._id} className={`px-4 py-3 flex items-start justify-between gap-4 border-l-4 ${sevColor(f.severity)}`}>
@@ -89,6 +100,7 @@ export default function FlagsPage() {
             </div>
           ))}
         </div>
+        </>
       )}
     </div>
   )
