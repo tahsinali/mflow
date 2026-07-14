@@ -158,13 +158,16 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
   // Resolve job labels once and attach each tile's contributor breakdown (largest first).
   const allJobIds = [...new Set([...perJob.values()].flatMap((m) => [...m.keys()]))]
   const jobs = allJobIds.length
-    ? await ProductionJob.find({ _id: { $in: allJobIds } }).select('shortId product grainVariety clientSku clientName packSizeGrams').lean()
+    ? await ProductionJob.find({ _id: { $in: allJobIds } }).select('shortId product grainVariety clientSku clientName packSizeGrams targetUnits').lean()
     : []
-  const labelByJob = new Map<string, { label: string; client: string | null; shortId: string | null }>()
+  const labelByJob = new Map<string, { label: string; client: string | null; shortId: string | null; targetUnits: number; packSizeGrams: number }>()
   for (const j of jobs as any[]) {
     // pack-size-qualified SKU name so same-product different-size jobs don't all read alike
     const sku = skuName(j.product || j.grainVariety, j.clientSku, Number(j.packSizeGrams) || 0)
-    labelByJob.set(String(j._id), { shortId: j.shortId ?? null, label: sku || 'Unknown', client: j.clientName || null })
+    labelByJob.set(String(j._id), {
+      shortId: j.shortId ?? null, label: sku || 'Unknown', client: j.clientName || null,
+      targetUnits: Number(j.targetUnits) || 0, packSizeGrams: Number(j.packSizeGrams) || 0,
+    })
   }
   for (const tile of tiles) {
     const m = perJob.get(tile.stage)
@@ -172,7 +175,12 @@ export async function computeThroughput24h(orgId: string, now: Date): Promise<Th
     tile.breakdown = [...m.entries()]
       .map(([jid, qty]) => {
         const info = labelByJob.get(jid)
-        return { label: info?.label ?? 'Unknown', client: info?.client ?? null, shortId: info?.shortId ?? null, qty: tile.unit === 'kg' ? Math.round(qty) : qty }
+        // target in the tile's unit: units for pack stages, finished-flour kg for milled/sieved
+        // (same basis as computeJobFillKg's targetKg = targetUnits × packSize)
+        const target = info
+          ? tile.unit === 'kg' ? Math.round((info.targetUnits * info.packSizeGrams) / 1000) : info.targetUnits
+          : 0
+        return { label: info?.label ?? 'Unknown', client: info?.client ?? null, shortId: info?.shortId ?? null, target, qty: tile.unit === 'kg' ? Math.round(qty) : qty }
       })
       .filter((b) => b.qty > 0)
       .sort((a, b) => b.qty - a.qty)

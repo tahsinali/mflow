@@ -116,7 +116,11 @@ function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['t
                   {b.client && <span style={{ color: 'var(--dr-ink)', fontWeight: 600 }}>{b.client} · </span>}
                   <span style={{ color: 'var(--dr-muted)' }}>{b.label}</span>
                 </span>
-                <b style={{ whiteSpace: 'nowrap' }}>{b.qty.toLocaleString()} {active.unit}</b>
+                <b style={{ whiteSpace: 'nowrap' }}>
+                  {b.qty.toLocaleString()}
+                  {b.target > 0 && <span style={{ color: 'var(--dr-muted)', fontWeight: 400 }}> of {b.target.toLocaleString()}</span>}
+                  {' '}{active.unit}
+                </b>
               </div>
             ))
           )}
