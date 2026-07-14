@@ -20,7 +20,9 @@ export interface AlertsResponse { flour: StockAlert[]; materials: MaterialAlert[
 export const getAlerts = () => apiGet<AlertsResponse>('/stock/alerts')
 
 // Consolidated alerts across all stock types for the Stock Alerts page (open to all users).
-export interface AllAlertsResponse { flour: StockAlert[]; rawMaterials: MaterialAlert[]; packingMaterials: MaterialAlert[] }
+// `coverageShort` = materials that can't fill firm open-order demand (a quantity gap, not a threshold dip).
+export interface CoverageShortRow { inputId: string; name: string; typeLabel: string; category: string; onHand: number; committed: number; shortfall: number; shortedPos: string[] }
+export interface AllAlertsResponse { flour: StockAlert[]; rawMaterials: MaterialAlert[]; packingMaterials: MaterialAlert[]; coverageShort?: CoverageShortRow[] }
 export const getAllAlerts = () => apiGet<AllAlertsResponse>('/stock/alerts-all')
 
 // Declared-empty cross-check (packer) + supervisor flag resolution.

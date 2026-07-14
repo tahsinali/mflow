@@ -8,13 +8,17 @@ import ProductConfig from '../models/ProductConfig'
 import MaterialBom from '../models/MaterialBom'
 import { computeOnHandByMaterial } from './rawStock'
 import { computeOnHand } from './materials'
-import type { StockoutRow } from './dailyReview'
 import {
-  aggregateStockoutForecast, resolveRecipe,
+  aggregateCoverage, resolveRecipe,
   type DemandLine, type MaterialSpec, type RecipeConfig, type BomLine,
+  type CoverageMaterialRow, type CoverageShortLine,
 } from './stockoutForecast'
 
-export async function computeStockoutForecast(orgId: string, now: Date): Promise<StockoutRow[]> {
+// Wire shape: identical to the engine result except PO due dates are ISO strings for JSON transport.
+export interface CoveragePoWire { poNumber: string; dueDate: string; fulfillable: boolean; shortLines: CoverageShortLine[] }
+export interface CoverageWire { materials: CoverageMaterialRow[]; pos: CoveragePoWire[] }
+
+export async function computeCoverage(orgId: string, now: Date): Promise<CoverageWire> {
   // --- materials + on-hand ---
   const [raws, packs] = await Promise.all([
     RawMaterial.find({ orgId, active: true }).lean(),
@@ -88,5 +92,9 @@ export async function computeStockoutForecast(orgId: string, now: Date): Promise
     }
   }
 
-  return aggregateStockoutForecast({ demands, materials, today: now })
+  const result = aggregateCoverage({ demands, materials })
+  return {
+    materials: result.materials,
+    pos: result.pos.map(p => ({ poNumber: p.poNumber, dueDate: p.dueDate.toISOString(), fulfillable: p.fulfillable, shortLines: p.shortLines })),
+  }
 }

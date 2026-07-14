@@ -13,6 +13,9 @@ interface SystemFlag {
   payload?: Record<string, unknown>
   status: 'open' | 'acknowledged' | 'resolved'
   createdAt: string
+  // Live-computed conditions (e.g. a PO that can't be filled from stock). Read-only: they clear on
+  // their own when the underlying stock/PO changes, so there's nothing to acknowledge or resolve.
+  derived?: boolean
 }
 
 const sevColor = (s: SystemFlag['severity']) =>
@@ -80,22 +83,26 @@ export default function FlagsPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs uppercase font-bold tracking-wide">{f.severity}</span>
-                  <span className="text-xs text-gray-500">· {f.type} · {f.source} · {ago(f.createdAt)}</span>
+                  <span className="text-xs text-gray-500">· {f.type} · {f.source} · {f.derived ? 'live' : ago(f.createdAt)}</span>
                 </div>
                 <div className="font-medium mt-0.5">{f.message}</div>
                 {f.status === 'acknowledged' && <div className="text-xs mt-0.5 opacity-70">acknowledged — someone is on it</div>}
+                {f.derived && <div className="text-xs mt-0.5 opacity-70">clears automatically once stock is received or the PO ships</div>}
               </div>
               <div className="flex gap-2 whitespace-nowrap">
-                {f.status === 'open' && (
+                {/* Derived flags are read-only — the condition, not a person, closes them. */}
+                {!f.derived && f.status === 'open' && (
                   <button onClick={() => act(f._id, 'acknowledge')} disabled={busy === f._id}
                     className="text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50">
                     Acknowledge
                   </button>
                 )}
-                <button onClick={() => act(f._id, 'resolve')} disabled={busy === f._id}
-                  className="text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50">
-                  Resolve
-                </button>
+                {!f.derived && (
+                  <button onClick={() => act(f._id, 'resolve')} disabled={busy === f._id}
+                    className="text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50">
+                    Resolve
+                  </button>
+                )}
               </div>
             </div>
           ))}

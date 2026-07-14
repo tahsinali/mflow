@@ -11,7 +11,8 @@ test('skeleton payload has all three sections, empty', async () => {
   assert.deepEqual(p.production.orders, [])
   assert.deepEqual(p.production.allOpenByProduct, [])
   assert.deepEqual(p.outcome7d.lagged, [])
-  assert.deepEqual(p.risks.stockouts, [])
+  assert.deepEqual(p.risks.coverage, [])
+  assert.deepEqual(p.risks.uncoverablePos, [])
   assert.equal(p.value, undefined) // units-led by default
 })
 
@@ -21,10 +22,11 @@ test('value block attached only when includeValue', async () => {
   assert.deepEqual(p.value, { currency: 'INR' })
 })
 
-test('computeDailyReview includes stockouts array from the engine', async () => {
+test('computeDailyReview includes coverage arrays from the engine', async () => {
   await connectDB()
   const p = await computeDailyReview('empty-org-stockout', { now: new Date('2026-07-12T03:00:00Z') })
-  assert.ok(Array.isArray(p.risks.stockouts))
+  assert.ok(Array.isArray(p.risks.coverage))
+  assert.ok(Array.isArray(p.risks.uncoverablePos))
 })
 
 test('computeDailyReview populates production section arrays', async () => {

@@ -10,6 +10,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
 import { computeOnHandByMaterial } from '../services/rawStock'
 import { evaluateStatus, computeOnHand } from '../services/materials'
+import { computeCoverage } from '../services/stockoutForecastDb'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 
 const router = Router()
@@ -119,7 +120,22 @@ router.get('/alerts-all', requireAuth, async (_req, res) => {
       .filter(m => m.status === 'amber' || m.status === 'red' || m.status === 'out')
       .sort((a, b) => a.onHand - b.onHand)
 
-    res.json({ flour, rawMaterials, packingMaterials })
+    // Coverage: materials that can't fill firm open-order demand from stock (independent of the
+    // threshold-based sections above — a material can be above its floor yet still short for a big order).
+    let coverageShort: {
+      inputId: string; name: string; typeLabel: string; category: string
+      onHand: number; committed: number; shortfall: number; shortedPos: string[]
+    }[] = []
+    try {
+      const coverage = await computeCoverage(orgId, new Date())
+      coverageShort = coverage.materials
+        .filter(m => m.status === 'short')
+        .map(m => ({ inputId: m.inputId, name: m.name, typeLabel: m.typeLabel, category: m.category, onHand: m.onHand, committed: m.committed, shortfall: m.shortfall, shortedPos: m.shortedPos }))
+    } catch (e) {
+      console.error('[stock alerts-all coverage]', e)
+    }
+
+    res.json({ flour, rawMaterials, packingMaterials, coverageShort })
   } catch (err) {
     console.error('[stock alerts-all]', err)
     res.status(400).json({ error: 'stock_failed' })

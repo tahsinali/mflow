@@ -1,5 +1,6 @@
 import { startOfIstDay } from './fgValueReport'
-import { computeStockoutForecast } from './stockoutForecastDb'
+import { computeCoverage, type CoveragePoWire } from './stockoutForecastDb'
+import type { CoverageMaterialRow } from './stockoutForecast'
 import { computeThroughput24h, computeProductFill, computeOrders } from './productionProgressDb'
 import { computeOutcome7d } from './deliveryOutcomeDb'
 import { computeIntermediateStock } from './intermediateStockDb'
@@ -24,18 +25,17 @@ export interface OrderCard {
 export interface ProductRollup { product: string; targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number; openSoCount: number; targetUnits: number; codedUnits: number; labeledUnits: number }
 export interface LaggedLine { soCode: string; customer: string; product: string; dueDate: string; reason: 'late' | 'short' | 'expired'; gapKg: number }
 export interface OutcomeSection { onTimeRate: number | null; onTimeRateKg: number | null; lines: { onTime: number; total: number }; sparkline7d: number[]; lagged: LaggedLine[] }
-export interface StockoutRow {
-  inputId: string; name: string; category: 'grain' | 'repack' | 'additive' | 'packing'
-  typeLabel: string // granular material type shown as sublabel (e.g. 'front label', 'jar', 'raw grain')
-  onHand: number; breachDate: string | null; daysToBreach: number | null
-  leadTimeDays: number; color: 'red' | 'amber' | 'green'; triggerPo: string | null
-}
+// Re-exported so the payload's type surface lives in one place.
+export type { CoverageMaterialRow, CoveragePoWire }
 // Intermediate goods = milled/sieved flour held in stock (pooled by variety). Levels only — no
 // breach forecast (units-led; visible to all daily-review roles).
 export interface IntermediateStockRow { productKey: string; name: string; onHandKg: number; floorKg: number; belowFloor: boolean }
 export interface ExceptionRow { soCode: string; customer: string; product: string; detail: string }
 export interface RiskSection {
-  stockouts: StockoutRow[]; notReadySoon: ExceptionRow[]; overdueBacklog: ExceptionRow[]
+  // `coverage` = per-material fulfilment of firm orders; `uncoverablePos` = the POs you can't fill from
+  // stock right now (the headline "you don't have enough to fulfil this PO" warning).
+  coverage: CoverageMaterialRow[]; uncoverablePos: CoveragePoWire[]
+  notReadySoon: ExceptionRow[]; overdueBacklog: ExceptionRow[]
   producedNotDispatched: ExceptionRow[]; shortfallExpiring: ExceptionRow[]
 }
 export interface DailyReviewPayload {
@@ -57,9 +57,11 @@ export async function computeDailyReview(
     production: { throughput24h: [], orders: [], allOpenByProduct: [] },
     outcome7d: { onTimeRate: null, onTimeRateKg: null, lines: { onTime: 0, total: 0 }, sparkline7d: [], lagged: [] },
     intermediateStock: [],
-    risks: { stockouts: [], notReadySoon: [], overdueBacklog: [], producedNotDispatched: [], shortfallExpiring: [] },
+    risks: { coverage: [], uncoverablePos: [], notReadySoon: [], overdueBacklog: [], producedNotDispatched: [], shortfallExpiring: [] },
   }
-  payload.risks.stockouts = await computeStockoutForecast(orgId, now)
+  const coverage = await computeCoverage(orgId, now)
+  payload.risks.coverage = coverage.materials
+  payload.risks.uncoverablePos = coverage.pos.filter(p => !p.fulfillable)
   payload.intermediateStock = await computeIntermediateStock(orgId)
   payload.production.throughput24h = await computeThroughput24h(orgId, now)
   payload.production.orders = await computeOrders(orgId, now)
