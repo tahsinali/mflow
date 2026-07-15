@@ -125,8 +125,13 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
         <p className="text-xs font-medium text-gray-500">
           Blend output ({lots.length} sub-lots · {blendedKg.toFixed(0)} kg)
         </p>
-        {editing === null && <button type="button" onClick={startAdd} className="text-sm text-blue-600">+ Add sub-lot</button>}
       </div>
+      {editing === null && (
+        <button type="button" onClick={startAdd}
+          className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+          + Add sub-lot
+        </button>
+      )}
 
       {err && <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
 

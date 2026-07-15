@@ -30,6 +30,8 @@ export default function RawMaterialsStockPage() {
   const [saving, setSaving] = useState(false)
   const [adj, setAdj] = useState({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
   const [madj, setMadj] = useState({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
+  const [okLot, setOkLot] = useState<string | null>(null)
+  const [okMat, setOkMat] = useState<string | null>(null)
 
   const load = async () => {
     try {
@@ -57,12 +59,14 @@ export default function RawMaterialsStockPage() {
     } catch { setErr("Couldn't record inwarding — check your permissions.") } finally { setSaving(false) }
   }
   const submitAdjust = async () => {
-    setErr(null)
+    setErr(null); setOkLot(null)
     const d = Number(adj.delta)
     if (!adj.lotId || !Number.isFinite(d) || d === 0) { setErr('Pick a lot and a non-zero ± qty.'); return }
     setSaving(true)
+    const lotLabel = adj.lotId
     try {
       await adjustLot(adj.lotId, d, adj.reason)
+      setOkLot(`Recorded ${d > 0 ? '+' : ''}${kg2(d)} to lot ${lotLabel}.`)
       setAdj({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key })
       await load()
     } catch { setErr("Couldn't adjust lot — check your permissions.") } finally { setSaving(false) }
@@ -70,12 +74,14 @@ export default function RawMaterialsStockPage() {
   // Item-level adjustment — works even for a material with no lot / zero stock (backend seeds a
   // per-material adjustment lot). Complements the per-lot correction above.
   const submitMaterialAdjust = async () => {
-    setErr(null)
+    setErr(null); setOkMat(null)
     const d = Number(madj.delta)
     if (!madj.materialId || !Number.isFinite(d) || d === 0) { setErr('Pick a material and a non-zero ± qty.'); return }
     setSaving(true)
+    const name = materials.find(m => m._id === madj.materialId)?.name ?? 'item'
     try {
       await adjustMaterial(madj.materialId, d, madj.reason)
+      setOkMat(`Recorded ${d > 0 ? '+' : ''}${kg2(d)} to ${name}.`)
       setMadj({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key })
       await load()
     } catch { setErr("Couldn't adjust — check your permissions.") } finally { setSaving(false) }
@@ -237,13 +243,14 @@ export default function RawMaterialsStockPage() {
           ))}
         </select>
         <div className="flex gap-2">
-          <input type="number" value={adj.delta} onChange={e => setAdj(a => ({ ...a, delta: e.target.value }))}
+          <input type="number" value={adj.delta} onChange={e => { setAdj(a => ({ ...a, delta: e.target.value })); setOkLot(null) }}
             placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           <select value={adj.reason} onChange={e => setAdj(a => ({ ...a, reason: e.target.value }))}
             className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
             {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
           </select>
         </div>
+        {okLot && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {okLot}</p>}
         <button onClick={submitAdjust} disabled={saving}
           className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
           {saving ? 'Saving…' : 'Record adjustment'}</button>
@@ -258,13 +265,14 @@ export default function RawMaterialsStockPage() {
           {materials.map(m => <option key={m._id} value={m._id}>{m.name} (on hand {kg2(m.onHand)}{m.unit ? ` ${m.unit}` : ''})</option>)}
         </select>
         <div className="flex gap-2">
-          <input type="number" value={madj.delta} onChange={e => setMadj(a => ({ ...a, delta: e.target.value }))}
+          <input type="number" value={madj.delta} onChange={e => { setMadj(a => ({ ...a, delta: e.target.value })); setOkMat(null) }}
             placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           <select value={madj.reason} onChange={e => setMadj(a => ({ ...a, reason: e.target.value }))}
             className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
             {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
           </select>
         </div>
+        {okMat && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {okMat}</p>}
         <button onClick={submitMaterialAdjust} disabled={saving}
           className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
           {saving ? 'Saving…' : 'Record adjustment'}</button>

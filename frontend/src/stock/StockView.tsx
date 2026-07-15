@@ -25,11 +25,17 @@ function MaterialList({ items }: { items: RawMaterialStock[] }) {
 function MaterialAdjustForm({ title, materials, onDone }: { title: string; materials: RawMaterialStock[]; onDone: () => void }) {
   const [adj, setAdj] = useState({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
   const [err, setErr] = useState<string | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
   const submit = async () => {
-    setErr(null)
+    setErr(null); setOk(null)
     const d = Number(adj.delta)
     if (!adj.materialId || !Number.isFinite(d) || d === 0) { setErr('Pick an item and a non-zero ± qty.'); return }
-    try { await adjustMaterial(adj.materialId, d, adj.reason); setAdj({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key }); onDone() }
+    const name = materials.find(m => m._id === adj.materialId)?.name ?? 'item'
+    try {
+      await adjustMaterial(adj.materialId, d, adj.reason)
+      setOk(`Recorded ${d > 0 ? '+' : ''}${kg1(d)} to ${name}.`)
+      setAdj({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key }); onDone()
+    }
     catch { setErr("Couldn't save — check your permissions.") }
   }
   return (
@@ -44,12 +50,13 @@ function MaterialAdjustForm({ title, materials, onDone }: { title: string; mater
             {materials.map(m => <option key={m._id} value={m._id}>{m.name} (on hand {kg1(m.onHand)}{m.unit ? ` ${m.unit}` : ''})</option>)}
           </select>
           <div className="flex gap-2">
-            <input type="number" value={adj.delta} onChange={e => setAdj(a => ({ ...a, delta: e.target.value }))} placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            <input type="number" value={adj.delta} onChange={e => { setAdj(a => ({ ...a, delta: e.target.value })); setOk(null) }} placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
             <select value={adj.reason} onChange={e => setAdj(a => ({ ...a, reason: e.target.value }))} className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
               {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
             </select>
           </div>
           {err && <p className="text-xs text-red-600">{err}</p>}
+          {ok && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {ok}</p>}
           <button onClick={submit} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Record adjustment</button>
         </>
       )}
@@ -66,6 +73,7 @@ export default function StockView() {
   const [delta, setDelta] = useState('')
   const [reason, setReason] = useState<string>('found_stock')
   const [err, setErr] = useState<string | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
 
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const load = async () => {
@@ -80,10 +88,14 @@ export default function StockView() {
   const resolve = async (id: string) => { await resolveFlag(id); await load() }
 
   const submit = async () => {
-    setErr(null)
+    setErr(null); setOk(null)
     const d = Number(delta)
     if (!variety || !Number.isFinite(d) || d === 0) { setErr('Pick a variety and a non-zero kg.'); return }
-    try { await addAdjustment(variety, d, reason); setDelta(''); await load() }
+    try {
+      await addAdjustment(variety, d, reason)
+      setOk(`Recorded ${d > 0 ? '+' : ''}${kg1(d)} kg to ${variety} — new on-hand shown above.`)
+      setDelta(''); await load()
+    }
     catch { setErr("Couldn't save — check your permissions.") }
   }
 
@@ -185,12 +197,13 @@ export default function StockView() {
         </datalist>
         <p className="text-[11px] text-gray-400">Any variety can be adjusted — including ones with no stock yet (they'll appear once adjusted).</p>
         <div className="flex gap-2">
-          <input type="number" value={delta} onChange={e => setDelta(e.target.value)} placeholder="± kg" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <input type="number" value={delta} onChange={e => { setDelta(e.target.value); setOk(null) }} placeholder="± kg" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           <select value={reason} onChange={e => setReason(e.target.value)} className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
             {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
           </select>
         </div>
         {err && <p className="text-xs text-red-600">{err}</p>}
+        {ok && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {ok}</p>}
         <button onClick={submit} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Record adjustment</button>
       </div>
 

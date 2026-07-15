@@ -213,7 +213,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
 
       {editing === null && (
         <button type="button" onClick={startAdd}
-          className="w-full border-2 border-dashed border-blue-300 text-blue-700 rounded-lg py-2.5 text-sm font-medium hover:bg-blue-50">
+          className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
           + Add sub-lot
         </button>
       )}
