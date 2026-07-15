@@ -23,6 +23,8 @@ export interface TraceCompany {
 }
 export interface TraceGrainLot {
   lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: Date | null
+  // HACCP incoming-goods inspection recorded on the physical lot before it was released for use.
+  inspection: { moisture: number | null; foreignMatter: number | null; result: string | null; inspectedByName: string | null; inspectedAt: Date | null } | null
 }
 export interface TraceWhiteLabelSource {
   batchCode: string | null; vendorName: string | null; receivedAt: Date | null; units: number
@@ -96,11 +98,19 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   const lotMeta = new Map(grainLotDocs.map(l => [l.lotId as string, l]))
   const grainLots: TraceGrainLot[] = [...consumedByLot.entries()].map(([lotId, kg]) => {
     const m = lotMeta.get(lotId)
+    const qc = (m?.qc as any) ?? null
     return {
       lotId, kg: Math.round(kg * 100) / 100,
       supplierBatchRef: m?.supplierBatchRef ?? null,
       vendorName: (m?.vendorId as any)?.name ?? null,
       receivedAt: m?.receivedAt ?? null,
+      inspection: m ? {
+        moisture: qc?.moisture ?? null,
+        foreignMatter: qc?.foreignMatter ?? null,
+        result: qc?.result ?? null,
+        inspectedByName: m.inspectedByName ?? null,
+        inspectedAt: m.inspectedAt ?? null,
+      } : null,
     }
   })
 
