@@ -20,6 +20,8 @@ import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import MaterialPoPage from './materials/MaterialPoPage'
 import PurchaseOrdersPage from './materials/PurchaseOrdersPage'
+import ConsumablesPage from './consumables/ConsumablesPage'
+import ConsumablePoPage from './consumables/ConsumablePoPage'
 import RawMaterialsConfigPage from './rawmaterials/RawMaterialsConfigPage'
 import RawMaterialsStockPage from './rawmaterials/RawMaterialsStockPage'
 import VendorInvoiceUploadPage from './rawmaterials/VendorInvoiceUploadPage'
@@ -99,6 +101,8 @@ export default function App() {
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/materials/po" element={<MaterialPoPage />} />
             <Route path="/purchasing" element={<PurchaseOrdersPage />} />
+            <Route path="/consumables" element={<ConsumablesPage />} />
+            <Route path="/consumables/po" element={<ConsumablePoPage />} />
             <Route path="/raw-materials/po" element={<RawPoPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
             <Route path="/intake/intermediate" element={<IntermediateIntakePage />} />

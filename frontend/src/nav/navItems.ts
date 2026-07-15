@@ -23,6 +23,7 @@ import {
   LayoutDashboard,
   History,
   ShoppingCart,
+  HardHat,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -64,6 +65,8 @@ const ALL_ROLES: Role[] = [
 const MGRS: Role[] = ['plant_manager', 'ops_manager']
 const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager']
 const INV_CONFIG: Role[] = ['inventory_manager', 'plant_manager']
+// Consumables are open to supervisors + all managers (per the standalone-inventory brief).
+const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -138,6 +141,14 @@ export const NAV: NavSectionDef[] = [
           { label: 'Stock Levels', path: '/finished-goods', icon: PackageCheck, roles: ['inventory_manager', 'supervisor', 'plant_manager', 'ops_manager'] },
           { label: 'Add/Update White-Labels', path: '/intake/white-label', icon: PackagePlus, roles: ['inventory_manager', 'plant_manager', 'ops_manager'] },
           { label: 'Config', path: '/finished-goods/config', icon: Cog, roles: ['ops_manager', 'plant_manager'] },
+        ],
+      },
+      {
+        label: 'Consumables',
+        icon: HardHat,
+        children: [
+          { label: 'Stock & Items', path: '/consumables', icon: HardHat, roles: CONSUMABLES },
+          { label: 'Add/Update Stock', path: '/consumables/po', icon: PackagePlus, roles: CONSUMABLES },
         ],
       },
     ],

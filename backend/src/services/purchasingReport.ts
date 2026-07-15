@@ -5,7 +5,7 @@ import MaterialPO from '../models/MaterialPO'
 // in open POs outside the window — a report filtered to a date range must show ONLY what was raised in
 // that range, or the numbers can't be trusted. Money figures here are gated to PO roles at the route.
 
-export const PO_KINDS = ['packing', 'raw', 'intermediate', 'whitelabel'] as const
+export const PO_KINDS = ['packing', 'raw', 'intermediate', 'whitelabel', 'consumable'] as const
 export type PoKind = (typeof PO_KINDS)[number]
 
 // The stored PO status set that still counts as "in flight" (nothing received, or only partially).

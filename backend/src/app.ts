@@ -32,6 +32,7 @@ import clientBatchFormatRouter from './routes/clientBatchFormat'
 import dailyReviewRouter from './routes/dailyReview'
 import workHistoryRouter from './routes/workHistory'
 import purchasingRouter from './routes/purchasing'
+import consumablesRouter from './routes/consumables'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -88,6 +89,7 @@ export function createApp() {
   app.use('/api/daily-review', dailyReviewRouter)
   app.use('/api/work-history', workHistoryRouter)
   app.use('/api/purchasing', purchasingRouter)
+  app.use('/api/consumables', consumablesRouter)
 
   return app
 }

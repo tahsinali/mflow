@@ -8,8 +8,9 @@ const MaterialPOSchema = new mongoose.Schema({
   //   'packing'      → lines.materialId refs PackingMaterial
   //   'raw' / 'intermediate' → refs RawMaterial (intermediate = the non-grain bulk-material subset)
   //   'whitelabel'   → refs ClientSkuMapping (outsourced finished-goods SKUs)
+  //   'consumable'   → refs Consumable (standalone factory-supplies inventory; no job deduction)
   // Existing rows + call sites default to 'packing'.
-  kind: { type: String, enum: ['packing', 'raw', 'intermediate', 'whitelabel'], default: 'packing' },
+  kind: { type: String, enum: ['packing', 'raw', 'intermediate', 'whitelabel', 'consumable'], default: 'packing' },
   lines: [{
     materialId: { type: mongoose.Schema.Types.ObjectId, required: true },
     qtyOrdered: { type: Number, required: true },

@@ -117,7 +117,9 @@ router.delete('/:id', requireAuth, async (req, res) => {
 // Signed-delta manual adjustment of a packing material's on-hand (WS-4 #12). Append-only ledger
 // row, reason ∈ the 5 shared adjustment reasons (stored in note for reporting).
 router.get('/vendors', requireAuth, async (_req, res) => {
-  if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  // Read-only vendor list. Available to every PO raiser plus ops_manager (who has the Vendors page
+  // and raises consumable POs) — a superset of PO_RAISE_ROLES, without letting ops raise other kinds.
+  if (![...PO_RAISE_ROLES, 'ops_manager'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const vendors = await Vendor.find({ orgId: res.locals.orgId, active: true }).lean()
     res.json({ vendors })

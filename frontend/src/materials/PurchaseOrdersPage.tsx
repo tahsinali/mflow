@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiGet } from '../api/client'
 
-type Kind = 'packing' | 'raw' | 'intermediate' | 'whitelabel'
+type Kind = 'packing' | 'raw' | 'intermediate' | 'whitelabel' | 'consumable'
 interface PoRow {
   id: string; kind: Kind; poNumber: string; vendorName: string; status: string; open: boolean
   createdAt: string; createdByName: string; lineCount: number; qtyOrdered: number; qtyReceived: number
@@ -28,11 +28,12 @@ const fmtDate = (iso: string | null) => {
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`
 
 const KIND_LABEL: Record<Kind, string> = {
-  packing: 'Packing', raw: 'Raw Materials', intermediate: 'Intermediate', whitelabel: 'White-Label',
+  packing: 'Packing', raw: 'Raw Materials', intermediate: 'Intermediate', whitelabel: 'White-Label', consumable: 'Consumables',
 }
 const KIND_CHIP: Record<Kind, string> = {
   packing: 'bg-sky-100 text-sky-700', raw: 'bg-amber-100 text-amber-700',
   intermediate: 'bg-violet-100 text-violet-700', whitelabel: 'bg-emerald-100 text-emerald-700',
+  consumable: 'bg-rose-100 text-rose-700',
 }
 const STATUS_CHIP: Record<string, string> = {
   draft: 'bg-gray-100 text-gray-500', pending_approval: 'bg-amber-100 text-amber-700',
@@ -89,7 +90,7 @@ export default function PurchaseOrdersPage() {
   const s = report?.summary
 
   const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
-  const kindTabs: (Kind | 'all')[] = ['all', 'raw', 'intermediate', 'packing', 'whitelabel']
+  const kindTabs: (Kind | 'all')[] = ['all', 'raw', 'intermediate', 'packing', 'whitelabel', 'consumable']
 
   const tiles = useMemo(() => s ? [
     { label: 'Purchase orders', value: s.count.toLocaleString('en-IN'), sub: s.openCount > 0 ? `${s.openCount} still open` : 'all received/closed' },
