@@ -18,10 +18,15 @@ import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isAppro
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
+// Floor production roles consume from raw-material lots in their task forms (e.g. a packer running a
+// blend picks additive/repack lots). They must be able to READ stock + lots, or the form sees nothing
+// and every ingredient falsely reads "no lot in stock". Money fields are stripped for these callers.
+const FLOOR_READ_ROLES = [...READ_ROLES, 'packer', 'siever', 'miller']
 const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
 router.get('/', requireAuth, async (req, res) => {
-  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (!FLOOR_READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const canSeeCost = READ_ROLES.some(r => hasRole(res, r))
   try {
     const orgId = res.locals.orgId
     // Additives are surfaced under Intermediate Goods, not Raw. Callers pass ?category=additive to get
@@ -36,9 +41,11 @@ router.get('/', requireAuth, async (req, res) => {
       RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
     ])
     const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
-    const items = materials.map(m => {
+    const items = materials.map((m: any) => {
       const oh = onHand[String(m._id)] ?? 0
-      return { ...m, onHand: oh, status: evaluateStatus(oh, m.amberThreshold, m.redThreshold) }
+      const base = { ...m, onHand: oh, status: evaluateStatus(oh, m.amberThreshold, m.redThreshold) }
+      if (!canSeeCost) { delete base.unitCost; delete base.hsn; delete base.gstRate }
+      return base
     })
     res.json({ items })
   } catch (err) {
@@ -411,7 +418,8 @@ router.get('/po/:id/pdf', requireAuth, async (req, res) => {
 
 // List lots with derived remaining + material name. Optional ?status= filter.
 router.get('/lots', requireAuth, async (req, res) => {
-  if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (!FLOOR_READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const canSeeCost = READ_ROLES.some(r => hasRole(res, r))
   try {
     const orgId = res.locals.orgId
     const q: Record<string, unknown> = { orgId }
@@ -431,12 +439,16 @@ router.get('/lots', requireAuth, async (req, res) => {
     const nameById = new Map(materials.map(m => [String(m._id), m.name as string]))
     const varietyById = new Map(materials.map(m => [String(m._id), (m as any).varietyKey as string]))
     const catById = new Map(materials.map(m => [String(m._id), (m as any).category as string]))
-    let items = lots.map(l => ({
-      ...l,
-      materialName: nameById.get(String(l.rawMaterialId)) ?? '—',
-      varietyKey: varietyById.get(String(l.rawMaterialId)) ?? null,
-      remaining: remaining[l.lotId] ?? 0,
-    }))
+    let items = lots.map((l: any) => {
+      const item = {
+        ...l,
+        materialName: nameById.get(String(l.rawMaterialId)) ?? '—',
+        varietyKey: varietyById.get(String(l.rawMaterialId)) ?? null,
+        remaining: remaining[l.lotId] ?? 0,
+      }
+      if (!canSeeCost) delete item.unitCost   // money stays manager-only; floor forms only need remaining/status
+      return item
+    })
     // Same raw/intermediate split as the material list: additive lots belong to Intermediate Goods.
     if (onlyCat) items = items.filter(l => catById.get(String(l.rawMaterialId)) === onlyCat)
     else if (exclude) items = items.filter(l => catById.get(String(l.rawMaterialId)) !== exclude)
