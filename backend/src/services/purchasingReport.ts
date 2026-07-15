@@ -31,6 +31,7 @@ export interface PurchaseOrderRow {
   receivedSubtotal: number // ex-tax ₹ actually received so far
 }
 
+export interface VendorOption { id: string; name: string }
 export interface KindSummary { kind: PoKind; count: number; total: number }
 export interface PurchasingSummary {
   count: number
@@ -45,6 +46,8 @@ export interface PurchasingReport {
   from: string | null
   to: string | null
   kind: PoKind | 'all'
+  vendorId: string | null
+  vendors: VendorOption[] // every vendor with a PO in the type+date window (for the filter dropdown)
   rows: PurchaseOrderRow[]
   summary: PurchasingSummary
 }
@@ -54,9 +57,10 @@ const lineCost = (l: PoLineLite) => Number(l.unitCost) || Number(l.estUnitCost) 
 
 export async function computePurchasingReport(
   orgId: string,
-  opts: { kind?: string; from?: string; to?: string },
+  opts: { kind?: string; from?: string; to?: string; vendorId?: string },
 ): Promise<PurchasingReport> {
   const kind: PoKind | 'all' = PO_KINDS.includes(opts.kind as PoKind) ? (opts.kind as PoKind) : 'all'
+  const vendorId = opts.vendorId && opts.vendorId.trim() ? opts.vendorId.trim() : null
 
   const query: Record<string, unknown> = { orgId }
   if (kind !== 'all') query.kind = kind
@@ -68,7 +72,19 @@ export async function computePurchasingReport(
   if (toD && !isNaN(toD.getTime())) range.$lte = toD
   if (Object.keys(range).length) query.createdAt = range
 
-  const pos = await MaterialPO.find(query).sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
+  const allPos = await MaterialPO.find(query).sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
+
+  // Vendor dropdown options are the distinct vendors across the type+date window, computed BEFORE the
+  // vendor filter so selecting one never collapses the list to just that vendor.
+  const vendorMap = new Map<string, string>()
+  for (const po of allPos as any[]) {
+    if (po.vendorId && po.vendorId._id) vendorMap.set(String(po.vendorId._id), String(po.vendorId.name ?? '—'))
+  }
+  const vendors: VendorOption[] = [...vendorMap.entries()]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+  const pos = vendorId ? allPos.filter((po: any) => po.vendorId && String(po.vendorId._id) === vendorId) : allPos
 
   const rows: PurchaseOrderRow[] = pos.map((po: any) => {
     const lines: PoLineLite[] = Array.isArray(po.lines) ? po.lines : []
@@ -121,6 +137,8 @@ export async function computePurchasingReport(
     from: fromD && !isNaN(fromD.getTime()) ? fromD.toISOString() : null,
     to: toD && !isNaN(toD.getTime()) ? toD.toISOString() : null,
     kind,
+    vendorId,
+    vendors,
     rows,
     summary: {
       count: rows.length,

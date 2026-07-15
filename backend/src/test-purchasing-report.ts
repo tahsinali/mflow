@@ -1,12 +1,15 @@
 import { test, expect, beforeEach } from 'vitest'
 import mongoose from 'mongoose'
 import { connectDB } from './db'
+import Vendor from './models/Vendor'
 import { as, expectDenied, makeMaterialPo, makeOrg } from './test/http'
 
 // GET /api/purchasing/pos — cross-kind purchasing overview. Verifies role gating, the type + date-range
-// filters, strict window (open POs are NOT unioned in), and the summary money math.
+// + vendor filters, strict window (open POs are NOT unioned in), and the summary money math.
 
 let orgId: string
+let acme: string  // Vendor _id (string)
+let globex: string
 
 const mkLine = (qtyOrdered: number, cost: number, gstRate = 0, qtyReceived = 0) =>
   ({ materialId: new mongoose.Types.ObjectId(), qtyOrdered, estUnitCost: cost, qtyReceived, gstRate })
@@ -14,17 +17,19 @@ const mkLine = (qtyOrdered: number, cost: number, gstRate = 0, qtyReceived = 0) 
 beforeEach(async () => {
   await connectDB()
   orgId = await makeOrg()
+  acme = String((await Vendor.create({ orgId, name: 'Acme Supplies', createdBy: 'seed' }))._id)
+  globex = String((await Vendor.create({ orgId, name: 'Globex Traders', createdBy: 'seed' }))._id)
 })
 
 async function seed() {
-  // raw: 100 @ ₹50 = 5000 subtotal, 5% GST = 250 → 5250 total; 40 received
-  await makeMaterialPo(orgId, { kind: 'raw', status: 'partially_received', createdAt: new Date('2026-07-10'), lines: [mkLine(100, 50, 5, 40)] })
-  // intermediate: 20 @ ₹200 = 4000 subtotal, 18% GST = 720 → 4720 total
-  await makeMaterialPo(orgId, { kind: 'intermediate', status: 'approved', createdAt: new Date('2026-07-12'), lines: [mkLine(20, 200, 18)] })
-  // packing: 1000 @ ₹2 = 2000 subtotal, no gst → 2000; fully received
-  await makeMaterialPo(orgId, { kind: 'packing', status: 'received', createdAt: new Date('2026-07-14'), lines: [mkLine(1000, 2, 0, 1000)] })
+  // raw / Acme: 100 @ ₹50 = 5000 subtotal, 5% GST = 250 → 5250 total; 40 received
+  await makeMaterialPo(orgId, { vendorId: acme, kind: 'raw', status: 'partially_received', createdAt: new Date('2026-07-10'), lines: [mkLine(100, 50, 5, 40)] })
+  // intermediate / Globex: 20 @ ₹200 = 4000 subtotal, 18% GST = 720 → 4720 total
+  await makeMaterialPo(orgId, { vendorId: globex, kind: 'intermediate', status: 'approved', createdAt: new Date('2026-07-12'), lines: [mkLine(20, 200, 18)] })
+  // packing / Acme: 1000 @ ₹2 = 2000 subtotal, no gst → 2000; fully received
+  await makeMaterialPo(orgId, { vendorId: acme, kind: 'packing', status: 'received', createdAt: new Date('2026-07-14'), lines: [mkLine(1000, 2, 0, 1000)] })
   // an old raw PO outside a July window — must be excluded by a July date filter
-  await makeMaterialPo(orgId, { kind: 'raw', status: 'draft', createdAt: new Date('2026-05-01'), lines: [mkLine(10, 10)] })
+  await makeMaterialPo(orgId, { vendorId: globex, kind: 'raw', status: 'draft', createdAt: new Date('2026-05-01'), lines: [mkLine(10, 10)] })
 }
 
 const mgr = () => as({ roles: ['plant_manager'], orgId })
@@ -67,6 +72,19 @@ test('date window is strict — an out-of-range open PO is NOT unioned back in',
   expect(res.status).toBe(200)
   expect(res.body.summary.count).toBe(3)
   expect(res.body.rows.every((r: { createdAt: string }) => new Date(r.createdAt) >= new Date('2026-07-01'))).toBe(true)
+})
+
+test('vendor filter narrows rows + summary, but keeps the full vendor dropdown', async () => {
+  await seed()
+  const res = await mgr().get(`/api/purchasing/pos?vendorId=${acme}`) // all-time
+  expect(res.status).toBe(200)
+  // Acme has the raw (5250) + packing (2000) POs only
+  expect(res.body.summary.count).toBe(2)
+  expect(res.body.summary.total).toBe(7250)
+  expect(res.body.rows.every((r: { vendorName: string }) => r.vendorName === 'Acme Supplies')).toBe(true)
+  // dropdown options are computed BEFORE the vendor filter → both vendors still offered
+  expect(res.body.vendors.map((v: { name: string }) => v.name).sort()).toEqual(['Acme Supplies', 'Globex Traders'])
+  expect(res.body.vendorId).toBe(acme)
 })
 
 test('tenant isolation — another org sees nothing', async () => {

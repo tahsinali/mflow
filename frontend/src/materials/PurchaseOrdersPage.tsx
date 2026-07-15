@@ -9,7 +9,8 @@ interface PoRow {
 }
 interface KindSummary { kind: Kind; count: number; total: number }
 interface Summary { count: number; openCount: number; subtotal: number; tax: number; total: number; receivedSubtotal: number; byKind: KindSummary[] }
-interface Report { from: string | null; to: string | null; kind: Kind | 'all'; rows: PoRow[]; summary: Summary }
+interface VendorOption { id: string; name: string }
+interface Report { from: string | null; to: string | null; kind: Kind | 'all'; vendorId: string | null; vendors: VendorOption[]; rows: PoRow[]; summary: Summary }
 
 type Preset = '7d' | '30d' | '90d' | 'all' | 'range'
 
@@ -59,10 +60,15 @@ export default function PurchaseOrdersPage() {
   const [preset, setPreset] = useState<Preset>('30d')
   const [fromInput, setFromInput] = useState('')
   const [toInput, setToInput] = useState('')
+  const [vendorId, setVendorId] = useState('')
 
   const [report, setReport] = useState<Report | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // A vendor selection only makes sense within the current type+date window; changing either resets it
+  // so we never send a vendorId that isn't in the refreshed dropdown options.
+  useEffect(() => { setVendorId('') }, [kind, preset, fromInput, toInput])
 
   useEffect(() => {
     const { from, to } = rangeFor(preset, fromInput, toInput)
@@ -71,12 +77,13 @@ export default function PurchaseOrdersPage() {
     if (kind !== 'all') params.set('kind', kind)
     if (from) params.set('from', from)
     if (to) params.set('to', to)
+    if (vendorId) params.set('vendorId', vendorId)
     setLoading(true); setError(null)
     apiGet<Report>(`/purchasing/pos?${params.toString()}`)
       .then(setReport)
       .catch(e => setError(String(e)))
       .finally(() => setLoading(false))
-  }, [kind, preset, fromInput, toInput])
+  }, [kind, preset, fromInput, toInput, vendorId])
 
   const rows = report?.rows ?? []
   const s = report?.summary
@@ -132,6 +139,12 @@ export default function PurchaseOrdersPage() {
             </label>
           </>
         )}
+        <label className="text-xs font-medium text-gray-500">Vendor
+          <select className={`${inp} block mt-0.5 max-w-[14rem]`} value={vendorId} onChange={e => setVendorId(e.target.value)} disabled={!report || report.vendors.length === 0}>
+            <option value="">All vendors</option>
+            {report?.vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select>
+        </label>
       </div>
 
       {error && <p className="text-sm text-red-600">Couldn’t load purchase orders. {error}</p>}
