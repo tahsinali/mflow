@@ -275,15 +275,24 @@ export async function evaluateBlend(
   if (!recipe.length) return { maxKg: remaining, remaining, shortages: [] }
 
   const stock = await computeStock(orgId)
-  const inputs: { kind: 'intermediate' | 'additive'; ref: string; perKg: number; onHand: number }[] = []
+  // Additive components reference a RawMaterial by _id — resolve those ids to names so the shortage
+  // card shows "Turmeric" rather than a raw ObjectId. Intermediate/grain refs are variety keys, which
+  // are already human-readable.
+  const additiveRefs = recipe.filter(c => c.kind !== 'intermediate' && c.kind !== 'grain').map(c => c.ref)
+  const addName = new Map<string, string>()
+  if (additiveRefs.length) {
+    const mats = await RawMaterial.find({ orgId, _id: { $in: additiveRefs } }).select('name').lean()
+    for (const m of mats as { _id: mongoose.Types.ObjectId; name?: string }[]) addName.set(String(m._id), m.name ?? String(m._id))
+  }
+  const inputs: { kind: 'intermediate' | 'additive'; ref: string; name: string; perKg: number; onHand: number }[] = []
   for (const c of recipe) {
     if (c.kind === 'intermediate' || c.kind === 'grain') {
       // 'grain' (milled to order) and 'intermediate' both draw the QC-passed flour pool.
-      inputs.push({ kind: 'intermediate', ref: c.ref, perKg: c.fraction, onHand: stock[c.ref]?.qcPassedOnHand ?? 0 })   // W2: blend draws QC-passed flour too
+      inputs.push({ kind: 'intermediate', ref: c.ref, name: c.ref, perKg: c.fraction, onHand: stock[c.ref]?.qcPassedOnHand ?? 0 })   // W2: blend draws QC-passed flour too
     } else {
       const rows = await RawMaterialLedger.find({ orgId, rawMaterialId: c.ref }).select('delta').lean()
       const onHand = rows.reduce((s, r) => s + (r.delta as number), 0)
-      inputs.push({ kind: 'additive', ref: c.ref, perKg: c.fraction, onHand })
+      inputs.push({ kind: 'additive', ref: c.ref, name: addName.get(String(c.ref)) ?? c.ref, perKg: c.fraction, onHand })
     }
   }
 
@@ -293,11 +302,12 @@ export async function evaluateBlend(
   const shortages: BlendAvailability['shortages'] = []
   for (const i of inputs) {
     const required = remaining * i.perKg
-    // Only a job that still needs input can be short of it. When remaining is 0 (fully produced),
-    // required is 0 and the job needs nothing more — never flag a shortage, even if the shared input
-    // pool is underwater (e.g. qcPassedOnHand gone negative from unlogged QC passes on prior draws).
-    if (required > 0 && i.onHand < required) {
-      shortages.push({ kind: i.kind, refId: i.ref, name: i.ref, required, onHand: i.onHand, deficit: required - i.onHand })
+    const deficit = required - i.onHand
+    // Flag a shortage only when the job still needs input (required>0) AND the shortfall is a real,
+    // whole unit. A deficit that rounds to 0 is floating-point/rounding noise, not a shortage — it
+    // was surfacing as an alarming but meaningless "(−0)" on the card.
+    if (required > 0 && Math.round(deficit) >= 1) {
+      shortages.push({ kind: i.kind, refId: i.ref, name: i.name, required, onHand: i.onHand, deficit })
     }
   }
   return { maxKg, remaining, shortages }
