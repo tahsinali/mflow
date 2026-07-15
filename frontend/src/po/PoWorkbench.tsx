@@ -44,6 +44,10 @@ export interface PoItem {
   status?: 'ok' | 'amber' | 'red' | 'out'
   parLevel?: number
   preferredVendorId?: string
+  // Default ₹/unit + GST% from the item's config — pre-fills a new cart row so users don't re-key
+  // the price every PO (still editable per line). Omitted ⇒ the row starts blank as before.
+  defaultCost?: number
+  defaultGst?: number
 }
 interface Vendor { _id: string; name: string }
 
@@ -293,7 +297,8 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
 
   const addToCart = (it: PoItem) => {
     const sug = toOrder(it)
-    setCart(c => [...c, { itemId: it.id, vendorId: it.preferredVendorId ?? '', qty: sug != null && sug > 0 ? String(sug) : '', cost: '', gst: '' }])
+    setCart(c => [...c, { itemId: it.id, vendorId: it.preferredVendorId ?? '', qty: sug != null && sug > 0 ? String(sug) : '',
+      cost: it.defaultCost != null ? String(it.defaultCost) : '', gst: it.defaultGst != null ? String(it.defaultGst) : '' }])
     setSearch('')
   }
   const setRow = (i: number, patch: Partial<CartRow>) => setCart(c => c.map((r, idx) => idx === i ? { ...r, ...patch } : r))
