@@ -12,6 +12,9 @@ export interface ThroughputTile {
   count: number
   countLabel: string
   deltaPct: number | null
+  // ISO timestamp of the most recent event that fed this stage in the current window (its own
+  // "last updated"); null when the stage had no activity in the window.
+  lastAt: string | null
   // per-job contributors that make up `value` this window (for the tile drill-down), largest first
   breakdown: { label: string; client: string | null; shortId: string | null; target: number; qty: number }[]
 }

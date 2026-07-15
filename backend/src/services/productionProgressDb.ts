@@ -92,6 +92,14 @@ export async function computeThroughput(orgId: string, from: Date, to: Date): Pr
     let m = perJob.get(stage); if (!m) { m = new Map(); perJob.set(stage, m) }
     const k = String(jobId); m.set(k, (m.get(k) ?? 0) + qty)
   }
+  // stage → newest in-window event time, so each tile can show its own "last updated".
+  const lastAt = new Map<string, number>()
+  const touch = (stage: string, at?: Date | null) => {
+    if (!at) return
+    const ms = at.getTime()
+    if (ms > (lastAt.get(stage) ?? -Infinity)) lastAt.set(stage, ms)
+  }
+  const lastAtIso = (stage: string) => lastAt.has(stage) ? new Date(lastAt.get(stage)!).toISOString() : null
 
   // milled — kg of grain actually put through the mill, by hopper-load time
   {
@@ -103,11 +111,11 @@ export async function computeThroughput(orgId: string, from: Date, to: Date): Pr
       for (const l of (((r as any).hopperLoads ?? []) as Array<{ kg?: number; at?: Date }>)) {
         const at = l.at ? new Date(l.at) : null
         const kg = Number(l.kg) || 0
-        if (inCur(at)) { cur += kg; curRuns.add(String((r as any)._id)); bump('milled', (r as any).jobId, kg) }
+        if (inCur(at)) { cur += kg; curRuns.add(String((r as any)._id)); bump('milled', (r as any).jobId, kg); touch('milled', at) }
         else if (inPrev(at)) prev += kg
       }
     }
-    tiles.push({ stage: 'milled', value: cur, unit: 'kg', count: curRuns.size, countLabel: `${curRuns.size} runs`, deltaPct: deltaPct(cur, prev), breakdown: [] })
+    tiles.push({ stage: 'milled', value: cur, unit: 'kg', count: curRuns.size, countLabel: `${curRuns.size} runs`, deltaPct: deltaPct(cur, prev), lastAt: lastAtIso('milled'), breakdown: [] })
   }
 
   // sieved — kg of flour actually logged into sub-lots, by creation time
@@ -119,10 +127,10 @@ export async function computeThroughput(orgId: string, from: Date, to: Date): Pr
     for (const l of lots) {
       const at = (l as any).createdAt as Date
       const kg = Number((l as any).kg) || 0
-      if (inCur(at)) { cur += kg; curJobs.add(String((l as any).jobId)); bump('sieved', (l as any).jobId, kg) }
+      if (inCur(at)) { cur += kg; curJobs.add(String((l as any).jobId)); bump('sieved', (l as any).jobId, kg); touch('sieved', at) }
       else if (inPrev(at)) prev += kg
     }
-    tiles.push({ stage: 'sieved', value: cur, unit: 'kg', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev), breakdown: [] })
+    tiles.push({ stage: 'sieved', value: cur, unit: 'kg', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev), lastAt: lastAtIso('sieved'), breakdown: [] })
   }
 
   // batch_coded / labeled / packed — units actually logged via incremental pack tallies, by entry time
@@ -134,10 +142,10 @@ export async function computeThroughput(orgId: string, from: Date, to: Date): Pr
     for (const t of tallies) {
       const at = (t as any).createdAt as Date
       const c = Number((t as any).count) || 0
-      if (inCur(at)) { cur += c; curJobs.add(String((t as any).jobId)); bump(stage, (t as any).jobId, c) }
+      if (inCur(at)) { cur += c; curJobs.add(String((t as any).jobId)); bump(stage, (t as any).jobId, c); touch(stage, at) }
       else if (inPrev(at)) prev += c
     }
-    tiles.push({ stage, value: cur, unit: 'units', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev), breakdown: [] })
+    tiles.push({ stage, value: cur, unit: 'units', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev), lastAt: lastAtIso(stage), breakdown: [] })
   }
 
   // dispatched — units on dispatched challans, by dispatch time (already event-based)
@@ -153,9 +161,9 @@ export async function computeThroughput(orgId: string, from: Date, to: Date): Pr
       chUnits += u
       if (inC) bump('dispatched', l.jobId, u)
     }
-    if (inC) { dCur += chUnits; dCount += 1 } else if (inP) dPrev += chUnits
+    if (inC) { dCur += chUnits; dCount += 1; touch('dispatched', (ch as any).dispatchedAt) } else if (inP) dPrev += chUnits
   }
-  tiles.push({ stage: 'dispatched', value: dCur, unit: 'units', count: dCount, countLabel: `${dCount} shipments`, deltaPct: deltaPct(dCur, dPrev), breakdown: [] })
+  tiles.push({ stage: 'dispatched', value: dCur, unit: 'units', count: dCount, countLabel: `${dCount} shipments`, deltaPct: deltaPct(dCur, dPrev), lastAt: lastAtIso('dispatched'), breakdown: [] })
 
   // Resolve job labels once and attach each tile's contributor breakdown (largest first).
   const allJobIds = [...new Set([...perJob.values()].flatMap((m) => [...m.keys()]))]

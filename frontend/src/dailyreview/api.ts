@@ -2,7 +2,7 @@ import { apiGet } from '../api/client'
 
 export type Stage = 'milled' | 'sieved' | 'batch_coded' | 'labeled' | 'packed' | 'dispatched'
 export interface ThroughputContributor { label: string; client: string | null; shortId: string | null; target: number; qty: number }
-export interface ThroughputTile { stage: Stage; value: number; unit: 'kg' | 'units'; count: number; countLabel: string; deltaPct: number | null; breakdown: ThroughputContributor[] }
+export interface ThroughputTile { stage: Stage; value: number; unit: 'kg' | 'units'; count: number; countLabel: string; deltaPct: number | null; lastAt: string | null; breakdown: ThroughputContributor[] }
 export interface OrderLine { product: string; targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number; targetUnits: number; codedUnits: number; labeledUnits: number }
 export interface OrderCard { soCode: string; customer: string; dispatchDate: string; poNumbers: string[]; bucket: 'past' | 'today' | 'future'; status: string; lines: OrderLine[]; totals: { requiredUnits: number; shippedUnits: number; requiredKg: number; shippedKg: number } }
 export interface ProductRollup { product: string; targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number; openSoCount: number; targetUnits: number; codedUnits: number; labeledUnits: number }

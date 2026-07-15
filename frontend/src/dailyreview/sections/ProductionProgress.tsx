@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Clock } from 'lucide-react'
 import type { DailyReviewPayload, ThroughputTile } from '../api'
 import { fetchThroughput } from '../api'
 import { StageFillBar, SHIPPED_COLOR } from '../components/StageFillBar'
@@ -83,6 +83,11 @@ function ThroughputTiles({ tiles }: { tiles: DailyReviewPayload['production']['t
               >
                 {tile.deltaPct === null ? <span style={{ fontWeight: 400, color: 'var(--dr-muted)' }}>—</span> : deltaText(tile.deltaPct)}
               </div>
+              {/* per-tile freshness: when this stage last logged in the window */}
+              <div style={{ fontSize: '9.5px', color: '#9aa1ab', marginTop: '5px', display: 'flex', alignItems: 'center', gap: '3px' }}>
+                <Clock size={10} style={{ opacity: 0.7, flex: 'none' }} />
+                {tile.lastAt ? `Updated ${fmtUpdated(new Date(tile.lastAt))}` : 'No activity yet'}
+              </div>
               {/* drill affordance */}
               {hasDetail && (
                 <div style={{ fontSize: '9.5px', color: 'var(--dr-accent)', marginTop: '5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.3px' }}>
@@ -141,6 +146,12 @@ const PRESETS: { key: string; label: string; hours: number }[] = [
   { key: '7d',  label: '7 days',   hours: 168 },
 ]
 
+// IST-calendar-day boundaries for the "Today" / "Yesterday" presets (rolling-hour presets don't align
+// to a day). istMidnight = the UTC instant of IST-00:00 for the IST day containing `d`.
+const IST = 5.5 * 3600_000
+const DAY = 24 * 3600_000
+const istMidnight = (d: Date) => { const t = new Date(d.getTime() + IST); t.setUTCHours(0, 0, 0, 0); return new Date(t.getTime() - IST) }
+
 // datetime-local value ("YYYY-MM-DDTHH:mm") from a Date, in the browser's local zone
 function toLocalInput(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -148,6 +159,9 @@ function toLocalInput(d: Date): string {
 }
 const fmtStamp = (d: Date) =>
   d.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+// freshness stamp: numerals-only Indian date + 24h time, IST (e.g. "15/07/2026, 14:32")
+const fmtUpdated = (d: Date) =>
+  d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 
 // The initial payload already carries a rolling last-24h window, so the '24h' preset renders it
 // without a round-trip; any other choice fetches /daily-review/throughput for that [from, to).
@@ -177,6 +191,15 @@ function ThroughputSection({ initialTiles }: { initialTiles: ThroughputTile[] })
     load(f, t, `last ${p.label}`, p.key)
   }
 
+  // Calendar-day presets (Today / Yesterday) use IST-midnight boundaries, not a rolling-hour span.
+  const pickDay = (key: 'today' | 'yesterday') => {
+    setShowCustom(false)
+    const now = new Date()
+    const mid = istMidnight(now)
+    if (key === 'today') { load(mid, now, 'today', 'today'); return }
+    load(new Date(mid.getTime() - DAY), mid, 'yesterday', 'yesterday')
+  }
+
   const applyCustom = () => {
     const f = new Date(from); const t = new Date(to)
     if (isNaN(f.getTime()) || isNaN(t.getTime()) || t <= f) { setErr('Pick a valid range — end must be after start.'); return }
@@ -194,6 +217,8 @@ function ThroughputSection({ initialTiles }: { initialTiles: ThroughputTile[] })
     <>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', margin: '0 0 10px' }}>
         <span style={{ fontSize: '11.5px', color: 'var(--dr-muted)', marginRight: '2px' }}>Throughput ·</span>
+        <button onClick={() => pickDay('today')} style={pill(rangeKey === 'today' && !showCustom)}>Today</button>
+        <button onClick={() => pickDay('yesterday')} style={pill(rangeKey === 'yesterday' && !showCustom)}>Yesterday</button>
         {PRESETS.map(p => (
           <button key={p.key} onClick={() => pickPreset(p)} style={pill(rangeKey === p.key && !showCustom)}>{p.label}</button>
         ))}
@@ -212,7 +237,7 @@ function ThroughputSection({ initialTiles }: { initialTiles: ThroughputTile[] })
       )}
 
       <div style={{ fontSize: '11.5px', color: 'var(--dr-muted)', margin: '0 0 10px' }}>
-        Showing <b>{rangeLabel}</b> · delta vs the equal span before it
+        Showing <b>{rangeLabel}</b> · delta vs the equal span before it · each tile shows when that stage last logged
       </div>
       {err && <p style={{ color: 'var(--dr-red)', fontSize: '12.5px', marginBottom: '10px' }}>{err}</p>}
 

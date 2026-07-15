@@ -49,6 +49,22 @@ test('sums production since start of yesterday IST, delta vs the equal span befo
   assert.equal(dispatched.count, 1)
 })
 
+test('each tile carries lastAt = the newest in-window event time for that stage', async () => {
+  await connectDB()
+  const orgId = 'tp-lastat'
+  // rolling 24h window for `now` = [Jul 11 12:00 UTC, Jul 12 12:00 UTC]
+  const earlier = new Date('2026-07-11T20:00:00Z')
+  const latest = new Date('2026-07-12T02:00:00Z')
+  await seedMillLoad(orgId, 200, earlier)
+  await seedMillLoad(orgId, 100, latest)
+  const tiles = await computeThroughput24h(orgId, now)
+  const milled = tiles.find(t => t.stage === 'milled')!
+  assert.equal(milled.lastAt, latest.toISOString()) // newest event, not the first
+  // a stage with no events reports null, not a bogus timestamp
+  const packed = tiles.find(t => t.stage === 'packed')!
+  assert.equal(packed.lastAt, null)
+})
+
 test('yesterday-evening work is still counted when viewed the next evening (regression)', async () => {
   await connectDB()
   const orgId = 'tp-evening'
