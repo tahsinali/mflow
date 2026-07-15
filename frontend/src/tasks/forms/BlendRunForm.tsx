@@ -128,7 +128,7 @@ export default function BlendRunForm({ task, onSubmit, loading, targetOverride }
       </div>
       {editing === null && (
         <button type="button" onClick={startAdd}
-          className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+          className="w-full bg-green-100 text-green-800 border border-green-300 rounded-lg py-2.5 text-sm font-semibold hover:bg-green-200 disabled:opacity-40">
           + Add sub-lot
         </button>
       )}

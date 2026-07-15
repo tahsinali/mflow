@@ -21,7 +21,6 @@ export default function MaterialPoPage() {
       apiBase: '/materials/po',
       itemNoun: 'material',
       qtyLabel: 'Qty',
-      generateDraftsEndpoint: '/materials/po/draft',
       loadItems,
       richStock: true,
       links: [

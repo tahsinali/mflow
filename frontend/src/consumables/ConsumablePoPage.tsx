@@ -19,7 +19,6 @@ export default function ConsumablePoPage() {
       apiBase: '/consumables/po',
       itemNoun: 'consumable',
       qtyLabel: 'Qty',
-      generateDraftsEndpoint: '/consumables/po/draft',
       loadItems,
       richStock: true,
       links: [

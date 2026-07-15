@@ -17,7 +17,6 @@ export default function RawPoPage() {
       apiBase: '/raw-materials/po',
       itemNoun: 'material',
       qtyLabel: 'Qty',
-      generateDraftsEndpoint: '/raw-materials/po/draft',
       loadItems,
       richStock: true,
       links: [

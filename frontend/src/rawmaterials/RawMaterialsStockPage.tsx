@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
-  getRawStock, getLots, getVendors, recordInwarding, closeLot, adjustLot, adjustMaterial, disposeQuarantine,
-  type RawMaterialStock, type GrainLot, type StockStatus, type LotStatus, type Vendor,
+  getRawStock, getLots, closeLot, adjustLot, adjustMaterial, disposeQuarantine,
+  type RawMaterialStock, type GrainLot, type StockStatus, type LotStatus,
 } from './api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
 import { toCsv, downloadCsv, csvStamp, kg2, CsvButton } from '../lib/csv'
@@ -25,8 +25,6 @@ export default function RawMaterialsStockPage() {
   const [materials, setMaterials] = useState<RawMaterialStock[]>([])
   const [lots, setLots] = useState<GrainLot[]>([])
   const [err, setErr] = useState<string | null>(null)
-  const [vendors, setVendors] = useState<Vendor[]>([])
-  const [form, setForm] = useState({ rawMaterialId: '', qtyReceived: '', unitCost: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' as 'pass' | 'hold' })
   const [saving, setSaving] = useState(false)
   const [adj, setAdj] = useState({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
   const [madj, setMadj] = useState({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
@@ -36,28 +34,12 @@ export default function RawMaterialsStockPage() {
   const load = async () => {
     try {
       // Raw Materials = grain only. Additives + repack items live under Intermediate Goods.
-      const [s, l, v] = await Promise.all([getRawStock('category=grain'), getLots(undefined, 'category=grain'), getVendors()])
-      setMaterials(s.items); setLots(l.items); setVendors(v.vendors)
+      const [s, l] = await Promise.all([getRawStock('category=grain'), getLots(undefined, 'category=grain')])
+      setMaterials(s.items); setLots(l.items)
     } catch { setErr("Couldn't load raw-material stock.") }
   }
   useEffect(() => { load() }, [])
 
-  const submitInwarding = async () => {
-    setErr(null)
-    if (!form.rawMaterialId || !(Number(form.qtyReceived) > 0)) { setErr('Pick a material and a positive qty.'); return }
-    setSaving(true)
-    try {
-      await recordInwarding({
-        rawMaterialId: form.rawMaterialId, qtyReceived: Number(form.qtyReceived),
-        unitCost: form.unitCost === '' ? undefined : Number(form.unitCost),
-        vendorId: form.vendorId || undefined, supplierBatchRef: form.supplierBatchRef.trim() || undefined,
-        qc: { moisture: form.moisture === '' ? undefined : Number(form.moisture),
-          foreignMatter: form.foreignMatter === '' ? undefined : Number(form.foreignMatter), result: form.result },
-      })
-      setForm({ rawMaterialId: '', qtyReceived: '', unitCost: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' })
-      await load()
-    } catch { setErr("Couldn't record inwarding — check your permissions.") } finally { setSaving(false) }
-  }
   const submitAdjust = async () => {
     setErr(null); setOkLot(null)
     const d = Number(adj.delta)
@@ -147,43 +129,7 @@ export default function RawMaterialsStockPage() {
         </div>
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
-
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="font-semibold text-sm">Record inwarding</p>
-        <select value={form.rawMaterialId} onChange={e => setForm(f => ({ ...f, rawMaterialId: e.target.value }))}
-          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <option value="">Select raw material…</option>
-          {materials.map(m => <option key={m._id} value={m._id}>{m.name} ({m.varietyKey})</option>)}
-        </select>
-        <div className="grid grid-cols-2 gap-2">
-          <input type="number" min={0} value={form.qtyReceived} onChange={e => setForm(f => ({ ...f, qtyReceived: e.target.value }))}
-            placeholder="Qty received" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input type="number" min={0} step="0.01" value={form.unitCost} onChange={e => setForm(f => ({ ...f, unitCost: e.target.value }))}
-            placeholder="₹/unit cost" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input value={form.supplierBatchRef} onChange={e => setForm(f => ({ ...f, supplierBatchRef: e.target.value }))}
-            placeholder="Supplier batch ref" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-        </div>
-        <select value={form.vendorId} onChange={e => setForm(f => ({ ...f, vendorId: e.target.value }))}
-          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <option value="">Vendor (optional)…</option>
-          {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
-        </select>
-        <p className="text-xs font-medium text-gray-500 pt-1">QC</p>
-        <div className="grid grid-cols-3 gap-2">
-          <input type="number" min={0} value={form.moisture} onChange={e => setForm(f => ({ ...f, moisture: e.target.value }))}
-            placeholder="Moisture %" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <input type="number" min={0} value={form.foreignMatter} onChange={e => setForm(f => ({ ...f, foreignMatter: e.target.value }))}
-            placeholder="Foreign %" className="border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <select value={form.result} onChange={e => setForm(f => ({ ...f, result: e.target.value as 'pass' | 'hold' }))}
-            className="border border-gray-200 rounded-lg px-3 py-2 text-sm">
-            <option value="pass">Pass</option>
-            <option value="hold">Hold (quarantine)</option>
-          </select>
-        </div>
-        <button onClick={submitInwarding} disabled={saving}
-          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
-          {saving ? 'Saving…' : 'Record inwarding'}</button>
-      </div>
+      <p className="text-xs text-gray-500">Stock comes in by receiving a purchase order on the <a href="/raw-materials/po" className="text-blue-600">Add/Update Stock</a> page — each receipt creates a lot here. Use the forms below to correct counts.</p>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <p className="text-xs font-medium text-gray-500">On hand</p>
