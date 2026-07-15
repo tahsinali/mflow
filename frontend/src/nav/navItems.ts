@@ -22,6 +22,7 @@ import {
   Wrench,
   LayoutDashboard,
   History,
+  ShoppingCart,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -100,6 +101,7 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Inventory',
     entries: [
+      { label: 'Purchase Orders', path: '/purchasing', icon: ShoppingCart, roles: INV },
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
       {
         label: 'Raw Materials',
