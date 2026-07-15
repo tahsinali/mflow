@@ -22,6 +22,9 @@ import MaterialPoPage from './materials/MaterialPoPage'
 import PurchaseOrdersPage from './materials/PurchaseOrdersPage'
 import ConsumablesPage from './consumables/ConsumablesPage'
 import ConsumablePoPage from './consumables/ConsumablePoPage'
+import MyCompliancePage from './compliance/MyCompliancePage'
+import ComplianceRegisterPage from './compliance/ComplianceRegisterPage'
+import ComplianceSetupPage from './compliance/ComplianceSetupPage'
 import RawMaterialsConfigPage from './rawmaterials/RawMaterialsConfigPage'
 import RawMaterialsStockPage from './rawmaterials/RawMaterialsStockPage'
 import VendorInvoiceUploadPage from './rawmaterials/VendorInvoiceUploadPage'
@@ -103,6 +106,11 @@ export default function App() {
             <Route path="/purchasing" element={<PurchaseOrdersPage />} />
             <Route path="/consumables" element={<ConsumablesPage />} />
             <Route path="/consumables/po" element={<ConsumablePoPage />} />
+            <Route path="/compliance" element={<MyCompliancePage />} />
+            <Route path="/compliance/maintenance" element={<ComplianceRegisterPage type="maintenance" />} />
+            <Route path="/compliance/hygiene" element={<ComplianceRegisterPage type="hygiene" />} />
+            <Route path="/compliance/pest" element={<ComplianceRegisterPage type="pest" />} />
+            <Route path="/compliance/setup" element={<ComplianceSetupPage />} />
             <Route path="/raw-materials/po" element={<RawPoPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
             <Route path="/intake/intermediate" element={<IntermediateIntakePage />} />

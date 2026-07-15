@@ -1,0 +1,42 @@
+import mongoose from 'mongoose'
+
+// One recorded compliance event — a machine serviced, a zone cleaned, a pest station checked. A
+// completion of a scheduled activity (scheduleId set) OR an ad-hoc entry (scheduleId null: a reactive
+// breakdown repair, a one-off cleaning, a pest sighting). The only type-specific data lives in
+// `details`. Photos are Firebase Storage download URLs (uploaded client-side). Cost fields inside
+// `details` are stripped for non-plant_manager readers at the route layer (₹-visibility rule).
+const PhotoSchema = new mongoose.Schema({
+  url: { type: String, required: true },
+  uploadedAt: { type: Date, default: Date.now },
+  by: { type: String },                                 // uid of uploader
+}, { _id: false })
+
+const ComplianceLogSchema = new mongoose.Schema({
+  orgId: { type: String, required: true, index: true },
+  type: { type: String, enum: ['maintenance', 'hygiene', 'pest'], required: true },
+  scheduleId: { type: mongoose.Schema.Types.ObjectId, ref: 'ComplianceSchedule' }, // null = ad-hoc
+  target: { type: String, default: '' },                // zone / station / machine name (snapshot)
+  equipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },
+  performedAt: { type: Date, required: true },
+  performedBy: { type: String, default: '' },           // uid — set for in-house work
+  performedByName: { type: String, default: '' },
+  externalPerformer: { type: String, default: '' },     // e.g. "PestGuard — R. Kumar", "GrindTech"
+  vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
+  result: { type: String, enum: ['ok', 'fail'], default: 'ok' },
+  notes: { type: String, default: '' },
+  // Type-specific bag (validated by an allowlist in the route, never spread):
+  //   maintenance: { kind, partsReplaced, downtimeMinutes, cost }
+  //   hygiene:     { cleaningAgent, method }
+  //   pest:        { stationsChecked, activityFound, actionTaken, cost }
+  details: { type: mongoose.Schema.Types.Mixed, default: {} },
+  photos: { type: [PhotoSchema], default: [] },
+  verifiedBy: { type: String },
+  verifiedByName: { type: String },
+  verifiedAt: { type: Date },
+  isTest: { type: Boolean, default: false },
+  createdBy: { type: String, required: true },
+}, { timestamps: true })
+
+ComplianceLogSchema.index({ orgId: 1, type: 1, performedAt: -1 })
+
+export default mongoose.model('ComplianceLog', ComplianceLogSchema)

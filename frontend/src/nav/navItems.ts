@@ -24,11 +24,15 @@ import {
   History,
   ShoppingCart,
   HardHat,
+  ClipboardCheck,
+  SprayCan,
+  Bug,
+  CalendarClock,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Work' | 'Production' | 'Inventory' | 'Quality' | 'Productivity' | 'Setup'
+export type Section = 'Work' | 'Production' | 'Inventory' | 'Quality' | 'Compliance' | 'Productivity' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -67,6 +71,9 @@ const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager']
 const INV_CONFIG: Role[] = ['inventory_manager', 'plant_manager']
 // Consumables are open to supervisors + all managers (per the standalone-inventory brief).
 const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
+// Compliance registers + schedule setup: managers + supervisor + quality manager (workers use the
+// personal "My Compliance" view only, which is open to ALL_ROLES).
+const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -157,6 +164,18 @@ export const NAV: NavSectionDef[] = [
     section: 'Quality',
     entries: [
       { label: 'Traceability', path: '/trace', icon: ScanSearch, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
+    ],
+  },
+  {
+    section: 'Compliance',
+    entries: [
+      // Personal due list — open to EVERY role; a worker only ever sees the items assigned to them.
+      { label: 'My Compliance', path: '/compliance', icon: ClipboardCheck, roles: ALL_ROLES },
+      // Registers + schedule setup are managerial (managers + supervisor + quality manager).
+      { label: 'Maintenance & Repair', path: '/compliance/maintenance', icon: Wrench, roles: COMPLIANCE_MGR },
+      { label: 'Hygiene', path: '/compliance/hygiene', icon: SprayCan, roles: COMPLIANCE_MGR },
+      { label: 'Pest Control', path: '/compliance/pest', icon: Bug, roles: COMPLIANCE_MGR },
+      { label: 'Schedules & Setup', path: '/compliance/setup', icon: CalendarClock, roles: COMPLIANCE_MGR },
     ],
   },
   {

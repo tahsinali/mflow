@@ -1,0 +1,89 @@
+import { useEffect, useState, useCallback } from 'react'
+import { Plus, AlertOctagon, Eye, BadgeCheck, ImageIcon } from 'lucide-react'
+import { apiGet, apiPost } from '../api/client'
+import LogEntryModal from './LogEntryModal'
+import type { ComplianceType, LogEntry } from './types'
+import { TYPE_LABEL, fmtDate, rupees } from './types'
+
+const BLURB: Record<ComplianceType, string> = {
+  maintenance: 'Preventive service on a schedule, plus reactive repairs logged as they happen.',
+  hygiene: 'Cleaning & sanitation records by zone. Workers log assigned cleaning from “My Compliance”; verify it here.',
+  pest: 'Contracted pest-control visits and any ad-hoc sightings your team reports.',
+}
+
+export default function ComplianceRegisterPage({ type }: { type: ComplianceType }) {
+  const [logs, setLogs] = useState<LogEntry[]>([])
+  const [loading, setLoading] = useState(true)
+  const [modal, setModal] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try { setLogs((await apiGet<{ logs: LogEntry[] }>(`/compliance/logs?type=${type}`)).logs) }
+    finally { setLoading(false) }
+  }, [type])
+  useEffect(() => { load() }, [load])
+
+  const verify = async (id: string) => { await apiPost(`/compliance/logs/${id}/verify`); load() }
+
+  const adhocLabel = type === 'maintenance' ? 'Log a breakdown / repair' : type === 'pest' ? 'Log a sighting' : 'Log cleaning'
+  const AdhocIcon = type === 'maintenance' ? AlertOctagon : type === 'pest' ? Eye : Plus
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 py-5">
+      <div className="flex items-start justify-between gap-3 mb-1">
+        <h1 className="text-xl font-bold">{TYPE_LABEL[type]}</h1>
+        <button onClick={() => setModal(true)}
+          className="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-indigo-700 flex items-center gap-1.5 shrink-0">
+          <AdhocIcon className="w-4 h-4" /> <span className="hidden sm:inline">{adhocLabel}</span><span className="sm:hidden">Log</span>
+        </button>
+      </div>
+      <p className="text-sm text-gray-500 mb-5">{BLURB[type]}</p>
+
+      {loading && <div className="text-sm text-gray-400">Loading…</div>}
+      {!loading && logs.length === 0 && <div className="text-sm text-gray-400 py-10 text-center">No entries yet.</div>}
+
+      <div className="space-y-2">
+        {logs.map(l => (
+          <div key={l._id} className="bg-white border border-gray-200 rounded-lg p-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs text-gray-500">{fmtDate(l.performedAt)}</span>
+              {l.target && <span className="font-medium text-sm">{l.target}</span>}
+              {l.details?.kind && <span className="text-[11px] px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">{l.details.kind}</span>}
+              <span className={`text-[11px] px-2 py-0.5 rounded-full ${l.result === 'fail' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-500'}`}>{l.result === 'fail' ? 'Fail' : 'OK'}</span>
+              <span className="ml-auto text-xs text-gray-400">{l.externalPerformer || l.performedByName || ''}</span>
+            </div>
+
+            {/* type-specific detail line */}
+            <div className="text-sm text-gray-600 mt-1">
+              {type === 'maintenance' && [l.details?.partsReplaced, l.details?.downtimeMinutes ? `${l.details.downtimeMinutes} min down` : null].filter(Boolean).join(' · ')}
+              {type === 'hygiene' && [l.details?.cleaningAgent, l.details?.method].filter(Boolean).join(' · ')}
+              {type === 'pest' && [l.details?.stationsChecked, l.details?.activityFound, l.details?.actionTaken].filter(Boolean).join(' · ')}
+            </div>
+            {l.notes && <div className="text-sm text-gray-500 mt-0.5">{l.notes}</div>}
+
+            <div className="flex items-center gap-3 mt-2 flex-wrap">
+              {l.details?.cost != null && <span className="text-xs text-gray-500">Cost {rupees(l.details.cost)}</span>}
+              {l.photos && l.photos.length > 0 && (
+                <div className="flex items-center gap-1">
+                  {l.photos.slice(0, 4).map((p, i) => (
+                    <a key={i} href={p.url} target="_blank" rel="noreferrer" className="w-9 h-9 rounded border border-gray-200 overflow-hidden bg-gray-50 grid place-items-center">
+                      <img src={p.url} alt="evidence" className="w-full h-full object-cover" onError={e => { (e.target as HTMLImageElement).style.display = 'none' }} />
+                    </a>
+                  ))}
+                  <span className="text-[11px] text-gray-400 flex items-center gap-0.5"><ImageIcon className="w-3 h-3" />{l.photos.length}</span>
+                </div>
+              )}
+              <div className="ml-auto">
+                {l.verifiedAt
+                  ? <span className="text-xs text-emerald-700 flex items-center gap-1"><BadgeCheck className="w-3.5 h-3.5" />Verified {l.verifiedByName ? `· ${l.verifiedByName}` : ''}</span>
+                  : <button onClick={() => verify(l._id)} className="text-xs text-indigo-600 hover:underline">Verify</button>}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {modal && <LogEntryModal type={type} title={adhocLabel} onClose={() => setModal(false)} onSaved={() => { setModal(false); load() }} />}
+    </div>
+  )
+}
