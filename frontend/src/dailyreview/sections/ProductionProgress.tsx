@@ -158,10 +158,10 @@ function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
 }
 const fmtStamp = (d: Date) =>
-  d.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-// freshness stamp: numerals-only Indian date + 24h time, IST (e.g. "15/07/2026, 14:32")
+  d.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true })
+// freshness stamp: numerals-only Indian date + 12h am/pm time, IST (e.g. "15/07/2026, 2:32 pm")
 const fmtUpdated = (d: Date) =>
-  d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+  d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })
 
 // The initial payload already carries a rolling last-24h window, so the '24h' preset renders it
 // without a round-trip; any other choice fetches /daily-review/throughput for that [from, to).
