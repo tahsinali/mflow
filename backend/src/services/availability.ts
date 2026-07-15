@@ -293,7 +293,10 @@ export async function evaluateBlend(
   const shortages: BlendAvailability['shortages'] = []
   for (const i of inputs) {
     const required = remaining * i.perKg
-    if (i.onHand < required) {
+    // Only a job that still needs input can be short of it. When remaining is 0 (fully produced),
+    // required is 0 and the job needs nothing more — never flag a shortage, even if the shared input
+    // pool is underwater (e.g. qcPassedOnHand gone negative from unlogged QC passes on prior draws).
+    if (required > 0 && i.onHand < required) {
       shortages.push({ kind: i.kind, refId: i.ref, name: i.ref, required, onHand: i.onHand, deficit: required - i.onHand })
     }
   }
