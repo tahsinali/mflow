@@ -21,6 +21,44 @@ interface FormState {
 }
 const emptyForm: FormState = { name: '', unit: 'pieces', unitCost: '', gstRate: '18', hsn: '', preferredVendorId: '', parLevel: '', amberThreshold: '', redThreshold: '' }
 
+const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
+
+// Module-level so it keeps a stable identity across ConsumablesPage re-renders. Defining it INSIDE
+// the page component makes React remount the inputs on every keystroke, which steals focus.
+function FormFields({ f, set, vendors }: { f: FormState; set: (u: Partial<FormState>) => void; vendors: Vendor[] }) {
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="text-xs font-medium text-gray-500">Name
+        <input className={`${inp} block mt-0.5 w-44`} placeholder="e.g. Face mask" value={f.name} onChange={e => set({ name: e.target.value })} />
+      </label>
+      <label className="text-xs font-medium text-gray-500">Unit
+        <input className={`${inp} block mt-0.5 w-24`} placeholder="pieces" value={f.unit} onChange={e => set({ unit: e.target.value })} />
+      </label>
+      <label className="text-xs font-medium text-gray-500">Price ₹/unit
+        <input type="number" min={0} step="0.01" className={`${inp} block mt-0.5 w-24`} value={f.unitCost} onChange={e => set({ unitCost: e.target.value })} />
+      </label>
+      <label className="text-xs font-medium text-gray-500">GST %
+        <input type="number" min={0} max={100} step="0.5" className={`${inp} block mt-0.5 w-20`} value={f.gstRate} onChange={e => set({ gstRate: e.target.value })} />
+      </label>
+      <label className="text-xs font-medium text-gray-500">Preferred vendor
+        <select className={`${inp} block mt-0.5 w-44`} value={f.preferredVendorId} onChange={e => set({ preferredVendorId: e.target.value })}>
+          <option value="">— none —</option>
+          {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
+        </select>
+      </label>
+      <label className="text-xs font-medium text-gray-500">Reorder-to (par)
+        <input type="number" min={0} className={`${inp} block mt-0.5 w-24`} value={f.parLevel} onChange={e => set({ parLevel: e.target.value })} />
+      </label>
+      <label className="text-xs font-medium text-gray-500">Amber ≤
+        <input type="number" min={0} className={`${inp} block mt-0.5 w-20`} value={f.amberThreshold} onChange={e => set({ amberThreshold: e.target.value })} />
+      </label>
+      <label className="text-xs font-medium text-gray-500">Red ≤
+        <input type="number" min={0} className={`${inp} block mt-0.5 w-20`} value={f.redThreshold} onChange={e => set({ redThreshold: e.target.value })} />
+      </label>
+    </div>
+  )
+}
+
 const toPayload = (f: FormState) => ({
   name: f.name.trim(), unit: f.unit.trim() || 'pieces',
   unitCost: f.unitCost === '' ? undefined : Number(f.unitCost),
@@ -107,39 +145,6 @@ export default function ConsumablesPage() {
     finally { setBusy(false) }
   }
 
-  const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
-  const FormFields = ({ f, set }: { f: FormState; set: (u: Partial<FormState>) => void }) => (
-    <div className="flex flex-wrap items-end gap-2">
-      <label className="text-xs font-medium text-gray-500">Name
-        <input className={`${inp} block mt-0.5 w-44`} placeholder="e.g. Face mask" value={f.name} onChange={e => set({ name: e.target.value })} />
-      </label>
-      <label className="text-xs font-medium text-gray-500">Unit
-        <input className={`${inp} block mt-0.5 w-24`} placeholder="pieces" value={f.unit} onChange={e => set({ unit: e.target.value })} />
-      </label>
-      <label className="text-xs font-medium text-gray-500">Price ₹/unit
-        <input type="number" min={0} step="0.01" className={`${inp} block mt-0.5 w-24`} value={f.unitCost} onChange={e => set({ unitCost: e.target.value })} />
-      </label>
-      <label className="text-xs font-medium text-gray-500">GST %
-        <input type="number" min={0} max={100} step="0.5" className={`${inp} block mt-0.5 w-20`} value={f.gstRate} onChange={e => set({ gstRate: e.target.value })} />
-      </label>
-      <label className="text-xs font-medium text-gray-500">Preferred vendor
-        <select className={`${inp} block mt-0.5 w-44`} value={f.preferredVendorId} onChange={e => set({ preferredVendorId: e.target.value })}>
-          <option value="">— none —</option>
-          {vendors.map(v => <option key={v._id} value={v._id}>{v.name}</option>)}
-        </select>
-      </label>
-      <label className="text-xs font-medium text-gray-500">Reorder-to (par)
-        <input type="number" min={0} className={`${inp} block mt-0.5 w-24`} value={f.parLevel} onChange={e => set({ parLevel: e.target.value })} />
-      </label>
-      <label className="text-xs font-medium text-gray-500">Amber ≤
-        <input type="number" min={0} className={`${inp} block mt-0.5 w-20`} value={f.amberThreshold} onChange={e => set({ amberThreshold: e.target.value })} />
-      </label>
-      <label className="text-xs font-medium text-gray-500">Red ≤
-        <input type="number" min={0} className={`${inp} block mt-0.5 w-20`} value={f.redThreshold} onChange={e => set({ redThreshold: e.target.value })} />
-      </label>
-    </div>
-  )
-
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
@@ -154,7 +159,7 @@ export default function ConsumablesPage() {
       {adding ? (
         <div className="bg-white rounded-xl border border-gray-200 p-3 space-y-3">
           <div className="text-sm font-medium text-gray-700">New consumable</div>
-          <FormFields f={form} set={u => setForm(s => ({ ...s, ...u }))} />
+          <FormFields f={form} set={u => setForm(s => ({ ...s, ...u }))} vendors={vendors} />
           <div className="flex gap-2">
             <button disabled={busy} onClick={submitAdd} className="text-sm bg-gray-900 text-white rounded-lg px-3 py-1.5 disabled:opacity-50">Save</button>
             <button onClick={() => { setAdding(false); setForm(emptyForm) }} className="text-sm text-gray-500 px-2">Cancel</button>
@@ -221,7 +226,7 @@ export default function ConsumablesPage() {
                   {editId === c._id && (
                     <tr className="bg-gray-50/70">
                       <td colSpan={7} className="px-3 py-3 space-y-3">
-                        <FormFields f={editForm} set={u => setEditForm(s => ({ ...s, ...u }))} />
+                        <FormFields f={editForm} set={u => setEditForm(s => ({ ...s, ...u }))} vendors={vendors} />
                         <div className="flex gap-2">
                           <button disabled={busy} onClick={submitEdit} className="text-sm bg-gray-900 text-white rounded-lg px-3 py-1.5 disabled:opacity-50">Save changes</button>
                           <button onClick={() => setEditId(null)} className="text-sm text-gray-500 px-2">Cancel</button>
