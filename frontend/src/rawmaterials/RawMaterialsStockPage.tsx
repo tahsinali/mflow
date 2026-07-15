@@ -80,11 +80,22 @@ export default function RawMaterialsStockPage() {
       setSaving(false)
     }
   }
+  // Per-quarantined-lot inspection reading (moisture / foreign matter), keyed by lot doc id.
+  const [insp, setInsp] = useState<Record<string, { moisture: string; foreignMatter: string }>>({})
+  const setInspField = (id: string, patch: Partial<{ moisture: string; foreignMatter: string }>) =>
+    setInsp(prev => { const cur = prev[id] ?? { moisture: '', foreignMatter: '' }; return { ...prev, [id]: { ...cur, ...patch } } })
   const onDispose = async (id: string, d: 'release' | 'reject') => {
     setErr(null)
+    // A release (pass) must record the moisture reading — HACCP evidence before stock goes available.
+    const r = insp[id] ?? { moisture: '', foreignMatter: '' }
+    if (d === 'release' && r.moisture === '') { setErr('Record the moisture reading before releasing this lot.'); return }
     setSaving(true)
     try {
-      await disposeQuarantine(id, d)
+      await disposeQuarantine(id, d, {
+        moisture: r.moisture === '' ? undefined : Number(r.moisture),
+        foreignMatter: r.foreignMatter === '' ? undefined : Number(r.foreignMatter),
+      })
+      setInsp(prev => { const n = { ...prev }; delete n[id]; return n })
       await load()
     } catch {
       setErr("Couldn't update lot.")
@@ -153,27 +164,41 @@ export default function RawMaterialsStockPage() {
         <p className="text-xs font-medium text-gray-500">Lots</p>
         {lots.length === 0 && <p className="text-sm text-gray-400">No lots yet.</p>}
         {lots.map(l => (
-          <div key={l._id} className="flex justify-between items-center py-2 border-t first:border-t-0">
-            <div>
-              <p className="text-sm font-medium text-gray-900">{l.lotId} <span className="text-xs text-gray-400">{l.materialName}</span></p>
-              <p className="text-[11px] text-gray-400">
-                recv {Math.round(l.qtyReceived)} · remaining {Math.round(l.remaining)}
-                {l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
-                {l.qc?.moisture != null ? ` · moist ${l.qc.moisture}` : ''}
-              </p>
+          <div key={l._id} className="py-2 border-t first:border-t-0">
+            <div className="flex justify-between items-center">
+              <div>
+                <p className="text-sm font-medium text-gray-900">{l.lotId} <span className="text-xs text-gray-400">{l.materialName}</span></p>
+                <p className="text-[11px] text-gray-400">
+                  recv {Math.round(l.qtyReceived)} · remaining {Math.round(l.remaining)}
+                  {l.supplierBatchRef ? ` · ${l.supplierBatchRef}` : ''}
+                  {l.qc?.moisture != null ? ` · moist ${l.qc.moisture}` : ''}
+                  {l.qc?.foreignMatter != null ? ` · foreign ${l.qc.foreignMatter}` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <LotPill status={l.status} />
+                {l.status === 'open' && (
+                  <button onClick={() => onClose(l._id)} disabled={saving} className="text-xs text-red-600 disabled:opacity-40">Close</button>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <LotPill status={l.status} />
-              {l.status === 'open' && (
-                <button onClick={() => onClose(l._id)} disabled={saving} className="text-xs text-red-600 disabled:opacity-40">Close</button>
-              )}
-              {l.status === 'quarantined' && (
-                <>
-                  <button onClick={() => onDispose(l._id, 'release')} disabled={saving} className="text-xs text-green-700 disabled:opacity-40">Release</button>
-                  <button onClick={() => onDispose(l._id, 'reject')} disabled={saving} className="text-xs text-red-600 disabled:opacity-40">Reject</button>
-                </>
-              )}
-            </div>
+            {l.status === 'quarantined' && (
+              <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2.5 space-y-2">
+                <p className="text-[11px] font-medium text-amber-800">Incoming-goods inspection — record the reading before releasing into stock.</p>
+                <div className="flex gap-2">
+                  <input type="number" min={0} step="0.1" value={insp[l._id]?.moisture ?? ''} onChange={e => setInspField(l._id, { moisture: e.target.value })}
+                    placeholder="Moisture %" className="w-28 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white" />
+                  <input type="number" min={0} step="0.1" value={insp[l._id]?.foreignMatter ?? ''} onChange={e => setInspField(l._id, { foreignMatter: e.target.value })}
+                    placeholder="Foreign %" className="w-28 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white" />
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => onDispose(l._id, 'release')} disabled={saving}
+                    className="flex-1 bg-green-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">✓ Pass &amp; release</button>
+                  <button onClick={() => onDispose(l._id, 'reject')} disabled={saving}
+                    className="flex-1 bg-red-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">✕ Fail &amp; reject</button>
+                </div>
+              </div>
+            )}
           </div>
         ))}
       </div>

@@ -88,11 +88,33 @@ export async function closeLot(opts: { orgId: string; lotDocId: string; closedRe
   await lot.save()
 }
 
-// Resolve a quarantined lot: release (write the held receipt → open) or reject (close, no ledger).
-export async function disposeQuarantine(opts: { orgId: string; lotDocId: string; decision: 'release' | 'reject'; by: string }): Promise<void> {
+// Resolve a quarantined lot via the HACCP incoming-goods inspection: release (record the QC reading,
+// write the held receipt → open/available) or reject (record the reading + reason, close, no ledger).
+// The moisture/foreign-matter reading and inspector are stamped on the lot either way for the audit trail.
+export async function disposeQuarantine(opts: {
+  orgId: string; lotDocId: string; decision: 'release' | 'reject'; by: string; byName?: string
+  qc?: { moisture?: number; foreignMatter?: number; notes?: string }
+}): Promise<void> {
   const lot = await GrainLot.findOne({ _id: opts.lotDocId, orgId: opts.orgId })
   if (!lot) throw new Error('lot_not_found')
   if (lot.get('status') !== 'quarantined') throw new Error('lot_not_quarantined')
+
+  // Stamp the recorded inspection reading + who/when (HACCP evidence), regardless of outcome. Build a
+  // fresh plain object (mutating the existing subdocument in place doesn't mark it modified).
+  const prev = (lot.get('qc') as Record<string, unknown>) ?? {}
+  const qc: Record<string, unknown> = {
+    moisture: opts.qc?.moisture != null && Number.isFinite(opts.qc.moisture) ? opts.qc.moisture : prev.moisture,
+    foreignMatter: opts.qc?.foreignMatter != null && Number.isFinite(opts.qc.foreignMatter) ? opts.qc.foreignMatter : prev.foreignMatter,
+    notes: opts.qc?.notes ? String(opts.qc.notes).slice(0, 500) : prev.notes,
+    photoPath: prev.photoPath,
+    result: opts.decision === 'release' ? 'pass' : 'hold',
+  }
+  lot.set('qc', qc)
+  lot.markModified('qc')
+  lot.set('inspectedBy', opts.by)
+  if (opts.byName) lot.set('inspectedByName', opts.byName)
+  lot.set('inspectedAt', new Date())
+
   if (opts.decision === 'release') {
     await RawMaterialLedger.create({
       orgId: opts.orgId, rawMaterialId: lot.get('rawMaterialId'), lotId: lot.get('lotId'),

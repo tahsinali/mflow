@@ -38,8 +38,8 @@ export const adjustLot = (lotId: string, delta: number, reason: string) =>
 // Material-level adjustment — works even when the material has no lot yet (seeds/corrects on-hand).
 export const adjustMaterial = (materialId: string, delta: number, reason: string) =>
   apiPost(`/raw-materials/${materialId}/adjust`, { delta, reason })
-export const disposeQuarantine = (id: string, decision: 'release' | 'reject') =>
-  apiPost(`/raw-materials/lots/${id}/quarantine`, { decision })
+export const disposeQuarantine = (id: string, decision: 'release' | 'reject', qc?: { moisture?: number; foreignMatter?: number; notes?: string }) =>
+  apiPost(`/raw-materials/lots/${id}/quarantine`, { decision, qc })
 
 export interface InvoiceLine {
   description: string; qty: number; unit: string; unitCost: number | null; hsn?: string; gstRate: number | null; batchRef?: string | null

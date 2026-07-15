@@ -17,7 +17,13 @@ const GrainLotSchema = new mongoose.Schema({
     foreignMatter: { type: Number },
     result: { type: String, enum: ['pass', 'hold'], default: 'pass' },
     photoPath: { type: String },                    // M4 upload widget lands later; field only for now
+    notes: { type: String },                        // inspector free-text (e.g. reject reason)
   },
+  // HACCP incoming-goods inspection trail: who cleared/rejected this lot and when. Grain lands
+  // quarantined at receipt and only becomes available once inspected (moisture/foreign-matter recorded).
+  inspectedBy: { type: String },
+  inspectedByName: { type: String },
+  inspectedAt: { type: Date },
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
   receivedAt: { type: Date, default: Date.now },
   receivedBy: { type: String, required: true },

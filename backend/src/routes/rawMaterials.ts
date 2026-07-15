@@ -328,9 +328,11 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
     if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
     for (const r of valid) {
+      // HACCP: received grain lands QUARANTINED (no on-hand) until an incoming-goods inspection records
+      // its moisture/foreign-matter reading and releases it. The PO line still advances (physical receipt).
       await recordInwarding({ orgId, createdBy: res.locals.uid,
         rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty, unitCost: r.cost,
-        poId: String(po._id), lineIndex: r.index })
+        qc: { result: 'hold' }, poId: String(po._id), lineIndex: r.index })
     }
     // Persist the actual cost onto the PO line (recordInwarding advanced qty/status but not line cost).
     const fresh = await MaterialPO.findOne({ _id: po._id, orgId })
@@ -553,12 +555,21 @@ router.post('/lots/:id/close', requireAuth, async (req, res) => {
   }
 })
 
+// HACCP incoming-goods inspection: release (pass) or reject (fail) a quarantined lot, recording the
+// moisture/foreign-matter reading + inspector. Open to inventory managers and the quality manager.
 router.post('/lots/:id/quarantine', requireAuth, async (req, res) => {
-  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (![...INV_ROLES, 'quality_manager'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const decision = req.body?.decision
   if (decision !== 'release' && decision !== 'reject') return res.status(400).json({ error: 'invalid_value' })
+  const qcBody = req.body?.qc ?? {}
+  const qc = {
+    moisture: qcBody.moisture != null && Number.isFinite(Number(qcBody.moisture)) ? Number(qcBody.moisture) : undefined,
+    foreignMatter: qcBody.foreignMatter != null && Number.isFinite(Number(qcBody.foreignMatter)) ? Number(qcBody.foreignMatter) : undefined,
+    notes: typeof qcBody.notes === 'string' ? qcBody.notes : undefined,
+  }
   try {
-    await disposeQuarantine({ orgId: res.locals.orgId, lotDocId: String(req.params.id), decision, by: res.locals.uid })
+    await disposeQuarantine({ orgId: res.locals.orgId, lotDocId: String(req.params.id), decision,
+      by: res.locals.uid, byName: res.locals.displayName || undefined, qc })
     res.json({ ok: true })
   } catch (err: any) {
     const code = err?.message
