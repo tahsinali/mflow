@@ -6,6 +6,9 @@ export interface StockResponse {
   horizonDays: number
   stock: Record<string, VarietyStock>
   projection: Record<string, VarietyProjection>
+  // Every variety adjustable from the UI — includes configured/blend-component varieties with no
+  // stock history yet, so a manager can seed one (e.g. a blend input that's never been produced).
+  knownVarieties?: string[]
 }
 
 export const getStock = () => apiGet<StockResponse>('/stock')

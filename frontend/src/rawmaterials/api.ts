@@ -35,6 +35,9 @@ export const closeLot = (id: string, closedReason?: string) =>
   apiPost(`/raw-materials/lots/${id}/close`, { closedReason })
 export const adjustLot = (lotId: string, delta: number, reason: string) =>
   apiPost(`/raw-materials/lots/${lotId}/adjust`, { delta, reason })
+// Material-level adjustment — works even when the material has no lot yet (seeds/corrects on-hand).
+export const adjustMaterial = (materialId: string, delta: number, reason: string) =>
+  apiPost(`/raw-materials/${materialId}/adjust`, { delta, reason })
 export const disposeQuarantine = (id: string, decision: 'release' | 'reject') =>
   apiPost(`/raw-materials/lots/${id}/quarantine`, { decision })
 

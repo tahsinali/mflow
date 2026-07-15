@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  getRawStock, getLots, getVendors, recordInwarding, closeLot, adjustLot, disposeQuarantine,
+  getRawStock, getLots, getVendors, recordInwarding, closeLot, adjustLot, adjustMaterial, disposeQuarantine,
   type RawMaterialStock, type GrainLot, type StockStatus, type LotStatus, type Vendor,
 } from './api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
@@ -29,6 +29,7 @@ export default function RawMaterialsStockPage() {
   const [form, setForm] = useState({ rawMaterialId: '', qtyReceived: '', unitCost: '', vendorId: '', supplierBatchRef: '', moisture: '', foreignMatter: '', result: 'pass' as 'pass' | 'hold' })
   const [saving, setSaving] = useState(false)
   const [adj, setAdj] = useState({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
+  const [madj, setMadj] = useState({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
 
   const load = async () => {
     try {
@@ -65,6 +66,19 @@ export default function RawMaterialsStockPage() {
       setAdj({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key })
       await load()
     } catch { setErr("Couldn't adjust lot — check your permissions.") } finally { setSaving(false) }
+  }
+  // Item-level adjustment — works even for a material with no lot / zero stock (backend seeds a
+  // per-material adjustment lot). Complements the per-lot correction above.
+  const submitMaterialAdjust = async () => {
+    setErr(null)
+    const d = Number(madj.delta)
+    if (!madj.materialId || !Number.isFinite(d) || d === 0) { setErr('Pick a material and a non-zero ± qty.'); return }
+    setSaving(true)
+    try {
+      await adjustMaterial(madj.materialId, d, madj.reason)
+      setMadj({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key })
+      await load()
+    } catch { setErr("Couldn't adjust — check your permissions.") } finally { setSaving(false) }
   }
   const onClose = async (id: string) => {
     setErr(null)
@@ -231,6 +245,27 @@ export default function RawMaterialsStockPage() {
           </select>
         </div>
         <button onClick={submitAdjust} disabled={saving}
+          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
+          {saving ? 'Saving…' : 'Record adjustment'}</button>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <p className="font-semibold text-sm">Adjust item stock (no lot needed)</p>
+        <p className="text-[11px] text-gray-400">Set or correct on-hand for any material — including ones with no lot / zero stock yet.</p>
+        <select value={madj.materialId} onChange={e => setMadj(a => ({ ...a, materialId: e.target.value }))}
+          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+          <option value="">Select material…</option>
+          {materials.map(m => <option key={m._id} value={m._id}>{m.name} (on hand {kg2(m.onHand)}{m.unit ? ` ${m.unit}` : ''})</option>)}
+        </select>
+        <div className="flex gap-2">
+          <input type="number" value={madj.delta} onChange={e => setMadj(a => ({ ...a, delta: e.target.value }))}
+            placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          <select value={madj.reason} onChange={e => setMadj(a => ({ ...a, reason: e.target.value }))}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
+          </select>
+        </div>
+        <button onClick={submitMaterialAdjust} disabled={saving}
           className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
           {saving ? 'Saving…' : 'Record adjustment'}</button>
       </div>

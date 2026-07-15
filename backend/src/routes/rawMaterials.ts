@@ -476,6 +476,44 @@ router.post('/lots/:lotId/adjust', requireAuth, async (req, res) => {
 })
 
 // Record a delivery (standalone or PO-linked). Creates a lot (+ receipt row when open).
+// Material-level stock adjustment — works even when the material has no lot yet. Writes the adjustment
+// against a stable per-material "adjustment lot" (created on first use), so on-hand can be seeded or
+// corrected for ANY defined material (raw / repack / additive), not only ones with a receipt lot. This
+// relaxes the old "can only adjust items that already have stock" rule to match the variety-level flow.
+router.post('/:id/adjust', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const delta = Number(req.body?.delta)
+  const reason = String(req.body?.reason ?? '').trim()
+  if (!Number.isFinite(delta) || delta === 0) return res.status(400).json({ error: 'invalid_delta' })
+  if (!ADJUST_REASON_SET.has(reason)) return res.status(400).json({ error: 'invalid_reason' })
+  try {
+    const orgId = res.locals.orgId
+    const mat = await RawMaterial.findOne({ _id: req.params.id, orgId })
+    if (!mat) return res.status(404).json({ error: 'not_found' })
+    const lotId = `ADJ-${String(mat._id)}`
+    let lot = await GrainLot.findOne({ orgId, lotId })
+    if (!lot) {
+      lot = await GrainLot.create({
+        orgId, rawMaterialId: mat._id, lotId, qtyReceived: 0, status: 'open',
+        receivedBy: res.locals.uid, receivedAt: new Date(),
+      })
+    }
+    await RawMaterialLedger.create({
+      orgId, rawMaterialId: mat._id, lotId, delta, reason: 'adjustment',
+      note: `${reason}: ${ADJUST_REASON_LABELS[reason as AdjustReason]}`, createdBy: res.locals.uid,
+    })
+    // A top-up that lifts the adjustment lot back above zero reopens it so the stock stays drawable.
+    if (lot.get('status') === 'exhausted' && delta > 0) {
+      const rows = await RawMaterialLedger.find({ orgId, lotId }).select('delta').lean()
+      if (rows.reduce((s, r) => s + (Number(r.delta) || 0), 0) > 0) await GrainLot.updateOne({ orgId, lotId }, { $set: { status: 'open' } })
+    }
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[raw material adjust]', err)
+    res.status(400).json({ error: 'raw_adjust_failed' })
+  }
+})
+
 router.post('/inwarding', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {

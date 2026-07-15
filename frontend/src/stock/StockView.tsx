@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getStock, addAdjustment, getFlags, resolveFlag, type StockResponse, type StockFlag } from './api'
-import { getRawStock, getLots, adjustLot } from '../rawmaterials/api'
-import type { RawMaterialStock, GrainLot } from '../rawmaterials/api'
+import { getRawStock, adjustMaterial } from '../rawmaterials/api'
+import type { RawMaterialStock } from '../rawmaterials/api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
 import { toCsv, downloadCsv, csvStamp, kg1, kg2, CsvButton } from '../lib/csv'
 
@@ -20,27 +20,28 @@ function MaterialList({ items }: { items: RawMaterialStock[] }) {
   )
 }
 
-// Lot-based physical-count adjustment for a group of materials (mirrors the raw-materials lot adjust).
-function MaterialAdjustForm({ title, lots, onDone }: { title: string; lots: GrainLot[]; onDone: () => void }) {
-  const [adj, setAdj] = useState({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
+// Item-level physical-count adjustment for a group of materials. Adjusts the MATERIAL (not a lot), so
+// it works even for an item with no lot / zero stock — the backend seeds a per-material adjustment lot.
+function MaterialAdjustForm({ title, materials, onDone }: { title: string; materials: RawMaterialStock[]; onDone: () => void }) {
+  const [adj, setAdj] = useState({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
   const [err, setErr] = useState<string | null>(null)
   const submit = async () => {
     setErr(null)
     const d = Number(adj.delta)
-    if (!adj.lotId || !Number.isFinite(d) || d === 0) { setErr('Pick a lot and a non-zero ± qty.'); return }
-    try { await adjustLot(adj.lotId, d, adj.reason); setAdj({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key }); onDone() }
+    if (!adj.materialId || !Number.isFinite(d) || d === 0) { setErr('Pick an item and a non-zero ± qty.'); return }
+    try { await adjustMaterial(adj.materialId, d, adj.reason); setAdj({ materialId: '', delta: '', reason: ADJUST_REASONS[0].key }); onDone() }
     catch { setErr("Couldn't save — check your permissions.") }
   }
   return (
     <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
       <p className="font-semibold text-sm">{title}</p>
-      {lots.length === 0 ? (
-        <p className="text-xs text-gray-400">No lots to adjust — take stock in via a PO first.</p>
+      {materials.length === 0 ? (
+        <p className="text-xs text-gray-400">No items defined yet.</p>
       ) : (
         <>
-          <select value={adj.lotId} onChange={e => setAdj(a => ({ ...a, lotId: e.target.value }))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-            <option value="">Select lot…</option>
-            {lots.map(l => <option key={l._id} value={l.lotId}>{l.materialName} · {l.lotId} (rem {Math.round(l.remaining)}{l.status === 'exhausted' ? ', empty' : ''})</option>)}
+          <select value={adj.materialId} onChange={e => setAdj(a => ({ ...a, materialId: e.target.value }))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <option value="">Select item…</option>
+            {materials.map(m => <option key={m._id} value={m._id}>{m.name} (on hand {kg1(m.onHand)}{m.unit ? ` ${m.unit}` : ''})</option>)}
           </select>
           <div className="flex gap-2">
             <input type="number" value={adj.delta} onChange={e => setAdj(a => ({ ...a, delta: e.target.value }))} placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
@@ -61,7 +62,6 @@ export default function StockView() {
   const [flags, setFlags] = useState<StockFlag[]>([])
   // Purchased intermediate materials (additives + non-grain 'other'), lot-based on-hand.
   const [mats, setMats] = useState<RawMaterialStock[]>([])
-  const [matLots, setMatLots] = useState<GrainLot[]>([])
   const [variety, setVariety] = useState('')
   const [delta, setDelta] = useState('')
   const [reason, setReason] = useState<string>('found_stock')
@@ -73,8 +73,6 @@ export default function StockView() {
     try { setData(await getStock()) }
     catch { setLoadErr("Couldn't load stock — check your access (Intermediate-Goods stock needs a manager or inventory role) or the connection."); return }
     try { setMats((await getRawStock('exclude=grain')).items) } catch { /* ignore */ }
-    // open + exhausted: an over-drawn lot goes exhausted (possibly negative) and must stay adjustable.
-    try { setMatLots((await getLots('open,exhausted', 'exclude=grain')).items) } catch { /* ignore */ }
     try { setFlags(await getFlags()) } catch { /* ignore */ }
   }
   useEffect(() => { load() }, [])
@@ -108,9 +106,6 @@ export default function StockView() {
   // Split purchased intermediate materials + their lots into repack items ('other') vs additives.
   const repackMats = mats.filter(m => m.category !== 'additive')
   const additiveMats = mats.filter(m => m.category === 'additive')
-  const catByMatId = new Map(mats.map(m => [String(m._id), m.category]))
-  const repackLots = matLots.filter(l => catByMatId.get(String(l.rawMaterialId)) !== 'additive')
-  const additiveLots = matLots.filter(l => catByMatId.get(String(l.rawMaterialId)) === 'additive')
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
@@ -178,10 +173,17 @@ export default function StockView() {
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <p className="font-semibold text-sm">Adjust Milled Flour Stock (Physical Count)</p>
-        <select value={variety} onChange={e => setVariety(e.target.value)} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <option value="">Select variety…</option>
-          {varieties.map(v => <option key={v} value={v}>{v}</option>)}
-        </select>
+        <input
+          list="known-varieties"
+          value={variety}
+          onChange={e => setVariety(e.target.value)}
+          placeholder="Pick or type a variety…"
+          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+        />
+        <datalist id="known-varieties">
+          {(data.knownVarieties ?? varieties).map(v => <option key={v} value={v} />)}
+        </datalist>
+        <p className="text-[11px] text-gray-400">Any variety can be adjusted — including ones with no stock yet (they'll appear once adjusted).</p>
         <div className="flex gap-2">
           <input type="number" value={delta} onChange={e => setDelta(e.target.value)} placeholder="± kg" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           <select value={reason} onChange={e => setReason(e.target.value)} className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
@@ -196,13 +198,13 @@ export default function StockView() {
       <hr className="border-t-2 border-gray-300 mt-2" />
       <h2 className="text-sm font-bold text-gray-800 uppercase tracking-wide">Repack Items Stock</h2>
       <MaterialList items={repackMats} />
-      <MaterialAdjustForm title="Adjust Repack Items Stock (Physical Count)" lots={repackLots} onDone={load} />
+      <MaterialAdjustForm title="Adjust Repack Items Stock (Physical Count)" materials={repackMats} onDone={load} />
 
       {/* ── Section 3: Additives ── */}
       <hr className="border-t-2 border-gray-300 mt-2" />
       <h2 className="text-sm font-bold text-gray-800 uppercase tracking-wide">Additives Stock</h2>
       <MaterialList items={additiveMats} />
-      <MaterialAdjustForm title="Adjust Additives Stock (Physical Count)" lots={additiveLots} onDone={load} />
+      <MaterialAdjustForm title="Adjust Additives Stock (Physical Count)" materials={additiveMats} onDone={load} />
     </div>
   )
 }

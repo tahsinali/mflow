@@ -6,6 +6,7 @@ import RawMaterial from '../models/RawMaterial'
 import RawMaterialLedger from '../models/RawMaterialLedger'
 import PackingMaterial from '../models/PackingMaterial'
 import MaterialLedger from '../models/MaterialLedger'
+import ProductConfig from '../models/ProductConfig'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
 import { computeOnHandByMaterial } from '../services/rawStock'
@@ -26,7 +27,16 @@ router.get('/', requireAuth, async (_req, res) => {
     const horizonDays = (org?.get('settings')?.stockHorizonDays as number) ?? 3
     const stock = await computeStock(res.locals.orgId)
     const projection = await projectShortfall(res.locals.orgId, stock, horizonDays)
-    res.json({ horizonDays, stock, projection })
+    // Every variety a manager may adjust — not only those with stock history. Union of: varieties with
+    // history (stock keys), all configured products, and every blend's grain/intermediate component.
+    // Lets you seed/correct a variety (e.g. a blend input) that has never been produced yet.
+    const cfgs = await ProductConfig.find({ orgId: res.locals.orgId }).select('productKey blendRecipe').lean()
+    const known = new Set<string>(Object.keys(stock))
+    for (const c of cfgs as { productKey?: string; blendRecipe?: { kind: string; ref: string }[] }[]) {
+      if (c.productKey) known.add(c.productKey)
+      for (const comp of c.blendRecipe ?? []) if ((comp.kind === 'grain' || comp.kind === 'intermediate') && comp.ref) known.add(comp.ref)
+    }
+    res.json({ horizonDays, stock, projection, knownVarieties: [...known].sort() })
   } catch (err) {
     console.error('[stock get]', err)
     res.status(400).json({ error: 'stock_failed' })
