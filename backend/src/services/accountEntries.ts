@@ -1,0 +1,112 @@
+import { Response } from 'express'
+import AccountEntry from '../models/AccountEntry'
+import Organization from '../models/Organization'
+import ClientTerms from '../models/ClientTerms'
+import Vendor from '../models/Vendor'
+import { computePoTotals } from './poTotals'
+import { challanDispatchedValue } from './grnReconcile'
+
+// Generation + lifecycle for the operational AR/AP ledger. Entries are upserted idempotently per
+// source document (challan / material PO). Kept intentionally thin — the only human action is
+// settle/unsettle (open ↔ settled). Amounts snapshot at event time.
+
+export interface OrgTermDefaults { receivable: number; payable: number }
+
+// Party-specific term wins when it is a finite number (including 0 = pay on receipt); else org default.
+export function resolveTermsDays(kind: 'receivable' | 'payable', partyDays: number | null | undefined, defaults: OrgTermDefaults): number {
+  if (partyDays != null && Number.isFinite(partyDays)) return partyDays
+  return kind === 'receivable' ? defaults.receivable : defaults.payable
+}
+
+export function dueFrom(issuedAt: Date, termsDays: number): Date {
+  return new Date(issuedAt.getTime() + termsDays * 24 * 60 * 60 * 1000)
+}
+
+async function orgConfig(orgId: string): Promise<{ defaults: OrgTermDefaults; orgGstin?: string }> {
+  const org = await Organization.findOne({ slug: orgId }).select('settings company').lean() as any
+  const s = org?.settings ?? {}
+  return { defaults: { receivable: s.defaultReceivableTermsDays ?? 0, payable: s.defaultPayableTermsDays ?? 0 }, orgGstin: org?.company?.gstin }
+}
+
+function poGrandTotal(po: any, orgGstin?: string, vendorGstin?: string): number {
+  const lines = (po.lines ?? []).map((l: any) => ({ name: '', qty: l.qtyOrdered, unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate }))
+  return computePoTotals(lines, orgGstin, vendorGstin).grandTotal
+}
+
+// AR: a finalized/dispatched challan → an open receivable due dispatchedAt + client terms.
+export async function upsertReceivableForChallan(orgId: string, challan: any): Promise<void> {
+  const amount = challanDispatchedValue(challan.lines ?? [], challan.gstMode ?? 'intra')
+  const { defaults } = await orgConfig(orgId)
+  const ct = await ClientTerms.findOne({ orgId, clientGstin: challan.clientGstin }).lean() as any
+  const termsDays = resolveTermsDays('receivable', ct?.paymentTermsDays, defaults)
+  const issuedAt: Date = challan.dispatchedAt ?? new Date()
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'challan', 'source.id': challan._id },
+    { $set: {
+        orgId, type: 'receivable',
+        party: { gstin: challan.clientGstin, name: challan.clientName },
+        source: { kind: 'challan', id: challan._id, ref: challan.challanNo },
+        amount, issuedAt, termsDays, dueDate: dueFrom(issuedAt, termsDays), status: 'open',
+      } },
+    { upsert: true, setDefaultsOnInsert: true })
+}
+
+// AP committed: a newly-approved PO → a committed payable (no due date, not in the dated timeline).
+export async function upsertPayableCommittedForPo(orgId: string, po: any): Promise<void> {
+  const { defaults, orgGstin } = await orgConfig(orgId)
+  const vendor = await Vendor.findOne({ _id: po.vendorId, orgId }).lean() as any
+  const amount = poGrandTotal(po, orgGstin, vendor?.gstin)
+  const termsDays = resolveTermsDays('payable', vendor?.paymentTermsDays, defaults)
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'material_po', 'source.id': po._id },
+    { $set: {
+        orgId, type: 'payable',
+        party: { gstin: vendor?.gstin, name: vendor?.name },
+        source: { kind: 'material_po', id: po._id, ref: po.poNumber },
+        amount, termsDays,
+      },
+      $setOnInsert: { status: 'committed' } }, // never demote an already-open (received) payable
+    { upsert: true, setDefaultsOnInsert: true })
+}
+
+// AP due: a fully-received PO → payable flips to open, amount = actual cost, due receivedAt + terms.
+export async function markPayableDueForPo(orgId: string, po: any): Promise<void> {
+  const { defaults, orgGstin } = await orgConfig(orgId)
+  const vendor = await Vendor.findOne({ _id: po.vendorId, orgId }).lean() as any
+  const amount = poGrandTotal(po, orgGstin, vendor?.gstin)
+  const termsDays = resolveTermsDays('payable', vendor?.paymentTermsDays, defaults)
+  const issuedAt: Date = po.receivedAt ?? new Date()
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'material_po', 'source.id': po._id },
+    { $set: {
+        orgId, type: 'payable',
+        party: { gstin: vendor?.gstin, name: vendor?.name },
+        source: { kind: 'material_po', id: po._id, ref: po.poNumber },
+        amount, termsDays, issuedAt, dueDate: dueFrom(issuedAt, termsDays), status: 'open',
+      } },
+    { upsert: true, setDefaultsOnInsert: true })
+}
+
+// Source voided (PO rejected/deleted) → cancel the entry (kept for history, out of cash flow).
+export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po', id: unknown): Promise<void> {
+  const query: Record<string, unknown> = { orgId, 'source.kind': kind, 'source.id': id }
+  await AccountEntry.findOneAndUpdate(query, { $set: { status: 'cancelled' } })
+}
+
+// Human marks an entry paid/received. Returns false if not found / not settleable.
+export async function settleEntry(res: Response, id: string, note?: string): Promise<boolean> {
+  const r = await AccountEntry.findOneAndUpdate(
+    { _id: id, orgId: res.locals.orgId, status: { $in: ['open', 'committed'] } },
+    { $set: { status: 'settled', settledAt: new Date(), settledBy: res.locals.displayName || res.locals.uid, ...(note ? { note } : {}) } })
+  return !!r
+}
+
+// Undo a settle — restore to open (if it has a due date) else committed.
+export async function unsettleEntry(res: Response, id: string): Promise<boolean> {
+  const e = await AccountEntry.findOne({ _id: id, orgId: res.locals.orgId, status: 'settled' })
+  if (!e) return false
+  e.set({ status: e.get('dueDate') ? 'open' : 'committed' })
+  e.set('settledAt', undefined); e.set('settledBy', undefined)
+  await e.save()
+  return true
+}
