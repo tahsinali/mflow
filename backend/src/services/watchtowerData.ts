@@ -88,7 +88,9 @@ export async function sweepWatchTower(orgId: string, now: Date = new Date()): Pr
 
   let newlyStale = 0, cleared = 0, escalated = 0
 
-  // 1. Mark newly-stale tasks + emit a flag for each (idempotent via wentStale guard).
+  // 1. Mark newly-stale tasks (fidelity, for the board) + emit one OPEN flag per still-stale task.
+  //    The flag is guarded by an existing-open check (not the wentStale fidelity flag) so it can
+  //    re-raise if the task goes stale again after a prior recovery auto-resolved it.
   for (const s of payload.stale) {
     const task = await Task.findOne({ orgId, jobId: s.jobId, taskType: s.taskType, status: 'in_progress' })
     if (!task) continue
@@ -99,6 +101,9 @@ export async function sweepWatchTower(orgId: string, now: Date = new Date()): Pr
         $unset: { 'fidelity.clearedAt': '' },
       })
       newlyStale++
+    }
+    const existingStale = await SystemFlag.findOne({ orgId, type: 'watchtower_stale', status: 'open', 'payload.jobId': s.jobId, 'payload.taskType': s.taskType })
+    if (!existingStale) {
       await emitFlag({
         orgId,
         type: 'watchtower_stale',
@@ -113,7 +118,7 @@ export async function sweepWatchTower(orgId: string, now: Date = new Date()): Pr
     }
   }
 
-  // 2. Clear tasks that were stale but have since resumed or completed.
+  // 2. Clear tasks that were stale but have since resumed or completed (fidelity, for the board).
   const previouslyStale = await Task.find({ orgId, 'fidelity.wentStale': true })
     .select('jobId taskType fidelity')
   for (const t of previouslyStale) {
@@ -122,6 +127,16 @@ export async function sweepWatchTower(orgId: string, now: Date = new Date()): Pr
     if (!staleKeys.has(key) && !fid.clearedAt) {
       await Task.findByIdAndUpdate(t._id, { $set: { 'fidelity.clearedAt': now } })
       cleared++
+    }
+  }
+
+  // 2b. Auto-resolve open stale-task flags whose task is no longer stale (resumed or completed) —
+  //     so a recovered task stops nagging the Andon board without a manual click.
+  const openStale = await SystemFlag.find({ orgId, type: 'watchtower_stale', status: 'open' }).select('payload')
+  for (const f of openStale) {
+    const p = (f.get('payload') ?? {}) as { jobId?: string; taskType?: string }
+    if (p.jobId && !staleKeys.has(`${p.jobId}:${p.taskType}`)) {
+      await SystemFlag.findByIdAndUpdate(f._id, { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } })
     }
   }
 
@@ -157,6 +172,18 @@ export async function sweepWatchTower(orgId: string, now: Date = new Date()): Pr
 // Nice-to-have: a job whose dispatch day is TODAY (IST), it's past 1:00 PM IST, and the challan isn't
 // done (dispatchState !== 'dispatched') → one manager flag per job. Idempotent via an open-flag guard.
 export async function sweepDispatchOverdue(orgId: string, now: Date): Promise<number> {
+  // Auto-resolve any open dispatch-overdue flag whose job has since dispatched (or vanished) — runs
+  // BEFORE the 1 PM cutoff so a morning dispatch clears yesterday/today's flag right away.
+  const openDispatch = await SystemFlag.find({ orgId, type: 'dispatch_overdue', status: 'open' }).select('payload')
+  for (const f of openDispatch) {
+    const jid = (f.get('payload') as { jobId?: string })?.jobId
+    if (!jid) continue
+    const job = await ProductionJob.findOne({ _id: jid, orgId }).select('dispatchState')
+    if (!job || job.get('dispatchState') === 'dispatched') {
+      await SystemFlag.findByIdAndUpdate(f._id, { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } })
+    }
+  }
+
   const startToday = startOfIstDay(now).getTime()
   const onePmIst = startToday + 13 * 60 * 60 * 1000
   if (now.getTime() < onePmIst) return 0 // not past the cutoff yet

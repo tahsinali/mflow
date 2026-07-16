@@ -42,6 +42,24 @@ test('does NOT flag before 1 PM IST', async () => {
   assert.equal(await sweepDispatchOverdue(orgId, before1pm), 0)
 })
 
+test('auto-resolves the flag once the job dispatches (even before 1 PM)', async () => {
+  await connectDB()
+  const orgId = 'disp-od-resolve'
+  const j = await mkJob(orgId, 'OD6', 'not_dispatched', DUE_TODAY)
+  assert.equal(await sweepDispatchOverdue(orgId, NOW), 1)
+  const open = await SystemFlag.findOne({ orgId, type: 'dispatch_overdue', status: 'open', 'payload.jobId': String(j._id) })
+  assert.ok(open, 'flag raised')
+
+  // The challan goes out (a morning dispatch the next sweep sees).
+  await ProductionJob.findByIdAndUpdate(j._id, { dispatchState: 'dispatched' })
+  const before1pm = new Date('2026-07-07T05:00:00.000Z') // next day, 10:30 IST — before cutoff
+  await sweepDispatchOverdue(orgId, before1pm)
+  const still = await SystemFlag.findOne({ orgId, type: 'dispatch_overdue', status: 'open', 'payload.jobId': String(j._id) })
+  assert.equal(still, null, 'flag auto-resolved after dispatch')
+  const resolved = await SystemFlag.findOne({ orgId, type: 'dispatch_overdue', status: 'resolved', 'payload.jobId': String(j._id) })
+  assert.equal(resolved!.get('resolvedBy'), 'system')
+})
+
 test('does NOT flag a milling-only (to-stock) job — it is never dispatched — but DOES flag a normal job', async () => {
   await connectDB()
   const orgId = 'disp-od-millonly'
