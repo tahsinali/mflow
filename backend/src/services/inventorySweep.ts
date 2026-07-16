@@ -2,6 +2,7 @@ import SystemFlag from '../models/SystemFlag'
 import Organization from '../models/Organization'
 import { scanInventory, ItemStatus, STOCK_ALARM_AUDIENCE } from './availability'
 import { syncBlockedTaskFlags } from './taskBlocked'
+import { resolveAgedFlags } from './flags'
 
 // Procurement shortage sweep: turns scanInventory's per-item status into persisted, self-resolving
 // `low_stock` SystemFlags (one open flag per material/variety, deduped by payload.kind+refId). Owns
@@ -74,7 +75,10 @@ export async function runInventorySweep(orgId: string): Promise<{ raised: number
   }
   // Same cadence: raise/resolve per-task block alarms for the floor.
   await syncBlockedTaskFlags(orgId)
-  return { raised, resolved }
+  // Retention: age out stale open alarms (non-critical, older than the window) so the board doesn't
+  // grow unbounded. Resolved not deleted — traceability still sees them.
+  const agedOut = await resolveAgedFlags(orgId)
+  return { raised, resolved: resolved + agedOut }
 }
 
 // Cron entry point: sweep every org (Cloud Scheduler / daily interval).

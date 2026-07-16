@@ -21,6 +21,27 @@ export interface EmitFlagInput {
   createdBy?: string
 }
 
+// Retention: how long an open alarm stays on the Andon board before it ages out. Resolving (never
+// deleting) keeps it in the DB and in traceability reports — traceAssembly reads flags of ANY status,
+// so an aged-out alarm still appears in a batch's trace. Safety/quality-critical types are EXEMPT:
+// a real unresolved food-safety issue must stay open until a human clears it, no matter how old.
+export const FLAG_RETENTION_DAYS = 90
+export const RETENTION_EXEMPT_TYPES = [
+  'compliance_fail', 'qc_hold', 'stock_discrepancy', 'traceability_gap',
+  'fg_dispatch_no_stock', 'completion_variance',
+]
+
+// Auto-resolve open flags older than the retention window (except exempt types). Returns the count
+// aged out. Runs in the daily housekeeping sweep. Bulk update — one query, no per-doc round-trips.
+export async function resolveAgedFlags(orgId: string, now: Date = new Date(), retentionDays = FLAG_RETENTION_DAYS): Promise<number> {
+  const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000)
+  const r = await SystemFlag.updateMany(
+    { orgId, status: 'open', type: { $nin: RETENTION_EXEMPT_TYPES }, createdAt: { $lt: cutoff } },
+    { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } },
+  )
+  return r.modifiedCount ?? 0
+}
+
 // Write a SystemFlag (the uniform event every signal emits). orgId is required; status defaults
 // to 'open'. This is the single producer entry point a future notification bus subscribes behind.
 export async function emitFlag(partial: EmitFlagInput) {
