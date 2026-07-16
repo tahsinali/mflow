@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 
 type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number }
 type ClientFmt = { clientGstin: string; clientName: string; format: 'millstory' | 'noice' }
+type ClientTerm = { clientGstin: string; clientName: string; paymentTermsDays: number; billingEmail: string; sendReminders: boolean }
 type Carton = { packSizeGrams: number; packsPerCarton: number }
 
 const DEMO_ORG = 'millstory-demo'
@@ -27,16 +28,39 @@ export default function SystemAdminPage() {
   const [newEmail, setNewEmail] = useState('')
   const [savingEmails, setSavingEmails] = useState(false)
   const [emailErr, setEmailErr] = useState<string | null>(null)
+  // Accounts receivable/payable config
+  const [clientTerms, setClientTerms] = useState<ClientTerm[]>([])
+  const [financeEmails, setFinanceEmails] = useState<string[]>([])
+  const [newFinanceEmail, setNewFinanceEmail] = useState('')
+  const [savingFinance, setSavingFinance] = useState(false)
+  const [defaults, setDefaults] = useState<{ receivable: number; payable: number }>({ receivable: 0, payable: 0 })
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[] }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
+    setFinanceEmails(sc.financeNotifyEmails ?? [])
+    setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setClients((await apiGet<{ clients: ClientFmt[] }>('/client-batch-format')).clients)
+    setClientTerms((await apiGet<{ clients: ClientTerm[] }>('/client-terms')).clients)
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
+  }
+
+  // Per-client AR terms (optimistic upsert).
+  const saveClientTerm = async (c: ClientTerm, patch: Partial<ClientTerm>) => {
+    const next = { ...c, ...patch }
+    setClientTerms(prev => prev.map(x => x.clientGstin === c.clientGstin ? next : x))
+    try { await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, paymentTermsDays: next.paymentTermsDays, billingEmail: next.billingEmail, sendReminders: next.sendReminders }) }
+    catch { await load() }
+  }
+  const saveFinance = async (emails: string[], recv: number, pay: number) => {
+    setSavingFinance(true)
+    try { await apiPatch('/admin/scheduling-config', { financeNotifyEmails: emails, defaultReceivableTermsDays: recv, defaultPayableTermsDays: pay }); setFinanceEmails(emails); setDefaults({ receivable: recv, payable: pay }) }
+    catch { await load() }
+    finally { setSavingFinance(false) }
   }
 
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -229,6 +253,74 @@ export default function SystemAdminPage() {
             {savingEmails ? 'Saving…' : '+ Add'}</button>
         </div>
         {emailErr && <p className="text-xs text-red-600 mt-1">{emailErr}</p>}
+      </div>
+
+      {/* Accounts: defaults + internal digest recipients */}
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <p className="font-semibold">Accounts — receivables &amp; payables</p>
+        <p className="text-xs text-gray-600">Default payment terms used when a client/vendor hasn't set their own, and who receives the daily internal AR/AP digest (money coming in + money due out).</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs text-gray-500">Default receivable terms (days)
+            <input type="number" min={0} max={365} defaultValue={defaults.receivable}
+              onBlur={e => { const d = Number(e.target.value); if (d !== defaults.receivable) saveFinance(financeEmails, d, defaults.payable) }}
+              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          </label>
+          <label className="text-xs text-gray-500">Default payable terms (days)
+            <input type="number" min={0} max={365} defaultValue={defaults.payable}
+              onBlur={e => { const d = Number(e.target.value); if (d !== defaults.payable) saveFinance(financeEmails, defaults.receivable, d) }}
+              className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          </label>
+        </div>
+        <p className="text-xs font-medium text-gray-600 mt-1">Internal AR/AP digest recipients</p>
+        <div className="space-y-1.5">
+          {financeEmails.map(e => (
+            <div key={e} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <span className="truncate">{e}</span>
+              <button onClick={() => saveFinance(financeEmails.filter(x => x !== e), defaults.receivable, defaults.payable)} disabled={savingFinance} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+            </div>
+          ))}
+          {financeEmails.length === 0 && <p className="text-sm text-gray-400">No recipients — the internal digest is off.</p>}
+        </div>
+        <div className="flex gap-2 items-center">
+          <input type="email" placeholder="finance@millstory.in" value={newFinanceEmail}
+            onChange={e => setNewFinanceEmail(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { const v = newFinanceEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !financeEmails.includes(v)) { setNewFinanceEmail(''); saveFinance([...financeEmails, v], defaults.receivable, defaults.payable) } } }}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          <button onClick={() => { const v = newFinanceEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !financeEmails.includes(v)) { setNewFinanceEmail(''); saveFinance([...financeEmails, v], defaults.receivable, defaults.payable) } }}
+            disabled={savingFinance} className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+        </div>
+      </div>
+
+      {/* Per-client AR terms */}
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Client payment terms · Accounts Receivable</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">Net days from dispatch each client pays, and an optional billing email. Tick "email client" to send that client a reminder digest (only if a billing email is set).</p>
+        <div className="space-y-2">
+          {clientTerms.map(c => (
+            <div key={c.clientGstin} className="border-t first:border-t-0 pt-2 first:pt-0 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium text-gray-800 truncate">{c.clientName || c.clientGstin}</span>
+                <span className="text-[11px] text-gray-400 truncate">{c.clientGstin}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[11px] text-gray-500 flex items-center gap-1">
+                  Terms
+                  <input type="number" min={0} max={365} defaultValue={c.paymentTermsDays}
+                    onBlur={e => { const d = Number(e.target.value); if (d !== c.paymentTermsDays) saveClientTerm(c, { paymentTermsDays: d }) }}
+                    className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" /> days
+                </label>
+                <input type="email" defaultValue={c.billingEmail} placeholder="billing email"
+                  onBlur={e => { const em = e.target.value.trim(); if (em !== c.billingEmail) saveClientTerm(c, { billingEmail: em }) }}
+                  className="flex-1 min-w-[10rem] border border-gray-200 rounded px-2 py-1 text-sm" />
+                <label className="text-[11px] text-gray-600 flex items-center gap-1">
+                  <input type="checkbox" checked={c.sendReminders} onChange={e => saveClientTerm(c, { sendReminders: e.target.checked })} />
+                  email client
+                </label>
+              </div>
+            </div>
+          ))}
+          {clientTerms.length === 0 && <p className="text-sm text-gray-400">No clients yet — they appear once SKU mappings or dispatches exist.</p>}
+        </div>
       </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">

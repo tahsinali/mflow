@@ -51,6 +51,11 @@ const OrgSchema = new mongoose.Schema({
     // Recipients notified on PO lifecycle events (raised-for-approval, approved, stock-received).
     // Plant-manager-editable on the System Admin page. Empty ⇒ no emails are sent.
     poNotifyEmails: { type: [String], default: [] },
+    // Accounts-receivable/payable: internal recipients for the daily AR/AP digest, and default payment
+    // terms (net days) applied when a specific client/vendor hasn't set its own.
+    financeNotifyEmails: { type: [String], default: [] },
+    defaultReceivableTermsDays: { type: Number, default: 0 },
+    defaultPayableTermsDays: { type: Number, default: 0 },
   },
   isActive: { type: Boolean, default: true },
 }, { timestamps: true })

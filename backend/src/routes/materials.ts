@@ -130,18 +130,53 @@ router.get('/vendors', requireAuth, async (_req, res) => {
   }
 })
 
+// Allowlisted AP-terms fields, shared by vendor create + patch. Validates term days + billing email.
+function pickVendorTerms(b: any): Record<string, unknown> | { error: string } {
+  const out: Record<string, unknown> = {}
+  if (b.paymentTermsDays !== undefined) {
+    const d = Number(b.paymentTermsDays)
+    if (!Number.isInteger(d) || d < 0 || d > 365) return { error: 'invalid_terms' }
+    out.paymentTermsDays = d
+  }
+  if (b.billingEmail !== undefined) {
+    const e = String(b.billingEmail ?? '').trim().toLowerCase()
+    if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return { error: 'invalid_email' }
+    out.billingEmail = e
+  }
+  if (b.sendReminders !== undefined) out.sendReminders = !!b.sendReminders
+  return out
+}
+
 router.post('/vendors', requireAuth, async (req, res) => {
   if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const b = req.body
+    const terms = pickVendorTerms(b)
+    if ('error' in terms) return res.status(400).json({ error: terms.error })
     const v = await Vendor.create({
       orgId: res.locals.orgId, createdBy: res.locals.uid,
-      name: b.name, address: b.address, gstin: b.gstin, contact: b.contact,
+      name: b.name, address: b.address, gstin: b.gstin, contact: b.contact, ...terms,
     })
     res.json({ id: v._id })
   } catch (err) {
     console.error('[vendor create]', err)
     res.status(400).json({ error: 'vendor_create_failed' })
+  }
+})
+
+// Edit a vendor's AP terms / billing email (managers only).
+router.patch('/vendors/:id', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const terms = pickVendorTerms(req.body ?? {})
+    if ('error' in terms) return res.status(400).json({ error: terms.error })
+    if (Object.keys(terms).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
+    const v = await Vendor.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId }, { $set: terms })
+    if (!v) return res.status(404).json({ error: 'not_found' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[vendor patch]', err)
+    res.status(400).json({ error: 'vendor_update_failed' })
   }
 })
 

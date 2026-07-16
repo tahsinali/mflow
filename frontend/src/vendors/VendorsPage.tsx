@@ -1,22 +1,23 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, apiPatch } from '../api/client'
 
-interface Vendor { _id: string; name: string }
-const EMPTY = { name: '', address: '', gstin: '', contact: '' }
+interface Vendor {
+  _id: string; name: string
+  paymentTermsDays?: number; billingEmail?: string; sendReminders?: boolean
+}
+const EMPTY = { name: '', address: '', gstin: '', contact: '', paymentTermsDays: '', billingEmail: '' }
 
-// Vendors are shared across every material type (raw grains, additives, packing, intermediate), so they
-// live in their own admin page rather than under packing-materials config. Set a material's preferred
-// vendor from its own config page; this is where vendors are created + listed.
+// Vendors are shared across every material type (raw grains, additives, packing, intermediate). This is
+// where they're created, and where accounts-payable terms (credit days + billing email) are set so a
+// received PO becomes a payable due `paymentTermsDays` after receipt.
 export default function VendorsPage() {
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [form, setForm] = useState({ ...EMPTY })
   const [err, setErr] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [rowBusy, setRowBusy] = useState<string | null>(null)
 
-  const load = async () => {
-    const r = await apiGet<{ vendors: Vendor[] }>('/materials/vendors')
-    setVendors(r.vendors)
-  }
+  const load = async () => setVendors((await apiGet<{ vendors: Vendor[] }>('/materials/vendors')).vendors)
   useEffect(() => { load() }, [])
 
   const add = async () => {
@@ -29,6 +30,8 @@ export default function VendorsPage() {
         address: form.address.trim() || undefined,
         gstin: form.gstin.trim() || undefined,
         contact: form.contact.trim() || undefined,
+        paymentTermsDays: form.paymentTermsDays === '' ? undefined : Number(form.paymentTermsDays),
+        billingEmail: form.billingEmail.trim() || undefined,
       })
       setForm({ ...EMPTY }); await load()
     } catch (e: unknown) {
@@ -36,12 +39,21 @@ export default function VendorsPage() {
     } finally { setSaving(false) }
   }
 
+  // Optimistic per-row edit of AP terms.
+  const patchVendor = async (id: string, patch: Partial<Vendor>) => {
+    setVendors(vs => vs.map(v => v._id === id ? { ...v, ...patch } : v))
+    setRowBusy(id)
+    try { await apiPatch(`/materials/vendors/${id}`, patch) }
+    catch { await load() }
+    finally { setRowBusy(null) }
+  }
+
   const inp = 'mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
       <h1 className="font-semibold text-gray-900">Vendors</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
-      <p className="text-xs text-gray-400">Suppliers for all material types — raw grains, additives, packing, intermediate. Set a material's preferred vendor from its own config page.</p>
+      <p className="text-xs text-gray-400">Suppliers for all material types. Payment terms (credit days) drive when a received PO becomes a payable due.</p>
 
       {/* Add vendor */}
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
@@ -60,16 +72,44 @@ export default function VendorsPage() {
             <input value={form.contact} onChange={e => setForm(f => ({ ...f, contact: e.target.value }))} className={inp} />
           </label>
         </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs text-gray-500">Payment terms (days) <span className="text-gray-400">credit they give us</span>
+            <input type="number" min={0} max={365} value={form.paymentTermsDays} onChange={e => setForm(f => ({ ...f, paymentTermsDays: e.target.value }))} placeholder="0" className={inp} />
+          </label>
+          <label className="text-xs text-gray-500">Billing email <span className="text-gray-400">(for reminders)</span>
+            <input type="email" value={form.billingEmail} onChange={e => setForm(f => ({ ...f, billingEmail: e.target.value }))} placeholder="ap@vendor.com" className={inp} />
+          </label>
+        </div>
         {err && <p className="text-xs text-red-600">{err}</p>}
         <button onClick={add} disabled={saving} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">{saving ? 'Saving…' : 'Add vendor'}</button>
       </div>
 
-      {/* Vendor list */}
+      {/* Vendor list + inline AP-terms edit */}
       {vendors.length > 0 && (
-        <div className="bg-white rounded-lg p-4 shadow-sm">
-          <p className="text-xs font-medium text-gray-500 mb-2">Vendors ({vendors.length})</p>
+        <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+          <p className="text-xs font-medium text-gray-500">Vendors ({vendors.length}) · payment terms</p>
           {vendors.map(v => (
-            <div key={v._id} className="py-1.5 border-t first:border-t-0 text-sm text-gray-700">{v.name}</div>
+            <div key={v._id} className="border-t first:border-t-0 pt-2 first:pt-0 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium text-gray-800 truncate">{v.name}</span>
+                {rowBusy === v._id && <span className="text-[11px] text-gray-400">saving…</span>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[11px] text-gray-500 flex items-center gap-1">
+                  Terms
+                  <input type="number" min={0} max={365} defaultValue={v.paymentTermsDays ?? 0}
+                    onBlur={e => { const d = Number(e.target.value); if (d !== (v.paymentTermsDays ?? 0)) patchVendor(v._id, { paymentTermsDays: d }) }}
+                    className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" /> days
+                </label>
+                <input type="email" defaultValue={v.billingEmail ?? ''} placeholder="billing email"
+                  onBlur={e => { const em = e.target.value.trim(); if (em !== (v.billingEmail ?? '')) patchVendor(v._id, { billingEmail: em }) }}
+                  className="flex-1 min-w-[10rem] border border-gray-200 rounded px-2 py-1 text-sm" />
+                <label className="text-[11px] text-gray-600 flex items-center gap-1">
+                  <input type="checkbox" checked={!!v.sendReminders} onChange={e => patchVendor(v._id, { sendReminders: e.target.checked })} />
+                  email vendor
+                </label>
+              </div>
+            </div>
           ))}
         </div>
       )}

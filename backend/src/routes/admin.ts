@@ -35,6 +35,9 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     stockHorizonDays: s?.stockHorizonDays ?? 3,
     runHorizonDays: s?.runHorizonDays ?? 3,
     poNotifyEmails: s?.poNotifyEmails ?? [],
+    financeNotifyEmails: s?.financeNotifyEmails ?? [],
+    defaultReceivableTermsDays: s?.defaultReceivableTermsDays ?? 0,
+    defaultPayableTermsDays: s?.defaultPayableTermsDays ?? 0,
   })
 })
 
@@ -85,6 +88,19 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const emails = body.poNotifyEmails.map((e: unknown) => String(e ?? '').trim().toLowerCase()).filter(Boolean)
     if (emails.length > 25 || emails.some((e: string) => !EMAIL.test(e))) return res.status(400).json({ error: 'invalid_emails' })
     set['settings.poNotifyEmails'] = Array.from(new Set(emails))
+  }
+  if (body.financeNotifyEmails !== undefined) {
+    if (!Array.isArray(body.financeNotifyEmails)) return res.status(400).json({ error: 'invalid_emails' })
+    const emails = body.financeNotifyEmails.map((e: unknown) => String(e ?? '').trim().toLowerCase()).filter(Boolean)
+    if (emails.length > 25 || emails.some((e: string) => !EMAIL.test(e))) return res.status(400).json({ error: 'invalid_emails' })
+    set['settings.financeNotifyEmails'] = Array.from(new Set(emails))
+  }
+  for (const [key, field] of [['defaultReceivableTermsDays', 'settings.defaultReceivableTermsDays'], ['defaultPayableTermsDays', 'settings.defaultPayableTermsDays']] as const) {
+    if (body[key] !== undefined) {
+      const d = Number(body[key])
+      if (!Number.isInteger(d) || d < 0 || d > 365) return res.status(400).json({ error: 'invalid_terms' })
+      set[field] = d
+    }
   }
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
 
