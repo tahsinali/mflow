@@ -1,0 +1,29 @@
+import { apiGet, apiPost, apiPatch } from '../api/client'
+
+export interface CashflowWeek { weekStart: string; in: number; out: number; net: number; running: number }
+export interface Cashflow {
+  openingBalance: number
+  asOf: string
+  overdue: { in: number; out: number }
+  committed: number
+  weeks: CashflowWeek[]
+  totals: { arOutstanding: number; apDue: number }
+}
+export interface AccountEntryRow {
+  _id: string
+  type: 'receivable' | 'payable'
+  party?: { gstin?: string; name?: string }
+  source?: { kind: string; ref?: string }
+  amount: number
+  issuedAt?: string
+  dueDate?: string
+  termsDays?: number
+  status: 'committed' | 'open' | 'settled' | 'cancelled'
+}
+
+export const fetchCashflow = (weeks = 8) => apiGet<Cashflow>(`/accounts/cashflow?weeks=${weeks}`)
+export const fetchReceivables = () => apiGet<{ entries: AccountEntryRow[] }>('/accounts/receivables')
+export const fetchPayables = () => apiGet<{ entries: AccountEntryRow[] }>('/accounts/payables')
+export const settleEntry = (id: string) => apiPost(`/accounts/${id}/settle`)
+export const unsettleEntry = (id: string) => apiPost(`/accounts/${id}/unsettle`)
+export const setOpeningBalance = (cashOnHand: number, asOf?: string) => apiPatch('/accounts/opening-balance', { cashOnHand, asOf })
