@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Clock } from 'lucide-react'
 import type { DailyReviewPayload, ThroughputTile } from '../api'
 import { fetchThroughput } from '../api'
@@ -392,6 +392,17 @@ export function ProductionProgress({
 
   // clamp in case orders array shrinks
   const safeIdx = Math.min(idx, chips.length - 1)
+
+  // The chip strip scrolls horizontally; the default-focused SO is often off-screen to the right, so
+  // the strip would open scrolled to the left-most chip. Scroll the active chip into view whenever it
+  // changes (incl. initial mount), keeping it centred. `inline: 'nearest'` block avoids page jump.
+  const stripRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const strip = stripRef.current
+    if (!strip) return
+    const chip = strip.querySelector<HTMLElement>(`[data-chip-idx="${safeIdx}"]`)
+    if (chip) chip.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' })
+  }, [safeIdx])
   const active = chips[safeIdx]
 
   // "All open SOs" panel — sorted worst-first (lowest packed ratio first)
@@ -421,6 +432,7 @@ export function ProductionProgress({
       >
         {/* chip strip */}
         <div
+          ref={stripRef}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -455,6 +467,7 @@ export function ProductionProgress({
             return (
               <button
                 key={chip.key}
+                data-chip-idx={i}
                 onClick={() => setIdx(i)}
                 style={{
                   flex: 'none',
