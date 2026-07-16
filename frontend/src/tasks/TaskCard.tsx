@@ -390,7 +390,7 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
       </div>
 
       {!reopenable && task.taskType === 'miller_milling' && task.jobId && (
-        <MillingProgressBar jobId={task.jobId._id} targetQty={mergedKgTarget ?? task.jobId.qty} />
+        <MillingProgressBar jobId={task.jobId._id} targetQty={mergedKgTarget ?? task.jobId.qty} variety={task.jobId.grainVariety} />
       )}
 
       {!reopenable && task.taskType === 'packer_fill_pouches' && job?.grainVariety && (

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
+import { grainForFlour, useYieldPct } from './grainYield'
 
 interface MillRun { status: string; hopperLoads: { kg: number }[] }
 
-// Compact milling progress (grain loaded vs ~target) for the miller's task card / list view.
-export default function MillingProgressBar({ jobId, targetQty }: { jobId: string; targetQty?: number }) {
+// Compact milling progress (grain loaded vs target) for the miller's task card / list view. The grain
+// target = flour target ÷ the variety's yield (grainForFlour) — same figure the run form shows.
+export default function MillingProgressBar({ jobId, targetQty, variety }: { jobId: string; targetQty?: number; variety?: string }) {
   const [loadedKg, setLoadedKg] = useState(0)
+  const yieldPct = useYieldPct(variety)
 
   useEffect(() => {
     if (!jobId) return
@@ -18,7 +21,7 @@ export default function MillingProgressBar({ jobId, targetQty }: { jobId: string
     return () => { on = false; clearInterval(id) }
   }, [jobId])
 
-  const target = typeof targetQty === 'number' && targetQty > 0 ? Math.ceil(targetQty * 1.05) : null
+  const target = grainForFlour(targetQty, yieldPct)
   if (!target) return null
   const pct = Math.min(100, (loadedKg / target) * 100)
   const over = loadedKg > target

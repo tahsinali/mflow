@@ -3,6 +3,7 @@ import type { TaskFormProps } from '../types'
 import { useAuth } from '../../auth/AuthContext'
 import { apiGet, apiPost, apiPatch, apiDelete } from '../../api/client'
 import { startMillTimerNode, stopMillTimerNode } from '../../miller/useMillTimer'
+import { grainForFlour, useYieldPct } from '../../miller/grainYield'
 
 interface HopperLoad { sacks?: number; kgPerSack?: number; kg: number }
 interface MillRun {
@@ -28,18 +29,13 @@ export default function MillingHostForm({ task, onSubmit, loading, targetOverrid
   const [coarseness, setCoarseness] = useState<Record<string, string>>({})
   const [rpm, setRpm] = useState<Record<string, number | ''>>({})
   const [hopperKg, setHopperKg] = useState<Record<string, number | ''>>({})
-  const [yieldPct, setYieldPct] = useState(0.92)   // configured extraction yield for this variety
+  const yieldPct = useYieldPct(grain)   // configured extraction yield for this variety
 
   const load = () => {
     if (!jobId) return
     apiGet<MillRun[]>(`/mill-runs?jobId=${jobId}`).then(setRuns).catch(() => {})
     apiGet<Equip[]>(`/mill-runs/equipment/available?jobId=${jobId}`).then(setAvail).catch(() => {})
   }
-  useEffect(() => {
-    apiGet<{ productKey: string; yieldPct?: number }[]>('/product-config')
-      .then(cfgs => { const c = cfgs.find(c => c.productKey === grain); if (c?.yieldPct) setYieldPct(c.yieldPct) })
-      .catch(() => {})
-  }, [grain])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [jobId])
 
@@ -50,11 +46,10 @@ export default function MillingHostForm({ task, onSubmit, loading, targetOverrid
   const MILLED_STATUSES = ['stopped', 'post_clean', 'done']
   const milledFlourKg = runs.filter(r => MILLED_STATUSES.includes(r.status)).reduce((s, r) => s + loadKg(r), 0)
   const allDone = runs.length > 0 && runs.every(r => r.status === 'done')
-  // Grain to load ≈ finished-flour target marked up by the milling loss (1 − yield); at 92% yield a
-  // 1000 kg flour target needs ~1080 kg grain. For a consolidated run, measure against the pooled
-  // "to mill now" total (targetOverride), not just the lead job's qty.
+  // Grain to load = finished-flour target ÷ yield (see grainForFlour). For a consolidated run, measure
+  // against the pooled "to mill now" total (targetOverride), not just the lead job's qty.
   const targetKg = targetOverride ?? task.jobId?.qty
-  const grainTarget = typeof targetKg === 'number' && targetKg > 0 ? Math.ceil(targetKg * (2 - yieldPct)) : null
+  const grainTarget = grainForFlour(targetKg, yieldPct)
   const overTarget = grainTarget !== null && totalLoadedKg > grainTarget
   const barPct = grainTarget ? Math.min(100, (totalLoadedKg / grainTarget) * 100) : 0
 
