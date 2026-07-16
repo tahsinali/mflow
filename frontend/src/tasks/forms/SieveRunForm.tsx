@@ -49,9 +49,10 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   // Post-run sieve clean, folded in.
   const [postClean, setPostClean] = useState<Record<string, boolean>>(((prior.postRunClean as any)?.checks) ?? {})
   const [skipClean, setSkipClean] = useState<boolean>(!!(prior.postRunClean as any)?.skipped)
-  // Live milling pool for this variety (grain milled vs sieved) — the ceiling on how much can be sieved.
-  // Milling & sieving overlap, so this ticks up as the miller loads; polled every 15s.
-  const [milledKg, setMilledKg] = useState(0)
+  // Live milling pool for this variety — the ceiling on how much FLOUR can be sieved. This is
+  // `flourMilledKg` (grain loaded × extraction yield), NOT raw grain: sieving works in flour, and ~8%
+  // is lost in milling. Milling & sieving overlap, so it ticks up as the miller loads; polled every 15s.
+  const [flourMilledKg, setFlourMilledKg] = useState(0)
 
   const loadLots = () => { if (jobId) apiGet<SubLot[]>(`/sublots?jobId=${jobId}`).then(setLots).catch(() => {}) }
   useEffect(() => {
@@ -61,12 +62,12 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey, jobId])
 
-  // Poll the live grain-milled ceiling for this variety's current batch.
+  // Poll the live flour-milled ceiling (grain × yield) for this variety's current batch.
   useEffect(() => {
     if (!productKey) return
     let on = true
-    const fetch = () => apiGet<{ milledKg: number }>(`/mill-runs/pool?variety=${encodeURIComponent(productKey)}`)
-      .then(p => { if (on) setMilledKg(Number(p.milledKg) || 0) }).catch(() => {})
+    const fetch = () => apiGet<{ flourMilledKg: number }>(`/mill-runs/pool?variety=${encodeURIComponent(productKey)}`)
+      .then(p => { if (on) setFlourMilledKg(Number(p.flourMilledKg) || 0) }).catch(() => {})
     fetch()
     const id = setInterval(fetch, 15000)
     return () => { on = false; clearInterval(id) }
@@ -94,10 +95,10 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
 
   const sievedKg = lots.reduce((s, l) => s + lotKg(l), 0)
   const totalChokerKg = lots.reduce((s, l) => s + (Number(l.chokerKg) || 0), 0)
-  // Ceiling: sieved can't exceed grain milled (only enforced once we have a milling figure; fail-open
-  // at 0 so a missing/lagging pool never blocks the siever). For an edit, discount the row's old kg.
+  // Ceiling: sieved flour can't exceed flour milled (only enforced once we have a milling figure;
+  // fail-open at 0 so a missing/lagging pool never blocks the siever). For an edit, discount the old kg.
   const editingOldKg = editing && editing !== 'new' ? lotKg(lots.find(l => l._id === editing) ?? ({} as SubLot)) : 0
-  const availableKg = milledKg > 0 ? Math.max(0, milledKg - (sievedKg - editingOldKg)) : Infinity
+  const availableKg = flourMilledKg > 0 ? Math.max(0, flourMilledKg - (sievedKg - editingOldKg)) : Infinity
   // Compare at whole-kg resolution (the resolution we display), and only block when STRICTLY above —
   // entering exactly the milled amount is allowed. Avoids "only 2627 milled, reduce" when you typed 2627.
   const wouldExceed = valid && Math.round(Number(kg)) > Math.round(availableKg)
@@ -165,14 +166,14 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
         </div>
       </div>
 
-      {/* ── Live milled ceiling ── */}
-      {milledKg > 0 && (
+      {/* ── Live milled ceiling (flour) ── */}
+      {flourMilledKg > 0 && (
         <div className="bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 text-xs text-amber-900">
           <div className="flex justify-between">
-            <span>Milled so far <b>{Math.round(milledKg)} kg</b></span>
-            <span><b>{Math.round(Math.max(0, milledKg - sievedKg))} kg</b> left to sieve</span>
+            <span>Flour milled <b>{Math.round(flourMilledKg)} kg</b></span>
+            <span><b>{Math.round(Math.max(0, flourMilledKg - sievedKg))} kg</b> left to sieve</span>
           </div>
-          <p className="text-[11px] text-amber-700 mt-0.5">Can’t sieve more than has been milled — updates live as the miller loads.</p>
+          <p className="text-[11px] text-amber-700 mt-0.5">Can’t sieve more flour than has been milled — updates live as the miller loads.</p>
         </div>
       )}
 
@@ -226,7 +227,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
               className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           </label>
           {wouldExceed && (
-            <p className="text-[11px] text-red-600">Only {Math.round(availableKg)} kg has been milled and is left to sieve — reduce the amount.</p>
+            <p className="text-[11px] text-red-600">Only {Math.round(availableKg)} kg of flour has been milled and is left to sieve — reduce the amount.</p>
           )}
           <div>
             <p className="text-xs text-gray-600 mb-1">Flour quality</p>
