@@ -10,7 +10,7 @@ import { stageJobToStep } from '../demo/stageJob'
 import { workflowFor } from '../workflows/flour'
 import { computeStock } from '../services/stock'
 import { assignShortId, childShortId } from '../services/shortId'
-import { spawnRemainderJob } from '../services/makeup'
+import { spawnRemainderJob, listMakeupChildren, voidMakeupChild } from '../services/makeup'
 import { requireAuth, hasRole } from '../middleware/auth'
 import MillRun from '../models/MillRun'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -157,6 +157,21 @@ router.get('/list', requireAuth, async (req, res) => {
   })
 })
 
+// ── makeup children (void a phantom makeup job) ────────────────────────────────────────────────────
+const canManageMakeup = (res: any) => ['plant_manager', 'ops_manager'].some(r => hasRole(res, r))
+
+// List active makeup children with a voidable flag (managers). Declared BEFORE '/:id' so the literal
+// path wins over the param route.
+router.get('/makeup', requireAuth, async (_req, res) => {
+  if (!canManageMakeup(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    res.json({ children: await listMakeupChildren(res.locals.orgId) })
+  } catch (err) {
+    console.error('[jobs makeup list]', err)
+    res.status(400).json({ error: 'makeup_list_failed' })
+  }
+})
+
 router.get('/:id', requireAuth, async (req, res) => {
   const job = await ProductionJob.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!job) return res.status(404).json({ error: 'Not found' })
@@ -195,6 +210,24 @@ router.get('/:id/batch-suggestion', requireAuth, async (req, res) => {
     format, dateBasis: 'milling', defaultDate, productCode: productCode ?? null, code,
     reason: !productCode ? 'product_unmapped' : !dateStr ? 'no_date' : null,
   })
+})
+
+// Void a makeup child: cancel it, drop its tasks, reverse the parent's makeup accounting. Refuses if
+// the child has already produced anything. Managers only; a reason is required for the audit trail.
+router.post('/:id/void-makeup', requireAuth, async (req, res) => {
+  if (!canManageMakeup(res)) return res.status(403).json({ error: 'forbidden' })
+  const reason = String(req.body?.reason ?? '').trim()
+  if (!reason) return res.status(400).json({ error: 'reason_required' })
+  try {
+    await voidMakeupChild(res.locals.orgId, req.params.id as string, res.locals.uid, reason)
+    res.json({ ok: true })
+  } catch (err: any) {
+    const code = err?.message
+    if (code === 'not_found') return res.status(404).json({ error: 'not_found' })
+    if (['not_makeup_child', 'not_voidable', 'has_production'].includes(code)) return res.status(409).json({ error: code })
+    console.error('[jobs void-makeup]', err)
+    res.status(400).json({ error: 'void_makeup_failed' })
+  }
 })
 
 // Close a held job (plant_manager only)

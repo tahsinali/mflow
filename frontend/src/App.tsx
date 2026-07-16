@@ -41,6 +41,7 @@ import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
 import VendorsPage from './vendors/VendorsPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
+import MakeupJobsPage from './jobs/MakeupJobsPage'
 import CreateChallanPage from './challans/CreateChallanPage'
 import DispatchReviewPage from './challans/DispatchReviewPage'
 import ChallanDetailPage from './challans/ChallanDetailPage'
@@ -92,6 +93,7 @@ export default function App() {
             <Route path="/jobs" element={<JobsPage />} />
             <Route path="/jobs/new" element={<CreateJobPage />} />
             <Route path="/jobs/held" element={<HeldJobsPage />} />
+            <Route path="/jobs/makeup" element={<MakeupJobsPage />} />
             <Route path="/finished-goods/config" element={<SkuCatalogPage />} />
             <Route path="/sku-catalog" element={<Navigate to="/finished-goods/config" replace />} />
             <Route path="/po" element={<PoUploadPage />} />

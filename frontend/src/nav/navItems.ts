@@ -106,6 +106,7 @@ export const NAV: NavSectionDef[] = [
       },
       { label: 'Review Discrepancies', path: '/dispatch/discrepancies', icon: AlertTriangle, roles: MGRS },
       { label: 'Review Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
+      { label: 'Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: ['plant_manager', 'ops_manager'] },
     ],
   },
   {

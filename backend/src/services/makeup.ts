@@ -2,6 +2,10 @@ import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
 import PoDraft from '../models/PoDraft'
 import SystemFlag from '../models/SystemFlag'
+import SubLot from '../models/SubLot'
+import PackTally from '../models/PackTally'
+import MillRun from '../models/MillRun'
+import ConfigAuditLog from '../models/ConfigAuditLog'
 import { createTasksForJob } from './taskEngine'
 import { stageJobToStep } from '../demo/stageJob'
 import { workflowFor } from '../workflows/flour'
@@ -180,4 +184,98 @@ export async function spawnRemainderJob(orgId: string, parentJobId: string, uid:
   }
   const flourShort = needFlourKg > 0 && flourOnHandKg < needFlourKg - 0.01
   return spawnStageMakeup(orgId, parentJobId, survivedUnits, !flourShort, uid)
+}
+
+// ── voiding a makeup child ─────────────────────────────────────────────────────────────────────────
+// A makeup child spawned off a wrong figure (e.g. a mistyped milled amount) is a phantom job. Voiding
+// it cancels the child, drops its floor tasks, and — crucially — REVERSES the parent's makeup
+// accounting so the parent no longer "remembers" spawning those units. Refuses if the child has
+// already produced anything (real work would be erased). Manager-authorized at the route layer.
+
+export interface VoidableChild {
+  _id: string; shortId: string | null; product: string | null; grainVariety: string | null
+  targetUnits: number | null; deliveryDeadline: Date | null; clientName: string | null
+  parentShortId: string | null; hasProduction: boolean
+}
+
+// True if this job has any recorded production — a sieved sub-lot, a pack tally, or grain actually put
+// through the mill. A done task with no such artifact (an auto/phantom completion) does NOT count.
+async function childHasProduction(orgId: string, jobId: any): Promise<boolean> {
+  const [lot, tally, run] = await Promise.all([
+    SubLot.exists({ orgId, jobId }),
+    PackTally.exists({ orgId, jobId }),
+    MillRun.findOne({ orgId, jobId }).select('hopperLoads').lean(),
+  ])
+  const milled = !!run && (((run as any).hopperLoads as Array<{ kg?: number }> | undefined) ?? []).some(l => (Number(l.kg) || 0) > 0)
+  return !!lot || !!tally || milled
+}
+
+// Active makeup children (a real parent link + still in production), each flagged voidable-or-not.
+export async function listMakeupChildren(orgId: string): Promise<VoidableChild[]> {
+  const children = await ProductionJob.find({
+    orgId, parentJobId: { $exists: true, $ne: null }, status: { $in: ['pending', 'in_progress'] },
+  }).select('shortId product grainVariety targetUnits deliveryDeadline clientName parentJobId').sort({ deliveryDeadline: 1 }).lean()
+  if (!children.length) return []
+
+  const parents = await ProductionJob.find({ _id: { $in: children.map((c: any) => c.parentJobId) } }).select('shortId').lean()
+  const parentShort = new Map(parents.map((p: any) => [String(p._id), p.shortId ?? null]))
+
+  const ids = children.map((c: any) => c._id)
+  const [lots, tallies, runs] = await Promise.all([
+    SubLot.find({ orgId, jobId: { $in: ids } }).select('jobId').lean(),
+    PackTally.find({ orgId, jobId: { $in: ids } }).select('jobId').lean(),
+    MillRun.find({ orgId, jobId: { $in: ids } }).select('jobId hopperLoads').lean(),
+  ])
+  const produced = new Set<string>([...lots, ...tallies].map((x: any) => String(x.jobId)))
+  for (const r of runs as any[]) if (((r.hopperLoads ?? []) as Array<{ kg?: number }>).some(l => (Number(l.kg) || 0) > 0)) produced.add(String(r.jobId))
+
+  return children.map((c: any) => ({
+    _id: String(c._id), shortId: c.shortId ?? null, product: c.product ?? null, grainVariety: c.grainVariety ?? null,
+    targetUnits: c.targetUnits ?? null, deliveryDeadline: c.deliveryDeadline ?? null, clientName: c.clientName ?? null,
+    parentShortId: parentShort.get(String(c.parentJobId)) ?? null,
+    hasProduction: produced.has(String(c._id)),
+  }))
+}
+
+export type VoidReason = 'not_found' | 'not_makeup_child' | 'not_voidable' | 'has_production'
+
+// Void one makeup child. Throws a VoidReason-coded Error on any guard failure so the route can map it.
+export async function voidMakeupChild(orgId: string, jobId: string, uid: string, reason: string): Promise<void> {
+  const job = await ProductionJob.findOne({ _id: jobId, orgId })
+  if (!job) throw new Error('not_found')
+  if (!job.get('parentJobId')) throw new Error('not_makeup_child')
+  if (!['pending', 'in_progress'].includes(job.get('status') as string)) throw new Error('not_voidable')
+  if (await childHasProduction(orgId, job._id)) throw new Error('has_production')
+
+  const now = new Date()
+  const units = Number(job.get('targetUnits')) || 0
+
+  job.set({ status: 'cancelled', closedReason: reason, closedBy: uid, closedAt: now })
+  await job.save()
+
+  // Drop its floor tasks (queue only shows ready/in_progress; expired is a valid non-active state).
+  await Task.updateMany(
+    { orgId, jobId: job._id, status: { $in: ['locked', 'ready', 'in_progress', 'blocked'] } },
+    { $set: { status: 'expired' } },
+  )
+
+  // Reverse the parent's makeup accounting so it doesn't still count these units as spawned.
+  const parent = await ProductionJob.findOne({ _id: job.get('parentJobId'), orgId })
+  if (parent) {
+    parent.set('makeupSpawnedUnits', Math.max(0, (Number(parent.get('makeupSpawnedUnits')) || 0) - units))
+    const remaining = ((parent.get('makeupChildJobIds') as any[]) ?? []).filter(id => String(id) !== String(job._id))
+    parent.set('makeupChildJobIds', remaining)
+    if (String(parent.get('remainderJobId')) === String(job._id)) parent.set('remainderJobId', remaining[0] ?? undefined)
+    await parent.save()
+  }
+
+  // Clear any standing alarms for the voided child, then audit.
+  await SystemFlag.updateMany(
+    { orgId, 'payload.jobId': String(job._id), status: { $in: ['open', 'acknowledged'] } },
+    { $set: { status: 'resolved', resolvedBy: uid, resolvedAt: now } },
+  )
+  await ConfigAuditLog.create({
+    orgId, scope: 'job', key: String(job._id), param: 'status',
+    oldValue: 'makeup child (active)', newValue: 'cancelled (voided)', changedBy: uid, reason,
+  })
 }
