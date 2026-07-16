@@ -18,12 +18,14 @@ export function CoverageBar({ status, onHand, committed, onOrder = 0, title }: {
   const [hover, setHover] = useState(false)
   return (
     <div
-      className="relative h-5 rounded-md overflow-hidden"
+      className="relative h-5 rounded-md"
       style={{ background: 'var(--dr-track)', cursor: title ? 'help' : undefined }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
-      <div className="absolute inset-0 flex">
+      {/* overflow-hidden only on the fill layer, so it clips the segment corners but NOT the tooltip
+          (which is a sibling below — an overflow-hidden parent would clip the hover popup). */}
+      <div className="absolute inset-0 flex overflow-hidden rounded-md">
         <div className="h-full" style={{ width: `${fillPct}%`, background: bg }} />
         {incomingPct > 0 && <div className="h-full" style={{ width: `${incomingPct}%`, background: stripes }} />}
       </div>
