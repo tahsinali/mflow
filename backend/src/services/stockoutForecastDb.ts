@@ -2,6 +2,7 @@ import RawMaterial from '../models/RawMaterial'
 import PackingMaterial from '../models/PackingMaterial'
 import RawMaterialLedger from '../models/RawMaterialLedger'
 import MaterialLedger from '../models/MaterialLedger'
+import MaterialPO from '../models/MaterialPO'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import ProductConfig from '../models/ProductConfig'
@@ -113,9 +114,32 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
     }
   }
 
+  // --- incoming supply already on order (placed material POs, not yet fully received) ---
+  // "Placed" = with a vendor: approved/sent/partially_received (draft/pending_approval aren't ordered
+  // yet). Grouped by lines.materialId, which are the same RawMaterial/PackingMaterial _ids used as the
+  // coverage rows' inputId, so attaching by inputId just works (whitelabel/consumable ids won't match).
+  const placedPos = await MaterialPO.find({
+    orgId, status: { $in: ['approved', 'sent', 'partially_received'] },
+  }).select('poNumber lines').lean()
+  const onOrderByMat: Record<string, number> = {}
+  const onOrderPosByMat: Record<string, Set<string>> = {}
+  for (const po of placedPos as { poNumber?: string; lines?: { materialId: unknown; qtyOrdered?: number; qtyReceived?: number }[] }[]) {
+    for (const l of (po.lines ?? [])) {
+      const remaining = Math.max(0, Number(l.qtyOrdered ?? 0) - Number(l.qtyReceived ?? 0))
+      if (remaining <= 0) continue
+      const id = String(l.materialId)
+      onOrderByMat[id] = (onOrderByMat[id] ?? 0) + remaining
+      ;(onOrderPosByMat[id] ??= new Set()).add(po.poNumber ?? '')
+    }
+  }
+
   const result = aggregateCoverage({ demands, materials })
   return {
-    materials: result.materials,
+    materials: result.materials.map(m => ({
+      ...m,
+      onOrder: onOrderByMat[m.inputId] ?? 0,
+      onOrderPos: onOrderPosByMat[m.inputId] ? Array.from(onOrderPosByMat[m.inputId]).filter(Boolean).sort() : [],
+    })),
     pos: result.pos.map(p => ({ poNumber: p.poNumber, dueDate: p.dueDate.toISOString(), fulfillable: p.fulfillable, shortLines: p.shortLines })),
   }
 }

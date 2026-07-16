@@ -154,6 +154,11 @@ export interface CoverageMaterialRow {
   shortfall: number // committed − allocated (≥ 0)
   status: CoverageStatus
   shortedPos: string[] // POs this material can't fully serve, soonest-dispatch first
+  // Incoming supply already ordered: Σ(qtyOrdered − qtyReceived) over placed material POs
+  // (approved/sent/partially_received). Informational — does NOT change shortfall/status (that's
+  // real until goods are received); it tells the manager "a PO is already on the way".
+  onOrder?: number
+  onOrderPos?: string[] // the placed PO numbers bringing this material in
 }
 export interface CoverageShortLine { inputId: string; name: string; typeLabel: string; required: number; shortfall: number }
 export interface CoveragePoRow { poNumber: string; dueDate: Date; fulfillable: boolean; shortLines: CoverageShortLine[] }

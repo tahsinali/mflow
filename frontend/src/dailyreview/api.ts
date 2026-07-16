@@ -15,6 +15,8 @@ export interface CoverageMaterialRow {
   onHand: number; floor: number; leadTimeDays: number
   committed: number; allocated: number; shortfall: number
   status: CoverageStatus; shortedPos: string[]
+  // Incoming supply already ordered (placed material POs, not yet received) + the PO numbers.
+  onOrder?: number; onOrderPos?: string[]
 }
 export interface CoverageShortLine { inputId: string; name: string; typeLabel: string; required: number; shortfall: number }
 export interface CoveragePoRow { poNumber: string; dueDate: string; fulfillable: boolean; shortLines: CoverageShortLine[] }

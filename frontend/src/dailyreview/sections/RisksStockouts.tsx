@@ -97,6 +97,15 @@ function CoverageRow({ row }: { row: CoverageMaterialRow }) {
     meta = row.committed > 0 ? <>covered · {num(row.onHand)} of {num(row.committed)} {unit}</> : <>{num(row.onHand)} {unit} · no open demand</>
   }
 
+  // Supply already ordered (placed material POs not yet received) — shown as a blue note + a striped
+  // bar segment, so "short but a PO is on the way" is obvious.
+  const onOrder = row.onOrder ?? 0
+  const onOrderNote = onOrder > 0 ? (
+    <div style={{ color: '#2563eb', fontSize: '11.5px', marginTop: 2 }}>
+      📦 on order: <b>{num(onOrder)} {unit}</b>{row.onOrderPos && row.onOrderPos.length > 0 ? <> · {row.onOrderPos.join(', ')}</> : null}
+    </div>
+  ) : null
+
   return (
     <div className="dr-prodrow">
       <div>
@@ -104,10 +113,11 @@ function CoverageRow({ row }: { row: CoverageMaterialRow }) {
         <small style={{ display: 'block', color: 'var(--dr-muted)', fontWeight: 400, fontSize: '11.5px' }}>{row.typeLabel}</small>
       </div>
       <div className="dr-bar">
-        <CoverageBar status={row.status} onHand={row.onHand} committed={row.committed} title={barTitle} />
+        <CoverageBar status={row.status} onHand={row.onHand} committed={row.committed} onOrder={onOrder} title={barTitle} />
       </div>
       <div className="dr-meta" style={{ fontSize: '12px', color: 'var(--dr-muted)', textAlign: 'right', lineHeight: 1.4 }}>
         {meta}
+        {onOrderNote}
       </div>
     </div>
   )
