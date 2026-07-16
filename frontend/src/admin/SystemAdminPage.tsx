@@ -34,6 +34,8 @@ export default function SystemAdminPage() {
   const [newFinanceEmail, setNewFinanceEmail] = useState('')
   const [savingFinance, setSavingFinance] = useState(false)
   const [defaults, setDefaults] = useState<{ receivable: number; payable: number }>({ receivable: 0, payable: 0 })
+  const [savingClient, setSavingClient] = useState<string | null>(null)
+  const [dirtyClients, setDirtyClients] = useState<Set<string>>(new Set())
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
@@ -49,12 +51,18 @@ export default function SystemAdminPage() {
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
 
-  // Per-client AR terms (optimistic upsert).
-  const saveClientTerm = async (c: ClientTerm, patch: Partial<ClientTerm>) => {
-    const next = { ...c, ...patch }
-    setClientTerms(prev => prev.map(x => x.clientGstin === c.clientGstin ? next : x))
-    try { await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, paymentTermsDays: next.paymentTermsDays, billingEmail: next.billingEmail, sendReminders: next.sendReminders }) }
-    catch { await load() }
+  // Per-client AR terms: edit locally (marks the row dirty), persist on the row's Save button.
+  const updateClientTerm = (gstin: string, patch: Partial<ClientTerm>) => {
+    setClientTerms(prev => prev.map(x => x.clientGstin === gstin ? { ...x, ...patch } : x))
+    setDirtyClients(prev => new Set(prev).add(gstin))
+  }
+  const saveClientTerm = async (c: ClientTerm) => {
+    setSavingClient(c.clientGstin)
+    try {
+      await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, paymentTermsDays: c.paymentTermsDays, billingEmail: c.billingEmail, sendReminders: c.sendReminders })
+      setDirtyClients(prev => { const n = new Set(prev); n.delete(c.clientGstin); return n })
+    } catch { await load() }
+    finally { setSavingClient(null) }
   }
   const saveFinance = async (emails: string[], recv: number, pay: number) => {
     setSavingFinance(true)
@@ -261,16 +269,19 @@ export default function SystemAdminPage() {
         <p className="text-xs text-gray-600">Default payment terms used when a client/vendor hasn't set their own, and who receives the daily internal AR/AP digest (money coming in + money due out).</p>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-gray-500">Default receivable terms (days)
-            <input type="number" min={0} max={365} defaultValue={defaults.receivable}
-              onBlur={e => { const d = Number(e.target.value); if (d !== defaults.receivable) saveFinance(financeEmails, d, defaults.payable) }}
+            <input type="number" min={0} max={365} value={defaults.receivable}
+              onChange={e => setDefaults(d => ({ ...d, receivable: Number(e.target.value) }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           </label>
           <label className="text-xs text-gray-500">Default payable terms (days)
-            <input type="number" min={0} max={365} defaultValue={defaults.payable}
-              onBlur={e => { const d = Number(e.target.value); if (d !== defaults.payable) saveFinance(financeEmails, defaults.receivable, d) }}
+            <input type="number" min={0} max={365} value={defaults.payable}
+              onChange={e => setDefaults(d => ({ ...d, payable: Number(e.target.value) }))}
               className="mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           </label>
         </div>
+        <button onClick={() => saveFinance(financeEmails, defaults.receivable, defaults.payable)} disabled={savingFinance}
+          className="w-full bg-gray-900 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
+          {savingFinance ? 'Saving…' : 'Save default terms'}</button>
         <p className="text-xs font-medium text-gray-600 mt-1">Internal AR/AP digest recipients</p>
         <div className="space-y-1.5">
           {financeEmails.map(e => (
@@ -305,17 +316,20 @@ export default function SystemAdminPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <label className="text-[11px] text-gray-500 flex items-center gap-1">
                   Terms
-                  <input type="number" min={0} max={365} defaultValue={c.paymentTermsDays}
-                    onBlur={e => { const d = Number(e.target.value); if (d !== c.paymentTermsDays) saveClientTerm(c, { paymentTermsDays: d }) }}
+                  <input type="number" min={0} max={365} value={c.paymentTermsDays}
+                    onChange={e => updateClientTerm(c.clientGstin, { paymentTermsDays: Number(e.target.value) })}
                     className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" /> days
                 </label>
-                <input type="email" defaultValue={c.billingEmail} placeholder="billing email"
-                  onBlur={e => { const em = e.target.value.trim(); if (em !== c.billingEmail) saveClientTerm(c, { billingEmail: em }) }}
+                <input type="email" value={c.billingEmail} placeholder="billing email"
+                  onChange={e => updateClientTerm(c.clientGstin, { billingEmail: e.target.value })}
                   className="flex-1 min-w-[10rem] border border-gray-200 rounded px-2 py-1 text-sm" />
                 <label className="text-[11px] text-gray-600 flex items-center gap-1">
-                  <input type="checkbox" checked={c.sendReminders} onChange={e => saveClientTerm(c, { sendReminders: e.target.checked })} />
+                  <input type="checkbox" checked={c.sendReminders} onChange={e => updateClientTerm(c.clientGstin, { sendReminders: e.target.checked })} />
                   email client
                 </label>
+                <button onClick={() => saveClientTerm(c)} disabled={savingClient === c.clientGstin || !dirtyClients.has(c.clientGstin)}
+                  className="ml-auto bg-gray-900 text-white rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
+                  {savingClient === c.clientGstin ? 'Saving…' : dirtyClients.has(c.clientGstin) ? 'Save' : 'Saved'}</button>
               </div>
             </div>
           ))}

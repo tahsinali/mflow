@@ -15,7 +15,8 @@ export default function VendorsPage() {
   const [form, setForm] = useState({ ...EMPTY })
   const [err, setErr] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [rowBusy, setRowBusy] = useState<string | null>(null)
+  const [savingRow, setSavingRow] = useState<string | null>(null)
+  const [dirty, setDirty] = useState<Set<string>>(new Set())
 
   const load = async () => setVendors((await apiGet<{ vendors: Vendor[] }>('/materials/vendors')).vendors)
   useEffect(() => { load() }, [])
@@ -39,13 +40,18 @@ export default function VendorsPage() {
     } finally { setSaving(false) }
   }
 
-  // Optimistic per-row edit of AP terms.
-  const patchVendor = async (id: string, patch: Partial<Vendor>) => {
+  // Edit AP terms locally (marks row dirty); persist on the row's Save button.
+  const updateVendor = (id: string, patch: Partial<Vendor>) => {
     setVendors(vs => vs.map(v => v._id === id ? { ...v, ...patch } : v))
-    setRowBusy(id)
-    try { await apiPatch(`/materials/vendors/${id}`, patch) }
-    catch { await load() }
-    finally { setRowBusy(null) }
+    setDirty(prev => new Set(prev).add(id))
+  }
+  const saveVendor = async (v: Vendor) => {
+    setSavingRow(v._id)
+    try {
+      await apiPatch(`/materials/vendors/${v._id}`, { paymentTermsDays: v.paymentTermsDays ?? 0, billingEmail: v.billingEmail ?? '', sendReminders: !!v.sendReminders })
+      setDirty(prev => { const n = new Set(prev); n.delete(v._id); return n })
+    } catch { await load() }
+    finally { setSavingRow(null) }
   }
 
   const inp = 'mt-0.5 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
@@ -90,24 +96,24 @@ export default function VendorsPage() {
           <p className="text-xs font-medium text-gray-500">Vendors ({vendors.length}) · payment terms</p>
           {vendors.map(v => (
             <div key={v._id} className="border-t first:border-t-0 pt-2 first:pt-0 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-gray-800 truncate">{v.name}</span>
-                {rowBusy === v._id && <span className="text-[11px] text-gray-400">saving…</span>}
-              </div>
+              <span className="text-sm font-medium text-gray-800 truncate block">{v.name}</span>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="text-[11px] text-gray-500 flex items-center gap-1">
                   Terms
-                  <input type="number" min={0} max={365} defaultValue={v.paymentTermsDays ?? 0}
-                    onBlur={e => { const d = Number(e.target.value); if (d !== (v.paymentTermsDays ?? 0)) patchVendor(v._id, { paymentTermsDays: d }) }}
+                  <input type="number" min={0} max={365} value={v.paymentTermsDays ?? 0}
+                    onChange={e => updateVendor(v._id, { paymentTermsDays: Number(e.target.value) })}
                     className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" /> days
                 </label>
-                <input type="email" defaultValue={v.billingEmail ?? ''} placeholder="billing email"
-                  onBlur={e => { const em = e.target.value.trim(); if (em !== (v.billingEmail ?? '')) patchVendor(v._id, { billingEmail: em }) }}
+                <input type="email" value={v.billingEmail ?? ''} placeholder="billing email"
+                  onChange={e => updateVendor(v._id, { billingEmail: e.target.value })}
                   className="flex-1 min-w-[10rem] border border-gray-200 rounded px-2 py-1 text-sm" />
                 <label className="text-[11px] text-gray-600 flex items-center gap-1">
-                  <input type="checkbox" checked={!!v.sendReminders} onChange={e => patchVendor(v._id, { sendReminders: e.target.checked })} />
+                  <input type="checkbox" checked={!!v.sendReminders} onChange={e => updateVendor(v._id, { sendReminders: e.target.checked })} />
                   email vendor
                 </label>
+                <button onClick={() => saveVendor(v)} disabled={savingRow === v._id || !dirty.has(v._id)}
+                  className="ml-auto bg-gray-900 text-white rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
+                  {savingRow === v._id ? 'Saving…' : dirty.has(v._id) ? 'Save' : 'Saved'}</button>
               </div>
             </div>
           ))}
