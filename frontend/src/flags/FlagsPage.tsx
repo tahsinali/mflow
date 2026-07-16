@@ -53,6 +53,7 @@ export default function FlagsPage() {
   const [announceOn, setAnnounceOn] = useState(() => loadEnabled())
   const [spokenTypes, setSpokenTypes] = useState<string[]>(() => loadSpokenTypes())
   const [showVoice, setShowVoice] = useState(false)
+  const [testText, setTestText] = useState('') // custom line for the Test button; blank = auto sample
   const seenIds = useRef<Set<string>>(new Set())
   const primed = useRef(false) // first data pass only marks the backlog seen; it is never spoken
 
@@ -134,17 +135,26 @@ export default function FlagsPage() {
 
       {showVoice && (
         <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-          <div className="flex items-center justify-between gap-2 mb-1">
-            <div className="text-sm font-medium text-gray-700">Read these alarms aloud</div>
-            {/* Speaks a sample through the SAME path a real alarm uses — no waiting, no DB flag. */}
+          <div className="text-sm font-medium text-gray-700 mb-1">Read these alarms aloud</div>
+          {/* Type a line to hear, or leave it blank for an auto sample. Speaks through the SAME path a
+              real alarm uses — no waiting, no DB flag. */}
+          <div className="flex items-center gap-2 mb-2">
+            <input
+              value={testText}
+              onChange={e => setTestText(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+              placeholder="Type a test message… (blank = auto sample)"
+              className="flex-1 min-w-0 border border-gray-300 rounded-lg px-2.5 py-1.5 text-sm bg-white" />
             <button
               onClick={() => {
+                const custom = testText.trim()
+                if (custom) { speak(flagUtterance('critical', custom)); return }
                 const type = spokenTypes[0]
                 if (!type) { speak('No alarm types are selected. Tick at least one to hear it.'); return }
                 const label = pickerTypes.find(t => t.type === type)?.label ?? titleCaseType(type)
                 speak(flagUtterance('critical', `Test alarm. ${label}. This is a test of the floor speaker.`))
               }}
-              className="flex items-center gap-1.5 text-xs rounded-lg px-2.5 py-1 border border-emerald-300 bg-white text-emerald-700 hover:bg-emerald-50">
+              className="flex items-center gap-1.5 text-xs rounded-lg px-3 py-1.5 border border-emerald-300 bg-white text-emerald-700 hover:bg-emerald-50 shrink-0">
               <Play className="w-3.5 h-3.5" /> Test
             </button>
           </div>
