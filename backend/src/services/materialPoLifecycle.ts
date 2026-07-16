@@ -87,6 +87,25 @@ export async function listPosByKind(res: Response, kind: string, from?: string, 
   return MaterialPO.find(query).sort({ createdAt: -1 }).populate('vendorId', 'name').lean()
 }
 
+// Prior price data: the most recent price each material was ordered at, for this kind. Prefers the
+// actual cost captured at receipt (unitCost) over the raise estimate (estUnitCost), so the PO cart can
+// pre-fill from what was really last paid — no manual price-master upkeep. Walks recent POs newest
+// first and keeps the first valid price seen per material. Returns { materialId: { cost, gst } }.
+export async function lastLinePrices(orgId: string, kind: string): Promise<Record<string, { cost: number; gst: number }>> {
+  const query: Record<string, unknown> = { orgId, kind }
+  const pos = await MaterialPO.find(query).sort({ createdAt: -1 }).limit(300).select('lines').lean()
+  const out: Record<string, { cost: number; gst: number }> = {}
+  for (const po of pos as any[]) {
+    for (const l of (po.lines ?? [])) {
+      const id = String(l.materialId)
+      if (out[id]) continue
+      const cost = Number(l.unitCost ?? l.estUnitCost)
+      if (Number.isFinite(cost) && cost > 0) out[id] = { cost, gst: Number(l.gstRate) || 0 }
+    }
+  }
+  return out
+}
+
 // The approval stamp written whenever a PO transitions to approved.
 function approvalStamp(res: Response) {
   return { status: 'approved', approvedBy: res.locals.uid, approvedByName: res.locals.displayName || '', approvedAt: new Date() }

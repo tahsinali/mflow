@@ -12,7 +12,7 @@ import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggest
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 
 const router = Router()
@@ -443,8 +443,11 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
 router.get('/po', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const pos = await listPosByKind(res, 'packing', req.query.from as string, req.query.to as string)
-    res.json({ pos })
+    const [pos, lastPrices] = await Promise.all([
+      listPosByKind(res, 'packing', req.query.from as string, req.query.to as string),
+      lastLinePrices(res.locals.orgId, 'packing'),
+    ])
+    res.json({ pos, lastPrices })
   } catch (err) {
     console.error('[material po list]', err)
     res.status(400).json({ error: 'materials_po_list_failed' })

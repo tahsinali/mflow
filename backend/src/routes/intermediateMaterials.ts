@@ -7,7 +7,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { recordInwarding } from '../services/rawInwarding'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 
 // Purchase-order flow for INTERMEDIATE goods — the non-grain bulk materials we buy in and pack
@@ -48,8 +48,11 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
 router.get('/po', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const pos = await listPosByKind(res, 'intermediate', req.query.from as string, req.query.to as string)
-    res.json({ pos })
+    const [pos, lastPrices] = await Promise.all([
+      listPosByKind(res, 'intermediate', req.query.from as string, req.query.to as string),
+      lastLinePrices(res.locals.orgId, 'intermediate'),
+    ])
+    res.json({ pos, lastPrices })
   } catch (err) {
     console.error('[intermediate po list]', err)
     res.status(400).json({ error: 'intermediate_po_list_failed' })

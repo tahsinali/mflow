@@ -13,7 +13,7 @@ import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/m
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 
 const router = Router()
@@ -235,8 +235,11 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
 router.get('/po', requireAuth, async (req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const pos = await listPosByKind(res, 'raw', req.query.from as string, req.query.to as string)
-    res.json({ pos })
+    const [pos, lastPrices] = await Promise.all([
+      listPosByKind(res, 'raw', req.query.from as string, req.query.to as string),
+      lastLinePrices(res.locals.orgId, 'raw'),
+    ])
+    res.json({ pos, lastPrices })
   } catch (err) {
     console.error('[raw po list]', err)
     res.status(400).json({ error: 'raw_po_list_failed' })

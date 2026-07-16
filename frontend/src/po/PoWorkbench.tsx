@@ -249,6 +249,9 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
   const qtyLabel = config.qtyLabel ?? 'Qty'
 
   const [pos, setPos] = useState<Po[]>([])
+  // Prior price data: the most recent price+GST each item was ordered at (actual received cost when
+  // available, else the last estimate). Pre-fills new cart rows so users don't re-key prices.
+  const [lastPrices, setLastPrices] = useState<Record<string, { cost: number; gst: number }>>({})
   const [nameMap, setNameMap] = useState<Map<string, string>>(new Map())
   const [items, setItems] = useState<PoItem[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
@@ -284,12 +287,13 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
       if (to) qs.set('to', to)
       const query = qs.toString() ? `?${qs.toString()}` : ''
       const [poRes, itemList, vendorRes] = await Promise.all([
-        apiGet<{ pos: Po[] }>(`${config.apiBase}${query}`),
+        apiGet<{ pos: Po[]; lastPrices?: Record<string, { cost: number; gst: number }> }>(`${config.apiBase}${query}`),
         config.loadItems(),
         apiGet<{ vendors: Vendor[] }>('/materials/vendors'),
       ])
       const loaded = poRes.pos ?? []
       setPos(loaded)
+      setLastPrices(poRes.lastPrices ?? {})
       setItems(itemList)
       setNameMap(new Map(itemList.map(i => [i.id, i.name])))
       setVendors(vendorRes.vendors ?? [])
@@ -322,8 +326,12 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
 
   const addToCart = (it: PoItem) => {
     const sug = toOrder(it)
+    // Prefer the last actual PO price for this item; fall back to the item's config price.
+    const lp = lastPrices[it.id]
+    const cost = lp?.cost ?? it.defaultCost
+    const gst = lp?.gst ?? it.defaultGst
     setCart(c => [...c, { itemId: it.id, vendorId: it.preferredVendorId ?? '', qty: sug != null && sug > 0 ? String(sug) : '',
-      cost: it.defaultCost != null ? String(it.defaultCost) : '', gst: it.defaultGst != null ? String(it.defaultGst) : '' }])
+      cost: cost != null ? String(cost) : '', gst: gst != null ? String(gst) : '' }])
     setSearch('')
   }
   const setRow = (i: number, patch: Partial<CartRow>) => setCart(c => c.map((r, idx) => idx === i ? { ...r, ...patch } : r))
@@ -504,6 +512,11 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 <input type="number" min={0} max={100} step="0.5" placeholder="GST%" value={r.gst} onChange={e => setRow(i, { gst: e.target.value })}
                   className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
               </div>
+              {lastPrices[r.itemId] && (
+                <p className="text-[10px] text-gray-400">
+                  Prefilled from last PO: ₹{lastPrices[r.itemId].cost}{lastPrices[r.itemId].gst ? ` + ${lastPrices[r.itemId].gst}% GST` : ''} — edit if it changed
+                </p>
+              )}
             </div>
           )
         })}
