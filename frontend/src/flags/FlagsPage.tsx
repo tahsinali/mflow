@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Volume2, VolumeX, SlidersHorizontal } from 'lucide-react'
+import { Volume2, VolumeX, SlidersHorizontal, Play } from 'lucide-react'
 import { apiGet, apiPost } from '../api/client'
 import {
-  speechSupported, speak, cancelSpeech, KNOWN_FLAG_TYPES, titleCaseType,
+  speechSupported, speak, cancelSpeech, flagUtterance, KNOWN_FLAG_TYPES, titleCaseType,
   loadEnabled, saveEnabled, loadSpokenTypes, saveSpokenTypes,
 } from './announce'
 
@@ -82,7 +82,7 @@ export default function FlagsPage() {
     const chosen = new Set(spokenTypes)
     const toSay = fresh.filter(f => f.status === 'open' && chosen.has(f.type))
     // Cap a burst so ten alarms at once don't monologue.
-    toSay.slice(0, 3).forEach(f => speak(`${f.severity === 'critical' ? 'Critical. ' : ''}${f.message}`))
+    toSay.slice(0, 3).forEach(f => speak(flagUtterance(f.severity, f.message)))
     if (toSay.length > 3) speak(`And ${toSay.length - 3} more alarms.`)
   }, [flags, announceOn, spokenTypes])
 
@@ -134,7 +134,20 @@ export default function FlagsPage() {
 
       {showVoice && (
         <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-          <div className="text-sm font-medium text-gray-700 mb-1">Read these alarms aloud</div>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="text-sm font-medium text-gray-700">Read these alarms aloud</div>
+            {/* Speaks a sample through the SAME path a real alarm uses — no waiting, no DB flag. */}
+            <button
+              onClick={() => {
+                const type = spokenTypes[0]
+                if (!type) { speak('No alarm types are selected. Tick at least one to hear it.'); return }
+                const label = pickerTypes.find(t => t.type === type)?.label ?? titleCaseType(type)
+                speak(flagUtterance('critical', `Test alarm. ${label}. This is a test of the floor speaker.`))
+              }}
+              className="flex items-center gap-1.5 text-xs rounded-lg px-2.5 py-1 border border-emerald-300 bg-white text-emerald-700 hover:bg-emerald-50">
+              <Play className="w-3.5 h-3.5" /> Test
+            </button>
+          </div>
           <p className="text-xs text-gray-500 mb-2">
             Only new alarms are spoken — the ones already on the board stay quiet. Audio plays to this
             computer’s default output; set your Bluetooth speaker as default to hear it there.

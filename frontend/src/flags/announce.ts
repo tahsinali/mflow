@@ -23,6 +23,12 @@ export function cancelSpeech() {
   if (speechSupported()) window.speechSynthesis.cancel()
 }
 
+// How one alarm is turned into a spoken line. Shared by the live announcer and the Test button so a
+// test sounds exactly like the real thing.
+export function flagUtterance(severity: string, message: string): string {
+  return `${severity === 'critical' ? 'Critical. ' : ''}${message}`
+}
+
 // The alarm types an operator can choose to have read aloud. `defaultOn` are the high-value,
 // someone-needs-to-act-now ones pre-ticked for a fresh floor screen. Unknown/never-listed types fall
 // back to a title-cased label in the picker.
