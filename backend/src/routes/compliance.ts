@@ -8,9 +8,10 @@ import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { emitFlag } from '../services/flags'
 import {
-  advanceDue, istStartOfToday, isPlantManager, stripCost, pickDetails, pickPhotos,
+  advanceDue, istStartOfToday, isPlantManager, stripCost, pickDetails, pickPhotos, personalNextDue,
   COMPLIANCE_TYPES, FREQUENCIES, type ComplianceType,
 } from '../services/compliance'
+import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
 
 // Facility-compliance logs (Maintenance & Repair, Hygiene, Pest Control). One engine, three log
@@ -34,17 +35,45 @@ function serializeLog(doc: any, canMoney: boolean) {
 router.get('/mine', requireAuth, async (_req, res) => {
   try {
     const orgId = res.locals.orgId
+    const uid = res.locals.uid
+    const roles = (res.locals.roles as string[]) ?? []
     const start = istStartOfToday()
     const endOfToday = new Date(start.getTime() + 24 * 3600 * 1000)
-    const items = await ComplianceSchedule.find({ orgId, assignedTo: res.locals.uid, active: true })
-      .sort({ nextDueAt: 1 }).lean()
+
+    // Everything assigned directly to me, plus role schedules that fan out to any role I hold.
+    const items = await ComplianceSchedule.find({
+      orgId, active: true,
+      $or: [
+        { assignedTo: uid },
+        ...(roles.length ? [{ assignedRole: { $in: roles } }] : []),
+      ],
+    }).sort({ nextDueAt: 1 }).lean()
+
+    // For role schedules the due date is per-person: derived from MY last completion, not the shared
+    // anchor. One grouped query gets my latest completion for each role schedule.
+    const roleScheduleIds = (items as any[]).filter(s => s.assignedRole).map(s => s._id)
+    const lastBySchedule = new Map<string, Date>()
+    if (roleScheduleIds.length) {
+      const grouped = await ComplianceLog.aggregate([
+        { $match: { orgId, performedBy: uid, scheduleId: { $in: roleScheduleIds } } },
+        { $group: { _id: '$scheduleId', last: { $max: '$performedAt' } } },
+      ])
+      for (const g of grouped) lastBySchedule.set(String(g._id), g.last)
+    }
+
     const overdue: any[] = [], today: any[] = [], upcoming: any[] = []
     for (const s of items as any[]) {
-      const due = new Date(s.nextDueAt)
-      if (due < start) overdue.push(s)
-      else if (due < endOfToday) today.push(s)
-      else upcoming.push(s)
+      const due = s.assignedRole
+        ? personalNextDue(s, lastBySchedule.get(String(s._id)))
+        : new Date(s.nextDueAt)
+      // Override nextDueAt with the personal due so the worker's card shows THEIR next date.
+      const item = { ...s, nextDueAt: due }
+      if (due < start) overdue.push(item)
+      else if (due < endOfToday) today.push(item)
+      else upcoming.push(item)
     }
+    const byDue = (a: any, b: any) => +new Date(a.nextDueAt) - +new Date(b.nextDueAt)
+    overdue.sort(byDue); today.sort(byDue); upcoming.sort(byDue)
     res.json({ overdue, today, upcoming: upcoming.slice(0, 20) })
   } catch (err) {
     console.error('[compliance mine]', err)
@@ -108,8 +137,12 @@ async function pickSchedule(orgId: string, b: any) {
   const iv = Number(b.intervalDays)
   if (b.intervalDays != null && Number.isFinite(iv) && iv > 0) out.intervalDays = iv
   out.requiresVerify = !!b.requiresVerify
-  if (typeof b.assignedTo === 'string') out.assignedTo = b.assignedTo
-  if (typeof b.assignedToName === 'string') out.assignedToName = b.assignedToName.trim().slice(0, 120)
+  // Assignment mode: a valid role fans out to everyone holding it (per-person completion); otherwise a
+  // single named person. Set all three fields every time so switching modes clears the other side.
+  const role = typeof b.assignedRole === 'string' && (ROLES as readonly string[]).includes(b.assignedRole) ? b.assignedRole : ''
+  out.assignedRole = role
+  out.assignedTo = role ? '' : (typeof b.assignedTo === 'string' ? b.assignedTo : '')
+  out.assignedToName = role ? '' : (typeof b.assignedToName === 'string' ? b.assignedToName.trim().slice(0, 120) : '')
   if (b.equipmentId && mongoose.isValidObjectId(b.equipmentId)) {
     const eq = await Equipment.findOne({ _id: b.equipmentId, orgId }).select('_id').lean()
     if (eq) out.equipmentId = b.equipmentId
@@ -205,7 +238,10 @@ router.post('/logs', requireAuth, async (req, res) => {
       if (!mongoose.isValidObjectId(b.scheduleId)) return res.status(400).json({ error: 'invalid_value' })
       schedule = await ComplianceSchedule.findOne({ _id: b.scheduleId, orgId })
       if (!schedule) return res.status(404).json({ error: 'not_found' })
-      const owns = schedule.get('assignedTo') === res.locals.uid
+      // I may log against it if it's mine, OR it fans out to a role I hold.
+      const assignedRole = schedule.get('assignedRole')
+      const roles = (res.locals.roles as string[]) ?? []
+      const owns = schedule.get('assignedTo') === res.locals.uid || (assignedRole && roles.includes(assignedRole))
       if (!owns && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
     } else if (!canManage(res)) {
       // Ad-hoc entries (no schedule) are a managerial action.
@@ -233,8 +269,10 @@ router.post('/logs', requireAuth, async (req, res) => {
     }
     const log = await ComplianceLog.create(doc)
 
-    // Advance the schedule so the next occurrence is queued.
-    if (schedule) {
+    // Advance the schedule so the next occurrence is queued — but ONLY for individually-assigned
+    // schedules. Role schedules have no shared due state (each worker's next-due comes from their own
+    // logs), so advancing the shared date here would wrongly clear the item for every other member.
+    if (schedule && !schedule.get('assignedRole')) {
       schedule.set('lastCompletedAt', performedAt)
       schedule.set('nextDueAt', advanceDue(performedAt, schedule.get('frequency'), schedule.get('intervalDays')))
       await schedule.save()

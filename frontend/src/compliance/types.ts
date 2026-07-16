@@ -14,6 +14,7 @@ export interface Schedule {
   intervalDays?: number
   assignedTo?: string
   assignedToName?: string
+  assignedRole?: string
   vendorId?: string
   requiresVerify?: boolean
   nextDueAt: string
@@ -50,6 +51,20 @@ export const TYPE_PILL: Record<ComplianceType, string> = {
 export const FREQ_LABEL: Record<Frequency, string> = {
   daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly',
 }
+
+// Roles a compliance activity can be assigned to (fan-out: everyone with the role must complete it).
+// Mirrors the backend ROLES set; label for display.
+export const ASSIGNABLE_ROLES: { value: string; label: string }[] = [
+  { value: 'packer', label: 'Packers' },
+  { value: 'siever', label: 'Sievers' },
+  { value: 'miller', label: 'Millers' },
+  { value: 'inventory_manager', label: 'Inventory Managers' },
+  { value: 'supervisor', label: 'Supervisors' },
+  { value: 'quality_manager', label: 'Quality Managers' },
+  { value: 'ops_manager', label: 'Ops Managers' },
+  { value: 'plant_manager', label: 'Plant Managers' },
+]
+export const ROLE_LABEL = (r?: string) => ASSIGNABLE_ROLES.find(x => x.value === r)?.label ?? r ?? ''
 
 // Indian DD/MM/YYYY, app-wide convention.
 export const fmtDate = (iso?: string) =>

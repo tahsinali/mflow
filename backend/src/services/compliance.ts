@@ -29,6 +29,17 @@ export function advanceDue(from: Date, frequency: Frequency, intervalDays?: numb
   }
 }
 
+// One person's next-due date for a (role-assigned) schedule. Role schedules have no shared due state —
+// each worker's clock is their own last completion. Never completed it yet → the schedule's shared
+// `nextDueAt` is the first-due anchor for everyone in the role.
+export function personalNextDue(
+  schedule: { nextDueAt: Date | string; frequency: Frequency; intervalDays?: number | null },
+  lastCompletedAt?: Date | null,
+): Date {
+  if (!lastCompletedAt) return new Date(schedule.nextDueAt)
+  return advanceDue(lastCompletedAt, schedule.frequency, schedule.intervalDays)
+}
+
 // Add calendar months while keeping the date anchored to IST-midnight.
 function addMonthsIst(base: Date, months: number): Date {
   const shifted = new Date(base.getTime() + IST)

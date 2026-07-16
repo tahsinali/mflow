@@ -90,6 +90,45 @@ describe('logging rules', () => {
   })
 })
 
+describe('role assignment — fans out to every holder, per-person completion', () => {
+  it('a role schedule shows up for every worker holding that role', async () => {
+    await makeSchedule(ORG_A, { title: 'Role clean', assignedRole: 'packer', nextDueAt: istStartOfToday() })
+    const r1 = await as(packerA).get('/api/compliance/mine')
+    const r2 = await as(packerA2).get('/api/compliance/mine')
+    expect(r1.body.today.map((s: any) => s.title)).toContain('Role clean')
+    expect(r2.body.today.map((s: any) => s.title)).toContain('Role clean')
+  })
+
+  it('a worker WITHOUT the role does not see it and cannot log it', async () => {
+    const sch = await makeSchedule(ORG_A, { title: 'Siever-only', assignedRole: 'siever', nextDueAt: istStartOfToday() })
+    const packerView = await as(packerA).get('/api/compliance/mine')
+    const all = [...packerView.body.overdue, ...packerView.body.today, ...packerView.body.upcoming].map((s: any) => s.title)
+    expect(all).not.toContain('Siever-only')
+    expectDenied(await as(packerA).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id }), [403])
+  })
+
+  it('one packer completing it does NOT clear it for another packer, and the shared date is untouched', async () => {
+    const sch = await makeSchedule(ORG_A, { title: 'Each packer clean', assignedRole: 'packer', frequency: 'daily', nextDueAt: istStartOfToday() })
+    const sharedBefore = new Date(sch.get('nextDueAt')).getTime()
+
+    // packer-a logs it — a role holder may complete their own.
+    const done = await as(packerA).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id, result: 'ok' })
+    expect(done.status).toBe(200)
+
+    // The shared schedule row is NOT advanced (per-person due lives in the logs).
+    const after = await ComplianceSchedule.findById(sch._id).lean()
+    expect(new Date((after as any).nextDueAt).getTime()).toBe(sharedBefore)
+    expect((after as any).lastCompletedAt).toBeFalsy()
+
+    // packer-a has done today's → it's no longer in their overdue/today; packer-a2 still owes it today.
+    const aView = await as(packerA).get('/api/compliance/mine')
+    const aDueNow = [...aView.body.overdue, ...aView.body.today].map((s: any) => s.title)
+    expect(aDueNow).not.toContain('Each packer clean')
+    const a2View = await as(packerA2).get('/api/compliance/mine')
+    expect(a2View.body.today.map((s: any) => s.title)).toContain('Each packer clean')
+  })
+})
+
 describe('₹-visibility: cost stripped for non-plant_manager', () => {
   it('supervisor cannot see cost; plant_manager can', async () => {
     await ComplianceLog.create({

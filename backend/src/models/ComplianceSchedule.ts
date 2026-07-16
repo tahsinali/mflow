@@ -12,8 +12,13 @@ const ComplianceScheduleSchema = new mongoose.Schema({
   equipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' }, // maintenance: the machine
   frequency: { type: String, enum: ['daily', 'weekly', 'monthly', 'quarterly'], required: true },
   intervalDays: { type: Number },                       // optional override; wins over `frequency` when set
+  // Assignment is EITHER a single named person (assignedTo) OR a whole role (assignedRole). A role
+  // fans the activity out to everyone holding that role, each of whom must complete it every cycle —
+  // "daily surface cleaning by each packer". Per-person due is derived from each worker's own logs, so
+  // the schedule's `nextDueAt` acts only as the shared first-due anchor for role schedules.
   assignedTo: { type: String, default: '' },            // Firebase uid of the responsible person
   assignedToName: { type: String, default: '' },        // denormalised for display
+  assignedRole: { type: String, default: '' },          // role this fans out to (mutually exclusive with assignedTo)
   vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' }, // pest contractor / repair vendor
   requiresVerify: { type: Boolean, default: false },    // needs a second-person sign-off
   nextDueAt: { type: Date, required: true },
@@ -25,5 +30,6 @@ const ComplianceScheduleSchema = new mongoose.Schema({
 
 ComplianceScheduleSchema.index({ orgId: 1, active: 1, type: 1 })
 ComplianceScheduleSchema.index({ orgId: 1, assignedTo: 1, active: 1 })
+ComplianceScheduleSchema.index({ orgId: 1, assignedRole: 1, active: 1 })
 
 export default mongoose.model('ComplianceSchedule', ComplianceScheduleSchema)

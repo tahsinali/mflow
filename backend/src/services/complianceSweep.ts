@@ -1,8 +1,10 @@
 import ComplianceSchedule from '../models/ComplianceSchedule'
+import ComplianceLog from '../models/ComplianceLog'
 import Organization from '../models/Organization'
 import SystemFlag from '../models/SystemFlag'
+import User from '../models/User'
 import { emitFlag } from './flags'
-import { istStartOfToday, COMPLIANCE_TYPES, type ComplianceType } from './compliance'
+import { istStartOfToday, personalNextDue, COMPLIANCE_TYPES, type ComplianceType } from './compliance'
 
 export interface ComplianceSweepResult {
   orgId: string
@@ -24,13 +26,39 @@ export async function complianceOverdueSweep(orgId: string, now = new Date()): P
   const start = istStartOfToday(now)
   const day = new Date(start.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
 
-  const overdueDocs = await ComplianceSchedule.find({
-    orgId, active: true, nextDueAt: { $lt: start },
-  }).select('type').lean()
-
   const byType: Record<ComplianceType, number> = { maintenance: 0, hygiene: 0, pest: 0 }
-  for (const d of overdueDocs) byType[(d as any).type as ComplianceType]++
-  const overdue = overdueDocs.length
+
+  // Individually-assigned schedules: one shared due date, overdue when it's in the past.
+  const indivOverdue = await ComplianceSchedule.find({
+    orgId, active: true, assignedRole: { $in: [null, ''] }, nextDueAt: { $lt: start },
+  }).select('type').lean()
+  for (const d of indivOverdue) byType[(d as any).type as ComplianceType]++
+
+  // Role schedules: overdue is per-person — count each worker in the role whose OWN next-due (from
+  // their last completion, else the shared anchor) is in the past.
+  const roleScheds = await ComplianceSchedule.find({
+    orgId, active: true, assignedRole: { $nin: [null, ''] },
+  }).lean()
+  if (roleScheds.length) {
+    const schedIds = roleScheds.map((s: any) => s._id)
+    const grouped = await ComplianceLog.aggregate([
+      { $match: { orgId, scheduleId: { $in: schedIds } } },
+      { $group: { _id: { s: '$scheduleId', u: '$performedBy' }, last: { $max: '$performedAt' } } },
+    ])
+    const lastByPair = new Map<string, Date>()
+    for (const g of grouped) lastByPair.set(`${g._id.s}|${g._id.u}`, g.last)
+
+    const users = await User.find({ orgId, isActive: { $ne: false } }).select('firebaseUid roles').lean()
+    for (const s of roleScheds as any[]) {
+      for (const u of users as any[]) {
+        if (!u.firebaseUid || !(u.roles ?? []).includes(s.assignedRole)) continue
+        const due = personalNextDue(s, lastByPair.get(`${s._id}|${u.firebaseUid}`))
+        if (due < start) byType[s.type as ComplianceType]++
+      }
+    }
+  }
+
+  const overdue = byType.maintenance + byType.hygiene + byType.pest
 
   const existing = await SystemFlag.findOne({ orgId, type: 'compliance_overdue', 'payload.day': day })
   let flagged = false

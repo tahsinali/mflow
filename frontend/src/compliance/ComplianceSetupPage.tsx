@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { Plus, Trash2, Pencil } from 'lucide-react'
 import { apiGet, apiPost, apiPatch, apiErrorMessage } from '../api/client'
 import type { Schedule, Assignee, EquipmentOpt, ComplianceType, Frequency } from './types'
-import { TYPE_LABEL, TYPE_PILL, FREQ_LABEL, fmtDate } from './types'
+import { TYPE_LABEL, TYPE_PILL, FREQ_LABEL, fmtDate, ASSIGNABLE_ROLES, ROLE_LABEL } from './types'
 
 const inp = 'border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white'
 const lbl = 'text-xs font-medium text-gray-500 block'
@@ -15,12 +15,14 @@ interface Form {
   title: string
   target: string
   frequency: Frequency
+  assignMode: 'person' | 'role'
   assignedTo: string
+  assignedRole: string
   equipmentId: string
   requiresVerify: boolean
   nextDueAt: string
 }
-const empty: Form = { type: 'hygiene', title: '', target: '', frequency: 'daily', assignedTo: '', equipmentId: '', requiresVerify: false, nextDueAt: '' }
+const empty: Form = { type: 'hygiene', title: '', target: '', frequency: 'daily', assignMode: 'person', assignedTo: '', assignedRole: '', equipmentId: '', requiresVerify: false, nextDueAt: '' }
 
 export default function ComplianceSetupPage() {
   const [rows, setRows] = useState<Schedule[]>([])
@@ -47,7 +49,9 @@ export default function ComplianceSetupPage() {
 
   const startEdit = (s: Schedule) => setForm({
     id: s._id, type: s.type, title: s.title, target: s.target ?? '', frequency: s.frequency,
-    assignedTo: s.assignedTo ?? '', equipmentId: s.equipmentId ?? '', requiresVerify: !!s.requiresVerify,
+    assignMode: s.assignedRole ? 'role' : 'person',
+    assignedTo: s.assignedTo ?? '', assignedRole: s.assignedRole ?? '',
+    equipmentId: s.equipmentId ?? '', requiresVerify: !!s.requiresVerify,
     nextDueAt: s.nextDueAt ? s.nextDueAt.slice(0, 10) : '',
   })
 
@@ -55,9 +59,13 @@ export default function ComplianceSetupPage() {
     if (!form) return
     setErr(null)
     const assignee = assignees.find(a => a.uid === form.assignedTo)
+    const asRole = form.assignMode === 'role'
     const body: Record<string, unknown> = {
       type: form.type, title: form.title, target: form.target, frequency: form.frequency,
-      assignedTo: form.assignedTo, assignedToName: assignee?.displayName ?? '',
+      // Send exactly one side; the backend clears the other. Role fans out to everyone with the role.
+      assignedRole: asRole ? form.assignedRole : '',
+      assignedTo: asRole ? '' : form.assignedTo,
+      assignedToName: asRole ? '' : (assignee?.displayName ?? ''),
       requiresVerify: form.requiresVerify,
       equipmentId: form.type === 'maintenance' && form.equipmentId ? form.equipmentId : undefined,
       nextDueAt: form.nextDueAt || undefined,
@@ -110,12 +118,25 @@ export default function ComplianceSetupPage() {
               : <label className={lbl}>Zone / location
                   <input className={`${inp} mt-0.5 w-full`} placeholder="e.g. Packing hall" value={form.target} onChange={e => set({ target: e.target.value })} />
                 </label>}
-            <label className={lbl}>Assigned to
-              <select className={`${inp} mt-0.5 w-full`} value={form.assignedTo} onChange={e => set({ assignedTo: e.target.value })}>
-                <option value="">— unassigned —</option>
-                {assignees.map(a => <option key={a.uid} value={a.uid}>{a.displayName} ({a.roles[0] ?? '—'})</option>)}
-              </select>
-            </label>
+            <div className={lbl}>Assign to
+              <div className="flex gap-1 mt-0.5 mb-1.5">
+                <button type="button" onClick={() => set({ assignMode: 'person' })}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-medium border ${form.assignMode === 'person' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white border-gray-200 text-gray-600'}`}>A person</button>
+                <button type="button" onClick={() => set({ assignMode: 'role' })}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-medium border ${form.assignMode === 'role' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white border-gray-200 text-gray-600'}`}>A whole role</button>
+              </div>
+              {form.assignMode === 'person'
+                ? <select className={`${inp} w-full`} value={form.assignedTo} onChange={e => set({ assignedTo: e.target.value })}>
+                    <option value="">— unassigned —</option>
+                    {assignees.map(a => <option key={a.uid} value={a.uid}>{a.displayName} ({a.roles[0] ?? '—'})</option>)}
+                  </select>
+                : <select className={`${inp} w-full`} value={form.assignedRole} onChange={e => set({ assignedRole: e.target.value })}>
+                    <option value="">— pick a role —</option>
+                    {ASSIGNABLE_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  </select>}
+              {form.assignMode === 'role' &&
+                <p className="text-[11px] text-gray-400 mt-1">Everyone with this role must complete it each cycle — tracked per person.</p>}
+            </div>
             <label className={lbl}>First due
               <input type="date" className={`${inp} mt-0.5 w-full`} value={form.nextDueAt} onChange={e => set({ nextDueAt: e.target.value })} />
             </label>
@@ -140,8 +161,9 @@ export default function ComplianceSetupPage() {
             <div className="min-w-0 flex-1">
               <div className="font-medium text-sm">{s.title}</div>
               <div className="text-xs text-gray-400">
-                {FREQ_LABEL[s.frequency]}{s.target ? ` · ${s.target}` : ''}{s.assignedToName ? ` · ${s.assignedToName}` : ' · unassigned'}
-                {s.requiresVerify ? ' · verify' : ''} · next {fmtDate(s.nextDueAt)}
+                {FREQ_LABEL[s.frequency]}{s.target ? ` · ${s.target}` : ''}
+                {s.assignedRole ? ` · ${ROLE_LABEL(s.assignedRole)} (each)` : s.assignedToName ? ` · ${s.assignedToName}` : ' · unassigned'}
+                {s.requiresVerify ? ' · verify' : ''} · {s.assignedRole ? 'from' : 'next'} {fmtDate(s.nextDueAt)}
               </div>
             </div>
             <button onClick={() => startEdit(s)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500"><Pencil className="w-4 h-4" /></button>
