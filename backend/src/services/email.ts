@@ -11,12 +11,13 @@ import { computePoTotals } from './poTotals'
 // notifyPoEvent NEVER throws (callers fire-and-forget with `void`), and it hard-returns when no API
 // key is configured, so dev + tests do zero network / DB work unless a key is explicitly present.
 
-export type PoEmailEvent = 'raised_for_approval' | 'approved' | 'received'
+export type PoEmailEvent = 'raised_for_approval' | 'approved' | 'received' | 'rejected'
 
 const EVENT_SUBJECT: Record<PoEmailEvent, string> = {
   raised_for_approval: 'PO raised for approval',
   approved: 'PO approved',
   received: 'Stock received against PO',
+  rejected: 'PO rejected',
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -32,10 +33,11 @@ const KIND_PATH: Record<string, string> = {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-// The org-wide recipient list = configured poNotifyEmails ∪ the legacy single poEmailAddress,
-// de-duplicated and validated. Empty ⇒ nobody gets mailed.
-export function resolveRecipients(settings: { poNotifyEmails?: string[]; poEmailAddress?: string } | undefined): string[] {
-  const raw = [...(settings?.poNotifyEmails ?? []), ...(settings?.poEmailAddress ? [settings.poEmailAddress] : [])]
+// The org-wide recipient list is exactly the poNotifyEmails managed on the System Admin page —
+// de-duplicated + validated, single source of truth. Empty ⇒ nobody gets mailed. (The legacy seeded
+// settings.poEmailAddress is intentionally NOT used, so no hidden recipients ever appear.)
+export function resolveRecipients(settings: { poNotifyEmails?: string[] } | undefined): string[] {
+  const raw = settings?.poNotifyEmails ?? []
   const seen = new Set<string>()
   const out: string[] = []
   for (const e of raw) {
@@ -67,10 +69,12 @@ export function poEmailContent(ctx: PoEmailContext): { subject: string; html: st
   const kindLabel = KIND_LABEL[ctx.kind] ?? 'Materials'
   const subject = `${EVENT_SUBJECT[ctx.event]} · ${ctx.poNumber} · ${ctx.vendorName}`
   const showReceived = ctx.event === 'received'
+  const k = kindLabel.toLowerCase()
   const intro =
-    ctx.event === 'raised_for_approval' ? `A ${kindLabel.toLowerCase()} purchase order needs approval.`
-    : ctx.event === 'approved' ? `A ${kindLabel.toLowerCase()} purchase order has been approved.`
-    : `Stock has been received against a ${kindLabel.toLowerCase()} purchase order.`
+    ctx.event === 'raised_for_approval' ? `A ${k} purchase order needs approval.`
+    : ctx.event === 'approved' ? `A ${k} purchase order has been approved.`
+    : ctx.event === 'rejected' ? `A ${k} purchase order was rejected.`
+    : `Stock has been received against a ${k} purchase order.`
 
   const rows = ctx.lines.map(l => {
     const cost = l.unitCost != null ? rupees(l.unitCost) : '—'
@@ -134,7 +138,7 @@ async function resolveLineNames(orgId: string, ids: string[]): Promise<Map<strin
 
 // Send `event` for one PO to the org's configured recipients. Best-effort: never throws, hard-returns
 // when RESEND_API_KEY is unset. Callers fire-and-forget: `void notifyPoEvent(orgId, id, 'received')`.
-export async function notifyPoEvent(orgId: string, poId: string, event: PoEmailEvent): Promise<void> {
+export async function notifyPoEvent(orgId: string, poId: string, event: PoEmailEvent, actorNameOverride?: string): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) return   // email disabled — no network, no DB reads (keeps dev + tests silent)
   try {
@@ -154,12 +158,13 @@ export async function notifyPoEvent(orgId: string, poId: string, event: PoEmailE
         unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate })),
       (org as any)?.company?.gstin, vendor?.gstin,
     )
-    const actorName = event === 'received' ? (po as any).receivedByName
-      : event === 'approved' ? (po as any).approvedByName : (po as any).createdByName
+    const actorName = actorNameOverride
+      ?? (event === 'received' ? (po as any).receivedByName
+        : event === 'approved' ? (po as any).approvedByName : (po as any).createdByName)
 
     const { subject, html, text } = poEmailContent({
       event, poNumber: (po as any).poNumber, kind: (po as any).kind, vendorName: vendor?.name ?? 'Vendor',
-      status: (po as any).status, actorName,
+      status: event === 'rejected' ? 'rejected' : (po as any).status, actorName,
       lines: lines.map((l: any) => ({ name: nameMap.get(String(l.materialId)) ?? 'Item',
         qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived, unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate })),
       grandTotal: totals.grandTotal,

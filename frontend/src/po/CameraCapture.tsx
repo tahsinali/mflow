@@ -1,0 +1,76 @@
+import { useEffect, useRef, useState } from 'react'
+
+// Live camera capture for the receipt photo. Uses getUserMedia so it works on a desktop webcam AND a
+// mobile rear camera (facingMode 'environment'), over HTTPS. Produces a JPEG File so it flows through
+// the same upload path as a file chosen from disk. Degrades gracefully: if the camera can't be opened
+// (no device / permission denied / insecure context), it surfaces a message and the caller's
+// "Choose file" input remains the fallback.
+export default function CameraCapture({ onCapture, disabled }: { onCapture: (f: File) => void; disabled?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+
+  const stop = () => {
+    streamRef.current?.getTracks().forEach(t => t.stop())
+    streamRef.current = null
+  }
+  useEffect(() => () => stop(), [])
+  // Attach the stream once the modal (and its <video>) has mounted.
+  useEffect(() => {
+    if (open && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current
+      videoRef.current.play().catch(() => {})
+    }
+  }, [open])
+
+  const start = async () => {
+    setErr(null)
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setErr('Camera not available here — use Choose file.')
+      return
+    }
+    try {
+      streamRef.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      setOpen(true)
+    } catch {
+      setErr('Could not open the camera (permission denied?) — use Choose file instead.')
+    }
+  }
+
+  const close = () => { stop(); setOpen(false) }
+
+  const capture = () => {
+    const v = videoRef.current
+    if (!v || !v.videoWidth) return
+    const canvas = document.createElement('canvas')
+    canvas.width = v.videoWidth
+    canvas.height = v.videoHeight
+    canvas.getContext('2d')?.drawImage(v, 0, 0)
+    canvas.toBlob(blob => {
+      if (blob) onCapture(new File([blob], `receipt-${Date.now()}.jpg`, { type: 'image/jpeg' }))
+      close()
+    }, 'image/jpeg', 0.9)
+  }
+
+  return (
+    <>
+      <button type="button" onClick={start} disabled={disabled}
+        className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-40">
+        📷 Take photo
+      </button>
+      {err && <p className="text-[11px] text-red-600">{err}</p>}
+      {open && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 p-4">
+          <video ref={videoRef} playsInline muted className="max-h-[70vh] w-auto rounded-lg bg-black" />
+          <div className="mt-4 flex gap-3">
+            <button type="button" onClick={capture}
+              className="rounded-lg bg-teal-600 px-6 py-2.5 text-sm font-semibold text-white">Capture</button>
+            <button type="button" onClick={close}
+              className="rounded-lg bg-white px-6 py-2.5 text-sm font-medium text-gray-700">Cancel</button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

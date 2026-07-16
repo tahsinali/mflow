@@ -4,11 +4,24 @@ import { resolveRecipients, poEmailContent } from './services/email'
 // Pure-function coverage for the PO email service — no network, no DB. notifyPoEvent itself hard-
 // returns without RESEND_API_KEY (verified by the fact the whole suite runs with email off).
 
-test('resolveRecipients folds in the legacy address, validates, lowercases + de-dupes', () => {
-  expect(resolveRecipients({ poNotifyEmails: ['A@x.com', 'a@x.com', 'bad'], poEmailAddress: 'B@x.com' }))
-    .toEqual(['a@x.com', 'b@x.com'])
-  expect(resolveRecipients({ poNotifyEmails: [] })).toEqual([])
+test('resolveRecipients uses only poNotifyEmails, validates, lowercases + de-dupes', () => {
+  expect(resolveRecipients({ poNotifyEmails: ['A@x.com', 'a@x.com', 'bad', 'c@x.com'] }))
+    .toEqual(['a@x.com', 'c@x.com'])
+  // legacy seeded poEmailAddress is deliberately ignored (no hidden recipients)
+  expect(resolveRecipients({ poNotifyEmails: [] } as any)).toEqual([])
+  expect(resolveRecipients({ poNotifyEmails: ['x@y.com'], poEmailAddress: 'legacy@z.com' } as any)).toEqual(['x@y.com'])
   expect(resolveRecipients(undefined)).toEqual([])
+})
+
+test('poEmailContent frames a rejected PO', () => {
+  const c = poEmailContent({
+    event: 'rejected', poNumber: 'RM-3', kind: 'raw', vendorName: 'Acme', status: 'rejected', actorName: 'Meena',
+    lines: [{ name: 'Wheat', qtyOrdered: 10, unitCost: 20, gstRate: 5 }], grandTotal: 210, url: 'https://x',
+  })
+  expect(c.subject).toContain('rejected')
+  expect(c.html).toContain('was rejected')
+  expect(c.html).toContain('Meena')       // who rejected it
+  expect(c.html).not.toContain('Received') // no received column
 })
 
 test('poEmailContent frames each event + shows the received column only on receipt', () => {

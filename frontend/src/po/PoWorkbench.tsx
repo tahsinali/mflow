@@ -3,6 +3,7 @@ import { apiGet, apiPost, apiPatch, apiDelete, BASE_URL } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { auth } from '../firebase'
 import { uploadReceiptPhoto } from './receiptUpload'
+import CameraCapture from './CameraCapture'
 import type { Role } from '../auth/AuthContext'
 
 // Shared purchase-order workbench used by all four goods types (packing, raw, intermediate,
@@ -220,15 +221,23 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
         }, 0)
         return total > 0 ? <p className="text-xs text-gray-600 text-right font-medium">Receipt cost: {rupees(total)}</p> : null
       })()}
-      {/* Receipt photo — required. Camera-first on mobile (challan / delivery note). */}
-      <div className="space-y-1">
+      {/* Receipt photo — required. Take a live photo (camera) or choose an existing file. */}
+      <div className="space-y-1.5">
         <label className="block text-xs font-medium text-gray-600">Receipt photo <span className="text-red-500">*</span></label>
-        <input type="file" accept="image/*" capture="environment"
-          onChange={e => { setPhoto(e.target.files?.[0] ?? null); setErr(null) }}
-          className="block w-full text-xs text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-gray-100 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-gray-700" />
+        <div className="flex items-center gap-2">
+          <CameraCapture onCapture={f => { setPhoto(f); setErr(null) }} disabled={busy} />
+          <label className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-700 cursor-pointer">
+            Choose file
+            <input type="file" accept="image/*" className="hidden"
+              onChange={e => { setPhoto(e.target.files?.[0] ?? null); setErr(null) }} />
+          </label>
+        </div>
         {photo
-          ? <p className="text-[11px] text-green-700 truncate">✓ {photo.name}</p>
-          : <p className="text-[11px] text-gray-400">Take or attach a photo of the physical receipt to record.</p>}
+          ? <div className="flex items-center gap-2">
+              <img src={URL.createObjectURL(photo)} alt="receipt" className="h-12 w-12 rounded object-cover border border-gray-200" />
+              <p className="text-[11px] text-green-700 truncate">✓ {photo.name}</p>
+            </div>
+          : <p className="text-[11px] text-gray-400">Take a photo of the physical receipt, or attach one, to record.</p>}
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
       <button onClick={record} disabled={busy || !photo}

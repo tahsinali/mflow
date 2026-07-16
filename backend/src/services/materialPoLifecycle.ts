@@ -162,6 +162,9 @@ export async function rejectPoByKind(res: Response, kind: string, id: string | s
   if (status !== 'draft' && status !== 'pending_approval') return { error: 'not_deletable' as const }
   const owner = po.get('createdBy') === res.locals.uid && status === 'draft'
   if (!isApprover(res) && !owner) return { error: 'forbidden' as const }
+  // Notify BEFORE deleting (reject is a hard delete) so the email can still read the PO. Awaited
+  // because notifyPoEvent re-fetches by id; it never throws and no-ops without an API key.
+  await notifyPoEvent(orgId, String(po._id), 'rejected', res.locals.displayName || '')
   await MaterialPO.deleteOne(filter)
   return { ok: true as const }
 }
