@@ -56,6 +56,9 @@ const OrgSchema = new mongoose.Schema({
     financeNotifyEmails: { type: [String], default: [] },
     defaultReceivableTermsDays: { type: Number, default: 0 },
     defaultPayableTermsDays: { type: Number, default: 0 },
+    // Manual "cash on hand" for the cash-flow projected running balance (we can't read the bank).
+    cashOnHand: { type: Number },
+    cashOnHandAsOf: { type: Date },
   },
   isActive: { type: Boolean, default: true },
 }, { timestamps: true })

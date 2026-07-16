@@ -30,6 +30,7 @@ import qualityRouter from './routes/quality'
 import cartonConfigRouter from './routes/cartonConfig'
 import clientBatchFormatRouter from './routes/clientBatchFormat'
 import clientTermsRouter from './routes/clientTerms'
+import accountsRouter from './routes/accounts'
 import dailyReviewRouter from './routes/dailyReview'
 import workHistoryRouter from './routes/workHistory'
 import purchasingRouter from './routes/purchasing'
@@ -89,6 +90,7 @@ export function createApp() {
   app.use('/api/carton-config', cartonConfigRouter)
   app.use('/api/client-batch-format', clientBatchFormatRouter)
   app.use('/api/client-terms', clientTermsRouter)
+  app.use('/api/accounts', accountsRouter)
   app.use('/api/daily-review', dailyReviewRouter)
   app.use('/api/work-history', workHistoryRouter)
   app.use('/api/purchasing', purchasingRouter)
