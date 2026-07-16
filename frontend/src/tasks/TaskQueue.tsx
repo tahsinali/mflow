@@ -6,7 +6,7 @@ import VarietyRunCard from './VarietyRunCard'
 import RunRibbon from './RunRibbon'
 import CompletedRunCard from './CompletedRunCard'
 import IncomingRibbon from './IncomingRibbon'
-import { groupByVariety } from './consolidation'
+import { groupByVariety, groupCompletedRuns } from './consolidation'
 import MillStatusBar from '../miller/MillStatusBar'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
 import type { Task as BaseTask, TaskAvailability } from './types'
@@ -238,13 +238,16 @@ export default function TaskQueue() {
   // individual cards together. Reopen is greyed when a later step already started (see canReopen).
   const taskTs = (t: Task) => (t.completedAt ? Date.parse(t.completedAt) : 0)
   const completedEntries = [
-    ...groupByVariety(filteredReopenable.filter(t => MILL_TYPES.has(t.taskType)), runHorizon).map(run => ({
+    // Group by the actual completed RUN (not variety) so each finished mill/sieve run is its own card
+    // and Reopen targets that run's lead — see groupCompletedRuns. Key on the lead task id (unique per
+    // run) so two runs of the same variety don't collide.
+    ...groupCompletedRuns(filteredReopenable.filter(t => MILL_TYPES.has(t.taskType)), runHorizon).map(run => ({
       ts: Math.max(...run.tasks.map(taskTs)),
-      node: <CompletedRunCard key={`mill-${run.variety}`} run={run} role="miller" canReopen={run.tasks.some(t => t.canReopen !== false)} onReopen={() => reopenMerged(run.leadTask._id)} />,
+      node: <CompletedRunCard key={`mill-${run.leadTask._id}`} run={run} role="miller" canReopen={run.tasks.some(t => t.canReopen !== false)} onReopen={() => reopenMerged(run.leadTask._id)} />,
     })),
-    ...groupByVariety(filteredReopenable.filter(t => SIEVE_TYPES.has(t.taskType)), runHorizon).map(run => ({
+    ...groupCompletedRuns(filteredReopenable.filter(t => SIEVE_TYPES.has(t.taskType)), runHorizon).map(run => ({
       ts: Math.max(...run.tasks.map(taskTs)),
-      node: <CompletedRunCard key={`sieve-${run.variety}`} run={run} role="siever" canReopen={run.tasks.some(t => t.canReopen !== false)} onReopen={() => reopenMerged(run.leadTask._id)} />,
+      node: <CompletedRunCard key={`sieve-${run.leadTask._id}`} run={run} role="siever" canReopen={run.tasks.some(t => t.canReopen !== false)} onReopen={() => reopenMerged(run.leadTask._id)} />,
     })),
     ...filteredReopenable.filter(t => !MILL_TYPES.has(t.taskType) && !SIEVE_TYPES.has(t.taskType)).map(t => ({
       ts: taskTs(t),

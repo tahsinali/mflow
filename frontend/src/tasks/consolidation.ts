@@ -171,3 +171,27 @@ export function groupByVariety(tasks: Task[], horizonDays: number = NEAR_DAYS): 
 
   return runs
 }
+
+// Group COMPLETED / reopenable consolidated tasks by the actual run they were finished in — NOT by
+// variety. groupByVariety lumps every same-variety task it's given into one card; for the reopen
+// window that merges many separate runs into a single card ("18 orders" when the run was 6) and makes
+// Reopen target the wrong lead — often an older job whose downstream already moved, so the reopen
+// throws and is swallowed. Run identity = the lead job id: stamped on followers as
+// completionData.leadJobId; the run's own lead task has no leadJobId, so its id is its own job.
+export function groupCompletedRuns(tasks: Task[], horizonDays: number = NEAR_DAYS): VarietyRun[] {
+  const byRun = new Map<string, Task[]>()
+  for (const t of tasks) {
+    const key = String((t.completionData?.leadJobId as string | undefined) ?? t.jobId?._id ?? t._id)
+    const g = byRun.get(key)
+    if (g) g.push(t)
+    else byRun.set(key, [t])
+  }
+  // Each partition is one run (one variety) → groupByVariety yields exactly one VarietyRun. Pin its
+  // leadTask to the real lead (the member whose job IS the run's lead job) so Reopen targets it.
+  return [...byRun.entries()].flatMap(([key, group]) =>
+    groupByVariety(group, horizonDays).map(run => {
+      const realLead = group.find(t => t.jobId?._id === key)
+      return realLead ? { ...run, leadTask: realLead } : run
+    }),
+  )
+}

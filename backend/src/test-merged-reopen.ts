@@ -5,48 +5,83 @@ import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
 import { reopenMergedRun } from './services/taskEngine'
 
-// A merged reopen must NOT fan out to jobs whose production is already finished (dispatched/completed).
-// The post-run clean is terminal (no downstream task), so reopenOneTask's dependent-guard can't stop it
-// — the sibling-job status filter is what protects already-shipped orders. (Regression: a reopen once
-// reopened the clean step for dozens of dispatched jobs.)
+// A merged reopen must fan out to exactly the members of THIS run — identified by recorded run
+// membership (completionData.leadJobId), NOT by variety — and must skip members whose job has already
+// shipped/closed. Regression it guards: two same-variety runs in the reopen window collapsed together,
+// so reopening one silently reopened (or failed on) unrelated jobs from the other run.
 const ORG = 'millstory-bangalore'
 const VARIETY = 'reopen-scope-test-variety'
 const TAG = 'test-merged-reopen'
-const TASK_TYPE = 'siever_clean_sieve_post_run'
+const TASK_TYPE = 'siever_clean_sieve_post_run' // terminal (no downstream) → only the job-status guard protects it
 const UID = 'siever-uid'
 
-async function member(label: string, jobStatus: 'in_progress' | 'dispatched' | 'completed') {
-  const job = await ProductionJob.create({
+async function makeJob(label: string, jobStatus: 'in_progress' | 'dispatched' | 'completed') {
+  return ProductionJob.create({
     orgId: ORG, product: `${VARIETY} (${label})`, productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 2 * 864e5), grainVariety: VARIETY, createdBy: TAG, status: jobStatus,
   })
-  const task = await Task.create({
-    orgId: ORG, jobId: job._id, taskType: TASK_TYPE, roleRequired: 'siever', sequence: 17, status: 'done',
+}
+// `leadJobId` set → a follower of that run; omitted → a run's own lead task.
+async function makeTask(jobId: any, leadJobId?: any) {
+  return Task.create({
+    orgId: ORG, jobId, taskType: TASK_TYPE, roleRequired: 'siever', sequence: 17, status: 'done',
     assignedTo: UID, assignedToName: 'Siever', completedAt: new Date(),
+    completionData: leadJobId ? { merged: true, leadJobId: String(leadJobId) } : {},
   })
-  return { job, task }
 }
 
 const statusOf = async (id: any) => (await Task.findById(id))!.get('status')
 
-test('reopenMergedRun scopes the fan-out to active jobs (skips dispatched/completed)', async () => {
+test('reopenMergedRun reopens only THIS run’s active members', async () => {
   await connectDB()
-  const jobs = await ProductionJob.find({ orgId: ORG, createdBy: TAG }).select('_id')
-  await Task.deleteMany({ jobId: { $in: jobs.map(j => j._id) } })
+  const stale = await ProductionJob.find({ orgId: ORG, createdBy: TAG }).select('_id')
+  await Task.deleteMany({ jobId: { $in: stale.map(j => j._id) } })
   await ProductionJob.deleteMany({ orgId: ORG, createdBy: TAG })
 
-  const lead = await member('lead', 'in_progress')      // active lead
-  const active = await member('active-sibling', 'in_progress')
-  const dispatched = await member('dispatched-sibling', 'dispatched')
-  const completed = await member('completed-sibling', 'completed')
+  // Run 1: lead + two followers (one active, one dispatched).
+  const lead1Job = await makeJob('run1-lead', 'in_progress')
+  const lead1 = await makeTask(lead1Job._id)
+  const f1ActiveJob = await makeJob('run1-active-follower', 'in_progress')
+  const f1Active = await makeTask(f1ActiveJob._id, lead1Job._id)
+  const f1ShippedJob = await makeJob('run1-dispatched-follower', 'dispatched')
+  const f1Shipped = await makeTask(f1ShippedJob._id, lead1Job._id)
 
-  await reopenMergedRun(String(lead.task._id), UID, ['siever'])
+  // Run 2: a DIFFERENT run, SAME variety — must be untouched.
+  const lead2Job = await makeJob('run2-lead', 'in_progress')
+  const lead2 = await makeTask(lead2Job._id)
+  const f2Job = await makeJob('run2-follower', 'in_progress')
+  const f2 = await makeTask(f2Job._id, lead2Job._id)
 
-  assert.equal(await statusOf(lead.task._id), 'in_progress', 'lead reopened')
-  assert.equal(await statusOf(active.task._id), 'in_progress', 'active sibling reopened')
-  assert.equal(await statusOf(dispatched.task._id), 'done', 'dispatched sibling NOT reopened')
-  assert.equal(await statusOf(completed.task._id), 'done', 'completed sibling NOT reopened')
+  await reopenMergedRun(String(lead1._id), UID, ['siever'])
 
-  await Task.deleteMany({ jobId: { $in: [lead, active, dispatched, completed].map(m => m.job._id) } })
+  assert.equal(await statusOf(lead1._id), 'in_progress', 'run1 lead reopened')
+  assert.equal(await statusOf(f1Active._id), 'in_progress', 'run1 active follower reopened')
+  assert.equal(await statusOf(f1Shipped._id), 'done', 'run1 dispatched follower NOT reopened')
+  assert.equal(await statusOf(lead2._id), 'done', 'run2 lead untouched (different run)')
+  assert.equal(await statusOf(f2._id), 'done', 'run2 follower untouched (different run)')
+
+  const allJobs = [lead1Job, f1ActiveJob, f1ShippedJob, lead2Job, f2Job]
+  await Task.deleteMany({ jobId: { $in: allJobs.map(j => j._id) } })
+  await ProductionJob.deleteMany({ orgId: ORG, createdBy: TAG })
+})
+
+// Reopening from a FOLLOWER task (not the lead) must still reopen the whole run, including the lead.
+test('reopenMergedRun works when invoked from a follower', async () => {
+  await connectDB()
+  const stale = await ProductionJob.find({ orgId: ORG, createdBy: TAG }).select('_id')
+  await Task.deleteMany({ jobId: { $in: stale.map(j => j._id) } })
+  await ProductionJob.deleteMany({ orgId: ORG, createdBy: TAG })
+
+  const leadJob = await makeJob('lead', 'in_progress')
+  const lead = await makeTask(leadJob._id)
+  const follJob = await makeJob('follower', 'in_progress')
+  const follower = await makeTask(follJob._id, leadJob._id)
+
+  await reopenMergedRun(String(follower._id), UID, ['siever']) // invoked from the follower
+
+  assert.equal(await statusOf(follower._id), 'in_progress', 'clicked follower reopened')
+  assert.equal(await statusOf(lead._id), 'in_progress', 'run lead reopened via membership')
+
+  await Task.deleteMany({ jobId: { $in: [leadJob._id, follJob._id] } })
   await ProductionJob.deleteMany({ orgId: ORG, createdBy: TAG })
 })

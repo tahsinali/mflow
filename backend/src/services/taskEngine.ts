@@ -964,29 +964,34 @@ export async function reopenMergedRun(leadTaskId: string, uid: string, roles: st
   if (lead.assignedTo !== uid) throw new Error('Not the owner')
   if (lead.status !== 'done') throw new Error('Task is not done')
 
-  const leadJob = await ProductionJob.findById(lead.jobId)
-  const variety = leadJob?.get('grainVariety') as string | undefined
-  if (!variety) throw new Error('Lead job has no variety')
+  // Identify THIS specific run: the lead job of the merged batch. completeMergedRun stamps every
+  // FOLLOWER task with completionData.leadJobId = the lead's job; the run's own lead task carries the
+  // real figures and no leadJobId, so its run id is its own job. Any member resolves to the same id.
+  const runLeadJobId = String((lead.get('completionData') as any)?.leadJobId ?? lead.jobId)
 
-  // Reopen the lead through the normal path (runs role/owner/done/job-editable guards,
-  // the dependent-started check, re-lock, and audit).
+  // Reopen the clicked task through the normal path (role/owner/done/job-editable guards, the
+  // dependent-started check, re-lock, audit).
   await reopenTask(leadTaskId, uid, roles)
 
-  // Siblings: same taskType + same variety, still `done`, excluding the lead's job — but ONLY jobs
-  // still in active production (pending/in_progress). Without this a reopen fans out to EVERY
-  // same-variety job ever, including dispatched/completed ones; and a terminal step like the post-run
-  // clean has no downstream task, so reopenOneTask's dependent-guard never fires to stop it — which
-  // reopened the clean for dozens of already-shipped orders. Matches the reopenable list's inFlight rule.
-  const siblingJobs = await ProductionJob.find({
-    orgId: lead.orgId, grainVariety: variety, _id: { $ne: lead.jobId },
-    status: { $in: ['pending', 'in_progress'] },
-  }).select('_id')
-  for (const sj of siblingJobs) {
-    const t = await Task.findOne({
-      orgId: lead.orgId, jobId: sj._id, taskType: lead.taskType, status: 'done',
-    })
-    if (!t) continue
-    // reopenOneTask skips (returns false) if a dependent has started or state changed.
+  // Fan out to the OTHER members of THIS SAME RUN only — matched by recorded run membership, NOT by
+  // variety. The old variety fan-out reopened every same-variety `done` task in active production,
+  // i.e. unrelated jobs from other runs; and if any of those had a started downstream step, reopening
+  // the run silently corrupted their state (or the lead's own throw aborted the whole thing). A run's
+  // members are: the followers pointing at runLeadJobId, plus the lead task (its job IS runLeadJobId).
+  const members = await Task.find({
+    orgId: lead.orgId, taskType: lead.taskType, status: 'done', _id: { $ne: lead._id },
+    $or: [{ 'completionData.leadJobId': runLeadJobId }, { jobId: runLeadJobId }],
+  })
+  // Skip members whose job has since shipped/closed: a terminal step (e.g. the post-run clean) has no
+  // downstream task, so reopenOneTask's dependent-guard can't protect an already-dispatched order.
+  const activeJobIds = new Set(
+    (await ProductionJob.find({
+      _id: { $in: members.map(m => m.jobId) }, status: { $in: ['pending', 'in_progress'] },
+    }).select('_id')).map(j => String(j._id)),
+  )
+  for (const t of members) {
+    if (!activeJobIds.has(String(t.jobId))) continue
+    // reopenOneTask skips (returns false) if a dependent has started or state changed — best-effort.
     await reopenOneTask(t, uid)
   }
 }
