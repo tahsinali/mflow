@@ -1,6 +1,7 @@
 import { Response } from 'express'
 import MaterialPO from '../models/MaterialPO'
 import { hasRole } from '../middleware/auth'
+import { notifyPoEvent } from './email'
 
 // Kind-agnostic PO lifecycle shared by all four goods types (packing, raw, intermediate, whitelabel)
 // so the approval / submit / reject / history rules can never drift between them. Line resolution
@@ -47,6 +48,28 @@ export function allLinesPriced(po: { get(k: string): unknown }): boolean {
   return lines.length > 0 && lines.every(l => Number(l.estUnitCost) > 0)
 }
 
+// A goods receipt REQUIRES at least one receipt photo (a picture of the physical receipt/challan,
+// captured on the floor and uploaded to Firebase Storage). Accepts `receiptPhotos: string[]` and/or a
+// single `receiptPhoto`. Only https URLs are kept (Firebase download URLs); capped to 10. Shared by
+// every kind's /receive route so the rule can never drift.
+const RECEIPT_URL_RE = /^https:\/\/.+/i
+export function parseReceiptPhotos(body: any): string[] {
+  const raw = body?.receiptPhotos ?? (body?.receiptPhoto != null ? [body.receiptPhoto] : [])
+  const arr = Array.isArray(raw) ? raw : []
+  return arr
+    .map((u: unknown) => String(u ?? '').trim())
+    .filter(u => u.length > 0 && u.length <= 1000 && RECEIPT_URL_RE.test(u))
+    .slice(0, 10)
+}
+
+// Build the receipts[] subdocs to push onto a PO for one receive event (stamped with the receiver).
+export function receiptPhotoEntries(res: Response, urls: string[]) {
+  const at = new Date()
+  return urls.map(photoUrl => ({
+    photoUrl, receivedBy: res.locals.uid, receivedByName: res.locals.displayName || '', receivedAt: at,
+  }))
+}
+
 // List POs of one kind, newest first. `from`/`to` are ISO datetime strings (computed client-side in
 // the user's local IST from the chosen preset). When a window is given it filters on createdAt but
 // unions in every still-open PO so live work is never hidden by a narrow range.
@@ -87,13 +110,14 @@ export async function submitPoByKind(res: Response, kind: string, id: string | s
     if (!allLinesPriced(po)) return { error: 'price_required' as const }
     po.set(approvalStamp(res))
     await po.save()
+    void notifyPoEvent(orgId, String(po._id), 'approved')   // an approver's submit IS the approval
     return { status: 'approved' as const }
   }
   const filter: Record<string, unknown> = { _id: id, orgId, kind, status: 'draft' }
   const r = await MaterialPO.findOneAndUpdate(filter, { status: 'pending_approval' })
-  return r
-    ? { status: 'pending_approval' as const, message: PENDING_APPROVAL_MESSAGE }
-    : { error: 'not_submittable' as const }
+  if (!r) return { error: 'not_submittable' as const }
+  void notifyPoEvent(orgId, String(r._id), 'raised_for_approval')
+  return { status: 'pending_approval' as const, message: PENDING_APPROVAL_MESSAGE }
 }
 
 // Approve a draft/pending PO. The route gates this to approvers; here we enforce the price gate.
@@ -104,6 +128,7 @@ export async function approvePoByKind(res: Response, kind: string, id: string | 
   if (!allLinesPriced(po)) return { error: 'price_required' as const }
   po.set(approvalStamp(res))
   await po.save()
+  void notifyPoEvent(res.locals.orgId, String(po._id), 'approved')
   return { ok: true as const }
 }
 

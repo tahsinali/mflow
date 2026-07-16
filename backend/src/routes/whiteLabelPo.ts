@@ -8,7 +8,8 @@ import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { applyReceipt } from '../services/materials'
 import { recordWhiteLabelReceipt } from '../services/finishedGoods'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries } from '../services/materialPoLifecycle'
+import { notifyPoEvent } from '../services/email'
 
 // Purchase-order flow for WHITE-LABEL goods — outsourced finished goods we buy in from a supplier
 // and receive directly into FG stock. PO lines reference ClientSkuMapping (outsourced SKUs). The PDF
@@ -110,6 +111,8 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'whitelabel' })
     if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'whitelabel_po_not_receivable' })
+    const photos = parseReceiptPhotos(req.body)
+    if (photos.length === 0) return res.status(400).json({ error: 'receipt_photo_required' })
     const lines = po.get('lines') as any[]
     const valid = (Array.isArray(req.body?.received) ? req.body.received : [])
       .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0),
@@ -137,9 +140,11 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       const rc = valid.find((v: { index: number }) => v.index === i)
       if (rc?.cost != null) l.unitCost = rc.cost
     })
+    ;(po.get('receipts') as any[]).push(...receiptPhotoEntries(res, photos))
     po.set(receiptStamp(res))
     po.set('status', applied.status)
     await po.save()
+    void notifyPoEvent(orgId, String(po._id), 'received')
     res.json({ status: applied.status })
   } catch (err) {
     console.error('[white-label po receive]', err)

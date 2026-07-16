@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiDelete, BASE_URL } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { auth } from '../firebase'
+import { uploadReceiptPhoto } from './receiptUpload'
 import type { Role } from '../auth/AuthContext'
 
 // Shared purchase-order workbench used by all four goods types (packing, raw, intermediate,
@@ -36,6 +37,7 @@ export interface Po {
   approvedAt?: string
   receivedByName?: string
   receivedAt?: string
+  receipts?: { photoUrl: string; receivedByName?: string; receivedAt?: string }[]
 }
 export interface PoItem {
   id: string; name: string
@@ -136,15 +138,26 @@ const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2
 // Inline "record receipt" against an approved PO — closes the loop by booking goods into stock and
 // advancing the PO's qtyReceived/status. 'qty' = simple per-line quantity; 'whitelabel' also needs
 // the batch code printed on the incoming FG. Managers only (receiving is manager-gated server-side).
-function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, onDone }: {
+function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone }: {
   po: Po; apiBase: string; mode: 'qty' | 'whitelabel'; reload: () => void; nameMap: Map<string, string>; hint?: string
-  onDone?: (msg: string) => void
+  orgId?: string; onDone?: (msg: string) => void
 }) {
   const [qtys, setQtys] = useState<Record<number, string>>({})
   const [batches, setBatches] = useState<Record<number, string>>({})
   const [costs, setCosts] = useState<Record<number, string>>({})
+  const [photo, setPhoto] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+
+  // Prefill each line's ₹/unit from the actual cost (if a prior partial receipt set it) else the
+  // estimate entered at raise — so the user only edits when the price actually changed, instead of
+  // re-keying every price. Reseeds when switching PO or after a receipt advances the lines.
+  const seedCosts = useCallback(() => {
+    const seed: Record<number, string> = {}
+    ;(po.lines ?? []).forEach((l, i) => { const c = l.unitCost ?? l.estUnitCost; if (c != null) seed[i] = String(c) })
+    return seed
+  }, [po])
+  useEffect(() => { setCosts(seedCosts()) }, [po._id])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const record = async () => {
     setErr(null)
@@ -154,6 +167,7 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, onDone }: {
       .filter(r => r.qty > 0)
     if (received.length === 0) { setErr('Enter at least one received qty.'); return }
     if (mode === 'whitelabel' && received.some(r => !r.batchCode)) { setErr('Batch code is required for each received line.'); return }
+    if (!photo) { setErr('Attach a photo of the receipt/challan to record it.'); return }
     const payload = received.map(r => ({
       index: r.index, qty: r.qty,
       ...(mode === 'whitelabel' ? { batchCode: r.batchCode } : {}),
@@ -161,8 +175,9 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, onDone }: {
     }))
     setBusy(true)
     try {
-      const r = await apiPost<{ status?: string }>(`${apiBase}/${po._id}/receive`, { received: payload })
-      setQtys({}); setBatches({}); setCosts({})
+      const photoUrl = await uploadReceiptPhoto(photo, orgId ?? '')
+      const r = await apiPost<{ status?: string }>(`${apiBase}/${po._id}/receive`, { received: payload, receiptPhotos: [photoUrl] })
+      setQtys({}); setBatches({}); setCosts(seedCosts()); setPhoto(null)
       const units = received.reduce((s, x) => s + x.qty, 0)
       onDone?.(`${po.poNumber}: recorded ${units} unit${units === 1 ? '' : 's'} into stock${r.status === 'received' ? ' — PO fully received' : ''}.`)
       reload()
@@ -205,8 +220,18 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, onDone }: {
         }, 0)
         return total > 0 ? <p className="text-xs text-gray-600 text-right font-medium">Receipt cost: {rupees(total)}</p> : null
       })()}
+      {/* Receipt photo — required. Camera-first on mobile (challan / delivery note). */}
+      <div className="space-y-1">
+        <label className="block text-xs font-medium text-gray-600">Receipt photo <span className="text-red-500">*</span></label>
+        <input type="file" accept="image/*" capture="environment"
+          onChange={e => { setPhoto(e.target.files?.[0] ?? null); setErr(null) }}
+          className="block w-full text-xs text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-gray-100 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-gray-700" />
+        {photo
+          ? <p className="text-[11px] text-green-700 truncate">✓ {photo.name}</p>
+          : <p className="text-[11px] text-gray-400">Take or attach a photo of the physical receipt to record.</p>}
+      </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
-      <button onClick={record} disabled={busy}
+      <button onClick={record} disabled={busy || !photo}
         className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
         {busy ? 'Recording…' : 'Record receipt'}</button>
       {hint && <p className="text-[11px] text-gray-400">{hint}</p>}
@@ -592,6 +617,17 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
               {po.status === 'pending_approval' ? ' · Awaiting manager approval' : ''}
             </p>
 
+            {/* Receipt photos captured at each goods receipt */}
+            {po.receipts && po.receipts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-gray-400">Receipt photos:</span>
+                {po.receipts.map((r, i) => (
+                  <a key={i} href={r.photoUrl} target="_blank" rel="noreferrer"
+                    className="text-[11px] text-blue-600 underline">📄 {i + 1}</a>
+                ))}
+              </div>
+            )}
+
             {rowErr[po._id] && <p className="text-xs text-red-600">{rowErr[po._id]}</p>}
 
             {/* Draft / pending actions */}
@@ -640,7 +676,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 )}
                 {config.receiveMode && isApprover && (
                   <ReceivePanel po={po} apiBase={config.apiBase} mode={config.receiveMode}
-                    reload={load} nameMap={nameMap} hint={config.receiveHint}
+                    reload={load} nameMap={nameMap} hint={config.receiveHint} orgId={user?.orgId}
                     onDone={m => { setFlash(m); window.setTimeout(() => setFlash(null), 6000) }} />
                 )}
               </div>

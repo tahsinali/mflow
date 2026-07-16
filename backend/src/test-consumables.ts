@@ -51,7 +51,7 @@ test('full PO flow raises on-hand; manual adjust draws it down', async () => {
 
   // manager approves + receives 60
   expect((await mgr().post(`/api/consumables/po/${poId}/approve`)).status).toBe(200)
-  const recv = await mgr().post(`/api/consumables/po/${poId}/receive`).send({ received: [{ index: 0, qty: 60 }] })
+  const recv = await mgr().post(`/api/consumables/po/${poId}/receive`).send({ received: [{ index: 0, qty: 60 }], receiptPhotos: ['https://storage.googleapis.com/receipt.jpg'] })
   expect(recv.status).toBe(200)
   expect(recv.body.status).toBe('partially_received')
 

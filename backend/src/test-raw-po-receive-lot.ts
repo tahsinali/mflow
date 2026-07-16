@@ -14,7 +14,7 @@ beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
 async function receive(qty: number) {
   const mat = await makeRawMaterial(orgId, { name: 'Wheat', varietyKey: 'wheat', category: 'grain' })
   const po = await makeMaterialPo(orgId, { kind: 'raw', status: 'approved', lines: [{ materialId: mat._id, qtyOrdered: 100 }] })
-  const res = await mgr().post(`/api/raw-materials/po/${po._id}/receive`).send({ received: [{ index: 0, qty, cost: 20 }] })
+  const res = await mgr().post(`/api/raw-materials/po/${po._id}/receive`).send({ received: [{ index: 0, qty, cost: 20 }], receiptPhotos: ['https://storage.googleapis.com/receipt.jpg'] })
   expect(res.status).toBe(200)
   const lot = await GrainLot.findOne({ orgId, rawMaterialId: mat._id })
   return { mat, lot: lot! }

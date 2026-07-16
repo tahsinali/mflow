@@ -9,7 +9,8 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { computeOnHand, evaluateStatus, suggestOrderQty, applyReceipt } from '../services/materials'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries } from '../services/materialPoLifecycle'
+import { notifyPoEvent } from '../services/email'
 
 // STANDALONE consumables inventory (face masks, hairnets, gloves…): define items, order them through
 // the same PO approval flow as every other inventory kind (MaterialPO kind='consumable'), and track
@@ -263,6 +264,8 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'consumable' })
     if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'consumable_po_not_receivable' })
+    const photos = parseReceiptPhotos(req.body)
+    if (photos.length === 0) return res.status(400).json({ error: 'receipt_photo_required' })
     const received: Record<number, number> = {}
     const costByIdx: Record<number, number> = {}
     for (const r of (req.body.received ?? [])) {
@@ -278,9 +281,11 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     if (rows.length === 0) return res.status(400).json({ error: 'invalid_value' })
     await ConsumableLedger.insertMany(rows)
     poLines.forEach((l, i) => { l.qtyReceived = result.lines[i].qtyReceived; if (costByIdx[i] != null) l.unitCost = costByIdx[i] })
+    ;(po.get('receipts') as any[]).push(...receiptPhotoEntries(res, photos))
     po.set(receiptStamp(res))
     po.set('status', result.status)
     await po.save()
+    void notifyPoEvent(orgId, String(po._id), 'received')
     res.json({ status: result.status })
   } catch (err) {
     console.error('[consumable po receive]', err)

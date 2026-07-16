@@ -47,7 +47,10 @@ const OrgSchema = new mongoose.Schema({
     absenteeismGracePeriodMinutes: { type: Number, default: 30 },
     jobAtRiskHoursBeforeDeadline: { type: Number, default: 4 },
     millTempMaxC: { type: Number, default: 50 },
-    poEmailAddress: String,
+    poEmailAddress: String,   // legacy single address (retained; still folded into recipients below)
+    // Recipients notified on PO lifecycle events (raised-for-approval, approved, stock-received).
+    // Plant-manager-editable on the System Admin page. Empty ⇒ no emails are sent.
+    poNotifyEmails: { type: [String], default: [] },
   },
   isActive: { type: Boolean, default: true },
 }, { timestamps: true })

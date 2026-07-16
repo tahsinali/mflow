@@ -7,7 +7,8 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { recordInwarding } from '../services/rawInwarding'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries } from '../services/materialPoLifecycle'
+import { notifyPoEvent } from '../services/email'
 
 // Purchase-order flow for INTERMEDIATE goods — the non-grain bulk materials we buy in and pack
 // in-house (e.g. haldi). These live in the same RawMaterial collection as raw materials, so PO
@@ -111,6 +112,8 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'intermediate' })
     if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'intermediate_po_not_receivable' })
+    const photos = parseReceiptPhotos(req.body)
+    if (photos.length === 0) return res.status(400).json({ error: 'receipt_photo_required' })
     const lines = po.get('lines') as any[]
     const valid = (Array.isArray(req.body?.received) ? req.body.received : [])
       .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0),
@@ -126,8 +129,10 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     if (fresh) {
       const fl = fresh.get('lines') as any[]
       for (const r of valid) if (r.cost != null && fl[r.index]) fl[r.index].unitCost = r.cost
+      ;(fresh.get('receipts') as any[]).push(...receiptPhotoEntries(res, photos))
       fresh.set(receiptStamp(res))
       await fresh.save()
+      void notifyPoEvent(orgId, String(fresh._id), 'received')
     }
     res.json({ status: fresh ? fresh.get('status') : undefined })
   } catch (err: any) {

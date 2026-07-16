@@ -36,6 +36,16 @@ const MaterialPOSchema = new mongoose.Schema({
   receivedBy: { type: String },
   receivedByName: { type: String },
   receivedAt: { type: Date },
+  // Goods-receipt evidence: one entry per receive event (partials included). The receipt photo is
+  // captured at the point of receiving (camera on the floor) and stored in Firebase Storage under
+  // receipts/{orgId}/… — we keep only the download URL here. At least one photo is REQUIRED on every
+  // receive (enforced in each kind's /receive route).
+  receipts: [{
+    photoUrl: { type: String, required: true },
+    receivedBy: { type: String },
+    receivedByName: { type: String },
+    receivedAt: { type: Date },
+  }],
   pdfGeneratedAt: { type: Date },
 }, { timestamps: true })
 

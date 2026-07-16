@@ -13,7 +13,8 @@ import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/m
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries } from '../services/materialPoLifecycle'
+import { notifyPoEvent } from '../services/email'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -328,6 +329,8 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'raw' })
     if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'raw_po_not_receivable' })
+    const photos = parseReceiptPhotos(req.body)
+    if (photos.length === 0) return res.status(400).json({ error: 'receipt_photo_required' })
     const lines = po.get('lines') as any[]
     const valid = (Array.isArray(req.body?.received) ? req.body.received : [])
       .map((r: any) => ({ index: Number(r.index), qty: Math.max(0, Number(r.qty) || 0),
@@ -346,8 +349,10 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     if (fresh) {
       const fl = fresh.get('lines') as any[]
       for (const r of valid) if (r.cost != null && fl[r.index]) fl[r.index].unitCost = r.cost
+      ;(fresh.get('receipts') as any[]).push(...receiptPhotoEntries(res, photos))
       fresh.set(receiptStamp(res))
       await fresh.save()
+      void notifyPoEvent(orgId, String(fresh._id), 'received')
     }
     res.json({ status: fresh ? fresh.get('status') : undefined })
   } catch (err: any) {

@@ -23,14 +23,35 @@ export default function SystemAdminPage() {
   const [cartons, setCartons] = useState<Carton[]>([])
   const [newCartonSize, setNewCartonSize] = useState<number | ''>('')
   const [newCartonPer, setNewCartonPer] = useState<number | ''>('')
+  const [notifyEmails, setNotifyEmails] = useState<string[]>([])
+  const [newEmail, setNewEmail] = useState('')
+  const [savingEmails, setSavingEmails] = useState(false)
+  const [emailErr, setEmailErr] = useState<string | null>(null)
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    setSched(await apiGet<Sched>('/admin/scheduling-config'))
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[] }>('/admin/scheduling-config')
+    setSched(sc)
+    setNotifyEmails(sc.poNotifyEmails ?? [])
     setClients((await apiGet<{ clients: ClientFmt[] }>('/client-batch-format')).clients)
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
+  }
+
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+  const addEmail = async () => {
+    const e = newEmail.trim().toLowerCase()
+    if (!EMAIL_RE.test(e)) { setEmailErr('Enter a valid email address.'); return }
+    if (notifyEmails.includes(e)) { setEmailErr('Already in the list.'); return }
+    setNewEmail('')
+    await saveEmails([...notifyEmails, e])
+  }
+  const saveEmails = async (next: string[]) => {
+    setSavingEmails(true); setEmailErr(null)
+    try { await apiPatch('/admin/scheduling-config', { poNotifyEmails: next }); setNotifyEmails(next) }
+    catch { setEmailErr("Couldn't save — check your permissions."); await load() }
+    finally { setSavingEmails(false) }
   }
   useEffect(() => { load() }, [])
 
@@ -184,6 +205,31 @@ export default function SystemAdminPage() {
           <button onClick={saveSched} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Save scheduling settings</button>
         </div>
       )}
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Purchase-order email notifications</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">These addresses are emailed when a PO is raised for approval, when it is approved, and when stock is received. Applies to every inventory type (consumables, raw, packing, intermediate, white-label). Empty ⇒ no emails are sent.</p>
+        <div className="space-y-1.5 mb-3">
+          {notifyEmails.map(e => (
+            <div key={e} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <span className="truncate">{e}</span>
+              <button onClick={() => saveEmails(notifyEmails.filter(x => x !== e))} disabled={savingEmails}
+                className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+            </div>
+          ))}
+          {notifyEmails.length === 0 && <p className="text-sm text-gray-400">No recipients — PO emails are off.</p>}
+        </div>
+        <div className="flex gap-2 items-center">
+          <input type="email" placeholder="name@company.com" value={newEmail}
+            onChange={e => { setNewEmail(e.target.value); setEmailErr(null) }}
+            onKeyDown={e => { if (e.key === 'Enter') addEmail() }}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          <button onClick={addEmail} disabled={savingEmails}
+            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
+            {savingEmails ? 'Saving…' : '+ Add'}</button>
+        </div>
+        {emailErr && <p className="text-xs text-red-600 mt-1">{emailErr}</p>}
+      </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Batch-code format · by client</p>

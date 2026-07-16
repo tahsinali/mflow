@@ -34,10 +34,12 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     holidays: s?.holidays ?? [],
     stockHorizonDays: s?.stockHorizonDays ?? 3,
     runHorizonDays: s?.runHorizonDays ?? 3,
+    poNotifyEmails: s?.poNotifyEmails ?? [],
   })
 })
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 router.patch('/scheduling-config', requireAuth, async (req, res) => {
   if (!requirePlantManager(res)) return res.status(403).json({ error: 'forbidden' })
@@ -77,6 +79,12 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const h = Number(body.runHorizonDays)
     if (!Number.isInteger(h) || h < 1 || h > 30) return res.status(400).json({ error: 'invalid_run_horizon' })
     set['settings.runHorizonDays'] = h
+  }
+  if (body.poNotifyEmails !== undefined) {
+    if (!Array.isArray(body.poNotifyEmails)) return res.status(400).json({ error: 'invalid_emails' })
+    const emails = body.poNotifyEmails.map((e: unknown) => String(e ?? '').trim().toLowerCase()).filter(Boolean)
+    if (emails.length > 25 || emails.some((e: string) => !EMAIL.test(e))) return res.status(400).json({ error: 'invalid_emails' })
+    set['settings.poNotifyEmails'] = Array.from(new Set(emails))
   }
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
 
