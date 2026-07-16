@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Volume2, VolumeX, SlidersHorizontal } from 'lucide-react'
 import { apiGet, apiPost } from '../api/client'
+import {
+  speechSupported, speak, cancelSpeech, KNOWN_FLAG_TYPES, titleCaseType,
+  loadEnabled, saveEnabled, loadSpokenTypes, saveSpokenTypes,
+} from './announce'
 
 // The Andon board behind the Watch Tower's "Live alarms board →" link: open SystemFlags
 // for this org that need a human now. Managers see all; the API filters by audience/role.
@@ -41,6 +46,46 @@ export default function FlagsPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const flags = data?.flags ?? null
 
+  // ── spoken announcements ───────────────────────────────────────────────────────────────────────
+  // A floor screen wired to a Bluetooth speaker can read new alarms aloud. Which types get spoken and
+  // whether it's on are remembered per-machine. We only ever speak alarms that appear AFTER the page
+  // loads — never the backlog already on screen.
+  const [announceOn, setAnnounceOn] = useState(() => loadEnabled())
+  const [spokenTypes, setSpokenTypes] = useState<string[]>(() => loadSpokenTypes())
+  const [showVoice, setShowVoice] = useState(false)
+  const seenIds = useRef<Set<string>>(new Set())
+  const primed = useRef(false) // first data pass only marks the backlog seen; it is never spoken
+
+  const toggleType = (type: string) => {
+    setSpokenTypes(prev => {
+      const next = prev.includes(type) ? prev.filter(t => t !== type) : [...prev, type]
+      saveSpokenTypes(next)
+      return next
+    })
+  }
+
+  const toggleAnnounce = () => {
+    const next = !announceOn
+    setAnnounceOn(next)
+    saveEnabled(next)
+    if (next) speak('Alarm announcements on.') // confirms the speaker + satisfies the browser autoplay gate
+    else cancelSpeech()
+  }
+
+  // Speak any newly-arrived alarm whose type the operator chose. Runs on every poll refresh.
+  useEffect(() => {
+    if (!flags) return
+    const fresh = flags.filter(f => !seenIds.current.has(f._id))
+    fresh.forEach(f => seenIds.current.add(f._id)) // mark seen whether or not we speak, so toggling on later stays quiet
+    if (!primed.current) { primed.current = true; return } // never announce the initial backlog
+    if (!announceOn) return
+    const chosen = new Set(spokenTypes)
+    const toSay = fresh.filter(f => f.status === 'open' && chosen.has(f.type))
+    // Cap a burst so ten alarms at once don't monologue.
+    toSay.slice(0, 3).forEach(f => speak(`${f.severity === 'critical' ? 'Critical. ' : ''}${f.message}`))
+    if (toSay.length > 3) speak(`And ${toSay.length - 3} more alarms.`)
+  }, [flags, announceOn, spokenTypes])
+
   const load = useCallback(() => {
     apiGet<FlagsResponse>('/flags').then(setData).catch(e => setError(String(e)))
   }, [])
@@ -63,9 +108,48 @@ export default function FlagsPage() {
   if (error) return <div className="p-6 text-red-600">Alarms unavailable: {error}</div>
   if (!flags) return <div className="p-6 text-gray-500">Loading alarms…</div>
 
+  // Picker = the known types plus any type currently on the board that isn't in the known list.
+  const knownSet = new Set(KNOWN_FLAG_TYPES.map(t => t.type))
+  const extraTypes = [...new Set((flags ?? []).map(f => f.type))].filter(t => !knownSet.has(t))
+  const pickerTypes = [...KNOWN_FLAG_TYPES, ...extraTypes.map(t => ({ type: t, label: titleCaseType(t) }))]
+
   return (
     <div className="p-4 md:p-6 space-y-4">
-      <h1 className="text-xl font-semibold text-gray-800">Live Alarms</h1>
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <h1 className="text-xl font-semibold text-gray-800">Live Alarms</h1>
+        {speechSupported() && (
+          <div className="flex items-center gap-2">
+            <button onClick={toggleAnnounce}
+              className={`flex items-center gap-1.5 text-sm rounded-lg px-3 py-1.5 border ${announceOn ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
+              {announceOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              {announceOn ? 'Announcing' : 'Announce alarms'}
+            </button>
+            <button onClick={() => setShowVoice(s => !s)} title="Choose which alarms are read aloud"
+              className={`flex items-center gap-1.5 text-sm rounded-lg px-2.5 py-1.5 border ${showVoice ? 'bg-gray-100 border-gray-300' : 'bg-white border-gray-300 hover:bg-gray-50'} text-gray-600`}>
+              <SlidersHorizontal className="w-4 h-4" /> Choose
+            </button>
+          </div>
+        )}
+      </div>
+
+      {showVoice && (
+        <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+          <div className="text-sm font-medium text-gray-700 mb-1">Read these alarms aloud</div>
+          <p className="text-xs text-gray-500 mb-2">
+            Only new alarms are spoken — the ones already on the board stay quiet. Audio plays to this
+            computer’s default output; set your Bluetooth speaker as default to hear it there.
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
+            {pickerTypes.map(t => (
+              <label key={t.type} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                <input type="checkbox" checked={spokenTypes.includes(t.type)} onChange={() => toggleType(t.type)} />
+                {t.label}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
       {flags.length === 0 ? (
         <div className="rounded-lg bg-green-50 text-green-700 px-4 py-6 text-center">
           No open alarms — nothing needs a human right now.
