@@ -9,6 +9,7 @@ import { computePoTotals } from '../services/poTotals'
 import { recordInwarding } from '../services/rawInwarding'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
+import { markPayableDueForPo } from '../services/accountEntries'
 
 // Purchase-order flow for INTERMEDIATE goods — the non-grain bulk materials we buy in and pack
 // in-house (e.g. haldi). These live in the same RawMaterial collection as raw materials, so PO
@@ -136,6 +137,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       fresh.set(receiptStamp(res))
       await fresh.save()
       void notifyPoEvent(orgId, String(fresh._id), 'received')
+      if (fresh.get('status') === 'received') void markPayableDueForPo(orgId, fresh).catch(() => {})
     }
     res.json({ status: fresh ? fresh.get('status') : undefined })
   } catch (err: any) {

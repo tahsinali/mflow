@@ -10,6 +10,7 @@ import { applyReceipt } from '../services/materials'
 import { recordWhiteLabelReceipt } from '../services/finishedGoods'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
+import { markPayableDueForPo } from '../services/accountEntries'
 
 // Purchase-order flow for WHITE-LABEL goods — outsourced finished goods we buy in from a supplier
 // and receive directly into FG stock. PO lines reference ClientSkuMapping (outsourced SKUs). The PDF
@@ -148,6 +149,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     po.set('status', applied.status)
     await po.save()
     void notifyPoEvent(orgId, String(po._id), 'received')
+    if (applied.status === 'received') void markPayableDueForPo(orgId, po).catch(() => {})
     res.json({ status: applied.status })
   } catch (err) {
     console.error('[white-label po receive]', err)

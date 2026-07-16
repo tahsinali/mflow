@@ -15,6 +15,7 @@ import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInw
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
+import { markPayableDueForPo } from '../services/accountEntries'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -356,6 +357,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       fresh.set(receiptStamp(res))
       await fresh.save()
       void notifyPoEvent(orgId, String(fresh._id), 'received')
+      if (fresh.get('status') === 'received') void markPayableDueForPo(orgId, fresh).catch(() => {})
     }
     res.json({ status: fresh ? fresh.get('status') : undefined })
   } catch (err: any) {

@@ -7,6 +7,7 @@ import { assignChallanNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
+import { upsertReceivableForChallan } from '../services/accountEntries'
 import { spawnRemainderJob } from '../services/makeup'
 import { parseGrnPdf } from '../services/grnParse'
 import { reconcile, aggregateReceived, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
@@ -348,6 +349,8 @@ router.post('/finalize', requireAuth, async (req, res) => {
     c.set({ gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched', dispatchedBy: res.locals.uid, dispatchedAt,
             ...(ewayBillNo ? { ewayBillNo } : {}), ...(externalInvoiceNo ? { externalInvoiceNo } : {}) })
     await c.save()
+    // AR: a dispatched challan becomes an open receivable (due = dispatch date + client terms).
+    try { await upsertReceivableForChallan(orgId, c.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }
     for (const l of (c.get('lines') as any[])) {
       try { await recordDispatch(orgId, l.jobId, Number(l.dispatchedUnits) || 0, c._id, res.locals.uid, dispatchedAt) } catch (e) { console.error('[recordDispatch] non-fatal:', e) }
       await refreshJobDispatchState(orgId, String(l.jobId))

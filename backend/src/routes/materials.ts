@@ -14,6 +14,7 @@ import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
+import { markPayableDueForPo } from '../services/accountEntries'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -630,6 +631,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     po.set('status', result.status)
     await po.save()
     void notifyPoEvent(orgId, String(po._id), 'received')
+    if (result.status === 'received') void markPayableDueForPo(orgId, po).catch(() => {})
     res.json({ status: result.status })
   } catch (err) {
     console.error('[material po receive]', err)

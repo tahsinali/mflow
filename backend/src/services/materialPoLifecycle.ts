@@ -2,6 +2,7 @@ import { Response } from 'express'
 import MaterialPO from '../models/MaterialPO'
 import { hasRole } from '../middleware/auth'
 import { notifyPoEvent } from './email'
+import { upsertPayableCommittedForPo, cancelEntryForSource } from './accountEntries'
 
 // Kind-agnostic PO lifecycle shared by all four goods types (packing, raw, intermediate, whitelabel)
 // so the approval / submit / reject / history rules can never drift between them. Line resolution
@@ -130,6 +131,7 @@ export async function submitPoByKind(res: Response, kind: string, id: string | s
     po.set(approvalStamp(res))
     await po.save()
     void notifyPoEvent(orgId, String(po._id), 'approved')   // an approver's submit IS the approval
+    void upsertPayableCommittedForPo(orgId, po).catch(e => console.error('[ap gen]', e))
     return { status: 'approved' as const }
   }
   const filter: Record<string, unknown> = { _id: id, orgId, kind, status: 'draft' }
@@ -148,6 +150,7 @@ export async function approvePoByKind(res: Response, kind: string, id: string | 
   po.set(approvalStamp(res))
   await po.save()
   void notifyPoEvent(res.locals.orgId, String(po._id), 'approved')
+  void upsertPayableCommittedForPo(res.locals.orgId, po).catch(e => console.error('[ap gen]', e))
   return { ok: true as const }
 }
 
@@ -165,6 +168,7 @@ export async function rejectPoByKind(res: Response, kind: string, id: string | s
   // Notify BEFORE deleting (reject is a hard delete) so the email can still read the PO. Awaited
   // because notifyPoEvent re-fetches by id; it never throws and no-ops without an API key.
   await notifyPoEvent(orgId, String(po._id), 'rejected', res.locals.displayName || '')
+  void cancelEntryForSource(orgId, 'material_po', po._id).catch(() => {})
   await MaterialPO.deleteOne(filter)
   return { ok: true as const }
 }

@@ -11,6 +11,7 @@ import { computePoTotals } from '../services/poTotals'
 import { computeOnHand, evaluateStatus, suggestOrderQty, applyReceipt } from '../services/materials'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
+import { markPayableDueForPo } from '../services/accountEntries'
 
 // STANDALONE consumables inventory (face masks, hairnets, gloves…): define items, order them through
 // the same PO approval flow as every other inventory kind (MaterialPO kind='consumable'), and track
@@ -289,6 +290,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     po.set('status', result.status)
     await po.save()
     void notifyPoEvent(orgId, String(po._id), 'received')
+    if (result.status === 'received') void markPayableDueForPo(orgId, po).catch(() => {})
     res.json({ status: result.status })
   } catch (err) {
     console.error('[consumable po receive]', err)
