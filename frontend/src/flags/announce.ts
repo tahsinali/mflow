@@ -26,7 +26,7 @@ export function cancelSpeech() {
 // How one alarm is turned into a spoken line. Shared by the live announcer and the Test button so a
 // test sounds exactly like the real thing.
 export function flagUtterance(severity: string, message: string): string {
-  return `${severity === 'critical' ? 'Critical. ' : ''}${message}`
+  return `${severity === 'critical' ? 'Attention. ' : ''}${message}`
 }
 
 // The alarm types an operator can choose to have read aloud. `defaultOn` are the high-value,
