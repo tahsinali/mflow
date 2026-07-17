@@ -12,7 +12,7 @@ import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggest
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 
@@ -469,7 +469,8 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
       poNumber: `PM-${Date.now()}`,
       lines,
     })
-    res.json({ id: po._id })
+    const status = await restCreatedPo(res, po)
+    res.json({ id: po._id, status })
   } catch (err) {
     console.error('[material po adhoc]', err)
     res.status(400).json({ error: 'materials_po_adhoc_failed' })

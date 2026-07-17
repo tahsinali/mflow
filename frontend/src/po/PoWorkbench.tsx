@@ -363,7 +363,11 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
         await apiPost(`${config.apiBase}/adhoc`, { vendorId, lines: rows.map(r => ({ materialId: r.itemId, qtyOrdered: Number(r.qty), estUnitCost: Number(r.cost), gstRate: Number(r.gst) || 0 })) })
       }
       const n = byVendor.size
-      setCart([]); setBanner(`Created ${n} draft PO${n === 1 ? '' : 's'} (grouped by vendor). Review, submit or approve below.`)
+      // A non-approver's create IS the raise: the backend parks it in pending_approval and emails the
+      // approvers straight away, so there is no separate "Submit" step to prompt for.
+      setCart([]); setBanner(isApprover
+        ? `Created ${n} draft PO${n === 1 ? '' : 's'} (grouped by vendor). Review, submit or approve below.`
+        : `Submitted ${n} PO${n === 1 ? '' : 's'} for approval (grouped by vendor). The approvers have been notified by email.`)
       await load()
     } catch (e: unknown) { setCartErr(e instanceof Error ? e.message : 'Failed to create POs.') }
     finally { setCartBusy(false) }

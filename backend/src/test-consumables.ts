@@ -40,14 +40,13 @@ test('full PO flow raises on-hand; manual adjust draws it down', async () => {
   const c = await mgr().post('/api/consumables').send({ name: 'Hairnet', amberThreshold: 20, redThreshold: 10 })
   const consumableId = c.body.id
 
-  // supervisor raises → must land in pending_approval (supervisor is not an approver)
+  // supervisor raises → adhoc lands straight in pending_approval (a non-approver's create IS the raise)
   const po = await sup().post('/api/consumables/po/adhoc').send({
     vendorId, lines: [{ materialId: consumableId, qtyOrdered: 100, estUnitCost: 5, gstRate: 18 }],
   })
   expect(po.status).toBe(200)
+  expect(po.body.status).toBe('pending_approval')
   const poId = po.body.id
-  const submit = await sup().post(`/api/consumables/po/${poId}/submit`)
-  expect(submit.body.status).toBe('pending_approval')
 
   // manager approves + receives 60
   expect((await mgr().post(`/api/consumables/po/${poId}/approve`)).status).toBe(200)
@@ -71,8 +70,15 @@ test('full PO flow raises on-hand; manual adjust draws it down', async () => {
 test('approval requires a manager — supervisor cannot approve', async () => {
   const c = await mgr().post('/api/consumables').send({ name: 'Gloves' })
   const po = await sup().post('/api/consumables/po/adhoc').send({ vendorId, lines: [{ materialId: c.body.id, qtyOrdered: 10, estUnitCost: 2 }] })
-  await sup().post(`/api/consumables/po/${po.body.id}/submit`)
+  expect(po.body.status).toBe('pending_approval')
   expectDenied(await sup().post(`/api/consumables/po/${po.body.id}/approve`))
+})
+
+test('an approver\'s adhoc create stays a draft (they stage, then approve)', async () => {
+  const c = await mgr().post('/api/consumables').send({ name: 'Sanitizer' })
+  const po = await mgr().post('/api/consumables/po/adhoc').send({ vendorId, lines: [{ materialId: c.body.id, qtyOrdered: 5, estUnitCost: 3 }] })
+  expect(po.status).toBe(200)
+  expect(po.body.status).toBe('draft')
 })
 
 test('tenant isolation — another org sees no consumables', async () => {

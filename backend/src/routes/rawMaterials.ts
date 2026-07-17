@@ -13,7 +13,7 @@ import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/m
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 
@@ -226,7 +226,8 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'invalid_value' })
     const po = await MaterialPO.create({ orgId, vendorId, kind: 'raw', createdBy: res.locals.uid,
       createdByName: res.locals.displayName || '', status: 'draft', poNumber: `RM-${Date.now()}`, lines })
-    res.json({ id: po._id })
+    const status = await restCreatedPo(res, po)
+    res.json({ id: po._id, status })
   } catch (err) {
     console.error('[raw po adhoc]', err)
     res.status(400).json({ error: 'raw_po_create_failed' })

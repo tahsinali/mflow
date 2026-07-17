@@ -9,7 +9,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { computeOnHand, evaluateStatus, suggestOrderQty, applyReceipt } from '../services/materials'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 
@@ -192,7 +192,8 @@ router.post('/po/adhoc', requireAuth, async (req, res) => {
     if (lines.some(l => !ok.has(l.materialId))) return res.status(400).json({ error: 'invalid_value' })
     const po = await MaterialPO.create({ orgId, vendorId, kind: 'consumable', createdBy: res.locals.uid,
       createdByName: res.locals.displayName || '', status: 'draft', poNumber: `CN-${Date.now()}`, lines })
-    res.json({ id: po._id })
+    const status = await restCreatedPo(res, po)
+    res.json({ id: po._id, status })
   } catch (err) {
     console.error('[consumable po adhoc]', err)
     res.status(400).json({ error: 'consumable_po_create_failed' })

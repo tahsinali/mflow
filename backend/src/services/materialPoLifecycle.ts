@@ -24,6 +24,20 @@ export function isApprover(res: Response): boolean {
   return PO_APPROVER_ROLES.some(r => hasRole(res, r))
 }
 
+// Settle the resting state of a just-created adhoc PO by the creator's role. A non-approver creating
+// a PO IS raising it for approval — park it straight in pending_approval and email approvers now, so
+// the notification never depends on a separate "Submit for approval" click the raiser may skip (which
+// is exactly how an approval request could reach 'approved' with nobody ever notified). An approver's
+// create stays a 'draft' they can stage, edit and approve at will. Returns the resting status so the
+// route can tell the client whether it was submitted or left as a draft.
+export async function restCreatedPo(res: Response, po: { _id: unknown; set: (k: string, v: unknown) => void; save: () => Promise<unknown> }): Promise<'draft' | 'pending_approval'> {
+  if (isApprover(res)) return 'draft'
+  po.set('status', 'pending_approval')
+  await po.save()
+  void notifyPoEvent(res.locals.orgId, String(po._id), 'raised_for_approval')
+  return 'pending_approval'
+}
+
 // Parse client-supplied PO lines into the stored shape: { materialId, qtyOrdered, estUnitCost? }.
 // Shared by every kind's adhoc-create + patch so the estimated cost is captured uniformly.
 export function parsePoLines(raw: unknown): { materialId: string; qtyOrdered: number; estUnitCost?: number; gstRate?: number }[] {
