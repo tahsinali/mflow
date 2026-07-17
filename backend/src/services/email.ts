@@ -82,7 +82,8 @@ export interface PoEmailContext {
   kind: string
   vendorName: string
   status: string
-  actorName?: string    // who triggered this event (raiser / approver / receiver)
+  raisedByName?: string // who raised the PO (createdByName) — shown on every event as "Raised by"
+  actorName?: string    // who performed THIS event (approver / rejecter / receiver); omitted on raise
   lines: PoEmailLine[]
   grandTotal: number
   url: string
@@ -111,6 +112,20 @@ export function poEmailContent(ctx: PoEmailContext): { subject: string; html: st
       + `<td style="text-align:right;padding:4px 8px">${l.gstRate ?? 0}%</td></tr>`
   }).join('')
   const recvdHead = showReceived ? '<th style="text-align:right;padding:4px 8px">Received</th>' : ''
+
+  // Who's involved — always the raiser, plus the person who performed this event, each clearly labelled
+  // (so "By" is never ambiguous and approvals/rejections name their actor).
+  const actorLabel = ctx.event === 'approved' ? 'Approved by'
+    : ctx.event === 'rejected' ? 'Rejected by'
+    : ctx.event === 'received' ? 'Received by' : 'By'
+  const people: [string, string][] = []
+  if (ctx.raisedByName) people.push(['Raised by', ctx.raisedByName])
+  if (ctx.actorName) people.push([actorLabel, ctx.actorName])
+  const peopleHtml = people
+    .map(([l, v]) => `<tr><td style="padding:2px 0;color:#666">${l}</td><td style="padding:2px 0">${esc(v)}</td></tr>`)
+    .join('')
+  const peopleText = people.map(([l, v]) => `\n${l}: ${v}`).join('')
+
   const html = `
     <div style="font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;color:#111">
       <p style="font-size:15px">${esc(intro)}</p>
@@ -120,7 +135,7 @@ export function poEmailContent(ctx: PoEmailContext): { subject: string; html: st
           <tr><td style="padding:2px 0;color:#666">Category</td><td style="padding:2px 0">${esc(kindLabel)}</td></tr>
           <tr><td style="padding:2px 0;color:#666">Vendor</td><td style="padding:2px 0">${esc(ctx.vendorName)}</td></tr>
           <tr><td style="padding:2px 0;color:#666">Status</td><td style="padding:2px 0">${esc(ctx.status)}</td></tr>
-          ${ctx.actorName ? `<tr><td style="padding:2px 0;color:#666">By</td><td style="padding:2px 0">${esc(ctx.actorName)}</td></tr>` : ''}
+          ${peopleHtml}
         </tbody>
       </table>
       <table style="border-collapse:collapse;width:100%;font-size:13px;border:1px solid #eee">
@@ -140,7 +155,7 @@ export function poEmailContent(ctx: PoEmailContext): { subject: string; html: st
     `- ${l.name}: ${l.qtyOrdered}${showReceived ? ` (received ${l.qtyReceived ?? 0})` : ''}`
     + `${l.unitCost != null ? ` @ ${rupees(l.unitCost)}` : ''}`)
   const text = `${intro}\n\nPO ${ctx.poNumber} · ${kindLabel} · ${ctx.vendorName}\nStatus: ${ctx.status}`
-    + `${ctx.actorName ? `\nBy: ${ctx.actorName}` : ''}\n\n${textLines.join('\n')}\n\nTotal (incl. GST): ${rupees(ctx.grandTotal)}\n\n${ctx.url}`
+    + `${peopleText}\n\n${textLines.join('\n')}\n\nTotal (incl. GST): ${rupees(ctx.grandTotal)}\n\n${ctx.url}`
   return { subject, html, text }
 }
 
@@ -183,13 +198,17 @@ export async function notifyPoEvent(orgId: string, poId: string, event: PoEmailE
         unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate })),
       (org as any)?.company?.gstin, vendor?.gstin,
     )
-    const actorName = actorNameOverride
-      ?? (event === 'received' ? (po as any).receivedByName
-        : event === 'approved' ? (po as any).approvedByName : (po as any).createdByName)
+    // The raiser is shown on every event as "Raised by"; the actor is whoever performed THIS event
+    // (approver / rejecter / receiver) and is omitted on a raise (the raiser already covers it).
+    const raisedByName = (po as any).createdByName || undefined
+    const actorName = event === 'raised_for_approval' ? undefined
+      : actorNameOverride
+        ?? (event === 'approved' ? (po as any).approvedByName
+          : event === 'received' ? (po as any).receivedByName : undefined)
 
     const { subject, html, text } = poEmailContent({
       event, poNumber: (po as any).poNumber, kind: (po as any).kind, vendorName: vendor?.name ?? 'Vendor',
-      status: event === 'rejected' ? 'rejected' : (po as any).status, actorName,
+      status: event === 'rejected' ? 'rejected' : (po as any).status, raisedByName, actorName,
       lines: lines.map((l: any) => ({ name: nameMap.get(String(l.materialId)) ?? 'Item',
         qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived, unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate })),
       grandTotal: totals.grandTotal,
