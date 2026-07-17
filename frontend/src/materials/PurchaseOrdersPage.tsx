@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { apiGet } from '../api/client'
 
 type Kind = 'packing' | 'raw' | 'intermediate' | 'whitelabel' | 'consumable'
+interface ReceiptLite { photoUrl: string; receivedByName: string; receivedAt: string | null }
 interface PoRow {
   id: string; kind: Kind; poNumber: string; vendorName: string; status: string; open: boolean
   createdAt: string; createdByName: string; lineCount: number; qtyOrdered: number; qtyReceived: number
-  subtotal: number; tax: number; total: number; receivedSubtotal: number
+  subtotal: number; tax: number; total: number; receivedSubtotal: number; receipts?: ReceiptLite[]
 }
 interface KindSummary { kind: Kind; count: number; total: number }
 interface Summary { count: number; openCount: number; subtotal: number; tax: number; total: number; receivedSubtotal: number; byKind: KindSummary[] }
@@ -62,6 +63,7 @@ export default function PurchaseOrdersPage() {
   const [fromInput, setFromInput] = useState('')
   const [toInput, setToInput] = useState('')
   const [vendorId, setVendorId] = useState('')
+  const [onlyWithReceipts, setOnlyWithReceipts] = useState(false)
 
   const [report, setReport] = useState<Report | null>(null)
   const [loading, setLoading] = useState(false)
@@ -86,7 +88,9 @@ export default function PurchaseOrdersPage() {
       .finally(() => setLoading(false))
   }, [kind, preset, fromInput, toInput, vendorId])
 
-  const rows = report?.rows ?? []
+  const allRows = report?.rows ?? []
+  const rows = onlyWithReceipts ? allRows.filter(r => (r.receipts?.length ?? 0) > 0) : allRows
+  const receiptedCount = useMemo(() => allRows.filter(r => (r.receipts?.length ?? 0) > 0).length, [allRows])
   const s = report?.summary
 
   const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
@@ -104,7 +108,7 @@ export default function PurchaseOrdersPage() {
         <h1 className="text-lg font-semibold text-gray-900">Purchase Orders</h1>
         <a href="/stock-alerts" className="text-sm text-blue-600">← Back</a>
       </div>
-      <p className="text-xs text-gray-500 -mt-2">Every stock purchase order — raw materials, additives, packing &amp; white-labels — raised in the selected window.</p>
+      <p className="text-xs text-gray-500 -mt-2">Every stock purchase order — raw materials, additives, packing &amp; white-labels — raised in the selected window. Tap a receipt photo to view it full-size.</p>
 
       {/* Type tabs */}
       <div className="flex flex-wrap gap-1">
@@ -146,6 +150,10 @@ export default function PurchaseOrdersPage() {
             {report?.vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
         </label>
+        <label className="text-xs font-medium text-gray-600 flex items-center gap-1.5 pb-1.5 cursor-pointer select-none">
+          <input type="checkbox" className="rounded border-gray-300" checked={onlyWithReceipts} onChange={e => setOnlyWithReceipts(e.target.checked)} />
+          Only with receipt photos{receiptedCount > 0 ? ` (${receiptedCount})` : ''}
+        </label>
       </div>
 
       {error && <p className="text-sm text-red-600">Couldn’t load purchase orders. {error}</p>}
@@ -180,7 +188,9 @@ export default function PurchaseOrdersPage() {
       {loading ? (
         <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-gray-400 py-8 text-center">No purchase orders in the selected type and date range.</p>
+        <p className="text-sm text-gray-400 py-8 text-center">{onlyWithReceipts
+          ? 'No purchase orders with receipt photos in the selected type and date range.'
+          : 'No purchase orders in the selected type and date range.'}</p>
       ) : (
         <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
           <table className="w-full text-sm">
@@ -194,6 +204,7 @@ export default function PurchaseOrdersPage() {
                 <th className="px-3 py-2 font-medium text-right">Lines</th>
                 <th className="px-3 py-2 font-medium text-right">Qty ordered</th>
                 <th className="px-3 py-2 font-medium text-right">Value (incl. tax)</th>
+                <th className="px-3 py-2 font-medium">Receipts</th>
               </tr>
             </thead>
             <tbody>
@@ -213,6 +224,21 @@ export default function PurchaseOrdersPage() {
                   <td className="px-3 py-2 text-right text-gray-600">{r.lineCount}</td>
                   <td className="px-3 py-2 text-right text-gray-600">{r.qtyOrdered.toLocaleString('en-IN')}</td>
                   <td className="px-3 py-2 text-right font-medium text-gray-900">{rupees(r.total)}</td>
+                  <td className="px-3 py-2">
+                    {r.receipts && r.receipts.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {r.receipts.map((rc, i) => (
+                          <a key={i} href={rc.photoUrl} target="_blank" rel="noreferrer"
+                            title={`Receipt ${i + 1}${rc.receivedByName ? ` · ${rc.receivedByName}` : ''}${rc.receivedAt ? ` · ${fmtDate(rc.receivedAt)}` : ''}`}
+                            className="block h-9 w-9 rounded border border-gray-200 overflow-hidden hover:ring-2 hover:ring-blue-300">
+                            <img src={rc.photoUrl} alt={`Receipt ${i + 1}`} className="h-full w-full object-cover" loading="lazy" />
+                          </a>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-gray-300">—</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

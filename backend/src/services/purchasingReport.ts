@@ -29,7 +29,11 @@ export interface PurchaseOrderRow {
   tax: number      // ₹ GST on the ordered value
   total: number    // incl-tax ₹ ordered value
   receivedSubtotal: number // ex-tax ₹ actually received so far
+  receipts: ReceiptLite[]  // goods-receipt photo evidence captured on each receive event
 }
+
+// One receipt-photo attachment (a picture of the physical receipt/challan), newest first in the row.
+export interface ReceiptLite { photoUrl: string; receivedByName: string; receivedAt: string | null }
 
 export interface VendorOption { id: string; name: string }
 export interface KindSummary { kind: PoKind; count: number; total: number }
@@ -101,6 +105,14 @@ export async function computePurchasingReport(
       receivedSubtotal += qr * cost
     }
     const status = String(po.status ?? 'draft')
+    const receipts: ReceiptLite[] = (Array.isArray(po.receipts) ? po.receipts : [])
+      .filter((r: any) => r && typeof r.photoUrl === 'string' && r.photoUrl)
+      .map((r: any) => ({
+        photoUrl: String(r.photoUrl),
+        receivedByName: String(r.receivedByName ?? ''),
+        receivedAt: r.receivedAt ? new Date(r.receivedAt).toISOString() : null,
+      }))
+      .sort((a: ReceiptLite, b: ReceiptLite) => (b.receivedAt ?? '').localeCompare(a.receivedAt ?? ''))
     return {
       id: String(po._id),
       kind: (po.kind ?? 'packing') as PoKind,
@@ -117,6 +129,7 @@ export async function computePurchasingReport(
       tax: Math.round(tax),
       total: Math.round(subtotal + tax),
       receivedSubtotal: Math.round(receivedSubtotal),
+      receipts,
     }
   })
 

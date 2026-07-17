@@ -87,6 +87,27 @@ test('vendor filter narrows rows + summary, but keeps the full vendor dropdown',
   expect(res.body.vendorId).toBe(acme)
 })
 
+test('report surfaces receipt-photo attachments per PO, newest first', async () => {
+  await makeMaterialPo(orgId, { vendorId: acme, kind: 'packing', status: 'received', createdAt: new Date('2026-07-14'),
+    lines: [mkLine(100, 2, 0, 100)],
+    receipts: [
+      { photoUrl: 'https://storage.googleapis.com/receipt-a.jpg', receivedByName: 'Sonu', receivedAt: new Date('2026-07-14T05:00:00Z') },
+      { photoUrl: 'https://storage.googleapis.com/receipt-b.jpg', receivedByName: 'Sonu', receivedAt: new Date('2026-07-15T05:00:00Z') },
+    ] })
+  await makeMaterialPo(orgId, { vendorId: globex, kind: 'raw', status: 'draft', createdAt: new Date('2026-07-12'), lines: [mkLine(10, 10)] })
+
+  const res = await mgr().get('/api/purchasing/pos')
+  expect(res.status).toBe(200)
+  const withPhotos = res.body.rows.find((r: { receipts: unknown[] }) => (r.receipts?.length ?? 0) > 0)
+  expect(withPhotos.receipts).toHaveLength(2)
+  // newest receipt first
+  expect(withPhotos.receipts[0].photoUrl).toBe('https://storage.googleapis.com/receipt-b.jpg')
+  expect(withPhotos.receipts[0].receivedByName).toBe('Sonu')
+  // a PO with no receive event carries an empty receipts array (never undefined)
+  const noPhotos = res.body.rows.find((r: { kind: string }) => r.kind === 'raw')
+  expect(noPhotos.receipts).toEqual([])
+})
+
 test('tenant isolation — another org sees nothing', async () => {
   await seed()
   const other = await makeOrg()
