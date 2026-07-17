@@ -162,6 +162,9 @@ export interface FinanceSweepResult {
 }
 
 const APP_URL = () => `${(process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')}/cash`
+// Finance/dunning emails brand their own sender when set (customer-facing dunning shouldn't read
+// "Purchasing"); otherwise fall back to the shared PO sender inside sendResendEmail.
+const FINANCE_FROM = () => process.env.FINANCE_EMAIL_FROM || undefined
 
 function toDigestLine(e: any): DigestLine {
   return { party: e.party?.name ?? '', ref: e.source?.ref ?? '', amount: e.amount ?? 0, dueDate: e.dueDate ? new Date(e.dueDate) : null }
@@ -196,7 +199,7 @@ export async function financeSweep(orgId: string, now = new Date()): Promise<Fin
       overdueOut: openPayables.filter(isOverdue).sort(byDue).map(toDigestLine),
       dueSoonOut: openPayables.filter(inWindow).sort(byDue).map(toDigestLine),
     })
-    internalSent = await sendResendEmail(recipients, subject, html, text)
+    internalSent = await sendResendEmail(recipients, subject, html, text, FINANCE_FROM())
   }
 
   // 2) Client dunning (opt-in). Group open receivables by client GSTIN; a client is dunned only if
@@ -221,7 +224,7 @@ export async function financeSweep(orgId: string, now = new Date()): Promise<Fin
       if (!remindable.length) continue
       const lines = clientEntries.slice().sort(byDue).map(toDigestLine)
       const { subject, html, text } = clientDunningContent(t.clientName || clientEntries[0].party?.name || 'Customer', org?.name ?? orgId, lines, now)
-      if (await sendResendEmail(email, subject, html, text)) {
+      if (await sendResendEmail(email, subject, html, text, FINANCE_FROM())) {
         clientsReminded++
         await AccountEntry.updateMany(
           { _id: { $in: remindable.map((e: any) => e._id) } },

@@ -57,10 +57,11 @@ export const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<':
 
 // Best-effort transactional send via Resend's REST API (global fetch — no SDK). Never throws;
 // hard-returns false when no API key is set or there are no recipients, so dev + tests stay silent.
-export async function sendResendEmail(to: string[], subject: string, html: string, text: string): Promise<boolean> {
+// `fromOverride` lets a caller brand its own sender (e.g. finance emails); else the PO default.
+export async function sendResendEmail(to: string[], subject: string, html: string, text: string, fromOverride?: string): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey || to.length === 0) return false
-  const from = process.env.PO_EMAIL_FROM || 'MFlow <notifications@mflow.web.app>'
+  const from = fromOverride || process.env.PO_EMAIL_FROM || 'MFlow <notifications@mflow.web.app>'
   try {
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
