@@ -38,7 +38,7 @@ test('cashflow returns opening balance, committed pipeline, totals, and weekly b
 test('receivables join in dispatch context (date, qty, PO numbers) from the source challan', async () => {
   const challan = await Challan.create({
     orgId, clientGstin: '29ABCDE1234F1Z5', clientName: 'Acme Foods', createdBy: 'seed',
-    challanNo: 'CH-42', poNumbers: ['PO-1001', 'PO-1002'], dispatchedAt: new Date('2026-07-15'),
+    challanNo: 'CH-42', externalInvoiceNo: 'INV-77', poNumbers: ['PO-1001', 'PO-1002'], dispatchedAt: new Date('2026-07-15'),
     lines: [
       { jobId: new mongoose.Types.ObjectId(), dispatchedUnits: 120, dispatchedWeightKg: 600 },
       { jobId: new mongoose.Types.ObjectId(), dispatchedUnits: 80, dispatchedWeightKg: 400 },
@@ -50,6 +50,7 @@ test('receivables join in dispatch context (date, qty, PO numbers) from the sour
   expect(res.status).toBe(200)
   const row = res.body.entries.find((e: any) => e.source?.ref === 'CH-42')
   expect(row.dispatch.dispatchedAt).toContain('2026-07-15')
+  expect(row.dispatch.invoiceNo).toBe('INV-77')
   expect(row.dispatch.poNumbers).toEqual(['PO-1001', 'PO-1002'])
   expect(row.dispatch.units).toBe(200)
   expect(row.dispatch.weightKg).toBe(1000)

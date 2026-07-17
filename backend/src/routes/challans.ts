@@ -297,6 +297,10 @@ router.post('/finalize', requireAuth, async (req, res) => {
     dispatchedAt = d
   }
   if (!ids.length) return res.status(400).json({ error: 'no_challans' })
+  // Invoice number is REQUIRED: it's the reference customers/accounts use to match a receivable to a
+  // payment on the Cash Flow page. Fail fast before touching any challan.
+  const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : ''
+  if (!externalInvoiceNo) return res.status(400).json({ error: 'invoice_required' })
   const challans = await Challan.find({ _id: { $in: ids }, orgId, status: 'draft' })
   if (challans.length !== ids.length) return res.status(404).json({ error: 'not_found' })
 
@@ -343,11 +347,11 @@ router.post('/finalize', requireAuth, async (req, res) => {
   const org = await Organization.findOne({ slug: orgId })
   const orgGstin = org?.get('company')?.gstin
   const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined
-  const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : undefined
   for (const c of challans) {
-    // Dispatch is bookkeeping-only now — no GST invoice is issued, so no invoiceNo is assigned.
+    // Dispatch is bookkeeping-only now — no GST invoice is issued, so no invoiceNo is assigned. The
+    // required externalInvoiceNo is the customer/accounting reference used to reconcile the receivable.
     c.set({ gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched', dispatchedBy: res.locals.uid, dispatchedAt,
-            ...(ewayBillNo ? { ewayBillNo } : {}), ...(externalInvoiceNo ? { externalInvoiceNo } : {}) })
+            externalInvoiceNo, ...(ewayBillNo ? { ewayBillNo } : {}) })
     await c.save()
     // AR: a dispatched challan becomes an open receivable (due = dispatch date + client terms).
     try { await upsertReceivableForChallan(orgId, c.toObject()) } catch (e) { console.error('[ar gen] non-fatal:', e) }

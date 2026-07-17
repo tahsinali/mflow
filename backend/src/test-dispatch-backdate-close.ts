@@ -33,7 +33,7 @@ describe('dispatch — back-date + no invoice + per-PO close', () => {
     await FinishedGoodsLot.create({ orgId: org, jobId: job._id, source: 'production', clientSku: 'S1', producedQty: 20, createdBy: 'seed' })
 
     const backDate = '2026-06-15'
-    const res = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], dispatchedAt: backDate })
+    const res = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], dispatchedAt: backDate, externalInvoiceNo: 'INV-1' })
     expect(res.status).toBe(200)
 
     const saved = await Challan.findById(challan._id)
@@ -62,7 +62,7 @@ describe('dispatch — back-date + no invoice + per-PO close', () => {
     const b = await seedPo(org, 'PO-C2', 'S2', 10, 5)
     const res = await as(op(org)).post('/api/challans/finalize').send({
       challanIds: [String(a.challan._id), String(b.challan._id)],
-      closePoNumbers: ['PO-C1'],
+      closePoNumbers: ['PO-C1'], externalInvoiceNo: 'INV-1',
     })
     expect(res.status).toBe(200)
     expect(res.body.closed).toBe(1)

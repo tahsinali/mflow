@@ -19,6 +19,7 @@ function entryRef(e: AccountEntryRow): string {
     if (d.weightKg) qty.push(`${num(d.weightKg)} kg`)
     else if (d.cartons) qty.push(`${num(d.cartons)} cartons`)
     const parts = [
+      d.invoiceNo ? `Invoice ${d.invoiceNo}` : null,
       d.dispatchedAt ? `Dispatched ${fmtDate(d.dispatchedAt)}` : null,
       qty.length ? qty.join(', ') : null,
       d.poNumbers.length ? `PO ${d.poNumbers.join(', ')}` : null,

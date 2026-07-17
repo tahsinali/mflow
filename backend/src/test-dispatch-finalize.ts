@@ -21,14 +21,28 @@ describe('POST /api/challans/finalize', () => {
     await draft.updateOne({ createdJobIds: [job._id] })
     const over = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-A'], status: 'draft', gstMode: 'inter', createdBy: 'seed',
       lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 140, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
-    const bad = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(over._id)], close: true })
+    const bad = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(over._id)], close: true, externalInvoiceNo: 'INV-1' })
     expect(bad.status).toBe(409); expect(bad.body.error).toBe('validation')
     await over.updateOne({ 'lines.0.dispatchedUnits': 100 })
-    const ok = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(over._id)], close: true })
+    const ok = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(over._id)], close: true, externalInvoiceNo: 'INV-1' })
     expect(ok.status).toBe(200)
     expect((await Challan.findById(over._id))!.get('status')).toBe('dispatched')
+    expect((await Challan.findById(over._id))!.get('externalInvoiceNo')).toBe('INV-1')
     expect((await ProductionJob.findById(job._id))!.get('dispatchState')).toBe('dispatched')
     expect(await PoCloseout.findOne({ orgId: org, poNumber: 'PO-A' })).not.toBeNull()
+  })
+
+  it('rejects dispatch with no invoice number', async () => {
+    const org = await makeOrg()
+    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
+      poNumber: 'PO-INV', clientGstin: 'G1', clientSku: 'S1', status: 'completed', packedUnits: 10, sourceAllocations: [{ poNumber: 'PO-INV', clientGstin: 'G1', units: 10 }] })
+    const ch = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-INV'], status: 'draft', gstMode: 'inter', createdBy: 'seed',
+      lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
+    const blank = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(ch._id)], externalInvoiceNo: '   ' })
+    expect(blank.status).toBe(400); expect(blank.body.error).toBe('invoice_required')
+    const omitted = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(ch._id)] })
+    expect(omitted.status).toBe(400); expect(omitted.body.error).toBe('invoice_required')
+    expect((await Challan.findById(ch._id))!.get('status')).toBe('draft')   // untouched
   })
 
   it('is atomic: a later challan missing pricing must block dispatch of an earlier, fully-priced one', async () => {
@@ -43,7 +57,7 @@ describe('POST /api/challans/finalize', () => {
     // Challan #2: missing pricing (no hsn) — comes AFTER #1 in the batch/loop order.
     const unpriced = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-B2'], status: 'draft', gstMode: 'inter', createdBy: 'seed',
       lines: [{ jobId: job2._id, clientSku: 'S2', dispatchedUnits: 50, unitSellPrice: 100, gstRate: 5, hsn: undefined }] })
-    const res = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(priced._id), String(unpriced._id)], close: false })
+    const res = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(priced._id), String(unpriced._id)], close: false, externalInvoiceNo: 'INV-1' })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('pricing_missing')
     // Proof of atomicity: challan #1 (fully priced, earlier in the loop) must NOT have been dispatched.
@@ -71,7 +85,7 @@ describe('POST /api/challans/finalize', () => {
     const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-K', clientGstin: 'G1', clientSku: 'S1', status: 'completed', packedUnits: 10, sourceAllocations: [{ poNumber: 'PO-K', clientGstin: 'G1', units: 10 }] })
     await draft.updateOne({ createdJobIds: [job._id] })
     const ch = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-K'], status: 'draft', gstMode: 'inter', createdBy: 'seed', lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
-    await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(ch._id)], close: false })   // no explicit close…
+    await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(ch._id)], close: false, externalInvoiceNo: 'INV-1' })   // no explicit close…
     expect((await PoDraft.findById(draft._id))!.get('status')).toBe('completed')                            // …but full dispatch auto-closes it
     expect(await PoCloseout.findOne({ orgId: org, poNumber: 'PO-K' })).not.toBeNull()                       // with an all_dispatched snapshot
   })

@@ -33,7 +33,7 @@ describe('dispatch finalize auto-spawns makeup for the un-produced remainder', (
   it('spawns a makeup child when close is UNCHECKED and the job is short', async () => {
     const org = await makeOrg()
     const { parent, challan } = await setupShortJob(org, 'PO-A')
-    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], close: false })
+    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], close: false, externalInvoiceNo: 'INV-1' })
     expect(r.status).toBe(200)
     const child = await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })
     expect(child).not.toBeNull()
@@ -45,7 +45,7 @@ describe('dispatch finalize auto-spawns makeup for the un-produced remainder', (
   it('does NOT spawn when the PO is closed short (close CHECKED)', async () => {
     const org = await makeOrg()
     const { parent, challan } = await setupShortJob(org, 'PO-B')
-    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], close: true })
+    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], close: true, externalInvoiceNo: 'INV-1' })
     expect(r.status).toBe(200)
     expect(await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })).toBeNull()
   })
@@ -53,7 +53,7 @@ describe('dispatch finalize auto-spawns makeup for the un-produced remainder', (
   it('does NOT spawn for a PO listed in closePoNumbers (per-PO close)', async () => {
     const org = await makeOrg()
     const { parent, challan } = await setupShortJob(org, 'PO-D')
-    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], closePoNumbers: ['PO-D'] })
+    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], closePoNumbers: ['PO-D'], externalInvoiceNo: 'INV-1' })
     expect(r.status).toBe(200)
     expect(await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })).toBeNull()
   })
@@ -75,7 +75,7 @@ describe('dispatch finalize auto-spawns makeup for the un-produced remainder', (
       orgId: org, clientGstin: 'G1', poNumbers: ['PO-C'], status: 'draft', gstMode: 'inter', createdBy: 'seed',
       lines: [{ jobId: parent._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5, hsn: '1101' }],
     })
-    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], close: false })
+    const r = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(challan._id)], close: false, externalInvoiceNo: 'INV-1' })
     expect(r.status).toBe(200)
     expect(await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })).toBeNull()
   })

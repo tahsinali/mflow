@@ -43,7 +43,7 @@ async function attachDispatchContext(orgId: string, entries: any[]): Promise<voi
   const ids = entries.filter(e => e.source?.kind === 'challan' && e.source?.id).map(e => e.source.id)
   if (ids.length === 0) return
   const challans = await Challan.find({ orgId, _id: { $in: ids } })
-    .select('dispatchedAt poNumbers lines').lean() as any[]
+    .select('dispatchedAt poNumbers lines externalInvoiceNo').lean() as any[]
   const byId = new Map(challans.map(c => [String(c._id), c]))
   for (const e of entries) {
     if (e.source?.kind !== 'challan') continue
@@ -57,6 +57,7 @@ async function attachDispatchContext(orgId: string, entries: any[]): Promise<voi
     }
     e.dispatch = {
       dispatchedAt: c.dispatchedAt ? new Date(c.dispatchedAt).toISOString() : null,
+      invoiceNo: c.externalInvoiceNo || null,
       poNumbers: Array.isArray(c.poNumbers) ? c.poNumbers.filter(Boolean) : [],
       units: Math.round(units * 100) / 100,
       cartons: Math.round(cartons * 100) / 100,

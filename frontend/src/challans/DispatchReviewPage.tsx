@@ -37,6 +37,7 @@ export default function DispatchReviewPage() {
   }
   const anyInvalid = challans.some(ch => ch.lines.some((_, i) => lineInvalid(ch._id, i)))
   const nothing = challans.every(ch => ch.lines.every((_, i) => (edits[ch._id]?.[i] ?? 0) === 0))
+  const invoiceMissing = extInv.trim() === ''
 
   const setLine = (cid: string, i: number, raw: string) =>
     setEdits(prev => ({ ...prev, [cid]: { ...prev[cid], [i]: raw === '' ? NaN : Math.floor(Number(raw)) } }))
@@ -56,6 +57,7 @@ export default function DispatchReviewPage() {
       else if (j.error === 'pricing_missing') msg = `Missing price/HSN/GST on: ${(j.skus ?? []).join(', ')}`
       else if (j.error === 'future_dispatch_date') msg = 'Dispatch date can’t be in the future.'
       else if (j.error === 'bad_dispatch_date') msg = 'Enter a valid dispatch date.'
+      else if (j.error === 'invoice_required') msg = 'Enter an invoice number before recording the dispatch.'
     } catch { /* raw */ }
     return msg
   }
@@ -72,7 +74,7 @@ export default function DispatchReviewPage() {
         challanIds: challans.map(c => c._id),
         dispatchedAt: dispatchDate !== today ? dispatchDate : undefined, // omit for today → keep real time
         ewayBillNo: eway || undefined,
-        externalInvoiceNo: extInv || undefined,
+        externalInvoiceNo: extInv.trim(),
       })
       nav('/dispatch-history')
     } catch (x) {
@@ -114,11 +116,14 @@ export default function DispatchReviewPage() {
         </label>
         {dispatchDate !== today && <p className="text-[11px] text-amber-600">Back-dating this dispatch to {dispatchDate}.</p>}
         <input className="border border-gray-200 rounded px-2 py-1 text-sm w-full" placeholder="E-way bill no (optional)" value={eway} onChange={e => setEway(e.target.value)} />
-        <input className="border border-gray-200 rounded px-2 py-1 text-sm w-full" placeholder="External invoice no (optional)" value={extInv} onChange={e => setExtInv(e.target.value)} />
+        <div>
+          <input className={`border rounded px-2 py-1 text-sm w-full ${invoiceMissing ? 'border-red-500 bg-red-50' : 'border-gray-200'}`} placeholder="Invoice no (required)" value={extInv} onChange={e => setExtInv(e.target.value)} />
+          {invoiceMissing && <p className="text-[11px] text-red-600 mt-0.5">Invoice number is required — customers use it to match payments.</p>}
+        </div>
       </div>
       <div className="flex gap-2">
         <button disabled={busy} onClick={discard} className="flex-1 border border-gray-300 rounded py-2 text-sm">Discard</button>
-        <button disabled={busy || anyInvalid || nothing} onClick={recordDispatch} className="flex-1 bg-blue-600 disabled:bg-blue-300 text-white rounded py-2 text-sm">Record Dispatch</button>
+        <button disabled={busy || anyInvalid || nothing || invoiceMissing} onClick={recordDispatch} className="flex-1 bg-blue-600 disabled:bg-blue-300 text-white rounded py-2 text-sm">Record Dispatch</button>
       </div>
     </div>
   )
