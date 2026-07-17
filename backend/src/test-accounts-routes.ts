@@ -2,6 +2,7 @@ import { test, expect, beforeEach } from 'vitest'
 import mongoose from 'mongoose'
 import { connectDB } from './db'
 import AccountEntry from './models/AccountEntry'
+import Challan from './models/Challan'
 import { as, expectDenied, makeOrg } from './test/http'
 
 // Accounts read + settle + opening-balance surface. Plant-manager only (₹ gating).
@@ -32,6 +33,34 @@ test('cashflow returns opening balance, committed pipeline, totals, and weekly b
   expect(cf.totals.arOutstanding).toBe(300)
   expect(cf.totals.apDue).toBe(200)
   expect(cf.weeks).toHaveLength(4)
+})
+
+test('receivables join in dispatch context (date, qty, PO numbers) from the source challan', async () => {
+  const challan = await Challan.create({
+    orgId, clientGstin: '29ABCDE1234F1Z5', clientName: 'Acme Foods', createdBy: 'seed',
+    challanNo: 'CH-42', poNumbers: ['PO-1001', 'PO-1002'], dispatchedAt: new Date('2026-07-15'),
+    lines: [
+      { jobId: new mongoose.Types.ObjectId(), dispatchedUnits: 120, dispatchedWeightKg: 600 },
+      { jobId: new mongoose.Types.ObjectId(), dispatchedUnits: 80, dispatchedWeightKg: 400 },
+    ],
+  })
+  await entry({ type: 'receivable', amount: 5000, source: { kind: 'challan', id: challan._id, ref: 'CH-42' } })
+
+  const res = await pm().get('/api/accounts/receivables')
+  expect(res.status).toBe(200)
+  const row = res.body.entries.find((e: any) => e.source?.ref === 'CH-42')
+  expect(row.dispatch.dispatchedAt).toContain('2026-07-15')
+  expect(row.dispatch.poNumbers).toEqual(['PO-1001', 'PO-1002'])
+  expect(row.dispatch.units).toBe(200)
+  expect(row.dispatch.weightKg).toBe(1000)
+})
+
+test('a receivable with no matching challan simply omits dispatch context (no crash)', async () => {
+  await entry({ type: 'receivable', amount: 100, source: { kind: 'challan', id: new mongoose.Types.ObjectId(), ref: 'CH-GONE' } })
+  const res = await pm().get('/api/accounts/receivables')
+  expect(res.status).toBe(200)
+  const row = res.body.entries.find((e: any) => e.source?.ref === 'CH-GONE')
+  expect(row.dispatch).toBeUndefined()
 })
 
 test('settle then unsettle an entry', async () => {

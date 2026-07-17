@@ -19,6 +19,8 @@ export interface AccountEntryRow {
   dueDate?: string
   termsDays?: number
   status: 'committed' | 'open' | 'settled' | 'cancelled'
+  // Receivables only: joined-in dispatch context from the source challan (date, qty, customer POs).
+  dispatch?: { dispatchedAt: string | null; poNumbers: string[]; units: number; cartons: number; weightKg: number }
 }
 
 export const fetchCashflow = (weeks = 8) => apiGet<Cashflow>(`/accounts/cashflow?weeks=${weeks}`)

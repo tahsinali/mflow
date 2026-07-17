@@ -6,6 +6,27 @@ import {
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const fmtDate = (s?: string) => s ? new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'
+const num = (n: number) => (Number(n) || 0).toLocaleString('en-IN')
+
+// The reference line under a ledger entry. Receivables show real dispatch context (date + quantity)
+// and the customer PO numbers the shipment fulfilled, instead of the bare challan number. Payables
+// keep their PO number (source.ref). Falls back to source.ref if a challan join produced nothing.
+function entryRef(e: AccountEntryRow): string {
+  const d = e.dispatch
+  if (e.type === 'receivable' && d) {
+    const qty: string[] = []
+    if (d.units) qty.push(`${num(d.units)} units`)
+    if (d.weightKg) qty.push(`${num(d.weightKg)} kg`)
+    else if (d.cartons) qty.push(`${num(d.cartons)} cartons`)
+    const parts = [
+      d.dispatchedAt ? `Dispatched ${fmtDate(d.dispatchedAt)}` : null,
+      qty.length ? qty.join(', ') : null,
+      d.poNumbers.length ? `PO ${d.poNumbers.join(', ')}` : null,
+    ].filter(Boolean)
+    if (parts.length) return parts.join(' · ')
+  }
+  return e.source?.ref ?? '—'
+}
 const weekLabel = (iso: string) => {
   const d = new Date(iso)
   const now = new Date()
@@ -133,7 +154,7 @@ export default function CashFlowPage() {
               <div className="flex-1 min-w-0">
                 <p className="text-sm text-gray-800 truncate">{e.party?.name || e.party?.gstin || '—'}</p>
                 <p className="text-[11px] text-gray-400">
-                  {e.source?.ref ?? '—'} · {rupees(e.amount)}
+                  {entryRef(e)} · {rupees(e.amount)}
                   {e.status === 'committed' ? ' · committed (awaiting receipt)' : e.dueDate ? ` · due ${fmtDate(e.dueDate)}` : ''}
                   {e.status === 'settled' ? ' · settled' : ''}
                   {e.status === 'open' && e.dueDate && new Date(e.dueDate) < new Date() ? ' · OVERDUE' : ''}

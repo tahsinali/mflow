@@ -1,5 +1,6 @@
 import { Router, Response } from 'express'
 import AccountEntry from '../models/AccountEntry'
+import Challan from '../models/Challan'
 import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { buildCashflow, type FlowEntry } from '../services/cashflow'
@@ -34,9 +35,41 @@ async function listEntries(orgId: string, type: 'receivable' | 'payable') {
   return AccountEntry.find({ orgId, type, status: { $in: ['open', 'committed', 'settled'] } })
     .sort({ status: 1, dueDate: 1, updatedAt: -1 }).limit(500).lean()
 }
+
+// Enrich each challan-sourced receivable with the real dispatch context (dispatch date, dispatched
+// quantity, and the customer PO numbers the shipment fulfilled) by joining back to its Challan. Done
+// at read time so existing ledger rows need no backfill; payables (material_po source) are untouched.
+async function attachDispatchContext(orgId: string, entries: any[]): Promise<void> {
+  const ids = entries.filter(e => e.source?.kind === 'challan' && e.source?.id).map(e => e.source.id)
+  if (ids.length === 0) return
+  const challans = await Challan.find({ orgId, _id: { $in: ids } })
+    .select('dispatchedAt poNumbers lines').lean() as any[]
+  const byId = new Map(challans.map(c => [String(c._id), c]))
+  for (const e of entries) {
+    if (e.source?.kind !== 'challan') continue
+    const c = byId.get(String(e.source.id))
+    if (!c) continue
+    let units = 0, cartons = 0, weightKg = 0
+    for (const l of (c.lines ?? [])) {
+      units += Number(l.dispatchedUnits) || 0
+      cartons += Number(l.dispatchedCartons) || 0
+      weightKg += Number(l.dispatchedWeightKg) || 0
+    }
+    e.dispatch = {
+      dispatchedAt: c.dispatchedAt ? new Date(c.dispatchedAt).toISOString() : null,
+      poNumbers: Array.isArray(c.poNumbers) ? c.poNumbers.filter(Boolean) : [],
+      units: Math.round(units * 100) / 100,
+      cartons: Math.round(cartons * 100) / 100,
+      weightKg: Math.round(weightKg * 100) / 100,
+    }
+  }
+}
+
 router.get('/receivables', requireAuth, async (_req, res) => {
   if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
-  res.json({ entries: await listEntries(res.locals.orgId, 'receivable') })
+  const entries = await listEntries(res.locals.orgId, 'receivable')
+  await attachDispatchContext(res.locals.orgId, entries)
+  res.json({ entries })
 })
 router.get('/payables', requireAuth, async (_req, res) => {
   if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
