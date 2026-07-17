@@ -4,6 +4,7 @@ import { useTheme } from './useTheme'
 import { ProductionProgress } from './sections/ProductionProgress'
 import { DeliveryOutcome } from './sections/DeliveryOutcome'
 import { RisksStockouts } from './sections/RisksStockouts'
+import { CashSummary } from './sections/CashSummary'
 
 export default function DailyReviewPage() {
   const [data, setData] = useState<DailyReviewPayload | null>(null)
@@ -24,6 +25,7 @@ export default function DailyReviewPage() {
       {!data && !error && <p className="mt-4 text-sm" style={{ color: 'var(--dr-muted)' }}>Loading…</p>}
       {data && (
         <div className="mt-6 space-y-6">
+          {data.cash && <CashSummary cash={data.cash} />}
           <ProductionProgress production={data.production} />
           <DeliveryOutcome outcome={data.outcome7d} />
           <RisksStockouts risks={data.risks} intermediateStock={data.intermediateStock ?? []} />

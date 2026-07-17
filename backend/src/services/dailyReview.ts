@@ -4,6 +4,9 @@ import type { CoverageMaterialRow } from './stockoutForecast'
 import { computeThroughput24h, computeProductFill, computeOrders } from './productionProgressDb'
 import { computeOutcome7d } from './deliveryOutcomeDb'
 import { computeIntermediateStock } from './intermediateStockDb'
+import AccountEntry from '../models/AccountEntry'
+import Organization from '../models/Organization'
+import { financeSnapshot } from './financeDigest'
 
 export interface ThroughputTile {
   stage: 'milled' | 'sieved' | 'batch_coded' | 'labeled' | 'packed' | 'dispatched'
@@ -41,6 +44,13 @@ export interface RiskSection {
   notReadySoon: ExceptionRow[]; overdueBacklog: ExceptionRow[]
   producedNotDispatched: ExceptionRow[]; shortfallExpiring: ExceptionRow[]
 }
+// Operational cash tile — plant-manager-only (bundled under the value gate). Scalars only; the full
+// timeline + lists live on the Cash Flow page this links to.
+export interface CashTile {
+  arOutstanding: number; apDue: number; committed: number
+  in7: number; out7: number; net7: number; overdueIn: number
+  projectedBalance: number | null
+}
 export interface DailyReviewPayload {
   date: string
   production: { throughput24h: ThroughputTile[]; orders: OrderCard[]; allOpenByProduct: ProductRollup[] }
@@ -48,6 +58,7 @@ export interface DailyReviewPayload {
   intermediateStock: IntermediateStockRow[]
   risks: RiskSection
   value?: { currency: 'INR' }
+  cash?: CashTile
 }
 
 export async function computeDailyReview(
@@ -70,6 +81,28 @@ export async function computeDailyReview(
   payload.production.orders = await computeOrders(orgId, now)
   payload.production.allOpenByProduct = await computeProductFill(orgId)
   payload.outcome7d = await computeOutcome7d(orgId, now)
-  if (opts.includeValue) payload.value = { currency: 'INR' }
+  if (opts.includeValue) {
+    payload.value = { currency: 'INR' }
+    payload.cash = await computeCashTile(orgId, now)
+  }
   return payload
+}
+
+// Cash summary for the Daily Review tile (plant-manager-only). Reuses the AR/AP snapshot; projected
+// balance is the manual opening cash-on-hand plus everything currently outstanding, or null if unset.
+async function computeCashTile(orgId: string, now: Date): Promise<CashTile> {
+  const [entries, org] = await Promise.all([
+    AccountEntry.find({ orgId, status: { $in: ['open', 'committed'] } }).select('type status amount dueDate').lean(),
+    Organization.findOne({ slug: orgId }).select('settings.cashOnHand').lean() as any,
+  ])
+  const s = financeSnapshot(
+    entries.map((e: any) => ({ type: e.type, status: e.status, amount: e.amount ?? 0, dueDate: e.dueDate ? new Date(e.dueDate) : null })),
+    now,
+  )
+  const cashOnHand = org?.settings?.cashOnHand
+  return {
+    arOutstanding: s.arOutstanding, apDue: s.apDue, committed: s.committed,
+    in7: s.in7, out7: s.out7, net7: s.in7 - s.out7, overdueIn: s.overdueIn,
+    projectedBalance: cashOnHand != null ? cashOnHand + s.arOutstanding - s.apDue : null,
+  }
 }

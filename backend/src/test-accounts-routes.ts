@@ -48,3 +48,15 @@ test('opening-balance PATCH persists + validates', async () => {
   expect(ok.status).toBe(200)
   expect(ok.body.cashOnHand).toBe(12345)
 })
+
+test('manual sweep is plant-manager only + returns the cash snapshot', async () => {
+  expectDenied(await as({ roles: ['ops_manager'], orgId }).post('/api/accounts/sweep'))
+  await entry({ type: 'receivable', amount: 300 })
+  await entry({ type: 'payable', status: 'committed', dueDate: null, amount: 999,
+    source: { kind: 'material_po', id: new mongoose.Types.ObjectId(), ref: 'PO' } })
+  const r = await pm().post('/api/accounts/sweep')
+  expect(r.status).toBe(200)
+  expect(r.body.snapshot.arOutstanding).toBe(300)
+  expect(r.body.snapshot.committed).toBe(999)
+  expect(r.body.internalSent).toBe(false) // no RESEND_API_KEY in tests → no email
+})

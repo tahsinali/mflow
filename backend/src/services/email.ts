@@ -33,22 +33,46 @@ const KIND_PATH: Record<string, string> = {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-// The org-wide recipient list is exactly the poNotifyEmails managed on the System Admin page —
-// de-duplicated + validated, single source of truth. Empty ⇒ nobody gets mailed. (The legacy seeded
-// settings.poEmailAddress is intentionally NOT used, so no hidden recipients ever appear.)
-export function resolveRecipients(settings: { poNotifyEmails?: string[] } | undefined): string[] {
-  const raw = settings?.poNotifyEmails ?? []
+// Validate + de-duplicate a raw list of email strings (lower-cased, trimmed). Shared by every
+// recipient resolver so the "who gets mailed" rules are identical across features.
+export function dedupeEmails(raw: (string | undefined | null)[] | undefined): string[] {
   const seen = new Set<string>()
   const out: string[] = []
-  for (const e of raw) {
+  for (const e of raw ?? []) {
     const v = String(e || '').trim().toLowerCase()
     if (v && EMAIL_RE.test(v) && !seen.has(v)) { seen.add(v); out.push(v) }
   }
   return out
 }
 
-const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
-const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c] as string))
+// The org-wide recipient list is exactly the poNotifyEmails managed on the System Admin page —
+// de-duplicated + validated, single source of truth. Empty ⇒ nobody gets mailed. (The legacy seeded
+// settings.poEmailAddress is intentionally NOT used, so no hidden recipients ever appear.)
+export function resolveRecipients(settings: { poNotifyEmails?: string[] } | undefined): string[] {
+  return dedupeEmails(settings?.poNotifyEmails)
+}
+
+export const rupees = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+export const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c] as string))
+
+// Best-effort transactional send via Resend's REST API (global fetch — no SDK). Never throws;
+// hard-returns false when no API key is set or there are no recipients, so dev + tests stay silent.
+export async function sendResendEmail(to: string[], subject: string, html: string, text: string): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY
+  if (!apiKey || to.length === 0) return false
+  const from = process.env.PO_EMAIL_FROM || 'MFlow <notifications@mflow.web.app>'
+  try {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to, subject, html, text }),
+    })
+    if (!resp.ok) { console.error('[email] resend', resp.status, await resp.text().catch(() => '')); return false }
+    return true
+  } catch (err) {
+    console.error('[email]', err); return false
+  }
+}
 
 export interface PoEmailLine { name: string; qtyOrdered: number; qtyReceived?: number; unitCost?: number; gstRate?: number }
 export interface PoEmailContext {

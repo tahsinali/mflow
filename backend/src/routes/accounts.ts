@@ -4,6 +4,7 @@ import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { buildCashflow, type FlowEntry } from '../services/cashflow'
 import { settleEntry, unsettleEntry } from '../services/accountEntries'
+import { financeSweep, financeSweepAllOrgs } from '../services/financeDigest'
 
 // Operational AR/AP read + settle surface. Pure ₹ → plant_manager only.
 const router = Router()
@@ -63,6 +64,20 @@ router.patch('/opening-balance', requireAuth, async (req, res) => {
   const asOf = raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(raw + 'T00:00:00.000Z') : new Date()
   await Organization.findOneAndUpdate({ slug: res.locals.orgId }, { $set: { 'settings.cashOnHand': bal, 'settings.cashOnHandAsOf': asOf } })
   res.json({ ok: true, cashOnHand: bal, asOf: asOf.toISOString() })
+})
+
+// POST /accounts/sweep — the daily reminder run. Mirrors /compliance/sweep: a cron secret sweeps all
+// orgs (internal digest + client dunning); a plant_manager can trigger their own org manually.
+router.post('/sweep', async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
+    res.json({ results: await financeSweepAllOrgs() })
+    return
+  }
+  requireAuth(req, res, async () => {
+    if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+    res.json(await financeSweep(res.locals.orgId))
+  })
 })
 
 export default router

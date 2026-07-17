@@ -145,8 +145,23 @@ escaping/₹ helpers). New content builders: internal finance digest, per-client
 - **Phase 2 — Ledger + Cash page:** `AccountEntry` model, generation hooks (dispatch, PO approve, PO
   receive, cancel), `GET /accounts/*` + settle/opening-balance routes, the Cash Flow page (timeline +
   lists + mark-paid + opening balance), plant-manager gating.
-- **Phase 3 — Reminders & surfaces:** daily sweep service, internal digest email, client dunning
-  email, Daily Review Cash tile, Cloud Scheduler cron.
+- **Phase 3 — Reminders & surfaces:** ✅ shipped. `services/financeDigest.ts` (pure `financeSnapshot`
+  + internal-digest / client-dunning content builders + `financeSweep`/`financeSweepAllOrgs`);
+  `POST /accounts/sweep` (CRON_SECRET all-orgs, else plant_manager single-org); Daily Review **Cash**
+  tile (plant-manager-only, bundled under the value gate → `payload.cash`, `CashSummary` section
+  linking to `/cash`); shared `sendResendEmail`/`dedupeEmails` helpers in `services/email.ts`. Anti-spam
+  via `AccountEntry.lastReminderAt`/`reminderCount` (`shouldRemind`, 5-day window). No vendor emails.
+
+  **Cloud Scheduler wiring (deploy step):** create a daily job that POSTs `/api/accounts/sweep` with
+  the `x-cron-secret` header (same `CRON_SECRET` as compliance/watchtower), morning IST so "collect
+  today / pay today" lands before the workday:
+  ```bash
+  gcloud scheduler jobs create http finance-digest-daily \
+    --location=asia-south1 --schedule="30 8 * * *" --time-zone="Asia/Kolkata" \
+    --uri="https://<mflow-api-url>/api/accounts/sweep" --http-method=POST \
+    --headers="x-cron-secret=$CRON_SECRET"
+  ```
+  A no-op until `RESEND_API_KEY` is set (sends silently skipped); the snapshot still returns.
 
 ## 8. Testing focus
 

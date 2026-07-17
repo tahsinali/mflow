@@ -23,6 +23,11 @@ export interface CoveragePoRow { poNumber: string; dueDate: string; fulfillable:
 export interface ExceptionRow { soCode: string; customer: string; product: string; detail: string }
 export interface IntermediateStockRow { productKey: string; name: string; onHandKg: number; floorKg: number; belowFloor: boolean }
 export interface RiskSection { coverage: CoverageMaterialRow[]; uncoverablePos: CoveragePoRow[]; notReadySoon: ExceptionRow[]; overdueBacklog: ExceptionRow[]; producedNotDispatched: ExceptionRow[]; shortfallExpiring: ExceptionRow[] }
+export interface CashTile {
+  arOutstanding: number; apDue: number; committed: number
+  in7: number; out7: number; net7: number; overdueIn: number
+  projectedBalance: number | null
+}
 export interface DailyReviewPayload {
   date: string
   production: { throughput24h: ThroughputTile[]; orders: OrderCard[]; allOpenByProduct: ProductRollup[] }
@@ -30,6 +35,7 @@ export interface DailyReviewPayload {
   intermediateStock: IntermediateStockRow[]
   risks: RiskSection
   value?: { currency: string }
+  cash?: CashTile
 }
 
 export function fetchDailyReview(): Promise<DailyReviewPayload> {
