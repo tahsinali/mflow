@@ -1,7 +1,7 @@
 import type { CashTile } from '../api'
 
 // Plant-manager-only cash tile on the Daily Review. Scalars only — a click-through opens the full
-// Cash Flow timeline + receivables/payables lists at /cash.
+// Cash Flow timeline + receivables/payables lists at /accounts.
 
 const cardStyle: React.CSSProperties = {
   background: 'var(--dr-card)', border: '1px solid var(--dr-line)', borderRadius: '14px', padding: '16px 18px',
@@ -51,7 +51,7 @@ export function CashSummary({ cash }: { cash: CashTile }) {
           {' '}Payables due <b style={{ color: 'var(--dr-ink)' }}>{rupeesShort(cash.apDue)}</b> ·
           {' '}Committed <b style={{ color: 'var(--dr-ink)' }}>{rupeesShort(cash.committed)}</b>
         </span>
-        <a href="/cash" style={{ fontSize: 13, color: 'var(--dr-blue)', fontWeight: 600, marginLeft: 'auto' }}>Open Cash Flow →</a>
+        <a href="/accounts" style={{ fontSize: 13, color: 'var(--dr-blue)', fontWeight: 600, marginLeft: 'auto' }}>Open Cash Flow →</a>
       </div>
     </section>
   )

@@ -161,7 +161,7 @@ export interface FinanceSweepResult {
   clientsReminded: number
 }
 
-const APP_URL = () => `${(process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')}/cash`
+const APP_URL = () => `${(process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')}/accounts`
 // Finance/dunning emails brand their own sender when set (customer-facing dunning shouldn't read
 // "Purchasing"); otherwise fall back to the shared PO sender inside sendResendEmail.
 const FINANCE_FROM = () => process.env.FINANCE_EMAIL_FROM || undefined

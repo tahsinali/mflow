@@ -49,13 +49,13 @@ test('internalDigestContent renders totals, projected balance, and line tables',
   ], NOW)
   const line: DigestLine = { party: 'Acme <Foods>', ref: 'CH-1', amount: 300, dueDate: new Date('2026-07-18') }
   const { subject, html, text } = internalDigestContent({
-    orgName: 'MillStory', snapshot, projectedBalance: 12345, appUrl: 'https://mflow.web.app/cash',
+    orgName: 'MillStory', snapshot, projectedBalance: 12345, appUrl: 'https://mflow.web.app/accounts',
     overdueIn: [], dueSoonIn: [line], overdueOut: [], dueSoonOut: [],
   })
   expect(subject).toContain('Cash digest')
   expect(html).toContain('Projected balance')
   expect(html).toContain('Acme &lt;Foods&gt;')           // HTML-escaped party name
-  expect(html).toContain('/cash')
+  expect(html).toContain('/accounts')
   expect(text).toContain('Projected balance once dues clear')
   expect(text).toContain('CH-1')
 })

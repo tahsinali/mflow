@@ -149,7 +149,7 @@ escaping/₹ helpers). New content builders: internal finance digest, per-client
   + internal-digest / client-dunning content builders + `financeSweep`/`financeSweepAllOrgs`);
   `POST /accounts/sweep` (CRON_SECRET all-orgs, else plant_manager single-org); Daily Review **Cash**
   tile (plant-manager-only, bundled under the value gate → `payload.cash`, `CashSummary` section
-  linking to `/cash`); shared `sendResendEmail`/`dedupeEmails` helpers in `services/email.ts`. Anti-spam
+  linking to `/accounts`); shared `sendResendEmail`/`dedupeEmails` helpers in `services/email.ts`. Anti-spam
   via `AccountEntry.lastReminderAt`/`reminderCount` (`shouldRemind`, 5-day window). No vendor emails.
 
   **Cloud Scheduler wiring (deploy step):** create a daily job that POSTs `/api/accounts/sweep` with
