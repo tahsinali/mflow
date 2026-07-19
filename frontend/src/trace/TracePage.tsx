@@ -10,7 +10,13 @@ import { InspectionPhotoGallery } from '../photos/InspectionPhotos'
 
 interface GrainLot {
   lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: string | null
-  inspection?: { inspectedByName: string | null; photos: { url: string; tag: string }[] } | null
+  // Incoming-goods inspection recorded on the physical lot before it was released for use. The PDF's
+  // Grain Inspection Record renders the same fields — keep the two in step.
+  inspection?: {
+    moisture: number | null; foreignMatter: number | null; result: string | null
+    inspectedByName: string | null; inspectedAt: string | null
+    photos: { url: string; tag: string }[]
+  } | null
 }
 interface WhiteLabelSource { batchCode: string | null; vendorName: string | null; receivedAt: string | null; units: number }
 interface Trace {
@@ -155,9 +161,40 @@ export default function TracePage() {
                           {[l.vendorName, l.receivedAt ? `received ${formatDate(l.receivedAt)}` : null, l.supplierBatchRef ? `supplier ref ${l.supplierBatchRef}` : null].filter(Boolean).join(' · ')}
                         </span>
                       )}
-                      {!!l.inspection?.photos?.length && (
-                        <div className="mt-1">
-                          <InspectionPhotoGallery photos={l.inspection.photos} disabled />
+                      {/* Inspection record: the same readings the PDF's Grain Inspection Record shows,
+                          so an auditor on screen sees the numbers next to the evidence, not just photos. */}
+                      {l.inspection && (l.inspection.result || l.inspection.moisture != null) && (
+                        <div className="mt-1 rounded-lg bg-gray-50 border border-gray-100 px-2 py-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-gray-400">Inspection</span>
+                            {l.inspection.result && (
+                              <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                                l.inspection.result === 'pass' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                              }`}>
+                                {l.inspection.result === 'pass' ? 'PASS' : 'REJECTED'}
+                              </span>
+                            )}
+                            {l.inspection.moisture != null && (
+                              <span className="text-[11px] bg-white border border-gray-200 text-gray-700 rounded px-1.5 py-0.5">
+                                <span className="text-gray-400">Moisture</span> {l.inspection.moisture}%
+                              </span>
+                            )}
+                            {l.inspection.foreignMatter != null && (
+                              <span className="text-[11px] bg-white border border-gray-200 text-gray-700 rounded px-1.5 py-0.5">
+                                <span className="text-gray-400">Foreign matter</span> {l.inspection.foreignMatter}%
+                              </span>
+                            )}
+                          </div>
+                          {(l.inspection.inspectedByName || l.inspection.inspectedAt) && (
+                            <p className="mt-0.5 text-[11px] text-gray-500">
+                              {[l.inspection.inspectedByName, l.inspection.inspectedAt ? formatDateTime(l.inspection.inspectedAt) : null].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                          {!!l.inspection.photos?.length && (
+                            <div className="mt-1.5">
+                              <InspectionPhotoGallery photos={l.inspection.photos} disabled />
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
