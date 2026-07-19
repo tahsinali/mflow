@@ -4,6 +4,7 @@ import { qcNotTestedDigest, qcNotTestedDigestAllOrgs } from '../services/qcDiges
 import QualitySpec from '../models/QualitySpec'
 import QualityParameterWording from '../models/QualityParameterWording'
 import { QUALITY_PARAMETERS, PARAMETERS_BY_KEY, isQualityStage } from '../constants/qualityParameters'
+import { qualityDashboard } from '../services/qualityDashboard'
 
 const router = Router()
 
@@ -34,6 +35,13 @@ const SPEC_READ_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'sup
 const SPEC_WRITE_ROLES = ['plant_manager', 'quality_manager']
 const canRead = (res: any) => SPEC_READ_ROLES.some(r => hasRole(res, r))
 const canWrite = (res: any) => SPEC_WRITE_ROLES.some(r => hasRole(res, r))
+
+/** Everything the Quality dashboard shows, in one fetch so the panels can't disagree. */
+router.get('/dashboard', requireAuth, async (req, res) => {
+  if (!canRead(res)) return res.status(403).json({ error: 'forbidden' })
+  const days = Math.min(180, Math.max(1, Number(req.query.days) || 30))
+  res.json(await qualityDashboard(res.locals.orgId, days))
+})
 
 /** The parameter vocabulary + the org's customer-facing wording overrides. */
 router.get('/parameters', requireAuth, async (_req, res) => {
