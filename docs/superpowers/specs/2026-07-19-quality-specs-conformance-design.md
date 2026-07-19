@@ -110,10 +110,38 @@ Unique index `{ orgId, stage, subjectRef, parameter }`.
 At least one of `min`/`max` must be present. Both present ⇒ inclusive range. Live insects is the
 natural `max: 0` case.
 
+### Seeding defaults — copy from a reviewed product
+
+**No invented limits.** MFlow ships **no** default numbers: every default traces back to a value a
+human typed. The first product Vedika fills is entered from her spec sheets; each subsequent product
+is **pre-filled by copying an already-reviewed product**, then corrected.
+
+The picker defaults to the **most recently reviewed subject of the same `subjectType`** (grain
+materials and finished products have disjoint parameter sets, so copying across them is meaningless).
+With only one prior product this is simply "copy the first one"; with ten it copies the nearest
+neighbour instead of whatever happened to be entered first — which matters because starting with an
+atypical product (e.g. 2X Protein Atta's gluten spec) would otherwise poison every later prefill.
+
+Copied rows arrive as `needsReview: true` and carry their provenance: the editor shows
+`default — copied from Sharbati Atta`, not a bare `default`. Unreviewed rows are **not applied** —
+`evaluateReading` returns `no_spec` for them and the forms behave exactly as they do today.
+
+There is deliberately **no "accept all defaults"** control. It would be the obvious convenience and it
+would defeat per-parameter review in one tap.
+
 ### Parameter registry — `backend/src/constants/qualityParameters.ts`
 
-A constant, not data: `key → { label, unit, stages[] }`. Keys mirror the existing
-`completionData` field names exactly so the evaluator needs no mapping layer.
+A constant, not data: `key → { label, unit, stages[], publicLabel, plainMeaning }`. Keys mirror the
+existing `completionData` field names exactly so the evaluator needs no mapping layer.
+
+**Customer-facing wording** (`publicLabel`, `plainMeaning`) is drafted in the constant and **editable
+by the QM**; edits are stored per-parameter in a small `QualityParameterWording` model
+(`{orgId, parameter, publicLabel, plainMeaning, updatedBy}`), falling back to the constant when
+absent. It is per-parameter, not per-product, so it does not belong on `QualitySpec`.
+
+**Hard rule for this copy:** describe *what is measured*, never what it does for the eater. "Ash
+measures how much of the outer grain layers remain" is a factual description; "higher ash is more
+nutritious" is a health claim, and health claims are regulated. Applies to anything Mili says too.
 
 - **Grain inspection:** `moisture` %, `foreignMatter` %, `broken` %, `liveInsects` count,
   `weevilled` %, `admixture` %, `discoloured` %, `bulkDensity` kg/L
@@ -176,8 +204,10 @@ survives a later spec change — a batch is judged against the limits in force w
    who wrote it. Where recorded quality and actual quality diverge.
 4. **Conformance rate** — % of readings in spec, by product, over a selectable window (reuse the
    Daily Review / throughput window control rather than inventing a third date picker).
-5. **Drift by vendor** — grain parameters joined to `GrainLot.vendorId`. Answers "is this supplier
-   getting worse", which no current view can.
+5. **Drift by vendor** — **every** grain parameter joined to `GrainLot.vendorId`, not moisture alone:
+   moisture, foreign matter, broken, live insects, weevilled, admixture, discoloured, bulk density.
+   Per vendor: average, trend, in-spec count, rejections. Answers "is this supplier getting worse",
+   which no current view can.
 6. **Open quality flags** — filtered through the taxonomy to `class: 'quality'`.
 
 Money stays out of all of it — no ₹ anywhere on these pages, consistent with the analyst/₹-gating
