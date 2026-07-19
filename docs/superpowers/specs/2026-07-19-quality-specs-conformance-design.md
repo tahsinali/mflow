@@ -84,6 +84,14 @@ something", which is not.
 min/max rows would destroy the 4-of-6 semantics. The registry covers **scalar** parameters; PSD keeps
 its own home and evaluator. This is a deliberate inconsistency — the alternative is worse.
 
+**Milling temperature stays an observation.** It is already in traceability — the *Mill Conditions*
+section in both the PDF (`tracePdf.ts:118`) and the web trace (`TracePage.tsx:393`), sourced from
+`MillRun.inRunChecks[].temperature` (a required field). Bringing it into the spec system was
+considered and **rejected**: it would need a third `milling` stage plus an evaluator path reading
+`MillRun` instead of `Task.completionData` (many readings per run, not one per task), and a rule for
+whether a run fails on one hot reading or a sustained pattern. Recorded so it isn't re-proposed;
+revisit only if hot-milling becomes an actual observed problem.
+
 **Enforcement is advisory, not blocking.** Out-of-spec shows red and requires a justification note to
 pass; it does not auto-fail the gate. Limits are being typed in for the first time and some will be
 wrong. A period where the system disagrees and records the override is the correct first state.
