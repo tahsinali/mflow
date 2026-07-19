@@ -82,8 +82,30 @@ test('includes the most recent PRIOR log per type, with the day gap', async () =
   const pest = env.prior.find(e => e.type === 'pest')!
   expect(pest.performedAt.toISOString()).toBe('2026-07-08T09:00:00.000Z')
   expect(pest.daysBeforeWindow).toBe(5)          // 08 Jul 09:00 → 14 Jul 06:00 is 5 whole days
+  expect(pest.gapLabel).toBe('5 days')
   expect(env.prior.find(e => e.type === 'maintenance')).toBeTruthy()
   expect(env.prior.find(e => e.type === 'hygiene')).toBeUndefined()  // none exists
+})
+
+test('a pre-production clean minutes before the window reads in minutes, not "0 days"', async () => {
+  // The commonest real case by far: you clean, then you start. Always prior, always a sub-day gap.
+  const job = await makeJob([
+    { startedAt: at('2026-07-14T06:40:00Z'), completedAt: at('2026-07-14T18:00:00Z') },
+  ])
+  await log('hygiene', '2026-07-14T06:15:00Z', { target: 'Pre-production line clean' })
+  const env = await millEnvironmentForJob(orgId, String(job._id))
+  const clean = env.prior.find(e => e.type === 'hygiene')!
+  expect(clean.daysBeforeWindow).toBe(0)
+  expect(clean.gapLabel).toBe('25 minutes')
+})
+
+test('mid-range gaps read in hours', async () => {
+  const job = await makeJob([
+    { startedAt: at('2026-07-14T12:00:00Z'), completedAt: at('2026-07-14T18:00:00Z') },
+  ])
+  await log('pest', '2026-07-14T04:00:00Z')
+  const env = await millEnvironmentForJob(orgId, String(job._id))
+  expect(env.prior.find(e => e.type === 'pest')!.gapLabel).toBe('8 hours')
 })
 
 test('a log exactly at the window start counts as in-window, not as prior context', async () => {

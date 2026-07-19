@@ -43,6 +43,7 @@ interface ComplianceEntry {
   notes: string
   photos: { url: string }[]
   daysBeforeWindow?: number
+  gapLabel?: string
 }
 interface MillEnvironment {
   window: { from: string; to: string } | null
@@ -69,7 +70,7 @@ function ComplianceRow({ entry, prior = false }: { entry: ComplianceEntry; prior
         {entry.target && <span className="text-sm font-medium text-gray-800">{entry.target}</span>}
         {prior && (
           <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">
-            Prior · {entry.daysBeforeWindow}d before
+            Prior · {entry.gapLabel ?? `${entry.daysBeforeWindow}d`} before
           </span>
         )}
       </div>

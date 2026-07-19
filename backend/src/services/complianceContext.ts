@@ -27,6 +27,21 @@ export interface ComplianceEntry {
   photos: { url: string }[]
   /** Whole days between this log and the window opening. Only set on `prior` rows. */
   daysBeforeWindow?: number
+  /**
+   * Human gap for `prior` rows — "25 minutes", "3 hours", "5 days". Days alone reads as nonsense for
+   * the commonest case by far: a pre-production clean happens shortly BEFORE the first task starts,
+   * so it is always prior context with a sub-day gap and would otherwise print "0 days before".
+   */
+  gapLabel?: string
+}
+
+function humanGap(ms: number): string {
+  const mins = Math.max(0, Math.round(ms / 60_000))
+  if (mins < 90) return `${mins} minute${mins === 1 ? '' : 's'}`
+  const hours = Math.round(mins / 60)
+  if (hours < 36) return `${hours} hour${hours === 1 ? '' : 's'}`
+  const days = Math.floor(hours / 24)
+  return `${days} day${days === 1 ? '' : 's'}`
 }
 
 export interface MillEnvironment {
@@ -91,7 +106,9 @@ export async function millEnvironmentForJob(orgId: string, jobId: string): Promi
     .filter(Boolean)
     .map(doc => {
       const entry = toEntry(doc)
-      entry.daysBeforeWindow = Math.floor((window.from.getTime() - new Date(doc.performedAt).getTime()) / DAY_MS)
+      const gapMs = window.from.getTime() - new Date(doc.performedAt).getTime()
+      entry.daysBeforeWindow = Math.floor(gapMs / DAY_MS)
+      entry.gapLabel = humanGap(gapMs)
       return entry
     })
     .sort((a, b) => COMPLIANCE_TYPES.indexOf(a.type) - COMPLIANCE_TYPES.indexOf(b.type))

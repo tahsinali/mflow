@@ -295,7 +295,7 @@ function complianceCard(
 ): void {
   const who = e.performedByName || e.externalPerformer || null
   const when = isPrior
-    ? `Prior to production — ${dt(e.performedAt)}, ${e.daysBeforeWindow} day(s) before this batch`
+    ? `Prior to production — ${dt(e.performedAt)}, ${e.gapLabel ?? `${e.daysBeforeWindow} days`} before production started`
     : dt(e.performedAt)
   qcCard(doc, {
     title: e.target || COMPLIANCE_HEADINGS[e.type] || pretty(e.type),
