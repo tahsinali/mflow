@@ -55,7 +55,9 @@ something", which is not.
 - `QualitySpec` model + editor page (the config table Vedika fills)
 - A shared evaluator: reading + spec → in / out / no-spec
 - Inline conformance in the two QC forms that take scalar readings
-- Quality Dashboard — conformance and drift for QM and plant manager
+- Quality Dashboard — batch carousel, quality-team performance, conformance and drift
+- Mill-environment (compliance) section in the traceability report, with photos
+- `ChipCarousel` extracted from Daily Review and shared
 - Flag taxonomy registry (built here, consumed externally in project 2)
 - Move Held Jobs from Production to Quality in the nav
 
@@ -160,16 +162,106 @@ survives a later spec change — a batch is judged against the limits in force w
 
 **Dashboard contents**, in priority order:
 
-1. **Out-of-spec incidents** — readings passed despite being out of spec, with the override note and
-   who wrote it. The single highest-value view: where recorded quality and actual quality diverge.
-2. **Conformance rate** — % of readings in spec, by product, over a selectable window (reuse the
+1. **Batch carousel** — see below. The primary browsing surface.
+2. **Quality team performance** — see below.
+3. **Out-of-spec incidents** — readings passed despite being out of spec, with the override note and
+   who wrote it. Where recorded quality and actual quality diverge.
+4. **Conformance rate** — % of readings in spec, by product, over a selectable window (reuse the
    Daily Review / throughput window control rather than inventing a third date picker).
-3. **Drift by vendor** — grain parameters joined to `GrainLot.vendorId`. Answers "is this supplier
+5. **Drift by vendor** — grain parameters joined to `GrainLot.vendorId`. Answers "is this supplier
    getting worse", which no current view can.
-4. **Open quality flags** — filtered through the taxonomy to `class: 'quality'`.
+6. **Open quality flags** — filtered through the taxonomy to `class: 'quality'`.
 
 Money stays out of all of it — no ₹ anywhere on these pages, consistent with the analyst/₹-gating
 convention.
+
+### Batch carousel
+
+A browsing interface, not an auto-rotating display. It follows the sales-order carousel on the Daily
+Review page (`dailyreview/sections/ProductionProgress.tsx:424`): a horizontally scrollable chip strip
+with prev/next arrows, the active chip auto-centred via `scrollIntoView`, and a detail panel below.
+
+**Chips** = recent batches with quality activity, newest first, plus an "All" chip. **Panel** = that
+batch's complete quality record in one place: readings against their specs (in/out), the QC verdicts,
+any overrides and their justifications, quality flags and how they resolved, and the compliance
+context for the production window.
+
+> **Confirm at review:** the carousel browses *by batch*, mirroring the SO carousel's one-chip-per-order
+> shape. The alternative reading — chips as categories (Activities / Data / Results / Alarms) — was
+> not chosen, because per-batch is what an auditor, a client query, and a recall all key on.
+
+**Targeted refactor:** the existing carousel is ~70 lines of inline-styled JSX bound to Daily Review's
+own CSS variables (`--dr-card`, `--dr-line`, in `dailyreview/theme.css`). Rather than copy it, extract
+a shared `ChipCarousel` component taking chips + an active index + a render prop for the panel, and
+have Daily Review adopt it. Two consumers justify the extraction; a third copy later would not.
+
+### Quality team performance
+
+Answers one question: **is the quality team doing everything expected of them, on time?** Completeness
+and timeliness, not throughput.
+
+| Metric | Definition |
+|---|---|
+| Expected | QC tasks that became `ready` in the window |
+| Completed | of those, now `done` |
+| Pending | still open |
+| Overdue | open past their expected duration |
+| On-time rate | completed within expected duration ÷ completed |
+| Time-to-start | median wait from `ready` to `in_progress` — flour waiting on a gate |
+| Hold turnaround | median `qc_hold` raised → released |
+| Override rate | out-of-spec readings passed with justification ÷ readings with a spec |
+
+Per-person and team-total, over the shared window control. QC task types come from
+`QC_TEST_TASK_TYPES` (`services/qcDigest.ts:8`) plus the gating types.
+
+**Built on the existing productivity machinery** — `services/durations.ts`, `/watchtower/durations`
+(Expected Task Rates), `/watchtower/rates`, and `services/workHistory.ts` — scoped to QC task types.
+It must not become a second system computing "who did what"; two such systems will drift.
+
+## Mill environment in the traceability report
+
+A new section in the trace report (web + PDF) describing the state of the mill while the batch was
+produced. Nothing in MFlow answers this today, and it is exactly what an auditor asks.
+
+**Window:** first task started → last task completed on the job. Printed on the report, because
+"during production" is otherwise arguable.
+
+**What is pulled, per compliance type** (maintenance, hygiene, pest):
+
+1. **Every** log completed within the window. **No cap.** A long list is acceptable and expected —
+   completeness beats brevity in an audit document.
+2. **Plus the most recent log before the window opened.** This is what makes the section always
+   informative: pest control runs weekly, so a batch made on a Thursday shows "last pest control 6
+   days before production started" rather than an empty section. It is labelled distinctly as prior
+   context, not as activity during the batch.
+
+**Photos included**, reusing this morning's PDF image pipeline — `services/tracePhotos.ts` fetches the
+bytes up front and `photoGrid` in `services/tracePdf.ts` renders the contact sheet. `ComplianceLog`
+already stores photos as `{ url, uploadedAt, by }` (`models/ComplianceLog.ts:8`). The existing
+per-report photo ceiling in `tracePhotos.ts` (`MAX_PHOTOS = 40`) must be raised or made per-section,
+or compliance photos will silently displace inspection photos on a busy batch.
+
+**Failed compliance logs are shown, not hidden.** `compliance_fail` is classified quality + external
+in the taxonomy, consistent with clients seeing quality events and their resolutions.
+
+This section is internal-facing in project 1 (it lands in the existing trace report) and is reused by
+project 2's client-facing artifacts.
+
+## Phasing
+
+Project 1 is too large for a single implementation pass. Three phases, each shippable on its own:
+
+**Phase A — specs and conformance (the backbone).** `QualitySpec` model, editor page, evaluator, form
+integration, override capture. Delivers value the day Vedika fills the first row, and every later
+phase reads the data it produces. Nothing else can start meaningfully before this.
+
+**Phase B — Quality section and dashboard.** `ChipCarousel` extraction, batch carousel, team
+performance, conformance and drift panels, flag taxonomy, Held Jobs nav move. Consumes Phase A's data;
+the conformance and override panels are empty without it.
+
+**Phase C — mill environment in the trace report.** *Independent of A and B* — it needs only
+`ComplianceLog` and the job's task timestamps, both of which exist today. It can ship first, or in
+parallel, if the trace report matters more urgently than the dashboard.
 
 ## Rollout
 
@@ -190,6 +282,11 @@ reports only on records created after a spec existed for that parameter.
   only in the form (mirrors the `sensory_notes_required` guard at `routes/tasks.ts:246`).
 - **Taxonomy completeness** — every `emitFlag` type in the codebase is registered.
 - **Historical integrity** — changing a spec does not retroactively alter a stored verdict.
+- **Compliance window** — a log completed one minute before the window opens is prior context, not
+  in-window; a job with no in-window activity still renders the prior-context rows; a job whose tasks
+  never started degrades gracefully rather than throwing.
+- **Team performance** — a task that was never `ready` in the window is excluded from Expected;
+  on-time rate with zero completions does not divide by zero.
 
 ## Deferred
 
