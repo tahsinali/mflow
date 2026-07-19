@@ -182,6 +182,7 @@ export function streamTracePdf(res: Response, t: TraceResult, photos: PhotoBytes
 
   // ── Quality Control Records (dedicated page) ────────────────────────────────────
   qcRecordsPage(doc, t, L, W, R, photos)
+  millEnvironmentPage(doc, t, L, W, R, photos)
 
   doc.moveDown(1).fontSize(7).font('Helvetica-Oblique').fillColor(MUTED)
     .text('Electronically generated traceability report — reflects the recorded chain of custody and quality checks for this batch.', L, doc.y, { width: W })
@@ -244,6 +245,72 @@ function qcRecordsPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: nu
   gate.forEach(s => qcStepCard(doc, s, L, W, R))
 }
 
+// ── mill environment ──────────────────────────────────────────────────────────────────────────────
+// The state of the mill while the batch was produced: every compliance log inside the production
+// window (uncapped — completeness beats brevity for an auditor), plus the most recent log of each
+// type BEFORE the window, so a weekly activity reads "last done 6 days before production started"
+// rather than leaving the section empty.
+const COMPLIANCE_HEADINGS: Record<string, string> = {
+  maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest Control',
+}
+
+function millEnvironmentPage(
+  doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: number, R: number, photos: PhotoBytes,
+): void {
+  const env = t.millEnvironment
+  if (doc.y > doc.page.margins.top + 60) doc.addPage()
+  doc.roundedRect(L, doc.y, W, 26, 4).fill(TEAL)
+  doc.fillColor('#fff').font('Helvetica-Bold').fontSize(13)
+    .text('Mill Environment During Production', L + 10, doc.y + 7, { width: W - 20 })
+  doc.fillColor(INK).font('Helvetica')
+  doc.y += 34
+
+  if (!env.window) {
+    note(doc, 'Production window not available — this job has no started tasks.', L, W)
+    return
+  }
+  doc.font('Helvetica').fontSize(8).fillColor(MUTED)
+  doc.text(`Production window: ${dt(env.window.from)} → ${dt(env.window.to)}  (first task started → last task completed)`,
+    L, doc.y, { width: W })
+  doc.fillColor(INK)
+  doc.y += 14
+
+  for (const type of ['maintenance', 'hygiene', 'pest'] as const) {
+    const during = env.inWindow.filter(e => e.type === type)
+    const before = env.prior.filter(e => e.type === type)
+    if (!during.length && !before.length) continue
+
+    subHeader(doc, COMPLIANCE_HEADINGS[type], L, W, R)
+    before.forEach(e => complianceCard(doc, e, true, L, W, R, photos))
+    during.forEach(e => complianceCard(doc, e, false, L, W, R, photos))
+  }
+
+  if (!env.inWindow.length && !env.prior.length) {
+    note(doc, 'No compliance activity recorded in or before this production window.', L, W)
+  }
+}
+
+function complianceCard(
+  doc: PDFKit.PDFDocument, e: any, isPrior: boolean, L: number, W: number, R: number, photos: PhotoBytes,
+): void {
+  const who = e.performedByName || e.externalPerformer || null
+  const when = isPrior
+    ? `Prior to production — ${dt(e.performedAt)}, ${e.daysBeforeWindow} day(s) before this batch`
+    : dt(e.performedAt)
+  qcCard(doc, {
+    title: e.target || COMPLIANCE_HEADINGS[e.type] || pretty(e.type),
+    status: e.result === 'fail' ? { text: 'FAIL', color: RED } : { text: 'PASS', color: GREEN },
+    lines: [
+      when,
+      ...(who ? [`By ${who}`] : []),
+      ...(e.notes ? [e.notes] : []),
+    ],
+    readings: [],
+  }, L, W, R)
+  photoGrid(doc, e.photos.map((p: { url: string }) => ({ url: p.url, tag: 'other' })), photos, L, W,
+    isPrior ? 'Photos (prior to production)' : 'Photos', false)
+}
+
 // ── evidence photos ───────────────────────────────────────────────────────────────────────────────
 // Embedded contact sheet under a QC card: each thumbnail captioned with the reading it evidences, so
 // an auditor reading the PDF offline can see which picture backs which number. Photos whose bytes
@@ -255,7 +322,7 @@ const THUMB = 184, THUMB_GAP = 10, CAPTION_H = 11
 
 function photoGrid(
   doc: PDFKit.PDFDocument, list: { url: string; tag: string }[], bytes: PhotoBytes,
-  L: number, W: number, label = 'Inspection photos',
+  L: number, W: number, label = 'Inspection photos', showCaptions = true,
 ): void {
   if (!list.length) return
   const available = list.filter(p => bytes.has(p.url))
@@ -279,10 +346,14 @@ function photoGrid(
         doc.image(bytes.get(p.url)!, x, top, { fit: [THUMB, THUMB], align: 'center', valign: 'center' })
       } catch { /* undecodable — leave the slot blank */ }
       doc.roundedRect(x, top, THUMB, THUMB, 3).lineWidth(0.5).strokeColor(LINE).stroke()
-      doc.font('Helvetica').fontSize(7).fillColor(MUTED)
-        .text(INSPECTION_PHOTO_TAG_LABELS[p.tag] ?? 'Other', x, top + THUMB + 2, { width: THUMB, align: 'center' })
+      // Captions name the reading a photo evidences. Suppressed where tags carry no meaning (e.g.
+      // compliance photos), so the grid isn't a row of identical "Other" labels.
+      if (showCaptions) {
+        doc.font('Helvetica').fontSize(7).fillColor(MUTED)
+          .text(INSPECTION_PHOTO_TAG_LABELS[p.tag] ?? 'Other', x, top + THUMB + 2, { width: THUMB, align: 'center' })
+      }
     })
-    doc.y = top + THUMB + CAPTION_H + 6
+    doc.y = top + THUMB + (showCaptions ? CAPTION_H : 0) + 6
   }
 
   if (missing > 0) {

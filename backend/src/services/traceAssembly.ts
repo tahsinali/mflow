@@ -10,6 +10,7 @@ import GrainLot from '../models/GrainLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import SystemFlag from '../models/SystemFlag'
+import { millEnvironmentForJob, type MillEnvironment } from './complianceContext'
 import StockFlag from '../models/StockFlag'
 import Organization from '../models/Organization'
 
@@ -55,6 +56,8 @@ export interface TraceResult {
   dispatch: any | null
   flourDrawnFrom: TraceFlourDrawnFrom[]
   flourDrawnBy: TraceFlourDrawnBy[]
+  /** State of the mill during production — compliance activity overlapping the job's task window. */
+  millEnvironment: MillEnvironment
 }
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -156,6 +159,10 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     units: line?.dispatchedUnits, cartons: line?.dispatchedCartons, weightKg: line?.dispatchedWeightKg,
   } : null
 
+  // Mill environment during production. Depends only on the job's own task timestamps, so it is
+  // independent of everything above and safe to fetch here.
+  const millEnvironment = await millEnvironmentForJob(orgId, String(jobId))
+
   const company = org?.company ?? {}
   return {
     company: { legalName: company.legalName ?? org?.name, gstin: company.gstin, logoData: company.logo?.data },
@@ -174,5 +181,6 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     flourDrawnBy: (drawnByRows as any[]).map(r => ({
       subLotId: String(r.subLotId), consumingJobId: String(r.consumingJobId), variety: r.variety, kg: r.kg, reason: r.reason,
     })),
+    millEnvironment,
   }
 }

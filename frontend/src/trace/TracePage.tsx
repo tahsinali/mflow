@@ -30,9 +30,67 @@ interface Trace {
   materialUsage: any[]
   flags: { system: any[]; stockVariety: any[] }
   dispatch: any | null
+  millEnvironment?: MillEnvironment
+}
+
+interface ComplianceEntry {
+  type: 'maintenance' | 'hygiene' | 'pest'
+  performedAt: string
+  target: string
+  result: 'ok' | 'fail'
+  performedByName: string
+  externalPerformer: string
+  notes: string
+  photos: { url: string }[]
+  daysBeforeWindow?: number
+}
+interface MillEnvironment {
+  window: { from: string; to: string } | null
+  inWindow: ComplianceEntry[]
+  prior: ComplianceEntry[]
+}
+
+const COMPLIANCE_LABEL: Record<string, string> = {
+  maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest control',
 }
 
 const pretty = (s: unknown) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+
+function ComplianceRow({ entry, prior = false }: { entry: ComplianceEntry; prior?: boolean }) {
+  const who = entry.performedByName || entry.externalPerformer
+  return (
+    <div className={`rounded-lg px-2.5 py-2 mb-1.5 last:mb-0 ${
+      prior ? 'border border-dashed border-gray-300 bg-gray-50' : 'border border-gray-200 bg-white'
+    }`}>
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+          entry.result === 'fail' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
+        }`}>{entry.result === 'fail' ? 'FAIL' : 'PASS'}</span>
+        {entry.target && <span className="text-sm font-medium text-gray-800">{entry.target}</span>}
+        {prior && (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">
+            Prior · {entry.daysBeforeWindow}d before
+          </span>
+        )}
+      </div>
+      <p className="text-[11px] text-gray-500 mt-0.5">
+        {formatDateTime(entry.performedAt)}{who ? ` · ${who}` : ''}
+      </p>
+      {entry.notes && <p className="text-[11px] text-gray-600 mt-0.5">{entry.notes}</p>}
+      {!!entry.photos.length && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {entry.photos.map(p => (
+            <a key={p.url} href={p.url} target="_blank" rel="noreferrer">
+              <img src={p.url} alt="" loading="lazy"
+                className="size-22 rounded-lg border border-gray-200 object-cover"
+                onError={ev => { (ev.currentTarget as HTMLImageElement).style.display = 'none' }} />
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function Card({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
   return (
@@ -248,6 +306,39 @@ export default function TracePage() {
               })}
             </div>
           </Card>
+
+          {/* Mill environment — compliance activity overlapping the production window. Prior-context
+              rows are drawn dashed so they're never mistaken for activity during the batch. */}
+          {trace.millEnvironment && (
+            <Card title="Mill environment during production"
+              count={trace.millEnvironment.inWindow.length}>
+              {!trace.millEnvironment.window ? (
+                <p className="text-sm text-gray-400">Production window not available — no started tasks.</p>
+              ) : (
+                <>
+                  <p className="text-[11px] text-gray-500 mb-2">
+                    {formatDateTime(trace.millEnvironment.window.from)} → {formatDateTime(trace.millEnvironment.window.to)}
+                    <span className="text-gray-400"> · first task started → last task completed</span>
+                  </p>
+                  {(['maintenance', 'hygiene', 'pest'] as const).map(type => {
+                    const during = trace.millEnvironment!.inWindow.filter(e => e.type === type)
+                    const before = trace.millEnvironment!.prior.filter(e => e.type === type)
+                    if (!during.length && !before.length) return null
+                    return (
+                      <div key={type} className="mb-3 last:mb-0">
+                        <p className="text-[11px] font-semibold text-gray-600 mb-1">{COMPLIANCE_LABEL[type]}</p>
+                        {before.map((e, i) => <ComplianceRow key={`p${i}`} entry={e} prior />)}
+                        {during.map((e, i) => <ComplianceRow key={`d${i}`} entry={e} />)}
+                      </div>
+                    )
+                  })}
+                  {!trace.millEnvironment.inWindow.length && !trace.millEnvironment.prior.length && (
+                    <p className="text-sm text-gray-400">No compliance activity recorded in or before this window.</p>
+                  )}
+                </>
+              )}
+            </Card>
+          )}
 
           {/* Step-by-step timeline */}
           <Card title="Process timeline" count={timeline.length}>
