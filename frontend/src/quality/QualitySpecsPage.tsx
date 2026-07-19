@@ -198,9 +198,11 @@ export default function QualitySpecsPage() {
         </table>
         {needsReviewCount > 0 && (
           <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-2 text-xs text-amber-800">
-            {needsReviewCount} limit{needsReviewCount === 1 ? '' : 's'} were copied and are <b>not applied</b> to
-            inspections. Check each against your spec sheet and save it — those parameters currently
-            read as “no spec”.
+            {needsReviewCount === 1
+              ? <>1 limit was copied and is <b>not applied</b> to inspections. Check it against your
+                spec sheet and save it — that parameter currently reads as “no spec”.</>
+              : <>{needsReviewCount} limits were copied and are <b>not applied</b> to inspections. Check
+                each against your spec sheet and save it — those parameters currently read as “no spec”.</>}
           </div>
         )}
       </div>
