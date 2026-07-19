@@ -3,7 +3,7 @@ import { connectDB } from './db'
 import ComplianceLog from './models/ComplianceLog'
 import Task from './models/Task'
 import ProductionJob from './models/ProductionJob'
-import { millEnvironmentForJob, productionWindow } from './services/complianceContext'
+import { millEnvironmentForJob, productionWindow, type ComplianceType } from './services/complianceContext'
 import { makeOrg } from './test/http'
 
 // Mill environment in the trace report: every compliance log inside the job's production window
@@ -29,7 +29,7 @@ async function makeJob(taskTimes: { startedAt?: Date; completedAt?: Date }[]) {
   return job
 }
 
-const log = (type: string, iso: string, extra: Record<string, unknown> = {}) =>
+const log = (type: ComplianceType, iso: string, extra: Record<string, unknown> = {}) =>
   ComplianceLog.create({
     orgId, type, performedAt: at(iso), target: `${type} target`, result: 'ok',
     createdBy: 'test', ...extra,
