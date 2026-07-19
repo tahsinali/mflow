@@ -181,14 +181,17 @@ A browsing interface, not an auto-rotating display. It follows the sales-order c
 Review page (`dailyreview/sections/ProductionProgress.tsx:424`): a horizontally scrollable chip strip
 with prev/next arrows, the active chip auto-centred via `scrollIntoView`, and a detail panel below.
 
-**Chips** = recent batches with quality activity, newest first, plus an "All" chip. **Panel** = that
-batch's complete quality record in one place: readings against their specs (in/out), the QC verdicts,
-any overrides and their justifications, quality flags and how they resolved, and the compliance
-context for the production window.
+**Chips = sales orders**, plus an "All" chip — the same axis as the Daily Review carousel, so the two
+pages read the same way. The purpose is to see the whole order book through a quality lens: what we
+have orders for, and where each stands on quality.
 
-> **Confirm at review:** the carousel browses *by batch*, mirroring the SO carousel's one-chip-per-order
-> shape. The alternative reading — chips as categories (Activities / Data / Results / Alarms) — was
-> not chosen, because per-batch is what an auditor, a client query, and a recall all key on.
+**Panel** = that SO's quality state, with its **batches nested inside**. Per batch: readings against
+their specs (in/out), QC verdicts, overrides and their justifications, quality flags and how they
+resolved, and the compliance context for its production window. The SO header carries the roll-up —
+batches complete, any out of spec, anything held.
+
+An SO with several jobs (including makeup children) shows them all; batch is the unit of quality
+evidence, SO is the unit of browsing.
 
 **Targeted refactor:** the existing carousel is ~70 lines of inline-styled JSX bound to Daily Review's
 own CSS variables (`--dr-card`, `--dr-line`, in `dailyreview/theme.css`). Rather than copy it, extract
@@ -235,11 +238,33 @@ produced. Nothing in MFlow answers this today, and it is exactly what an auditor
    days before production started" rather than an empty section. It is labelled distinctly as prior
    context, not as activity during the batch.
 
-**Photos included**, reusing this morning's PDF image pipeline — `services/tracePhotos.ts` fetches the
-bytes up front and `photoGrid` in `services/tracePdf.ts` renders the contact sheet. `ComplianceLog`
-already stores photos as `{ url, uploadedAt, by }` (`models/ComplianceLog.ts:8`). The existing
-per-report photo ceiling in `tracePhotos.ts` (`MAX_PHOTOS = 40`) must be raised or made per-section,
-or compliance photos will silently displace inspection photos on a busy batch.
+**Photos included**, reusing the PDF image pipeline — `services/tracePhotos.ts` fetches the bytes up
+front and `photoGrid` in `services/tracePdf.ts` renders the contact sheet. `ComplianceLog` already
+stores photos as `{ url, uploadedAt, by }` (`models/ComplianceLog.ts:8`).
+
+### Removing the photo ceiling (prerequisite)
+
+`MAX_PHOTOS = 40` in `tracePhotos.ts` cannot simply be deleted. Photos are fetched in parallel and
+**every buffer is held in memory simultaneously** before rendering, at up to `MAX_BYTES = 4MB` each.
+The Cloud Run container is **512Mi** (verified 2026-07-19). Forty photos is ~160MB worst case —
+already tight beside Node, Mongoose and the PDF buffer. Beyond that the container OOMs, and a Cloud
+Run OOM kills every in-flight request on that instance, not just the report.
+
+The waste is that full-resolution phone JPEGs are embedded and then drawn into a **92pt square**
+(`THUMB`). Fix the cause:
+
+1. **Downscale at fetch** — resize to ~300px on the long edge before embedding (`sharp`). ~20KB per
+   photo instead of ~4MB; 200 photos ≈ 4MB total. Also shrinks the PDF from potentially 100MB+ to
+   single-digit MB, which matters because an audit report has to be emailable and openable on a phone.
+2. **Then** raise `MAX_PHOTOS` to a high sanity bound (not zero — an unbounded loop should still not
+   be able to hang a request), and drop `MAX_BYTES` to match the new pipeline.
+3. **Bump Cloud Run to 1Gi** as cheap insurance.
+
+Only after that is the compliance section's "no cap" requirement actually safe.
+
+**Known, not fixed here:** photos are re-fetched from Storage on every render, so a large report means
+that many HTTPS round-trips per download. Acceptable at current volumes; revisit with a cache if
+report generation becomes slow.
 
 **Failed compliance logs are shown, not hidden.** `compliance_fail` is classified quality + external
 in the taxonomy, consistent with clients seeing quality events and their resolutions.
@@ -261,7 +286,8 @@ the conformance and override panels are empty without it.
 
 **Phase C — mill environment in the trace report.** *Independent of A and B* — it needs only
 `ComplianceLog` and the job's task timestamps, both of which exist today. It can ship first, or in
-parallel, if the trace report matters more urgently than the dashboard.
+parallel, if the trace report matters more urgently than the dashboard. Its first step is the photo
+downscaling work above, which is a prerequisite, not an optimisation.
 
 ## Rollout
 
