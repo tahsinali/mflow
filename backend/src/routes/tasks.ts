@@ -13,6 +13,10 @@ import { recordCompletionVariance } from '../services/completionVariance'
 // reconciled against target on completion (under/over variance alarm).
 const MATERIAL_GATED = new Set(['packer_fill_pouches', 'packer_code_all_pouches'])
 
+// Max length of the mandatory sensory-notes field on the Intermediate Goods Quality Check.
+// Mirrors SENSORY_NOTES_MAX in frontend/src/tasks/forms/MoistureForm.tsx.
+const SENSORY_NOTES_MAX = 400
+
 const router = Router()
 
 // Dispatch (legacy dispatcher_dispatch task) is handled by supervisors + managers — the dispatcher
@@ -237,6 +241,13 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
       if (!(((u?.skills as string[] | undefined) ?? []).includes('machine_fill'))) {
         return res.status(403).json({ error: 'machine_skill_required' })
       }
+    }
+    // Intermediate Goods Quality Check: sensory notes are mandatory HACCP evidence (they print on the
+    // traceability report), so the client-side "required" is re-checked here. Capped at 400 chars.
+    if (task.get('taskType') === 'qm_flour_moisture_test') {
+      const sn = String(req.body?.completionData?.sensoryNotes ?? '').trim()
+      if (!sn) return res.status(400).json({ error: 'sensory_notes_required' })
+      if (sn.length > SENSORY_NOTES_MAX) return res.status(400).json({ error: 'sensory_notes_too_long' })
     }
     // Material capacity gate: a gated packing task with zero capacity and units still owed cannot be
     // completed (the "0 of N" block). Derived live from stock; a stocked task passes straight through.

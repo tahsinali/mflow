@@ -236,6 +236,7 @@ export default function TracePage() {
                           </span>
                         </Row>
                       )}
+                      {s.completionData?.sensoryNotes && <Row label="Sensory notes">{s.completionData.sensoryNotes}</Row>}
                       {s.notes && <Row label="Note">{s.notes}</Row>}
                     </dl>
                   </li>

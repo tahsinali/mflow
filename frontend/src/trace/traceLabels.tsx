@@ -66,6 +66,8 @@ const READING_LABELS: Record<string, { label: string; unit?: string }> = {
 
 // Drop internal plumbing from logged readings: ids, references, photos, raw timestamps, nested blobs.
 const isInternalKey = (k: string) => /(^_)|(id$)|(uid$)|(by$)|(at$)|photo|url|signature/i.test(k)
+// Free-text fields rendered as their own labelled row, not squeezed into a reading chip.
+const PROSE_KEYS = new Set(['sensoryNotes'])
 const looksLikeObjectId = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{24}$/i.test(v)
 
 export interface Reading { label: string; value: string }
@@ -76,7 +78,7 @@ export function readingsFrom(data: Record<string, unknown> | undefined | null): 
   const out: Reading[] = []
   for (const [k, v] of Object.entries(data)) {
     if (v === null || v === undefined || v === '') continue
-    if (isInternalKey(k) || looksLikeObjectId(v)) continue
+    if (isInternalKey(k) || looksLikeObjectId(v) || PROSE_KEYS.has(k)) continue
     if (typeof v === 'object') continue // skip nested blobs — not reader-friendly
     const meta = READING_LABELS[k]
     const label = meta?.label ?? titleCase(k)

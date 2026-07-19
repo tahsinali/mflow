@@ -31,13 +31,15 @@ const READING_LABELS: Record<string, { label: string; unit?: string }> = {
 }
 const isInternalKey = (k: string) => /(^_)|(id$)|(uid$)|(by$)|(at$)|photo|url|signature/i.test(k)
 const looksLikeObjectId = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{24}$/i.test(v)
+// Free-text fields printed as their own wrapped line, not crammed into the one-row readings strip.
+const PROSE_KEYS = new Set(['sensoryNotes'])
 interface Reading { label: string; value: string }
 function readingsFrom(data: Record<string, unknown> | undefined | null): Reading[] {
   if (!data) return []
   const out: Reading[] = []
   for (const [k, v] of Object.entries(data)) {
     if (v === null || v === undefined || v === '') continue
-    if (isInternalKey(k) || looksLikeObjectId(v) || typeof v === 'object') continue
+    if (isInternalKey(k) || looksLikeObjectId(v) || PROSE_KEYS.has(k) || typeof v === 'object') continue
     const meta = READING_LABELS[k]
     out.push({ label: meta?.label ?? titleCase(k), value: typeof v === 'boolean' ? (v ? 'Yes' : 'No') : `${v}${meta?.unit ?? ''}` })
   }
@@ -245,6 +247,7 @@ function qcStepCard(doc: PDFKit.PDFDocument, s: any, L: number, W: number, R: nu
     lines: [
       `Performed by ${pretty(s.roleRequired)}${s.assignedToName ? ` · ${s.assignedToName}` : ''}`,
       `${s.startedAt ? `Started ${dt(s.startedAt)}` : ''}${s.completedAt ? `${s.startedAt ? ' · ' : ''}Completed ${dt(s.completedAt)}` : ''}` || PH,
+      ...(s.completionData?.sensoryNotes ? [`Sensory notes: ${s.completionData.sensoryNotes}`] : []),
       ...(s.notes ? [`Note: ${s.notes}`] : []),
     ].filter(Boolean),
     readings: readingsFrom(s.completionData),
@@ -268,8 +271,14 @@ function qcCard(doc: PDFKit.PDFDocument, r: {
 }, L: number, W: number, R: number): void {
   const pad = 8
   const lineH = 11
+  const textW = W - pad * 2
   const readingsRows = r.readings.length ? 1 : 0
-  const bodyH = pad + 13 + r.lines.length * lineH + (readingsRows ? 16 : 0) + pad
+  // Measure each line at its render font — free-text lines (e.g. sensory notes, up to 400 chars) wrap
+  // to several rows, and a fixed lineH per entry would spill the text out of the card border.
+  doc.font('Helvetica').fontSize(8)
+  const lineHeights = r.lines.map(ln => Math.max(lineH, doc.heightOfString(ln, { width: textW }) + 2))
+  const linesH = lineHeights.reduce((a, b) => a + b, 0)
+  const bodyH = pad + 13 + linesH + (readingsRows ? 16 : 0) + pad
   ensure(doc, bodyH + 6)
   const top = doc.y
   doc.roundedRect(L, top, W, bodyH, 4).lineWidth(0.6).fillAndStroke('#fff', LINE)
@@ -278,11 +287,11 @@ function qcCard(doc: PDFKit.PDFDocument, r: {
   if (r.status) chip(doc, r.status.text, r.status.color, L + W - pad, top + pad - 1)
   let y = top + pad + 14
   doc.font('Helvetica').fontSize(8).fillColor('#374151')
-  for (const ln of r.lines) { doc.text(ln, L + pad, y, { width: W - pad * 2 }); y += lineH }
+  r.lines.forEach((ln, i) => { doc.text(ln, L + pad, y, { width: textW }); y += lineHeights[i] })
   if (r.readings.length) {
     const txt = r.readings.map(x => `${x.label}: ${x.value}`).join('     ')
-    doc.roundedRect(L + pad, y, W - pad * 2, 13, 3).fill(SOFT)
-    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(txt, L + pad + 5, y + 3, { width: W - pad * 2 - 10 })
+    doc.roundedRect(L + pad, y, textW, 13, 3).fill(SOFT)
+    doc.fillColor(INK).font('Helvetica-Bold').fontSize(8).text(txt, L + pad + 5, y + 3, { width: textW - 10 })
   }
   doc.fillColor(INK).font('Helvetica')
   doc.y = top + bodyH + 6
