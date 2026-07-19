@@ -15,6 +15,7 @@ import {
   Layers,
   Settings,
   ScanSearch,
+  Activity,
   FlaskConical,
   SlidersHorizontal,
   Search,
@@ -107,7 +108,6 @@ export const NAV: NavSectionDef[] = [
         ],
       },
       { label: 'Review Discrepancies', path: '/dispatch/discrepancies', icon: AlertTriangle, roles: MGRS },
-      { label: 'Review Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
       { label: 'Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: ['plant_manager', 'ops_manager'] },
     ],
   },
@@ -167,7 +167,9 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Quality',
     entries: [
+      { label: 'Quality Dashboard', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
+      { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
       { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       { label: 'Traceability', path: '/trace', icon: ScanSearch, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
     ],

@@ -115,7 +115,9 @@ export async function orderQuality(orgId: string, since: Date): Promise<OrderVie
   // an untraceable batch is exactly the kind of thing this page should surface.
   const byOrder = new Map<string, OrderView>()
   for (const job of jobs) {
-    const code = String(job.poNumber ?? '').trim() || `(no order) ${job.shortId ?? job._id}`
+    // Jobs with no order number still deserve a readable bucket — an ObjectId tells nobody anything.
+    const code = String(job.poNumber ?? '').trim()
+      || `(no order) ${job.batchCode || job.shortId || job.product || 'batch'}`
     const entry: OrderView = byOrder.get(code) ?? {
       soCode: code, clientName: job.clientName ?? '—', product: job.product, batches: [],
       outOfSpecBatches: 0, heldBatches: 0,

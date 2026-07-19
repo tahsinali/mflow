@@ -49,6 +49,7 @@ import ChallanDetailPage from './challans/ChallanDetailPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import DispatchHistoryPage from './challans/DispatchHistoryPage'
 import TracePage from './trace/TracePage'
+import QualityDashboardPage from './quality/QualityDashboardPage'
 import QualitySpecsPage from './quality/QualitySpecsPage'
 import LabReportsPage from './quality/LabReportsPage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
@@ -82,7 +83,7 @@ export default function App() {
             <Route path="/tasks/all" element={<AllTasksPage />} />
             {/* Empty role landings → redirect to each role's best existing page. */}
             <Route path="/ops" element={<Navigate to="/po/monitor" replace />} />
-            <Route path="/quality" element={<Navigate to="/quality/specs" replace />} />
+            <Route path="/quality" element={<QualityDashboardPage />} />
             <Route path="/quality/specs" element={<QualitySpecsPage />} />
             <Route path="/quality/lab-reports" element={<LabReportsPage />} />
             <Route path="/supervisor" element={<Navigate to="/tasks" replace />} />
