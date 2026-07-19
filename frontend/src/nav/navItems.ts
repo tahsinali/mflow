@@ -15,6 +15,7 @@ import {
   Layers,
   Settings,
   ScanSearch,
+  SlidersHorizontal,
   Search,
   Bell,
   Users,
@@ -165,6 +166,7 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Quality',
     entries: [
+      { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
       { label: 'Traceability', path: '/trace', icon: ScanSearch, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
     ],
   },
