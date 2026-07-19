@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { assembleTrace } from '../services/traceAssembly'
 import { streamTracePdf } from '../services/tracePdf'
+import { fetchTracePhotos } from '../services/tracePhotos'
 
 const router = Router()
 const TRACE_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor']
@@ -21,7 +22,9 @@ router.get('/:code/pdf', requireAuth, async (req, res) => {
   try {
     const trace = await assembleTrace(res.locals.orgId, String(req.params.code))
     if (!trace) return res.status(404).json({ error: 'not_found' })
-    streamTracePdf(res, trace)
+    // Evidence photos are fetched before rendering — pdfkit needs the bytes and the renderer is sync.
+    const photos = await fetchTracePhotos(trace)
+    streamTracePdf(res, trace, photos)
   } catch (err) {
     console.error('[trace pdf]', err)
     if (!res.headersSent) res.status(500).json({ error: 'trace_pdf_failed' })

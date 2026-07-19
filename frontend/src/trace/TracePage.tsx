@@ -6,8 +6,12 @@ import {
   STAGES, stageById, stageForTask, taskLabel, roleLabel, readingsFrom,
   formatDuration, formatWhen, formatDateTime, formatDate, statusChip, type StageId,
 } from './traceLabels'
+import { InspectionPhotoGallery } from '../photos/InspectionPhotos'
 
-interface GrainLot { lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: string | null }
+interface GrainLot {
+  lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: string | null
+  inspection?: { inspectedByName: string | null; photos: { url: string; tag: string }[] } | null
+}
 interface WhiteLabelSource { batchCode: string | null; vendorName: string | null; receivedAt: string | null; units: number }
 interface Trace {
   company: { legalName?: string; gstin?: string }
@@ -151,6 +155,11 @@ export default function TracePage() {
                           {[l.vendorName, l.receivedAt ? `received ${formatDate(l.receivedAt)}` : null, l.supplierBatchRef ? `supplier ref ${l.supplierBatchRef}` : null].filter(Boolean).join(' · ')}
                         </span>
                       )}
+                      {!!l.inspection?.photos?.length && (
+                        <div className="mt-1">
+                          <InspectionPhotoGallery photos={l.inspection.photos} disabled />
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -237,6 +246,13 @@ export default function TracePage() {
                         </Row>
                       )}
                       {s.completionData?.sensoryNotes && <Row label="Sensory notes">{s.completionData.sensoryNotes}</Row>}
+                      {Array.isArray(s.completionData?.inspectionPhotos) && s.completionData.inspectionPhotos.length > 0 && (
+                        <Row label="Photos">
+                          <InspectionPhotoGallery photos={s.completionData.inspectionPhotos.map((p: any) => ({
+                            url: String(p?.url ?? p ?? ''), tag: String(p?.tag ?? 'other'),
+                          })).filter((p: { url: string }) => p.url)} disabled />
+                        </Row>
+                      )}
                       {s.notes && <Row label="Note">{s.notes}</Row>}
                     </dl>
                   </li>

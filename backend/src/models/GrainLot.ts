@@ -16,7 +16,10 @@ const GrainLotSchema = new mongoose.Schema({
     moisture: { type: Number },
     foreignMatter: { type: Number },
     result: { type: String, enum: ['pass', 'hold'], default: 'pass' },
-    photoPath: { type: String },                    // M4 upload widget lands later; field only for now
+    // Evidence photos, each tagged with the reading it backs (see services/photos.ts). Storage
+    // download URLs only — the bytes live in Firebase under inspections/{orgId}/.
+    photos: { type: [{ url: { type: String, required: true }, tag: { type: String } }], default: undefined },
+    photoPath: { type: String },                    // legacy single-photo field: never written, read-only for old lots
     notes: { type: String },                        // inspector free-text (e.g. reject reason)
   },
   // HACCP incoming-goods inspection trail: who cleared/rejected this lot and when. Grain lands

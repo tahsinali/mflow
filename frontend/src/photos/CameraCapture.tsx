@@ -5,7 +5,10 @@ import { useEffect, useRef, useState } from 'react'
 // the same upload path as a file chosen from disk. Degrades gracefully: if the camera can't be opened
 // (no device / permission denied / insecure context), it surfaces a message and the caller's
 // "Choose file" input remains the fallback.
-export default function CameraCapture({ onCapture, disabled }: { onCapture: (f: File) => void; disabled?: boolean }) {
+export default function CameraCapture(
+  { onCapture, disabled, namePrefix = 'photo', label = '📷 Take photo' }:
+  { onCapture: (f: File) => void; disabled?: boolean; namePrefix?: string; label?: string },
+) {
   const [open, setOpen] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -48,7 +51,7 @@ export default function CameraCapture({ onCapture, disabled }: { onCapture: (f: 
     canvas.height = v.videoHeight
     canvas.getContext('2d')?.drawImage(v, 0, 0)
     canvas.toBlob(blob => {
-      if (blob) onCapture(new File([blob], `receipt-${Date.now()}.jpg`, { type: 'image/jpeg' }))
+      if (blob) onCapture(new File([blob], `${namePrefix}-${Date.now()}.jpg`, { type: 'image/jpeg' }))
       close()
     }, 'image/jpeg', 0.9)
   }
@@ -57,7 +60,7 @@ export default function CameraCapture({ onCapture, disabled }: { onCapture: (f: 
     <>
       <button type="button" onClick={start} disabled={disabled}
         className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-40">
-        📷 Take photo
+        {label}
       </button>
       {err && <p className="text-[11px] text-red-600">{err}</p>}
       {open && (

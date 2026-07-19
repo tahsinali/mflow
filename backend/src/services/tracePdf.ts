@@ -1,6 +1,8 @@
 import PDFDocument from 'pdfkit'
 import type { Response } from 'express'
 import type { TraceResult } from './traceAssembly'
+import type { PhotoBytes } from './tracePhotos'
+import { INSPECTION_PHOTO_TAG_LABELS } from './photos'
 
 // Render a batch traceability report PDF. Styled to echo the on-screen Trace page (clean carded
 // sections, coloured status chips, aligned key/value rows). Same assembled data as the web view, so
@@ -46,7 +48,7 @@ function readingsFrom(data: Record<string, unknown> | undefined | null): Reading
   return out
 }
 
-export function streamTracePdf(res: Response, t: TraceResult): void {
+export function streamTracePdf(res: Response, t: TraceResult, photos: PhotoBytes = new Map()): void {
   const job = t.job
   const code = job.batchCode || job.shortId || 'batch'
   const doc = new PDFDocument({ size: 'A4', margin: 40 })
@@ -179,7 +181,7 @@ export function streamTracePdf(res: Response, t: TraceResult): void {
   }
 
   // ── Quality Control Records (dedicated page) ────────────────────────────────────
-  qcRecordsPage(doc, t, L, W, R)
+  qcRecordsPage(doc, t, L, W, R, photos)
 
   doc.moveDown(1).fontSize(7).font('Helvetica-Oblique').fillColor(MUTED)
     .text('Electronically generated traceability report — reflects the recorded chain of custody and quality checks for this batch.', L, doc.y, { width: W })
@@ -189,7 +191,7 @@ export function streamTracePdf(res: Response, t: TraceResult): void {
 }
 
 // ── Quality Control Records: grain inspection · intermediate-goods QC · quality gate ──
-function qcRecordsPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: number, R: number): void {
+function qcRecordsPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: number, R: number, photos: PhotoBytes): void {
   // Start the QC records on a fresh page — but not if we're already near the top of one (avoids a
   // near-blank page when the previous section just spilled a line over).
   if (doc.y > doc.page.margins.top + 60) doc.addPage()
@@ -222,8 +224,12 @@ function qcRecordsPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: nu
         ...(ins.foreignMatter != null ? [{ label: 'Foreign matter', value: `${ins.foreignMatter}%` }] : []),
       ],
     }, L, W, R)
+    photoGrid(doc, ins.photos ?? [], photos, L, W, `Lot ${D(g.lotId)} — inspection photos`)
   })
-  byType(/qm_grain_inspection|qm_incoming_goods_check/).forEach(s => qcStepCard(doc, s, L, W, R))
+  byType(/qm_grain_inspection|qm_incoming_goods_check/).forEach(s => {
+    qcStepCard(doc, s, L, W, R)
+    photoGrid(doc, stepPhotos(s), photos, L, W)
+  })
 
   // 2) Intermediate goods quality check — qm_flour_moisture_test (the sieving-track moisture gate).
   subHeader(doc, 'Intermediate Goods Quality Check', L, W, R)
@@ -236,6 +242,62 @@ function qcRecordsPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: nu
   const gate = byType(/qm_qc_gate|qm_metal_detection|qm_final/)
   if (!gate.length) note(doc, 'No quality-gate check recorded for this batch.', L, W)
   gate.forEach(s => qcStepCard(doc, s, L, W, R))
+}
+
+// ── evidence photos ───────────────────────────────────────────────────────────────────────────────
+// Embedded contact sheet under a QC card: each thumbnail captioned with the reading it evidences, so
+// an auditor reading the PDF offline can see which picture backs which number. Photos whose bytes
+// couldn't be fetched (see tracePhotos.ts) are counted in a fallback line rather than silently lost.
+const THUMB = 92, THUMB_GAP = 8, CAPTION_H = 10
+
+function photoGrid(
+  doc: PDFKit.PDFDocument, list: { url: string; tag: string }[], bytes: PhotoBytes,
+  L: number, W: number, label = 'Inspection photos',
+): void {
+  if (!list.length) return
+  const available = list.filter(p => bytes.has(p.url))
+  const missing = list.length - available.length
+
+  doc.font('Helvetica-Bold').fontSize(8).fillColor(MUTED)
+  ensure(doc, 14)
+  doc.text(`${label} (${list.length})`, L + 8, doc.y, { width: W - 16 })
+  doc.y += 12
+
+  const perRow = Math.max(1, Math.floor((W - 16 + THUMB_GAP) / (THUMB + THUMB_GAP)))
+  for (let i = 0; i < available.length; i += perRow) {
+    const row = available.slice(i, i + perRow)
+    ensure(doc, THUMB + CAPTION_H + 6)
+    const top = doc.y
+    row.forEach((p, j) => {
+      const x = L + 8 + j * (THUMB + THUMB_GAP)
+      try {
+        // `fit` preserves aspect ratio inside the square; a corrupt/undecodable image is skipped
+        // rather than aborting the whole report.
+        doc.image(bytes.get(p.url)!, x, top, { fit: [THUMB, THUMB], align: 'center', valign: 'center' })
+      } catch { /* undecodable — leave the slot blank */ }
+      doc.roundedRect(x, top, THUMB, THUMB, 3).lineWidth(0.5).strokeColor(LINE).stroke()
+      doc.font('Helvetica').fontSize(7).fillColor(MUTED)
+        .text(INSPECTION_PHOTO_TAG_LABELS[p.tag] ?? 'Other', x, top + THUMB + 2, { width: THUMB, align: 'center' })
+    })
+    doc.y = top + THUMB + CAPTION_H + 6
+  }
+
+  if (missing > 0) {
+    doc.font('Helvetica-Oblique').fontSize(7.5).fillColor(MUTED)
+    ensure(doc, 12)
+    doc.text(`${missing} photo(s) could not be retrieved for this report — view them in MFlow.`, L + 8, doc.y, { width: W - 16 })
+    doc.y += 10
+  }
+  doc.font('Helvetica').fillColor(INK)
+}
+
+/** Tagged photos recorded on a task form (completionData.inspectionPhotos). */
+function stepPhotos(s: any): { url: string; tag: string }[] {
+  const raw = s?.completionData?.inspectionPhotos
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((p: any) => ({ url: String((typeof p === 'object' && p !== null ? p.url : p) ?? ''), tag: String(p?.tag ?? 'other') }))
+    .filter((p: { url: string }) => p.url)
 }
 
 // A QC card built from a timeline step (task).

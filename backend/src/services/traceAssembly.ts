@@ -24,7 +24,11 @@ export interface TraceCompany {
 export interface TraceGrainLot {
   lotId: string; kg: number; supplierBatchRef: string | null; vendorName: string | null; receivedAt: Date | null
   // HACCP incoming-goods inspection recorded on the physical lot before it was released for use.
-  inspection: { moisture: number | null; foreignMatter: number | null; result: string | null; inspectedByName: string | null; inspectedAt: Date | null } | null
+  inspection: {
+    moisture: number | null; foreignMatter: number | null; result: string | null
+    inspectedByName: string | null; inspectedAt: Date | null
+    photos: { url: string; tag: string }[]   // tagged evidence, embedded into the trace PDF
+  } | null
 }
 export interface TraceWhiteLabelSource {
   batchCode: string | null; vendorName: string | null; receivedAt: Date | null; units: number
@@ -110,6 +114,9 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
         result: qc?.result ?? null,
         inspectedByName: m.inspectedByName ?? null,
         inspectedAt: m.inspectedAt ?? null,
+        photos: Array.isArray(qc?.photos)
+          ? (qc.photos as any[]).map(p => ({ url: String(p?.url ?? ''), tag: String(p?.tag ?? 'other') })).filter(p => p.url)
+          : [],
       } : null,
     }
   })

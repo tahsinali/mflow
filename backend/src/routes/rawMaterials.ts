@@ -12,6 +12,7 @@ import ProductConfig from '../models/ProductConfig'
 import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
+import { parseInspectionPhotos } from '../services/photos'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
@@ -585,10 +586,15 @@ router.post('/lots/:id/quarantine', requireAuth, async (req, res) => {
   const decision = req.body?.decision
   if (decision !== 'release' && decision !== 'reject') return res.status(400).json({ error: 'invalid_value' })
   const qcBody = req.body?.qc ?? {}
+  // Photo evidence is mandatory on every disposition, release AND reject — a rejected lot is the one
+  // most likely to be argued about later (vendor claim, insurance), so it needs a picture too.
+  const photos = parseInspectionPhotos(qcBody.photos)
+  if (!photos.length) return res.status(400).json({ error: 'inspection_photo_required' })
   const qc = {
     moisture: qcBody.moisture != null && Number.isFinite(Number(qcBody.moisture)) ? Number(qcBody.moisture) : undefined,
     foreignMatter: qcBody.foreignMatter != null && Number.isFinite(Number(qcBody.foreignMatter)) ? Number(qcBody.foreignMatter) : undefined,
     notes: typeof qcBody.notes === 'string' ? qcBody.notes : undefined,
+    photos,
   }
   try {
     await disposeQuarantine({ orgId: res.locals.orgId, lotDocId: String(req.params.id), decision,

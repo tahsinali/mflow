@@ -10,8 +10,10 @@ export type LotStatus = 'open' | 'exhausted' | 'closed' | 'quarantined'
 export interface GrainLot {
   _id: string; lotId: string; materialName: string; varietyKey?: string | null; rawMaterialId: string
   qtyReceived: number; remaining: number; status: LotStatus
-  supplierBatchRef?: string; qc?: { moisture?: number; foreignMatter?: number; result: 'pass' | 'hold' }
+  supplierBatchRef?: string
+  qc?: { moisture?: number; foreignMatter?: number; result: 'pass' | 'hold'; photos?: { url: string; tag?: string }[] }
   receivedAt?: string; closedReason?: string
+  inspectedByName?: string; inspectedAt?: string
 }
 export interface Vendor { _id: string; name: string }
 
@@ -38,7 +40,10 @@ export const adjustLot = (lotId: string, delta: number, reason: string) =>
 // Material-level adjustment — works even when the material has no lot yet (seeds/corrects on-hand).
 export const adjustMaterial = (materialId: string, delta: number, reason: string) =>
   apiPost(`/raw-materials/${materialId}/adjust`, { delta, reason })
-export const disposeQuarantine = (id: string, decision: 'release' | 'reject', qc?: { moisture?: number; foreignMatter?: number; notes?: string }) =>
+export const disposeQuarantine = (
+  id: string, decision: 'release' | 'reject',
+  qc?: { moisture?: number; foreignMatter?: number; notes?: string; photos?: { url: string; tag: string }[] },
+) =>
   apiPost(`/raw-materials/lots/${id}/quarantine`, { decision, qc })
 
 export interface InvoiceLine {

@@ -10,6 +10,7 @@ import HelpButton from './HelpButton'
 import { fmtWeight } from '../lib/format'
 import { varietyStyle } from './varietyStyle'
 import type { Task, TaskAvailability } from './types'
+import { InspectionPhotoGallery } from '../photos/InspectionPhotos'
 
 // Batch-code action steps (post-release): the packer/QM need the released code + label details
 // (packing date, expiry, MRP) to apply to the sample, photograph for approval, then mass-code.
@@ -363,6 +364,15 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
               {task.completedAt && (
                 <p className="text-[11px] text-gray-500 mt-0.5">Completed {fmtDateTime(task.completedAt)}</p>
               )}
+              {/* Evidence photos recorded on this inspection, read-only. */}
+              {(() => {
+                const raw = (task.completionData as any)?.inspectionPhotos
+                if (!Array.isArray(raw) || !raw.length) return null
+                const list = raw
+                  .map((p: any) => ({ url: String((typeof p === 'object' && p !== null ? p.url : p) ?? ''), tag: String(p?.tag ?? 'other') }))
+                  .filter((p: { url: string }) => p.url)
+                return list.length ? <div className="mt-1.5"><InspectionPhotoGallery photos={list} disabled /></div> : null
+              })()}
               {/* Challan handoff shows on the last step (QC Gate), not the Pack card. */}
               {showChallanHandoff && (
                 <p className="text-[11px] font-medium text-blue-800 mt-1">→ Hand to supervisor for the Challan</p>

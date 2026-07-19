@@ -3,7 +3,7 @@ import { apiGet, apiPost, apiPatch, apiDelete, BASE_URL } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { auth } from '../firebase'
 import { uploadReceiptPhoto } from './receiptUpload'
-import CameraCapture from './CameraCapture'
+import CameraCapture from '../photos/CameraCapture'
 import type { Role } from '../auth/AuthContext'
 
 // Shared purchase-order workbench used by all four goods types (packing, raw, intermediate,

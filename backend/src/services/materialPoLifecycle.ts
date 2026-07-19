@@ -3,6 +3,7 @@ import MaterialPO from '../models/MaterialPO'
 import { hasRole } from '../middleware/auth'
 import { notifyPoEvent } from './email'
 import { upsertPayableCommittedForPo, cancelEntryForSource } from './accountEntries'
+import { parsePhotoUrls } from './photos'
 
 // Kind-agnostic PO lifecycle shared by all four goods types (packing, raw, intermediate, whitelabel)
 // so the approval / submit / reject / history rules can never drift between them. Line resolution
@@ -67,14 +68,8 @@ export function allLinesPriced(po: { get(k: string): unknown }): boolean {
 // captured on the floor and uploaded to Firebase Storage). Accepts `receiptPhotos: string[]` and/or a
 // single `receiptPhoto`. Only https URLs are kept (Firebase download URLs); capped to 10. Shared by
 // every kind's /receive route so the rule can never drift.
-const RECEIPT_URL_RE = /^https:\/\/.+/i
 export function parseReceiptPhotos(body: any): string[] {
-  const raw = body?.receiptPhotos ?? (body?.receiptPhoto != null ? [body.receiptPhoto] : [])
-  const arr = Array.isArray(raw) ? raw : []
-  return arr
-    .map((u: unknown) => String(u ?? '').trim())
-    .filter(u => u.length > 0 && u.length <= 1000 && RECEIPT_URL_RE.test(u))
-    .slice(0, 10)
+  return parsePhotoUrls(body?.receiptPhotos ?? body?.receiptPhoto, 10)
 }
 
 // Build the receipts[] subdocs to push onto a PO for one receive event (stamped with the receiver).

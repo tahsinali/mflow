@@ -8,6 +8,7 @@ import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask, evaluateBlend } from '../services/availability'
 import { recordCompletionVariance } from '../services/completionVariance'
+import { parseInspectionPhotos } from '../services/photos'
 
 // Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
 // reconciled against target on completion (under/over variance alarm).
@@ -248,6 +249,13 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
       const sn = String(req.body?.completionData?.sensoryNotes ?? '').trim()
       if (!sn) return res.status(400).json({ error: 'sensory_notes_required' })
       if (sn.length > SENSORY_NOTES_MAX) return res.status(400).json({ error: 'sensory_notes_too_long' })
+    }
+    // Grain inspection (and its outsourced twin): photo evidence is mandatory. Tagged per reading, so
+    // an auditor can see which picture backs which number. Re-checked here, not just in the form.
+    if (task.get('taskType') === 'qm_grain_inspection' || task.get('taskType') === 'qm_incoming_goods_check') {
+      if (!parseInspectionPhotos(req.body?.completionData?.inspectionPhotos).length) {
+        return res.status(400).json({ error: 'inspection_photo_required' })
+      }
     }
     // Material capacity gate: a gated packing task with zero capacity and units still owed cannot be
     // completed (the "0 of N" block). Derived live from stock; a stocked task passes straight through.

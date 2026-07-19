@@ -5,6 +5,9 @@ import { priorBag, priorNum, priorEnum } from './prior'
 import { getLots, getRawStock } from '../../rawmaterials/api'
 import type { GrainLot } from '../../rawmaterials/api'
 import { apiGet } from '../../api/client'
+import { useAuth } from '../../auth/AuthContext'
+import { ReadingPhotoButton, InspectionPhotoGallery } from '../../photos/InspectionPhotos'
+import { uploadInspectionPhoto, type InspectionPhoto } from '../../photos/inspectionTags'
 
 type Num = number | ''
 const NUM_KEYS = ['moisture', 'foreignMatter', 'broken', 'liveInsects', 'weevilled', 'admixture', 'discoloured', 'bulkDensity'] as const
@@ -65,6 +68,8 @@ function buildBlendRows(
 
 export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFormProps) {
   const prior = priorBag(task)
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
   const [v, setV] = useState<Record<string, Num>>(() =>
     Object.fromEntries(NUM_KEYS.map(k => [k, priorNum(prior, k)])) as Record<string, Num>)
   // Sensory/odour default to the clean/nominal case so the QM taps only the exceptions; the overall
@@ -74,6 +79,14 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const [sensory, setSensory] = useState<Record<string, boolean | null>>(() =>
     Object.fromEntries(SENSORY.map(([k]) => [k, typeof priorSensory[k] === 'boolean' ? priorSensory[k] as boolean : false])))
   const [result, setResult] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'result', ['pass', 'fail', 'not_tested'] as const) ?? 'not_tested')
+  // Tagged evidence photos. Uploaded as they're taken, so this holds settled Storage URLs; a reopened
+  // task restores what was already captured rather than making the QM shoot it all again.
+  const [photos, setPhotos] = useState<InspectionPhoto[]>(() => {
+    const raw = prior.inspectionPhotos
+    return Array.isArray(raw)
+      ? (raw as any[]).map(p => ({ url: String(p?.url ?? ''), tag: String(p?.tag ?? 'other') })).filter(p => p.url)
+      : []
+  })
   const set = (k: string) => (val: Num) => setV(prev => ({ ...prev, [k]: val }))
   const setSens = (k: string, val: boolean) => setSensory(prev => ({ ...prev, [k]: val }))
 
@@ -122,7 +135,8 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   // goods check is a receiving QC only; the finished stock comes from the white-label receipt and is
   // drawn at dispatch. So the lot requirement (and selector) applies to in-house milling + repack only.
   const isOutsourced = (task.jobId as any)?.productionMode === 'outsourced'
-  const ready = !!result && (isOutsourced || hasLot)
+  // Photo evidence is mandatory on every grain inspection, pass or reject (re-checked server-side).
+  const ready = !!result && (isOutsourced || hasLot) && photos.length > 0
 
   // Scope the lots to THIS job's grain variety so a Sharbati inspection only offers Sharbati lots
   // (not sugar/leaven/etc.). If the variety has no lots of its own, fall back to all so we never block.
@@ -157,7 +171,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
       })
       .filter((d): d is { lotId: string; rawMaterialId: string } => d !== null)
     const method = task.taskType === 'qm_incoming_goods_check' ? 'incoming_goods_check_form' : 'grain_inspection_form'
-    onSubmit({ ...nums, odour, sensory, result, method, declaredLots })
+    onSubmit({ ...nums, odour, sensory, result, method, declaredLots, inspectionPhotos: photos })
   }
 
   const seg = (active: boolean, red?: boolean) =>
@@ -180,11 +194,22 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
             </div>
           ))}
         </div>
+        <div className="mt-1.5 flex items-center gap-2">
+          <span className="text-[11px] text-gray-500">Photo of what you observed</span>
+          <ReadingPhotoButton tag="sensory" photos={photos} onChange={setPhotos} disabled={loading}
+            upload={f => uploadInspectionPhoto(f, orgId)} />
+        </div>
       </div>
       <p className="text-xs font-medium text-gray-500">Record values — you decide the overall result</p>
       <div className="grid grid-cols-2 gap-2">
         {fields.map(([k, label]) => (
-          <NumberField key={k} label={label} value={v[k]} onChange={set(k)} />
+          <div key={k}>
+            <NumberField label={label} value={v[k]} onChange={set(k)} />
+            <div className="mt-1">
+              <ReadingPhotoButton tag={k} photos={photos} onChange={setPhotos} disabled={loading}
+                upload={f => uploadInspectionPhoto(f, orgId)} />
+            </div>
+          </div>
         ))}
       </div>
       <div>
@@ -193,6 +218,22 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
           <button type="button" onClick={() => setOdour('normal')} className={seg(odour === 'normal')}>Normal</button>
           <button type="button" onClick={() => setOdour('musty')} className={seg(odour === 'musty', true)}>Musty</button>
         </div>
+      </div>
+      <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-gray-600">Photo evidence (required)</p>
+          <ReadingPhotoButton tag="sample" photos={photos} onChange={setPhotos} disabled={loading}
+            upload={f => uploadInspectionPhoto(f, orgId)} />
+        </div>
+        <p className="mt-0.5 text-[11px] text-gray-500">
+          Use the 📷 next to a reading to tag the photo to that test, or the button above for a general sample shot.
+        </p>
+        <div className="mt-2">
+          <InspectionPhotoGallery photos={photos} onChange={setPhotos} disabled={loading} />
+        </div>
+        {!photos.length && (
+          <p className="mt-1 text-[11px] text-amber-700">At least one photo is required to submit this inspection.</p>
+        )}
       </div>
       <div>
         <p className="text-xs text-gray-600 mb-1">Overall result</p>

@@ -4,6 +4,9 @@ import {
   type RawMaterialStock, type GrainLot, type StockStatus, type LotStatus,
 } from './api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
+import { useAuth } from '../auth/AuthContext'
+import { ReadingPhotoButton, InspectionPhotoGallery } from '../photos/InspectionPhotos'
+import { uploadInspectionPhoto, type InspectionPhoto } from '../photos/inspectionTags'
 import { toCsv, downloadCsv, csvStamp, kg2, CsvButton } from '../lib/csv'
 
 function StatusPill({ status }: { status: StockStatus }) {
@@ -22,6 +25,8 @@ function LotPill({ status }: { status: LotStatus }) {
 }
 
 export default function RawMaterialsStockPage() {
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
   const [materials, setMaterials] = useState<RawMaterialStock[]>([])
   const [lots, setLots] = useState<GrainLot[]>([])
   const [err, setErr] = useState<string | null>(null)
@@ -80,20 +85,26 @@ export default function RawMaterialsStockPage() {
       setSaving(false)
     }
   }
-  // Per-quarantined-lot inspection reading (moisture / foreign matter), keyed by lot doc id.
-  const [insp, setInsp] = useState<Record<string, { moisture: string; foreignMatter: string }>>({})
-  const setInspField = (id: string, patch: Partial<{ moisture: string; foreignMatter: string }>) =>
-    setInsp(prev => { const cur = prev[id] ?? { moisture: '', foreignMatter: '' }; return { ...prev, [id]: { ...cur, ...patch } } })
+  // Per-quarantined-lot inspection reading (moisture / foreign matter / evidence photos), keyed by
+  // lot doc id. Photos are uploaded as they're taken, so this holds settled Storage URLs.
+  type Insp = { moisture: string; foreignMatter: string; photos: InspectionPhoto[] }
+  const EMPTY_INSP: Insp = { moisture: '', foreignMatter: '', photos: [] }
+  const [insp, setInsp] = useState<Record<string, Insp>>({})
+  const setInspField = (id: string, patch: Partial<Insp>) =>
+    setInsp(prev => { const cur = prev[id] ?? EMPTY_INSP; return { ...prev, [id]: { ...cur, ...patch } } })
   const onDispose = async (id: string, d: 'release' | 'reject') => {
     setErr(null)
     // A release (pass) must record the moisture reading — HACCP evidence before stock goes available.
-    const r = insp[id] ?? { moisture: '', foreignMatter: '' }
+    const r = insp[id] ?? EMPTY_INSP
     if (d === 'release' && r.moisture === '') { setErr('Record the moisture reading before releasing this lot.'); return }
+    // Photo evidence is mandatory on both outcomes (see the route guard) — say so before the round-trip.
+    if (!r.photos.length) { setErr('Take at least one photo of the lot before recording this inspection.'); return }
     setSaving(true)
     try {
       await disposeQuarantine(id, d, {
         moisture: r.moisture === '' ? undefined : Number(r.moisture),
         foreignMatter: r.foreignMatter === '' ? undefined : Number(r.foreignMatter),
+        photos: r.photos,
       })
       setInsp(prev => { const n = { ...prev }; delete n[id]; return n })
       await load()
@@ -185,18 +196,43 @@ export default function RawMaterialsStockPage() {
             {l.status === 'quarantined' && (
               <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2.5 space-y-2">
                 <p className="text-[11px] font-medium text-amber-800">Incoming-goods inspection — record the reading before releasing into stock.</p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <input type="number" min={0} step="0.1" value={insp[l._id]?.moisture ?? ''} onChange={e => setInspField(l._id, { moisture: e.target.value })}
                     placeholder="Moisture %" className="w-28 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white" />
+                  <ReadingPhotoButton tag="moisture" photos={insp[l._id]?.photos ?? []} disabled={saving}
+                    onChange={p => setInspField(l._id, { photos: p })} upload={f => uploadInspectionPhoto(f, orgId)} />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <input type="number" min={0} step="0.1" value={insp[l._id]?.foreignMatter ?? ''} onChange={e => setInspField(l._id, { foreignMatter: e.target.value })}
                     placeholder="Foreign %" className="w-28 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white" />
+                  <ReadingPhotoButton tag="foreignMatter" photos={insp[l._id]?.photos ?? []} disabled={saving}
+                    onChange={p => setInspField(l._id, { photos: p })} upload={f => uploadInspectionPhoto(f, orgId)} />
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] text-gray-600">Sample / bags</span>
+                  <ReadingPhotoButton tag="sample" photos={insp[l._id]?.photos ?? []} disabled={saving}
+                    onChange={p => setInspField(l._id, { photos: p })} upload={f => uploadInspectionPhoto(f, orgId)} />
+                </div>
+                <InspectionPhotoGallery photos={insp[l._id]?.photos ?? []} disabled={saving}
+                  onChange={p => setInspField(l._id, { photos: p })} />
+                {!(insp[l._id]?.photos ?? []).length && (
+                  <p className="text-[11px] text-amber-800">At least one photo is required to record this inspection.</p>
+                )}
                 <div className="flex gap-2">
                   <button onClick={() => onDispose(l._id, 'release')} disabled={saving}
                     className="flex-1 bg-green-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">✓ Pass &amp; release</button>
                   <button onClick={() => onDispose(l._id, 'reject')} disabled={saving}
                     className="flex-1 bg-red-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">✕ Fail &amp; reject</button>
                 </div>
+              </div>
+            )}
+            {/* Recorded inspection evidence, read-only once the lot has been disposed. */}
+            {l.status !== 'quarantined' && !!l.qc?.photos?.length && (
+              <div className="mt-2 border-t border-gray-100 pt-2">
+                <p className="mb-1 text-[11px] text-gray-500">
+                  Inspection photos{l.inspectedByName ? ` · ${l.inspectedByName}` : ''}
+                </p>
+                <InspectionPhotoGallery photos={l.qc.photos.map(p => ({ url: p.url, tag: p.tag ?? 'other' }))} disabled />
               </div>
             )}
           </div>

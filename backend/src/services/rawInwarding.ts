@@ -6,6 +6,7 @@ import MaterialPO from '../models/MaterialPO'
 import { assignLotId } from './shortId'
 import { applyReceipt } from './materials'
 import { lotStatusFromQc, computeRemainingByLot } from './rawStock'
+import { MAX_INSPECTION_PHOTOS, type InspectionPhoto } from './photos'
 
 export interface InwardingInput {
   orgId: string; createdBy: string; rawMaterialId: string; qtyReceived: number
@@ -93,7 +94,7 @@ export async function closeLot(opts: { orgId: string; lotDocId: string; closedRe
 // The moisture/foreign-matter reading and inspector are stamped on the lot either way for the audit trail.
 export async function disposeQuarantine(opts: {
   orgId: string; lotDocId: string; decision: 'release' | 'reject'; by: string; byName?: string
-  qc?: { moisture?: number; foreignMatter?: number; notes?: string }
+  qc?: { moisture?: number; foreignMatter?: number; notes?: string; photos?: InspectionPhoto[] }
 }): Promise<void> {
   const lot = await GrainLot.findOne({ _id: opts.lotDocId, orgId: opts.orgId })
   if (!lot) throw new Error('lot_not_found')
@@ -106,6 +107,11 @@ export async function disposeQuarantine(opts: {
     moisture: opts.qc?.moisture != null && Number.isFinite(opts.qc.moisture) ? opts.qc.moisture : prev.moisture,
     foreignMatter: opts.qc?.foreignMatter != null && Number.isFinite(opts.qc.foreignMatter) ? opts.qc.foreignMatter : prev.foreignMatter,
     notes: opts.qc?.notes ? String(opts.qc.notes).slice(0, 500) : prev.notes,
+    // Inspection photos are additive evidence — a re-inspection adds to the trail rather than
+    // silently replacing what a previous inspector saw. Capped, oldest kept.
+    photos: opts.qc?.photos?.length
+      ? [...((prev.photos as InspectionPhoto[] | undefined) ?? []), ...opts.qc.photos].slice(0, MAX_INSPECTION_PHOTOS)
+      : prev.photos,
     photoPath: prev.photoPath,
     result: opts.decision === 'release' ? 'pass' : 'hold',
   }
