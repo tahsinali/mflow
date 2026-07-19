@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { TaskFormProps } from '../types'
-import NumberField from '../fields/NumberField'
+import SpecField from '../fields/SpecField'
+import { useQualitySpecs } from '../fields/useQualitySpecs'
 import PassFailToggle from '../fields/PassFailToggle'
 import PSDTable from '../fields/PSDTable'
 import { evaluatePSD } from '../fields/psdFields'
@@ -39,7 +40,10 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
 
   const e = spec ? evaluatePSD(spec, psdValues) : null
   const psdResult = e && e.complete ? e.psdResult : null
-  const anyCheckFailing = sensory === 'fail' || psdResult === 'fail'
+  // Acceptance limits for this product's intermediate-goods check.
+  const qspec = useQualitySpecs('intermediate_goods', productKey || null)
+  const outOfSpec = qspec.outOfSpec({ moisture, ash, gluten })
+  const anyCheckFailing = sensory === 'fail' || psdResult === 'fail' || outOfSpec.length > 0
   const needsOverrideNote = result === 'pass' && anyCheckFailing
   const num = (x: number | '') => x === '' ? null : Number(x)
   const sensoryNotesTrimmed = sensoryNotes.trim()
@@ -53,15 +57,18 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
       psd: e ? { fractions: e.fractions, totalRecovery: e.totalRecovery, psdResult: e.psdResult, complete: e.complete } : null,
       sensory, sensoryNotes: sensoryNotesTrimmed, result, notes: notes.trim(),
       overrodeFailingChecks: needsOverrideNote, method: 'moisture_form',
+      // The server re-checks conformance and rejects a pass-with-out-of-spec that carries no
+      // justification, so send the same note under the field it expects.
+      outOfSpec, overrideNote: needsOverrideNote ? notes.trim() : '',
     })
   }
 
   return (
     <div className="space-y-3 mt-2">
       <div className="grid grid-cols-3 gap-2">
-        <NumberField label="Moisture %" value={moisture} onChange={setMoisture} placeholder="12.0" step="0.1" />
-        <NumberField label="Ash %" value={ash} onChange={setAsh} placeholder="0.6" step="0.01" />
-        <NumberField label="Gluten %" value={gluten} onChange={setGluten} placeholder="9.0" step="0.1" />
+        <SpecField param="moisture" label="Moisture %" value={moisture} onChange={setMoisture} placeholder="12.0" step="0.1" spec={qspec} />
+        <SpecField param="ash" label="Ash %" value={ash} onChange={setAsh} placeholder="0.6" step="0.01" spec={qspec} />
+        <SpecField param="gluten" label="Gluten %" value={gluten} onChange={setGluten} placeholder="9.0" step="0.1" spec={qspec} />
       </div>
 
       <div>
@@ -83,6 +90,14 @@ export default function MoistureForm({ task, onSubmit, loading }: TaskFormProps)
           {sensoryNotes.length}/{SENSORY_NOTES_MAX}
         </span>
       </label>
+
+      {outOfSpec.length > 0 && (
+        <div className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-2 text-xs text-red-700">
+          <b>{outOfSpec.length === 1 ? '1 reading is' : `${outOfSpec.length} readings are`} out of spec.</b>{' '}
+          Recording a fail is the normal outcome. If you are passing this batch anyway, say why below —
+          it is kept with the batch and shown on the Quality dashboard.
+        </div>
+      )}
 
       <label className="block text-xs text-gray-600">{needsOverrideNote ? 'Reason for passing despite failing checks (required)' : 'Notes (optional)'}
         <textarea value={notes} onChange={ev => setNotes(ev.target.value)} rows={2}

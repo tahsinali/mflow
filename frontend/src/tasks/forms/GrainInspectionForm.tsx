@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import type { TaskFormProps } from '../types'
-import NumberField from '../fields/NumberField'
+import SpecField from '../fields/SpecField'
+import { useQualitySpecs } from '../fields/useQualitySpecs'
 import { priorBag, priorNum, priorEnum } from './prior'
 import { getLots, getRawStock } from '../../rawmaterials/api'
 import type { GrainLot } from '../../rawmaterials/api'
@@ -87,6 +88,9 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
       ? (raw as any[]).map(p => ({ url: String(p?.url ?? ''), tag: String(p?.tag ?? 'other') })).filter(p => p.url)
       : []
   })
+  // Justification for releasing grain whose readings are outside the recorded limits. Kept with the
+  // batch and surfaced on the Quality dashboard; the server rejects a pass-with-out-of-spec without it.
+  const [overrideNote, setOverrideNote] = useState<string>('')
   const set = (k: string) => (val: Num) => setV(prev => ({ ...prev, [k]: val }))
   const setSens = (k: string, val: boolean) => setSensory(prev => ({ ...prev, [k]: val }))
 
@@ -128,6 +132,15 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const removeLotRow = (id: string) => setLotRows(prev => prev.length > 1 ? prev.filter(r => r.id !== id) : prev)
   const setLotRowValue = (id: string, lotId: string) => setLotRows(prev => prev.map(r => r.id === id ? { ...r, lotId } : r))
 
+  // Acceptance limits apply only when every declared lot is the SAME raw material: a blend records
+  // one reading set across several grains, so no single material's limits honestly govern it. Mirrors
+  // specSubjectForTask() on the backend.
+  const declaredMaterials = [...new Set(
+    lotRows.map(r => openLots.find(l => l.lotId === r.lotId)?.rawMaterialId).filter(Boolean).map(String))]
+  const specSubject = declaredMaterials.length === 1 ? declaredMaterials[0] : null
+  const qspec = useQualitySpecs('grain_inspection', specSubject)
+  const outOfSpec = qspec.outOfSpec(v)
+
   const hasLot = lotRows.some(r => r.lotId)
   // A blend seeds ingredient-bound rows; presence of any binding switches on per-ingredient dropdowns.
   const isBlend = lotRows.some(r => !!r.rawMaterialId)
@@ -136,7 +149,11 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   // drawn at dispatch. So the lot requirement (and selector) applies to in-house milling + repack only.
   const isOutsourced = (task.jobId as any)?.productionMode === 'outsourced'
   // Photo evidence is mandatory on every grain inspection, pass or reject (re-checked server-side).
+  // Passing with a reading out of spec is allowed but never silent — the server rejects it without a
+  // justification, so require the note here too.
+  const needsOverrideNote = result === 'pass' && outOfSpec.length > 0
   const ready = !!result && (isOutsourced || hasLot) && photos.length > 0
+    && (!needsOverrideNote || overrideNote.trim().length > 0)
 
   // Scope the lots to THIS job's grain variety so a Sharbati inspection only offers Sharbati lots
   // (not sugar/leaven/etc.). If the variety has no lots of its own, fall back to all so we never block.
@@ -171,7 +188,11 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
       })
       .filter((d): d is { lotId: string; rawMaterialId: string } => d !== null)
     const method = task.taskType === 'qm_incoming_goods_check' ? 'incoming_goods_check_form' : 'grain_inspection_form'
-    onSubmit({ ...nums, odour, sensory, result, method, declaredLots, inspectionPhotos: photos })
+    const needsOverride = result === 'pass' && outOfSpec.length > 0
+    onSubmit({
+      ...nums, odour, sensory, result, method, declaredLots, inspectionPhotos: photos,
+      outOfSpec, overrideNote: needsOverride ? overrideNote.trim() : '',
+    })
   }
 
   const seg = (active: boolean, red?: boolean) =>
@@ -201,10 +222,16 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         </div>
       </div>
       <p className="text-xs font-medium text-gray-500">Record values — you decide the overall result</p>
+      {outOfSpec.length > 0 && (
+        <div className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-2 text-xs text-red-700">
+          <b>{outOfSpec.length === 1 ? '1 reading is' : `${outOfSpec.length} readings are`} out of spec</b> for
+          this grain. Rejecting is the normal outcome; passing anyway needs a reason below.
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-2">
         {fields.map(([k, label]) => (
           <div key={k}>
-            <NumberField label={label} value={v[k]} onChange={set(k)} />
+            <SpecField param={k} label={label} value={v[k]} onChange={set(k)} spec={qspec} />
             <div className="mt-1">
               <ReadingPhotoButton tag={k} photos={photos} onChange={setPhotos} disabled={loading}
                 upload={f => uploadInspectionPhoto(f, orgId)} />
@@ -235,6 +262,14 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
           <p className="mt-1 text-[11px] text-amber-700">At least one photo is required to submit this inspection.</p>
         )}
       </div>
+      {needsOverrideNote && (
+        <label className="block text-xs text-amber-800">
+          Reason for accepting this grain despite readings out of spec (required)
+          <textarea value={overrideNote} onChange={ev => setOverrideNote(ev.target.value)} rows={2}
+            className="mt-1 w-full border border-amber-300 rounded-lg px-3 py-2 text-sm bg-amber-50" />
+        </label>
+      )}
+
       <div>
         <p className="text-xs text-gray-600 mb-1">Overall result</p>
         <div className="grid grid-cols-3 gap-2">

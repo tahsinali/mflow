@@ -9,6 +9,7 @@ import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask, evaluateBlend } from '../services/availability'
 import { recordCompletionVariance } from '../services/completionVariance'
 import { parseInspectionPhotos } from '../services/photos'
+import { specSubjectForTask, loadSpecs, evaluateReadings, isOverride } from '../services/qualitySpec'
 
 // Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
 // reconciled against target on completion (under/over variance alarm).
@@ -255,6 +256,27 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     if (task.get('taskType') === 'qm_grain_inspection' || task.get('taskType') === 'qm_incoming_goods_check') {
       if (!parseInspectionPhotos(req.body?.completionData?.inspectionPhotos).length) {
         return res.status(400).json({ error: 'inspection_photo_required' })
+      }
+    }
+    // Conformance gate: passing a check while a reading is out of spec is ALLOWED but never silent —
+    // it requires a written justification, which the Quality dashboard then surfaces. Advisory by
+    // design: limits are newly entered and some will be wrong, so the first phase records the
+    // disagreement rather than blocking the floor. Re-checked here, not just in the form.
+    {
+      const cd = (req.body?.completionData ?? {}) as Record<string, unknown>
+      const subject = specSubjectForTask(task.get('taskType'), null, cd)
+        ?? (task.get('taskType') === 'qm_flour_moisture_test'
+          ? specSubjectForTask('qm_flour_moisture_test',
+              await ProductionJob.findById(task.get('jobId')).select('grainVariety').lean() as any, cd)
+          : null)
+      if (subject) {
+        const summary = evaluateReadings(await loadSpecs(res.locals.orgId, subject.stage, subject.subjectRef), cd)
+        if (isOverride(summary, cd.result) && !String(cd.overrideNote ?? '').trim()) {
+          return res.status(400).json({
+            error: 'override_note_required',
+            outOfSpec: summary.outOfSpec.map(r => ({ parameter: r.parameter, value: r.value, min: r.min, max: r.max })),
+          })
+        }
       }
     }
     // Material capacity gate: a gated packing task with zero capacity and units still owed cannot be

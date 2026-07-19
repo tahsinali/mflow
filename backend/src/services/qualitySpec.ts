@@ -92,3 +92,32 @@ export async function loadSpecs(orgId: string, stage: QualityStage, subjectRef: 
 export function isOverride(summary: ReadingsSummary, result: unknown): boolean {
   return result === 'pass' && summary.outOfSpec.length > 0
 }
+
+/**
+ * Which (stage, subject) governs a QC task's readings?
+ *
+ *   qm_flour_moisture_test  → intermediate_goods, keyed by the job's grainVariety (productKey)
+ *   qm_grain_inspection     → grain_inspection, keyed by the declared lots' raw material
+ *
+ * Returns null when no single subject governs, which is deliberate for one real case: a BLEND
+ * inspection declares lots from several raw materials but records only ONE set of readings, so no
+ * material's limits can honestly be said to apply to them. Rather than silently picking one (or
+ * inventing a "strictest wins" rule the QM never agreed to), conformance is simply not evaluated —
+ * the form behaves as it did before. Revisit if/when the form records readings per ingredient.
+ */
+export function specSubjectForTask(
+  taskType: string,
+  job: { grainVariety?: string | null } | null,
+  completionData: Record<string, unknown> | null | undefined,
+): { stage: QualityStage; subjectRef: string } | null {
+  if (taskType === 'qm_flour_moisture_test') {
+    const key = String(job?.grainVariety ?? '').trim()
+    return key ? { stage: 'intermediate_goods', subjectRef: key } : null
+  }
+  if (taskType === 'qm_grain_inspection' || taskType === 'qm_incoming_goods_check') {
+    const declared = Array.isArray(completionData?.declaredLots) ? completionData!.declaredLots as any[] : []
+    const materials = [...new Set(declared.map(d => String(d?.rawMaterialId ?? '')).filter(Boolean))]
+    return materials.length === 1 ? { stage: 'grain_inspection', subjectRef: materials[0] } : null
+  }
+  return null
+}

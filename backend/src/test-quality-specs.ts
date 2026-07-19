@@ -2,7 +2,7 @@ import { test, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
 import QualitySpec from './models/QualitySpec'
 import { evaluateReading, evaluateReadings, loadSpecs, isOverride, type LoadedSpec } from './services/qualitySpec'
-import { as, makeOrg } from './test/http'
+import { as, makeOrg, makeJob, makeTask } from './test/http'
 
 // Quality specs = the definition of "good" MFlow previously had nowhere except PSD.
 
@@ -171,6 +171,64 @@ test('wording cannot be blanked', async () => {
   const res = await qm().post('/api/quality/parameters/ash/wording').send({ publicLabel: '', plainMeaning: '' })
   expect(res.status).toBe(400)
   expect(res.body.error).toBe('wording_required')
+})
+
+// ── the enforcement point: passing out of spec needs a written reason ─────────────────────────────
+
+async function moistureTask(variety = 'sharbati') {
+  const job = await makeJob(orgId, { grainVariety: variety })
+  return makeTask(orgId, {
+    jobId: job._id, taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager',
+    status: 'in_progress', assignedTo: 'u-quality_manager',
+  })
+}
+const complete = (taskId: string, cd: Record<string, unknown>) =>
+  qm().post(`/api/tasks/${taskId}/complete`).send({
+    completionData: { sensoryNotes: 'clean', inspectionPhotos: [], ...cd },
+  })
+
+test('passing with a reading OUT of spec is rejected without a justification', async () => {
+  await qm().post('/api/quality/specs').send(body({ parameter: 'ash', max: 0.7 }))
+  const task = await moistureTask()
+  const res = await complete(String(task._id), { ash: 0.81, result: 'pass' })
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('override_note_required')
+  expect(res.body.outOfSpec[0]).toMatchObject({ parameter: 'ash', value: 0.81, max: 0.7 })
+})
+
+test('the same submission succeeds once a reason is given', async () => {
+  await qm().post('/api/quality/specs').send(body({ parameter: 'ash', max: 0.7 }))
+  const task = await moistureTask()
+  const res = await complete(String(task._id), {
+    ash: 0.81, result: 'pass', overrideNote: 'Whole-grain lot; sensory clean, customer accepts 0.85.',
+  })
+  expect(res.status).toBe(200)
+})
+
+test('recording a FAIL out of spec needs no justification — that is the normal outcome', async () => {
+  await qm().post('/api/quality/specs').send(body({ parameter: 'ash', max: 0.7 }))
+  const task = await moistureTask()
+  expect((await complete(String(task._id), { ash: 0.81, result: 'fail' })).status).toBe(200)
+})
+
+test('an in-spec pass is unaffected', async () => {
+  await qm().post('/api/quality/specs').send(body({ parameter: 'ash', max: 0.7 }))
+  const task = await moistureTask()
+  expect((await complete(String(task._id), { ash: 0.62, result: 'pass' })).status).toBe(200)
+})
+
+test('with NO spec recorded the form behaves exactly as before — nothing to violate', async () => {
+  const task = await moistureTask()
+  expect((await complete(String(task._id), { ash: 99, result: 'pass' })).status).toBe(200)
+})
+
+test('an UNREVIEWED copied spec does not block a pass', async () => {
+  await qm().post('/api/quality/specs').send(body({ parameter: 'ash', max: 0.7 }))
+  await qm().post('/api/quality/specs/copy').send({
+    stage: 'intermediate_goods', subjectType: 'product', subjectRef: 'ragi', fromSubjectRef: 'sharbati',
+  })
+  const task = await moistureTask('ragi')
+  expect((await complete(String(task._id), { ash: 0.81, result: 'pass' })).status).toBe(200)
 })
 
 test('duplicate (stage, subject, parameter) upserts rather than duplicating', async () => {
