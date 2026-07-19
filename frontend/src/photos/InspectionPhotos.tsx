@@ -79,7 +79,7 @@ export function InspectionPhotoGallery(
               <span key={p.url} className="relative">
                 <a href={p.url} target="_blank" rel="noreferrer">
                   <img src={p.url} alt={tagLabel(tag)} loading="lazy"
-                    className="size-11 rounded-lg border border-gray-200 object-cover"
+                    className="size-22 rounded-lg border border-gray-200 object-cover"
                     onError={ev => { (ev.currentTarget as HTMLImageElement).style.display = 'none' }} />
                 </a>
                 {onChange && !disabled && (

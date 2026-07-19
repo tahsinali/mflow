@@ -248,7 +248,10 @@ function qcRecordsPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: nu
 // Embedded contact sheet under a QC card: each thumbnail captioned with the reading it evidences, so
 // an auditor reading the PDF offline can see which picture backs which number. Photos whose bytes
 // couldn't be fetched (see tracePhotos.ts) are counted in a fallback line rather than silently lost.
-const THUMB = 92, THUMB_GAP = 8, CAPTION_H = 10
+// Evidence photos are the point of these sections — printed small they prove nothing. Doubled from
+// 92pt on 2026-07-19; if this grows further, revisit the downscale target in tracePhotos.ts (a 300px
+// source starts to look soft much beyond this).
+const THUMB = 184, THUMB_GAP = 10, CAPTION_H = 11
 
 function photoGrid(
   doc: PDFKit.PDFDocument, list: { url: string; tag: string }[], bytes: PhotoBytes,

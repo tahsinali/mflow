@@ -38,12 +38,20 @@ blocklisted**, and **derived, never raw**. This rule is stated once here and app
 - **Flag taxonomy** — external surfaces resolve flags through a registry. An unregistered flag type
   is internal. `SystemFlag.type` is a free string with no enum (`models/SystemFlag.ts:8`), so a
   blocklist would leak the first time anyone adds a type and forgets the external projection exists.
-- **Free text never crosses.** External views render summaries built from structured fields, never
-  `SystemFlag.message`, `Task.completionData` notes, or staff names. A quality hold reads as
-  *"Quality hold — raised 14 Jul 2026, released after re-inspection 15 Jul 2026"*, generated from
-  dates and status. If the QM ever needs to say something specific to a customer about a batch, that
-  is a deliberate `publicNote` written knowing who reads it — defined and built in **project 2**, not
-  here, and never a repurposed internal message.
+- **Staff-written notes never cross. No exceptions.** This is an absolute rule, not a default:
+  `SystemFlag.message`, `Task.completionData` notes, sensory notes, override justifications, and
+  compliance log notes are internal only. They must not appear on client or public pages, in
+  client-facing PDFs, or in any context assembled for Mili (project 3). External views render
+  summaries built from **structured fields** — a quality hold reads as *"Quality hold — raised
+  14 Jul 2026, released after re-inspection 15 Jul 2026"*, generated from dates and status.
+- **The only prose a customer sees is written for customers.** A deliberate `publicNote`, authored
+  knowing the audience, defined and built in **project 2**. Never a repurposed internal message.
+  - **Consequence to handle:** the override justification is a staff note, so a batch released out of
+    spec would otherwise show a customer *"ash 0.81%, spec max 0.70%"* with no explanation — which
+    reads worse than the truth. **An override on a batch that reaches a customer requires a
+    customer-facing `publicNote`**; the internal justification stays internal. This also creates
+    useful friction: routinely releasing out of spec means routinely writing a customer explanation,
+    which is exactly when to question whether the spec is set correctly.
 - **Routes** (project 2) — client tokens reach a dedicated namespace and are rejected everywhere else.
 
 The failure mode becomes "we forgot to show something", which is recoverable. Not "we leaked
@@ -253,9 +261,11 @@ Run OOM kills every in-flight request on that instance, not just the report.
 The waste is that full-resolution phone JPEGs are embedded and then drawn into a **92pt square**
 (`THUMB`). Fix the cause:
 
-1. **Downscale at fetch** — resize to ~300px on the long edge before embedding (`sharp`). ~20KB per
-   photo instead of ~4MB; 200 photos ≈ 4MB total. Also shrinks the PDF from potentially 100MB+ to
-   single-digit MB, which matters because an audit report has to be emailable and openable on a phone.
+1. **Downscale at fetch** — resize to **~600px** on the long edge before embedding (`sharp`). ~60KB per
+   photo instead of ~4MB; 200 photos ≈ 12MB total. Also shrinks the PDF from potentially 100MB+ to
+   low-tens-of-MB, which matters because an audit report has to be emailable and openable on a phone.
+   **600px, not 300px:** thumbnails render at `THUMB = 184pt` ≈ 2.5 inches, so a 300px source visibly
+   softens in print. Keep the downscale target ≥ 3× the render width in points.
 2. **Then** raise `MAX_PHOTOS` to a high sanity bound (not zero — an unbounded loop should still not
    be able to hang a request), and drop `MAX_BYTES` to match the new pipeline.
 3. **Bump Cloud Run to 1Gi** as cheap insurance.
@@ -316,14 +326,44 @@ reports only on records created after a spec existed for that parameter.
 
 ## Deferred
 
-**Public batch-code lookup page.** Parked at the user's request. One finding must not be
-rediscovered: batch codes are deterministic and tiny — `millStoryBatchCode` is a 3-letter product
-code + day + month-letter + last digit of year (`services/batchCode.ts:39`), giving roughly 5,500
-codes for a year across ~15 products. A type-in-the-code page is **inherently enumerable**, and
-best-before cannot serve as a second factor because it is derived from the packing date already
-encoded in the code. The design constraint is therefore "assume the entire table is scraped and make
-that boring": no client names, quantities, staff names, vendor names, or internal flags. Rate
-limiting is required and MFlow has none today.
+**Public batch-code lookup page.** Parked as a *page*, but the constraint is now live work — see
+"Mili" below. Batch codes are deterministic and tiny: `millStoryBatchCode` is a 3-letter product code
++ day + month-letter + last digit of year (`services/batchCode.ts:39`), giving roughly 5,500 codes for
+a year across ~15 products. Any batch-code lookup is **inherently enumerable**, and best-before cannot
+serve as a second factor because it is derived from the packing date already encoded in the code. The
+design constraint is therefore "assume the entire table is scraped and make that boring": no client
+names, quantities, staff names, vendor names, or internal flags. Rate limiting is required and MFlow
+has none today.
+
+**Mili — customer-facing assistant (project 3).** Depends on this project's specs and project 2's
+projection layer. Recorded here so the constraints aren't rediscovered:
+
+- **Answering batch questions for customers *is* the public batch-code lookup**, conversationally.
+  Everything in the paragraph above applies unchanged, including rate limiting.
+- **Grounded, never generative, on records.** Mili must resolve an actual batch code before answering
+  anything about a specific product a customer bought or consumed, must answer only from the sanitized
+  projection, must cite the batch, and must say "no record" rather than infer. A confidently wrong
+  answer about whether a batch was metal-detected is a false food-safety claim in writing.
+- **The projection layer is the security boundary.** Mili's retrieval tools return only
+  audience-scoped projections — never raw collections — so it structurally cannot leak what it never
+  sees. Prompts are not a security boundary. This also neutralises prompt injection via staff-written
+  notes, since those never enter its context (see the staff-notes rule above).
+- **Four answer domains, two sources.** Records (batch-keyed, from projections); product knowledge
+  (allergens, gluten, storage, shelf life, milling method); company facts (FSSAI licence,
+  certifications, where to buy); and **complaint intake**. The middle two are *curated, human-approved
+  content* — not inference — reviewed like the plain-language parameter descriptions.
+- **Complaint intake is the feature that earns its keep.** A customer reporting a problem with a batch
+  code should create a real MFlow record linked to that production run, raising a quality flag to the
+  QM. Customer complaints are a food-safety input that must be handled anyway and today arrive by
+  phone; this attaches them to the exact batch and makes them traceable.
+- **Two modes, one engine.** Anonymous consumers get batch lookup + knowledge + complaints.
+  Authenticated clients (project 2) additionally get their orders, dispatches, CoAs, and quality
+  history, scoped by GSTIN.
+- **Rollout:** closed beta with internal testing before any public exposure.
+
+The SDK is already a dependency and is used by six services (`poParse`, `grnParse`,
+`vendorInvoiceParse`, `skuDetermination`, `rawMaterialDetermination`, `poMonitor`), so this is a new
+surface on existing plumbing rather than a new integration.
 
 **Per-client spec overrides.** Explicitly rejected — one house standard for everyone.
 
