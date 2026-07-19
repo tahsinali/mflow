@@ -3,6 +3,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import ExternalLabTest from '../models/ExternalLabTest'
 import { validUntilFrom, VALIDITY_MONTHS } from '../services/externalLabTests'
 import { isSafePhotoUrl } from '../services/photos'
+import { labTestSweep, labTestSweepAllOrgs } from '../services/labTestSweep'
 
 // Independent lab reports. Upload-only in shape: no verdict or remarks are captured, because these
 // tests measure different things from our in-house checks and restating them would editorialise.
@@ -58,6 +59,21 @@ router.delete('/:id', requireAuth, async (req, res) => {
   const r = await ExternalLabTest.deleteOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!r.deletedCount) return res.status(404).json({ error: 'not_found' })
   res.json({ ok: true })
+})
+
+// Daily lapse check — same two-caller shape as the compliance and QC sweeps:
+//   1. Cron (Cloud Scheduler sends x-cron-secret) → every org.
+//   2. A manager with a valid token → their own org, on demand.
+router.post('/sweep', async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
+    res.json({ results: await labTestSweepAllOrgs() })
+    return
+  }
+  requireAuth(req, res, async () => {
+    if (!canWrite(res) && !hasRole(res, 'ops_manager')) return res.status(403).json({ error: 'forbidden' })
+    res.json(await labTestSweep(res.locals.orgId))
+  })
 })
 
 export default router

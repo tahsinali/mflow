@@ -50,6 +50,7 @@ import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import DispatchHistoryPage from './challans/DispatchHistoryPage'
 import TracePage from './trace/TracePage'
 import QualitySpecsPage from './quality/QualitySpecsPage'
+import LabReportsPage from './quality/LabReportsPage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DailyReviewPage from './dailyreview/DailyReviewPage'
 import WorkHistoryPage from './workhistory/WorkHistoryPage'
@@ -83,6 +84,7 @@ export default function App() {
             <Route path="/ops" element={<Navigate to="/po/monitor" replace />} />
             <Route path="/quality" element={<Navigate to="/quality/specs" replace />} />
             <Route path="/quality/specs" element={<QualitySpecsPage />} />
+            <Route path="/quality/lab-reports" element={<LabReportsPage />} />
             <Route path="/supervisor" element={<Navigate to="/tasks" replace />} />
             <Route path="/inventory" element={<Navigate to="/stock" replace />} />
             <Route path="/dashboard" element={<Navigate to="/admin" replace />} />

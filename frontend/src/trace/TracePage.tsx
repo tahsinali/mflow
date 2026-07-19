@@ -31,6 +31,18 @@ interface Trace {
   flags: { system: any[]; stockVariety: any[] }
   dispatch: any | null
   millEnvironment?: MillEnvironment
+  externalLab?: LabCoverage
+}
+
+interface LabTestRef {
+  id: string; lab: string; certificateNo: string
+  testedAt: string; validUntil: string; fileUrl: string; fileName: string
+}
+interface LabCoverage {
+  covering: LabTestRef[]
+  lapsed: LabTestRef | null
+  daysSinceLapsed: number | null
+  contactEmail: string
 }
 
 interface ComplianceEntry {
@@ -307,6 +319,43 @@ export default function TracePage() {
               })}
             </div>
           </Card>
+
+          {/* Independent lab testing. When nothing covers the batch the message is addressed to the
+              CUSTOMER, not to us — it invites them to hold us to our own standard. */}
+          {trace.externalLab && (
+            <Card title="Independent laboratory testing" count={trace.externalLab.covering.length || undefined}>
+              {trace.externalLab.covering.length > 0 ? (
+                <>
+                  <p className="text-[11px] text-gray-500 mb-2">
+                    Attached in full to the PDF version of this report, exactly as the laboratory issued it.
+                  </p>
+                  {trace.externalLab.covering.map(r => (
+                    <div key={r.id} className="border border-gray-200 rounded-lg px-2.5 py-2 mb-1.5 last:mb-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-medium text-gray-800">{r.lab}</span>
+                        <a href={r.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600">Open report</a>
+                      </div>
+                      <p className="text-[11px] text-gray-500">
+                        Tested {formatDate(r.testedAt)} · valid to {formatDate(r.validUntil)}
+                        {r.certificateNo ? ` · certificate ${r.certificateNo}` : ''}
+                      </p>
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-2">
+                  <p className="text-sm text-amber-900">
+                    {trace.externalLab.lapsed
+                      ? <>Last external test on <b>{formatDate(trace.externalLab.lapsed.testedAt)}</b> by {trace.externalLab.lapsed.lab} — past MillStory's standard.</>
+                      : <>No independent laboratory test has been recorded for this product.</>}
+                  </p>
+                  <p className="text-sm text-amber-900 mt-1">
+                    Please write to <b>{trace.externalLab.contactEmail}</b> and demand a report.
+                  </p>
+                </div>
+              )}
+            </Card>
+          )}
 
           {/* Mill environment — compliance activity overlapping the production window. Prior-context
               rows are drawn dashed so they're never mistaken for activity during the batch. */}
