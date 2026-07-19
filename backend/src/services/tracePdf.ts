@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit'
+import { PassThrough } from 'stream'
 import type { Response } from 'express'
 import type { TraceResult } from './traceAssembly'
 import type { PhotoBytes } from './tracePhotos'
@@ -48,12 +49,35 @@ function readingsFrom(data: Record<string, unknown> | undefined | null): Reading
   return out
 }
 
-export function streamTracePdf(res: Response, t: TraceResult, photos: PhotoBytes = new Map()): void {
+export const traceFilename = (t: TraceResult): string =>
+  `trace-${String(t.job.batchCode || t.job.shortId || 'batch').replace(/[^\w.-]/g, '_')}.pdf`
+
+/**
+ * Render the report to a Buffer. Buffering rather than piping is required because independent lab
+ * certificates are APPENDED to the finished document (pdfkit cannot embed another PDF) — the customer
+ * gets one file, not a link that can expire.
+ */
+export function renderTracePdf(t: TraceResult, photos: PhotoBytes = new Map()): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    const sink = new PassThrough()
+    sink.on('data', c => chunks.push(Buffer.from(c)))
+    sink.on('end', () => resolve(Buffer.concat(chunks)))
+    sink.on('error', reject)
+    try { streamTracePdf(sink as unknown as Response, t, photos, false) } catch (e) { reject(e) }
+  })
+}
+
+export function streamTracePdf(
+  res: Response, t: TraceResult, photos: PhotoBytes = new Map(), setHeaders = true,
+): void {
   const job = t.job
   const code = job.batchCode || job.shortId || 'batch'
   const doc = new PDFDocument({ size: 'A4', margin: 40 })
-  res.setHeader('Content-Type', 'application/pdf')
-  res.setHeader('Content-Disposition', `attachment; filename="trace-${String(code).replace(/[^\w.-]/g, '_')}.pdf"`)
+  if (setHeaders) {
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="trace-${String(code).replace(/[^\w.-]/g, '_')}.pdf"`)
+  }
   doc.pipe(res)
 
   const L = doc.page.margins.left
@@ -183,6 +207,7 @@ export function streamTracePdf(res: Response, t: TraceResult, photos: PhotoBytes
   // ── Quality Control Records (dedicated page) ────────────────────────────────────
   qcRecordsPage(doc, t, L, W, R, photos)
   millEnvironmentPage(doc, t, L, W, R, photos)
+  externalLabPage(doc, t, L, W, R)
 
   doc.moveDown(1).fontSize(7).font('Helvetica-Oblique').fillColor(MUTED)
     .text('Electronically generated traceability report — reflects the recorded chain of custody and quality checks for this batch.', L, doc.y, { width: W })
@@ -243,6 +268,52 @@ function qcRecordsPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: nu
   const gate = byType(/qm_qc_gate|qm_metal_detection|qm_final/)
   if (!gate.length) note(doc, 'No quality-gate check recorded for this batch.', L, W)
   gate.forEach(s => qcStepCard(doc, s, L, W, R))
+}
+
+// ── independent laboratory testing ────────────────────────────────────────────────────────────────
+// The certificates themselves are APPENDED after this page (tracePdfMerge). This page is the index:
+// which report covers this batch, or — when none does — the date of the last one and an invitation to
+// the customer to chase us for a fresh one. No verdict or summary is printed: external labs measure
+// different things from our in-house checks, and paraphrasing them would editorialise their findings.
+function externalLabPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: number, R: number): void {
+  const lab = t.externalLab
+  if (!lab) return
+  if (doc.y > doc.page.margins.top + 60) doc.addPage()
+  doc.roundedRect(L, doc.y, W, 26, 4).fill(TEAL)
+  doc.fillColor('#fff').font('Helvetica-Bold').fontSize(13)
+    .text('Independent Laboratory Testing', L + 10, doc.y + 7, { width: W - 20 })
+  doc.fillColor(INK).font('Helvetica')
+  doc.y += 34
+
+  if (lab.covering.length) {
+    note(doc, 'The full report(s) from the laboratory are attached after this page, exactly as issued.', L, W)
+    lab.covering.forEach(r => {
+      qcCard(doc, {
+        title: r.lab,
+        status: { text: 'ATTACHED', color: GREEN },
+        lines: [
+          `Tested ${dt(r.testedAt)} · valid to ${dt(r.validUntil)}`,
+          ...(r.certificateNo ? [`Certificate ${r.certificateNo}`] : []),
+        ],
+        readings: [],
+      }, L, W, R)
+    })
+    return
+  }
+
+  // Lapsed — say so plainly, and tell the reader how to hold us to it.
+  doc.font('Helvetica').fontSize(9).fillColor(INK)
+  if (lab.lapsed) {
+    doc.text(`Last external test on ${dt(lab.lapsed.testedAt)} by ${lab.lapsed.lab} — past MillStory's standard.`,
+      L, doc.y, { width: W })
+  } else {
+    doc.text('No independent laboratory test has been recorded for this product.', L, doc.y, { width: W })
+  }
+  doc.y += 4
+  doc.fontSize(9).fillColor(AMBER)
+    .text(`Please write to ${lab.contactEmail} and demand a report.`, L, doc.y, { width: W })
+  doc.fillColor(INK)
+  doc.y += 16
 }
 
 // ── mill environment ──────────────────────────────────────────────────────────────────────────────

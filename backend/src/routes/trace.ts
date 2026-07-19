@@ -1,8 +1,9 @@
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { assembleTrace } from '../services/traceAssembly'
-import { streamTracePdf } from '../services/tracePdf'
+import { renderTracePdf, traceFilename } from '../services/tracePdf'
 import { fetchTracePhotos } from '../services/tracePhotos'
+import { appendLabReports } from '../services/tracePdfMerge'
 
 const router = Router()
 const TRACE_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor']
@@ -24,7 +25,13 @@ router.get('/:code/pdf', requireAuth, async (req, res) => {
     if (!trace) return res.status(404).json({ error: 'not_found' })
     // Evidence photos are fetched before rendering — pdfkit needs the bytes and the renderer is sync.
     const photos = await fetchTracePhotos(trace)
-    streamTracePdf(res, trace, photos)
+    // Rendered to a buffer, not piped: the independent lab certificates are appended to the finished
+    // document so the customer receives one file rather than a link that can expire.
+    const base = await renderTracePdf(trace, photos)
+    const merged = await appendLabReports(base, trace.externalLab.covering)
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `attachment; filename="${traceFilename(trace)}"`)
+    res.send(merged.bytes)
   } catch (err) {
     console.error('[trace pdf]', err)
     if (!res.headersSent) res.status(500).json({ error: 'trace_pdf_failed' })

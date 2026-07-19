@@ -27,6 +27,7 @@ import packingInvoicesRouter from './routes/packingInvoices'
 import intermediateMaterialsRouter from './routes/intermediateMaterials'
 import whiteLabelPoRouter from './routes/whiteLabelPo'
 import qualityRouter from './routes/quality'
+import labTestsRouter from './routes/labTests'
 import cartonConfigRouter from './routes/cartonConfig'
 import clientBatchFormatRouter from './routes/clientBatchFormat'
 import clientTermsRouter from './routes/clientTerms'
@@ -87,6 +88,7 @@ export function createApp() {
   app.use('/api/intermediate-materials', intermediateMaterialsRouter)
   app.use('/api/white-label', whiteLabelPoRouter)
   app.use('/api/quality', qualityRouter)
+  app.use('/api/lab-tests', labTestsRouter)
   app.use('/api/carton-config', cartonConfigRouter)
   app.use('/api/client-batch-format', clientBatchFormatRouter)
   app.use('/api/client-terms', clientTermsRouter)
