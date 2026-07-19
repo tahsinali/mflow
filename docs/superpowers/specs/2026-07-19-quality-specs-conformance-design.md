@@ -223,10 +223,48 @@ with prev/next arrows, the active chip auto-centred via `scrollIntoView`, and a 
 pages read the same way. The purpose is to see the whole order book through a quality lens: what we
 have orders for, and where each stands on quality.
 
-**Panel** = that SO's quality state, with its **batches nested inside**. Per batch: readings against
-their specs (in/out), QC verdicts, overrides and their justifications, quality flags and how they
-resolved, and the compliance context for its production window. The SO header carries the roll-up —
-batches complete, any out of spec, anything held.
+**Panel** = that SO's quality state, with its **batches nested inside**. The SO header carries the
+roll-up — batches complete, any out of spec, anything held.
+
+**Each batch shows its five checkpoints in production order, not one flat reading set.** A batch does
+not have a single quality result; it passes distinct gates, each with its own verdict, performer,
+timestamp and readings:
+
+| # | Checkpoint | Task type | Performed by |
+|---|---|---|---|
+| 1 | Grain inspection | `qm_grain_inspection` | quality_manager |
+| 2 | Trial PSD (advisory) | `qm_trial_psd_check` | quality_manager |
+| 3 | Sieve run (in-process) | `siever_sieve_run` | siever |
+| 4 | Intermediate goods — the pre-packing gate | `qm_flour_moisture_test` | quality_manager |
+| 5 | QC gate (incl. metal detection CCP) | `qm_qc_gate_2` | quality_manager |
+
+Flattening these loses exactly what an auditor traces, and would describe the same batch differently
+from the trace report's Quality Control Records page — the two must agree. A clean batch collapses to
+a row of ticks; a batch with an override or a hold expands to per-checkpoint detail. Overrides are
+attributed to the checkpoint they occurred at, and their justification is marked **internal only**
+(see the staff-notes rule).
+
+Repack and outsourced graphs have different checkpoint sets (`qm_incoming_goods_check` replaces 1 and
+4) — the panel renders whatever checkpoints that job's graph actually contains rather than assuming
+the flour sequence.
+
+### Grain lots — inspection status
+
+Lot-level inspection is a **separate check on a separate clock** (condition at receipt, not at
+consumption — see the two-checks design), so it does not nest under a sales order. It gets its own
+list: every active lot with lot ID, material, vendor, received date, quantity, the recorded moisture
+and foreign-matter readings, inspector, and status (awaiting / released / rejected), with the tagged
+evidence photos.
+
+**Awaiting-inspection lots are surfaced with their age.** Uninspected grain is not on-hand and cannot
+be milled, so a lot sitting uninspected is blocked production, not administrative debt — the view
+leads with that rather than burying it in a status column.
+
+**Overlap with Raw Materials Stock is deliberate but bounded.** That page is stock-shaped (on-hand,
+remaining, adjustments) and owns the release action; this view is inspection-shaped (what was
+measured, by whom, how long it has waited). The QM already holds rights on the quarantine route
+(`INV_ROLES + quality_manager`), so the action can be offered here too — but the two views must read
+from the same source and must not diverge in what they report.
 
 An SO with several jobs (including makeup children) shows them all; batch is the unit of quality
 evidence, SO is the unit of browsing.
