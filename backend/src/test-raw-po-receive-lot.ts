@@ -73,10 +73,20 @@ test('an inspection with NO photo is rejected — on release and on reject alike
   expect(await onHandOf(String(mat._id))).toBe(0)
 })
 
-test('non-https photo values are refused, so a junk URL cannot satisfy the requirement', async () => {
+// The trace PDF fetches photo URLs server-side, so anything that isn't our storage bucket is an SSRF
+// vector. Rejected at the write path, before it can ever be persisted and later fetched.
+test.each([
+  ['javascript: scheme', 'javascript:alert(1)'],
+  ['plain http', 'http://storage.googleapis.com/x.jpg'],
+  ['attacker-controlled host', 'https://evil.example.com/x.jpg'],
+  ['cloud metadata service', 'https://169.254.169.254/computeMetadata/v1/'],
+  ['internal host on a pivot port', 'https://storage.googleapis.com:8080/x.jpg'],
+  ['credential-confusion host', 'https://storage.googleapis.com@evil.example.com/x.jpg'],
+  ['lookalike suffix', 'https://storage.googleapis.com.evil.example.com/x.jpg'],
+])('photo URL rejected — %s', async (_label, url) => {
   const { lot } = await receive(60)
   const res = await mgr().post(`/api/raw-materials/lots/${lot._id}/quarantine`)
-    .send({ decision: 'release', qc: { moisture: 11, photos: [{ url: 'javascript:alert(1)', tag: 'moisture' }] } })
+    .send({ decision: 'release', qc: { moisture: 11, photos: [{ url, tag: 'moisture' }] } })
   expect(res.status).toBe(400)
   expect(res.body.error).toBe('inspection_photo_required')
 })

@@ -1,4 +1,5 @@
 import type { TraceResult } from './traceAssembly'
+import { isSafePhotoUrl } from './photos'
 
 // Fetch the evidence photos referenced by a trace so they can be EMBEDDED into the PDF (pdfkit needs
 // the bytes, and streamTracePdf is synchronous — so everything is pulled up front, here).
@@ -29,10 +30,15 @@ export function tracePhotoUrls(t: TraceResult): string[] {
 }
 
 async function fetchOne(url: string): Promise<Buffer | null> {
+  // Re-validate the host at the point of use, not just on write: rows stored before the allowlist
+  // existed (or written by any future path that skips parsePhotoUrls) must not become SSRF fodder.
+  if (!isSafePhotoUrl(url)) return null
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS)
   try {
-    const r = await fetch(url, { signal: ctl.signal })
+    // `redirect: 'manual'` matters — an allowlisted host that 302s to an internal address would
+    // otherwise walk us straight past the check. A redirect response is simply not a photo.
+    const r = await fetch(url, { signal: ctl.signal, redirect: 'manual' })
     if (!r.ok) return null
     const type = r.headers.get('content-type') ?? ''
     if (!ALLOWED.test(type.split(';')[0].trim())) return null

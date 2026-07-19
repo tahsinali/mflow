@@ -1,4 +1,5 @@
 import { hasRole } from '../middleware/auth'
+import { isSafePhotoUrl } from './photos'
 import type { Response } from 'express'
 
 export type ComplianceType = 'maintenance' | 'hygiene' | 'pest'
@@ -76,13 +77,14 @@ export function pickDetails(type: ComplianceType, raw: any): Record<string, unkn
   return out
 }
 
-// Photos arrive as Firebase Storage download URLs from the client. Keep only well-formed https URLs,
-// cap the count, and stamp the uploader.
+// Photos arrive as Firebase Storage download URLs from the client. Keep only URLs on our own storage
+// hosts (same allowlist as every other photo path — these aren't fetched server-side today, but that
+// is one feature away and a bare https check would then be an SSRF hole), cap, and stamp the uploader.
 export function pickPhotos(raw: any, uid: string): { url: string; by: string }[] {
   if (!Array.isArray(raw)) return []
   return raw
     .map(p => (typeof p === 'string' ? p : p?.url))
-    .filter((u: unknown): u is string => typeof u === 'string' && /^https:\/\//.test(u))
+    .filter(isSafePhotoUrl)
     .slice(0, 6)
-    .map(url => ({ url, by: uid }))
+    .map((url: string) => ({ url, by: uid }))
 }

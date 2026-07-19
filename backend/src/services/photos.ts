@@ -4,14 +4,36 @@
 //
 // Storage-side access control is enforced by storage.rules (per-prefix, gated on the orgId claim) —
 // this is the second line of defence on what we persist and later render into trace reports.
-const PHOTO_URL_RE = /^https:\/\/.+/i
 const MAX_URL_LEN = 1000
+
+// Photo URLs must point at OUR Firebase Storage bucket. This is not cosmetic: the trace PDF renderer
+// fetches these URLs server-side (see tracePhotos.ts), so an unconstrained https URL would let any
+// authenticated user turn the API into a request proxy — SSRF against anything Cloud Run can reach.
+// The allowlist is enforced on WRITE (here) so a hostile URL never reaches Mongo, and again on read
+// before fetching, so rows persisted before this rule existed can't be used either.
+const ALLOWED_PHOTO_HOSTS = new Set([
+  'firebasestorage.googleapis.com',   // getDownloadURL()'s host
+  'storage.googleapis.com',           // bucket-direct form
+])
+const isAllowedHost = (h: string) => ALLOWED_PHOTO_HOSTS.has(h) || h.endsWith('.firebasestorage.app')
+
+/** True only for an https URL on our storage hosts, with no embedded credentials or explicit port. */
+export function isSafePhotoUrl(raw: unknown): boolean {
+  const s = String(raw ?? '').trim()
+  if (!s || s.length > MAX_URL_LEN) return false
+  let u: URL
+  try { u = new URL(s) } catch { return false }
+  if (u.protocol !== 'https:') return false
+  if (u.username || u.password) return false   // https://evil@internal-host/ style confusion
+  if (u.port) return false                     // 443 only, no host:port pivoting
+  return isAllowedHost(u.hostname.toLowerCase())
+}
 
 export function parsePhotoUrls(raw: unknown, max: number): string[] {
   const arr = Array.isArray(raw) ? raw : raw != null ? [raw] : []
   return arr
     .map((u: unknown) => String(u ?? '').trim())
-    .filter(u => u.length > 0 && u.length <= MAX_URL_LEN && PHOTO_URL_RE.test(u))
+    .filter(isSafePhotoUrl)
     .slice(0, max)
 }
 
@@ -47,7 +69,7 @@ export function parseInspectionPhotos(raw: unknown): InspectionPhoto[] {
   const out: InspectionPhoto[] = []
   for (const item of arr) {
     const url = String((typeof item === 'object' && item !== null ? (item as any).url : item) ?? '').trim()
-    if (!url || url.length > MAX_URL_LEN || !PHOTO_URL_RE.test(url)) continue
+    if (!isSafePhotoUrl(url)) continue
     const rawTag = typeof item === 'object' && item !== null ? String((item as any).tag ?? '') : ''
     out.push({ url, tag: (TAGS.has(rawTag) ? rawTag : 'other') as InspectionPhotoTag })
     if (out.length >= MAX_INSPECTION_PHOTOS) break
