@@ -9,7 +9,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { emitFlag } from '../services/flags'
 import {
   advanceDue, istStartOfToday, isPlantManager, stripCost, pickDetails, pickPhotos, personalNextDue,
-  pickLabelList, pickChecklistState, pickAnswerState,
+  pickLabelList, pickChecklistState, pickAnswerState, pickIncident,
   COMPLIANCE_TYPES, FREQUENCIES, type ComplianceType,
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
@@ -311,6 +311,7 @@ router.post('/logs', requireAuth, async (req, res) => {
     const type = b.type as ComplianceType
 
     let schedule: any = null
+    let incident: { urgency: string; location: string } | null = null
     if (b.scheduleId) {
       if (!mongoose.isValidObjectId(b.scheduleId)) return res.status(400).json({ error: 'invalid_value' })
       schedule = await ComplianceSchedule.findOne({ _id: b.scheduleId, orgId })
@@ -320,8 +321,13 @@ router.post('/logs', requireAuth, async (req, res) => {
       const roles = (res.locals.roles as string[]) ?? []
       const owns = schedule.get('assignedTo') === res.locals.uid || (assignedRole && roles.includes(assignedRole))
       if (!owns && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+    } else if (b.isIncident) {
+      // An incident is a REPORT, open to every role: the person who spots a problem is usually not
+      // the person authorised to log managerial work.
+      incident = pickIncident(b.incident)
+      if (!incident) return res.status(400).json({ error: 'invalid_value' })
     } else if (!canManage(res)) {
-      // Ad-hoc entries (no schedule) are a managerial action.
+      // A non-incident entry with no schedule is a managerial ad-hoc action.
       return res.status(403).json({ error: 'forbidden' })
     }
 
@@ -331,7 +337,10 @@ router.post('/logs', requireAuth, async (req, res) => {
     const doc: any = {
       orgId, type,
       scheduleId: schedule?._id,
-      target: (schedule?.get('target') || (typeof b.target === 'string' ? b.target.trim().slice(0, 160) : '')) as string,
+      target: (schedule?.get('target') || incident?.location
+        || (typeof b.target === 'string' ? b.target.trim().slice(0, 160) : '')) as string,
+      isIncident: !!incident,
+      incident: incident ?? undefined,
       equipmentId: schedule?.get('equipmentId') || (mongoose.isValidObjectId(b.equipmentId) ? b.equipmentId : undefined),
       vendorId: schedule?.get('vendorId') || (mongoose.isValidObjectId(b.vendorId) ? b.vendorId : undefined),
       performedAt,
@@ -353,7 +362,8 @@ router.post('/logs', requireAuth, async (req, res) => {
     // the ladder — never from the request. If the ladder terminates (plant manager), the entry is
     // simply complete: there is nobody to escalate to.
     const performerRoles = (res.locals.roles as string[]) ?? []
-    const requiresVerify = !!schedule?.get('requiresVerify')
+    // Incidents always route via the ladder — there is no schedule to read requiresVerify from.
+    const requiresVerify = incident ? true : !!schedule?.get('requiresVerify')
     const verifyRole = requiresVerify ? verifierRoleFor(performerRoles) : ''
     doc.requiresVerify = requiresVerify
     doc.verifyRole = verifyRole
@@ -386,6 +396,17 @@ router.post('/logs', requireAuth, async (req, res) => {
       // the unique index instead — same user-facing outcome, just decided by the database this time.
       if (e?.code === 11000) return res.status(409).json({ error: 'already_redone' })
       throw e
+    }
+
+    // Stop-work cannot wait for the nightly sweep — that is the entire meaning of the level.
+    if (incident?.urgency === 'stop_work') {
+      await emitFlag({
+        orgId, type: 'compliance_incident', source: 'compliance', severity: 'critical',
+        audience: MGR,
+        message: `STOP WORK — ${incident.location || type} reported by ${res.locals.displayName || 'a worker'}: ${doc.notes || 'no detail given'}`,
+        payload: { logId: String(log._id), type, urgency: incident.urgency },
+        createdBy: res.locals.uid,
+      })
     }
 
     // Advance the schedule so the next occurrence is queued — but ONLY for individually-assigned

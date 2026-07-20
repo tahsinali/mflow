@@ -265,3 +265,42 @@ describe('verify queue', () => {
     expect(res.body.items).toEqual([])
   })
 })
+
+describe('incident reporting', () => {
+  it('ANY role may report an incident, and it routes up the same ladder', async () => {
+    const res = await as(packer).post('/api/compliance/logs').send({
+      type: 'maintenance', isIncident: true,
+      incident: { urgency: 'attention', location: 'Packing hall — conveyor 2' },
+      notes: 'Sifter making a grinding noise since this morning.',
+    })
+    expect(res.status).toBe(200)
+    const log: any = await ComplianceLog.findOne({ isIncident: true, performedBy: 'packer-1' }).lean()
+    expect(log.verifyState).toBe('awaiting')
+    expect(log.verifyRole).toBe('supervisor')
+    expect(log.incident.urgency).toBe('attention')
+    expect(log.incident.location).toBe('Packing hall — conveyor 2')
+    expect(log.scheduleId).toBeFalsy()
+  })
+
+  it('rejects an unknown urgency rather than storing junk', async () => {
+    const res = await as(packer).post('/api/compliance/logs').send({
+      type: 'hygiene', isIncident: true, incident: { urgency: 'catastrophic', location: 'X' },
+    })
+    expect(res.status).toBe(400)
+  })
+
+  it('a NON-incident ad-hoc entry is still managerial', async () => {
+    expectDenied(await as(packer).post('/api/compliance/logs').send({ type: 'maintenance', notes: 'x' }), [403])
+  })
+
+  it('a stop-work incident raises a live alarm immediately', async () => {
+    const SystemFlag = (await import('./models/SystemFlag')).default
+    await as(packer).post('/api/compliance/logs').send({
+      type: 'hygiene', isIncident: true,
+      incident: { urgency: 'stop_work', location: 'Mill floor' }, notes: 'Oil leak onto the line.',
+    })
+    const flag: any = await SystemFlag.findOne({ orgId: ORG, type: 'compliance_incident' }).lean()
+    expect(flag).toBeTruthy()
+    expect(flag.severity).toBe('critical')
+  })
+})

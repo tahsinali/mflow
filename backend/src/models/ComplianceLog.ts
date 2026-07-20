@@ -66,6 +66,15 @@ const ComplianceLogSchema = new mongoose.Schema({
   verifiedBy: { type: String },
   verifiedByName: { type: String },
   verifiedAt: { type: Date },
+  // ── incidents ───────────────────────────────────────────────────────────────
+  // A report, not a work request: something a worker noticed outside their scheduled work. No
+  // assignee and no due date by design — a manager turns it into a PO or a schedule if it needs
+  // doing. Reuses `type` (maintenance = needs repair, hygiene = spill, pest = sighting) and `notes`.
+  isIncident: { type: Boolean, default: false },
+  incident: {
+    urgency: { type: String, enum: ['note', 'attention', 'stop_work', ''], default: '' },
+    location: { type: String, default: '' },
+  },
   isTest: { type: Boolean, default: false },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
