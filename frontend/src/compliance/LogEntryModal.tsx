@@ -186,8 +186,12 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
             {files.length > 0 && <div className="text-xs text-gray-500 mt-1">{files.length} photo{files.length > 1 ? 's' : ''} attached</div>}
           </div>
 
-          {/* Losing the Pass button would otherwise read as a bug — name who picks it up. */}
-          {schedule?.requiresVerify && (
+          {/* Losing the Pass button would otherwise read as a bug — name who picks it up.
+              Need BOTH flags: requiresVerify stays true even when the ladder terminates
+              (verifyRoleHint === ''), which is when the backend sets verifyState to
+              'not_required' instead of 'awaiting' — no one will actually verify then, so
+              showing this banner would falsely promise a check that never happens. */}
+          {schedule?.requiresVerify && schedule.verifyRoleHint && (
             <div className="rounded-lg bg-indigo-50 text-indigo-700 px-3 py-2.5 text-[13px]">
               A {ROLE_SHORT(schedule.verifyRoleHint)} will check this and mark it pass or fail.
               It comes back here if it needs redoing.

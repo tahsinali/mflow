@@ -10,9 +10,12 @@ export type VerifyState = 'not_required' | 'awaiting' | 'passed' | 'failed'
 export const VERIFY_LABEL: Record<VerifyState, string> = {
   not_required: 'Recorded', awaiting: 'Awaiting verification', passed: 'Verified', failed: 'Failed',
 }
-export const ROLE_SHORT = (r?: string) => ({
-  supervisor: 'supervisor', ops_manager: 'ops manager', plant_manager: 'plant manager',
-}[r ?? ''] ?? r ?? 'a verifier')
+export const ROLE_SHORT = (r?: string) => {
+  // '' is a real value (verifierRoleFor returns it when the ladder terminates), and `??`
+  // doesn't catch it — fall back explicitly so we never render a blank verifier role.
+  if (!r) return 'a verifier'
+  return ({ supervisor: 'supervisor', ops_manager: 'ops manager', plant_manager: 'plant manager' } as Record<string, string>)[r] ?? r
+}
 
 export interface Schedule {
   _id: string
@@ -29,6 +32,9 @@ export interface Schedule {
   checklist?: string[]
   questions?: string[]
   requiresVerify?: boolean
+  // Resolved server-side from the verification ladder — '' means the ladder terminated
+  // (e.g. performer is plant_manager) and there is genuinely no one to verify. The
+  // browser must never re-derive this; always trust the server's hint as-is.
   verifyRoleHint?: string
   nextDueAt: string
   lastCompletedAt?: string
