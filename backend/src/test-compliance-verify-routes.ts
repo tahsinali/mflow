@@ -162,6 +162,31 @@ describe('rework is derived, not stored', () => {
     expect(original.verifyState).toBe('failed')
   })
 
+  it('a worker redoes via the schedule /mine attaches to the rework item — exactly what the frontend posts — and it succeeds, non-manager, awaiting re-verification', async () => {
+    const log: any = await loggedByPacker(ORG)
+    await as(sup).post(`/api/compliance/logs/${log._id}/verify`)
+      .send({ decision: 'fail', failReason: 'Missed the drain.' })
+
+    // The frontend never has scheduleId to hand — LogEntryModal reads `schedule?._id` off the
+    // `schedule` prop, which MyCompliancePage sets from `rework[].schedule`. If /mine didn't attach
+    // one, this would post `scheduleId: undefined` and 403 (packer, ad-hoc entries are managerial-only).
+    const mine = await as(packer).get('/api/compliance/mine')
+    const item = mine.body.rework.find((r: any) => String(r._id) === String(log._id))
+    expect(item.schedule).toBeTruthy()
+    expect(item.schedule._id).toBe(String(log.scheduleId))
+    expect(item.schedule.requiresVerify).toBe(true)
+    expect(item.schedule.verifyRoleHint).toBe('supervisor')   // packer's ladder target
+
+    const redo = await as(packer).post('/api/compliance/logs')
+      .send({ type: item.type, scheduleId: item.schedule._id, reworkOfLogId: item._id })
+    expect(redo.status).toBe(200)   // packer is not a manager — this 403'd before the schedule was attached
+
+    const child: any = await ComplianceLog.findById(redo.body.id).lean()
+    expect(child.verifyState).toBe('awaiting')   // must loop back for re-verification, not silently pass
+    expect(child.verifyRole).toBe('supervisor')
+    expect(child.attempt).toBe(2)
+  })
+
   it('another worker does not see my rework', async () => {
     const log: any = await loggedByPacker(ORG)
     await as(sup).post(`/api/compliance/logs/${log._id}/verify`)

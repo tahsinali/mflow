@@ -81,15 +81,36 @@ router.get('/mine', requireAuth, async (_req, res) => {
 
     // Rework and awaiting are per-person, derived from my own logs — not from schedule due dates.
     const rework = await myReworkItems(orgId, uid)
-    const awaiting = await ComplianceLog.find({ orgId, performedBy: uid, verifyState: 'awaiting' })
-      .select('type target performedAt verifyRole attempt').sort({ performedAt: -1 }).limit(20).lean()
 
     // Tell the worker WHO will check their work before they record it. Resolved here rather than in
     // the browser because the ladder is server-side truth and must not be duplicated client-side.
     const myVerifier = verifierRoleFor(roles)
+
+    // The redo form must be identical to the original: checklist, questions and requiresVerify all
+    // live on the schedule, not the failed log. One batched lookup (not per-item) attaches the parent
+    // schedule to each rework entry so the frontend can render it and post scheduleId on redo.
+    const reworkScheduleIds = [...new Set(rework.map((r: any) => String(r.scheduleId)).filter(Boolean))]
+    const reworkSchedules = reworkScheduleIds.length
+      ? await ComplianceSchedule.find({ _id: { $in: reworkScheduleIds }, orgId })
+          .select('title target type checklist questions requiresVerify').lean()
+      : []
+    const scheduleById = new Map(reworkSchedules.map((s: any) => [String(s._id), s]))
+    // Schedule may since have been deleted (deactivated ones are still found — no `active` filter
+    // here). Degrade to no-schedule rather than dropping the rework item or crashing the endpoint.
+    const reworkWithSchedule = rework.map((r: any) => {
+      const s = scheduleById.get(String(r.scheduleId))
+      return {
+        ...r,
+        schedule: s ? { ...s, verifyRoleHint: s.requiresVerify ? myVerifier : '' } : null,
+      }
+    })
+
+    const awaiting = await ComplianceLog.find({ orgId, performedBy: uid, verifyState: 'awaiting' })
+      .select('type target performedAt verifyRole attempt').sort({ performedAt: -1 }).limit(20).lean()
+
     const withHint = (arr: any[]) => arr.map(s => ({ ...s, verifyRoleHint: s.requiresVerify ? myVerifier : '' }))
 
-    res.json({ overdue: withHint(overdue), today: withHint(today), rework, awaiting, upcoming: [] })
+    res.json({ overdue: withHint(overdue), today: withHint(today), rework: reworkWithSchedule, awaiting, upcoming: [] })
   } catch (err) {
     console.error('[compliance mine]', err)
     res.status(400).json({ error: 'compliance_mine_failed' })

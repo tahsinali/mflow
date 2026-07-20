@@ -127,7 +127,7 @@ export default function MyCompliancePage() {
       )}
 
       {rework && (
-        <LogEntryModal type={rework.type} reworkOf={rework._id}
+        <LogEntryModal type={rework.type} schedule={rework.schedule} reworkOf={rework._id}
           title={`Redo — ${rework.target || TYPE_LABEL[rework.type]}`}
           onClose={() => setRework(null)}
           onSaved={() => { setRework(null); load() }} />

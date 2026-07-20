@@ -60,6 +60,9 @@ export interface LogEntry {
   attempt?: number
   reworkOfLogId?: string
   performedBy?: string
+  // Only populated on rework items (GET /mine) — the parent schedule, so the redo form is identical
+  // to the original (checklist, questions, requiresVerify + verifyRoleHint). null if since deleted.
+  schedule?: Schedule | null
   photos?: Photo[]
   verifiedByName?: string
   verifiedAt?: string
