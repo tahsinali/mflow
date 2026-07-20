@@ -30,7 +30,10 @@ const emptyByType = (): Record<ComplianceType, number> => ({ maintenance: 0, hyg
 
 // Everything recorded inside the window, bucketed by verification state. "Done" deliberately counts
 // both passed AND not_required — work on a schedule that needs no sign-off is genuinely finished,
-// and excluding it would make completion look artificially bad.
+// and excluding it would make completion look artificially bad. Exception: an incident's 'not_required'
+// is a schema default, not a real outcome — see the loop below. Incidents that DO enter the verify
+// ladder ('awaiting'/'failed') count in those buckets exactly like any other log, so `awaiting`/`failed`
+// stay consistent with attentionRows (which has no isIncident filter and lists them too).
 //
 // PERFORMANCE NOTE (flagged, not silently changed — see task-13 report): this pulls every log in the
 // window into Node to bucket it in a loop. At a 90-day window this can be thousands of rows fetched
@@ -45,12 +48,14 @@ export async function complianceSummary(orgId: string, from: Date, to: Date): Pr
   const staleCutoff = Date.now() - 24 * 3600 * 1000
 
   for (const l of logs as any[]) {
-    // An incident is a report (a sighting, a spill noticed in passing), not scheduled work — it has
-    // no assignee and no due date by design, so it must not also land in done/awaiting/failed just
-    // because the schema defaults verifyState to 'not_required' when nothing else applies.
-    if (l.isIncident) { incidents.total++; incidents.byType[l.type as ComplianceType]++; continue }
+    if (l.isIncident) { incidents.total++; incidents.byType[l.type as ComplianceType]++ }
     switch (l.verifyState) {
-      case 'passed': case 'not_required': doneCount++; break
+      // An incident that never entered the verify ladder defaults verifyState to 'not_required' —
+      // that's a schema default, not a real "done" outcome, so it must not inflate doneCount. An
+      // incident that DOES route through the ladder ('awaiting'/'failed', below) is real work and
+      // must count normally — only this specific case is excluded.
+      case 'not_required': if (!l.isIncident) doneCount++; break
+      case 'passed': doneCount++; break
       case 'awaiting':
         awaiting++
         if (+new Date(l.performedAt) < staleCutoff) awaitingStale++

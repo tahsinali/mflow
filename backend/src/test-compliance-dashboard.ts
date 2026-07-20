@@ -50,4 +50,39 @@ describe('compliance dashboard aggregation', () => {
     expect(rows.length).toBeGreaterThanOrEqual(2)
     for (let i = 1; i < rows.length; i++) expect(rows[i - 1].ageHours).toBeGreaterThanOrEqual(rows[i].ageHours)
   })
+
+  // Incidents route through the same verify ladder as scheduled work (routes/compliance.ts forces
+  // requiresVerify=true for incidents), so an unactioned or failed incident is real, meaningful state —
+  // only the 'not_required' default (no ladder entered) is the spurious double-count case.
+  it('counts an awaiting incident in summary.awaiting and incidents.total, not doneCount', async () => {
+    await ComplianceLog.create({
+      orgId: ORG, type: 'hygiene', createdBy: 'u1', performedBy: 'u1', performedByName: 'Worker One',
+      target: 'F', performedAt: new Date(), isIncident: true, incident: { urgency: 'attention', location: 'F' },
+      requiresVerify: true, verifyState: 'awaiting', verifyRole: 'supervisor',
+    })
+    const s = await complianceSummary(ORG, from, to)
+    expect(s.awaiting).toBe(2)          // fixture C + this new awaiting incident
+    expect(s.incidents.total).toBe(2)   // fixture E + this new incident
+    expect(s.doneCount).toBe(2)         // unchanged: passed + not_required only
+  })
+
+  it('counts a failed incident in summary.failed and incidents.total, not doneCount', async () => {
+    await ComplianceLog.create({
+      orgId: ORG, type: 'hygiene', createdBy: 'u1', performedBy: 'u1', performedByName: 'Worker One',
+      target: 'G', performedAt: new Date(), isIncident: true, incident: { urgency: 'attention', location: 'G' },
+      requiresVerify: true, verifyState: 'failed', failReason: 'unresolved', attempt: 1,
+    })
+    const s = await complianceSummary(ORG, from, to)
+    expect(s.failed).toBe(2)            // fixture D + this new failed incident
+    expect(s.incidents.total).toBe(2)   // fixture E + this new incident
+    expect(s.doneCount).toBe(2)         // unchanged: passed + not_required only
+  })
+
+  // Original double-count regression: an incident that never entered the verify ladder defaults
+  // verifyState to 'not_required' (schema default) — that must count as an incident only, never as done.
+  it('counts a not_required incident only in incidents.total, never in doneCount', async () => {
+    const s = await complianceSummary(ORG, from, to)
+    expect(s.incidents.total).toBe(1)   // fixture E: isIncident + verifyState 'not_required'
+    expect(s.doneCount).toBe(2)         // fixture A (passed) + B (not_required, non-incident) only
+  })
 })
