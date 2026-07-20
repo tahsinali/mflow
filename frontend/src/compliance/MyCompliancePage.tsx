@@ -6,11 +6,12 @@ import LogEntryModal from './LogEntryModal'
 import type { Schedule } from './types'
 import { TYPE_PILL, TYPE_LABEL, fmtDate } from './types'
 
-// Personal due list — open to every role. A worker sees only the schedules assigned to them,
-// bucketed overdue / today / upcoming, and records completion (with optional photo) in one tap.
+// Personal due list — open to every role. A worker sees only the schedules assigned to them and
+// only once actionable (due today, or overdue), and records completion (with optional photo) in
+// one tap. Future-dated schedules are intentionally hidden — see the register for the full plan.
 export default function MyCompliancePage() {
   const { user } = useAuth()
-  const [data, setData] = useState<{ overdue: Schedule[]; today: Schedule[]; upcoming: Schedule[] }>({ overdue: [], today: [], upcoming: [] })
+  const [data, setData] = useState<{ overdue: Schedule[]; today: Schedule[] }>({ overdue: [], today: [] })
   const [active, setActive] = useState<Schedule | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -45,7 +46,7 @@ export default function MyCompliancePage() {
     )
   )
 
-  const empty = !loading && data.overdue.length === 0 && data.today.length === 0 && data.upcoming.length === 0
+  const empty = !loading && data.overdue.length === 0 && data.today.length === 0
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
@@ -59,13 +60,12 @@ export default function MyCompliancePage() {
       {empty && (
         <div className="text-center py-16 text-gray-400">
           <CalendarClock className="w-10 h-10 mx-auto mb-3 opacity-40" />
-          <div className="text-sm">Nothing assigned to you right now.</div>
+          <div className="text-sm">Nothing due today. You're all caught up.</div>
         </div>
       )}
 
       <Section label="Overdue" items={data.overdue} tone="text-red-600" />
       <Section label="Due today" items={data.today} tone="text-gray-400" />
-      <Section label="Upcoming" items={data.upcoming} tone="text-gray-400" />
 
       {active && (
         <LogEntryModal type={active.type} schedule={active}

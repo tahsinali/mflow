@@ -3,6 +3,8 @@ export type ComplianceType = 'maintenance' | 'hygiene' | 'pest'
 export type Frequency = 'daily' | 'weekly' | 'monthly' | 'quarterly'
 
 export interface Photo { url: string; uploadedAt?: string; by?: string }
+export interface ChecklistItem { label: string; checked: boolean }
+export interface AnswerItem { label: string; answer: 'yes' | 'no' | '' }
 
 export interface Schedule {
   _id: string
@@ -16,6 +18,8 @@ export interface Schedule {
   assignedToName?: string
   assignedRole?: string
   vendorId?: string
+  checklist?: string[]
+  questions?: string[]
   requiresVerify?: boolean
   nextDueAt: string
   lastCompletedAt?: string
@@ -32,6 +36,8 @@ export interface LogEntry {
   result: 'ok' | 'fail'
   notes?: string
   details?: Record<string, any>
+  checklist?: ChecklistItem[]
+  answers?: AnswerItem[]
   photos?: Photo[]
   verifiedByName?: string
   verifiedAt?: string

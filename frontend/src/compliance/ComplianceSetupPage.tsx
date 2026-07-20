@@ -19,10 +19,12 @@ interface Form {
   assignedTo: string
   assignedRole: string
   equipmentId: string
+  checklist: string   // one item per line in the form; split to string[] on save
+  questions: string   // ditto — yes/no questions
   requiresVerify: boolean
   nextDueAt: string
 }
-const empty: Form = { type: 'hygiene', title: '', target: '', frequency: 'daily', assignMode: 'person', assignedTo: '', assignedRole: '', equipmentId: '', requiresVerify: false, nextDueAt: '' }
+const empty: Form = { type: 'hygiene', title: '', target: '', frequency: 'daily', assignMode: 'person', assignedTo: '', assignedRole: '', equipmentId: '', checklist: '', questions: '', requiresVerify: false, nextDueAt: '' }
 
 export default function ComplianceSetupPage() {
   const [rows, setRows] = useState<Schedule[]>([])
@@ -51,7 +53,7 @@ export default function ComplianceSetupPage() {
     id: s._id, type: s.type, title: s.title, target: s.target ?? '', frequency: s.frequency,
     assignMode: s.assignedRole ? 'role' : 'person',
     assignedTo: s.assignedTo ?? '', assignedRole: s.assignedRole ?? '',
-    equipmentId: s.equipmentId ?? '', requiresVerify: !!s.requiresVerify,
+    equipmentId: s.equipmentId ?? '', checklist: (s.checklist ?? []).join('\n'), questions: (s.questions ?? []).join('\n'), requiresVerify: !!s.requiresVerify,
     nextDueAt: s.nextDueAt ? s.nextDueAt.slice(0, 10) : '',
   })
 
@@ -66,6 +68,8 @@ export default function ComplianceSetupPage() {
       assignedRole: asRole ? form.assignedRole : '',
       assignedTo: asRole ? '' : form.assignedTo,
       assignedToName: asRole ? '' : (assignee?.displayName ?? ''),
+      checklist: form.checklist.split('\n').map(s => s.trim()).filter(Boolean),
+      questions: form.questions.split('\n').map(s => s.trim()).filter(Boolean),
       requiresVerify: form.requiresVerify,
       equipmentId: form.type === 'maintenance' && form.equipmentId ? form.equipmentId : undefined,
       nextDueAt: form.nextDueAt || undefined,
@@ -140,6 +144,22 @@ export default function ComplianceSetupPage() {
             <label className={lbl}>First due
               <input type="date" className={`${inp} mt-0.5 w-full`} value={form.nextDueAt} onChange={e => set({ nextDueAt: e.target.value })} />
             </label>
+            <label className={`${lbl} sm:col-span-2`}>Checklist items (one per line)
+              <textarea className={`${inp} mt-0.5 w-full font-normal`} rows={4}
+                placeholder={'Hands washed\nJewellery removed\nNails not painted'}
+                value={form.checklist} onChange={e => set({ checklist: e.target.value })} />
+              <span className="text-[11px] text-gray-400 font-normal">
+                Each line becomes a checkbox the worker ticks when recording this activity. Leave blank for none. Max 20.
+              </span>
+            </label>
+            <label className={`${lbl} sm:col-span-2`}>Yes / No questions (one per line)
+              <textarea className={`${inp} mt-0.5 w-full font-normal`} rows={3}
+                placeholder={'Any pest sighting?\nMachine guard in place?'}
+                value={form.questions} onChange={e => set({ questions: e.target.value })} />
+              <span className="text-[11px] text-gray-400 font-normal">
+                Each line the worker answers Yes or No. Use for questions where “No” is a real answer worth recording, not just an unticked box. Max 20.
+              </span>
+            </label>
             <label className="flex items-center gap-2 text-sm text-gray-600 sm:col-span-2 mt-1">
               <input type="checkbox" checked={form.requiresVerify} onChange={e => set({ requiresVerify: e.target.checked })} />
               Requires a second-person sign-off (verification)
@@ -163,6 +183,8 @@ export default function ComplianceSetupPage() {
               <div className="text-xs text-gray-400">
                 {FREQ_LABEL[s.frequency]}{s.target ? ` · ${s.target}` : ''}
                 {s.assignedRole ? ` · ${ROLE_LABEL(s.assignedRole)} (each)` : s.assignedToName ? ` · ${s.assignedToName}` : ' · unassigned'}
+                {s.checklist?.length ? ` · ${s.checklist.length} checks` : ''}
+                {s.questions?.length ? ` · ${s.questions.length} questions` : ''}
                 {s.requiresVerify ? ' · verify' : ''} · {s.assignedRole ? 'from' : 'next'} {fmtDate(s.nextDueAt)}
               </div>
             </div>

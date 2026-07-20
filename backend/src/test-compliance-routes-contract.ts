@@ -50,7 +50,7 @@ describe('auth & role tiers', () => {
 })
 
 describe('personal view surfaces only my assigned items, bucketed', () => {
-  it('splits overdue / today / upcoming for the assignee only', async () => {
+  it('shows overdue + due-today for the assignee only, and hides not-yet-due work', async () => {
     await makeSchedule(ORG_A, { assignedTo: 'packer-a', title: 'Overdue one', nextDueAt: new Date(istStartOfToday().getTime() - dayMs) })
     await makeSchedule(ORG_A, { assignedTo: 'packer-a', title: 'Today one', nextDueAt: istStartOfToday() })
     await makeSchedule(ORG_A, { assignedTo: 'packer-a', title: 'Future one', nextDueAt: new Date(istStartOfToday().getTime() + 5 * dayMs) })
@@ -59,9 +59,67 @@ describe('personal view surfaces only my assigned items, bucketed', () => {
     expect(res.status).toBe(200)
     expect(res.body.overdue.map((s: any) => s.title)).toContain('Overdue one')
     expect(res.body.today.map((s: any) => s.title)).toContain('Today one')
-    expect(res.body.upcoming.map((s: any) => s.title)).toContain('Future one')
-    const all = [...res.body.overdue, ...res.body.today, ...res.body.upcoming].map((s: any) => s.title)
+    const all = [...res.body.overdue, ...res.body.today].map((s: any) => s.title)
+    // Not due until 5 days out — withheld until the day it is actually due.
+    expect(all).not.toContain('Future one')
     expect(all).not.toContain('Not mine')
+  })
+})
+
+describe('checklist attestations', () => {
+  it('snapshots every schedule item onto the log, ticking only what the worker sent', async () => {
+    const sch = await makeSchedule(ORG_A, {
+      assignedTo: 'packer-a', checklist: ['Hands washed', 'Jewellery removed', 'Nails not painted'],
+    })
+    const res = await as(packerA).post('/api/compliance/logs')
+      .send({ type: 'hygiene', scheduleId: sch._id, checklist: ['Hands washed', 'Nails not painted'] })
+    expect(res.status).toBe(200)
+    const log: any = await ComplianceLog.findOne({ scheduleId: sch._id }).lean()
+    expect(log.checklist).toEqual([
+      { label: 'Hands washed', checked: true },
+      { label: 'Jewellery removed', checked: false },  // omitted by the client → recorded as not done
+      { label: 'Nails not painted', checked: true },
+    ])
+  })
+
+  it('labels come from the schedule — a client cannot invent or rename an item', async () => {
+    const sch = await makeSchedule(ORG_A, { assignedTo: 'packer-a', checklist: ['Hands washed'] })
+    const res = await as(packerA).post('/api/compliance/logs')
+      .send({ type: 'hygiene', scheduleId: sch._id, checklist: ['Hands washed', 'Bribed the auditor'] })
+    expect(res.status).toBe(200)
+    const log: any = await ComplianceLog.findOne({ scheduleId: sch._id }).lean()
+    expect(log.checklist).toEqual([{ label: 'Hands washed', checked: true }])
+  })
+
+  it('records yes/no answers against the schedule questions, leaving unanswered blank', async () => {
+    const sch = await makeSchedule(ORG_A, {
+      assignedTo: 'packer-a', questions: ['Any pest sighting?', 'Machine guard in place?', 'Drain clear?'],
+    })
+    const res = await as(packerA).post('/api/compliance/logs').send({
+      type: 'hygiene', scheduleId: sch._id,
+      answers: [
+        { label: 'Any pest sighting?', answer: 'no' },
+        { label: 'Machine guard in place?', answer: 'yes' },
+        { label: 'Not a real question', answer: 'yes' },   // not on the schedule → dropped
+      ],
+    })
+    expect(res.status).toBe(200)
+    const log: any = await ComplianceLog.findOne({ scheduleId: sch._id }).lean()
+    expect(log.answers).toEqual([
+      { label: 'Any pest sighting?', answer: 'no' },
+      { label: 'Machine guard in place?', answer: 'yes' },
+      { label: 'Drain clear?', answer: '' },               // never defaulted to a No
+    ])
+  })
+
+  it('setup trims, de-dupes and caps the checklist definition', async () => {
+    const res = await as(supA).post('/api/compliance/schedules').send({
+      type: 'hygiene', title: 'Personal hygiene', frequency: 'daily',
+      checklist: ['  Hands washed  ', 'Hands washed', '', '   ', 'Jewellery removed', 42],
+    })
+    expect(res.status).toBe(200)
+    const sch: any = await ComplianceSchedule.findById(res.body.id).lean()
+    expect(sch.checklist).toEqual(['Hands washed', 'Jewellery removed'])
   })
 })
 
@@ -102,7 +160,7 @@ describe('role assignment — fans out to every holder, per-person completion', 
   it('a worker WITHOUT the role does not see it and cannot log it', async () => {
     const sch = await makeSchedule(ORG_A, { title: 'Siever-only', assignedRole: 'siever', nextDueAt: istStartOfToday() })
     const packerView = await as(packerA).get('/api/compliance/mine')
-    const all = [...packerView.body.overdue, ...packerView.body.today, ...packerView.body.upcoming].map((s: any) => s.title)
+    const all = [...packerView.body.overdue, ...packerView.body.today].map((s: any) => s.title)
     expect(all).not.toContain('Siever-only')
     expectDenied(await as(packerA).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id }), [403])
   })

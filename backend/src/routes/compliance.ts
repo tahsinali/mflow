@@ -9,6 +9,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { emitFlag } from '../services/flags'
 import {
   advanceDue, istStartOfToday, isPlantManager, stripCost, pickDetails, pickPhotos, personalNextDue,
+  pickLabelList, pickChecklistState, pickAnswerState,
   COMPLIANCE_TYPES, FREQUENCIES, type ComplianceType,
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
@@ -30,7 +31,7 @@ function serializeLog(doc: any, canMoney: boolean) {
   return { ...doc, details: stripCost(doc.details, canMoney) }
 }
 
-// ── personal view: my due / overdue / upcoming ───────────────────────────────────
+// ── personal view: my due today / overdue ────────────────────────────────────────
 // Open to ALL authenticated roles — a worker sees only the schedules assigned to them.
 router.get('/mine', requireAuth, async (_req, res) => {
   try {
@@ -61,7 +62,10 @@ router.get('/mine', requireAuth, async (_req, res) => {
       for (const g of grouped) lastBySchedule.set(String(g._id), g.last)
     }
 
-    const overdue: any[] = [], today: any[] = [], upcoming: any[] = []
+    // A worker only ever sees what is actionable NOW: due today, or still outstanding from an
+    // earlier day. Not-yet-due schedules are deliberately withheld — showing a week of future
+    // work clutters the floor list and makes it unclear what actually needs doing today.
+    const overdue: any[] = [], today: any[] = []
     for (const s of items as any[]) {
       const due = s.assignedRole
         ? personalNextDue(s, lastBySchedule.get(String(s._id)))
@@ -70,11 +74,10 @@ router.get('/mine', requireAuth, async (_req, res) => {
       const item = { ...s, nextDueAt: due }
       if (due < start) overdue.push(item)
       else if (due < endOfToday) today.push(item)
-      else upcoming.push(item)
     }
     const byDue = (a: any, b: any) => +new Date(a.nextDueAt) - +new Date(b.nextDueAt)
-    overdue.sort(byDue); today.sort(byDue); upcoming.sort(byDue)
-    res.json({ overdue, today, upcoming: upcoming.slice(0, 20) })
+    overdue.sort(byDue); today.sort(byDue)
+    res.json({ overdue, today, upcoming: [] })
   } catch (err) {
     console.error('[compliance mine]', err)
     res.status(400).json({ error: 'compliance_mine_failed' })
@@ -136,6 +139,8 @@ async function pickSchedule(orgId: string, b: any) {
   if (FREQUENCIES.includes(b.frequency)) out.frequency = b.frequency
   const iv = Number(b.intervalDays)
   if (b.intervalDays != null && Number.isFinite(iv) && iv > 0) out.intervalDays = iv
+  out.checklist = pickLabelList(b.checklist)
+  out.questions = pickLabelList(b.questions)
   out.requiresVerify = !!b.requiresVerify
   // Assignment mode: a valid role fans out to everyone holding it (per-person completion); otherwise a
   // single named person. Set all three fields every time so switching modes clears the other side.
@@ -264,6 +269,9 @@ router.post('/logs', requireAuth, async (req, res) => {
       result: b.result === 'fail' ? 'fail' : 'ok',
       notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 1000) : '',
       details: pickDetails(type, b.details),
+      // Labels come from the schedule, never the request — the client only chooses what was ticked.
+      checklist: pickChecklistState(schedule?.get('checklist') ?? [], b.checklist),
+      answers: pickAnswerState(schedule?.get('questions') ?? [], b.answers),
       photos: pickPhotos(b.photos, res.locals.uid),
       createdBy: res.locals.uid,
     }

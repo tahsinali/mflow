@@ -11,6 +11,21 @@ const PhotoSchema = new mongoose.Schema({
   by: { type: String },                                 // uid of uploader
 }, { _id: false })
 
+// Snapshot of the schedule's checklist as it stood when this entry was recorded, with what the
+// worker actually ticked. Stored per-log (not looked up through the schedule) so the audit trail
+// survives later edits to the schedule wording.
+const ChecklistItemSchema = new mongoose.Schema({
+  label: { type: String, required: true },
+  checked: { type: Boolean, default: false },
+}, { _id: false })
+
+// Same snapshot treatment for the schedule's yes/no questions. `answer` is '' when the worker left
+// it blank — an unanswered question is recorded as unanswered, never silently defaulted to a No.
+const AnswerSchema = new mongoose.Schema({
+  label: { type: String, required: true },
+  answer: { type: String, enum: ['yes', 'no', ''], default: '' },
+}, { _id: false })
+
 const ComplianceLogSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   type: { type: String, enum: ['maintenance', 'hygiene', 'pest'], required: true },
@@ -29,6 +44,8 @@ const ComplianceLogSchema = new mongoose.Schema({
   //   hygiene:     { cleaningAgent, method }
   //   pest:        { stationsChecked, activityFound, actionTaken, cost }
   details: { type: mongoose.Schema.Types.Mixed, default: {} },
+  checklist: { type: [ChecklistItemSchema], default: [] },
+  answers: { type: [AnswerSchema], default: [] },
   photos: { type: [PhotoSchema], default: [] },
   verifiedBy: { type: String },
   verifiedByName: { type: String },

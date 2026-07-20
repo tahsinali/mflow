@@ -77,6 +77,47 @@ export function pickDetails(type: ComplianceType, raw: any): Record<string, unkn
   return out
 }
 
+// A schedule's checklist / yes-no-question definitions: free-text lines from the setup form. Trim,
+// drop blanks, de-dupe, cap length and count so a paste can't blow up every log that snapshots it.
+export function pickLabelList(raw: any): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const label = item.trim().slice(0, 120)
+    if (!label || seen.has(label)) continue
+    seen.add(label)
+    out.push(label)
+    if (out.length === 20) break
+  }
+  return out
+}
+
+// Checklist state on a log entry. The LABELS are authoritative from the schedule — the client only
+// gets to say which ones were ticked, so a tampered request can't rewrite what was attested to.
+export function pickChecklistState(defs: string[], raw: any): { label: string; checked: boolean }[] {
+  const ticked = new Set<string>(
+    Array.isArray(raw)
+      ? raw.map(r => (typeof r === 'string' ? r : r?.checked ? r?.label : null)).filter((x: any) => typeof x === 'string')
+      : [],
+  )
+  return defs.map(label => ({ label, checked: ticked.has(label) }))
+}
+
+// Yes/no answers on a log entry. Same rule as the checklist: the QUESTIONS are authoritative from
+// the schedule, the client only supplies answers, and anything not answered stays ''.
+export function pickAnswerState(defs: string[], raw: any): { label: string; answer: 'yes' | 'no' | '' }[] {
+  const given = new Map<string, 'yes' | 'no'>()
+  if (Array.isArray(raw)) {
+    for (const r of raw) {
+      if (typeof r?.label !== 'string') continue
+      if (r.answer === 'yes' || r.answer === 'no') given.set(r.label, r.answer)
+    }
+  }
+  return defs.map(label => ({ label, answer: given.get(label) ?? '' }))
+}
+
 // Photos arrive as Firebase Storage download URLs from the client. Keep only URLs on our own storage
 // hosts (same allowlist as every other photo path — these aren't fetched server-side today, but that
 // is one feature away and a bare https check would then be an SSRF hole), cap, and stamp the uploader.

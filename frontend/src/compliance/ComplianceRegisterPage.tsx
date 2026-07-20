@@ -61,6 +61,31 @@ export default function ComplianceRegisterPage({ type }: { type: ComplianceType 
             </div>
             {l.notes && <div className="text-sm text-gray-500 mt-0.5">{l.notes}</div>}
 
+            {/* checklist attested at the time — unticked items are the auditor's interest, so they read loud */}
+            {l.checklist && l.checklist.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {l.checklist.map((c, i) => (
+                  <span key={i} className={`text-[11px] px-2 py-0.5 rounded-full ${c.checked ? 'bg-gray-100 text-gray-500' : 'bg-amber-100 text-amber-700'}`}>
+                    {c.checked ? '✓' : '✕'} {c.label}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* yes/no answers — a No is a substantive finding, so it reads red; blank reads amber */}
+            {l.answers && l.answers.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {l.answers.map((a, i) => (
+                  <span key={i} className={`text-[11px] px-2 py-0.5 rounded-full ${
+                    a.answer === 'yes' ? 'bg-gray-100 text-gray-500'
+                      : a.answer === 'no' ? 'bg-red-100 text-red-700'
+                        : 'bg-amber-100 text-amber-700'}`}>
+                    {a.label} — {a.answer === '' ? 'unanswered' : a.answer === 'yes' ? 'Yes' : 'No'}
+                  </span>
+                ))}
+              </div>
+            )}
+
             <div className="flex items-center gap-3 mt-2 flex-wrap">
               {l.details?.cost != null && <span className="text-xs text-gray-500">Cost {rupees(l.details.cost)}</span>}
               {l.photos && l.photos.length > 0 && (

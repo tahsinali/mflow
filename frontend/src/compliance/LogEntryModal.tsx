@@ -33,6 +33,19 @@ export default function LogEntryModal({ type, schedule, title, onClose, onSaved 
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
+  // Per-item attestations defined on the schedule ("hands washed", "jewellery removed"). Ad-hoc
+  // entries have no schedule and so no checklist.
+  const checklist = schedule?.checklist ?? []
+  const [ticked, setTicked] = useState<string[]>([])
+  const toggle = (label: string) =>
+    setTicked(t => (t.includes(label) ? t.filter(x => x !== label) : [...t, label]))
+  const missed = checklist.filter(c => !ticked.includes(c)).length
+
+  // Yes/no questions from the schedule. Unanswered stays unanswered — never defaulted to a No.
+  const questions = schedule?.questions ?? []
+  const [answers, setAnswers] = useState<Record<string, 'yes' | 'no'>>({})
+  const unanswered = questions.filter(q => !answers[q]).length
+
   const setD = (k: string, v: string) => setDetails(d => ({ ...d, [k]: v }))
 
   const submit = async () => {
@@ -57,7 +70,8 @@ export default function LogEntryModal({ type, schedule, title, onClose, onSaved 
       }
       await apiPost('/compliance/logs', {
         type, scheduleId: schedule?._id, result, notes,
-        externalPerformer: external, details: d, photos,
+        externalPerformer: external, details: d, photos, checklist: ticked,
+        answers: Object.entries(answers).map(([label, answer]) => ({ label, answer })),
       })
       onSaved()
     } catch (e) {
@@ -77,6 +91,55 @@ export default function LogEntryModal({ type, schedule, title, onClose, onSaved 
         </div>
 
         <div className="p-4 space-y-3">
+          {/* checklist — the substance of the check, so it leads the form */}
+          {checklist.length > 0 && (
+            <div>
+              <span className={lbl}>Checklist</span>
+              <div className="mt-1 border border-gray-200 rounded-lg divide-y divide-gray-100">
+                {checklist.map(c => {
+                  const on = ticked.includes(c)
+                  return (
+                    <label key={c} className="flex items-center gap-3 px-3 py-2.5 cursor-pointer active:bg-gray-50">
+                      <input type="checkbox" checked={on} onChange={() => toggle(c)} className="w-5 h-5 accent-emerald-600 shrink-0" />
+                      <span className={`text-sm ${on ? 'text-gray-900' : 'text-gray-600'}`}>{c}</span>
+                    </label>
+                  )
+                })}
+              </div>
+              {missed > 0 && (
+                <div className="text-[11px] text-amber-600 mt-1">
+                  {missed} not ticked — this is recorded as-is. Add a note explaining why.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* yes/no questions */}
+          {questions.length > 0 && (
+            <div>
+              <span className={lbl}>Questions</span>
+              <div className="mt-1 border border-gray-200 rounded-lg divide-y divide-gray-100">
+                {questions.map(q => (
+                  <div key={q} className="px-3 py-2.5 flex items-center gap-3">
+                    <span className="text-sm text-gray-700 flex-1 min-w-0">{q}</span>
+                    <div className="flex gap-1 shrink-0">
+                      {(['yes', 'no'] as const).map(v => (
+                        <button key={v} type="button" onClick={() => setAnswers(a => ({ ...a, [q]: v }))}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                            answers[q] === v
+                              ? v === 'yes' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-red-600 text-white border-red-600'
+                              : 'bg-white border-gray-200 text-gray-600'}`}>
+                          {v === 'yes' ? 'Yes' : 'No'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {unanswered > 0 && <div className="text-[11px] text-amber-600 mt-1">{unanswered} unanswered — recorded as blank.</div>}
+            </div>
+          )}
+
           {/* result */}
           <div>
             <span className={lbl}>Result</span>

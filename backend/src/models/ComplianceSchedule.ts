@@ -20,6 +20,13 @@ const ComplianceScheduleSchema = new mongoose.Schema({
   assignedToName: { type: String, default: '' },        // denormalised for display
   assignedRole: { type: String, default: '' },          // role this fans out to (mutually exclusive with assignedTo)
   vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' }, // pest contractor / repair vendor
+  // Optional per-item attestation list — "hand washed", "jewellery removed", "nails not painted".
+  // Rendered as checkboxes on the log form and SNAPSHOTTED onto each log, so editing the wording
+  // here never rewrites what a worker actually attested to on a past entry.
+  checklist: { type: [String], default: [] },
+  // Optional yes/no questions — "Any pest sighting?", "Machine guard in place?". Unlike a checklist
+  // item (ticked or not), each carries an explicit recorded answer. Snapshotted onto the log too.
+  questions: { type: [String], default: [] },
   requiresVerify: { type: Boolean, default: false },    // needs a second-person sign-off
   nextDueAt: { type: Date, required: true },
   lastCompletedAt: { type: Date },
