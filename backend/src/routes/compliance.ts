@@ -14,7 +14,7 @@ import {
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
-import { verifierRoleFor } from '../services/complianceVerify'
+import { verifierRoleFor, myReworkItems } from '../services/complianceVerify'
 
 // Facility-compliance logs (Maintenance & Repair, Hygiene, Pest Control). One engine, three log
 // types. Personal "My Compliance" is open to every authenticated user (they only ever see items
@@ -78,10 +78,41 @@ router.get('/mine', requireAuth, async (_req, res) => {
     }
     const byDue = (a: any, b: any) => +new Date(a.nextDueAt) - +new Date(b.nextDueAt)
     overdue.sort(byDue); today.sort(byDue)
-    res.json({ overdue, today, upcoming: [] })
+
+    // Rework and awaiting are per-person, derived from my own logs — not from schedule due dates.
+    const rework = await myReworkItems(orgId, uid)
+    const awaiting = await ComplianceLog.find({ orgId, performedBy: uid, verifyState: 'awaiting' })
+      .select('type target performedAt verifyRole attempt').sort({ performedAt: -1 }).limit(20).lean()
+
+    // Tell the worker WHO will check their work before they record it. Resolved here rather than in
+    // the browser because the ladder is server-side truth and must not be duplicated client-side.
+    const myVerifier = verifierRoleFor(roles)
+    const withHint = (arr: any[]) => arr.map(s => ({ ...s, verifyRoleHint: s.requiresVerify ? myVerifier : '' }))
+
+    res.json({ overdue: withHint(overdue), today: withHint(today), rework, awaiting, upcoming: [] })
   } catch (err) {
     console.error('[compliance mine]', err)
     res.status(400).json({ error: 'compliance_mine_failed' })
+  }
+})
+
+// Nav badge counts. Deliberately cheap and deliberately narrow: rework I owe, and work waiting on
+// my role to verify. Routine due-today work is NOT counted — a permanently-lit badge means nothing.
+router.get('/badge', requireAuth, async (_req, res) => {
+  try {
+    const orgId = res.locals.orgId
+    const roles = (res.locals.roles as string[]) ?? []
+    const rework = (await myReworkItems(orgId, res.locals.uid)).length
+    const toVerify = roles.length
+      ? await ComplianceLog.countDocuments({
+          orgId, verifyState: 'awaiting', verifyRole: { $in: roles },
+          performedBy: { $ne: res.locals.uid },   // never count my own work
+        })
+      : 0
+    res.json({ rework, toVerify })
+  } catch (err) {
+    console.error('[compliance badge]', err)
+    res.status(400).json({ error: 'compliance_badge_failed' })
   }
 })
 
@@ -287,8 +318,35 @@ router.post('/logs', requireAuth, async (req, res) => {
     doc.requiresVerify = requiresVerify
     doc.verifyRole = verifyRole
     doc.verifyState = verifyRole ? 'awaiting' : 'not_required'
-    doc.attempt = 1
-    const log = await ComplianceLog.create(doc)
+
+    // Rework: a new attempt at work that failed. The parent must be MY failed log — a worker cannot
+    // attach their entry to someone else's failure, or re-open something already redone.
+    let attempt = 1
+    if (b.reworkOfLogId) {
+      if (!mongoose.isValidObjectId(b.reworkOfLogId)) return res.status(400).json({ error: 'invalid_value' })
+      const parent = await ComplianceLog.findOne({
+        _id: b.reworkOfLogId, orgId, performedBy: res.locals.uid, verifyState: 'failed',
+      }).select('attempt').lean()
+      if (!parent) return res.status(404).json({ error: 'not_found' })
+      // The failed log is never mutated, so `verifyState: 'failed'` stays true even after it has
+      // been redone — check for an existing successor explicitly (belt); the unique sparse index
+      // on reworkOfLogId is the DB-level guarantee (braces) against a genuine concurrent double-redo.
+      if (await ComplianceLog.exists({ orgId, reworkOfLogId: b.reworkOfLogId })) {
+        return res.status(409).json({ error: 'already_redone' })
+      }
+      doc.reworkOfLogId = b.reworkOfLogId
+      attempt = (Number((parent as any).attempt) || 1) + 1
+    }
+    doc.attempt = attempt
+    let log
+    try {
+      log = await ComplianceLog.create(doc)
+    } catch (e: any) {
+      // Belt-and-braces: a genuinely concurrent second redo can slip past the pre-check above and hit
+      // the unique index instead — same user-facing outcome, just decided by the database this time.
+      if (e?.code === 11000) return res.status(409).json({ error: 'already_redone' })
+      throw e
+    }
 
     // Advance the schedule so the next occurrence is queued — but ONLY for individually-assigned
     // schedules. Role schedules have no shared due state (each worker's next-due comes from their own

@@ -73,5 +73,9 @@ const ComplianceLogSchema = new mongoose.Schema({
 ComplianceLogSchema.index({ orgId: 1, type: 1, performedAt: -1 })
 ComplianceLogSchema.index({ orgId: 1, verifyState: 1, verifyRole: 1 })
 ComplianceLogSchema.index({ orgId: 1, performedBy: 1, verifyState: 1 })
+// A failed log is never mutated, so `verifyState: 'failed'` alone can't tell whether it has already
+// been redone. Unique+sparse makes "at most one successor per failed log" a DB-level guarantee, not
+// just a pre-check race window.
+ComplianceLogSchema.index({ reworkOfLogId: 1 }, { unique: true, sparse: true })
 
 export default mongoose.model('ComplianceLog', ComplianceLogSchema)

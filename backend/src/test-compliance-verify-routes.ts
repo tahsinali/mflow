@@ -128,3 +128,93 @@ describe('verification decisions', () => {
     expect(after.verifiedBy).toBe(winnerUid)   // whichever won is the identity recorded on the log
   })
 })
+
+describe('rework is derived, not stored', () => {
+  it('a failed entry appears as rework for the worker who performed it', async () => {
+    const log: any = await loggedByPacker(ORG)
+    await as(sup).post(`/api/compliance/logs/${log._id}/verify`)
+      .send({ decision: 'fail', failReason: 'Missed the drain.' })
+
+    const mine = await as(packer).get('/api/compliance/mine')
+    expect(mine.status).toBe(200)
+    const rework = mine.body.rework.map((r: any) => String(r._id))
+    expect(rework).toContain(String(log._id))
+    expect(mine.body.rework[0].failReason).toBe('Missed the drain.')
+  })
+
+  it('redoing the work clears the rework and starts a NEW attempt awaiting verification', async () => {
+    const log: any = await loggedByPacker(ORG)
+    await as(sup).post(`/api/compliance/logs/${log._id}/verify`)
+      .send({ decision: 'fail', failReason: 'Missed the drain.' })
+
+    const redo = await as(packer).post('/api/compliance/logs')
+      .send({ type: 'hygiene', scheduleId: log.scheduleId, reworkOfLogId: String(log._id) })
+    expect(redo.status).toBe(200)
+
+    const child: any = await ComplianceLog.findOne({ reworkOfLogId: log._id }).lean()
+    expect(child.attempt).toBe(2)
+    expect(child.verifyState).toBe('awaiting')
+
+    // The failed log stays in the register forever, but is no longer actionable.
+    const mine = await as(packer).get('/api/compliance/mine')
+    expect(mine.body.rework.map((r: any) => String(r._id))).not.toContain(String(log._id))
+    const original: any = await ComplianceLog.findById(log._id).lean()
+    expect(original.verifyState).toBe('failed')
+  })
+
+  it('another worker does not see my rework', async () => {
+    const log: any = await loggedByPacker(ORG)
+    await as(sup).post(`/api/compliance/logs/${log._id}/verify`)
+      .send({ decision: 'fail', failReason: 'Redo it.' })
+    const other = await as(sup2).get('/api/compliance/mine')
+    expect(other.body.rework.map((r: any) => String(r._id))).not.toContain(String(log._id))
+  })
+
+  it('the badge counts my rework and the queue waiting on my role', async () => {
+    const log: any = await loggedByPacker(ORG)
+    await as(sup).post(`/api/compliance/logs/${log._id}/verify`)
+      .send({ decision: 'fail', failReason: 'Redo it.' })
+
+    const workerBadge = await as(packer).get('/api/compliance/badge')
+    expect(workerBadge.status).toBe(200)
+    expect(workerBadge.body.rework).toBeGreaterThanOrEqual(1)
+
+    await loggedByPacker(ORG)   // a fresh entry now awaiting a supervisor
+    const supBadge = await as(sup).get('/api/compliance/badge')
+    expect(supBadge.body.toVerify).toBeGreaterThanOrEqual(1)
+  })
+
+  it('the rework parent must be MY OWN failed log — not someone else\'s, and not one that merely passed', async () => {
+    // sup-2's own failed log, escalated to ops per the ladder (a supervisor's own work escalates up).
+    const otherSch = await makeSchedule(ORG, { assignedTo: 'sup-2', requiresVerify: true, title: `V-${Date.now()}-other` })
+    await as(sup2).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: otherSch._id })
+    const otherLog: any = await ComplianceLog.findOne({ scheduleId: otherSch._id })
+    await as(ops).post(`/api/compliance/logs/${otherLog._id}/verify`).send({ decision: 'fail', failReason: 'Not yours.' })
+
+    // packer owns a schedule of their own, but tries to name sup-2's failure as the parent.
+    const packerSch = await makeSchedule(ORG, { assignedTo: 'packer-1', requiresVerify: true, title: `V-${Date.now()}-mine` })
+    const stolen = await as(packer).post('/api/compliance/logs')
+      .send({ type: 'hygiene', scheduleId: packerSch._id, reworkOfLogId: String(otherLog._id) })
+    expect(stolen.status).toBe(404)
+
+    // A log that passed has nothing to redo.
+    const passLog: any = await loggedByPacker(ORG)
+    await as(sup).post(`/api/compliance/logs/${passLog._id}/verify`).send({ decision: 'pass' })
+    const notFailed = await as(packer).post('/api/compliance/logs')
+      .send({ type: 'hygiene', scheduleId: passLog.scheduleId, reworkOfLogId: String(passLog._id) })
+    expect(notFailed.status).toBe(404)
+  })
+
+  it('cannot redo a log that has already been redone', async () => {
+    const log: any = await loggedByPacker(ORG)
+    await as(sup).post(`/api/compliance/logs/${log._id}/verify`)
+      .send({ decision: 'fail', failReason: 'Redo it.' })
+    const first = await as(packer).post('/api/compliance/logs')
+      .send({ type: 'hygiene', scheduleId: log.scheduleId, reworkOfLogId: String(log._id) })
+    expect(first.status).toBe(200)
+
+    const second = await as(packer).post('/api/compliance/logs')
+      .send({ type: 'hygiene', scheduleId: log.scheduleId, reworkOfLogId: String(log._id) })
+    expect(second.status).toBe(409)
+  })
+})
