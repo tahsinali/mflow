@@ -7,7 +7,7 @@ import { TYPE_LABEL, TYPE_PILL, FREQ_LABEL, fmtDate, ASSIGNABLE_ROLES, ROLE_LABE
 const inp = 'border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white'
 const lbl = 'text-xs font-medium text-gray-500 block'
 const TYPES: ComplianceType[] = ['maintenance', 'hygiene', 'pest']
-const FREQS: Frequency[] = ['daily', 'weekly', 'monthly', 'quarterly']
+const FREQS: Frequency[] = ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly']
 
 interface Form {
   id?: string

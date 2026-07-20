@@ -4,8 +4,8 @@ import type { Response } from 'express'
 
 export type ComplianceType = 'maintenance' | 'hygiene' | 'pest'
 export const COMPLIANCE_TYPES: ComplianceType[] = ['maintenance', 'hygiene', 'pest']
-export type Frequency = 'daily' | 'weekly' | 'monthly' | 'quarterly'
-export const FREQUENCIES: Frequency[] = ['daily', 'weekly', 'monthly', 'quarterly']
+export type Frequency = 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly'
+export const FREQUENCIES: Frequency[] = ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly']
 
 const IST = 5.5 * 3600 * 1000
 
@@ -25,6 +25,7 @@ export function advanceDue(from: Date, frequency: Frequency, intervalDays?: numb
   switch (frequency) {
     case 'daily': return new Date(ms + 24 * 3600 * 1000)
     case 'weekly': return new Date(ms + 7 * 24 * 3600 * 1000)
+    case 'biweekly': return new Date(ms + 14 * 24 * 3600 * 1000)
     case 'monthly': return addMonthsIst(base, 1)
     case 'quarterly': return addMonthsIst(base, 3)
   }

@@ -10,7 +10,7 @@ const ComplianceScheduleSchema = new mongoose.Schema({
   title: { type: String, required: true },              // "Daily sifter cleaning", "Monthly stone-mill service"
   target: { type: String, default: '' },                // free-text zone / station (hygiene, pest)
   equipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' }, // maintenance: the machine
-  frequency: { type: String, enum: ['daily', 'weekly', 'monthly', 'quarterly'], required: true },
+  frequency: { type: String, enum: ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly'], required: true },
   intervalDays: { type: Number },                       // optional override; wins over `frequency` when set
   // Assignment is EITHER a single named person (assignedTo) OR a whole role (assignedRole). A role
   // fans the activity out to everyone holding that role, each of whom must complete it every cycle —

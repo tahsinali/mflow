@@ -1,6 +1,6 @@
 // Shared shapes for the compliance logs feature (Maintenance / Hygiene / Pest).
 export type ComplianceType = 'maintenance' | 'hygiene' | 'pest'
-export type Frequency = 'daily' | 'weekly' | 'monthly' | 'quarterly'
+export type Frequency = 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly'
 
 export interface Photo { url: string; uploadedAt?: string; by?: string }
 export interface ChecklistItem { label: string; checked: boolean }
@@ -80,7 +80,7 @@ export const TYPE_PILL: Record<ComplianceType, string> = {
   pest: 'bg-orange-100 text-orange-700',
 }
 export const FREQ_LABEL: Record<Frequency, string> = {
-  daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly',
+  daily: 'Daily', weekly: 'Weekly', biweekly: 'Bi-weekly', monthly: 'Monthly', quarterly: 'Quarterly',
 }
 
 // Roles a compliance activity can be assigned to (fan-out: everyone with the role must complete it).

@@ -215,6 +215,7 @@ describe('advanceDue frequency math', () => {
     const base = istStartOfToday(new Date('2026-07-15T06:00:00Z'))
     expect(advanceDue(base, 'daily').getTime() - base.getTime()).toBe(dayMs)
     expect(advanceDue(base, 'weekly').getTime() - base.getTime()).toBe(7 * dayMs)
+    expect(advanceDue(base, 'biweekly').getTime() - base.getTime()).toBe(14 * dayMs)
     expect(advanceDue(base, 'daily', 3).getTime() - base.getTime()).toBe(3 * dayMs) // intervalDays override
   })
 })
