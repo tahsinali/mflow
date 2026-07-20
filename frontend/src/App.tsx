@@ -27,6 +27,7 @@ import ComplianceRegisterPage from './compliance/ComplianceRegisterPage'
 import ComplianceSetupPage from './compliance/ComplianceSetupPage'
 import VerifyQueuePage from './compliance/VerifyQueuePage'
 import IncidentPage from './compliance/IncidentPage'
+import ComplianceDashboardPage from './compliance/ComplianceDashboardPage'
 import RawMaterialsConfigPage from './rawmaterials/RawMaterialsConfigPage'
 import RawMaterialsStockPage from './rawmaterials/RawMaterialsStockPage'
 import VendorInvoiceUploadPage from './rawmaterials/VendorInvoiceUploadPage'
@@ -124,6 +125,7 @@ export default function App() {
             <Route path="/compliance/setup" element={<ComplianceSetupPage />} />
             <Route path="/compliance/verify" element={<VerifyQueuePage />} />
             <Route path="/compliance/incident" element={<IncidentPage />} />
+            <Route path="/compliance/dashboard" element={<ComplianceDashboardPage />} />
             <Route path="/raw-materials/po" element={<RawPoPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
             <Route path="/intake/intermediate" element={<IntermediateIntakePage />} />

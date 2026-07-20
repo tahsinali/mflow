@@ -192,6 +192,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Report an Incident', path: '/compliance/incident', icon: AlertOctagon, roles: ALL_ROLES },
       { label: 'To Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toVerify' },
       // Registers + schedule setup are managerial (managers + supervisor + quality manager).
+      { label: 'Compliance Dashboard', path: '/compliance/dashboard', icon: LayoutDashboard, roles: COMPLIANCE_MGR },
       { label: 'Maintenance & Repair', path: '/compliance/maintenance', icon: Wrench, roles: COMPLIANCE_MGR },
       { label: 'Hygiene', path: '/compliance/hygiene', icon: SprayCan, roles: COMPLIANCE_MGR },
       { label: 'Pest Control', path: '/compliance/pest', icon: Bug, roles: COMPLIANCE_MGR },
