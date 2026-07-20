@@ -300,6 +300,24 @@ router.get('/logs', requireAuth, async (req, res) => {
   }
 })
 
+// SECURITY: the fields a schedule or managerial ad-hoc entry may set that an incident report must
+// never carry — ₹ cost (inside `details`), vendor/equipment references, who did external work. The
+// incident branch returns FIRST and unconditionally, before touching `b` at all, so it can never be
+// widened by accident: adding a new privileged field means adding a new read here, in the non-incident
+// return, and whoever does that has to look at the incident return sitting right above it and decide
+// whether it belongs there too. This is the only place these four fields are ever assigned onto a log.
+function privilegedFields(isIncident: boolean, schedule: any, type: ComplianceType, b: any) {
+  if (isIncident) {
+    return { details: {}, externalPerformer: '', equipmentId: undefined, vendorId: undefined }
+  }
+  return {
+    details: pickDetails(type, b.details),
+    externalPerformer: typeof b.externalPerformer === 'string' ? b.externalPerformer.trim().slice(0, 120) : '',
+    equipmentId: schedule?.get('equipmentId') || (mongoose.isValidObjectId(b.equipmentId) ? b.equipmentId : undefined),
+    vendorId: schedule?.get('vendorId') || (mongoose.isValidObjectId(b.vendorId) ? b.vendorId : undefined),
+  }
+}
+
 // Record an entry. Completing a scheduled item advances its next-due date. Ad-hoc entries (no
 // scheduleId — a reactive repair, a pest sighting) are allowed too. A worker may only log against a
 // schedule assigned to them; managers may log anything (incl. ad-hoc / on behalf).
@@ -341,22 +359,19 @@ router.post('/logs', requireAuth, async (req, res) => {
         || (typeof b.target === 'string' ? b.target.trim().slice(0, 160) : '')) as string,
       isIncident: !!incident,
       incident: incident ?? undefined,
-      equipmentId: schedule?.get('equipmentId') || (mongoose.isValidObjectId(b.equipmentId) ? b.equipmentId : undefined),
-      vendorId: schedule?.get('vendorId') || (mongoose.isValidObjectId(b.vendorId) ? b.vendorId : undefined),
       performedAt,
       performedBy: res.locals.uid,
       performedByName: res.locals.displayName || '',
-      externalPerformer: typeof b.externalPerformer === 'string' ? b.externalPerformer.trim().slice(0, 120) : '',
       // `result` is deprecated — the worker no longer grades their own work. The verifier's decision
       // lives in verifyState. Kept at 'ok' so historical readers of this field don't see a regression.
       result: 'ok',
       notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 1000) : '',
-      details: pickDetails(type, b.details),
       // Labels come from the schedule, never the request — the client only chooses what was ticked.
       checklist: pickChecklistState(schedule?.get('checklist') ?? [], b.checklist),
       answers: pickAnswerState(schedule?.get('questions') ?? [], b.answers),
       photos: pickPhotos(b.photos, res.locals.uid),
       createdBy: res.locals.uid,
+      ...privilegedFields(!!incident, schedule, type, b),
     }
     // Verification is opt-in per schedule. The verifying role comes from the PERFORMER's roles via
     // the ladder — never from the request. If the ladder terminates (plant manager), the entry is

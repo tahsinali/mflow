@@ -293,6 +293,34 @@ describe('incident reporting', () => {
     expectDenied(await as(packer).post('/api/compliance/logs').send({ type: 'maintenance', notes: 'x' }), [403])
   })
 
+  it('a manager\'s non-incident ad-hoc entry can still set cost and external performer', async () => {
+    // Supervisor counts as a manager for ad-hoc purposes — the fix must not collateral-damage this.
+    const res = await as(sup).post('/api/compliance/logs').send({
+      type: 'maintenance', notes: 'Repaired the bearing.',
+      details: { cost: 4500, kind: 'repair' }, externalPerformer: 'Local Vendor Co',
+    })
+    expect(res.status).toBe(200)
+    const log: any = await ComplianceLog.findById(res.body.id).lean()
+    expect(log.details.cost).toBe(4500)
+    expect(log.externalPerformer).toBe('Local Vendor Co')
+  })
+
+  it('an incident cannot smuggle in cost, vendor, equipment, or external-performer — those are managerial-only', async () => {
+    const fakeId = '507f1f77bcf86cd799439011'   // well-formed ObjectId, never actually resolved
+    const res = await as(packer).post('/api/compliance/logs').send({
+      type: 'maintenance', isIncident: true,
+      incident: { urgency: 'note', location: 'x' },
+      details: { cost: 999999 }, externalPerformer: 'ACME Corp',
+      vendorId: fakeId, equipmentId: fakeId,
+    })
+    expect(res.status).toBe(200)
+    const log: any = await ComplianceLog.findById(res.body.id).lean()
+    expect(log.details?.cost).toBeUndefined()
+    expect(log.externalPerformer).toBeFalsy()
+    expect(log.vendorId).toBeFalsy()
+    expect(log.equipmentId).toBeFalsy()
+  })
+
   it('a stop-work incident raises a live alarm immediately', async () => {
     const SystemFlag = (await import('./models/SystemFlag')).default
     await as(packer).post('/api/compliance/logs').send({
