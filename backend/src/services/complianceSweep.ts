@@ -21,6 +21,14 @@ export interface ComplianceSweepResult {
 // across nights has to keep updating the SAME flag, or a chronically-missed schedule spawns a fresh
 // alarm every single night forever. `firstSeenDay` is preserved across updates so the board can show
 // how long a condition has been open, without that becoming a second dedup axis.
+//
+// The lookup is deliberately NOT status-filtered: we need to know about a RESOLVED match too, to tell
+// "still open" (keep updating in place) apart from "reopened after being cleared" (mint a fresh flag).
+// Only an `open` match gets updated in place — that's the case the nightly-duplication fix depends on.
+// A resolved (or acknowledged) match means the condition recurred after being fixed: that must read as
+// a brand-new alarm (new `_id`, fresh `createdAt`), not a silent revival of the old one, or the board's
+// per-tab "seen" tracking (keyed by `_id`) and age/sort (keyed by `createdAt`) both hide the recurrence.
+// The old document is left untouched — still resolved, never flipped back — so its history stays honest.
 async function upsertFlag(opts: {
   orgId: string; type: string; key: string; day: string
   severity: 'info' | 'warning' | 'critical'; message: string; payload: Record<string, unknown>
@@ -28,13 +36,16 @@ async function upsertFlag(opts: {
   const existing = await SystemFlag.findOne({
     orgId: opts.orgId, type: opts.type, 'payload.key': opts.key,
   })
-  const firstSeenDay = (existing?.payload as any)?.firstSeenDay ?? (existing?.payload as any)?.day ?? opts.day
-  const payload = { ...opts.payload, key: opts.key, day: opts.day, firstSeenDay }
-  if (existing) {
+  if (existing && existing.get('status') === 'open') {
+    const firstSeenDay = (existing.get('payload') as any)?.firstSeenDay ?? (existing.get('payload') as any)?.day ?? opts.day
+    const payload = { ...opts.payload, key: opts.key, day: opts.day, firstSeenDay }
     existing.set({ message: opts.message, severity: opts.severity, status: 'open', payload })
     await existing.save()
     return
   }
+  // No existing flag, or the existing one is resolved/acknowledged (recurrence) — either way this is
+  // a fresh occurrence, so firstSeenDay starts over at today rather than inheriting the prior spell.
+  const payload = { ...opts.payload, key: opts.key, day: opts.day, firstSeenDay: opts.day }
   await emitFlag({
     orgId: opts.orgId, type: opts.type, source: 'compliance', severity: opts.severity,
     audience: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'],

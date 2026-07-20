@@ -84,6 +84,74 @@ describe('sweep raises a NAMED alarm per skipped item, not one count', () => {
     expect(after?.status).toBe('resolved')
   })
 
+  it('a recurrence after resolution mints a fresh flag, not a silent reopen of the old one', async () => {
+    const org = await makeOrg()
+    await User.create({
+      orgId: org, firebaseUid: 'recur-packer', email: 'rc@x.test', displayName: 'Recur Packer',
+      roles: ['packer'], isActive: true,
+    })
+    const schedule = await ComplianceSchedule.create({
+      orgId: org, type: 'hygiene', title: 'Weekly sifter clean', frequency: 'daily',
+      assignedTo: 'recur-packer', assignedToName: 'Recur Packer',
+      nextDueAt: new Date(istStartOfToday().getTime() - 2 * dayMs), createdBy: 'seed',
+    })
+
+    // Night 1: skipped — flag raised.
+    await complianceOverdueSweep(org)
+    const first = await SystemFlag.findOne({ orgId: org, type: 'compliance_fail', 'payload.key': `${schedule._id}|recur-packer` }).lean()
+    expect(first?.status).toBe('open')
+
+    // Worker does the work: next-due moves into the future, next sweep resolves it.
+    await ComplianceSchedule.updateOne({ _id: schedule._id }, { nextDueAt: new Date(Date.now() + dayMs) })
+    await complianceOverdueSweep(org)
+    const resolved = await SystemFlag.findById(first!._id).lean()
+    expect(resolved?.status).toBe('resolved')
+
+    // A week later the same schedule is skipped again — this is a RECURRENCE, not a continuation.
+    await ComplianceSchedule.updateOne({ _id: schedule._id }, { nextDueAt: new Date(Date.now() - 2 * dayMs) })
+    await complianceOverdueSweep(org)
+
+    const reopened = await SystemFlag.findOne({
+      orgId: org, type: 'compliance_fail', 'payload.key': `${schedule._id}|recur-packer`, status: 'open',
+    }).lean()
+    expect(reopened).toBeTruthy()
+    // Must be a DIFFERENT document from the one that was resolved — same _id would mean the announcer
+    // (which dedupes by _id) and the board's age/sort (keyed by createdAt) both silently miss the repeat.
+    expect(String(reopened!._id)).not.toBe(String(first!._id))
+    expect(new Date(reopened!.createdAt as any).getTime()).toBeGreaterThan(new Date(first!.createdAt as any).getTime())
+
+    // The old flag must stay resolved — never flipped back open by the recurrence.
+    const stillResolved = await SystemFlag.findById(first!._id).lean()
+    expect(stillResolved?.status).toBe('resolved')
+  })
+
+  it('a problem overdue across consecutive nights keeps updating the SAME open flag', async () => {
+    const org = await makeOrg()
+    await User.create({
+      orgId: org, firebaseUid: 'ongoing-packer', email: 'og@x.test', displayName: 'Ongoing Packer',
+      roles: ['packer'], isActive: true,
+    })
+    const day1 = new Date('2026-02-10T16:00:00.000Z')
+    await ComplianceSchedule.create({
+      orgId: org, type: 'hygiene', title: 'Still-skipped clean', frequency: 'daily',
+      assignedTo: 'ongoing-packer', assignedToName: 'Ongoing Packer',
+      nextDueAt: new Date(day1.getTime() - 3 * dayMs), createdBy: 'seed',
+    })
+
+    await complianceOverdueSweep(org, day1)
+    const afterDay1 = await SystemFlag.findOne({ orgId: org, type: 'compliance_fail', status: 'open' }).lean()
+    expect(afterDay1).toBeTruthy()
+
+    const day2 = new Date(day1.getTime() + dayMs)
+    await complianceOverdueSweep(org, day2)
+    const day3 = new Date(day1.getTime() + 2 * dayMs)
+    await complianceOverdueSweep(org, day3)
+
+    const openFlags = await SystemFlag.find({ orgId: org, type: 'compliance_fail', status: 'open' }).lean()
+    expect(openFlags.length).toBe(1)
+    expect(String(openFlags[0]._id)).toBe(String(afterDay1!._id))
+  })
+
   it('resolve pass never touches an unrelated flag — other type or other org', async () => {
     const orgA = await makeOrg()
     const orgB = await makeOrg()
