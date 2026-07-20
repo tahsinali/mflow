@@ -4,7 +4,7 @@ import { apiPost, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadCompliancePhoto } from './photoUpload'
 import type { ComplianceType, Schedule } from './types'
-import { TYPE_LABEL } from './types'
+import { TYPE_LABEL, ROLE_SHORT } from './types'
 
 const inp = 'border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white w-full'
 const lbl = 'text-xs font-medium text-gray-500 block'
@@ -12,6 +12,7 @@ const lbl = 'text-xs font-medium text-gray-500 block'
 interface Props {
   type: ComplianceType
   schedule?: Schedule | null   // set when completing a scheduled item; null/undefined = ad-hoc
+  reworkOf?: string | null     // set when redoing work that failed verification
   title?: string
   onClose: () => void
   onSaved: () => void
@@ -20,12 +21,11 @@ interface Props {
 // One record form for every compliance entry — scheduled completion or ad-hoc. Renders the
 // type-specific fields, captures photos to Firebase Storage, then posts the log. Mobile-first: large
 // tap targets, the camera input opens the phone camera directly.
-export default function LogEntryModal({ type, schedule, title, onClose, onSaved }: Props) {
+export default function LogEntryModal({ type, schedule, reworkOf, title, onClose, onSaved }: Props) {
   const { user } = useAuth()
   const orgId = user?.orgId ?? ''
   const isPM = (user?.roles ?? []).includes('plant_manager')
 
-  const [result, setResult] = useState<'ok' | 'fail'>('ok')
   const [notes, setNotes] = useState('')
   const [external, setExternal] = useState('')
   const [details, setDetails] = useState<Record<string, string>>({})
@@ -69,7 +69,7 @@ export default function LogEntryModal({ type, schedule, title, onClose, onSaved 
         if (isPM && details.cost) d.cost = Number(details.cost)
       }
       await apiPost('/compliance/logs', {
-        type, scheduleId: schedule?._id, result, notes,
+        type, scheduleId: schedule?._id, notes, reworkOfLogId: reworkOf ?? undefined,
         externalPerformer: external, details: d, photos, checklist: ticked,
         answers: Object.entries(answers).map(([label, answer]) => ({ label, answer })),
       })
@@ -140,15 +140,6 @@ export default function LogEntryModal({ type, schedule, title, onClose, onSaved 
             </div>
           )}
 
-          {/* result */}
-          <div>
-            <span className={lbl}>Result</span>
-            <div className="flex gap-2 mt-1">
-              <button onClick={() => setResult('ok')} className={`flex-1 py-2 rounded-lg text-sm font-medium border ${result === 'ok' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-gray-200 text-gray-600'}`}>Pass / OK</button>
-              <button onClick={() => setResult('fail')} className={`flex-1 py-2 rounded-lg text-sm font-medium border ${result === 'fail' ? 'bg-red-600 text-white border-red-600' : 'bg-white border-gray-200 text-gray-600'}`}>Fail</button>
-            </div>
-          </div>
-
           {/* type-specific */}
           {type === 'maintenance' && <>
             <label className={lbl}>Work type
@@ -194,6 +185,14 @@ export default function LogEntryModal({ type, schedule, title, onClose, onSaved 
             </label>
             {files.length > 0 && <div className="text-xs text-gray-500 mt-1">{files.length} photo{files.length > 1 ? 's' : ''} attached</div>}
           </div>
+
+          {/* Losing the Pass button would otherwise read as a bug — name who picks it up. */}
+          {schedule?.requiresVerify && (
+            <div className="rounded-lg bg-indigo-50 text-indigo-700 px-3 py-2.5 text-[13px]">
+              A {ROLE_SHORT(schedule.verifyRoleHint)} will check this and mark it pass or fail.
+              It comes back here if it needs redoing.
+            </div>
+          )}
 
           {err && <div className="text-sm text-red-600">{err}</div>}
         </div>

@@ -6,6 +6,14 @@ export interface Photo { url: string; uploadedAt?: string; by?: string }
 export interface ChecklistItem { label: string; checked: boolean }
 export interface AnswerItem { label: string; answer: 'yes' | 'no' | '' }
 
+export type VerifyState = 'not_required' | 'awaiting' | 'passed' | 'failed'
+export const VERIFY_LABEL: Record<VerifyState, string> = {
+  not_required: 'Recorded', awaiting: 'Awaiting verification', passed: 'Verified', failed: 'Failed',
+}
+export const ROLE_SHORT = (r?: string) => ({
+  supervisor: 'supervisor', ops_manager: 'ops manager', plant_manager: 'plant manager',
+}[r ?? ''] ?? r ?? 'a verifier')
+
 export interface Schedule {
   _id: string
   type: ComplianceType
@@ -21,6 +29,7 @@ export interface Schedule {
   checklist?: string[]
   questions?: string[]
   requiresVerify?: boolean
+  verifyRoleHint?: string
   nextDueAt: string
   lastCompletedAt?: string
 }
@@ -38,6 +47,13 @@ export interface LogEntry {
   details?: Record<string, any>
   checklist?: ChecklistItem[]
   answers?: AnswerItem[]
+  requiresVerify?: boolean
+  verifyState?: VerifyState
+  verifyRole?: string
+  failReason?: string
+  attempt?: number
+  reworkOfLogId?: string
+  performedBy?: string
   photos?: Photo[]
   verifiedByName?: string
   verifiedAt?: string
