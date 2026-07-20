@@ -16,16 +16,20 @@ export interface ComplianceSweepResult {
   flagged: boolean
 }
 
-// One open flag per (type, key) per IST day. Re-running the sweep updates the existing flag rather
-// than stacking duplicates — the cron runs nightly and may be re-run by hand during an incident.
+// One open flag per (orgId, type, key) — NOT per day. `day` is carried as payload data (the most
+// recent sweep that saw the problem) but must never be part of the match: a condition that persists
+// across nights has to keep updating the SAME flag, or a chronically-missed schedule spawns a fresh
+// alarm every single night forever. `firstSeenDay` is preserved across updates so the board can show
+// how long a condition has been open, without that becoming a second dedup axis.
 async function upsertFlag(opts: {
   orgId: string; type: string; key: string; day: string
   severity: 'info' | 'warning' | 'critical'; message: string; payload: Record<string, unknown>
 }) {
   const existing = await SystemFlag.findOne({
-    orgId: opts.orgId, type: opts.type, 'payload.key': opts.key, 'payload.day': opts.day,
+    orgId: opts.orgId, type: opts.type, 'payload.key': opts.key,
   })
-  const payload = { ...opts.payload, key: opts.key, day: opts.day }
+  const firstSeenDay = (existing?.payload as any)?.firstSeenDay ?? (existing?.payload as any)?.day ?? opts.day
+  const payload = { ...opts.payload, key: opts.key, day: opts.day, firstSeenDay }
   if (existing) {
     existing.set({ message: opts.message, severity: opts.severity, status: 'open', payload })
     await existing.save()
@@ -36,6 +40,24 @@ async function upsertFlag(opts: {
     audience: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'],
     message: opts.message, payload,
   })
+}
+
+// Types this sweep owns end-to-end: it is the only writer, so it is safe (and necessary) for it to
+// resolve them too. Scoped tightly in resolveClearedFlags below — orgId + source + this list only.
+const SWEEP_FLAG_TYPES = ['compliance_fail', 'compliance_unverified', 'compliance_repeat_fail'] as const
+
+// Close the loop the old consolidated-count version had: a flag closes when the condition clears.
+// liveKeys is this run's set of still-live payload.keys per type; anything OPEN under this sweep's
+// types whose key isn't in that set got fixed since the last run, so resolve it. One updateMany per
+// type (not per flag) — this runs nightly across every org and must stay cheap.
+async function resolveClearedFlags(orgId: string, liveKeys: Record<string, Set<string>>, now: Date): Promise<void> {
+  for (const type of SWEEP_FLAG_TYPES) {
+    const keys = [...(liveKeys[type] ?? [])]
+    await SystemFlag.updateMany(
+      { orgId, source: 'compliance', type, status: 'open', 'payload.key': { $nin: keys } },
+      { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } },
+    )
+  }
 }
 
 // Daily compliance check for one org: named per-person alarms for skipped scheduled work, plus two
@@ -133,6 +155,15 @@ export async function complianceOverdueSweep(orgId: string, now = new Date()): P
       payload: { logId: String(l._id), attempt: l.attempt },
     })
   }
+
+  // ── 4. Resolve what's been fixed. Without this, per-item flags only ever accumulate — a worker
+  // fixing the problem the next morning stops NEW flags but leaves every already-raised one open
+  // forever, which defeats "one condition, one alarm" just as badly as the old day-keyed duplication.
+  await resolveClearedFlags(orgId, {
+    compliance_fail: new Set(overdueItems.map(i => `${i.scheduleId}|${i.uid}`)),
+    compliance_unverified: new Set((stale as any[]).map(l => String(l._id))),
+    compliance_repeat_fail: new Set((repeats as any[]).map(l => String(l._id))),
+  }, now)
 
   return { orgId, day, overdue, byType, unverified: stale.length, repeatFails: repeats.length, flagged: overdue > 0 }
 }

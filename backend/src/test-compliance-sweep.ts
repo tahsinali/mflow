@@ -37,12 +37,78 @@ describe('sweep raises a NAMED alarm per skipped item, not one count', () => {
     expect(await SystemFlag.countDocuments({ orgId: ORG, type: 'compliance_overdue', status: 'open' })).toBe(0)
   })
 
-  it('is idempotent — running twice does not double the alarms', async () => {
-    await complianceOverdueSweep(ORG)
-    const first = await SystemFlag.countDocuments({ orgId: ORG, type: 'compliance_fail', status: 'open' })
-    await complianceOverdueSweep(ORG)
-    const second = await SystemFlag.countDocuments({ orgId: ORG, type: 'compliance_fail', status: 'open' })
-    expect(second).toBe(first)
+  // Same-day re-runs are a weak test of idempotency — the day-key collapses trivially within one IST
+  // day even with the old per-day dedup key. A chronically-missed schedule must collapse to ONE open
+  // flag across days too, so drive the sweep with explicit `now` values 24h apart.
+  it('is idempotent across days — a still-overdue item does not spawn a new alarm the next night', async () => {
+    const org = await makeOrg()
+    await User.create({
+      orgId: org, firebaseUid: 'cross-day-packer', email: 'cd@x.test', displayName: 'Cross Day Packer',
+      roles: ['packer'], isActive: true,
+    })
+    const day1 = new Date('2026-01-10T16:00:00.000Z') // daytime IST, well clear of midnight edges
+    await ComplianceSchedule.create({
+      orgId: org, type: 'hygiene', title: 'Chronically skipped clean', frequency: 'daily',
+      assignedTo: 'cross-day-packer', assignedToName: 'Cross Day Packer',
+      nextDueAt: new Date(day1.getTime() - 3 * dayMs), createdBy: 'seed',
+    })
+
+    await complianceOverdueSweep(org, day1)
+    const day2 = new Date(day1.getTime() + dayMs) // next night's cron run — still overdue, never fixed
+    await complianceOverdueSweep(org, day2)
+
+    const flags = await SystemFlag.find({ orgId: org, type: 'compliance_fail', status: 'open' }).lean()
+    expect(flags.length).toBe(1)
+  })
+
+  it('resolves the flag once the underlying schedule is no longer overdue', async () => {
+    const org = await makeOrg()
+    await User.create({
+      orgId: org, firebaseUid: 'fixed-packer', email: 'fx@x.test', displayName: 'Fixed Packer',
+      roles: ['packer'], isActive: true,
+    })
+    const schedule = await ComplianceSchedule.create({
+      orgId: org, type: 'hygiene', title: 'Now-fixed clean', frequency: 'daily',
+      assignedTo: 'fixed-packer', assignedToName: 'Fixed Packer',
+      nextDueAt: new Date(istStartOfToday().getTime() - 2 * dayMs), createdBy: 'seed',
+    })
+    await complianceOverdueSweep(org)
+    const before = await SystemFlag.findOne({ orgId: org, type: 'compliance_fail', 'payload.key': `${schedule._id}|fixed-packer` }).lean()
+    expect(before?.status).toBe('open')
+
+    // Simulate the worker doing the work: the schedule's next-due date moves into the future.
+    await ComplianceSchedule.updateOne({ _id: schedule._id }, { nextDueAt: new Date(Date.now() + dayMs) })
+    await complianceOverdueSweep(org)
+
+    const after = await SystemFlag.findOne({ orgId: org, type: 'compliance_fail', 'payload.key': `${schedule._id}|fixed-packer` }).lean()
+    expect(after?.status).toBe('resolved')
+  })
+
+  it('resolve pass never touches an unrelated flag — other type or other org', async () => {
+    const orgA = await makeOrg()
+    const orgB = await makeOrg()
+    await User.create({
+      orgId: orgA, firebaseUid: 'scope-packer', email: 'sc@x.test', displayName: 'Scope Packer',
+      roles: ['packer'], isActive: true,
+    })
+    // An unrelated flag TYPE in orgA that the sweep must never touch.
+    const otherType: any = await SystemFlag.create({
+      orgId: orgA, type: 'low_stock', source: 'stock', severity: 'warning',
+      message: 'unrelated', status: 'open', payload: { key: 'not-mine' },
+    })
+    // A compliance_fail flag in a DIFFERENT org, for a schedule that doesn't exist there — if scoping
+    // leaked, this would look "not live" and get resolved by orgA's sweep.
+    const otherOrgFlag: any = await SystemFlag.create({
+      orgId: orgB, type: 'compliance_fail', source: 'compliance', severity: 'warning',
+      message: 'other org', status: 'open', payload: { key: 'someschedule|someuid' },
+    })
+
+    await complianceOverdueSweep(orgA)
+
+    const stillOpenType = await SystemFlag.findById(otherType._id).lean()
+    const stillOpenOrg = await SystemFlag.findById(otherOrgFlag._id).lean()
+    expect(stillOpenType?.status).toBe('open')
+    expect(stillOpenOrg?.status).toBe('open')
   })
 
   it('flags an entry left awaiting verification for more than a day', async () => {
