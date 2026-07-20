@@ -44,6 +44,7 @@ export interface NavItem {
   path: string
   icon: LucideIcon
   roles: Role[]
+  badgeKey?: 'rework' | 'toVerify'
 }
 
 // A group: an expandable parent (one level of nesting) holding leaf children.
@@ -186,8 +187,8 @@ export const NAV: NavSectionDef[] = [
     section: 'Compliance',
     entries: [
       // Personal due list — open to EVERY role; a worker only ever sees the items assigned to them.
-      { label: 'My Compliance', path: '/compliance', icon: ClipboardCheck, roles: ALL_ROLES },
-      { label: 'To Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES },
+      { label: 'My Compliance', path: '/compliance', icon: ClipboardCheck, roles: ALL_ROLES, badgeKey: 'rework' },
+      { label: 'To Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toVerify' },
       // Registers + schedule setup are managerial (managers + supervisor + quality manager).
       { label: 'Maintenance & Repair', path: '/compliance/maintenance', icon: Wrench, roles: COMPLIANCE_MGR },
       { label: 'Hygiene', path: '/compliance/hygiene', icon: SprayCan, roles: COMPLIANCE_MGR },

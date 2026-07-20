@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { X, LogOut, ChevronDown, ChevronRight } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { NAV, isGroup, type NavItem, type NavGroup } from '../nav/navItems'
+import { useComplianceBadge } from '../compliance/useComplianceBadge'
 import Logo from './Logo'
 
 interface NavDrawerProps {
@@ -18,6 +19,7 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
+  const badge = useComplianceBadge()
 
   const roles = user?.roles ?? []
   const canSee = (item: NavItem) => item.roles.some(r => roles.includes(r))
@@ -55,6 +57,12 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
       >
         <Icon className="h-5 w-5 shrink-0" />
         {item.label}
+        {item.badgeKey && badge[item.badgeKey] > 0 && (
+          <span className={`ml-auto text-[11px] font-bold text-white rounded-full min-w-[19px] h-[19px] px-1.5 grid place-items-center ${
+            item.badgeKey === 'rework' ? 'bg-amber-500' : 'bg-indigo-600'}`}>
+            {badge[item.badgeKey]}
+          </span>
+        )}
       </button>
     )
   }
