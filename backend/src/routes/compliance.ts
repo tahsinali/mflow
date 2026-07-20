@@ -299,15 +299,6 @@ router.post('/logs', requireAuth, async (req, res) => {
       await schedule.save()
     }
 
-    // A failed check is worth surfacing to managers immediately.
-    if (doc.result === 'fail') {
-      await emitFlag({
-        orgId, type: 'compliance_fail', source: 'compliance', severity: 'warning',
-        audience: MGR, createdBy: res.locals.uid,
-        message: `${type} check recorded a FAIL: ${doc.target || doc.notes || 'see log'}.`,
-        payload: { logId: String(log._id), type },
-      })
-    }
     res.json({ id: log._id })
   } catch (err) {
     console.error('[compliance log create]', err)
@@ -315,15 +306,49 @@ router.post('/logs', requireAuth, async (req, res) => {
   }
 })
 
-// Second-person sign-off (for schedules flagged requiresVerify). Managerial only.
+// Second-person sign-off. The entry names the role that must act (resolved from the performer via
+// the ladder at creation), so authority is checked against THAT role — not a generic manager tier.
+// Self-verification is refused no matter how senior the caller: it defeats the entire control.
 router.post('/logs/:id/verify', requireAuth, async (req, res) => {
-  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
   try {
-    const r = await ComplianceLog.findOneAndUpdate(
-      { _id: req.params.id, orgId: res.locals.orgId, verifiedAt: { $exists: false } },
-      { verifiedBy: res.locals.uid, verifiedByName: res.locals.displayName || '', verifiedAt: new Date() },
+    const decision = req.body?.decision
+    if (decision !== 'pass' && decision !== 'fail') return res.status(400).json({ error: 'invalid_value' })
+    // A failure is an instruction to redo work. Without a reason the worker cannot act on it.
+    const failReason = typeof req.body?.failReason === 'string' ? req.body.failReason.trim().slice(0, 1000) : ''
+    if (decision === 'fail' && !failReason) return res.status(400).json({ error: 'fail_reason_required' })
+
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+    const log = await ComplianceLog.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+      .select('performedBy verifyState verifyRole').lean()
+    if (!log) return res.status(404).json({ error: 'not_found' })
+    if ((log as any).verifyState !== 'awaiting') return res.status(409).json({ error: 'already_decided' })
+    if ((log as any).performedBy === res.locals.uid) return res.status(403).json({ error: 'cannot_verify_own_work' })
+    if (!hasRole(res, (log as any).verifyRole)) return res.status(403).json({ error: 'forbidden' })
+
+    // Conditional update = the fan-out race is decided by the database, not by read-then-write.
+    const updated = await ComplianceLog.findOneAndUpdate(
+      { _id: req.params.id, orgId: res.locals.orgId, verifyState: 'awaiting' },
+      {
+        verifyState: decision === 'pass' ? 'passed' : 'failed',
+        failReason: decision === 'fail' ? failReason : '',
+        verifiedBy: res.locals.uid,
+        verifiedByName: res.locals.displayName || '',
+        verifiedAt: new Date(),
+      },
+      { new: true },
     )
-    if (!r) return res.status(404).json({ error: 'not_found' })
+    if (!updated) return res.status(409).json({ error: 'already_decided' })
+
+    // A failure is a live quality signal, not a nightly digest item.
+    if (decision === 'fail') {
+      await emitFlag({
+        orgId: res.locals.orgId, type: 'compliance_fail', source: 'compliance', severity: 'warning',
+        audience: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'],
+        message: `${updated.get('target') || 'Compliance work'} failed verification — ${failReason}`,
+        payload: { logId: String(updated._id), performedBy: updated.get('performedBy'), attempt: updated.get('attempt') },
+        createdBy: res.locals.uid,
+      })
+    }
     res.json({ ok: true })
   } catch (err) {
     console.error('[compliance verify]', err)
