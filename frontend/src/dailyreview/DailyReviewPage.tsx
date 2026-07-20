@@ -5,6 +5,7 @@ import { ProductionProgress } from './sections/ProductionProgress'
 import { DeliveryOutcome } from './sections/DeliveryOutcome'
 import { RisksStockouts } from './sections/RisksStockouts'
 import { CashSummary } from './sections/CashSummary'
+import { ComplianceSummary } from './sections/ComplianceSummary'
 
 export default function DailyReviewPage() {
   const [data, setData] = useState<DailyReviewPayload | null>(null)
@@ -29,6 +30,7 @@ export default function DailyReviewPage() {
           <ProductionProgress production={data.production} />
           <DeliveryOutcome outcome={data.outcome7d} />
           <RisksStockouts risks={data.risks} intermediateStock={data.intermediateStock ?? []} />
+          <ComplianceSummary compliance={data.compliance} />
         </div>
       )}
     </div>

@@ -30,6 +30,10 @@ export interface CashTile {
   in7: number; out7: number; net7: number; overdueIn: number
   projectedBalance: number | null
 }
+// Compliance standup tile. NOT value-gated — compliance is not ₹.
+export interface ComplianceTile {
+  notDone: number; awaiting: number; awaitingStale: number; failed: number; incidents: number
+}
 export interface DailyReviewPayload {
   date: string
   production: { throughput24h: ThroughputTile[]; orders: OrderCard[]; allOpenByProduct: ProductRollup[] }
@@ -38,6 +42,7 @@ export interface DailyReviewPayload {
   risks: RiskSection
   value?: { currency: string }
   cash?: CashTile
+  compliance?: ComplianceTile
 }
 
 export function fetchDailyReview(): Promise<DailyReviewPayload> {
