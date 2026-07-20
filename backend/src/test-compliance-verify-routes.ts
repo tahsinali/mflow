@@ -107,13 +107,24 @@ describe('verification decisions', () => {
     expectDenied(await as(ops).post(`/api/compliance/logs/${log._id}/verify`).send({ decision: 'pass' }), [403])
   })
 
-  it('fans out — any supervisor may act, and the first one wins', async () => {
+  it('fans out — any supervisor may act, and the database resolves the race', async () => {
     const log: any = await loggedByPacker(ORG)
-    const first = await as(sup2).post(`/api/compliance/logs/${log._id}/verify`).send({ decision: 'pass' })
-    expect(first.status).toBe(200)
-    const second = await as(sup).post(`/api/compliance/logs/${log._id}/verify`).send({ decision: 'pass' })
-    expect(second.status).toBe(409)   // already decided
+    // Genuinely concurrent (Promise.all, not two sequential awaits) — the point of this test is that
+    // the route's conditional findOneAndUpdate resolves a real race between two in-flight requests.
+    // Awaiting the first to completion before issuing the second would only prove that a decision
+    // arriving after the log is already resolved gets rejected — sequential idempotency, not
+    // concurrency safety. Do NOT "simplify" this back to sequential awaits.
+    const [r1, r2] = await Promise.all([
+      as(sup2).post(`/api/compliance/logs/${log._id}/verify`).send({ decision: 'pass' }),
+      as(sup).post(`/api/compliance/logs/${log._id}/verify`).send({ decision: 'pass' }),
+    ])
+    // Exactly one request wins the race; which one is non-deterministic under real concurrency, so
+    // we assert on the pair, not on a fixed winner.
+    expect([r1.status, r2.status].sort()).toEqual([200, 409])
+
+    const winnerUid = r1.status === 200 ? 'sup-2' : 'sup-1'
     const after: any = await ComplianceLog.findById(log._id).lean()
-    expect(after.verifiedBy).toBe('sup-2')
+    expect(after.verifyState).toBe('passed')
+    expect(after.verifiedBy).toBe(winnerUid)   // whichever won is the identity recorded on the log
   })
 })

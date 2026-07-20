@@ -343,7 +343,7 @@ router.post('/logs/:id/verify', requireAuth, async (req, res) => {
     if (decision === 'fail') {
       await emitFlag({
         orgId: res.locals.orgId, type: 'compliance_fail', source: 'compliance', severity: 'warning',
-        audience: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'],
+        audience: MGR,
         message: `${updated.get('target') || 'Compliance work'} failed verification — ${failReason}`,
         payload: { logId: String(updated._id), performedBy: updated.get('performedBy'), attempt: updated.get('attempt') },
         createdBy: res.locals.uid,
