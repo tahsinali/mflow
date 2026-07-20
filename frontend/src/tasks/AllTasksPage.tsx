@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { apiGet, apiPost } from '../api/client'
 
 interface TaskRow {
@@ -36,17 +37,20 @@ export default function AllTasksPage() {
   const [tasks, setTasks] = useState<TaskRow[]>([])
   const [workers, setWorkers] = useState<Worker[]>([])
   const [clients, setClients] = useState<Client[]>([])
-  const [clientFilter, setClientFilter] = useState('')
+  const [clientFilter, setClientFilter] = useStickyState('alltasks.client')
   // Optional product focus (base product name, not SKU) and dispatch-date focus — mirror My Tasks.
-  // Each surfaces only when the board spans ≥2 of that value; all three filters stack.
-  const [productFilter, setProductFilter] = useState('')
-  const [dispatchFilter, setDispatchFilter] = useState('')
+  // Each surfaces only when the board spans ≥2 of that value; all three filters stack, and all three
+  // survive a refresh (sessionStorage), pruned below if the value leaves the board.
+  const [productFilter, setProductFilter] = useStickyState('alltasks.product')
+  const [dispatchFilter, setDispatchFilter] = useStickyState('alltasks.dispatch')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
 
   const load = async () => {
     try { const r = await apiGet<AllTasks>('/tasks/all'); setTasks(r.tasks); setWorkers(r.workers); setClients(r.clients ?? []); setErr(null) }
     catch { setErr("Couldn't load tasks — plant/operations managers only.") }
+    finally { setLoaded(true) }
   }
   useEffect(() => { load() }, [])
 
@@ -68,6 +72,12 @@ export default function AllTasksPage() {
   const dispatchDaySet = new Set<string>()
   for (const t of tasks) { const k = istDayKey(t.job?.deliveryDeadline); if (k) dispatchDaySet.add(k) }
   const dispatchDays = [...dispatchDaySet].sort()
+
+  // A restored filter whose value has left the board would hide its own control (the ≥2 gates below)
+  // and leave an unexplained empty board. Prune once the fetch has settled.
+  usePruneStaleFilter(clientFilter, setClientFilter, clients.map(c => c.clientGstin), loaded)
+  usePruneStaleFilter(productFilter, setProductFilter, products, loaded)
+  usePruneStaleFilter(dispatchFilter, setDispatchFilter, dispatchDays, loaded)
 
   // Group by task type (after client + product + dispatch-date filters; all three stack).
   const visible = tasks.filter(t =>

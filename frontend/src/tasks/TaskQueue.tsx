@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import TaskCard from './TaskCard'
@@ -52,13 +53,15 @@ export default function TaskQueue() {
   // The just-claimed task opens expanded in "Your Tasks" so the worker can act immediately.
   const [expandId, setExpandId] = useState<string | null>(null)
   // Optional client focus (by GSTIN, the client key). Only surfaces when the queue spans ≥2 clients.
-  const [clientFilter, setClientFilter] = useState('')
+  // All three filters persist across a refresh (sessionStorage) — losing them on every reload was
+  // needless re-work — and are pruned below if the value vanishes from the queue.
+  const [clientFilter, setClientFilter] = useStickyState('mytasks.client')
   // Optional product focus (by base product name, NOT SKU). Only surfaces when the queue spans ≥2
   // products. Stacks with the client filter so Client + Product narrows a big queue quickly.
-  const [productFilter, setProductFilter] = useState('')
+  const [productFilter, setProductFilter] = useStickyState('mytasks.product')
   // Optional dispatch-date focus (by the job's dispatch date / deliveryDeadline, bucketed to the IST
   // day). Only surfaces when the queue spans ≥2 dispatch days. Stacks with client + product.
-  const [dispatchFilter, setDispatchFilter] = useState('')
+  const [dispatchFilter, setDispatchFilter] = useStickyState('mytasks.dispatch')
 
   const fetchTasks = async () => {
     try {
@@ -178,6 +181,13 @@ export default function TaskQueue() {
   for (const t of [...tasks, ...reopenable]) { const k = istDayKey(t.jobId?.deliveryDeadline); if (k) dispatchDaySet.add(k) }
   const dispatchDays = [...dispatchDaySet].sort()  // chronological, for the ≥2 gate + min/max clamp
   const matchesDispatch = (t: Task) => !dispatchFilter || istDayKey(t.jobId?.deliveryDeadline) === dispatchFilter
+
+  // A restored filter whose value has left the queue (its jobs shipped) would hide its own control —
+  // each renders only at ≥2 options — leaving an unexplained empty board. Prune once loaded.
+  const loaded = !loading
+  usePruneStaleFilter(clientFilter, setClientFilter, clients.map(c => c.clientGstin), loaded)
+  usePruneStaleFilter(productFilter, setProductFilter, products, loaded)
+  usePruneStaleFilter(dispatchFilter, setDispatchFilter, dispatchDays, loaded)
 
   const matches = (t: Task) => matchesClient(t) && matchesProduct(t) && matchesDispatch(t)
   const filtered = clientFilter || productFilter || dispatchFilter
