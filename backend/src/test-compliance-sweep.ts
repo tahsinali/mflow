@@ -102,13 +102,22 @@ describe('sweep raises a NAMED alarm per skipped item, not one count', () => {
       orgId: orgB, type: 'compliance_fail', source: 'compliance', severity: 'warning',
       message: 'other org', status: 'open', payload: { key: 'someschedule|someuid' },
     })
+    // routes/compliance.ts also emits `compliance_fail` directly on an immediate verify failure —
+    // same orgId, same type, same source, but no payload.key (it isn't sweep-keyed). The resolve
+    // pass must not treat "no key" as "not live" and close a live quality alarm.
+    const directRouteFlag: any = await SystemFlag.create({
+      orgId: orgA, type: 'compliance_fail', source: 'compliance', severity: 'warning',
+      message: 'failed verification', status: 'open', payload: { logId: 'somelog', performedBy: 'someone', attempt: 1 },
+    })
 
     await complianceOverdueSweep(orgA)
 
     const stillOpenType = await SystemFlag.findById(otherType._id).lean()
     const stillOpenOrg = await SystemFlag.findById(otherOrgFlag._id).lean()
+    const stillOpenDirect = await SystemFlag.findById(directRouteFlag._id).lean()
     expect(stillOpenType?.status).toBe('open')
     expect(stillOpenOrg?.status).toBe('open')
+    expect(stillOpenDirect?.status).toBe('open')
   })
 
   it('flags an entry left awaiting verification for more than a day', async () => {

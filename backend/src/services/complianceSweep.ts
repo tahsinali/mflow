@@ -50,11 +50,18 @@ const SWEEP_FLAG_TYPES = ['compliance_fail', 'compliance_unverified', 'complianc
 // liveKeys is this run's set of still-live payload.keys per type; anything OPEN under this sweep's
 // types whose key isn't in that set got fixed since the last run, so resolve it. One updateMany per
 // type (not per flag) — this runs nightly across every org and must stay cheap.
+//
+// `payload.key: { $exists: true }` is load-bearing, not decorative: routes/compliance.ts also emits
+// `compliance_fail` directly (immediate alarm on a failed verify / stop-work), and those flags carry
+// `logId`/`performedBy` but no `payload.key`. Without the $exists guard, a flag missing that field
+// reads as "not in this run's live set" and this pass would wrongly auto-resolve a live quality
+// alarm that has nothing to do with the nightly sweep. Only flags upsertFlag itself created ever
+// carry payload.key, so this scopes the resolve to exactly this sweep's own writes.
 async function resolveClearedFlags(orgId: string, liveKeys: Record<string, Set<string>>, now: Date): Promise<void> {
   for (const type of SWEEP_FLAG_TYPES) {
     const keys = [...(liveKeys[type] ?? [])]
     await SystemFlag.updateMany(
-      { orgId, source: 'compliance', type, status: 'open', 'payload.key': { $nin: keys } },
+      { orgId, source: 'compliance', type, status: 'open', 'payload.key': { $exists: true, $nin: keys } },
       { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } },
     )
   }
