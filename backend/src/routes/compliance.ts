@@ -116,6 +116,25 @@ router.get('/badge', requireAuth, async (_req, res) => {
   }
 })
 
+// The verify queue. Open to any authenticated user — what you see is scoped by the roles you hold,
+// so a packer legitimately gets an empty list rather than a 403.
+router.get('/to-verify', requireAuth, async (_req, res) => {
+  try {
+    const roles = (res.locals.roles as string[]) ?? []
+    if (!roles.length) return res.json({ items: [] })
+    const items = await ComplianceLog.find({
+      orgId: res.locals.orgId,
+      verifyState: 'awaiting',
+      verifyRole: { $in: roles },
+      performedBy: { $ne: res.locals.uid },
+    }).sort({ performedAt: 1 }).limit(100).lean()
+    res.json({ items: items.map(i => serializeLog(i, isPlantManager(res))) })
+  } catch (err) {
+    console.error('[compliance to-verify]', err)
+    res.status(400).json({ error: 'compliance_to_verify_failed' })
+  }
+})
+
 // Assignee picker for the schedule setup screen. Managerial, and returns the Firebase uid (what
 // `assignedTo` stores + what "My Compliance" matches on) — not the Mongo _id.
 router.get('/assignees', requireAuth, async (_req, res) => {

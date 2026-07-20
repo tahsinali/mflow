@@ -218,3 +218,25 @@ describe('rework is derived, not stored', () => {
     expect(second.status).toBe(409)
   })
 })
+
+describe('verify queue', () => {
+  it('shows a supervisor the work waiting on them, oldest first, never their own', async () => {
+    const mine: any = await loggedByPacker(ORG)
+    const ownSch = await makeSchedule(ORG, { assignedTo: 'sup-1', requiresVerify: true, title: 'sup own' })
+    await as(sup).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: ownSch._id })
+
+    const res = await as(sup).get('/api/compliance/to-verify')
+    expect(res.status).toBe(200)
+    const ids = res.body.items.map((i: any) => String(i._id))
+    expect(ids).toContain(String(mine._id))
+
+    const ownLog: any = await ComplianceLog.findOne({ scheduleId: ownSch._id }).lean()
+    expect(ids).not.toContain(String(ownLog._id))   // own work escalated to ops_manager
+  })
+
+  it('a packer has nothing to verify', async () => {
+    const res = await as(packer).get('/api/compliance/to-verify')
+    expect(res.status).toBe(200)
+    expect(res.body.items).toEqual([])
+  })
+})
