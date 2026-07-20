@@ -40,7 +40,7 @@ const SourcePoSchema = new mongoose.Schema({
 
 const PoDraftSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
-  contentHash: { type: String, index: true }, // sha256 of the uploaded file — duplicate guard
+  contentHash: { type: String }, // sha256 of the uploaded file — duplicate guard (see unique index below)
   poNumber: { type: String },
   clientName: { type: String },
   clientGstin: { type: String },
@@ -62,5 +62,14 @@ const PoDraftSchema = new mongoose.Schema({
   createdJobIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' }],
   createdBy: { type: String, required: true },
 }, { timestamps: true })
+
+// The upload route's dedup is read-then-write, which cannot see a sibling request still in flight —
+// a user re-uploading after an apparent timeout could create two drafts for one PO. This index is the
+// real guard; the route catches E11000 and returns the winning draft. Partial so the many drafts with
+// no contentHash (manual/legacy) don't collide with each other on null.
+PoDraftSchema.index(
+  { orgId: 1, contentHash: 1 },
+  { unique: true, partialFilterExpression: { contentHash: { $type: 'string' } } },
+)
 
 export default mongoose.model('PoDraft', PoDraftSchema)

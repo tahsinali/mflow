@@ -46,7 +46,10 @@ export default function PoUploadPage() {
         if (body.error === 'po_already_created') { setBlocked({ poNumber: body.poNumber, jobCount: body.jobCount }); return }
         if (body.error === 'po_already_completed') { setErr(`PO ${body.poNumber} was already produced and dispatched (run ${body.runLabel ?? ''}). Re-uploading it would duplicate that work, so it was blocked.`); return }
       } catch { /* not JSON */ }
-      setErr("Couldn't parse the PO. Check it's a text PDF, the Anthropic key is set, and the backend is connected.")
+      // A big PO from a NEW client can outlive the 60s Firebase Hosting rewrite timeout even though the
+      // backend goes on to save the draft — so a failure here is NOT proof that nothing happened. Say so,
+      // and point at the PO list, rather than asserting a parse failure we can't actually confirm.
+      setErr("Upload failed — but check Sales Orders before retrying: a slow PO can still have been saved. If it isn't there, confirm it's a text PDF and try again.")
     } finally { setBusy(false) }
   }
 

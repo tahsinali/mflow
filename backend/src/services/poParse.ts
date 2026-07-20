@@ -27,7 +27,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
  "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
-            "unitPrice": number|null, // per-UNIT price the buyer pays (the "Unit Price"/"Unit Cost"/"Rate"/"MRP" column), exclusive of tax if both shown; null if absent. NOT the line total.
+            "unitPrice": number|null, // per-UNIT TRADE price the buyer actually pays us (the "Unit Price"/"Unit Cost"/"Rate"/"Basic Rate" column), exclusive of tax if both shown; null if absent. NOT the line total. NEVER take a printed "MRP"/"Retail Price"/"List Price" column — those are consumer prices, not what the buyer pays; if a line shows ONLY an MRP and no trade rate, return null.
             "hsn": string|null,
             "gstRate": number|null}]}  // the line's GST rate as a percent (e.g. 5, 12, 18) — sum of CGST%+SGST%, or the IGST%; null if absent
 Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ignore PO/order/invoice dates and use null if none is shown. Extract unitPrice as a plain number (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`

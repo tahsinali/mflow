@@ -39,22 +39,35 @@ function runPoNumber(sourcePos: { poNumber?: string | null }[]): string | undefi
   return nums.length ? nums.join(' + ') : undefined
 }
 
+// Each UNKNOWN sku costs one Claude call inside determineLine. Resolving them one-at-a-time made a
+// first PO from a new client (every line unknown) take ~3s x lineCount — an 18-line PO blew past the
+// 60s Firebase Hosting rewrite timeout, so the browser saw a failure while the draft was still being
+// written server-side. Resolve with bounded concurrency instead: wall-clock is now ~lineCount/6 calls.
+// Bounded (not unbounded Promise.all) to stay clear of Anthropic rate limits on a large PO.
+const SKU_RESOLVE_CONCURRENCY = 6
+
 // Resolve aggregated raw lines into determined production lines (the run's top-level `lines`).
+// Order is preserved — workers write into their own slot, never push.
 async function determineLines(orgId: string, clientGstin: string, clientName: string, aggregated: any[]) {
-  const lines = []
-  for (const l of aggregated) {
-    const { mapping, isNew } = await determineLine(orgId, clientGstin, clientName, l.clientSku, l.description)
-    lines.push({
-      clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null,
-      grainVariety: mapping.get('grainVariety'),
-      productLabel: mapping.get('productLabel'),
-      packSizeGrams: mapping.get('packSizeGrams'),
-      packForm: mapping.get('packForm'),
-      productionMode: mapping.get('productionMode'),
-      mappingId: mapping._id,
-      isNewSku: isNew,
-    })
+  const lines = new Array(aggregated.length)
+  let cursor = 0
+  const worker = async () => {
+    for (let i = cursor++; i < aggregated.length; i = cursor++) {
+      const l = aggregated[i]
+      const { mapping, isNew } = await determineLine(orgId, clientGstin, clientName, l.clientSku, l.description)
+      lines[i] = {
+        clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null,
+        grainVariety: mapping.get('grainVariety'),
+        productLabel: mapping.get('productLabel'),
+        packSizeGrams: mapping.get('packSizeGrams'),
+        packForm: mapping.get('packForm'),
+        productionMode: mapping.get('productionMode'),
+        mappingId: mapping._id,
+        isNewSku: isNew,
+      }
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(SKU_RESOLVE_CONCURRENCY, aggregated.length) }, worker))
   return lines
 }
 
@@ -186,23 +199,37 @@ router.post('/upload', requireAuth, async (req, res) => {
 
     // Dates are no longer parsed — the manager enters PO-expiry + dispatch-target in review.
     // Rush is unknown until then, so it stays false here and is recomputed on the date PATCH.
-    const draft = await PoDraft.create({
-      orgId, contentHash, poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
-      parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : undefined,
-      sourcePos, rush: false, lines, createdBy: res.locals.uid,
-    })
+    let draft
+    try {
+      draft = await PoDraft.create({
+        orgId, contentHash, poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
+        parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : undefined,
+        sourcePos, rush: false, lines, createdBy: res.locals.uid,
+      })
+    } catch (e: any) {
+      // Lost the race to a concurrent upload of the SAME file (unique orgId+contentHash). The read-then-
+      // write dedup above can't see an in-flight sibling, so the index is what actually prevents the
+      // double-draft. Hand back the winner rather than erroring — both callers wanted the same draft.
+      if (e?.code !== 11000) throw e
+      const winner = await PoDraft.findOne({ orgId, contentHash }).sort({ createdAt: -1 })
+      if (!winner) throw e
+      return res.json(winner)
+    }
 
-    await emitFlag({
+    // Respond FIRST. This flag is a nice-to-have nudge, and awaiting it inside the try meant a failure
+    // here answered `po_parse_failed` for an ALREADY-PERSISTED draft — the user was told the upload
+    // failed while the PO sat in their review list. Never let post-write bookkeeping fail the write.
+    res.json(draft)
+
+    void emitFlag({
       orgId, type: 'untrusted_po_date', severity: 'info', source: 'po_ingestion',
       audience: ['ops_manager', 'plant_manager'],
       message: `Enter dispatch + expiry dates before creating jobs for PO ${parsed.poNumber}`,
       payload: { poDraftId: String(draft._id) },
-    })
-
-    res.json(draft)
+    }).catch(e => console.error('[po upload] untrusted_po_date flag failed (draft was saved):', e))
   } catch (err) {
     console.error('[po upload]', err)
-    res.status(400).json({ error: 'po_parse_failed' })
+    if (!res.headersSent) res.status(400).json({ error: 'po_parse_failed' })
   }
 })
 
@@ -323,12 +350,24 @@ router.get('/:id', requireAuth, async (req, res) => {
   if (!draft) return res.status(404).json({ error: 'not_found' })
   // Join the curated floor-facing short labels (ClientSkuMapping.shortLabel) keyed by clientSku, so
   // the detail view's SKU donuts read the same names as /po/list (e.g. "NOICE Sharbati 400g").
+  // Also join the per-SKU price-master MRP: it pre-fills the QM's batch-code release (tasks.ts) and
+  // is printed on the pack, but nothing in this flow sets it — a first PO from a new client leaves
+  // every SKU at mrp:null, and the gap only surfaced at the coding station. Read-time join (not a
+  // stored line field) so it always reflects the current master.
   const lines = (draft.lines as any[]) ?? []
   const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
-  const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel')
+  const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp')
   const shortBySku = new Map<string, string>()
-  for (const m of maps) { const s = m.get('shortLabel'); if (s) shortBySku.set(m.get('clientSku'), s) }
-  res.json({ ...draft, lines: lines.map(l => ({ ...l, shortLabel: shortBySku.get(l.clientSku) ?? null })) })
+  const mrpBySku = new Map<string, number>()
+  for (const m of maps) {
+    const s = m.get('shortLabel'); if (s) shortBySku.set(m.get('clientSku'), s)
+    const mr = m.get('mrp'); if (mr != null) mrpBySku.set(m.get('clientSku'), Number(mr))
+  }
+  res.json({ ...draft, lines: lines.map(l => ({
+    ...l,
+    shortLabel: shortBySku.get(l.clientSku) ?? null,
+    skuMrp: mrpBySku.get(l.clientSku) ?? null,
+  })) })
 })
 
 // Edit the (untrusted) PO dates. Scheduling + rush key off dispatchTargetDate; poExpiryDate

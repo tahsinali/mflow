@@ -57,6 +57,7 @@ interface Line {
   grainVariety: string | null; productLabel?: string; packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'; productionMode: 'in_house' | 'outsourced' | 'repack'
   isNewSku?: boolean
+  skuMrp?: number | null   // joined from the per-SKU price master at read time; null = never set
 }
 interface Draft {
   _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; poExpiryDate?: string
@@ -67,6 +68,20 @@ interface Draft {
 const MODES = ['in_house', 'outsourced', 'repack'] as const
 const FORMS = ['pouch', 'jar', 'carton'] as const
 const dateVal = (d?: string) => (d ? d.slice(0, 10) : '')
+
+// Every field on a line card used to be an unlabelled box whose only hint was a placeholder — which
+// disappears the moment the field has a value, so a fully-parsed line read as seven anonymous inputs.
+// The label stays put; `hint` carries the unit/meaning that the placeholder used to (badly) imply.
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="block text-[10px] font-medium text-gray-500 mb-0.5">
+        {label}{hint && <span className="text-gray-400 font-normal"> · {hint}</span>}
+      </span>
+      {children}
+    </label>
+  )
+}
 
 export default function PoReviewPage() {
   const { id } = useParams()
@@ -131,6 +146,7 @@ export default function PoReviewPage() {
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
   const created = d.status === 'created'
   const canCreate = !!d.dispatchTargetDate && !!d.poExpiryDate
+  const missingMrp = d.lines.filter(l => l.skuMrp == null).length
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
@@ -167,6 +183,19 @@ export default function PoReviewPage() {
         </p>
       </div>
 
+      {missingMrp > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+          <p className="text-xs font-medium text-amber-800">
+            {missingMrp} of {d.lines.length} SKUs have no MRP set
+          </p>
+          <p className="text-[10px] text-amber-700 mt-0.5">
+            MRP is printed on the pack and pre-fills batch coding. Without it the QM gets a blank box at
+            release and has to type it by hand. Set them in Finished Goods Config — this doesn't block
+            creating the order.
+          </p>
+        </div>
+      )}
+
       {d.lines.map((l, i) => (
         <div key={i} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${l.isNewSku ? 'border-l-amber-400' : 'border-l-gray-200'}`}>
           <div className="flex justify-between items-baseline">
@@ -174,25 +203,48 @@ export default function PoReviewPage() {
             {l.isNewSku && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW</span>}
           </div>
           <p className="text-[10px] text-gray-400 truncate">{l.description}</p>
-          <input className={`${inp} w-full mt-1`} value={l.productLabel ?? ''} disabled={created}
-            onChange={e => editLine(i, { productLabel: e.target.value })} placeholder="Product label" />
+          {l.skuMrp == null && (
+            <p className="text-[10px] text-amber-700 bg-amber-50 rounded px-1.5 py-1 mt-1">
+              No MRP in the price master — the batch-coding card will open blank for this SKU. Set it in Finished Goods Config.
+            </p>
+          )}
+          <div className="mt-1">
+            <Field label="Product label" hint="internal name, shows on jobs">
+              <input className={`${inp} w-full`} value={l.productLabel ?? ''} disabled={created}
+                onChange={e => editLine(i, { productLabel: e.target.value })} />
+            </Field>
+          </div>
           <div className="grid grid-cols-2 gap-2 mt-1">
-            <input className={inp} value={l.grainVariety ?? ''} disabled={created}
-              onChange={e => editLine(i, { grainVariety: e.target.value || null })} placeholder="grainVariety" />
-            <input className={inp} type="number" value={l.packSizeGrams ?? ''} disabled={created}
-              onChange={e => editLine(i, { packSizeGrams: Number(e.target.value) })} placeholder="pack g" />
-            <input className={inp} type="number" step="0.01" value={l.unitPrice ?? ''} disabled={created}
-              onChange={e => editLine(i, { unitPrice: e.target.value === '' ? null : Number(e.target.value) })} placeholder="₹ unit price" />
-            <input className={inp} value={l.hsn ?? ''} disabled={created}
-              onChange={e => editLine(i, { hsn: e.target.value || null })} placeholder="HSN" />
-            <input className={inp} type="number" step="0.01" value={l.gstRate ?? ''} disabled={created}
-              onChange={e => editLine(i, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} placeholder="GST %" />
-            <select className={inp} value={l.packForm} disabled={created} onChange={e => editLine(i, { packForm: e.target.value as Line['packForm'] })}>
-              {FORMS.map(f => <option key={f} value={f}>{f}</option>)}
-            </select>
-            <select className={inp} value={l.productionMode} disabled={created} onChange={e => editLine(i, { productionMode: e.target.value as Line['productionMode'] })}>
-              {MODES.map(m => <option key={m} value={m}>{m}</option>)}
-            </select>
+            <Field label="Grain variety" hint="drives raw consumption">
+              <input className={`${inp} w-full`} value={l.grainVariety ?? ''} disabled={created}
+                onChange={e => editLine(i, { grainVariety: e.target.value || null })} />
+            </Field>
+            <Field label="Pack size" hint="grams">
+              <input className={`${inp} w-full`} type="number" value={l.packSizeGrams ?? ''} disabled={created}
+                onChange={e => editLine(i, { packSizeGrams: Number(e.target.value) })} />
+            </Field>
+            <Field label="Unit price" hint="₹ trade rate, ex-GST">
+              <input className={`${inp} w-full`} type="number" step="0.01" value={l.unitPrice ?? ''} disabled={created}
+                onChange={e => editLine(i, { unitPrice: e.target.value === '' ? null : Number(e.target.value) })} />
+            </Field>
+            <Field label="HSN" hint="tax code">
+              <input className={`${inp} w-full`} value={l.hsn ?? ''} disabled={created}
+                onChange={e => editLine(i, { hsn: e.target.value || null })} />
+            </Field>
+            <Field label="GST" hint="%">
+              <input className={`${inp} w-full`} type="number" step="0.01" value={l.gstRate ?? ''} disabled={created}
+                onChange={e => editLine(i, { gstRate: e.target.value === '' ? null : Number(e.target.value) })} />
+            </Field>
+            <Field label="Pack form">
+              <select className={`${inp} w-full`} value={l.packForm} disabled={created} onChange={e => editLine(i, { packForm: e.target.value as Line['packForm'] })}>
+                {FORMS.map(f => <option key={f} value={f}>{f}</option>)}
+              </select>
+            </Field>
+            <Field label="Production mode">
+              <select className={`${inp} w-full`} value={l.productionMode} disabled={created} onChange={e => editLine(i, { productionMode: e.target.value as Line['productionMode'] })}>
+                {MODES.map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </Field>
           </div>
           {!created && (
             <div className="flex items-center gap-2 mt-1">
