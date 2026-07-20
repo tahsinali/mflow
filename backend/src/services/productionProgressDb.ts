@@ -359,6 +359,7 @@ export async function computeOrders(orgId: string, now: Date): Promise<OrderCard
       ? [...new Set<string>(srcPos)]
       : ((po as any).poNumber ? [String((po as any).poNumber)] : [])
     cards.push({
+      id: String((po as any)._id),
       soCode: soCode((po as any).clientName ?? '', dd ?? now),
       customer: (po as any).clientName ?? '',
       dispatchDate: dd ? dd.toISOString() : '',

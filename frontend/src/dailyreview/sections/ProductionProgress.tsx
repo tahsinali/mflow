@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Clock } from 'lucide-react'
-import type { DailyReviewPayload, ThroughputTile } from '../api'
+import type { DailyReviewPayload, OrderCard, ThroughputTile } from '../api'
 import { fetchThroughput } from '../api'
 import { StageFillBar, SHIPPED_COLOR } from '../components/StageFillBar'
 
@@ -364,9 +364,25 @@ export function ProductionProgress({
 }: {
   production: DailyReviewPayload['production']
 }) {
-  const chips = [
-    { key: 'all', label: 'All open SOs' },
-    ...production.orders.map((o) => ({ key: o.soCode, label: o.soCode })),
+  // soCode (initials+month+day) is NOT unique: one customer with two SOs on the same dispatch date
+  // yields two identical codes. Chips therefore key on the SO's own id and carry their order card
+  // directly — looking an order back up by soCode resolved every colliding chip to the FIRST match,
+  // so the later SO rendered the earlier one's numbers and was unreachable in the UI. Colliding
+  // codes get a ·1/·2 suffix so the duplicates are tellable apart.
+  const codeCounts = new Map<string, number>()
+  for (const o of production.orders) codeCounts.set(o.soCode, (codeCounts.get(o.soCode) ?? 0) + 1)
+  const codeSeen = new Map<string, number>()
+  const chips: Array<{ key: string; label: string; order: OrderCard | null }> = [
+    { key: 'all', label: 'All open SOs', order: null },
+    ...production.orders.map((o) => {
+      const n = (codeSeen.get(o.soCode) ?? 0) + 1
+      codeSeen.set(o.soCode, n)
+      return {
+        key: o.id,
+        label: (codeCounts.get(o.soCode) ?? 0) > 1 ? `${o.soCode} ·${n}` : o.soCode,
+        order: o,
+      }
+    }),
   ]
 
   // Default focus = the first SO due for dispatch TODAY; if none today, the next one due (soonest
@@ -412,9 +428,8 @@ export function ProductionProgress({
     return ra - rb
   })
 
-  // Find the order card for the active SO code
-  const activeOrder =
-    active.key === 'all' ? null : production.orders.find((o) => o.soCode === active.key)
+  // The chip carries its own order card — no soCode lookup (see the collision note above).
+  const activeOrder = active.order
 
   return (
     <section>
@@ -513,7 +528,7 @@ export function ProductionProgress({
                       {chip.label}
                     </b>
                     {(() => {
-                      const order = production.orders.find((o) => o.soCode === chip.key)
+                      const order = chip.order
                       if (!order) return null
                       return (
                         <small

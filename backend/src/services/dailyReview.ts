@@ -23,6 +23,9 @@ export interface ThroughputTile {
 }
 export interface OrderLine { product: string; targetKg: number; milledKg: number; sievedKg: number; codedKg: number; labeledKg: number; packedKg: number; shippedKg: number; targetUnits: number; codedUnits: number; labeledUnits: number }
 export interface OrderCard {
+  // PoDraft _id. soCode (initials+month+day) is NOT unique — two SOs for the same customer on the
+  // same dispatch date share one code — so consumers must key/look up on `id`, never soCode.
+  id: string
   soCode: string; customer: string; dispatchDate: string; poNumbers: string[]
   bucket: 'past' | 'today' | 'future'; status: string; lines: OrderLine[]
   // whole-SO roll-up for the card header: shipped-vs-required in both units (packs) and kg

@@ -59,6 +59,29 @@ test('aggregated SO lists source PO numbers, not the concatenated label', async 
   assert.deepEqual(c.poNumbers, ['A', 'B']) // not ['A + B', 'A', 'B']
 })
 
+test('two SOs for one customer on the same dispatch date stay distinct', async () => {
+  await connectDB()
+  const orgId = 'ord-dup'
+  // Same customer, same dispatch date → identical soCode. The cards must still be separable by id
+  // and carry their OWN quantities; keying the carousel on soCode made the second SO unreachable.
+  const a = await makePoDraft(orgId, {
+    status: 'created', poNumber: 'DUP-A', clientName: 'Moksh', dispatchTargetDate: new Date('2026-07-14T06:00:00Z'),
+    lines: [{ clientSku: 'S1', qty: 363, packSizeGrams: 1000, productLabel: 'Sharbati Atta' }],
+  })
+  const b = await makePoDraft(orgId, {
+    status: 'created', poNumber: 'DUP-B', clientName: 'Moksh', dispatchTargetDate: new Date('2026-07-14T06:00:00Z'),
+    lines: [{ clientSku: 'S1', qty: 270, packSizeGrams: 1000, productLabel: 'Sharbati Atta' }],
+  })
+  const cards = await computeOrders(orgId, now)
+  assert.equal(cards.length, 2, 'both SOs render as their own card')
+  assert.equal(cards[0].soCode, cards[1].soCode, 'soCode collides — that is expected')
+  assert.equal(new Set(cards.map(c => c.id)).size, 2, 'ids are unique')
+  const cardA = cards.find(c => c.id === String(a._id))!
+  const cardB = cards.find(c => c.id === String(b._id))!
+  assert.equal(cardA.totals.requiredUnits, 363)
+  assert.equal(cardB.totals.requiredUnits, 270)
+})
+
 test('excludes SOs whose dispatch date is outside ±7 days', async () => {
   await connectDB()
   const orgId = 'ord-2'
