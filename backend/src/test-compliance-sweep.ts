@@ -220,4 +220,67 @@ describe('sweep raises a NAMED alarm per skipped item, not one count', () => {
     expect(r.repeatFails).toBeGreaterThanOrEqual(1)
     expect(await SystemFlag.countDocuments({ orgId: org3, type: 'compliance_repeat_fail', status: 'open' })).toBeGreaterThanOrEqual(1)
   })
+
+  // I2: a failed log is never mutated, so `verifyState: 'failed'` stays true even after the worker
+  // redoes it and it passes. Without a successor check, `repeats` never shrinks: the alarm re-mints
+  // nightly forever, even long after the problem was fixed.
+  it('a repeat failure that has been redone stops alarming, and any open alarm for it resolves', async () => {
+    const org4 = await makeOrg()
+    const failedLog: any = await ComplianceLog.create({
+      orgId: org4, type: 'hygiene', target: 'Redone repeat zone', performedAt: new Date(),
+      performedBy: 'z', performedByName: 'Redone Worker', createdBy: 'z',
+      requiresVerify: true, verifyState: 'failed', failReason: 'again', attempt: 2,
+    })
+    const r1 = await complianceOverdueSweep(org4)
+    expect(r1.repeatFails).toBe(1)
+    const before = await SystemFlag.findOne({ orgId: org4, type: 'compliance_repeat_fail', status: 'open' }).lean()
+    expect(before).toBeTruthy()
+
+    // The worker redoes the work — a successor log now points back at the failed one.
+    await ComplianceLog.create({
+      orgId: org4, type: 'hygiene', target: 'Redone repeat zone', performedAt: new Date(),
+      performedBy: 'z', performedByName: 'Redone Worker', createdBy: 'z',
+      verifyState: 'awaiting', requiresVerify: true, attempt: 3, reworkOfLogId: failedLog._id,
+    })
+
+    const r2 = await complianceOverdueSweep(org4)
+    expect(r2.repeatFails).toBe(0)
+    const after = await SystemFlag.findById(before!._id).lean()
+    expect(after?.status).toBe('resolved')
+  })
+
+  // T12: an acknowledged flag whose condition clears must resolve too — 'acknowledged' means "seen",
+  // not "stop telling me when this is actually fixed".
+  it('an acknowledged flag resolves once its condition clears', async () => {
+    const org5 = await makeOrg()
+    await User.create({
+      orgId: org5, firebaseUid: 'ack-packer', email: 'ack@x.test', displayName: 'Ack Packer',
+      roles: ['packer'], isActive: true,
+    })
+    const schedule = await ComplianceSchedule.create({
+      orgId: org5, type: 'hygiene', title: 'Ack-then-fixed clean', frequency: 'daily',
+      assignedTo: 'ack-packer', assignedToName: 'Ack Packer',
+      nextDueAt: new Date(istStartOfToday().getTime() - 2 * dayMs), createdBy: 'seed',
+    })
+    await complianceOverdueSweep(org5)
+    const flag: any = await SystemFlag.findOne({ orgId: org5, type: 'compliance_fail', 'payload.key': `${schedule._id}|ack-packer` })
+    expect(flag).toBeTruthy()
+
+    // A manager acknowledges it — seen, being handled, but not yet fixed.
+    flag.set({ status: 'acknowledged' })
+    await flag.save()
+
+    // Condition persists — an acknowledged flag must stay acknowledged, not get silently reopened or
+    // duplicated by the next sweep run.
+    await complianceOverdueSweep(org5)
+    const stillAck = await SystemFlag.findById(flag._id).lean()
+    expect(stillAck?.status).toBe('acknowledged')
+    expect(await SystemFlag.countDocuments({ orgId: org5, type: 'compliance_fail', 'payload.key': `${schedule._id}|ack-packer` })).toBe(1)
+
+    // The worker does the work: next-due moves into the future — condition clears.
+    await ComplianceSchedule.updateOne({ _id: schedule._id }, { nextDueAt: new Date(Date.now() + dayMs) })
+    await complianceOverdueSweep(org5)
+    const resolved = await SystemFlag.findById(flag._id).lean()
+    expect(resolved?.status).toBe('resolved')
+  })
 })

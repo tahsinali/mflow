@@ -8,15 +8,15 @@ interface Summary {
   incidents: { total: number; byType: Record<string, number> }
 }
 interface AttentionRow { logId?: string; label: string; who: string; state: string; ageHours: number }
-interface PersonRow { uid: string; name: string; assigned: number; done: number; failed: number; notDone: number }
+interface PersonRow { uid: string; name: string; assigned: number; done: number; failed: number; awaiting: number }
 
 const WINDOWS = [{ d: 1, label: 'Today' }, { d: 7, label: 'Last 7 days' }, { d: 30, label: 'Last 30 days' }]
 const STATE_PILL: Record<string, string> = {
   repeat_fail: 'bg-red-100 text-red-700', failed: 'bg-red-100 text-red-700',
-  awaiting: 'bg-amber-100 text-amber-700', not_done: 'bg-red-100 text-red-700',
+  awaiting: 'bg-amber-100 text-amber-700',
 }
 const STATE_LABEL: Record<string, string> = {
-  repeat_fail: 'Failed twice+', failed: 'Failed', awaiting: 'Awaiting verify', not_done: 'Not done',
+  repeat_fail: 'Failed twice+', failed: 'Failed', awaiting: 'Awaiting verify',
 }
 const age = (h: number) => (h < 48 ? `${h}h` : `${Math.round(h / 24)}d`)
 
@@ -159,7 +159,7 @@ export default function ComplianceDashboardPage() {
                     <th className="text-left px-4 py-2.5 font-semibold">Person</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Recorded</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Done</th>
-                    <th className="text-left px-4 py-2.5 font-semibold">Not done</th>
+                    <th className="text-left px-4 py-2.5 font-semibold">Awaiting</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Failed</th>
                   </tr>
                 </thead>
@@ -172,7 +172,7 @@ export default function ComplianceDashboardPage() {
                       <td className="px-4 py-2.5">{p.name}</td>
                       <td className="px-4 py-2.5 tabular-nums">{p.assigned}</td>
                       <td className="px-4 py-2.5 tabular-nums">{p.done}</td>
-                      <td className="px-4 py-2.5 tabular-nums">{p.notDone}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{p.awaiting}</td>
                       <td className="px-4 py-2.5 tabular-nums">{p.failed}</td>
                     </tr>
                   ))}

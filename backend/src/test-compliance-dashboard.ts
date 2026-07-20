@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { connectDB } from './db'
 import ComplianceLog from './models/ComplianceLog'
-import { complianceSummary, attentionRows } from './services/complianceDashboard'
+import { complianceSummary, attentionRows, byPerson } from './services/complianceDashboard'
 import { makeOrg } from './test/http'
 
 const dayMs = 24 * 3600 * 1000
@@ -84,5 +84,43 @@ describe('compliance dashboard aggregation', () => {
     const s = await complianceSummary(ORG, from, to)
     expect(s.incidents.total).toBe(1)   // fixture E: isIncident + verifyState 'not_required'
     expect(s.doneCount).toBe(2)         // fixture A (passed) + B (not_required, non-incident) only
+  })
+
+  // I1: a log from before this feature shipped has NO verifyState field at all. `.lean()`/aggregate
+  // reads never apply the mongoose schema default, so it comes back `undefined`, not 'not_required'.
+  // `collection.insertOne` bypasses the model (and its default) to genuinely omit the field — a
+  // normal `ComplianceLog.create()` would populate it and defeat the point of this test.
+  it('a legacy log with no verifyState field counts as done, and does not inflate that person\'s awaiting count', async () => {
+    await ComplianceLog.collection.insertOne({
+      orgId: ORG, type: 'hygiene', performedAt: new Date(), performedBy: 'legacy-1',
+      performedByName: 'Legacy Worker', createdBy: 'legacy-1', isIncident: false,
+      // verifyState intentionally absent.
+    } as any)
+
+    const s = await complianceSummary(ORG, from, to)
+    expect(s.doneCount).toBe(3)   // fixture A + B + this legacy log
+
+    const people = await byPerson(ORG, from, to)
+    const legacy = people.find((p: any) => p.uid === 'legacy-1')
+    expect(legacy).toBeTruthy()
+    expect(legacy!.done).toBe(1)
+    expect(legacy!.awaiting).toBe(0)   // must NOT read as "assigned but not done"
+  })
+})
+
+// I2/I3: a failed log is never mutated — `verifyState: 'failed'` stays true even once the worker has
+// redone the work and it passed. Both attentionRows and the sweep's repeat-failure alarm must treat a
+// REDONE failure as closed, not as a live problem, or they never shrink and the alarm never resolves.
+describe('a redone failure drops out of the attention panel', () => {
+  it('a failure with a successor log does not appear in attentionRows', async () => {
+    const original: any = await ComplianceLog.findOne({ orgId: ORG, target: 'D' }).lean()
+    expect(original).toBeTruthy()
+    await ComplianceLog.create({
+      orgId: ORG, type: 'hygiene', target: 'D', performedAt: new Date(), createdBy: 'u1', performedBy: 'u1',
+      performedByName: 'Worker One', verifyState: 'awaiting', requiresVerify: true, attempt: 3,
+      reworkOfLogId: original._id,
+    })
+    const rows = await attentionRows(ORG, new Date())
+    expect(rows.some(r => r.logId === String(original._id))).toBe(false)
   })
 })

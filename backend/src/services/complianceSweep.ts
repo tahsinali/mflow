@@ -36,14 +36,18 @@ async function upsertFlag(opts: {
   const existing = await SystemFlag.findOne({
     orgId: opts.orgId, type: opts.type, 'payload.key': opts.key,
   })
-  if (existing && existing.get('status') === 'open') {
+  // 'acknowledged' updates in place too, same as 'open' — a manager acknowledging a still-live
+  // condition is not the same as it being fixed. Treating only 'open' as "still the same spell" meant
+  // acknowledging did nothing: the very next sweep found the ack'd doc didn't match `status: 'open'`,
+  // read it as "resolved/recurrence", and minted a brand-new flag right on top of the one just ack'd.
+  if (existing && (existing.get('status') === 'open' || existing.get('status') === 'acknowledged')) {
     const firstSeenDay = (existing.get('payload') as any)?.firstSeenDay ?? (existing.get('payload') as any)?.day ?? opts.day
     const payload = { ...opts.payload, key: opts.key, day: opts.day, firstSeenDay }
-    existing.set({ message: opts.message, severity: opts.severity, status: 'open', payload })
+    existing.set({ message: opts.message, severity: opts.severity, status: existing.get('status'), payload })
     await existing.save()
     return
   }
-  // No existing flag, or the existing one is resolved/acknowledged (recurrence) — either way this is
+  // No existing flag, or the existing one is resolved (recurrence) — either way this is
   // a fresh occurrence, so firstSeenDay starts over at today rather than inheriting the prior spell.
   const payload = { ...opts.payload, key: opts.key, day: opts.day, firstSeenDay: opts.day }
   await emitFlag({
@@ -71,8 +75,12 @@ const SWEEP_FLAG_TYPES = ['compliance_fail', 'compliance_unverified', 'complianc
 async function resolveClearedFlags(orgId: string, liveKeys: Record<string, Set<string>>, now: Date): Promise<void> {
   for (const type of SWEEP_FLAG_TYPES) {
     const keys = [...(liveKeys[type] ?? [])]
+    // 'acknowledged' included alongside 'open': an acknowledged flag whose underlying condition then
+    // clears must still resolve — acknowledging means "I've seen it", not "never tell me when it's
+    // actually fixed". Previously only 'open' matched, so an acknowledged alarm sat forever even after
+    // the worker fixed it.
     await SystemFlag.updateMany(
-      { orgId, source: 'compliance', type, status: 'open', 'payload.key': { $exists: true, $nin: keys } },
+      { orgId, source: 'compliance', type, status: { $in: ['open', 'acknowledged'] }, 'payload.key': { $exists: true, $nin: keys } },
       { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } },
     )
   }
@@ -162,10 +170,18 @@ export async function complianceOverdueSweep(orgId: string, now = new Date()): P
   }
 
   // ── 3. Repeat failure. One fail is normal; the same work failing twice is a training or
-  // equipment problem, and a different conversation from "redo it".
-  const repeats = await ComplianceLog.find({
-    orgId, verifyState: 'failed', attempt: { $gte: 2 },
-  }).select('target type performedByName attempt failReason').lean()
+  // equipment problem, and a different conversation from "redo it". A failed log is never mutated —
+  // it stays `verifyState: 'failed'` forever, even once redone and passed — so a $lookup for a
+  // successor (the same "no rework points at me" rule myReworkItems/attentionRows use) is the only
+  // way to know it's been actioned. Without it this alarm never resolves: the fixed log's key stays
+  // in `liveKeys` permanently, resolveClearedFlags can never close it, and a manager who manually
+  // resolves it just gets a fresh `critical` flag minted right back the next night.
+  const repeats = await ComplianceLog.aggregate([
+    { $match: { orgId, verifyState: 'failed', attempt: { $gte: 2 } } },
+    { $lookup: { from: 'compliancelogs', localField: '_id', foreignField: 'reworkOfLogId', as: 'successor' } },
+    { $match: { successor: { $size: 0 } } },
+    { $project: { target: 1, type: 1, performedByName: 1, attempt: 1, failReason: 1 } },
+  ])
   for (const l of repeats as any[]) {
     await upsertFlag({
       orgId, type: 'compliance_repeat_fail', key: String(l._id), day, severity: 'critical',

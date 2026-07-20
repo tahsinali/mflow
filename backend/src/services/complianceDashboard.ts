@@ -18,12 +18,15 @@ export interface AttentionRow {
   logId?: string
   label: string
   who: string
-  state: 'repeat_fail' | 'failed' | 'awaiting' | 'not_done'
+  state: 'repeat_fail' | 'failed' | 'awaiting'
   ageHours: number
 }
 
+// `awaiting` here means logs recorded but not yet signed off — NOT the "Not done / overdue
+// schedules" tile above. Same word, deliberately different quantity from a different source; do not
+// conflate them (that was I4 — the by-person column used to be mislabelled "Not done" too).
 export interface PersonRow {
-  uid: string; name: string; assigned: number; done: number; failed: number; notDone: number
+  uid: string; name: string; assigned: number; done: number; failed: number; awaiting: number
 }
 
 const emptyByType = (): Record<ComplianceType, number> => ({ maintenance: 0, hygiene: 0, pest: 0 })
@@ -49,7 +52,11 @@ export async function complianceSummary(orgId: string, from: Date, to: Date): Pr
 
   for (const l of logs as any[]) {
     if (l.isIncident) { incidents.total++; incidents.byType[l.type as ComplianceType]++ }
-    switch (l.verifyState) {
+    // `.lean()`/aggregate reads never apply the mongoose schema default, so a log recorded before
+    // this feature shipped (no verifyState field at all) comes back as `undefined` here — treat that
+    // exactly like 'not_required' (work that needed no sign-off), or it counts in nothing at all and
+    // silently depresses completionPct for any window reaching before this deploy.
+    switch (l.verifyState ?? 'not_required') {
       // An incident that never entered the verify ladder defaults verifyState to 'not_required' —
       // that's a schema default, not a real "done" outcome, so it must not inflate doneCount. An
       // incident that DOES route through the ladder ('awaiting'/'failed', below) is real work and
@@ -84,8 +91,20 @@ export async function attentionRows(orgId: string, now: Date): Promise<Attention
   const rows: AttentionRow[] = []
   const hours = (d: any) => Math.max(0, Math.round((now.getTime() - +new Date(d)) / 3600_000))
 
-  const failed = await ComplianceLog.find({ orgId, verifyState: 'failed' })
-    .select('target type performedByName attempt verifiedAt performedAt').sort({ verifiedAt: 1 }).limit(50).lean()
+  // A failed log is never mutated (the audit trail depends on that), so `verifyState: 'failed'` alone
+  // can't distinguish "still needs redoing" from "was redone and passed weeks ago" — a $lookup for a
+  // successor (same rule myReworkItems uses) excludes the latter. Without it this panel only ever
+  // grows: every failure ever recorded stays here forever, and because the list is oldest-first, the
+  // stalest ALREADY-RESOLVED entries squat the top of the 50-row cap and push live ones out of the
+  // final slice.
+  const failed = await ComplianceLog.aggregate([
+    { $match: { orgId, verifyState: 'failed' } },
+    { $lookup: { from: 'compliancelogs', localField: '_id', foreignField: 'reworkOfLogId', as: 'successor' } },
+    { $match: { successor: { $size: 0 } } },
+    { $project: { target: 1, type: 1, performedByName: 1, attempt: 1, verifiedAt: 1, performedAt: 1 } },
+    { $sort: { verifiedAt: 1 } },
+    { $limit: 50 },
+  ])
   for (const l of failed as any[]) {
     rows.push({
       logId: String(l._id), label: l.target || l.type, who: l.performedByName || '—',
@@ -117,7 +136,12 @@ export async function byPerson(orgId: string, from: Date, to: Date): Promise<Per
       $group: {
         _id: { uid: '$performedBy', name: '$performedByName' },
         assigned: { $sum: 1 },
-        done: { $sum: { $cond: [{ $in: ['$verifyState', ['passed', 'not_required']] }, 1, 0] } },
+        // $ifNull treats a MISSING field (a legacy log predating this feature, never given a
+        // verifyState at all) the same as an explicit null — both fold to 'not_required' so a legacy
+        // log counts as done here too, matching complianceSummary. Without this a legacy log counted
+        // in `assigned` but neither `done` nor `failed`, so `notDone` (now `awaiting`, see PersonRow)
+        // wrongly accused every worker with old records of skipping work they actually did.
+        done: { $sum: { $cond: [{ $in: [{ $ifNull: ['$verifyState', 'not_required'] }, ['passed', 'not_required']] }, 1, 0] } },
         failed: { $sum: { $cond: [{ $eq: ['$verifyState', 'failed'] }, 1, 0] } },
       },
     },
@@ -127,7 +151,7 @@ export async function byPerson(orgId: string, from: Date, to: Date): Promise<Per
   return grouped.map((g: any) => ({
     uid: g._id.uid, name: g._id.name || g._id.uid,
     assigned: g.assigned, done: g.done, failed: g.failed,
-    notDone: Math.max(0, g.assigned - g.done - g.failed),
+    awaiting: Math.max(0, g.assigned - g.done - g.failed),
   }))
 }
 
