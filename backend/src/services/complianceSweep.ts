@@ -4,7 +4,10 @@ import Organization from '../models/Organization'
 import SystemFlag from '../models/SystemFlag'
 import User from '../models/User'
 import { emitFlag } from './flags'
-import { istStartOfToday, personalNextDue, type ComplianceType } from './compliance'
+import {
+  istStartOfToday, personalNextDue, fansOut, assignedUidsOf, assignedRolesOf,
+  type ComplianceType,
+} from './compliance'
 
 export interface ComplianceSweepResult {
   orgId: string
@@ -97,24 +100,27 @@ export async function complianceOverdueSweep(orgId: string, now = new Date()): P
   const byType: Record<ComplianceType, number> = { maintenance: 0, hygiene: 0, pest: 0 }
   const overdueItems: { scheduleId: string; uid: string; who: string; title: string; type: ComplianceType; dueLabel: string }[] = []
 
-  // Individually-assigned schedules: one shared due date, overdue when it's in the past.
-  const indivOverdue = await ComplianceSchedule.find({
-    orgId, active: true, assignedRole: { $in: [null, ''] }, nextDueAt: { $lt: start },
-  }).select('type title assignedTo assignedToName nextDueAt').lean()
-  for (const d of indivOverdue as any[]) {
+  // Whether a schedule fans out depends on array lengths, which Mongo can't filter on cheaply — and
+  // compliance schedules number in the dozens, so partition in memory rather than contorting the
+  // query. Both shapes still have to be counted, just by different rules.
+  const all = await ComplianceSchedule.find({ orgId, active: true })
+    .select('type title assignedTo assignedToName assignedUids assignedNames assignedRoles nextDueAt').lean()
+  const roleScheds = (all as any[]).filter(s => fansOut(s))
+  const indiv = (all as any[]).filter(s => !fansOut(s))
+
+  // Single-owner schedules: one shared due date, overdue when it's in the past. One NAMED alarm.
+  for (const d of indiv as any[]) {
+    if (new Date(d.nextDueAt) >= start) continue
     byType[d.type as ComplianceType]++
     overdueItems.push({
-      scheduleId: String(d._id), uid: d.assignedTo || 'unassigned',
-      who: d.assignedToName || 'Nobody (unassigned)', title: d.title,
+      scheduleId: String(d._id), uid: assignedUidsOf(d)[0] || 'unassigned',
+      who: (d.assignedNames?.[0] || d.assignedToName) || 'Nobody (unassigned)', title: d.title,
       type: d.type, dueLabel: new Date(d.nextDueAt).toISOString().slice(0, 10),
     })
   }
 
-  // Role schedules: overdue is per-person — count each worker in the role whose OWN next-due (from
-  // their last completion, else the shared anchor) is in the past.
-  const roleScheds = await ComplianceSchedule.find({
-    orgId, active: true, assignedRole: { $nin: [null, ''] },
-  }).lean()
+  // Fan-out schedules: overdue is per-person — a NAMED alarm for every assignee (named directly or
+  // via a role) whose OWN next-due (from their last completion, else the shared anchor) is past.
   if (roleScheds.length) {
     const schedIds = roleScheds.map((s: any) => s._id)
     const grouped = await ComplianceLog.aggregate([
@@ -126,14 +132,26 @@ export async function complianceOverdueSweep(orgId: string, now = new Date()): P
 
     const users = await User.find({ orgId, isActive: { $ne: false } }).select('firebaseUid displayName roles').lean()
     for (const s of roleScheds as any[]) {
+      const namedUids = assignedUidsOf(s)
+      const namedNames: string[] = s.assignedNames?.length ? s.assignedNames : (s.assignedToName ? [s.assignedToName] : [])
+      const fanRoles = assignedRolesOf(s)
+      // Distinct assignees: people named directly plus everyone holding a fanned-out role. A person
+      // named directly who ALSO holds a fanned role owes one completion, not two — the Map dedupes,
+      // and the name from the schedule wins over the user record. uid → display name.
+      const owed = new Map<string, string>()
+      namedUids.forEach((uid, i) => owed.set(uid, namedNames[i] || uid))
       for (const u of users as any[]) {
-        if (!u.firebaseUid || !(u.roles ?? []).includes(s.assignedRole)) continue
-        const due = personalNextDue(s, lastByPair.get(`${s._id}|${u.firebaseUid}`))
+        if (!u.firebaseUid) continue
+        if (fanRoles.some(r => (u.roles ?? []).includes(r)) && !owed.has(u.firebaseUid)) {
+          owed.set(u.firebaseUid, u.displayName || u.firebaseUid)
+        }
+      }
+      for (const [uid, who] of owed) {
+        const due = personalNextDue(s, lastByPair.get(`${s._id}|${uid}`))
         if (due < start) {
           byType[s.type as ComplianceType]++
           overdueItems.push({
-            scheduleId: String(s._id), uid: u.firebaseUid,
-            who: u.displayName || u.firebaseUid, title: s.title,
+            scheduleId: String(s._id), uid, who, title: s.title,
             type: s.type, dueLabel: due.toISOString().slice(0, 10),
           })
         }

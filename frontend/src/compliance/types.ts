@@ -25,6 +25,11 @@ export interface Schedule {
   equipmentId?: string
   frequency: Frequency
   intervalDays?: number
+  // Multi-assign: any number of named people plus any number of roles, each owing their own
+  // completion. The singular fields are legacy mirrors the server still writes — read the arrays.
+  assignedUids?: string[]
+  assignedNames?: string[]
+  assignedRoles?: string[]
   assignedTo?: string
   assignedToName?: string
   assignedRole?: string
@@ -69,6 +74,18 @@ export interface LogEntry {
 }
 
 export interface Assignee { uid: string; displayName: string; roles: string[] }
+
+// Read a schedule's assignment, tolerating both the multi-assign arrays and the legacy singular
+// fields that pre-multi-assign documents still carry on their own.
+export const scheduleUids = (s: Schedule): string[] =>
+  s.assignedUids?.length ? s.assignedUids : (s.assignedTo ? [s.assignedTo] : [])
+export const scheduleNames = (s: Schedule): string[] =>
+  s.assignedNames?.length ? s.assignedNames : (s.assignedToName ? [s.assignedToName] : [])
+export const scheduleRoles = (s: Schedule): string[] =>
+  s.assignedRoles?.length ? s.assignedRoles : (s.assignedRole ? [s.assignedRole] : [])
+// More than one person on the hook ⇒ per-person due dates, so the list date is a "from" anchor.
+export const scheduleFansOut = (s: Schedule): boolean =>
+  scheduleRoles(s).length > 0 || scheduleUids(s).length > 1
 export interface EquipmentOpt { _id: string; name: string; type: string; machineNumber?: number }
 
 export const TYPE_LABEL: Record<ComplianceType, string> = {

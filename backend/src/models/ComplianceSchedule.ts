@@ -12,13 +12,21 @@ const ComplianceScheduleSchema = new mongoose.Schema({
   equipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' }, // maintenance: the machine
   frequency: { type: String, enum: ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly'], required: true },
   intervalDays: { type: Number },                       // optional override; wins over `frequency` when set
-  // Assignment is EITHER a single named person (assignedTo) OR a whole role (assignedRole). A role
-  // fans the activity out to everyone holding that role, each of whom must complete it every cycle —
-  // "daily surface cleaning by each packer". Per-person due is derived from each worker's own logs, so
-  // the schedule's `nextDueAt` acts only as the shared first-due anchor for role schedules.
-  assignedTo: { type: String, default: '' },            // Firebase uid of the responsible person
-  assignedToName: { type: String, default: '' },        // denormalised for display
-  assignedRole: { type: String, default: '' },          // role this fans out to (mutually exclusive with assignedTo)
+  // Assignment names any number of people AND any number of roles. A role fans the activity out to
+  // everyone holding it; every named person and every role member owes their OWN completion each
+  // cycle — "daily surface cleaning by each packer". Whenever a schedule lands on more than one
+  // person, per-person due is derived from that worker's own logs and `nextDueAt` acts only as the
+  // shared first-due anchor. Read assignment via the helpers in services/compliance (assignedUidsOf /
+  // assignedRolesOf / fansOut), never off these fields directly.
+  assignedUids: { type: [String], default: [] },        // Firebase uids of the responsible people
+  assignedNames: { type: [String], default: [] },       // denormalised for display, parallel to assignedUids
+  assignedRoles: { type: [String], default: [] },       // roles this fans out to
+  // Legacy singular fields. Still written (mirroring the first array entry) and still the only
+  // assignment pre-multi-assign documents carry, so reads must fall back to them. Do not add new
+  // readers of these — go through the helpers.
+  assignedTo: { type: String, default: '' },
+  assignedToName: { type: String, default: '' },
+  assignedRole: { type: String, default: '' },
   vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' }, // pest contractor / repair vendor
   // Optional per-item attestation list — "hand washed", "jewellery removed", "nails not painted".
   // Rendered as checkboxes on the log form and SNAPSHOTTED onto each log, so editing the wording
@@ -38,5 +46,8 @@ const ComplianceScheduleSchema = new mongoose.Schema({
 ComplianceScheduleSchema.index({ orgId: 1, active: 1, type: 1 })
 ComplianceScheduleSchema.index({ orgId: 1, assignedTo: 1, active: 1 })
 ComplianceScheduleSchema.index({ orgId: 1, assignedRole: 1, active: 1 })
+// Multi-assign lookups: "/mine" ORs across all four assignment fields, so the arrays need cover too.
+ComplianceScheduleSchema.index({ orgId: 1, assignedUids: 1, active: 1 })
+ComplianceScheduleSchema.index({ orgId: 1, assignedRoles: 1, active: 1 })
 
 export default mongoose.model('ComplianceSchedule', ComplianceScheduleSchema)

@@ -3,6 +3,7 @@ import { connectDB } from './db'
 import ComplianceSchedule from './models/ComplianceSchedule'
 import ComplianceLog from './models/ComplianceLog'
 import { advanceDue, istStartOfToday } from './services/compliance'
+import { complianceOverdueSweep } from './services/complianceSweep'
 import { as, anon, expectDenied, makeOrg } from './test/http'
 
 // L2 route-contract tests for the compliance logs (Maintenance / Hygiene / Pest). Locks the security
@@ -187,6 +188,101 @@ describe('role assignment — fans out to every holder, per-person completion', 
   })
 })
 
+describe('multi-assign — several people and/or roles on one schedule', () => {
+  it('every named person sees it, and a non-assignee does not', async () => {
+    await makeSchedule(ORG_A, {
+      title: 'Two-person clean', assignedUids: ['packer-a', 'packer-a2'],
+      assignedNames: ['Packer A', 'Packer A2'], nextDueAt: istStartOfToday(),
+    })
+    expect((await as(packerA).get('/api/compliance/mine')).body.today.map((s: any) => s.title)).toContain('Two-person clean')
+    expect((await as(packerA2).get('/api/compliance/mine')).body.today.map((s: any) => s.title)).toContain('Two-person clean')
+    const supView = await as(supA).get('/api/compliance/mine')
+    expect([...supView.body.overdue, ...supView.body.today].map((s: any) => s.title)).not.toContain('Two-person clean')
+  })
+
+  it('one named person completing it does NOT clear it for the other, nor advance the shared date', async () => {
+    const sch = await makeSchedule(ORG_A, {
+      title: 'Shared duty', assignedUids: ['packer-a', 'packer-a2'], frequency: 'daily', nextDueAt: istStartOfToday(),
+    })
+    const sharedBefore = new Date(sch.get('nextDueAt')).getTime()
+    expect((await as(packerA).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id, result: 'ok' })).status).toBe(200)
+
+    const after = await ComplianceSchedule.findById(sch._id).lean()
+    expect(new Date((after as any).nextDueAt).getTime()).toBe(sharedBefore)  // fan-out ⇒ no shared advance
+
+    const aDue = await as(packerA).get('/api/compliance/mine')
+    expect([...aDue.body.overdue, ...aDue.body.today].map((s: any) => s.title)).not.toContain('Shared duty')
+    expect((await as(packerA2).get('/api/compliance/mine')).body.today.map((s: any) => s.title)).toContain('Shared duty')
+  })
+
+  it('a lone named person keeps the shared-advance path', async () => {
+    const sch = await makeSchedule(ORG_A, {
+      title: 'Solo duty', assignedUids: ['packer-a'], frequency: 'daily', nextDueAt: istStartOfToday(),
+    })
+    const before = new Date(sch.get('nextDueAt')).getTime()
+    expect((await as(packerA).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id, result: 'ok' })).status).toBe(200)
+    const after = await ComplianceSchedule.findById(sch._id).lean()
+    expect(new Date((after as any).nextDueAt).getTime()).toBeGreaterThan(before)
+    expect((after as any).lastCompletedAt).toBeTruthy()
+  })
+
+  it('mixes named people and roles — both routes in, and a non-holder stays out', async () => {
+    await makeSchedule(ORG_A, {
+      title: 'Mixed duty', assignedUids: ['sup-a'], assignedRoles: ['packer'], nextDueAt: istStartOfToday(),
+    })
+    expect((await as(supA).get('/api/compliance/mine')).body.today.map((s: any) => s.title)).toContain('Mixed duty')
+    expect((await as(packerA).get('/api/compliance/mine')).body.today.map((s: any) => s.title)).toContain('Mixed duty')
+    const other = { roles: ['siever'], orgId: ORG_A, uid: 'siever-x' }
+    const otherView = await as(other).get('/api/compliance/mine')
+    expect([...otherView.body.overdue, ...otherView.body.today].map((s: any) => s.title)).not.toContain('Mixed duty')
+  })
+
+  it('a worker named only via the arrays may log it', async () => {
+    const sch = await makeSchedule(ORG_A, { title: 'Array-assigned', assignedUids: ['packer-a2'], nextDueAt: istStartOfToday() })
+    expect((await as(packerA2).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id, result: 'ok' })).status).toBe(200)
+    const stranger = { roles: ['siever'], orgId: ORG_A, uid: 'siever-y' }
+    expectDenied(await as(stranger).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id }), [403])
+  })
+
+  it('create round-trips the arrays and mirrors the legacy singular fields', async () => {
+    const res = await as(pmA).post('/api/compliance/schedules').send({
+      type: 'hygiene', title: 'Created multi', frequency: 'weekly',
+      assignedUids: ['packer-a', 'packer-a2'], assignedNames: ['Packer A', 'Packer A2'],
+      assignedRoles: ['packer', 'siever'],
+    })
+    expect(res.status).toBe(200)
+    const doc: any = await ComplianceSchedule.findById(res.body.id).lean()
+    expect(doc.assignedUids).toEqual(['packer-a', 'packer-a2'])
+    expect(doc.assignedRoles).toEqual(['packer', 'siever'])
+    expect(doc.assignedTo).toBe('packer-a')      // legacy mirror = first entry
+    expect(doc.assignedRole).toBe('packer')
+  })
+
+  it('drops duplicate uids and unknown roles, keeping names aligned to uids', async () => {
+    const res = await as(pmA).post('/api/compliance/schedules').send({
+      type: 'hygiene', title: 'Dirty payload', frequency: 'daily',
+      assignedUids: ['packer-a', 'packer-a', 'packer-a2'],
+      assignedNames: ['Packer A', 'DUPE', 'Packer A2'],
+      assignedRoles: ['packer', 'not_a_role'],
+    })
+    const doc: any = await ComplianceSchedule.findById(res.body.id).lean()
+    expect(doc.assignedUids).toEqual(['packer-a', 'packer-a2'])
+    expect(doc.assignedNames).toEqual(['Packer A', 'Packer A2'])  // 'DUPE' dropped with its uid
+    expect(doc.assignedRoles).toEqual(['packer'])
+  })
+
+  it('an older client sending only the singular fields still works', async () => {
+    const res = await as(pmA).post('/api/compliance/schedules').send({
+      type: 'hygiene', title: 'Legacy client', frequency: 'daily',
+      assignedTo: 'packer-a', assignedToName: 'Packer A',
+    })
+    const doc: any = await ComplianceSchedule.findById(res.body.id).lean()
+    expect(doc.assignedUids).toEqual(['packer-a'])
+    expect(doc.assignedNames).toEqual(['Packer A'])
+    expect(doc.assignedTo).toBe('packer-a')
+  })
+})
+
 describe('₹-visibility: cost stripped for non-plant_manager', () => {
   it('supervisor cannot see cost; plant_manager can', async () => {
     await ComplianceLog.create({
@@ -207,6 +303,33 @@ describe('tenant isolation on reads', () => {
     await makeSchedule(ORG_A, { title: 'A-only sched' })
     const res = await as(pmB).get('/api/compliance/schedules')
     expect(res.body.schedules.every((s: any) => s.title !== 'A-only sched')).toBe(true)
+  })
+})
+
+describe('overdue sweep counts fan-out per person', () => {
+  it('counts one per named assignee, and once only for a single owner', async () => {
+    const org = await makeOrg()
+    const yesterday = new Date(istStartOfToday().getTime() - dayMs)
+    await makeSchedule(org, { type: 'hygiene', title: 'Solo late', assignedUids: ['w1'], nextDueAt: yesterday })
+    await makeSchedule(org, { type: 'pest', title: 'Trio late', assignedUids: ['w1', 'w2', 'w3'], nextDueAt: yesterday })
+    const r = await complianceOverdueSweep(org)
+    expect(r.byType.hygiene).toBe(1)   // one owner, one shared due date
+    expect(r.byType.pest).toBe(3)      // three assignees each owe their own
+    expect(r.overdue).toBe(4)
+  })
+
+  it('a named assignee who has already logged it is not counted', async () => {
+    const org = await makeOrg()
+    const yesterday = new Date(istStartOfToday().getTime() - dayMs)
+    const sch = await makeSchedule(org, {
+      type: 'hygiene', title: 'Pair late', frequency: 'daily', assignedUids: ['w1', 'w2'], nextDueAt: yesterday,
+    })
+    await ComplianceLog.create({
+      orgId: org, type: 'hygiene', scheduleId: sch._id,
+      performedBy: 'w1', performedAt: new Date(), createdBy: 'w1',
+    })
+    const r = await complianceOverdueSweep(org)
+    expect(r.byType.hygiene).toBe(1)   // w1 is current; only w2 still owes it
   })
 })
 

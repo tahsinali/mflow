@@ -1,10 +1,13 @@
 import { useEffect, useState, useCallback } from 'react'
-import { Check, CalendarClock } from 'lucide-react'
+import { Check, CalendarClock, ChevronDown, ChevronUp } from 'lucide-react'
 import { apiGet, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import LogEntryModal from './LogEntryModal'
 import type { Schedule, LogEntry } from './types'
 import { TYPE_PILL, TYPE_LABEL, VERIFY_LABEL, fmtDate, ROLE_SHORT } from './types'
+
+// How many overdue cards stay expanded before the rest collapse behind a count.
+const OVERDUE_PREVIEW = 3
 
 // Personal due list — open to every role. A worker sees only the schedules assigned to them and
 // only once actionable (due today, or overdue), and records completion (with optional photo) in
@@ -16,6 +19,7 @@ export default function MyCompliancePage() {
   }>({ overdue: [], today: [], rework: [], awaiting: [], incidents: [] })
   const [rework, setRework] = useState<LogEntry | null>(null)
   const [active, setActive] = useState<Schedule | null>(null)
+  const [showAllOverdue, setShowAllOverdue] = useState(false)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
 
@@ -76,6 +80,32 @@ export default function MyCompliancePage() {
     )
   )
 
+  // Overdue work never expires, so on a bad week it out-numbers today's list and buries it. Collapse
+  // it behind a count once it gets long: today's work leads, the backlog stays one tap away. Never
+  // dropped — an unrecorded compliance activity has to stay reachable for the auditor.
+  const OverdueSection = ({ items }: { items: Schedule[] }) => {
+    if (items.length === 0) return null
+    const collapsible = items.length > OVERDUE_PREVIEW
+    const shown = collapsible && !showAllOverdue ? items.slice(0, OVERDUE_PREVIEW) : items
+    return (
+      <div className="mb-6">
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-red-600">Overdue</span>
+          <span className="text-[11px] text-red-600 bg-red-50 rounded-full px-1.5 py-0.5">{items.length}</span>
+        </div>
+        <div className="space-y-2">{shown.map(s => <Card key={s._id} s={s} />)}</div>
+        {collapsible && (
+          <button onClick={() => setShowAllOverdue(v => !v)}
+            className="mt-2 text-xs text-gray-500 hover:text-gray-700 flex items-center gap-1">
+            {showAllOverdue
+              ? <><ChevronUp className="w-3.5 h-3.5" /> Show fewer</>
+              : <><ChevronDown className="w-3.5 h-3.5" /> Show {items.length - OVERDUE_PREVIEW} more overdue</>}
+          </button>
+        )}
+      </div>
+    )
+  }
+
   const empty = !loading && !err && data.overdue.length === 0 && data.today.length === 0
     && data.rework.length === 0 && data.awaiting.length === 0 && data.incidents.length === 0
 
@@ -107,7 +137,7 @@ export default function MyCompliancePage() {
         </div>
       )}
 
-      <Section label="Overdue" items={data.overdue} tone="text-red-600" />
+      <OverdueSection items={data.overdue} />
       <Section label="Due today" items={data.today} tone="text-gray-400" />
 
       {data.awaiting.length > 0 && (

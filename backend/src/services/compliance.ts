@@ -31,9 +31,48 @@ export function advanceDue(from: Date, frequency: Frequency, intervalDays?: numb
   }
 }
 
-// One person's next-due date for a (role-assigned) schedule. Role schedules have no shared due state —
+// ── assignment ──────────────────────────────────────────────────────────────────
+// A schedule may name several people AND several roles. `assignedUids`/`assignedRoles` are the
+// source of truth; the legacy singular fields are still written (first entry mirrored) so older
+// readers keep working, and they are the ONLY thing pre-existing documents carry. Always read
+// assignment through these helpers rather than touching either shape directly — that is what makes
+// the multi-assign rollout migration-free.
+export interface Assignment {
+  assignedTo?: string
+  assignedRole?: string
+  assignedUids?: string[]
+  assignedRoles?: string[]
+}
+
+export function assignedUidsOf(s: Assignment): string[] {
+  if (s.assignedUids?.length) return s.assignedUids
+  return s.assignedTo ? [s.assignedTo] : []
+}
+
+export function assignedRolesOf(s: Assignment): string[] {
+  if (s.assignedRoles?.length) return s.assignedRoles
+  return s.assignedRole ? [s.assignedRole] : []
+}
+
+// Does this schedule land on more than one person? Every assignee owes their own completion, so a
+// single shared `nextDueAt` stops being meaningful the moment there are two of them — one worker
+// logging it would wrongly clear the item for everyone else. Fan-out schedules therefore derive due
+// dates per person from that person's own logs, and `nextDueAt` degrades to a first-due anchor.
+// A role always fans out (its membership can change under us); a lone named individual never does.
+export function fansOut(s: Assignment): boolean {
+  return assignedRolesOf(s).length > 0 || assignedUidsOf(s).length > 1
+}
+
+// Is this schedule mine to complete — named directly, or via any role I hold?
+export function isAssignedToMe(s: Assignment, uid: string, roles: string[]): boolean {
+  if (assignedUidsOf(s).includes(uid)) return true
+  const fanRoles = assignedRolesOf(s)
+  return fanRoles.some(r => roles.includes(r))
+}
+
+// One person's next-due date for a fan-out schedule. Such schedules have no shared due state —
 // each worker's clock is their own last completion. Never completed it yet → the schedule's shared
-// `nextDueAt` is the first-due anchor for everyone in the role.
+// `nextDueAt` is the first-due anchor for everyone it fans out to.
 export function personalNextDue(
   schedule: { nextDueAt: Date | string; frequency: Frequency; intervalDays?: number | null },
   lastCompletedAt?: Date | null,

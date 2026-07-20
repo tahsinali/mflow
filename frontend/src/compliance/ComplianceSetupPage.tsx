@@ -2,7 +2,10 @@ import { useEffect, useState, useCallback } from 'react'
 import { Plus, Trash2, Pencil } from 'lucide-react'
 import { apiGet, apiPost, apiPatch, apiErrorMessage } from '../api/client'
 import type { Schedule, Assignee, EquipmentOpt, ComplianceType, Frequency } from './types'
-import { TYPE_LABEL, TYPE_PILL, FREQ_LABEL, fmtDate, ASSIGNABLE_ROLES, ROLE_LABEL } from './types'
+import {
+  TYPE_LABEL, TYPE_PILL, FREQ_LABEL, fmtDate, ASSIGNABLE_ROLES, ROLE_LABEL,
+  scheduleUids, scheduleNames, scheduleRoles, scheduleFansOut,
+} from './types'
 
 const inp = 'border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white'
 const lbl = 'text-xs font-medium text-gray-500 block'
@@ -15,16 +18,31 @@ interface Form {
   title: string
   target: string
   frequency: Frequency
-  assignMode: 'person' | 'role'
-  assignedTo: string
-  assignedRole: string
+  assignedUids: string[]
+  assignedRoles: string[]
   equipmentId: string
   checklist: string   // one item per line in the form; split to string[] on save
   questions: string   // ditto — yes/no questions
   requiresVerify: boolean
   nextDueAt: string
 }
-const empty: Form = { type: 'hygiene', title: '', target: '', frequency: 'daily', assignMode: 'person', assignedTo: '', assignedRole: '', equipmentId: '', checklist: '', questions: '', requiresVerify: false, nextDueAt: '' }
+const empty: Form = { type: 'hygiene', title: '', target: '', frequency: 'daily', assignedUids: [], assignedRoles: [], equipmentId: '', checklist: '', questions: '', requiresVerify: false, nextDueAt: '' }
+
+// Toggle a value in/out of a selection array, preserving order of first selection.
+const toggle = (list: string[], v: string) => list.includes(v) ? list.filter(x => x !== v) : [...list, v]
+
+// One-line "who owns this" for the schedule list. Names beyond the first two collapse into a count
+// so a schedule fanned out to eight people doesn't blow the row open.
+function assignmentSummary(s: Schedule): string {
+  const names = scheduleNames(s).filter(Boolean)
+  const uidCount = scheduleUids(s).length
+  const roles = scheduleRoles(s).map(r => `${ROLE_LABEL(r)} (each)`)
+  const people = names.length === 0 ? (uidCount ? `${uidCount} people` : '')
+    : names.length <= 2 ? names.join(', ')
+    : `${names.slice(0, 2).join(', ')} +${names.length - 2}`
+  const parts = [people, ...roles].filter(Boolean)
+  return parts.length ? parts.join(', ') : 'unassigned'
+}
 
 export default function ComplianceSetupPage() {
   const [rows, setRows] = useState<Schedule[]>([])
@@ -51,8 +69,7 @@ export default function ComplianceSetupPage() {
 
   const startEdit = (s: Schedule) => setForm({
     id: s._id, type: s.type, title: s.title, target: s.target ?? '', frequency: s.frequency,
-    assignMode: s.assignedRole ? 'role' : 'person',
-    assignedTo: s.assignedTo ?? '', assignedRole: s.assignedRole ?? '',
+    assignedUids: scheduleUids(s), assignedRoles: scheduleRoles(s),
     equipmentId: s.equipmentId ?? '', checklist: (s.checklist ?? []).join('\n'), questions: (s.questions ?? []).join('\n'), requiresVerify: !!s.requiresVerify,
     nextDueAt: s.nextDueAt ? s.nextDueAt.slice(0, 10) : '',
   })
@@ -60,14 +77,13 @@ export default function ComplianceSetupPage() {
   const save = async () => {
     if (!form) return
     setErr(null)
-    const assignee = assignees.find(a => a.uid === form.assignedTo)
-    const asRole = form.assignMode === 'role'
     const body: Record<string, unknown> = {
       type: form.type, title: form.title, target: form.target, frequency: form.frequency,
-      // Send exactly one side; the backend clears the other. Role fans out to everyone with the role.
-      assignedRole: asRole ? form.assignedRole : '',
-      assignedTo: asRole ? '' : form.assignedTo,
-      assignedToName: asRole ? '' : (assignee?.displayName ?? ''),
+      // People and roles are independent — a schedule may carry both. Names ride along positionally
+      // so the server can denormalise them for display without a second lookup.
+      assignedUids: form.assignedUids,
+      assignedNames: form.assignedUids.map(u => assignees.find(a => a.uid === u)?.displayName ?? ''),
+      assignedRoles: form.assignedRoles,
       checklist: form.checklist.split('\n').map(s => s.trim()).filter(Boolean),
       questions: form.questions.split('\n').map(s => s.trim()).filter(Boolean),
       requiresVerify: form.requiresVerify,
@@ -85,6 +101,9 @@ export default function ComplianceSetupPage() {
     if (!confirm('Retire this schedule? Past log entries are kept.')) return
     await apiPost(`/compliance/schedules/${id}/deactivate`); load()
   }
+
+  // Mirrors the server's fansOut(): more than one person on the hook ⇒ per-person due dates.
+  const fansOutNow = !!form && (form.assignedRoles.length > 0 || form.assignedUids.length > 1)
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-5">
@@ -122,24 +141,41 @@ export default function ComplianceSetupPage() {
               : <label className={lbl}>Zone / location
                   <input className={`${inp} mt-0.5 w-full`} placeholder="e.g. Packing hall" value={form.target} onChange={e => set({ target: e.target.value })} />
                 </label>}
-            <div className={lbl}>Assign to
-              <div className="flex gap-1 mt-0.5 mb-1.5">
-                <button type="button" onClick={() => set({ assignMode: 'person' })}
-                  className={`flex-1 py-1.5 rounded-lg text-xs font-medium border ${form.assignMode === 'person' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white border-gray-200 text-gray-600'}`}>A person</button>
-                <button type="button" onClick={() => set({ assignMode: 'role' })}
-                  className={`flex-1 py-1.5 rounded-lg text-xs font-medium border ${form.assignMode === 'role' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white border-gray-200 text-gray-600'}`}>A whole role</button>
+            <div className={`${lbl} sm:col-span-2`}>Assign to
+              <div className="grid sm:grid-cols-2 gap-2 mt-0.5">
+                <div className="border border-gray-200 rounded-lg bg-white">
+                  <div className="text-[11px] text-gray-400 px-2.5 pt-2 pb-1">People</div>
+                  <div className="max-h-40 overflow-y-auto px-2.5 pb-2 space-y-1">
+                    {assignees.length === 0 && <div className="text-xs text-gray-400 py-1">No active users.</div>}
+                    {assignees.map(a => (
+                      <label key={a.uid} className="flex items-center gap-2 text-sm text-gray-700 font-normal">
+                        <input type="checkbox" checked={form.assignedUids.includes(a.uid)}
+                          onChange={() => set({ assignedUids: toggle(form.assignedUids, a.uid) })} />
+                        <span className="truncate">{a.displayName} <span className="text-gray-400">({a.roles[0] ?? '—'})</span></span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <div className="border border-gray-200 rounded-lg bg-white">
+                  <div className="text-[11px] text-gray-400 px-2.5 pt-2 pb-1">Whole roles</div>
+                  <div className="max-h-40 overflow-y-auto px-2.5 pb-2 space-y-1">
+                    {ASSIGNABLE_ROLES.map(r => (
+                      <label key={r.value} className="flex items-center gap-2 text-sm text-gray-700 font-normal">
+                        <input type="checkbox" checked={form.assignedRoles.includes(r.value)}
+                          onChange={() => set({ assignedRoles: toggle(form.assignedRoles, r.value) })} />
+                        <span className="truncate">{r.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
               </div>
-              {form.assignMode === 'person'
-                ? <select className={`${inp} w-full`} value={form.assignedTo} onChange={e => set({ assignedTo: e.target.value })}>
-                    <option value="">— unassigned —</option>
-                    {assignees.map(a => <option key={a.uid} value={a.uid}>{a.displayName} ({a.roles[0] ?? '—'})</option>)}
-                  </select>
-                : <select className={`${inp} w-full`} value={form.assignedRole} onChange={e => set({ assignedRole: e.target.value })}>
-                    <option value="">— pick a role —</option>
-                    {ASSIGNABLE_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                  </select>}
-              {form.assignMode === 'role' &&
-                <p className="text-[11px] text-gray-400 mt-1">Everyone with this role must complete it each cycle — tracked per person.</p>}
+              <p className="text-[11px] text-gray-400 mt-1 font-normal">
+                {form.assignedUids.length === 0 && form.assignedRoles.length === 0
+                  ? 'Unassigned — nobody will see this in their list.'
+                  : fansOutNow
+                    ? 'Each person listed (and everyone holding a selected role) must complete this every cycle — tracked per person.'
+                    : 'One owner — completing it advances the schedule to its next due date.'}
+              </p>
             </div>
             <label className={lbl}>First due
               <input type="date" className={`${inp} mt-0.5 w-full`} value={form.nextDueAt} onChange={e => set({ nextDueAt: e.target.value })} />
@@ -182,10 +218,10 @@ export default function ComplianceSetupPage() {
               <div className="font-medium text-sm">{s.title}</div>
               <div className="text-xs text-gray-400">
                 {FREQ_LABEL[s.frequency]}{s.target ? ` · ${s.target}` : ''}
-                {s.assignedRole ? ` · ${ROLE_LABEL(s.assignedRole)} (each)` : s.assignedToName ? ` · ${s.assignedToName}` : ' · unassigned'}
+                {` · ${assignmentSummary(s)}`}
                 {s.checklist?.length ? ` · ${s.checklist.length} checks` : ''}
                 {s.questions?.length ? ` · ${s.questions.length} questions` : ''}
-                {s.requiresVerify ? ' · verify' : ''} · {s.assignedRole ? 'from' : 'next'} {fmtDate(s.nextDueAt)}
+                {s.requiresVerify ? ' · verify' : ''} · {scheduleFansOut(s) ? 'from' : 'next'} {fmtDate(s.nextDueAt)}
               </div>
             </div>
             <button onClick={() => startEdit(s)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500"><Pencil className="w-4 h-4" /></button>

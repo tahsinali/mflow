@@ -9,7 +9,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { emitFlag } from '../services/flags'
 import {
   advanceDue, istStartOfToday, isPlantManager, stripCost, pickDetails, pickPhotos, personalNextDue,
-  pickLabelList, pickChecklistState, pickAnswerState, pickIncident,
+  pickLabelList, pickChecklistState, pickAnswerState, pickIncident, fansOut, isAssignedToMe,
   COMPLIANCE_TYPES, FREQUENCIES, type ComplianceType,
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
@@ -43,18 +43,21 @@ router.get('/mine', requireAuth, async (_req, res) => {
     const start = istStartOfToday()
     const endOfToday = new Date(start.getTime() + 24 * 3600 * 1000)
 
-    // Everything assigned directly to me, plus role schedules that fan out to any role I hold.
+    // Everything naming me directly, plus everything fanning out to any role I hold. Both the
+    // multi-assign arrays and the legacy singular fields are matched — old documents only have the
+    // latter, and no migration backfills them.
     const items = await ComplianceSchedule.find({
       orgId, active: true,
       $or: [
         { assignedTo: uid },
-        ...(roles.length ? [{ assignedRole: { $in: roles } }] : []),
+        { assignedUids: uid },
+        ...(roles.length ? [{ assignedRole: { $in: roles } }, { assignedRoles: { $in: roles } }] : []),
       ],
     }).sort({ nextDueAt: 1 }).lean()
 
-    // For role schedules the due date is per-person: derived from MY last completion, not the shared
-    // anchor. One grouped query gets my latest completion for each role schedule.
-    const roleScheduleIds = (items as any[]).filter(s => s.assignedRole).map(s => s._id)
+    // For fan-out schedules the due date is per-person: derived from MY last completion, not the
+    // shared anchor. One grouped query gets my latest completion for each such schedule.
+    const roleScheduleIds = (items as any[]).filter(s => fansOut(s)).map(s => s._id)
     const lastBySchedule = new Map<string, Date>()
     if (roleScheduleIds.length) {
       const grouped = await ComplianceLog.aggregate([
@@ -69,7 +72,7 @@ router.get('/mine', requireAuth, async (_req, res) => {
     // work clutters the floor list and makes it unclear what actually needs doing today.
     const overdue: any[] = [], today: any[] = []
     for (const s of items as any[]) {
-      const due = s.assignedRole
+      const due = fansOut(s)
         ? personalNextDue(s, lastBySchedule.get(String(s._id)))
         : new Date(s.nextDueAt)
       // Override nextDueAt with the personal due so the worker's card shows THEIR next date.
@@ -230,6 +233,37 @@ router.get('/schedules', requireAuth, async (req, res) => {
   }
 })
 
+// Normalise the assignment half of a schedule payload. `assignedUids`/`assignedNames` arrive as
+// parallel arrays (name[i] describes uid[i]) and must stay aligned through de-duplication, so the
+// two are filtered together rather than independently. Falls back to the legacy singular fields when
+// the arrays are absent, which is what keeps an older client working against a new server.
+const MAX_ASSIGNEES = 25
+function pickAssignment(b: any): { uids: string[]; names: string[]; roles: string[] } {
+  const rawUids: unknown[] = Array.isArray(b.assignedUids) ? b.assignedUids
+    : (typeof b.assignedTo === 'string' && b.assignedTo ? [b.assignedTo] : [])
+  const rawNames: unknown[] = Array.isArray(b.assignedNames) ? b.assignedNames
+    : (typeof b.assignedToName === 'string' ? [b.assignedToName] : [])
+
+  const uids: string[] = [], names: string[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < rawUids.length && uids.length < MAX_ASSIGNEES; i++) {
+    const u = rawUids[i]
+    if (typeof u !== 'string' || !u.trim() || seen.has(u)) continue
+    seen.add(u)
+    uids.push(u)
+    const n = rawNames[i]
+    names.push(typeof n === 'string' ? n.trim().slice(0, 120) : '')
+  }
+
+  const rawRoles: unknown[] = Array.isArray(b.assignedRoles) ? b.assignedRoles
+    : (typeof b.assignedRole === 'string' && b.assignedRole ? [b.assignedRole] : [])
+  const roles = [...new Set(rawRoles.filter(
+    (r): r is string => typeof r === 'string' && (ROLES as readonly string[]).includes(r),
+  ))].slice(0, MAX_ASSIGNEES)
+
+  return { uids, names, roles }
+}
+
 // Allowlist schedule config fields — never spread req.body.
 async function pickSchedule(orgId: string, b: any) {
   const out: Record<string, unknown> = {}
@@ -242,12 +276,17 @@ async function pickSchedule(orgId: string, b: any) {
   out.checklist = pickLabelList(b.checklist)
   out.questions = pickLabelList(b.questions)
   out.requiresVerify = !!b.requiresVerify
-  // Assignment mode: a valid role fans out to everyone holding it (per-person completion); otherwise a
-  // single named person. Set all three fields every time so switching modes clears the other side.
-  const role = typeof b.assignedRole === 'string' && (ROLES as readonly string[]).includes(b.assignedRole) ? b.assignedRole : ''
-  out.assignedRole = role
-  out.assignedTo = role ? '' : (typeof b.assignedTo === 'string' ? b.assignedTo : '')
-  out.assignedToName = role ? '' : (typeof b.assignedToName === 'string' ? b.assignedToName.trim().slice(0, 120) : '')
+  // Assignment: any number of named people plus any number of roles, each of whom owes their own
+  // completion. Accepts the multi-assign arrays, falling back to the legacy singular fields so an
+  // older client keeps working. Every field is set on every write so de-selecting really clears.
+  const { uids, names, roles } = pickAssignment(b)
+  out.assignedUids = uids
+  out.assignedNames = names
+  out.assignedRoles = roles
+  // Mirror the first entry onto the legacy fields — pre-multi-assign readers still consult them.
+  out.assignedTo = uids[0] ?? ''
+  out.assignedToName = names[0] ?? ''
+  out.assignedRole = roles[0] ?? ''
   if (b.equipmentId && mongoose.isValidObjectId(b.equipmentId)) {
     const eq = await Equipment.findOne({ _id: b.equipmentId, orgId }).select('_id').lean()
     if (eq) out.equipmentId = b.equipmentId
@@ -393,11 +432,10 @@ router.post('/logs', requireAuth, async (req, res) => {
       if (!mongoose.isValidObjectId(b.scheduleId)) return res.status(400).json({ error: 'invalid_value' })
       schedule = await ComplianceSchedule.findOne({ _id: b.scheduleId, orgId })
       if (!schedule) return res.status(404).json({ error: 'not_found' })
-      // I may log against it if it's mine, OR it fans out to a role I hold, OR I'm redoing my own
+      // I may log against it if it names me (directly or via any role I hold), OR I'm redoing my own
       // failed attempt at it (reworkAuthorizes — see above).
-      const assignedRole = schedule.get('assignedRole')
       const roles = (res.locals.roles as string[]) ?? []
-      const owns = schedule.get('assignedTo') === res.locals.uid || (assignedRole && roles.includes(assignedRole))
+      const owns = isAssignedToMe(schedule.toObject(), res.locals.uid, roles)
       if (!owns && !canManage(res) && !reworkAuthorizes) return res.status(403).json({ error: 'forbidden' })
     } else if (b.isIncident) {
       // An incident is a REPORT, open to every role: the person who spots a problem is usually not
@@ -468,10 +506,10 @@ router.post('/logs', requireAuth, async (req, res) => {
       })
     }
 
-    // Advance the schedule so the next occurrence is queued — but ONLY for individually-assigned
-    // schedules. Role schedules have no shared due state (each worker's next-due comes from their own
-    // logs), so advancing the shared date here would wrongly clear the item for every other member.
-    if (schedule && !schedule.get('assignedRole')) {
+    // Advance the schedule so the next occurrence is queued — but ONLY when it belongs to exactly one
+    // person. Fan-out schedules have no shared due state (each assignee's next-due comes from their
+    // own logs), so advancing the shared date here would wrongly clear the item for everyone else.
+    if (schedule && !fansOut(schedule.toObject())) {
       schedule.set('lastCompletedAt', performedAt)
       schedule.set('nextDueAt', advanceDue(performedAt, schedule.get('frequency'), schedule.get('intervalDays')))
       await schedule.save()
