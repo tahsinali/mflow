@@ -301,20 +301,25 @@ router.get('/logs', requireAuth, async (req, res) => {
 })
 
 // SECURITY: the fields a schedule or managerial ad-hoc entry may set that an incident report must
-// never carry — ₹ cost (inside `details`), vendor/equipment references, who did external work. The
-// incident branch returns FIRST and unconditionally, before touching `b` at all, so it can never be
-// widened by accident: adding a new privileged field means adding a new read here, in the non-incident
-// return, and whoever does that has to look at the incident return sitting right above it and decide
-// whether it belongs there too. This is the only place these four fields are ever assigned onto a log.
-function privilegedFields(isIncident: boolean, schedule: any, type: ComplianceType, b: any) {
+// never carry — ₹ cost (inside `details`), vendor/equipment references, who did external work, and
+// where it happened (`target`, which for an incident must come from the allowlisted `incident.location`
+// alone — never a fallback to raw `b.target`). The incident branch returns FIRST and unconditionally,
+// before touching `b` at all, so it can never be widened by accident: adding a new privileged field
+// means adding a new read here, in the non-incident return, and whoever does that has to look at the
+// incident return sitting right above it and decide whether it belongs there too. This is the only
+// place these five fields are ever assigned onto a log.
+function privilegedFields(isIncident: boolean, schedule: any, type: ComplianceType, b: any, incident: { location: string } | null) {
   if (isIncident) {
-    return { details: {}, externalPerformer: '', equipmentId: undefined, vendorId: undefined }
+    // incident.location is already trimmed/capped by pickIncident — an empty location is a deliberate
+    // empty target, not licence to fall through to attacker-controlled `b.target`.
+    return { details: {}, externalPerformer: '', equipmentId: undefined, vendorId: undefined, target: incident?.location ?? '' }
   }
   return {
     details: pickDetails(type, b.details),
     externalPerformer: typeof b.externalPerformer === 'string' ? b.externalPerformer.trim().slice(0, 120) : '',
     equipmentId: schedule?.get('equipmentId') || (mongoose.isValidObjectId(b.equipmentId) ? b.equipmentId : undefined),
     vendorId: schedule?.get('vendorId') || (mongoose.isValidObjectId(b.vendorId) ? b.vendorId : undefined),
+    target: (schedule?.get('target') || (typeof b.target === 'string' ? b.target.trim().slice(0, 160) : '')) as string,
   }
 }
 
@@ -355,8 +360,6 @@ router.post('/logs', requireAuth, async (req, res) => {
     const doc: any = {
       orgId, type,
       scheduleId: schedule?._id,
-      target: (schedule?.get('target') || incident?.location
-        || (typeof b.target === 'string' ? b.target.trim().slice(0, 160) : '')) as string,
       isIncident: !!incident,
       incident: incident ?? undefined,
       performedAt,
@@ -371,7 +374,7 @@ router.post('/logs', requireAuth, async (req, res) => {
       answers: pickAnswerState(schedule?.get('questions') ?? [], b.answers),
       photos: pickPhotos(b.photos, res.locals.uid),
       createdBy: res.locals.uid,
-      ...privilegedFields(!!incident, schedule, type, b),
+      ...privilegedFields(!!incident, schedule, type, b, incident),
     }
     // Verification is opt-in per schedule. The verifying role comes from the PERFORMER's roles via
     // the ladder — never from the request. If the ladder terminates (plant manager), the entry is

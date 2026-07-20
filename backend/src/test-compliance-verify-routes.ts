@@ -321,6 +321,18 @@ describe('incident reporting', () => {
     expect(log.equipmentId).toBeFalsy()
   })
 
+  it('an incident with no location cannot smuggle raw body `target` into the stored target either', async () => {
+    const res = await as(packer).post('/api/compliance/logs').send({
+      type: 'maintenance', isIncident: true,
+      incident: { urgency: 'note' },   // location omitted — pickIncident yields ''
+      target: 'anything they want',    // attacker-controlled; must never land on the log
+    })
+    expect(res.status).toBe(200)
+    const log: any = await ComplianceLog.findById(res.body.id).lean()
+    expect(log.target).not.toBe('anything they want')
+    expect(log.target).toBe('')
+  })
+
   it('a stop-work incident raises a live alarm immediately', async () => {
     const SystemFlag = (await import('./models/SystemFlag')).default
     await as(packer).post('/api/compliance/logs').send({
