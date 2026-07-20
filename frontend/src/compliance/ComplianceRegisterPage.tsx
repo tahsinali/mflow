@@ -1,9 +1,10 @@
 import { useEffect, useState, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import { Plus, AlertOctagon, Eye, BadgeCheck, ImageIcon } from 'lucide-react'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet } from '../api/client'
 import LogEntryModal from './LogEntryModal'
 import type { ComplianceType, LogEntry } from './types'
-import { TYPE_LABEL, fmtDate, rupees } from './types'
+import { TYPE_LABEL, fmtDate, rupees, VERIFY_LABEL } from './types'
 
 const BLURB: Record<ComplianceType, string> = {
   maintenance: 'Preventive service on a schedule, plus reactive repairs logged as they happen.',
@@ -22,8 +23,6 @@ export default function ComplianceRegisterPage({ type }: { type: ComplianceType 
     finally { setLoading(false) }
   }, [type])
   useEffect(() => { load() }, [load])
-
-  const verify = async (id: string) => { await apiPost(`/compliance/logs/${id}/verify`); load() }
 
   const adhocLabel = type === 'maintenance' ? 'Log a breakdown / repair' : type === 'pest' ? 'Log a sighting' : 'Log cleaning'
   const AdhocIcon = type === 'maintenance' ? AlertOctagon : type === 'pest' ? Eye : Plus
@@ -49,7 +48,17 @@ export default function ComplianceRegisterPage({ type }: { type: ComplianceType 
               <span className="text-xs text-gray-500">{fmtDate(l.performedAt)}</span>
               {l.target && <span className="font-medium text-sm">{l.target}</span>}
               {l.details?.kind && <span className="text-[11px] px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">{l.details.kind}</span>}
-              <span className={`text-[11px] px-2 py-0.5 rounded-full ${l.result === 'fail' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-500'}`}>{l.result === 'fail' ? 'Fail' : 'OK'}</span>
+              {l.verifyState
+                ? <span className={`text-[11px] px-2 py-0.5 rounded-full ${
+                    l.verifyState === 'failed' ? 'bg-red-100 text-red-700'
+                      : l.verifyState === 'awaiting' ? 'bg-amber-100 text-amber-700'
+                        : l.verifyState === 'passed' ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-gray-100 text-gray-500'}`}>
+                    {VERIFY_LABEL[l.verifyState]}{(l.attempt ?? 1) > 1 ? ` · attempt ${l.attempt}` : ''}
+                  </span>
+                : <span className={`text-[11px] px-2 py-0.5 rounded-full ${l.result === 'fail' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-500'}`}>
+                    {l.result === 'fail' ? 'Fail' : 'OK'}
+                  </span>}
               <span className="ml-auto text-xs text-gray-400">{l.externalPerformer || l.performedByName || ''}</span>
             </div>
 
@@ -60,6 +69,9 @@ export default function ComplianceRegisterPage({ type }: { type: ComplianceType 
               {type === 'pest' && [l.details?.stationsChecked, l.details?.activityFound, l.details?.actionTaken].filter(Boolean).join(' · ')}
             </div>
             {l.notes && <div className="text-sm text-gray-500 mt-0.5">{l.notes}</div>}
+            {l.verifyState === 'failed' && l.failReason && (
+              <div className="text-[13px] text-red-600 mt-1">Failed: “{l.failReason}”</div>
+            )}
 
             {/* checklist attested at the time — unticked items are the auditor's interest, so they read loud */}
             {l.checklist && l.checklist.length > 0 && (
@@ -99,9 +111,11 @@ export default function ComplianceRegisterPage({ type }: { type: ComplianceType 
                 </div>
               )}
               <div className="ml-auto">
-                {l.verifiedAt
-                  ? <span className="text-xs text-emerald-700 flex items-center gap-1"><BadgeCheck className="w-3.5 h-3.5" />Verified {l.verifiedByName ? `· ${l.verifiedByName}` : ''}</span>
-                  : <button onClick={() => verify(l._id)} className="text-xs text-indigo-600 hover:underline">Verify</button>}
+                {l.verifyState === 'awaiting'
+                  ? <Link to="/compliance/verify" className="text-xs text-indigo-600 hover:underline">Verify →</Link>
+                  : l.verifiedAt
+                    ? <span className="text-xs text-emerald-700 flex items-center gap-1"><BadgeCheck className="w-3.5 h-3.5" />{l.verifiedByName ?? ''}</span>
+                    : null}
               </div>
             </div>
           </div>
