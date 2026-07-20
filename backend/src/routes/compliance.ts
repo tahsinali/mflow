@@ -14,7 +14,7 @@ import {
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
-import { verifierRoleFor, myReworkItems } from '../services/complianceVerify'
+import { verifierRoleFor, myReworkItems, myIncidents } from '../services/complianceVerify'
 import { complianceSummary, attentionRows, byPerson } from '../services/complianceDashboard'
 
 // Facility-compliance logs (Maintenance & Repair, Hygiene, Pest Control). One engine, three log
@@ -109,9 +109,13 @@ router.get('/mine', requireAuth, async (_req, res) => {
     const awaiting = await ComplianceLog.find({ orgId, performedBy: uid, verifyState: 'awaiting' })
       .select('type target performedAt verifyRole attempt').sort({ performedAt: -1 }).limit(20).lean()
 
+    // Incidents never produce rework (see myReworkItems) — this is the reporter's ONLY window onto
+    // what happened to something they reported, including a fail, so it never just vanishes.
+    const incidents = await myIncidents(orgId, uid)
+
     const withHint = (arr: any[]) => arr.map(s => ({ ...s, verifyRoleHint: s.requiresVerify ? myVerifier : '' }))
 
-    res.json({ overdue: withHint(overdue), today: withHint(today), rework: reworkWithSchedule, awaiting, upcoming: [] })
+    res.json({ overdue: withHint(overdue), today: withHint(today), rework: reworkWithSchedule, awaiting, incidents, upcoming: [] })
   } catch (err) {
     console.error('[compliance mine]', err)
     res.status(400).json({ error: 'compliance_mine_failed' })
@@ -357,23 +361,50 @@ router.post('/logs', requireAuth, async (req, res) => {
     if (!isType(b.type)) return res.status(400).json({ error: 'invalid_value' })
     const type = b.type as ComplianceType
 
+    // Rework: a new attempt at work that failed. The parent must be MY failed log — a worker cannot
+    // attach their entry to someone else's failure, or re-open something already redone. Resolved
+    // FIRST, ahead of the schedule/incident/ad-hoc branch below, because naming my own failed log as
+    // the parent IS the authority to redo it (reworkAuthorizes) — see there for why.
+    let reworkParent: any = null
+    if (b.reworkOfLogId) {
+      if (!mongoose.isValidObjectId(b.reworkOfLogId)) return res.status(400).json({ error: 'invalid_value' })
+      reworkParent = await ComplianceLog.findOne({
+        // isIncident excluded: an incident is a report, never a work item to redo (myReworkItems
+        // never offers one, so a request naming one as parent is not a legitimate redo).
+        _id: b.reworkOfLogId, orgId, performedBy: res.locals.uid, verifyState: 'failed', isIncident: { $ne: true },
+      }).select('attempt').lean()
+      if (!reworkParent) return res.status(404).json({ error: 'not_found' })
+      // The failed log is never mutated, so `verifyState: 'failed'` stays true even after it has
+      // been redone — check for an existing successor explicitly (belt); the unique sparse index
+      // on reworkOfLogId is the DB-level guarantee (braces) against a genuine concurrent double-redo.
+      if (await ComplianceLog.exists({ orgId, reworkOfLogId: b.reworkOfLogId })) {
+        return res.status(409).json({ error: 'already_redone' })
+      }
+    }
+    // A verified parent failure authorises its own redo, full stop — do NOT also re-derive authority
+    // from current schedule/role ownership below. Otherwise a worker whose role changes (or is
+    // removed) between recording and redoing gets permanently 403'd on a legitimate rework: the
+    // schedule no longer "owns" them, but they still own the failure they are redoing.
+    const reworkAuthorizes = !!reworkParent
+
     let schedule: any = null
     let incident: { urgency: string; location: string } | null = null
     if (b.scheduleId) {
       if (!mongoose.isValidObjectId(b.scheduleId)) return res.status(400).json({ error: 'invalid_value' })
       schedule = await ComplianceSchedule.findOne({ _id: b.scheduleId, orgId })
       if (!schedule) return res.status(404).json({ error: 'not_found' })
-      // I may log against it if it's mine, OR it fans out to a role I hold.
+      // I may log against it if it's mine, OR it fans out to a role I hold, OR I'm redoing my own
+      // failed attempt at it (reworkAuthorizes — see above).
       const assignedRole = schedule.get('assignedRole')
       const roles = (res.locals.roles as string[]) ?? []
       const owns = schedule.get('assignedTo') === res.locals.uid || (assignedRole && roles.includes(assignedRole))
-      if (!owns && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+      if (!owns && !canManage(res) && !reworkAuthorizes) return res.status(403).json({ error: 'forbidden' })
     } else if (b.isIncident) {
       // An incident is a REPORT, open to every role: the person who spots a problem is usually not
       // the person authorised to log managerial work.
       incident = pickIncident(b.incident)
       if (!incident) return res.status(400).json({ error: 'invalid_value' })
-    } else if (!canManage(res)) {
+    } else if (!canManage(res) && !reworkAuthorizes) {
       // A non-incident entry with no schedule is a managerial ad-hoc action.
       return res.status(403).json({ error: 'forbidden' })
     }
@@ -411,24 +442,10 @@ router.post('/logs', requireAuth, async (req, res) => {
     doc.verifyRole = verifyRole
     doc.verifyState = verifyRole ? 'awaiting' : 'not_required'
 
-    // Rework: a new attempt at work that failed. The parent must be MY failed log — a worker cannot
-    // attach their entry to someone else's failure, or re-open something already redone.
-    let attempt = 1
-    if (b.reworkOfLogId) {
-      if (!mongoose.isValidObjectId(b.reworkOfLogId)) return res.status(400).json({ error: 'invalid_value' })
-      const parent = await ComplianceLog.findOne({
-        _id: b.reworkOfLogId, orgId, performedBy: res.locals.uid, verifyState: 'failed',
-      }).select('attempt').lean()
-      if (!parent) return res.status(404).json({ error: 'not_found' })
-      // The failed log is never mutated, so `verifyState: 'failed'` stays true even after it has
-      // been redone — check for an existing successor explicitly (belt); the unique sparse index
-      // on reworkOfLogId is the DB-level guarantee (braces) against a genuine concurrent double-redo.
-      if (await ComplianceLog.exists({ orgId, reworkOfLogId: b.reworkOfLogId })) {
-        return res.status(409).json({ error: 'already_redone' })
-      }
-      doc.reworkOfLogId = b.reworkOfLogId
-      attempt = (Number((parent as any).attempt) || 1) + 1
-    }
+    // reworkParent was already resolved (and existence/already-redone checked) above, before the
+    // ownership branch — reuse it rather than re-querying.
+    const attempt = reworkParent ? (Number(reworkParent.attempt) || 1) + 1 : 1
+    if (reworkParent) doc.reworkOfLogId = b.reworkOfLogId
     doc.attempt = attempt
     let log
     try {

@@ -242,6 +242,50 @@ describe('rework is derived, not stored', () => {
       .send({ type: 'hygiene', scheduleId: log.scheduleId, reworkOfLogId: String(log._id) })
     expect(second.status).toBe(409)
   })
+
+  // C1 (first trigger): incidents always route through the verify ladder, so a failed one looks
+  // exactly like rework unless explicitly excluded — but there is no schedule to attach a redo to,
+  // so a naive rework card would 403 forever (managerial ad-hoc branch, no scheduleId/isIncident).
+  it('a failed incident produces NO rework — it is a report, not a redo instruction', async () => {
+    const reported = await as(packer).post('/api/compliance/logs').send({
+      type: 'maintenance', isIncident: true,
+      incident: { urgency: 'attention', location: 'Packing hall' },
+      notes: 'Bearing squealing.',
+    })
+    expect(reported.status).toBe(200)
+    const incidentLog: any = await ComplianceLog.findOne({ isIncident: true, performedBy: 'packer-1' })
+    await as(sup).post(`/api/compliance/logs/${incidentLog._id}/verify`)
+      .send({ decision: 'fail', failReason: 'Checked — nothing wrong.' })
+
+    const mine = await as(packer).get('/api/compliance/mine')
+    expect(mine.body.rework.map((r: any) => String(r._id))).not.toContain(String(incidentLog._id))
+    // Must not just vanish either — the reporter still sees the outcome.
+    const seen = mine.body.incidents.find((i: any) => String(i._id) === String(incidentLog._id))
+    expect(seen).toBeTruthy()
+    expect(seen.verifyState).toBe('failed')
+  })
+
+  // C1 (second trigger): the redo used to be authorised by re-checking CURRENT schedule/role
+  // ownership, which permanently 403s once the role that made the original log valid is removed.
+  it('a worker whose role changes after recording can still complete their rework (no 403)', async () => {
+    const sch = await makeSchedule(ORG, { assignedRole: 'packer', requiresVerify: true, title: `V-${Date.now()}-role` })
+    const created = await as(packer).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id })
+    expect(created.status).toBe(200)
+    const log: any = await ComplianceLog.findOne({ scheduleId: sch._id, performedBy: 'packer-1' })
+    await as(sup).post(`/api/compliance/logs/${log._id}/verify`)
+      .send({ decision: 'fail', failReason: 'Redo it.' })
+
+    // Same person, but they no longer hold 'packer' — the schedule's role fan-out no longer covers
+    // them, yet they are still the owner of the failure they are redoing.
+    const demoted = { roles: ['housekeeping'], orgId: ORG, uid: 'packer-1' }
+    const redo = await as(demoted).post('/api/compliance/logs')
+      .send({ type: 'hygiene', scheduleId: String(sch._id), reworkOfLogId: String(log._id) })
+    expect(redo.status).toBe(200)
+
+    const child: any = await ComplianceLog.findById(redo.body.id).lean()
+    expect(child.verifyState).toBe('awaiting')
+    expect(child.attempt).toBe(2)
+  })
 })
 
 describe('verify queue', () => {

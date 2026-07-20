@@ -1,10 +1,10 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Check, CalendarClock } from 'lucide-react'
-import { apiGet } from '../api/client'
+import { apiGet, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import LogEntryModal from './LogEntryModal'
 import type { Schedule, LogEntry } from './types'
-import { TYPE_PILL, TYPE_LABEL, fmtDate, ROLE_SHORT } from './types'
+import { TYPE_PILL, TYPE_LABEL, VERIFY_LABEL, fmtDate, ROLE_SHORT } from './types'
 
 // Personal due list — open to every role. A worker sees only the schedules assigned to them and
 // only once actionable (due today, or overdue), and records completion (with optional photo) in
@@ -12,15 +12,23 @@ import { TYPE_PILL, TYPE_LABEL, fmtDate, ROLE_SHORT } from './types'
 export default function MyCompliancePage() {
   const { user } = useAuth()
   const [data, setData] = useState<{
-    overdue: Schedule[]; today: Schedule[]; rework: LogEntry[]; awaiting: LogEntry[]
-  }>({ overdue: [], today: [], rework: [], awaiting: [] })
+    overdue: Schedule[]; today: Schedule[]; rework: LogEntry[]; awaiting: LogEntry[]; incidents: LogEntry[]
+  }>({ overdue: [], today: [], rework: [], awaiting: [], incidents: [] })
   const [rework, setRework] = useState<LogEntry | null>(null)
   const [active, setActive] = useState<Schedule | null>(null)
   const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
-    try { setData(await apiGet('/compliance/mine')) } finally { setLoading(false) }
+    try {
+      setData(await apiGet('/compliance/mine'))
+      setErr(null)
+    } catch (e) {
+      // Without this, a failed request rendered the same "all caught up" empty state as genuinely
+      // having nothing due — silently hiding a real error from the floor.
+      setErr(apiErrorMessage(e))
+    } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
 
@@ -68,8 +76,8 @@ export default function MyCompliancePage() {
     )
   )
 
-  const empty = !loading && data.overdue.length === 0 && data.today.length === 0
-    && data.rework.length === 0 && data.awaiting.length === 0
+  const empty = !loading && !err && data.overdue.length === 0 && data.today.length === 0
+    && data.rework.length === 0 && data.awaiting.length === 0 && data.incidents.length === 0
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
@@ -80,6 +88,9 @@ export default function MyCompliancePage() {
       </p>
 
       {loading && <div className="text-sm text-gray-400">Loading…</div>}
+      {!loading && err && (
+        <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>
+      )}
       {empty && (
         <div className="text-center py-16 text-gray-400">
           <CalendarClock className="w-10 h-10 mx-auto mb-3 opacity-40" />
@@ -114,6 +125,38 @@ export default function MyCompliancePage() {
                     Recorded {fmtDate(l.performedAt)} · with the {ROLE_SHORT(l.verifyRole)}
                   </div>
                 </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {data.incidents.length > 0 && (
+        <div className="mb-6">
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
+            Your reports · {data.incidents.length}
+          </div>
+          {/* Incidents never produce rework — a fail here means "reviewed, no action needed from
+              you", not "redo it" (see backend myReworkItems). This is the only place a failed
+              incident's outcome is visible to the reporter, so it must never just vanish. */}
+          <div className="space-y-2">
+            {data.incidents.map(l => (
+              <div key={l._id} className="bg-white border border-gray-200 rounded-lg p-3">
+                <div className="flex items-center gap-3">
+                  <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${
+                    l.verifyState === 'failed' ? 'bg-red-100 text-red-700'
+                      : l.verifyState === 'awaiting' ? 'bg-amber-100 text-amber-700'
+                        : 'bg-emerald-100 text-emerald-700'}`}>
+                    {l.verifyState ? VERIFY_LABEL[l.verifyState] : 'Reported'}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-sm">{l.target || TYPE_LABEL[l.type]}</div>
+                    <div className="text-xs text-gray-400">Reported {fmtDate(l.performedAt)}</div>
+                  </div>
+                </div>
+                {l.verifyState === 'failed' && l.failReason && (
+                  <div className="text-[13px] text-gray-500 mt-1.5">“{l.failReason}”</div>
+                )}
               </div>
             ))}
           </div>

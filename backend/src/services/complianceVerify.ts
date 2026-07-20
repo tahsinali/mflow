@@ -29,8 +29,13 @@ export function verifierRoleFor(performerRoles: string[]): string {
 // A rework item is DERIVED, never stored: a log I performed that failed verification and which I
 // have not yet redone. Deriving it means there is no second record to keep in sync — redoing the
 // work creates the successor, and the item disappears because the query no longer matches.
+//
+// Incidents are excluded: an incident is a REPORT, not a work request (no assignee, no due date) —
+// there is no "redo" for having noticed a spill. A failed incident means "reviewed, no action needed
+// from you", not "go redo your observation", so it must never surface here. See myIncidents below
+// for where its outcome IS shown to the reporter instead.
 export async function myReworkItems(orgId: string, uid: string): Promise<any[]> {
-  const failed = await ComplianceLog.find({ orgId, performedBy: uid, verifyState: 'failed' })
+  const failed = await ComplianceLog.find({ orgId, performedBy: uid, verifyState: 'failed', isIncident: { $ne: true } })
     .sort({ verifiedAt: 1 }).lean()
   if (!failed.length) return []
   const redone = await ComplianceLog.find({
@@ -44,4 +49,14 @@ export async function myReworkItems(orgId: string, uid: string): Promise<any[]> 
 // permanently and train people to ignore it.
 export async function reworkCount(orgId: string, uid: string): Promise<number> {
   return (await myReworkItems(orgId, uid)).length
+}
+
+// A failed incident produces no rework (see above), so without this it would just vanish from the
+// reporter's screen the moment it's judged — recorded, reviewed, then never seen again. Recent
+// incidents I reported, whatever their outcome, so a fail still reads as "reviewed" rather than
+// silence. Small and personal (mine only), so no pagination/window needed.
+export async function myIncidents(orgId: string, uid: string): Promise<any[]> {
+  return ComplianceLog.find({ orgId, performedBy: uid, isIncident: true })
+    .select('type target incident verifyState failReason verifiedByName verifiedAt performedAt')
+    .sort({ performedAt: -1 }).limit(10).lean()
 }
