@@ -32,6 +32,7 @@ import {
   Bug,
   CalendarClock,
   BadgeCheck,
+  AlertOctagon,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -188,6 +189,7 @@ export const NAV: NavSectionDef[] = [
     entries: [
       // Personal due list — open to EVERY role; a worker only ever sees the items assigned to them.
       { label: 'My Compliance', path: '/compliance', icon: ClipboardCheck, roles: ALL_ROLES, badgeKey: 'rework' },
+      { label: 'Report an Incident', path: '/compliance/incident', icon: AlertOctagon, roles: ALL_ROLES },
       { label: 'To Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toVerify' },
       // Registers + schedule setup are managerial (managers + supervisor + quality manager).
       { label: 'Maintenance & Repair', path: '/compliance/maintenance', icon: Wrench, roles: COMPLIANCE_MGR },
