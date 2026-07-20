@@ -15,6 +15,7 @@ import {
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
 import { verifierRoleFor, myReworkItems } from '../services/complianceVerify'
+import { complianceSummary, attentionRows, byPerson } from '../services/complianceDashboard'
 
 // Facility-compliance logs (Maintenance & Repair, Hygiene, Pest Control). One engine, three log
 // types. Personal "My Compliance" is open to every authenticated user (they only ever see items
@@ -184,6 +185,29 @@ router.get('/equipment', requireAuth, async (_req, res) => {
   } catch (err) {
     console.error('[compliance equipment]', err)
     res.status(400).json({ error: 'compliance_equipment_failed' })
+  }
+})
+
+// Manager dashboard. Windowed like Daily Review so the date control is learned once. ₹ is NOT
+// included here — maintenance cost is plant-manager-only everywhere else and would need gating.
+router.get('/dashboard', requireAuth, async (req, res) => {
+  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const now = new Date()
+    // Bounded to 90 days — an unbounded `days` would let a caller force an arbitrarily large scan.
+    const days = Math.min(90, Math.max(1, Number(req.query.days) || 7))
+    const to = new Date(now.getTime() + 24 * 3600 * 1000)
+    const from = new Date(now.getTime() - days * 24 * 3600 * 1000)
+    const [summary, attention, people] = await Promise.all([
+      complianceSummary(orgId, from, to),
+      attentionRows(orgId, now),
+      byPerson(orgId, from, to),
+    ])
+    res.json({ days, summary, attention, people })
+  } catch (err) {
+    console.error('[compliance dashboard]', err)
+    res.status(400).json({ error: 'compliance_dashboard_failed' })
   }
 })
 
