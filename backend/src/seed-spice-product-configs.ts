@@ -118,7 +118,39 @@ async function main() {
     created++
   }
 
-  console.log(`\ncreated ${created}, corrected ${corrected}, skipped ${skipped}. Touched rows are marked "needs review" — open each in Product Config and save it.\n`)
+  // ── milled intermediates ────────────────────────────────────────────────────────────────────────
+  // Varieties that are MILLED and consumed by blend recipes rather than sold — they have production
+  // jobs but no client SKU, so the sales-derived list above never sees them.
+  //
+  // They already mill correctly without a config: resolveMapping() falls back to {kind:'single'} for
+  // unconfigured in_house products and deducts the lots declared at grain inspection. Adding
+  // rawMaterialId does NOT change what is deducted — 'direct' debits identically and merely flags when
+  // a declared lot isn't the configured material (rawConsumption.ts:177). So this is a safety net.
+  //
+  // Unlike the repacks, yieldPct and psdSpec are left at their schema defaults: milling does lose mass
+  // and particle size IS meaningful for a flour, and inventing either number would be worse than the
+  // default. Configuring them also makes these products selectable in the Quality Specs editor, which
+  // reads its subject list from ProductConfig — without a row there is no way to set limits on them.
+  const milled = String(process.env.MILLED_VARIETIES ?? '').split(',').map(s => s.trim()).filter(Boolean)
+  let milledCreated = 0
+  for (const key of milled) {
+    if (configured.has(key)) { console.log(`  ok      ${key} (already configured)`); continue }
+    const mat = await RawMaterial.findOne({ orgId: ORG, varietyKey: key }).select('name category').lean() as any
+    if (!mat) { console.log(`  SKIP ${key} — no RawMaterial with varietyKey "${key}"`); skipped++; continue }
+    await ProductConfig.create({
+      orgId: ORG,
+      productKey: key,
+      rawMaterialId: mat._id,
+      productType: 'milled',
+      needsReview: true,
+      minStockKg: 0,
+      updatedBy: 'seed-spice-product-configs',
+    })
+    console.log(`  CREATED (milled) ${key} -> ${mat.name} (${mat.category}) — default yield/PSD`)
+    milledCreated++
+  }
+
+  console.log(`\ncreated ${created} repack, ${milledCreated} milled, corrected ${corrected}, skipped ${skipped}. Touched rows are marked "needs review" — open each in Product Config and save it.\n`)
   await done()
 }
 
