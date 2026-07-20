@@ -1,6 +1,6 @@
 export const ROLE_PRIORITY = [
   'plant_manager', 'ops_manager', 'analyst', 'quality_manager', 'inventory_manager',
-  'supervisor', 'miller', 'siever', 'packer',
+  'supervisor', 'miller', 'siever', 'packer', 'housekeeping',
 ] as const
 
 export function primaryRole(roles: string[]): string {

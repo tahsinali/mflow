@@ -61,6 +61,7 @@ export const FREQ_LABEL: Record<Frequency, string> = {
 // Roles a compliance activity can be assigned to (fan-out: everyone with the role must complete it).
 // Mirrors the backend ROLES set; label for display.
 export const ASSIGNABLE_ROLES: { value: string; label: string }[] = [
+  { value: 'housekeeping', label: 'Housekeeping' },
   { value: 'packer', label: 'Packers' },
   { value: 'siever', label: 'Sievers' },
   { value: 'miller', label: 'Millers' },

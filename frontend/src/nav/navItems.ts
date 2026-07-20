@@ -64,10 +64,15 @@ export function isGroup(entry: NavEntry): entry is NavGroup {
   return (entry as NavGroup).children !== undefined
 }
 
+// Every role in the system. Use for things genuinely open to all staff (My Compliance).
 const ALL_ROLES: Role[] = [
   'plant_manager', 'ops_manager', 'analyst', 'quality_manager', 'supervisor',
-  'inventory_manager', 'miller', 'siever', 'packer',
+  'inventory_manager', 'miller', 'siever', 'packer', 'housekeeping',
 ]
+
+// Roles that participate in the production task workflow. Housekeeping deliberately excluded —
+// it has no production tasks and no stock duties, so those nav items would only ever be empty.
+const WORKFLOW_ROLES: Role[] = ALL_ROLES.filter(r => r !== 'housekeeping')
 
 const MGRS: Role[] = ['plant_manager', 'ops_manager']
 const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager']
@@ -84,8 +89,8 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Work',
     entries: [
-      { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: ALL_ROLES },
-      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: ALL_ROLES },
+      { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: WORKFLOW_ROLES },
+      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: ['plant_manager', 'ops_manager'] },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
       { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },

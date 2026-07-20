@@ -12,6 +12,8 @@ export const ROLE_LANDING: Record<Role, string> = {
   miller: '/tasks',
   siever: '/tasks',
   packer: '/tasks',
+  // Housekeeping does no production work — compliance IS the job, so land them there.
+  housekeeping: '/compliance',
 }
 
 export const FALLBACK_LANDING = '/tasks'
