@@ -3,15 +3,18 @@ import { Check, CalendarClock } from 'lucide-react'
 import { apiGet } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import LogEntryModal from './LogEntryModal'
-import type { Schedule } from './types'
-import { TYPE_PILL, TYPE_LABEL, fmtDate } from './types'
+import type { Schedule, LogEntry } from './types'
+import { TYPE_PILL, TYPE_LABEL, fmtDate, ROLE_SHORT } from './types'
 
 // Personal due list — open to every role. A worker sees only the schedules assigned to them and
 // only once actionable (due today, or overdue), and records completion (with optional photo) in
 // one tap. Future-dated schedules are intentionally hidden — see the register for the full plan.
 export default function MyCompliancePage() {
   const { user } = useAuth()
-  const [data, setData] = useState<{ overdue: Schedule[]; today: Schedule[] }>({ overdue: [], today: [] })
+  const [data, setData] = useState<{
+    overdue: Schedule[]; today: Schedule[]; rework: LogEntry[]; awaiting: LogEntry[]
+  }>({ overdue: [], today: [], rework: [], awaiting: [] })
+  const [rework, setRework] = useState<LogEntry | null>(null)
   const [active, setActive] = useState<Schedule | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -22,6 +25,25 @@ export default function MyCompliancePage() {
   useEffect(() => { load() }, [load])
 
   const isMgr = (user?.roles ?? []).some(r => ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'].includes(r))
+
+  // Rework leads the page: it is the only thing here that is already late AND already judged.
+  // Amber, with the reason inline — the worker must not have to open anything to learn what failed.
+  const ReworkCard = ({ l }: { l: LogEntry }) => (
+    <div className="bg-amber-50 border border-amber-500 rounded-lg p-3 flex items-center gap-3">
+      <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500 text-white font-semibold shrink-0">
+        Rework{(l.attempt ?? 1) > 2 ? ` ×${(l.attempt ?? 1) - 1}` : ''}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-medium text-sm">{l.target || TYPE_LABEL[l.type]}</div>
+        <div className="text-xs text-gray-400">Failed {fmtDate(l.verifiedAt)} by {l.verifiedByName || 'a verifier'}</div>
+        <div className="text-[13px] text-amber-700 mt-1 font-medium">“{l.failReason}”</div>
+      </div>
+      <button onClick={() => setRework(l)}
+        className="bg-emerald-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-emerald-700 shrink-0">
+        Redo
+      </button>
+    </div>
+  )
 
   const Card = ({ s }: { s: Schedule }) => (
     <div className="bg-white border border-gray-200 rounded-lg p-3 flex items-center gap-3">
@@ -47,6 +69,7 @@ export default function MyCompliancePage() {
   )
 
   const empty = !loading && data.overdue.length === 0 && data.today.length === 0
+    && data.rework.length === 0 && data.awaiting.length === 0
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
@@ -64,13 +87,50 @@ export default function MyCompliancePage() {
         </div>
       )}
 
+      {data.rework.length > 0 && (
+        <div className="mb-6">
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-600">
+            Needs rework · {data.rework.length}
+          </div>
+          <div className="space-y-2">{data.rework.map(l => <ReworkCard key={l._id} l={l} />)}</div>
+        </div>
+      )}
+
       <Section label="Overdue" items={data.overdue} tone="text-red-600" />
       <Section label="Due today" items={data.today} tone="text-gray-400" />
+
+      {data.awaiting.length > 0 && (
+        <div className="mb-6">
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
+            Awaiting verification · {data.awaiting.length}
+          </div>
+          <div className="space-y-2">
+            {data.awaiting.map(l => (
+              <div key={l._id} className="bg-white border border-gray-200 rounded-lg p-3 flex items-center gap-3">
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 shrink-0">Sent</span>
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium text-sm">{l.target || TYPE_LABEL[l.type]}</div>
+                  <div className="text-xs text-gray-400">
+                    Recorded {fmtDate(l.performedAt)} · with the {ROLE_SHORT(l.verifyRole)}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {active && (
         <LogEntryModal type={active.type} schedule={active}
           onClose={() => setActive(null)}
           onSaved={() => { setActive(null); load() }} />
+      )}
+
+      {rework && (
+        <LogEntryModal type={rework.type} reworkOf={rework._id}
+          title={`Redo — ${rework.target || TYPE_LABEL[rework.type]}`}
+          onClose={() => setRework(null)}
+          onSaved={() => { setRework(null); load() }} />
       )}
     </div>
   )
