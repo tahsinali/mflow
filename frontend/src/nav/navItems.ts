@@ -31,6 +31,7 @@ import {
   SprayCan,
   Bug,
   CalendarClock,
+  BadgeCheck,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -82,6 +83,8 @@ const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager'
 // Compliance registers + schedule setup: managers + supervisor + quality manager (workers use the
 // personal "My Compliance" view only, which is open to ALL_ROLES).
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
+// Roles that can appear as a verifier in the ladder (services/complianceVerify.ts LADDER values).
+const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -184,6 +187,7 @@ export const NAV: NavSectionDef[] = [
     entries: [
       // Personal due list — open to EVERY role; a worker only ever sees the items assigned to them.
       { label: 'My Compliance', path: '/compliance', icon: ClipboardCheck, roles: ALL_ROLES },
+      { label: 'To Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES },
       // Registers + schedule setup are managerial (managers + supervisor + quality manager).
       { label: 'Maintenance & Repair', path: '/compliance/maintenance', icon: Wrench, roles: COMPLIANCE_MGR },
       { label: 'Hygiene', path: '/compliance/hygiene', icon: SprayCan, roles: COMPLIANCE_MGR },
