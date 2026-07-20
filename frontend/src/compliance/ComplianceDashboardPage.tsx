@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback } from 'react'
-import { apiGet } from '../api/client'
+import { useEffect, useState, useCallback, useRef } from 'react'
+import { apiGet, apiErrorMessage } from '../api/client'
 
 interface Summary {
   dueCount: number; doneCount: number; completionPct: number | null
@@ -24,10 +24,26 @@ export default function ComplianceDashboardPage() {
   const [days, setDays] = useState(7)
   const [data, setData] = useState<{ summary: Summary; attention: AttentionRow[]; people: PersonRow[] } | null>(null)
   const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+
+  // Generation counter, not just a boolean flag: switching windows twice quickly must let only the
+  // LAST request's result apply, even if an earlier request's response arrives after it.
+  const requestId = useRef(0)
 
   const load = useCallback(async () => {
+    const id = ++requestId.current
     setLoading(true)
-    try { setData(await apiGet(`/compliance/dashboard?days=${days}`)) } finally { setLoading(false) }
+    setErr(null)
+    try {
+      const result = await apiGet<{ summary: Summary; attention: AttentionRow[]; people: PersonRow[] }>(`/compliance/dashboard?days=${days}`)
+      if (id !== requestId.current) return // a newer window was selected before this resolved
+      setData(result)
+    } catch (e) {
+      if (id !== requestId.current) return
+      setErr(apiErrorMessage(e))
+    } finally {
+      if (id === requestId.current) setLoading(false)
+    }
   }, [days])
   useEffect(() => { load() }, [load])
 
@@ -50,7 +66,11 @@ export default function ComplianceDashboardPage() {
 
       {loading && <div className="text-sm text-gray-400">Loading…</div>}
 
-      {s && (
+      {!loading && err && (
+        <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>
+      )}
+
+      {!loading && !err && s && (
         <>
           <div className="grid gap-3 mb-5" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(168px,1fr))' }}>
             <div className="bg-white border border-gray-200 rounded-lg p-3.5">
@@ -133,21 +153,26 @@ export default function ComplianceDashboardPage() {
               <span className="ml-auto text-xs text-gray-400">Within the window</span>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-[13.5px]" style={{ minWidth: 520 }}>
+              <table className="w-full text-[13.5px]" style={{ minWidth: 600 }}>
                 <thead>
                   <tr className="text-[11px] uppercase tracking-wide text-gray-400">
                     <th className="text-left px-4 py-2.5 font-semibold">Person</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Recorded</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Done</th>
+                    <th className="text-left px-4 py-2.5 font-semibold">Not done</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Failed</th>
                   </tr>
                 </thead>
                 <tbody>
+                  {data.people.length === 0 && (
+                    <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing recorded.</td></tr>
+                  )}
                   {data.people.map(p => (
                     <tr key={p.uid} className="border-t border-gray-100">
                       <td className="px-4 py-2.5">{p.name}</td>
                       <td className="px-4 py-2.5 tabular-nums">{p.assigned}</td>
                       <td className="px-4 py-2.5 tabular-nums">{p.done}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{p.notDone}</td>
                       <td className="px-4 py-2.5 tabular-nums">{p.failed}</td>
                     </tr>
                   ))}
