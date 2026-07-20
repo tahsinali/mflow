@@ -14,6 +14,7 @@ import {
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
+import { verifierRoleFor } from '../services/complianceVerify'
 
 // Facility-compliance logs (Maintenance & Repair, Hygiene, Pest Control). One engine, three log
 // types. Personal "My Compliance" is open to every authenticated user (they only ever see items
@@ -266,7 +267,9 @@ router.post('/logs', requireAuth, async (req, res) => {
       performedBy: res.locals.uid,
       performedByName: res.locals.displayName || '',
       externalPerformer: typeof b.externalPerformer === 'string' ? b.externalPerformer.trim().slice(0, 120) : '',
-      result: b.result === 'fail' ? 'fail' : 'ok',
+      // `result` is deprecated — the worker no longer grades their own work. The verifier's decision
+      // lives in verifyState. Kept at 'ok' so historical readers of this field don't see a regression.
+      result: 'ok',
       notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 1000) : '',
       details: pickDetails(type, b.details),
       // Labels come from the schedule, never the request — the client only chooses what was ticked.
@@ -275,6 +278,16 @@ router.post('/logs', requireAuth, async (req, res) => {
       photos: pickPhotos(b.photos, res.locals.uid),
       createdBy: res.locals.uid,
     }
+    // Verification is opt-in per schedule. The verifying role comes from the PERFORMER's roles via
+    // the ladder — never from the request. If the ladder terminates (plant manager), the entry is
+    // simply complete: there is nobody to escalate to.
+    const performerRoles = (res.locals.roles as string[]) ?? []
+    const requiresVerify = !!schedule?.get('requiresVerify')
+    const verifyRole = requiresVerify ? verifierRoleFor(performerRoles) : ''
+    doc.requiresVerify = requiresVerify
+    doc.verifyRole = verifyRole
+    doc.verifyState = verifyRole ? 'awaiting' : 'not_required'
+    doc.attempt = 1
     const log = await ComplianceLog.create(doc)
 
     // Advance the schedule so the next occurrence is queued — but ONLY for individually-assigned

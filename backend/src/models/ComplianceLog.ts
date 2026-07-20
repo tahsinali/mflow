@@ -47,6 +47,22 @@ const ComplianceLogSchema = new mongoose.Schema({
   checklist: { type: [ChecklistItemSchema], default: [] },
   answers: { type: [AnswerSchema], default: [] },
   photos: { type: [PhotoSchema], default: [] },
+  // ── verification ────────────────────────────────────────────────────────────
+  // Snapshotted from the schedule at creation so later edits to the schedule never change whether a
+  // past entry needed sign-off. `verifyRole` is resolved from the PERFORMER's role via the ladder,
+  // which is why incidents (no schedule) route the same way.
+  requiresVerify: { type: Boolean, default: false },
+  verifyState: {
+    type: String,
+    enum: ['not_required', 'awaiting', 'passed', 'failed'],
+    default: 'not_required',
+  },
+  verifyRole: { type: String, default: '' },
+  failReason: { type: String, default: '' },
+  // A rework entry points back at the log it is redoing. The failed log is never edited or deleted —
+  // it stays in the register as the audit trail. `attempt` is 1 for an original, 2+ for rework.
+  reworkOfLogId: { type: mongoose.Schema.Types.ObjectId, ref: 'ComplianceLog' },
+  attempt: { type: Number, default: 1 },
   verifiedBy: { type: String },
   verifiedByName: { type: String },
   verifiedAt: { type: Date },
@@ -55,5 +71,7 @@ const ComplianceLogSchema = new mongoose.Schema({
 }, { timestamps: true })
 
 ComplianceLogSchema.index({ orgId: 1, type: 1, performedAt: -1 })
+ComplianceLogSchema.index({ orgId: 1, verifyState: 1, verifyRole: 1 })
+ComplianceLogSchema.index({ orgId: 1, performedBy: 1, verifyState: 1 })
 
 export default mongoose.model('ComplianceLog', ComplianceLogSchema)
