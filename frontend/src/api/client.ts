@@ -88,12 +88,20 @@ const ERR_MESSAGES: Record<string, string> = {
   no_shortfall: 'This job has no shortfall — there is nothing to produce.',
   remainder_exists: 'A remainder job was already created for this job.',
   produce_remainder_failed: 'Could not create the remainder job — please try again. If it keeps failing, tell the office.',
+  // compliance verify queue
+  already_decided: 'Someone else already verified this — no action needed.',
+  cannot_verify_own_work: "You can't verify your own work — ask another supervisor to sign off.",
+  fail_reason_required: 'Enter a reason before failing this — the worker needs to know what to fix.',
+}
+
+// Shared by apiErrorMessage and callers that need to branch on the code itself (e.g. treating a
+// 409 as an expected outcome, not a failure) rather than just displaying the mapped sentence.
+export function apiErrorCode(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e)
+  try { const parsed = JSON.parse(raw); return parsed?.error ?? raw } catch { return raw }
 }
 export function apiErrorMessage(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e)
-  let code = raw
-  try { const parsed = JSON.parse(raw); code = parsed?.error ?? raw } catch { /* not JSON — use raw */ }
-  return ERR_MESSAGES[code] ?? 'Could not save — please try again. If it keeps failing, tell the office.'
+  return ERR_MESSAGES[apiErrorCode(e)] ?? 'Could not save — please try again. If it keeps failing, tell the office.'
 }
 
 // Fetch an authenticated binary endpoint (e.g. a generated PDF) and open it in a new tab.

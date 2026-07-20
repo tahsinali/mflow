@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { BadgeCheck, Loader2 } from 'lucide-react'
-import { apiGet, apiPost, apiErrorMessage } from '../api/client'
+import { apiGet, apiPost, apiErrorMessage, apiErrorCode } from '../api/client'
 import type { LogEntry } from './types'
 import { TYPE_PILL, TYPE_LABEL, fmtDate } from './types'
 
@@ -28,7 +28,12 @@ export default function VerifyQueuePage() {
       await apiPost(`/compliance/logs/${id}/verify`, { decision, failReason })
       setFailing(null); setReason('')
       await load()
-    } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(null) }
+    } catch (e) {
+      setErr(apiErrorMessage(e))
+      // A 409 means a colleague verified this first — normal on a shared queue, same for pass or
+      // fail. Reload so the now-stale row leaves the list instead of 409ing forever on retry.
+      if (apiErrorCode(e) === 'already_decided') await load()
+    } finally { setBusy(null) }
   }
 
   return (
