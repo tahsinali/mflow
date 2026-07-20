@@ -17,8 +17,14 @@ export default function VerifyQueuePage() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    try { setItems((await apiGet<{ items: LogEntry[] }>('/compliance/to-verify')).items) }
-    finally { setLoading(false) }
+    try {
+      setItems((await apiGet<{ items: LogEntry[] }>('/compliance/to-verify')).items)
+      setErr(null)
+    } catch (e) {
+      // Without this, a failed request rendered the same empty state as a genuinely clear queue —
+      // "Nothing waiting on you" when the request actually failed.
+      setErr(apiErrorMessage(e))
+    } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
 
@@ -44,13 +50,15 @@ export default function VerifyQueuePage() {
       </p>
 
       {loading && <div className="text-sm text-gray-400">Loading…</div>}
-      {!loading && items.length === 0 && (
+      {!loading && err && (
+        <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>
+      )}
+      {!loading && !err && items.length === 0 && (
         <div className="text-center py-16 text-gray-400">
           <BadgeCheck className="w-10 h-10 mx-auto mb-3 opacity-40" />
           <div className="text-sm">Nothing waiting on you.</div>
         </div>
       )}
-      {err && <div className="text-sm text-red-600 mb-3">{err}</div>}
 
       <div className="space-y-3">
         {items.map(l => (

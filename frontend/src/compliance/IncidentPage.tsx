@@ -50,8 +50,12 @@ export default function IncidentPage() {
       <div className="text-4xl mb-3">✅</div>
       <h1 className="text-lg font-bold mb-1">Reported</h1>
       <p className="text-sm text-gray-500 mb-5">Your supervisor will review it. Thanks for flagging it.</p>
-      <button onClick={() => { setDone(false); setLocation(''); setNotes(''); setFiles([]); setSaving(false) }}
-        className="border border-gray-200 rounded-lg px-4 py-2 text-sm hover:bg-gray-50">Report another</button>
+      <button onClick={() => {
+        setDone(false); setLocation(''); setNotes(''); setFiles([]); setSaving(false)
+        // Reset the picks too, not just the free text — otherwise a second, unrelated report
+        // silently inherits whatever type/urgency was left selected from the first one.
+        setType('maintenance'); setUrgency('attention')
+      }} className="border border-gray-200 rounded-lg px-4 py-2 text-sm hover:bg-gray-50">Report another</button>
     </div>
   )
 

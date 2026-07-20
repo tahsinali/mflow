@@ -36,10 +36,14 @@ export const KNOWN_FLAG_TYPES: { type: string; label: string; defaultOn?: boolea
   { type: 'help_request', label: 'Help requests', defaultOn: true },
   { type: 'qc_hold', label: 'QC holds', defaultOn: true },
   { type: 'compliance_fail', label: 'Compliance fails', defaultOn: true },
+  // A worker declaring "stop work" (spill, pest, breakdown) — the single most urgent signal this
+  // feature produces. Must be defaultOn: it is not safe to require an operator to find it in the picker.
+  { type: 'compliance_incident', label: 'Compliance incidents', defaultOn: true },
   { type: 'dispatch_overdue', label: 'Dispatch overdue', defaultOn: true },
   { type: 'negative_stock', label: 'Negative stock', defaultOn: true },
   { type: 'production_shortfall', label: 'Production shortfall' },
-  { type: 'compliance_overdue', label: 'Compliance overdue' },
+  { type: 'compliance_unverified', label: 'Compliance sign-off overdue' },
+  { type: 'compliance_repeat_fail', label: 'Compliance repeat failure' },
   { type: 'po_uncoverable', label: 'PO can’t be filled from stock' },
   { type: 'fg_dispatch_no_stock', label: 'Dispatch — no stock' },
   { type: 'low_stock', label: 'Low stock' },

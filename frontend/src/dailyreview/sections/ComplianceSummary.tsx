@@ -1,8 +1,14 @@
 import type { ComplianceTile } from '../api'
+import { useAuth } from '../../auth/AuthContext'
 
 // Standup tile — present for every role (unlike Cash, this is NOT value-gated; compliance isn't ₹).
 // Shows nothing when everything is clean: a permanently-present "0 problems" panel trains people to
 // skip past it, so the whole section is absent rather than rendering a green zero-row.
+
+// Mirrors nav/navItems.ts COMPLIANCE_MGR — Daily Review itself is visible to `analyst` too (it is
+// NOT value-gated), but /compliance/dashboard is managerial-only, so the click-through must not be
+// offered to someone who would just 403 on it.
+const COMPLIANCE_MGR = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 
 const cardStyle: React.CSSProperties = {
   background: 'var(--dr-card)', border: '1px solid var(--dr-line)', borderRadius: '14px', padding: '16px 18px',
@@ -23,6 +29,8 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: 're
 }
 
 export function ComplianceSummary({ compliance }: { compliance?: ComplianceTile }) {
+  const { user } = useAuth()
+  const canOpenDashboard = (user?.roles ?? []).some(r => COMPLIANCE_MGR.includes(r))
   if (!compliance) return null
   const { notDone, awaiting, awaitingStale, failed, incidents } = compliance
   if (notDone === 0 && awaiting === 0 && failed === 0 && incidents === 0) return null
@@ -41,9 +49,11 @@ export function ComplianceSummary({ compliance }: { compliance?: ComplianceTile 
           {awaitingStale} sign-off{awaitingStale > 1 ? 's have' : ' has'} been waiting over 24 hours.
         </div>
       )}
-      <div style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
-        <a href="/compliance/dashboard" style={{ fontSize: 13, color: 'var(--dr-blue)', fontWeight: 600, marginLeft: 'auto' }}>Open Compliance →</a>
-      </div>
+      {canOpenDashboard && (
+        <div style={{ marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
+          <a href="/compliance/dashboard" style={{ fontSize: 13, color: 'var(--dr-blue)', fontWeight: 600, marginLeft: 'auto' }}>Open Compliance →</a>
+        </div>
+      )}
     </section>
   )
 }
