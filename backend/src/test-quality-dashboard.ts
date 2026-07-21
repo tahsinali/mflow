@@ -135,10 +135,13 @@ test('awaiting lots report their age; inspected ones do not', async () => {
   expect(lots.find(l => l.lotId === 'L-2')!.inspectedByName).toBe('Vedika')
 })
 
-test('additive lots are excluded — this view is grain inspection', async () => {
+test('intermediate (additive) lots are included — inspection covers grain AND intermediate goods', async () => {
   const add = await RawMaterial.create({ orgId, name: 'Turmeric', varietyKey: 'turmeric', category: 'additive', unit: 'kg', createdBy: 't' })
   await GrainLot.create({ orgId, rawMaterialId: add._id, lotId: 'A-1', qtyReceived: 10, status: 'quarantined', receivedAt: ago(1), receivedBy: 't' })
-  expect(await lotInspectionStatus(orgId)).toEqual([])
+  const row = (await lotInspectionStatus(orgId)).find(l => l.lotId === 'A-1')
+  expect(row).toBeTruthy()
+  expect(row!.category).toBe('additive')
+  expect(row!.awaitingDays).toBe(1)
 })
 
 // ── team ──────────────────────────────────────────────────────────────────────────────────────────

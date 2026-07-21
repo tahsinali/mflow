@@ -25,7 +25,7 @@ export default function RawPoPage() {
         { href: '/raw-materials/invoices', label: '+ Ingest Invoice PDF', primary: true },
       ],
       receiveMode: 'qty',
-      receiveHint: 'Records a passing receipt against this PO. For a QC hold, inward on the Raw Materials Stock page instead.',
+      receiveHint: 'Received stock lands quarantined (no on-hand) until the quality manager clears it on the Incoming Inspection queue. The PO still advances.',
     }} />
   )
 }

@@ -132,7 +132,7 @@ export async function orderQuality(orgId: string, since: Date): Promise<OrderVie
 }
 
 export interface LotView {
-  lotId: string; materialName: string; vendorName: string | null
+  lotId: string; materialName: string; category: string | null; vendorName: string | null
   receivedAt: Date | null; qtyReceived: number; status: string
   moisture: number | null; foreignMatter: number | null
   inspectedByName: string | null
@@ -140,7 +140,7 @@ export interface LotView {
   photos: number
 }
 
-/** Active grain lots and where each stands on inspection. */
+/** Active lots — grain AND intermediate goods — and where each stands on inspection. */
 export async function lotInspectionStatus(orgId: string): Promise<LotView[]> {
   const lots = await GrainLot.find({
     orgId, status: { $in: ['quarantined', 'open', 'closed'] },
@@ -148,14 +148,15 @@ export async function lotInspectionStatus(orgId: string): Promise<LotView[]> {
   const matIds = [...new Set(lots.map(l => String(l.rawMaterialId)))]
   const mats = await RawMaterial.find({ _id: { $in: matIds } }).select('name category').lean() as any[]
   const nameById = new Map(mats.map(m => [String(m._id), m.name]))
-  const grainIds = new Set(mats.filter(m => m.category === 'grain').map(m => String(m._id)))
+  const catById = new Map(mats.map(m => [String(m._id), m.category]))
   const now = Date.now()
 
-  return lots
-    .filter(l => grainIds.has(String(l.rawMaterialId)))
-    .map(l => ({
+  // Every received lot (grain, additive/intermediate, other) is inspected before release, so all are
+  // reported here — not just grain.
+  return lots.map(l => ({
       lotId: l.lotId,
       materialName: nameById.get(String(l.rawMaterialId)) ?? '—',
+      category: catById.get(String(l.rawMaterialId)) ?? null,
       vendorName: (l.vendorId as any)?.name ?? null,
       receivedAt: l.receivedAt ?? null,
       qtyReceived: l.qtyReceived ?? 0,
@@ -163,7 +164,7 @@ export async function lotInspectionStatus(orgId: string): Promise<LotView[]> {
       moisture: l.qc?.moisture ?? null,
       foreignMatter: l.qc?.foreignMatter ?? null,
       inspectedByName: l.inspectedByName ?? null,
-      // Uninspected grain is not on-hand, so a waiting lot is blocked production, not admin debt.
+      // An uninspected lot is not on-hand, so a waiting lot is blocked production, not admin debt.
       awaitingDays: l.status === 'quarantined' && l.receivedAt
         ? Math.floor((now - new Date(l.receivedAt).getTime()) / 86_400_000) : null,
       photos: Array.isArray(l.qc?.photos) ? l.qc.photos.length : 0,

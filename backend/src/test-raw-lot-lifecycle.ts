@@ -47,3 +47,28 @@ test('disposeQuarantine release → open + receipt; reject → closed, no ledger
   assert.equal(lot!.closedReason, 'qc_reject')
   assert.equal(await remaining(held2.lotId), 0)    // never entered available stock
 })
+
+test('disposeQuarantine attaches lab-report PDFs to the lot (additive across re-inspection)', async () => {
+  await connectDB()
+  const m = await makeMaterial()
+  const fb = (n: string) => `https://firebasestorage.googleapis.com/v0/b/mflow/o/${n}.pdf`
+  const held = await recordInwarding({ orgId: 'qa', createdBy: 'qa', rawMaterialId: String(m._id), qtyReceived: 100, qc: { result: 'hold' } })
+  await disposeQuarantine({ orgId: 'qa', lotDocId: held._id, decision: 'release', by: 'qa',
+    labReports: [{ url: fb('lab-a'), name: 'FSSAI report' }] })
+  let lot = await GrainLot.findById(held._id).lean() as any
+  assert.equal(lot.labReports.length, 1)
+  assert.equal(lot.labReports[0].name, 'FSSAI report')
+  // Re-quarantine and dispose again: the second report APPENDS rather than replacing the first.
+  await GrainLot.updateOne({ _id: held._id }, { $set: { status: 'quarantined' } })
+  await disposeQuarantine({ orgId: 'qa', lotDocId: held._id, decision: 'release', by: 'qa', labReports: [{ url: fb('lab-b') }] })
+  lot = await GrainLot.findById(held._id).lean() as any
+  assert.equal(lot.labReports.length, 2)
+})
+
+test('parseLabReports rejects non-storage URLs and caps count', async () => {
+  const { parseLabReports, MAX_LAB_REPORTS } = await import('./services/photos')
+  assert.equal(parseLabReports([{ url: 'https://evil.example.com/x.pdf' }]).length, 0)
+  assert.equal(parseLabReports('not a url').length, 0)
+  const many = Array.from({ length: MAX_LAB_REPORTS + 3 }, (_, i) => ({ url: `https://firebasestorage.googleapis.com/o/r${i}.pdf` }))
+  assert.equal(parseLabReports(many).length, MAX_LAB_REPORTS)
+})

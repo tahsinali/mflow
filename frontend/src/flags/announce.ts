@@ -40,6 +40,9 @@ export const KNOWN_FLAG_TYPES: { type: string; label: string; defaultOn?: boolea
   // feature produces. Must be defaultOn: it is not safe to require an operator to find it in the picker.
   { type: 'compliance_incident', label: 'Compliance incidents', defaultOn: true },
   { type: 'dispatch_overdue', label: 'Dispatch overdue', defaultOn: true },
+  // Received lot sitting uninspected — blocks production and food-safety sign-off. Default-on so the
+  // QM (and managers, once it's overdue) hear it without hunting through the picker.
+  { type: 'grain_inspection_pending', label: 'Incoming inspection pending', defaultOn: true },
   { type: 'negative_stock', label: 'Negative stock', defaultOn: true },
   { type: 'production_shortfall', label: 'Production shortfall' },
   { type: 'compliance_unverified', label: 'Compliance sign-off overdue' },

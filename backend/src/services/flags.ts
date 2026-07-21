@@ -28,7 +28,7 @@ export interface EmitFlagInput {
 export const FLAG_RETENTION_DAYS = 90
 export const RETENTION_EXEMPT_TYPES = [
   'compliance_fail', 'qc_hold', 'stock_discrepancy', 'traceability_gap',
-  'fg_dispatch_no_stock', 'completion_variance',
+  'fg_dispatch_no_stock', 'completion_variance', 'grain_inspection_pending',
 ]
 
 // Auto-resolve open flags older than the retention window (except exempt types). Returns the count

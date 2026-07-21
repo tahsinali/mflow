@@ -27,6 +27,9 @@ const GrainLotSchema = new mongoose.Schema({
   inspectedBy: { type: String },
   inspectedByName: { type: String },
   inspectedAt: { type: Date },
+  // External lab-report PDFs attached to this lot at inspection (Firebase Storage download URLs +
+  // display name). Optional, additive across re-inspections, capped. See services/photos.ts.
+  labReports: { type: [{ url: { type: String, required: true }, name: { type: String } }], default: undefined },
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
   receivedAt: { type: Date, default: Date.now },
   receivedBy: { type: String, required: true },

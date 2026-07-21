@@ -55,6 +55,7 @@ import TracePage from './trace/TracePage'
 import QualityDashboardPage from './quality/QualityDashboardPage'
 import QualitySpecsPage from './quality/QualitySpecsPage'
 import LabReportsPage from './quality/LabReportsPage'
+import GrainInspectionQueuePage from './quality/GrainInspectionQueuePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DailyReviewPage from './dailyreview/DailyReviewPage'
 import WorkHistoryPage from './workhistory/WorkHistoryPage'
@@ -87,6 +88,7 @@ export default function App() {
             {/* Empty role landings → redirect to each role's best existing page. */}
             <Route path="/ops" element={<Navigate to="/po/monitor" replace />} />
             <Route path="/quality" element={<QualityDashboardPage />} />
+            <Route path="/quality/inspection" element={<GrainInspectionQueuePage />} />
             <Route path="/quality/specs" element={<QualitySpecsPage />} />
             <Route path="/quality/lab-reports" element={<LabReportsPage />} />
             <Route path="/supervisor" element={<Navigate to="/tasks" replace />} />
