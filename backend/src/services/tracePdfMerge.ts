@@ -12,7 +12,8 @@ import type { LabTestRef } from './externalLabTests'
 
 const FETCH_TIMEOUT_MS = 8000
 const MAX_REPORT_BYTES = 25 * 1024 * 1024   // matches the storage.rules cap for lab-reports/
-const MAX_REPORTS = 6                       // whole-document ceiling; the rest are listed, not appended
+const MAX_REPORTS = 6                       // report-count ceiling; the rest are listed, not appended
+const MAX_DOCS = 12                         // total document (file) ceiling across all reports
 
 export interface MergeOutcome {
   bytes: Buffer
@@ -55,18 +56,28 @@ export async function appendLabReports(traceBytes: Buffer, reports: LabTestRef[]
   const failed: { ref: LabTestRef; reason: string }[] = overflow.map(ref => ({ ref, reason: 'too many reports' }))
   try {
     const out = await PDFDocument.load(traceBytes)
+    let docCount = 0   // total files appended across all reports — bounded by MAX_DOCS
     for (const ref of wanted) {
-      const buf = await fetchPdf(ref.fileUrl)
-      if (!buf) { failed.push({ ref, reason: 'could not be retrieved' }); continue }
-      try {
-        const src = await PDFDocument.load(buf, { ignoreEncryption: true })
-        const pages = await out.copyPages(src, src.getPageIndices())
-        pages.forEach(p => out.addPage(p))
-        appended.push(ref)
-      } catch {
-        // Encrypted, corrupt, or not really a PDF. Listed as unavailable rather than dropped silently.
-        failed.push({ ref, reason: 'could not be read' })
+      // A report may carry several documents (certificate + annexes). Append each; the report counts
+      // as appended if at least one of its files lands — a lost annex shouldn't drop the whole report.
+      const files = ref.files?.length ? ref.files : ref.fileUrl ? [{ url: ref.fileUrl, name: ref.fileName }] : []
+      let anyOk = false
+      for (const f of files) {
+        if (docCount >= MAX_DOCS) break
+        const buf = await fetchPdf(f.url)
+        if (!buf) continue
+        try {
+          const src = await PDFDocument.load(buf, { ignoreEncryption: true })
+          const pages = await out.copyPages(src, src.getPageIndices())
+          pages.forEach(p => out.addPage(p))
+          anyOk = true
+          docCount++
+        } catch {
+          // Encrypted, corrupt, or not really a PDF — skip this file, keep the rest.
+        }
       }
+      if (anyOk) appended.push(ref)
+      else failed.push({ ref, reason: files.length ? 'could not be retrieved' : 'no document' })
     }
     if (!appended.length) return { bytes: traceBytes, appended: [], failed }
     return { bytes: Buffer.from(await out.save()), appended, failed }

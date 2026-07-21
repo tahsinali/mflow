@@ -19,7 +19,14 @@ const ExternalLabTestSchema = new mongoose.Schema({
   validUntil: { type: Date, required: true },            // testedAt + VALIDITY_MONTHS, stored for querying
   grainLotId: { type: String, default: '' },             // GrainLot.lotId that was sampled
   appliesToProducts: { type: [String], default: [] },    // productKeys (grainVariety) this covers
-  fileUrl: { type: String, required: true },             // Firebase Storage download URL (PDF)
+  // One report can carry SEVERAL documents (e.g. a certificate plus its annexes / multiple pages
+  // scanned separately). `files` is the canonical list; `fileUrl`/`fileName` mirror files[0] so older
+  // rows and any reader that still asks for the single form keep working.
+  files: {
+    type: [{ url: { type: String, required: true }, name: { type: String, default: '' } }],
+    default: [],
+  },
+  fileUrl: { type: String, required: true },             // Firebase Storage download URL — mirrors files[0]
   fileName: { type: String, default: '' },
   uploadedBy: { type: String },
   uploadedByName: { type: String },

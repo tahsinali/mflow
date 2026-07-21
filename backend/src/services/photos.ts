@@ -76,7 +76,10 @@ export const INSPECTION_PHOTO_TAG_LABELS: Record<string, string> = {
   sensory: 'Sensory', sample: 'Sample', other: 'Other',
 }
 
-export const MAX_INSPECTION_PHOTOS = 12
+// One cap for every photo/document upload surface (inspection, QC, compliance, incidents, PO
+// receipts, lab reports). Kept in step with the frontend's MAX_PHOTOS in photos/inspectionTags.ts.
+export const MAX_PHOTOS = 5
+export const MAX_INSPECTION_PHOTOS = MAX_PHOTOS
 export interface InspectionPhoto { url: string; tag: InspectionPhotoTag }
 
 const TAGS = new Set<string>(INSPECTION_PHOTO_TAGS)

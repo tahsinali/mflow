@@ -2,16 +2,22 @@ import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadPhoto } from '../photos/uploadPhoto'
+import { deletePhoto } from '../photos/deletePhoto'
+import { MAX_PHOTOS } from '../photos/inspectionTags'
 
 // Independent laboratory reports. We record WHO tested, WHEN, and WHICH finished goods it vouches
 // for — and the document itself. No verdict or remarks: these tests measure different things from our
 // in-house checks, so the report is published as issued and the reader draws their own conclusions.
 
+interface LabFile { url: string; name: string }
 interface LabTest {
   _id: string; lab: string; certificateNo: string; testedAt: string; validUntil: string
   grainLotId: string; appliesToProducts: string[]; fileUrl: string; fileName: string
-  uploadedByName?: string; expired: boolean
+  files?: LabFile[]; uploadedByName?: string; expired: boolean
 }
+// files[] is canonical for newer rows; older rows only have fileUrl/fileName.
+const testFiles = (t: LabTest): LabFile[] =>
+  t.files?.length ? t.files : t.fileUrl ? [{ url: t.fileUrl, name: t.fileName }] : []
 
 const fmt = (iso: string) =>
   new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
@@ -25,7 +31,7 @@ export default function LabReportsPage() {
   const [validityMonths, setValidityMonths] = useState(3)
   const [form, setForm] = useState({ lab: '', certificateNo: '', testedAt: '', grainLotId: '' })
   const [chosen, setChosen] = useState<string[]>([])
-  const [file, setFile] = useState<{ url: string; name: string } | null>(null)
+  const [files, setFiles] = useState<LabFile[]>([])
   const [uploading, setUploading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -42,24 +48,39 @@ export default function LabReportsPage() {
       .then(r => setLots((r.items ?? []).map(l => l.lotId).slice(0, 200))).catch(() => {})
   }, [])
 
-  const pickFile = async (f: File) => {
+  // Upload eagerly as each file is picked (a report can be several documents — certificate + annexes)
+  // so the list only ever holds settled Storage URLs, capped at MAX_PHOTOS.
+  const addFiles = async (picked: File[]) => {
+    if (!picked.length) return
     setUploading(true); setErr(null)
     try {
-      // PDFs live under their own storage prefix — the only one that accepts application/pdf.
-      setFile({ url: await uploadPhoto(f, orgId, 'lab-reports'), name: f.name })
+      const room = MAX_PHOTOS - files.length
+      const added: LabFile[] = []
+      for (const f of picked.slice(0, room)) {
+        // PDFs live under their own storage prefix — the only one that accepts application/pdf.
+        added.push({ url: await uploadPhoto(f, orgId, 'lab-reports'), name: f.name })
+      }
+      setFiles(prev => [...prev, ...added])
     } catch {
       setErr('Upload failed — check the connection and try again.')
     } finally { setUploading(false) }
   }
 
+  // Already uploaded, so drop the bytes from Storage too, not just the list.
+  const removeFile = (i: number) => {
+    const f = files[i]
+    if (f) void deletePhoto(f.url)
+    setFiles(prev => prev.filter((_, idx) => idx !== i))
+  }
+
   const submit = async () => {
-    if (!file) { setErr('Attach the laboratory report.'); return }
+    if (!files.length) { setErr('Attach the laboratory report.'); return }
     if (!chosen.length) { setErr('Choose at least one product this report covers.'); return }
     setBusy(true); setErr(null); setMsg(null)
     try {
-      await apiPost('/lab-tests', { ...form, appliesToProducts: chosen, fileUrl: file.url, fileName: file.name })
+      await apiPost('/lab-tests', { ...form, appliesToProducts: chosen, files })
       setMsg(`Report saved — covers ${chosen.length} product(s) for ${validityMonths} months.`)
-      setForm({ lab: '', certificateNo: '', testedAt: '', grainLotId: '' }); setChosen([]); setFile(null)
+      setForm({ lab: '', certificateNo: '', testedAt: '', grainLotId: '' }); setChosen([]); setFiles([])
       await load()
     } catch {
       setErr("Couldn't save the report — check the lab name and test date.")
@@ -126,14 +147,27 @@ export default function LabReportsPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <label className={`rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 ${uploading ? 'opacity-40' : 'cursor-pointer'}`}>
-            {file ? 'Replace report' : 'Attach report (PDF)'}
-            <input type="file" accept="application/pdf,image/*" hidden disabled={uploading}
-              onChange={e => { const f = e.target.files?.[0]; if (f) void pickFile(f); e.target.value = '' }} />
-          </label>
-          {uploading && <span className="text-xs text-gray-500">Uploading…</span>}
-          {file && <span className="text-xs text-green-700">{file.name}</span>}
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <label className={`rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 ${uploading || files.length >= MAX_PHOTOS ? 'opacity-40' : 'cursor-pointer'}`}>
+              {files.length ? 'Add another file' : 'Attach report (PDF / image)'}
+              <input type="file" accept="application/pdf,image/*" multiple hidden disabled={uploading || files.length >= MAX_PHOTOS}
+                onChange={e => { void addFiles(Array.from(e.target.files ?? [])); e.target.value = '' }} />
+            </label>
+            {uploading && <span className="text-xs text-gray-500">Uploading…</span>}
+            {files.length >= MAX_PHOTOS && <span className="text-[11px] text-gray-400">Up to {MAX_PHOTOS} files</span>}
+          </div>
+          {files.length > 0 && (
+            <ul className="space-y-1">
+              {files.map((f, i) => (
+                <li key={f.url} className="flex items-center gap-2 text-xs">
+                  <a href={f.url} target="_blank" rel="noreferrer" className="text-green-700 truncate max-w-[16rem]">✓ {f.name || 'document'}</a>
+                  <button type="button" onClick={() => removeFile(i)} aria-label="Remove file"
+                    className="text-red-600 shrink-0">Remove</button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <button onClick={submit} disabled={busy || uploading}
@@ -153,7 +187,11 @@ export default function LabReportsPage() {
                 t.expired ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
                 {t.expired ? 'Expired' : 'Current'}
               </span>
-              <a href={t.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600">Open report</a>
+              {testFiles(t).map((f, i) => (
+                <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="text-xs text-blue-600">
+                  {testFiles(t).length > 1 ? `Report ${i + 1}` : 'Open report'}
+                </a>
+              ))}
               <button onClick={() => remove(t)} disabled={busy} className="text-xs text-red-600 ml-auto disabled:opacity-40">Delete</button>
             </div>
             <p className="text-[11px] text-gray-500">

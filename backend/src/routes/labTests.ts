@@ -2,13 +2,33 @@ import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import ExternalLabTest from '../models/ExternalLabTest'
 import { validUntilFrom, VALIDITY_MONTHS } from '../services/externalLabTests'
-import { isSafePhotoUrl } from '../services/photos'
+import { isSafePhotoUrl, MAX_PHOTOS } from '../services/photos'
 import { labTestSweep, labTestSweepAllOrgs } from '../services/labTestSweep'
 
 // Independent lab reports. Upload-only in shape: no verdict or remarks are captured, because these
 // tests measure different things from our in-house checks and restating them would editorialise.
 
 const router = Router()
+
+// A report can carry several documents. Accepts the new `files: [{url, name}]` shape and falls back to
+// the legacy single `fileUrl`/`fileName`. Only https URLs on our storage host survive, dupes drop, and
+// the list is capped to MAX_PHOTOS. The order is preserved so files[0] is the one mirrored to fileUrl.
+function parseReportFiles(body: any): { url: string; name: string }[] {
+  const raw: unknown[] = Array.isArray(body?.files) && body.files.length
+    ? body.files
+    : [{ url: body?.fileUrl, name: body?.fileName }]
+  const out: { url: string; name: string }[] = []
+  const seen = new Set<string>()
+  for (const f of raw) {
+    const obj = f && typeof f === 'object' ? (f as any) : { url: f }
+    const url = String(obj.url ?? '').trim()
+    if (!isSafePhotoUrl(url) || seen.has(url)) continue
+    seen.add(url)
+    out.push({ url, name: String(obj.name ?? '').trim().slice(0, 200) })
+    if (out.length >= MAX_PHOTOS) break
+  }
+  return out
+}
 const READ_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor']
 const WRITE_ROLES = ['plant_manager', 'quality_manager']
 const canRead = (res: any) => READ_ROLES.some(r => hasRole(res, r))
@@ -27,15 +47,15 @@ router.get('/', requireAuth, async (_req, res) => {
 router.post('/', requireAuth, async (req, res) => {
   if (!canWrite(res)) return res.status(403).json({ error: 'forbidden' })
   const lab = String(req.body?.lab ?? '').trim().slice(0, 160)
-  const fileUrl = String(req.body?.fileUrl ?? '').trim()
+  const files = parseReportFiles(req.body)
   const testedAtRaw = req.body?.testedAt
   const products = Array.isArray(req.body?.appliesToProducts)
     ? [...new Set(req.body.appliesToProducts.map((p: unknown) => String(p ?? '').trim()).filter(Boolean))] as string[]
     : []
 
   if (!lab) return res.status(400).json({ error: 'lab_required' })
-  // The report IS the record — without the document there is nothing to publish.
-  if (!isSafePhotoUrl(fileUrl)) return res.status(400).json({ error: 'report_file_required' })
+  // The report IS the record — without at least one document there is nothing to publish.
+  if (!files.length) return res.status(400).json({ error: 'report_file_required' })
   const testedAt = testedAtRaw ? new Date(testedAtRaw) : null
   if (!testedAt || isNaN(testedAt.getTime())) return res.status(400).json({ error: 'invalid_test_date' })
   if (testedAt.getTime() > Date.now()) return res.status(400).json({ error: 'test_date_in_future' })
@@ -48,7 +68,7 @@ router.post('/', requireAuth, async (req, res) => {
     testedAt, validUntil: validUntilFrom(testedAt),
     grainLotId: String(req.body?.grainLotId ?? '').trim().slice(0, 60),
     appliesToProducts: products,
-    fileUrl, fileName: String(req.body?.fileName ?? '').trim().slice(0, 200),
+    files, fileUrl: files[0].url, fileName: files[0].name,
     uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName || '',
   })
   res.json({ ok: true, test: row })

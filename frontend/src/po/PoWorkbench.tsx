@@ -3,7 +3,7 @@ import { apiGet, apiPost, apiPatch, apiDelete, BASE_URL } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { auth } from '../firebase'
 import { uploadReceiptPhoto } from './receiptUpload'
-import CameraCapture from '../photos/CameraCapture'
+import LocalPhotoPicker from '../photos/LocalPhotoPicker'
 import type { Role } from '../auth/AuthContext'
 
 // Shared purchase-order workbench used by all four goods types (packing, raw, intermediate,
@@ -146,7 +146,7 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
   const [qtys, setQtys] = useState<Record<number, string>>({})
   const [batches, setBatches] = useState<Record<number, string>>({})
   const [costs, setCosts] = useState<Record<number, string>>({})
-  const [photo, setPhoto] = useState<File | null>(null)
+  const [photos, setPhotos] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -168,7 +168,7 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
       .filter(r => r.qty > 0)
     if (received.length === 0) { setErr('Enter at least one received qty.'); return }
     if (mode === 'whitelabel' && received.some(r => !r.batchCode)) { setErr('Batch code is required for each received line.'); return }
-    if (!photo) { setErr('Attach a photo of the receipt/challan to record it.'); return }
+    if (!photos.length) { setErr('Attach at least one photo of the receipt/challan to record it.'); return }
     const payload = received.map(r => ({
       index: r.index, qty: r.qty,
       ...(mode === 'whitelabel' ? { batchCode: r.batchCode } : {}),
@@ -176,9 +176,12 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
     }))
     setBusy(true)
     try {
-      const photoUrl = await uploadReceiptPhoto(photo, orgId ?? '')
-      const r = await apiPost<{ status?: string }>(`${apiBase}/${po._id}/receive`, { received: payload, receiptPhotos: [photoUrl] })
-      setQtys({}); setBatches({}); setCosts(seedCosts()); setPhoto(null)
+      // Upload serially, not Promise.all: floor uploads run on flaky mobile data and one failure
+      // shouldn't discard the photos that already landed.
+      const receiptPhotos: string[] = []
+      for (const f of photos) receiptPhotos.push(await uploadReceiptPhoto(f, orgId ?? ''))
+      const r = await apiPost<{ status?: string }>(`${apiBase}/${po._id}/receive`, { received: payload, receiptPhotos })
+      setQtys({}); setBatches({}); setCosts(seedCosts()); setPhotos([])
       const units = received.reduce((s, x) => s + x.qty, 0)
       onDone?.(`${po.poNumber}: recorded ${units} unit${units === 1 ? '' : 's'} into stock${r.status === 'received' ? ' — PO fully received' : ''}.`)
       reload()
@@ -221,26 +224,14 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
         }, 0)
         return total > 0 ? <p className="text-xs text-gray-600 text-right font-medium">Receipt cost: {rupees(total)}</p> : null
       })()}
-      {/* Receipt photo — required. Take a live photo (camera) or choose an existing file. */}
+      {/* Receipt photo(s) — at least one required. Take live photos (camera) or choose files. */}
       <div className="space-y-1.5">
         <label className="block text-xs font-medium text-gray-600">Receipt photo <span className="text-red-500">*</span></label>
-        <div className="flex items-center gap-2">
-          <CameraCapture onCapture={f => { setPhoto(f); setErr(null) }} disabled={busy} />
-          <label className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-700 cursor-pointer">
-            Choose file
-            <input type="file" accept="image/*" className="hidden"
-              onChange={e => { setPhoto(e.target.files?.[0] ?? null); setErr(null) }} />
-          </label>
-        </div>
-        {photo
-          ? <div className="flex items-center gap-2">
-              <img src={URL.createObjectURL(photo)} alt="receipt" className="h-12 w-12 rounded object-cover border border-gray-200" />
-              <p className="text-[11px] text-green-700 truncate">✓ {photo.name}</p>
-            </div>
-          : <p className="text-[11px] text-gray-400">Take a photo of the physical receipt, or attach one, to record.</p>}
+        <LocalPhotoPicker files={photos} onChange={p => { setPhotos(p); setErr(null) }} disabled={busy} />
+        {!photos.length && <p className="text-[11px] text-gray-400">Take a photo of the physical receipt, or attach one, to record.</p>}
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
-      <button onClick={record} disabled={busy || !photo}
+      <button onClick={record} disabled={busy || !photos.length}
         className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
         {busy ? 'Recording…' : 'Record receipt'}</button>
       {hint && <p className="text-[11px] text-gray-400">{hint}</p>}
