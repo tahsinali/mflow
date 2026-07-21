@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { apiGet, apiErrorMessage } from '../api/client'
 
 interface Summary {
-  dueCount: number; doneCount: number; completionPct: number | null
+  doneCount: number
   notDone: number; awaiting: number; awaitingStale: number
   failed: number; repeatFailed: number
   incidents: { total: number; byType: Record<string, number> }
@@ -73,15 +73,13 @@ export default function ComplianceDashboardPage() {
       {!loading && !err && s && (
         <>
           <div className="grid gap-3 mb-5" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(168px,1fr))' }}>
-            <div className="bg-white border border-gray-200 rounded-lg p-3.5">
+            {/* Completed and Not done are two separate facts, not a single percentage: one is a
+                windowed count of work recorded, the other a point-in-time count of overdue
+                schedules. A ratio of the two would flatter a longer look-back — see the service. */}
+            <div className="bg-white border border-emerald-500 rounded-lg p-3.5">
               <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Completed</div>
-              <div className="text-3xl font-bold mt-1 tabular-nums">
-                {s.completionPct ?? '—'}<span className="text-base text-gray-400">%</span>
-              </div>
-              <div className="text-xs text-gray-400">{s.doneCount} of {s.dueCount} due</div>
-              <div className="h-1.5 rounded-full bg-gray-100 mt-2.5 overflow-hidden">
-                <div className="h-full bg-emerald-600" style={{ width: `${s.completionPct ?? 0}%` }} />
-              </div>
+              <div className="text-3xl font-bold mt-1 tabular-nums text-emerald-600">{s.doneCount}</div>
+              <div className="text-xs text-gray-400">recorded in this window</div>
             </div>
 
             {/* Not done and Failed stay SEPARATE: one person skipped the work, the other did it

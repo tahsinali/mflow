@@ -3,9 +3,12 @@ import ComplianceSchedule from '../models/ComplianceSchedule'
 import { COMPLIANCE_TYPES, type ComplianceType } from './compliance'
 
 export interface ComplianceSummary {
-  dueCount: number
+  // `doneCount` (work recorded-and-complete in the window) and `notDone` (schedules overdue right
+  // now) are reported as two separate facts. We deliberately do NOT combine them into a completion
+  // percentage: doneCount is a windowed event count while notDone is a point-in-time schedule count,
+  // so a ratio of the two flatters a longer look-back for the same unresolved failure — a dishonest
+  // number to put on an audit screen.
   doneCount: number
-  completionPct: number | null
   notDone: number
   awaiting: number
   awaitingStale: number
@@ -76,10 +79,8 @@ export async function complianceSummary(orgId: string, from: Date, to: Date): Pr
 
   // Skipped work is read from schedules, not logs — by definition there is no log for work nobody did.
   const notDone = await ComplianceSchedule.countDocuments({ orgId, active: true, nextDueAt: { $lt: to } })
-  const dueCount = doneCount + notDone
   return {
-    dueCount, doneCount,
-    completionPct: dueCount > 0 ? Math.round((doneCount / dueCount) * 100) : null,
+    doneCount,
     notDone, awaiting, awaitingStale, failed, repeatFailed, incidents,
   }
 }
