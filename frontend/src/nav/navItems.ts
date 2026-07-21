@@ -33,11 +33,14 @@ import {
   CalendarClock,
   BadgeCheck,
   AlertOctagon,
+  Hammer,
+  Receipt,
+  Contact,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Work' | 'Production' | 'Inventory' | 'Quality' | 'Compliance' | 'Productivity' | 'Setup'
+export type Section = 'Alarms' | 'My Work' | 'Dashboards' | 'Tools' | 'Quality' | 'Inventory' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -45,7 +48,7 @@ export interface NavItem {
   path: string
   icon: LucideIcon
   roles: Role[]
-  badgeKey?: 'rework' | 'toVerify'
+  badgeKey?: 'rework' | 'toVerify' | 'reworkMaintenance' | 'reworkHygiene' | 'reworkPest'
 }
 
 // A group: an expandable parent (one level of nesting) holding leaf children.
@@ -67,7 +70,7 @@ export function isGroup(entry: NavEntry): entry is NavGroup {
   return (entry as NavGroup).children !== undefined
 }
 
-// Every role in the system. Use for things genuinely open to all staff (My Compliance).
+// Every role in the system. Use for things genuinely open to all staff (personal compliance queues).
 const ALL_ROLES: Role[] = [
   'plant_manager', 'ops_manager', 'analyst', 'quality_manager', 'supervisor',
   'inventory_manager', 'miller', 'siever', 'packer', 'housekeeping',
@@ -83,50 +86,76 @@ const INV_CONFIG: Role[] = ['inventory_manager', 'plant_manager']
 // Consumables are open to supervisors + all managers (per the standalone-inventory brief).
 const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
 // Compliance registers + schedule setup: managers + supervisor + quality manager (workers use the
-// personal "My Compliance" view only, which is open to ALL_ROLES).
+// personal per-type queues only, which are open to ALL_ROLES).
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 // Roles that can appear as a verifier in the ladder (services/complianceVerify.ts LADDER values).
 const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
+// Repair is a cost-bearing record (feeds payables) — supervisors + managers only, never floor workers.
+const REPAIR_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
 export const NAV: NavSectionDef[] = [
   {
-    section: 'Work',
+    section: 'Alarms',
     entries: [
-      { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: WORKFLOW_ROLES },
-      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
-      { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: ['plant_manager', 'ops_manager'] },
-      { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
-      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
-      { label: 'Live Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
+      { label: 'Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
     ],
   },
   {
-    section: 'Production',
+    section: 'My Work',
     entries: [
       { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-      { label: 'Track Progress', path: '/po/progress', icon: BarChart3, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-      { label: 'Find a Job', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
-      { label: 'Work History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
-      {
-        label: 'Dispatch',
-        icon: Truck,
-        children: [
-          { label: 'Prepare Dispatch', path: '/dispatch/new', icon: Truck, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
-          { label: 'Dispatch History', path: '/dispatch-history', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-        ],
-      },
-      { label: 'Review Discrepancies', path: '/dispatch/discrepancies', icon: AlertTriangle, roles: MGRS },
-      { label: 'Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: ['plant_manager', 'ops_manager'] },
+      { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: WORKFLOW_ROLES },
+      { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
+      { label: 'Dispatch', path: '/dispatch/new', icon: Truck, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toVerify' },
+      { label: 'Report an Incident', path: '/compliance/incident', icon: AlertOctagon, roles: ALL_ROLES },
+      // Personal compliance queues, split by type — a worker sees only the items assigned to them.
+      { label: 'Maintenance', path: '/compliance/mine/maintenance', icon: Wrench, roles: ALL_ROLES, badgeKey: 'reworkMaintenance' },
+      { label: 'Repair', path: '/repair', icon: Hammer, roles: REPAIR_ROLES },
+      { label: 'Hygiene', path: '/compliance/mine/hygiene', icon: SprayCan, roles: ALL_ROLES, badgeKey: 'reworkHygiene' },
+      { label: 'Pest Control', path: '/compliance/mine/pest', icon: Bug, roles: ALL_ROLES, badgeKey: 'reworkPest' },
+      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager'] },
+    ],
+  },
+  {
+    section: 'Dashboards',
+    entries: [
+      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
+      { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
+      { label: 'Hygiene and Maintenance', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
+      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
+      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
+      { label: 'Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
+      { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
+      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager'] },
+      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager'] },
+    ],
+  },
+  {
+    section: 'Tools',
+    entries: [
+      { label: 'Sales Order History', path: '/po/progress', icon: BarChart3, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      { label: 'Traceability', path: '/trace', icon: ScanSearch, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
+      { label: 'Job History', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
+      { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
+      { label: 'Purchase Order History', path: '/purchasing', icon: ShoppingCart, roles: INV },
+      { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: MGRS },
+    ],
+  },
+  {
+    section: 'Quality',
+    entries: [
+      { label: 'Incoming Inspection', path: '/quality/inspection', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'inventory_manager'] },
+      { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
+      { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
     ],
   },
   {
     section: 'Inventory',
     entries: [
-      { label: 'Purchase Orders', path: '/purchasing', icon: ShoppingCart, roles: INV },
-      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
-      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager'] },
       {
         label: 'Raw Materials',
         icon: Boxes,
@@ -175,45 +204,16 @@ export const NAV: NavSectionDef[] = [
     ],
   },
   {
-    section: 'Quality',
-    entries: [
-      { label: 'Quality Dashboard', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
-      { label: 'Incoming Inspection', path: '/quality/inspection', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'inventory_manager'] },
-      { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
-      { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
-      { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
-      { label: 'Traceability', path: '/trace', icon: ScanSearch, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
-    ],
-  },
-  {
-    section: 'Compliance',
-    entries: [
-      // Personal due list — open to EVERY role; a worker only ever sees the items assigned to them.
-      { label: 'My Compliance', path: '/compliance', icon: ClipboardCheck, roles: ALL_ROLES, badgeKey: 'rework' },
-      { label: 'Report an Incident', path: '/compliance/incident', icon: AlertOctagon, roles: ALL_ROLES },
-      { label: 'To Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toVerify' },
-      // Registers + schedule setup are managerial (managers + supervisor + quality manager).
-      { label: 'Compliance Dashboard', path: '/compliance/dashboard', icon: LayoutDashboard, roles: COMPLIANCE_MGR },
-      { label: 'Maintenance & Repair', path: '/compliance/maintenance', icon: Wrench, roles: COMPLIANCE_MGR },
-      { label: 'Hygiene', path: '/compliance/hygiene', icon: SprayCan, roles: COMPLIANCE_MGR },
-      { label: 'Pest Control', path: '/compliance/pest', icon: Bug, roles: COMPLIANCE_MGR },
-      { label: 'Schedules & Setup', path: '/compliance/setup', icon: CalendarClock, roles: COMPLIANCE_MGR },
-    ],
-  },
-  {
-    section: 'Productivity',
-    entries: [
-      { label: 'Expected Task Rates', path: '/watchtower/durations', icon: Gauge, roles: MGRS },
-      { label: 'Observed Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
-    ],
-  },
-  {
     section: 'Setup',
     entries: [
-      { label: 'Users & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager'] },
-      { label: 'Vendors', path: '/vendors', icon: Building2, roles: ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager'] },
-      { label: 'Company Profile', path: '/company', icon: Building2, roles: ['plant_manager'] },
-      { label: 'Company Admin', path: '/admin', icon: Wrench, roles: ['plant_manager'] },
+      { label: 'Profile', path: '/company', icon: Building2, roles: ['plant_manager'] },
+      { label: 'Admin', path: '/admin', icon: Wrench, roles: ['plant_manager'] },
+      { label: 'User & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager'] },
+      { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
+      { label: 'Schedule Setup', path: '/compliance/setup', icon: CalendarClock, roles: COMPLIANCE_MGR },
+      { label: 'Productivity Setup', path: '/watchtower/durations', icon: Gauge, roles: MGRS },
+      { label: 'Client Setup', path: '/clients', icon: Contact, roles: MGRS },
+      { label: 'Vendor Setup', path: '/vendors', icon: Building2, roles: ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager'] },
     ],
   },
 ]

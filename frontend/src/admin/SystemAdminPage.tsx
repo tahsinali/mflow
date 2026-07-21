@@ -3,8 +3,6 @@ import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
 type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number }
-type ClientFmt = { clientGstin: string; clientName: string; format: 'millstory' | 'noice' }
-type ClientTerm = { clientGstin: string; clientName: string; paymentTermsDays: number; billingEmail: string; sendReminders: boolean }
 type Carton = { packSizeGrams: number; packsPerCarton: number }
 
 const DEMO_ORG = 'millstory-demo'
@@ -20,7 +18,6 @@ export default function SystemAdminPage() {
   const [intervalError, setIntervalError] = useState<string | null>(null)
   const [sched, setSched] = useState<Sched | null>(null)
   const [newHol, setNewHol] = useState('')
-  const [clients, setClients] = useState<ClientFmt[]>([])
   const [cartons, setCartons] = useState<Carton[]>([])
   const [newCartonSize, setNewCartonSize] = useState<number | ''>('')
   const [newCartonPer, setNewCartonPer] = useState<number | ''>('')
@@ -28,14 +25,12 @@ export default function SystemAdminPage() {
   const [newEmail, setNewEmail] = useState('')
   const [savingEmails, setSavingEmails] = useState(false)
   const [emailErr, setEmailErr] = useState<string | null>(null)
-  // Accounts receivable/payable config
-  const [clientTerms, setClientTerms] = useState<ClientTerm[]>([])
+  // Accounts receivable/payable defaults + internal digest recipients (per-client terms now live in
+  // the Client Setup page).
   const [financeEmails, setFinanceEmails] = useState<string[]>([])
   const [newFinanceEmail, setNewFinanceEmail] = useState('')
   const [savingFinance, setSavingFinance] = useState(false)
   const [defaults, setDefaults] = useState<{ receivable: number; payable: number }>({ receivable: 0, payable: 0 })
-  const [savingClient, setSavingClient] = useState<string | null>(null)
-  const [dirtyClients, setDirtyClients] = useState<Set<string>>(new Set())
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
@@ -46,24 +41,9 @@ export default function SystemAdminPage() {
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
-    setClients((await apiGet<{ clients: ClientFmt[] }>('/client-batch-format')).clients)
-    setClientTerms((await apiGet<{ clients: ClientTerm[] }>('/client-terms')).clients)
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
 
-  // Per-client AR terms: edit locally (marks the row dirty), persist on the row's Save button.
-  const updateClientTerm = (gstin: string, patch: Partial<ClientTerm>) => {
-    setClientTerms(prev => prev.map(x => x.clientGstin === gstin ? { ...x, ...patch } : x))
-    setDirtyClients(prev => new Set(prev).add(gstin))
-  }
-  const saveClientTerm = async (c: ClientTerm) => {
-    setSavingClient(c.clientGstin)
-    try {
-      await apiPut('/client-terms', { clientGstin: c.clientGstin, clientName: c.clientName, paymentTermsDays: c.paymentTermsDays, billingEmail: c.billingEmail, sendReminders: c.sendReminders })
-      setDirtyClients(prev => { const n = new Set(prev); n.delete(c.clientGstin); return n })
-    } catch { await load() }
-    finally { setSavingClient(null) }
-  }
   const saveFinance = async (emails: string[], recv: number, pay: number) => {
     setSavingFinance(true)
     try { await apiPatch('/admin/scheduling-config', { financeNotifyEmails: emails, defaultReceivableTermsDays: recv, defaultPayableTermsDays: pay }); setFinanceEmails(emails); setDefaults({ receivable: recv, payable: pay }) }
@@ -86,12 +66,6 @@ export default function SystemAdminPage() {
     finally { setSavingEmails(false) }
   }
   useEffect(() => { load() }, [])
-
-  const setClientFormat = async (c: ClientFmt, format: 'millstory' | 'noice') => {
-    setClients(prev => prev.map(x => x.clientGstin === c.clientGstin ? { ...x, format } : x))  // optimistic
-    try { await apiPut('/client-batch-format', { clientGstin: c.clientGstin, clientName: c.clientName, format }) }
-    catch { await load() }  // revert to server truth on failure
-  }
 
   const saveCarton = async (packSizeGrams: number, packsPerCarton: number) => {
     if (!(packSizeGrams > 0) || !(packsPerCarton > 0)) return
@@ -299,64 +273,6 @@ export default function SystemAdminPage() {
             className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={() => { const v = newFinanceEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !financeEmails.includes(v)) { setNewFinanceEmail(''); saveFinance([...financeEmails, v], defaults.receivable, defaults.payable) } }}
             disabled={savingFinance} className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
-        </div>
-      </div>
-
-      {/* Per-client AR terms */}
-      <div className="bg-white rounded-lg p-4 shadow-sm">
-        <p className="font-semibold">Client payment terms · Accounts Receivable</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">Net days from dispatch each client pays, and an optional billing email. Tick "email client" to send that client a reminder digest (only if a billing email is set).</p>
-        <div className="space-y-2">
-          {clientTerms.map(c => (
-            <div key={c.clientGstin} className="border-t first:border-t-0 pt-2 first:pt-0 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-gray-800 truncate">{c.clientName || c.clientGstin}</span>
-                <span className="text-[11px] text-gray-400 truncate">{c.clientGstin}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-[11px] text-gray-500 flex items-center gap-1">
-                  Terms
-                  <input type="number" min={0} max={365} value={c.paymentTermsDays}
-                    onChange={e => updateClientTerm(c.clientGstin, { paymentTermsDays: Number(e.target.value) })}
-                    className="w-16 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" /> days
-                </label>
-                <input type="email" value={c.billingEmail} placeholder="billing email"
-                  onChange={e => updateClientTerm(c.clientGstin, { billingEmail: e.target.value })}
-                  className="flex-1 min-w-[10rem] border border-gray-200 rounded px-2 py-1 text-sm" />
-                <label className="text-[11px] text-gray-600 flex items-center gap-1">
-                  <input type="checkbox" checked={c.sendReminders} onChange={e => updateClientTerm(c.clientGstin, { sendReminders: e.target.checked })} />
-                  email client
-                </label>
-                <button onClick={() => saveClientTerm(c)} disabled={savingClient === c.clientGstin || !dirtyClients.has(c.clientGstin)}
-                  className="ml-auto bg-gray-900 text-white rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
-                  {savingClient === c.clientGstin ? 'Saving…' : dirtyClients.has(c.clientGstin) ? 'Save' : 'Saved'}</button>
-              </div>
-            </div>
-          ))}
-          {clientTerms.length === 0 && <p className="text-sm text-gray-400">No clients yet — they appear once SKU mappings or dispatches exist.</p>}
-        </div>
-      </div>
-
-      <div className="bg-white rounded-lg p-4 shadow-sm">
-        <p className="font-semibold">Batch-code format · by client</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">Which batch-code format the QM's Release Batch Code card auto-suggests per client. Mill Story = own brand (FirstClub, Blinkit Gourmet, DTC); NOICE = Rainier private-label. Unset defaults to Mill Story. NOICE's 2-digit per-SKU codes are set in the SKU Catalog.</p>
-        <div className="space-y-1.5">
-          {clients.map(c => (
-            <div key={c.clientGstin} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2">
-              <div className="flex-1 min-w-0">
-                <span className="block text-sm font-medium truncate">{c.clientName || '—'}</span>
-                <span className="text-[11px] text-gray-400">{c.clientGstin}</span>
-              </div>
-              <div className="flex gap-1 shrink-0">
-                {(['millstory', 'noice'] as const).map(f => (
-                  <button key={f} onClick={() => setClientFormat(c, f)}
-                    className={`px-2.5 py-1 rounded-lg text-xs border ${c.format === f ? 'bg-blue-600 text-white border-blue-600 font-semibold' : 'bg-white border-gray-200 text-gray-600'}`}>
-                    {f === 'millstory' ? 'Mill Story' : 'NOICE'}</button>
-                ))}
-              </div>
-            </div>
-          ))}
-          {clients.length === 0 && <p className="text-sm text-gray-400">No clients yet — they appear once SKU mappings exist.</p>}
         </div>
       </div>
 

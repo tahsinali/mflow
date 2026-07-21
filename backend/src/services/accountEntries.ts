@@ -87,8 +87,32 @@ export async function markPayableDueForPo(orgId: string, po: any): Promise<void>
     { upsert: true, setDefaultsOnInsert: true })
 }
 
+// AP for a repair: a logged repair with a cost → an open payable due performedAt + vendor/default
+// terms. Party is the repair vendor when one is chosen, else the free-text performer. Idempotent on
+// the repair log's id, so re-saving the same repair updates rather than duplicates the payable.
+export async function upsertPayableForRepair(
+  orgId: string,
+  log: { _id: any; target?: string; externalPerformer?: string; performedAt?: Date; details?: { cost?: number } },
+  vendor?: { gstin?: string; name?: string; paymentTermsDays?: number } | null,
+): Promise<void> {
+  const { defaults } = await orgConfig(orgId)
+  const amount = Number(log.details?.cost) || 0
+  const termsDays = resolveTermsDays('payable', vendor?.paymentTermsDays, defaults)
+  const issuedAt: Date = log.performedAt ?? new Date()
+  const partyName = vendor?.name || log.externalPerformer || 'Repair'
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'repair', 'source.id': log._id },
+    { $set: {
+        orgId, type: 'payable',
+        party: { gstin: vendor?.gstin, name: partyName },
+        source: { kind: 'repair', id: log._id, ref: `Repair · ${log.target || partyName}` },
+        amount, termsDays, issuedAt, dueDate: dueFrom(issuedAt, termsDays), status: 'open',
+      } },
+    { upsert: true, setDefaultsOnInsert: true })
+}
+
 // Source voided (PO rejected/deleted) → cancel the entry (kept for history, out of cash flow).
-export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po', id: unknown): Promise<void> {
+export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po' | 'repair', id: unknown): Promise<void> {
   const query: Record<string, unknown> = { orgId, 'source.kind': kind, 'source.id': id }
   await AccountEntry.findOneAndUpdate(query, { $set: { status: 'cancelled' } })
 }
