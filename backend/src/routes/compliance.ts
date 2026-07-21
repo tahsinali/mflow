@@ -131,14 +131,25 @@ router.get('/badge', requireAuth, async (_req, res) => {
   try {
     const orgId = res.locals.orgId
     const roles = (res.locals.roles as string[]) ?? []
-    const rework = (await myReworkItems(orgId, res.locals.uid)).length
+    const reworkItems = await myReworkItems(orgId, res.locals.uid)
+    const rework = reworkItems.length
+    // Per-type so each My Work queue (Maintenance / Hygiene / Pest) badges only its own rework.
+    const reworkByType = { maintenance: 0, hygiene: 0, pest: 0 }
+    for (const r of reworkItems as { type?: keyof typeof reworkByType }[]) {
+      if (r.type && r.type in reworkByType) reworkByType[r.type]++
+    }
     const toVerify = roles.length
       ? await ComplianceLog.countDocuments({
           orgId, verifyState: 'awaiting', verifyRole: { $in: roles },
           performedBy: { $ne: res.locals.uid },   // never count my own work
         })
       : 0
-    res.json({ rework, toVerify })
+    res.json({
+      rework, toVerify,
+      reworkMaintenance: reworkByType.maintenance,
+      reworkHygiene: reworkByType.hygiene,
+      reworkPest: reworkByType.pest,
+    })
   } catch (err) {
     console.error('[compliance badge]', err)
     res.status(400).json({ error: 'compliance_badge_failed' })

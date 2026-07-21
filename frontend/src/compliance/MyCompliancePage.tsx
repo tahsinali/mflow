@@ -3,7 +3,7 @@ import { Check, CalendarClock, ChevronDown, ChevronUp } from 'lucide-react'
 import { apiGet, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import LogEntryModal from './LogEntryModal'
-import type { Schedule, LogEntry } from './types'
+import type { Schedule, LogEntry, ComplianceType } from './types'
 import { TYPE_PILL, TYPE_LABEL, VERIFY_LABEL, fmtDate, ROLE_SHORT } from './types'
 
 // How many overdue cards stay expanded before the rest collapse behind a count.
@@ -12,7 +12,9 @@ const OVERDUE_PREVIEW = 3
 // Personal due list — open to every role. A worker sees only the schedules assigned to them and
 // only once actionable (due today, or overdue), and records completion (with optional photo) in
 // one tap. Future-dated schedules are intentionally hidden — see the register for the full plan.
-export default function MyCompliancePage() {
+// `filterType` narrows the page to one activity type (Maintenance / Hygiene / Pest Control), which
+// is how the drawer's per-type My Work links land; unset shows every type.
+export default function MyCompliancePage({ filterType }: { filterType?: ComplianceType }) {
   const { user } = useAuth()
   const [data, setData] = useState<{
     overdue: Schedule[]; today: Schedule[]; rework: LogEntry[]; awaiting: LogEntry[]; incidents: LogEntry[]
@@ -26,14 +28,25 @@ export default function MyCompliancePage() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      setData(await apiGet('/compliance/mine'))
+      const d = await apiGet('/compliance/mine') as typeof data
+      // A per-type link (Maintenance / Hygiene / Pest) shows only its own activity type; the
+      // all-types view (filterType unset) shows everything, unchanged.
+      setData(filterType
+        ? {
+            overdue: d.overdue.filter(s => s.type === filterType),
+            today: d.today.filter(s => s.type === filterType),
+            rework: d.rework.filter(l => l.type === filterType),
+            awaiting: d.awaiting.filter(l => l.type === filterType),
+            incidents: d.incidents.filter(l => l.type === filterType),
+          }
+        : d)
       setErr(null)
     } catch (e) {
       // Without this, a failed request rendered the same "all caught up" empty state as genuinely
       // having nothing due — silently hiding a real error from the floor.
       setErr(apiErrorMessage(e))
     } finally { setLoading(false) }
-  }, [])
+  }, [filterType])
   useEffect(() => { load() }, [load])
 
   const isMgr = (user?.roles ?? []).some(r => ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'].includes(r))
@@ -111,7 +124,9 @@ export default function MyCompliancePage() {
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
-      <h1 className="text-xl font-bold mb-1">My Compliance</h1>
+      <h1 className="text-xl font-bold mb-1">
+        {filterType ? { maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest Control' }[filterType] : 'My Compliance'}
+      </h1>
       <p className="text-sm text-gray-500 mb-5">
         Activities assigned to you. Record each as you do it — this is your record for the auditor.
         {!isMgr && <span className="text-indigo-600"> Snap a photo when it helps show the work.</span>}
