@@ -1,6 +1,5 @@
 import MaterialPO from '../models/MaterialPO'
 import Challan from '../models/Challan'
-import GrainLot from '../models/GrainLot'
 import RawMaterial from '../models/RawMaterial'
 import PackingMaterial from '../models/PackingMaterial'
 import Consumable from '../models/Consumable'
@@ -16,11 +15,13 @@ import {
 // NOTE ON THE PREMISE: the app already HARD-BLOCKS receiving/inspecting without a photo (every /receive
 // route rejects a receipt with no photo; grain inspection rejects with no photo). So "received but the
 // receipt photo is missing" is a state the system can't reach — a sweep for it would never fire. The real,
-// reachable gaps — confirmed with Tahsin — are the three below: the follow-up step simply hasn't been done.
+// reachable gaps — confirmed with Tahsin — are the two below: the follow-up step simply hasn't been done.
 //
 //   po_unreceived   — a PO is approved/sent (goods ordered/expected) but nothing has been received yet.
 //   challan_no_grn  — a shipment is dispatched but no delivery proof (GRN) has been uploaded.
-//   lot_uninspected — a grain lot is received but still quarantined (HACCP inspection not done).
+//
+// (Uninspected quarantined grain lots are handled separately by services/grainInspectionSweep.ts — its
+// tiered flag+email escalation owns that concern, so this sweep deliberately does not duplicate it.)
 //
 // Each nudges the responsible party daily and escalates ops→plant via the shared escalation ladder.
 
@@ -34,7 +35,7 @@ export function ageDaysIST(anchor: Date, now: Date): number {
 }
 
 export interface ReminderItem {
-  source: 'po_unreceived' | 'challan_no_grn' | 'lot_uninspected'
+  source: 'po_unreceived' | 'challan_no_grn'
   refId: string
   title: string
   sourceLabel: string
@@ -112,32 +113,13 @@ async function challanNoGrnItems(orgId: string, now: Date): Promise<ReminderItem
   }))
 }
 
-// A received grain lot still quarantined — the HACCP incoming inspection hasn't been done. Owned by the
-// person who received it, escalated additionally to the quality manager (who owns inspection). Age from receipt.
-async function lotUninspectedItems(orgId: string, now: Date): Promise<ReminderItem[]> {
-  const lots = await GrainLot.find({ orgId, status: 'quarantined' })
-    .select('lotId receivedBy receivedAt createdAt inspectedAt rawMaterialId').populate('rawMaterialId', 'name').lean()
-  return (lots as any[])
-    .filter(l => !l.inspectedAt)
-    .map(l => ({
-      source: 'lot_uninspected' as const,
-      refId: String(l._id),
-      title: `Grain lot ${l.lotId || '—'}${l.rawMaterialId?.name ? ` (${l.rawMaterialId.name})` : ''} · awaiting inspection`,
-      sourceLabel: 'Grain lots awaiting inspection',
-      ageDays: ageDaysIST(new Date(l.receivedAt ?? l.createdAt), now),
-      responsibleUids: [l.receivedBy].filter(Boolean),
-      responsibleRoles: ['quality_manager'],
-    }))
-}
-
 // Every outstanding item in one org that is at least one day old (day 0 gets no email).
 export async function collectReminderItems(orgId: string, now: Date = new Date()): Promise<ReminderItem[]> {
-  const [pos, challans, lots] = await Promise.all([
+  const [pos, challans] = await Promise.all([
     poUnreceivedItems(orgId, now),
     challanNoGrnItems(orgId, now),
-    lotUninspectedItems(orgId, now),
   ])
-  return [...pos, ...challans, ...lots].filter(i => i.ageDays >= 1)
+  return [...pos, ...challans].filter(i => i.ageDays >= 1)
 }
 
 export interface ReminderDigest { to: string; subject: string; html: string; text: string; itemCount: number }

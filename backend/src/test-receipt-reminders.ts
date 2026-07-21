@@ -4,7 +4,6 @@ import { connectDB } from './db'
 import User from './models/User'
 import MaterialPO from './models/MaterialPO'
 import Challan from './models/Challan'
-import GrainLot from './models/GrainLot'
 import RawMaterial from './models/RawMaterial'
 import { makeOrg } from './test/http'
 import { istStartOfToday } from './services/compliance'
@@ -63,7 +62,7 @@ describe('ageDaysIST', () => {
 
 // ── predicates: which stock shows up ───────────────────────────────────────────────────────────────────
 describe('collectReminderItems predicates', () => {
-  it('finds unreceived POs, GRN-less challans and uninspected lots — and ignores same-day + resolved', async () => {
+  it('finds unreceived POs and GRN-less challans — and ignores same-day + resolved', async () => {
     const org = await makeOrg()
     const vendorId = new mongoose.Types.ObjectId()
     const rmId = new mongoose.Types.ObjectId()
@@ -83,20 +82,12 @@ describe('collectReminderItems predicates', () => {
     await Challan.create({ orgId: org, clientGstin: 'GST1', clientName: 'Client B', challanNo: 'C-2',
       status: 'reconciled', dispatchedBy: 'disp1', dispatchedAt: daysAgo(6), createdBy: 'disp1' })
 
-    // Quarantined (uninspected) lot fires; an 'open' (released) lot does not.
-    await GrainLot.create({ orgId: org, rawMaterialId: rmId, lotId: 'GRN-1', qtyReceived: 100,
-      status: 'quarantined', receivedBy: 'rcv1', receivedAt: daysAgo(2) })
-    await GrainLot.create({ orgId: org, rawMaterialId: rmId, lotId: 'GRN-2', qtyReceived: 100,
-      status: 'open', receivedBy: 'rcv1', receivedAt: daysAgo(2), inspectedAt: daysAgo(1), inspectedBy: 'qm1' })
-
     const items = await collectReminderItems(org, NOW)
     const bySource = (s: string) => items.filter(i => i.source === s)
     expect(bySource('po_unreceived').map(i => i.refId).length).toBe(1)
     expect(bySource('po_unreceived')[0].title).toContain('P-1')
     expect(bySource('challan_no_grn').length).toBe(1)
     expect(bySource('challan_no_grn')[0].ageDays).toBe(6)
-    expect(bySource('lot_uninspected').length).toBe(1)
-    expect(bySource('lot_uninspected')[0].ageDays).toBe(2)
   })
 
   it('anchors PO reminders on expected delivery (approval + material lead time), not the PO date', async () => {
@@ -143,11 +134,11 @@ describe('buildReminderDigests routing', () => {
 
   it('a person who is both owner and manager gets one line, framed as responsible', async () => {
     const org = await makeOrg()
-    // The receiver of the lot is ALSO the plant manager.
+    // Whoever dispatched the shipment is ALSO the plant manager.
     await User.create({ orgId: org, firebaseUid: 'boss', email: 'boss@x.test', displayName: 'Boss', roles: ['plant_manager'] })
     const items = [{
-      source: 'lot_uninspected' as const, refId: 'l', title: 'Grain lot GRN-1 · awaiting inspection',
-      sourceLabel: 'Grain lots awaiting inspection', ageDays: 6, responsibleUids: ['boss'], responsibleRoles: [],
+      source: 'challan_no_grn' as const, refId: 'c', title: 'Challan C-9 to Client · GRN not uploaded',
+      sourceLabel: 'Shipments awaiting delivery proof (GRN)', ageDays: 6, responsibleUids: ['boss'], responsibleRoles: [],
     }]
     const digests = await buildReminderDigests(org, 'Acme', items, NOW)
     expect(digests.length).toBe(1)
