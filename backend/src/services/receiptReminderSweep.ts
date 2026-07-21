@@ -1,0 +1,175 @@
+import MaterialPO from '../models/MaterialPO'
+import Challan from '../models/Challan'
+import RawMaterial from '../models/RawMaterial'
+import PackingMaterial from '../models/PackingMaterial'
+import Consumable from '../models/Consumable'
+import Organization from '../models/Organization'
+import { sendResendEmail } from './email'
+import { istStartOfToday } from './compliance'
+import {
+  DigestLine, escalationNote, escalationStatus, recipientsForAge, renderReminderDigest,
+} from './escalation'
+
+// Daily reminder + escalation sweep for stock that was ACTIONED but whose follow-up step is outstanding.
+//
+// NOTE ON THE PREMISE: the app already HARD-BLOCKS receiving/inspecting without a photo (every /receive
+// route rejects a receipt with no photo; grain inspection rejects with no photo). So "received but the
+// receipt photo is missing" is a state the system can't reach — a sweep for it would never fire. The real,
+// reachable gaps — confirmed with Tahsin — are the two below: the follow-up step simply hasn't been done.
+//
+//   po_unreceived   — a PO is approved/sent (goods ordered/expected) but nothing has been received yet.
+//   challan_no_grn  — a shipment is dispatched but no delivery proof (GRN) has been uploaded.
+//
+// (Uninspected quarantined grain lots are handled separately by services/grainInspectionSweep.ts — its
+// tiered flag+email escalation owns that concern, so this sweep deliberately does not duplicate it.)
+//
+// Each nudges the responsible party daily and escalates ops→plant via the shared escalation ladder.
+
+const DAY = 24 * 60 * 60 * 1000
+const APP_URL = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')
+
+// Whole IST-calendar-days between an anchor timestamp and now. Both ends snap to IST-midnight, so an item
+// created earlier today is age 0 (no email yet) and yesterday's is age 1 — matching "after 1 day, email".
+export function ageDaysIST(anchor: Date, now: Date): number {
+  return Math.floor((istStartOfToday(now).getTime() - istStartOfToday(anchor).getTime()) / DAY)
+}
+
+export interface ReminderItem {
+  source: 'po_unreceived' | 'challan_no_grn'
+  refId: string
+  title: string
+  sourceLabel: string
+  ageDays: number
+  responsibleUids: string[]   // the specific owner(s) of the item, if known
+  responsibleRoles: string[]  // role(s) that own it when there is no single owner
+}
+
+const KIND_LABEL: Record<string, string> = {
+  packing: 'Packing', raw: 'Grain', intermediate: 'Material', whitelabel: 'White-label', consumable: 'Consumable',
+}
+
+// Which stock collection a PO line's materialId points to, by kind (mirrors MaterialPO's kind comment).
+// whitelabel lines ref ClientSkuMapping, which carries no lead time → those POs anchor on approval date.
+function leadTimeModelForKind(kind: string): any {
+  if (kind === 'packing') return PackingMaterial
+  if (kind === 'consumable') return Consumable
+  if (kind === 'raw' || kind === 'intermediate') return RawMaterial
+  return null
+}
+
+// A PO that is approved/sent but not yet received. No single receiver exists yet, so ownership is the
+// inventory-manager role (whoever receives goods). The clock is EXPECTED DELIVERY, not the PO date:
+// expected = approval + the PO's slowest supplier lead time (RawMaterial/PackingMaterial/Consumable
+// `leadTimeDays`), so a long-lead order isn't nagged before its goods are even due. A PO is "overdue to
+// receive" only once its longest-lead line should have arrived; unconfigured lead times count as 0.
+async function poUnreceivedItems(orgId: string, now: Date): Promise<ReminderItem[]> {
+  const pos = await MaterialPO.find({ orgId, status: { $in: ['approved', 'sent'] } })
+    .select('poNumber kind approvedAt createdAt vendorId lines.materialId').populate('vendorId', 'name').lean()
+
+  // Bulk-resolve lead times: gather line materialIds per collection, one query each, into id → days.
+  const idsByModel = new Map<any, Set<string>>()
+  for (const po of pos as any[]) {
+    const model = leadTimeModelForKind(po.kind)
+    if (!model) continue
+    if (!idsByModel.has(model)) idsByModel.set(model, new Set())
+    for (const l of (po.lines ?? [])) if (l.materialId) idsByModel.get(model)!.add(String(l.materialId))
+  }
+  const leadById = new Map<string, number>()
+  for (const [model, ids] of idsByModel) {
+    if (!ids.size) continue
+    const docs = await model.find({ _id: { $in: [...ids] } }).select('leadTimeDays').lean()
+    for (const d of docs as any[]) leadById.set(String(d._id), Number(d.leadTimeDays) || 0)
+  }
+
+  return (pos as any[]).map(po => {
+    const vendor = po.vendorId?.name ?? 'vendor'
+    const leadDays = Math.max(0, ...(po.lines ?? []).map((l: any) => leadById.get(String(l.materialId)) ?? 0))
+    const expected = new Date(new Date(po.approvedAt ?? po.createdAt).getTime() + leadDays * DAY)
+    return {
+      source: 'po_unreceived' as const,
+      refId: String(po._id),
+      title: `${KIND_LABEL[po.kind] ?? 'Purchase'} PO ${po.poNumber ?? ''} · ${vendor} · not received`,
+      sourceLabel: 'Purchase orders awaiting receipt',
+      ageDays: ageDaysIST(expected, now),   // whole days PAST expected delivery
+      responsibleUids: [],
+      responsibleRoles: ['inventory_manager'],
+    }
+  })
+}
+
+// A dispatched shipment whose GRN (delivery proof) hasn't been uploaded — status stays 'dispatched' until a
+// GRN moves it to reconciled/discrepancy. Owned by whoever dispatched it. Age runs from dispatch.
+async function challanNoGrnItems(orgId: string, now: Date): Promise<ReminderItem[]> {
+  const chs = await Challan.find({ orgId, status: 'dispatched' })
+    .select('challanNo clientName dispatchedBy createdBy dispatchedAt createdAt').lean()
+  return (chs as any[]).map(c => ({
+    source: 'challan_no_grn' as const,
+    refId: String(c._id),
+    title: `Challan ${c.challanNo || '—'} to ${c.clientName || 'client'} · GRN not uploaded`,
+    sourceLabel: 'Shipments awaiting delivery proof (GRN)',
+    ageDays: ageDaysIST(new Date(c.dispatchedAt ?? c.createdAt), now),
+    responsibleUids: [c.dispatchedBy ?? c.createdBy].filter(Boolean),
+    responsibleRoles: [],
+  }))
+}
+
+// Every outstanding item in one org that is at least one day old (day 0 gets no email).
+export async function collectReminderItems(orgId: string, now: Date = new Date()): Promise<ReminderItem[]> {
+  const [pos, challans] = await Promise.all([
+    poUnreceivedItems(orgId, now),
+    challanNoGrnItems(orgId, now),
+  ])
+  return [...pos, ...challans].filter(i => i.ageDays >= 1)
+}
+
+export interface ReminderDigest { to: string; subject: string; html: string; text: string; itemCount: number }
+
+// Group every item's recipients into one consolidated digest per email address. The responsible person sees
+// the escalation warning on each of their lines; a manager sees a "escalated to you" line for items that
+// have reached their tier.
+export async function buildReminderDigests(
+  orgId: string, orgName: string, items: ReminderItem[], _now: Date = new Date(),
+): Promise<ReminderDigest[]> {
+  const byEmail = new Map<string, DigestLine[]>()
+  for (const it of items) {
+    const recipients = await recipientsForAge(orgId, it.ageDays, it.responsibleUids, it.responsibleRoles)
+    const ownerNote = escalationNote(escalationStatus(it.ageDays))
+    for (const r of recipients) {
+      const line: DigestLine = {
+        title: it.title,
+        sourceLabel: it.sourceLabel,
+        ageDays: it.ageDays,
+        note: r.responsible ? ownerNote : `Escalated to you · ${it.ageDays} day${it.ageDays === 1 ? '' : 's'} overdue`,
+      }
+      if (!byEmail.has(r.email)) byEmail.set(r.email, [])
+      byEmail.get(r.email)!.push(line)
+    }
+  }
+  return [...byEmail].map(([to, lines]) => ({
+    to, itemCount: lines.length, ...renderReminderDigest(orgName, lines, APP_URL()),
+  }))
+}
+
+export interface ReminderSweepResult { orgId: string; items: number; digests: number; sent: number }
+
+// Sweep one org: find outstanding items, build per-person digests, send. Best-effort; a no-op without
+// RESEND_API_KEY (sendResendEmail short-circuits). Idempotent-per-day by scheduling (one run/day), matching
+// the finance digest — it holds no per-day "already sent" marker, so a manual double-run would re-send.
+export async function receiptReminderSweep(orgId: string, now: Date = new Date()): Promise<ReminderSweepResult> {
+  const org = await Organization.findOne({ slug: orgId }).select('name').lean() as any
+  const items = await collectReminderItems(orgId, now)
+  const digests = await buildReminderDigests(orgId, org?.name ?? orgId, items, now)
+  let sent = 0
+  for (const d of digests) {
+    if (await sendResendEmail([d.to], d.subject, d.html, d.text)) sent++
+  }
+  return { orgId, items: items.length, digests: digests.length, sent }
+}
+
+// Cron entry point: sweep every org.
+export async function runReceiptReminderSweepAllOrgs(now: Date = new Date()): Promise<ReminderSweepResult[]> {
+  const orgs = await Organization.find().select('slug').lean()
+  const out: ReminderSweepResult[] = []
+  for (const o of orgs) out.push(await receiptReminderSweep((o as any).slug, now))
+  return out
+}

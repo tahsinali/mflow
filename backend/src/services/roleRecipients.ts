@@ -20,3 +20,17 @@ export async function emailsForRoles(orgId: string, roles: string[]): Promise<st
   }
   return [...seen]
 }
+
+/** Distinct, lowercased emails for specific people (by Firebase uid). Companion to emailsForRoles,
+ *  for alerts addressed to the individual who owns a task rather than to a whole role. */
+export async function emailsForUids(orgId: string, uids: (string | undefined | null)[]): Promise<string[]> {
+  const clean = uids.filter((u): u is string => !!u)
+  if (!clean.length) return []
+  const users = await User.find({ orgId, firebaseUid: { $in: clean } }).select('email').lean()
+  const seen = new Set<string>()
+  for (const u of users as any[]) {
+    const e = String(u.email ?? '').trim().toLowerCase()
+    if (e && e.includes('@')) seen.add(e)
+  }
+  return [...seen]
+}
