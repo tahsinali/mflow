@@ -22,7 +22,8 @@ export interface LabTestRef {
   certificateNo: string
   testedAt: Date
   validUntil: Date
-  fileUrl: string
+  files: { url: string; name: string }[]
+  fileUrl: string    // = files[0].url — kept for readers that only want the primary document
   fileName: string
 }
 
@@ -38,15 +39,22 @@ export interface LabCoverage {
   contactEmail: string
 }
 
-const toRef = (d: any): LabTestRef => ({
-  id: String(d._id),
-  lab: d.lab,
-  certificateNo: d.certificateNo ?? '',
-  testedAt: d.testedAt,
-  validUntil: d.validUntil,
-  fileUrl: d.fileUrl,
-  fileName: d.fileName ?? '',
-})
+const toRef = (d: any): LabTestRef => {
+  // Prefer the multi-file list; fall back to the legacy single fileUrl for rows written before it.
+  const files: { url: string; name: string }[] = Array.isArray(d.files) && d.files.length
+    ? d.files.map((f: any) => ({ url: String(f?.url ?? ''), name: String(f?.name ?? '') })).filter((f: any) => f.url)
+    : d.fileUrl ? [{ url: String(d.fileUrl), name: String(d.fileName ?? '') }] : []
+  return {
+    id: String(d._id),
+    lab: d.lab,
+    certificateNo: d.certificateNo ?? '',
+    testedAt: d.testedAt,
+    validUntil: d.validUntil,
+    files,
+    fileUrl: files[0]?.url ?? d.fileUrl ?? '',
+    fileName: files[0]?.name ?? d.fileName ?? '',
+  }
+}
 
 /**
  * @param producedAt when the batch was made — the moment coverage is judged at. A report that has

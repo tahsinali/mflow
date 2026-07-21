@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Camera, Loader2, Send } from 'lucide-react'
+import { Loader2, Send } from 'lucide-react'
 import { apiPost, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import LocalPhotoPicker from '../photos/LocalPhotoPicker'
 import { uploadCompliancePhoto } from './photoUpload'
 import type { ComplianceType } from './types'
 
@@ -101,12 +102,9 @@ export default function IncidentPage() {
 
         <div>
           <span className={lbl}>Photos</span>
-          <label className="mt-1 flex items-center justify-center gap-2 border border-dashed border-gray-300 rounded-lg py-3 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
-            <Camera className="w-4 h-4" /> Take / attach photo
-            <input type="file" accept="image/*" capture="environment" multiple className="hidden"
-              onChange={e => setFiles(f => [...f, ...Array.from(e.target.files ?? [])].slice(0, 6))} />
-          </label>
-          {files.length > 0 && <div className="text-xs text-gray-500 mt-1">{files.length} attached</div>}
+          <div className="mt-1">
+            <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} />
+          </div>
         </div>
 
         {err && <div className="text-sm text-red-600">{err}</div>}

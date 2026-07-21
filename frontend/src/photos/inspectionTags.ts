@@ -8,7 +8,11 @@ export const INSPECTION_PHOTO_TAG_LABELS: Record<string, string> = {
   discoloured: 'Discoloured', bulkDensity: 'Bulk density', odour: 'Odour',
   sensory: 'Sensory', sample: 'Sample', other: 'Other',
 }
-export const MAX_INSPECTION_PHOTOS = 12
+// One cap for every photo/document upload surface in the app — grain inspection, raw-material QC,
+// compliance logs, incidents, PO goods receipts, lab reports. Kept in step with the backend's
+// MAX_PHOTOS in services/photos.ts.
+export const MAX_PHOTOS = 5
+export const MAX_INSPECTION_PHOTOS = MAX_PHOTOS
 
 export interface InspectionPhoto { url: string; tag: string }
 

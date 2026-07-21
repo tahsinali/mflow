@@ -1,5 +1,5 @@
 import { hasRole } from '../middleware/auth'
-import { isSafePhotoUrl } from './photos'
+import { isSafePhotoUrl, MAX_PHOTOS } from './photos'
 import type { Response } from 'express'
 
 export type ComplianceType = 'maintenance' | 'hygiene' | 'pest'
@@ -166,7 +166,7 @@ export function pickPhotos(raw: any, uid: string): { url: string; by: string }[]
   return raw
     .map(p => (typeof p === 'string' ? p : p?.url))
     .filter(isSafePhotoUrl)
-    .slice(0, 6)
+    .slice(0, MAX_PHOTOS)
     .map((url: string) => ({ url, by: uid }))
 }
 

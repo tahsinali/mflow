@@ -42,6 +42,42 @@ test('a non-storage URL is refused — a report link must not become an SSRF vec
   expect((await upload({ fileUrl: 'https://evil.example.com/x.pdf' })).body.error).toBe('report_file_required')
 })
 
+test('a report can carry several documents; files[] is stored and files[0] mirrors fileUrl', async () => {
+  const res = await upload({
+    fileUrl: undefined, fileName: undefined,
+    files: [
+      { url: 'https://storage.googleapis.com/cert.pdf', name: 'cert.pdf' },
+      { url: 'https://storage.googleapis.com/annex.pdf', name: 'annex.pdf' },
+    ],
+  })
+  const t = res.body.test
+  expect(t.files.map((f: any) => f.name)).toEqual(['cert.pdf', 'annex.pdf'])
+  expect(t.fileUrl).toBe('https://storage.googleapis.com/cert.pdf')   // primary mirrored for legacy readers
+  expect(t.fileName).toBe('cert.pdf')
+})
+
+test('report files are deduped, unsafe URLs dropped, and the list is capped', async () => {
+  const many = Array.from({ length: 9 }, (_, i) => ({ url: `https://storage.googleapis.com/f${i}.pdf`, name: `f${i}` }))
+  const res = await upload({
+    fileUrl: undefined,
+    files: [
+      { url: 'https://storage.googleapis.com/dup.pdf', name: 'a' },
+      { url: 'https://storage.googleapis.com/dup.pdf', name: 'b' },   // same URL — dropped
+      { url: 'https://evil.example.com/x.pdf', name: 'bad' },         // off-host — dropped
+      ...many,
+    ],
+  })
+  const urls: string[] = res.body.test.files.map((f: any) => f.url)
+  expect(new Set(urls).size).toBe(urls.length)                        // no dupes
+  expect(urls).not.toContain('https://evil.example.com/x.pdf')        // no SSRF host
+  expect(urls.length).toBeLessThanOrEqual(5)                          // MAX_PHOTOS
+})
+
+test('a report whose files are all unsafe is refused', async () => {
+  expect((await upload({ fileUrl: undefined, files: [{ url: 'https://evil.example.com/x.pdf' }] })).body.error)
+    .toBe('report_file_required')
+})
+
 test('a batch made inside the window is covered', async () => {
   await upload()
   const c = await labCoverageForBatch(orgId, 'sharbati', at('2026-07-14'))

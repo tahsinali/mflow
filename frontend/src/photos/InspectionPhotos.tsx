@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import CameraCapture from './CameraCapture'
+import { deletePhoto } from './deletePhoto'
 import { tagLabel, MAX_INSPECTION_PHOTOS, type InspectionPhoto } from './inspectionTags'
 
 // Tagged photo evidence for grain inspections. Each reading gets its own compact capture control
@@ -84,7 +85,10 @@ export function InspectionPhotoGallery(
                 </a>
                 {onChange && !disabled && (
                   <button type="button" aria-label={`Remove ${tagLabel(tag)} photo`}
-                    onClick={() => onChange(photos.filter(x => x.url !== p.url))}
+                    // These photos upload as they're captured, so a removal must also drop the bytes
+                    // from Storage — not just the URL from the form. Fire-and-forget: the form updates
+                    // immediately; a failed delete leaves an orphan, never a stuck reference.
+                    onClick={() => { void deletePhoto(p.url); onChange(photos.filter(x => x.url !== p.url)) }}
                     className="absolute -right-1.5 -top-1.5 size-5 rounded-full bg-gray-700 text-[11px] leading-none text-white">×</button>
                 )}
               </span>
