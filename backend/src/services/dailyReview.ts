@@ -7,6 +7,7 @@ import { computeIntermediateStock } from './intermediateStockDb'
 import AccountEntry from '../models/AccountEntry'
 import Organization from '../models/Organization'
 import { financeSnapshot } from './financeDigest'
+import { complianceSummary } from './complianceDashboard'
 
 export interface ThroughputTile {
   stage: 'milled' | 'sieved' | 'batch_coded' | 'labeled' | 'packed' | 'dispatched'
@@ -54,6 +55,11 @@ export interface CashTile {
   in7: number; out7: number; net7: number; overdueIn: number
   projectedBalance: number | null
 }
+// Compliance standup tile. NOT bundled under the value gate — nothing here is ₹, and a supervisor
+// doing the standup needs it as much as the plant manager does.
+export interface ComplianceTile {
+  notDone: number; awaiting: number; awaitingStale: number; failed: number; incidents: number
+}
 export interface DailyReviewPayload {
   date: string
   production: { throughput24h: ThroughputTile[]; orders: OrderCard[]; allOpenByProduct: ProductRollup[] }
@@ -62,6 +68,7 @@ export interface DailyReviewPayload {
   risks: RiskSection
   value?: { currency: 'INR' }
   cash?: CashTile
+  compliance?: ComplianceTile
 }
 
 export async function computeDailyReview(
@@ -84,6 +91,13 @@ export async function computeDailyReview(
   payload.production.orders = await computeOrders(orgId, now)
   payload.production.allOpenByProduct = await computeProductFill(orgId)
   payload.outcome7d = await computeOutcome7d(orgId, now)
+  // Trailing-24h window to match the throughput tiles above, so "compliance" reads as "since
+  // yesterday's standup" like everything else on this page.
+  const cw = await complianceSummary(orgId, new Date(now.getTime() - 24 * 3600 * 1000), new Date(now.getTime() + 3600 * 1000))
+  payload.compliance = {
+    notDone: cw.notDone, awaiting: cw.awaiting, awaitingStale: cw.awaitingStale,
+    failed: cw.failed, incidents: cw.incidents.total,
+  }
   if (opts.includeValue) {
     payload.value = { currency: 'INR' }
     payload.cash = await computeCashTile(orgId, now)

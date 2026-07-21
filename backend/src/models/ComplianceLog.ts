@@ -47,13 +47,44 @@ const ComplianceLogSchema = new mongoose.Schema({
   checklist: { type: [ChecklistItemSchema], default: [] },
   answers: { type: [AnswerSchema], default: [] },
   photos: { type: [PhotoSchema], default: [] },
+  // ── verification ────────────────────────────────────────────────────────────
+  // Snapshotted from the schedule at creation so later edits to the schedule never change whether a
+  // past entry needed sign-off. `verifyRole` is resolved from the PERFORMER's role via the ladder,
+  // which is why incidents (no schedule) route the same way.
+  requiresVerify: { type: Boolean, default: false },
+  verifyState: {
+    type: String,
+    enum: ['not_required', 'awaiting', 'passed', 'failed'],
+    default: 'not_required',
+  },
+  verifyRole: { type: String, default: '' },
+  failReason: { type: String, default: '' },
+  // A rework entry points back at the log it is redoing. The failed log is never edited or deleted —
+  // it stays in the register as the audit trail. `attempt` is 1 for an original, 2+ for rework.
+  reworkOfLogId: { type: mongoose.Schema.Types.ObjectId, ref: 'ComplianceLog' },
+  attempt: { type: Number, default: 1 },
   verifiedBy: { type: String },
   verifiedByName: { type: String },
   verifiedAt: { type: Date },
+  // ── incidents ───────────────────────────────────────────────────────────────
+  // A report, not a work request: something a worker noticed outside their scheduled work. No
+  // assignee and no due date by design — a manager turns it into a PO or a schedule if it needs
+  // doing. Reuses `type` (maintenance = needs repair, hygiene = spill, pest = sighting) and `notes`.
+  isIncident: { type: Boolean, default: false },
+  incident: {
+    urgency: { type: String, enum: ['note', 'attention', 'stop_work', ''], default: '' },
+    location: { type: String, default: '' },
+  },
   isTest: { type: Boolean, default: false },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 
 ComplianceLogSchema.index({ orgId: 1, type: 1, performedAt: -1 })
+ComplianceLogSchema.index({ orgId: 1, verifyState: 1, verifyRole: 1 })
+ComplianceLogSchema.index({ orgId: 1, performedBy: 1, verifyState: 1 })
+// A failed log is never mutated, so `verifyState: 'failed'` alone can't tell whether it has already
+// been redone. Unique+sparse makes "at most one successor per failed log" a DB-level guarantee, not
+// just a pre-check race window.
+ComplianceLogSchema.index({ reworkOfLogId: 1 }, { unique: true, sparse: true })
 
 export default mongoose.model('ComplianceLog', ComplianceLogSchema)

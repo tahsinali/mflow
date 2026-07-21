@@ -9,11 +9,13 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { emitFlag } from '../services/flags'
 import {
   advanceDue, istStartOfToday, isPlantManager, stripCost, pickDetails, pickPhotos, personalNextDue,
-  pickLabelList, pickChecklistState, pickAnswerState,
+  pickLabelList, pickChecklistState, pickAnswerState, pickIncident,
   COMPLIANCE_TYPES, FREQUENCIES, type ComplianceType,
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
+import { verifierRoleFor, myReworkItems, myIncidents } from '../services/complianceVerify'
+import { complianceSummary, attentionRows, byPerson } from '../services/complianceDashboard'
 
 // Facility-compliance logs (Maintenance & Repair, Hygiene, Pest Control). One engine, three log
 // types. Personal "My Compliance" is open to every authenticated user (they only ever see items
@@ -77,10 +79,85 @@ router.get('/mine', requireAuth, async (_req, res) => {
     }
     const byDue = (a: any, b: any) => +new Date(a.nextDueAt) - +new Date(b.nextDueAt)
     overdue.sort(byDue); today.sort(byDue)
-    res.json({ overdue, today, upcoming: [] })
+
+    // Rework and awaiting are per-person, derived from my own logs — not from schedule due dates.
+    const rework = await myReworkItems(orgId, uid)
+
+    // Tell the worker WHO will check their work before they record it. Resolved here rather than in
+    // the browser because the ladder is server-side truth and must not be duplicated client-side.
+    const myVerifier = verifierRoleFor(roles)
+
+    // The redo form must be identical to the original: checklist, questions and requiresVerify all
+    // live on the schedule, not the failed log. One batched lookup (not per-item) attaches the parent
+    // schedule to each rework entry so the frontend can render it and post scheduleId on redo.
+    const reworkScheduleIds = [...new Set(rework.map((r: any) => String(r.scheduleId)).filter(Boolean))]
+    const reworkSchedules = reworkScheduleIds.length
+      ? await ComplianceSchedule.find({ _id: { $in: reworkScheduleIds }, orgId })
+          .select('title target type checklist questions requiresVerify').lean()
+      : []
+    const scheduleById = new Map(reworkSchedules.map((s: any) => [String(s._id), s]))
+    // Schedule may since have been deleted (deactivated ones are still found — no `active` filter
+    // here). Degrade to no-schedule rather than dropping the rework item or crashing the endpoint.
+    const reworkWithSchedule = rework.map((r: any) => {
+      const s = scheduleById.get(String(r.scheduleId))
+      return {
+        ...r,
+        schedule: s ? { ...s, verifyRoleHint: s.requiresVerify ? myVerifier : '' } : null,
+      }
+    })
+
+    const awaiting = await ComplianceLog.find({ orgId, performedBy: uid, verifyState: 'awaiting' })
+      .select('type target performedAt verifyRole attempt').sort({ performedAt: -1 }).limit(20).lean()
+
+    // Incidents never produce rework (see myReworkItems) — this is the reporter's ONLY window onto
+    // what happened to something they reported, including a fail, so it never just vanishes.
+    const incidents = await myIncidents(orgId, uid)
+
+    const withHint = (arr: any[]) => arr.map(s => ({ ...s, verifyRoleHint: s.requiresVerify ? myVerifier : '' }))
+
+    res.json({ overdue: withHint(overdue), today: withHint(today), rework: reworkWithSchedule, awaiting, incidents, upcoming: [] })
   } catch (err) {
     console.error('[compliance mine]', err)
     res.status(400).json({ error: 'compliance_mine_failed' })
+  }
+})
+
+// Nav badge counts. Deliberately cheap and deliberately narrow: rework I owe, and work waiting on
+// my role to verify. Routine due-today work is NOT counted — a permanently-lit badge means nothing.
+router.get('/badge', requireAuth, async (_req, res) => {
+  try {
+    const orgId = res.locals.orgId
+    const roles = (res.locals.roles as string[]) ?? []
+    const rework = (await myReworkItems(orgId, res.locals.uid)).length
+    const toVerify = roles.length
+      ? await ComplianceLog.countDocuments({
+          orgId, verifyState: 'awaiting', verifyRole: { $in: roles },
+          performedBy: { $ne: res.locals.uid },   // never count my own work
+        })
+      : 0
+    res.json({ rework, toVerify })
+  } catch (err) {
+    console.error('[compliance badge]', err)
+    res.status(400).json({ error: 'compliance_badge_failed' })
+  }
+})
+
+// The verify queue. Open to any authenticated user — what you see is scoped by the roles you hold,
+// so a packer legitimately gets an empty list rather than a 403.
+router.get('/to-verify', requireAuth, async (_req, res) => {
+  try {
+    const roles = (res.locals.roles as string[]) ?? []
+    if (!roles.length) return res.json({ items: [] })
+    const items = await ComplianceLog.find({
+      orgId: res.locals.orgId,
+      verifyState: 'awaiting',
+      verifyRole: { $in: roles },
+      performedBy: { $ne: res.locals.uid },
+    }).sort({ performedAt: 1 }).limit(100).lean()
+    res.json({ items: items.map(i => serializeLog(i, isPlantManager(res))) })
+  } catch (err) {
+    console.error('[compliance to-verify]', err)
+    res.status(400).json({ error: 'compliance_to_verify_failed' })
   }
 })
 
@@ -112,6 +189,29 @@ router.get('/equipment', requireAuth, async (_req, res) => {
   } catch (err) {
     console.error('[compliance equipment]', err)
     res.status(400).json({ error: 'compliance_equipment_failed' })
+  }
+})
+
+// Manager dashboard. Windowed like Daily Review so the date control is learned once. ₹ is NOT
+// included here — maintenance cost is plant-manager-only everywhere else and would need gating.
+router.get('/dashboard', requireAuth, async (req, res) => {
+  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const now = new Date()
+    // Bounded to 90 days — an unbounded `days` would let a caller force an arbitrarily large scan.
+    const days = Math.min(90, Math.max(1, Number(req.query.days) || 7))
+    const to = new Date(now.getTime() + 24 * 3600 * 1000)
+    const from = new Date(now.getTime() - days * 24 * 3600 * 1000)
+    const [summary, attention, people] = await Promise.all([
+      complianceSummary(orgId, from, to),
+      attentionRows(orgId, now),
+      byPerson(orgId, from, to),
+    ])
+    res.json({ days, summary, attention, people })
+  } catch (err) {
+    console.error('[compliance dashboard]', err)
+    res.status(400).json({ error: 'compliance_dashboard_failed' })
   }
 })
 
@@ -228,6 +328,29 @@ router.get('/logs', requireAuth, async (req, res) => {
   }
 })
 
+// SECURITY: the fields a schedule or managerial ad-hoc entry may set that an incident report must
+// never carry — ₹ cost (inside `details`), vendor/equipment references, who did external work, and
+// where it happened (`target`, which for an incident must come from the allowlisted `incident.location`
+// alone — never a fallback to raw `b.target`). The incident branch returns FIRST and unconditionally,
+// before touching `b` at all, so it can never be widened by accident: adding a new privileged field
+// means adding a new read here, in the non-incident return, and whoever does that has to look at the
+// incident return sitting right above it and decide whether it belongs there too. This is the only
+// place these five fields are ever assigned onto a log.
+function privilegedFields(isIncident: boolean, schedule: any, type: ComplianceType, b: any, incident: { location: string } | null) {
+  if (isIncident) {
+    // incident.location is already trimmed/capped by pickIncident — an empty location is a deliberate
+    // empty target, not licence to fall through to attacker-controlled `b.target`.
+    return { details: {}, externalPerformer: '', equipmentId: undefined, vendorId: undefined, target: incident?.location ?? '' }
+  }
+  return {
+    details: pickDetails(type, b.details),
+    externalPerformer: typeof b.externalPerformer === 'string' ? b.externalPerformer.trim().slice(0, 120) : '',
+    equipmentId: schedule?.get('equipmentId') || (mongoose.isValidObjectId(b.equipmentId) ? b.equipmentId : undefined),
+    vendorId: schedule?.get('vendorId') || (mongoose.isValidObjectId(b.vendorId) ? b.vendorId : undefined),
+    target: (schedule?.get('target') || (typeof b.target === 'string' ? b.target.trim().slice(0, 160) : '')) as string,
+  }
+}
+
 // Record an entry. Completing a scheduled item advances its next-due date. Ad-hoc entries (no
 // scheduleId — a reactive repair, a pest sighting) are allowed too. A worker may only log against a
 // schedule assigned to them; managers may log anything (incl. ad-hoc / on behalf).
@@ -238,18 +361,51 @@ router.post('/logs', requireAuth, async (req, res) => {
     if (!isType(b.type)) return res.status(400).json({ error: 'invalid_value' })
     const type = b.type as ComplianceType
 
+    // Rework: a new attempt at work that failed. The parent must be MY failed log — a worker cannot
+    // attach their entry to someone else's failure, or re-open something already redone. Resolved
+    // FIRST, ahead of the schedule/incident/ad-hoc branch below, because naming my own failed log as
+    // the parent IS the authority to redo it (reworkAuthorizes) — see there for why.
+    let reworkParent: any = null
+    if (b.reworkOfLogId) {
+      if (!mongoose.isValidObjectId(b.reworkOfLogId)) return res.status(400).json({ error: 'invalid_value' })
+      reworkParent = await ComplianceLog.findOne({
+        // isIncident excluded: an incident is a report, never a work item to redo (myReworkItems
+        // never offers one, so a request naming one as parent is not a legitimate redo).
+        _id: b.reworkOfLogId, orgId, performedBy: res.locals.uid, verifyState: 'failed', isIncident: { $ne: true },
+      }).select('attempt').lean()
+      if (!reworkParent) return res.status(404).json({ error: 'not_found' })
+      // The failed log is never mutated, so `verifyState: 'failed'` stays true even after it has
+      // been redone — check for an existing successor explicitly (belt); the unique sparse index
+      // on reworkOfLogId is the DB-level guarantee (braces) against a genuine concurrent double-redo.
+      if (await ComplianceLog.exists({ orgId, reworkOfLogId: b.reworkOfLogId })) {
+        return res.status(409).json({ error: 'already_redone' })
+      }
+    }
+    // A verified parent failure authorises its own redo, full stop — do NOT also re-derive authority
+    // from current schedule/role ownership below. Otherwise a worker whose role changes (or is
+    // removed) between recording and redoing gets permanently 403'd on a legitimate rework: the
+    // schedule no longer "owns" them, but they still own the failure they are redoing.
+    const reworkAuthorizes = !!reworkParent
+
     let schedule: any = null
+    let incident: { urgency: string; location: string } | null = null
     if (b.scheduleId) {
       if (!mongoose.isValidObjectId(b.scheduleId)) return res.status(400).json({ error: 'invalid_value' })
       schedule = await ComplianceSchedule.findOne({ _id: b.scheduleId, orgId })
       if (!schedule) return res.status(404).json({ error: 'not_found' })
-      // I may log against it if it's mine, OR it fans out to a role I hold.
+      // I may log against it if it's mine, OR it fans out to a role I hold, OR I'm redoing my own
+      // failed attempt at it (reworkAuthorizes — see above).
       const assignedRole = schedule.get('assignedRole')
       const roles = (res.locals.roles as string[]) ?? []
       const owns = schedule.get('assignedTo') === res.locals.uid || (assignedRole && roles.includes(assignedRole))
-      if (!owns && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
-    } else if (!canManage(res)) {
-      // Ad-hoc entries (no schedule) are a managerial action.
+      if (!owns && !canManage(res) && !reworkAuthorizes) return res.status(403).json({ error: 'forbidden' })
+    } else if (b.isIncident) {
+      // An incident is a REPORT, open to every role: the person who spots a problem is usually not
+      // the person authorised to log managerial work.
+      incident = pickIncident(b.incident)
+      if (!incident) return res.status(400).json({ error: 'invalid_value' })
+    } else if (!canManage(res) && !reworkAuthorizes) {
+      // A non-incident entry with no schedule is a managerial ad-hoc action.
       return res.status(403).json({ error: 'forbidden' })
     }
 
@@ -259,23 +415,58 @@ router.post('/logs', requireAuth, async (req, res) => {
     const doc: any = {
       orgId, type,
       scheduleId: schedule?._id,
-      target: (schedule?.get('target') || (typeof b.target === 'string' ? b.target.trim().slice(0, 160) : '')) as string,
-      equipmentId: schedule?.get('equipmentId') || (mongoose.isValidObjectId(b.equipmentId) ? b.equipmentId : undefined),
-      vendorId: schedule?.get('vendorId') || (mongoose.isValidObjectId(b.vendorId) ? b.vendorId : undefined),
+      isIncident: !!incident,
+      incident: incident ?? undefined,
       performedAt,
       performedBy: res.locals.uid,
       performedByName: res.locals.displayName || '',
-      externalPerformer: typeof b.externalPerformer === 'string' ? b.externalPerformer.trim().slice(0, 120) : '',
-      result: b.result === 'fail' ? 'fail' : 'ok',
+      // `result` is deprecated — the worker no longer grades their own work. The verifier's decision
+      // lives in verifyState. Kept at 'ok' so historical readers of this field don't see a regression.
+      result: 'ok',
       notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 1000) : '',
-      details: pickDetails(type, b.details),
       // Labels come from the schedule, never the request — the client only chooses what was ticked.
       checklist: pickChecklistState(schedule?.get('checklist') ?? [], b.checklist),
       answers: pickAnswerState(schedule?.get('questions') ?? [], b.answers),
       photos: pickPhotos(b.photos, res.locals.uid),
       createdBy: res.locals.uid,
+      ...privilegedFields(!!incident, schedule, type, b, incident),
     }
-    const log = await ComplianceLog.create(doc)
+    // Verification is opt-in per schedule. The verifying role comes from the PERFORMER's roles via
+    // the ladder — never from the request. If the ladder terminates (plant manager), the entry is
+    // simply complete: there is nobody to escalate to.
+    const performerRoles = (res.locals.roles as string[]) ?? []
+    // Incidents always route via the ladder — there is no schedule to read requiresVerify from.
+    const requiresVerify = incident ? true : !!schedule?.get('requiresVerify')
+    const verifyRole = requiresVerify ? verifierRoleFor(performerRoles) : ''
+    doc.requiresVerify = requiresVerify
+    doc.verifyRole = verifyRole
+    doc.verifyState = verifyRole ? 'awaiting' : 'not_required'
+
+    // reworkParent was already resolved (and existence/already-redone checked) above, before the
+    // ownership branch — reuse it rather than re-querying.
+    const attempt = reworkParent ? (Number(reworkParent.attempt) || 1) + 1 : 1
+    if (reworkParent) doc.reworkOfLogId = b.reworkOfLogId
+    doc.attempt = attempt
+    let log
+    try {
+      log = await ComplianceLog.create(doc)
+    } catch (e: any) {
+      // Belt-and-braces: a genuinely concurrent second redo can slip past the pre-check above and hit
+      // the unique index instead — same user-facing outcome, just decided by the database this time.
+      if (e?.code === 11000) return res.status(409).json({ error: 'already_redone' })
+      throw e
+    }
+
+    // Stop-work cannot wait for the nightly sweep — that is the entire meaning of the level.
+    if (incident?.urgency === 'stop_work') {
+      await emitFlag({
+        orgId, type: 'compliance_incident', source: 'compliance', severity: 'critical',
+        audience: MGR,
+        message: `STOP WORK — ${incident.location || type} reported by ${res.locals.displayName || 'a worker'}: ${doc.notes || 'no detail given'}`,
+        payload: { logId: String(log._id), type, urgency: incident.urgency },
+        createdBy: res.locals.uid,
+      })
+    }
 
     // Advance the schedule so the next occurrence is queued — but ONLY for individually-assigned
     // schedules. Role schedules have no shared due state (each worker's next-due comes from their own
@@ -286,15 +477,6 @@ router.post('/logs', requireAuth, async (req, res) => {
       await schedule.save()
     }
 
-    // A failed check is worth surfacing to managers immediately.
-    if (doc.result === 'fail') {
-      await emitFlag({
-        orgId, type: 'compliance_fail', source: 'compliance', severity: 'warning',
-        audience: MGR, createdBy: res.locals.uid,
-        message: `${type} check recorded a FAIL: ${doc.target || doc.notes || 'see log'}.`,
-        payload: { logId: String(log._id), type },
-      })
-    }
     res.json({ id: log._id })
   } catch (err) {
     console.error('[compliance log create]', err)
@@ -302,15 +484,49 @@ router.post('/logs', requireAuth, async (req, res) => {
   }
 })
 
-// Second-person sign-off (for schedules flagged requiresVerify). Managerial only.
+// Second-person sign-off. The entry names the role that must act (resolved from the performer via
+// the ladder at creation), so authority is checked against THAT role — not a generic manager tier.
+// Self-verification is refused no matter how senior the caller: it defeats the entire control.
 router.post('/logs/:id/verify', requireAuth, async (req, res) => {
-  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
   try {
-    const r = await ComplianceLog.findOneAndUpdate(
-      { _id: req.params.id, orgId: res.locals.orgId, verifiedAt: { $exists: false } },
-      { verifiedBy: res.locals.uid, verifiedByName: res.locals.displayName || '', verifiedAt: new Date() },
+    const decision = req.body?.decision
+    if (decision !== 'pass' && decision !== 'fail') return res.status(400).json({ error: 'invalid_value' })
+    // A failure is an instruction to redo work. Without a reason the worker cannot act on it.
+    const failReason = typeof req.body?.failReason === 'string' ? req.body.failReason.trim().slice(0, 1000) : ''
+    if (decision === 'fail' && !failReason) return res.status(400).json({ error: 'fail_reason_required' })
+
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+    const log = await ComplianceLog.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+      .select('performedBy verifyState verifyRole').lean()
+    if (!log) return res.status(404).json({ error: 'not_found' })
+    if ((log as any).verifyState !== 'awaiting') return res.status(409).json({ error: 'already_decided' })
+    if ((log as any).performedBy === res.locals.uid) return res.status(403).json({ error: 'cannot_verify_own_work' })
+    if (!hasRole(res, (log as any).verifyRole)) return res.status(403).json({ error: 'forbidden' })
+
+    // Conditional update = the fan-out race is decided by the database, not by read-then-write.
+    const updated = await ComplianceLog.findOneAndUpdate(
+      { _id: req.params.id, orgId: res.locals.orgId, verifyState: 'awaiting' },
+      {
+        verifyState: decision === 'pass' ? 'passed' : 'failed',
+        failReason: decision === 'fail' ? failReason : '',
+        verifiedBy: res.locals.uid,
+        verifiedByName: res.locals.displayName || '',
+        verifiedAt: new Date(),
+      },
+      { new: true },
     )
-    if (!r) return res.status(404).json({ error: 'not_found' })
+    if (!updated) return res.status(409).json({ error: 'already_decided' })
+
+    // A failure is a live quality signal, not a nightly digest item.
+    if (decision === 'fail') {
+      await emitFlag({
+        orgId: res.locals.orgId, type: 'compliance_fail', source: 'compliance', severity: 'warning',
+        audience: MGR,
+        message: `${updated.get('target') || 'Compliance work'} failed verification — ${failReason}`,
+        payload: { logId: String(updated._id), performedBy: updated.get('performedBy'), attempt: updated.get('attempt') },
+        createdBy: res.locals.uid,
+      })
+    }
     res.json({ ok: true })
   } catch (err) {
     console.error('[compliance verify]', err)

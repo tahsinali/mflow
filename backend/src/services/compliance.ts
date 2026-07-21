@@ -129,3 +129,16 @@ export function pickPhotos(raw: any, uid: string): { url: string; by: string }[]
     .slice(0, 6)
     .map((url: string) => ({ url, by: uid }))
 }
+
+export const INCIDENT_URGENCIES = ['note', 'attention', 'stop_work'] as const
+
+// Incident payload allowlist. Returns null when the shape is invalid so the route can 400 rather
+// than silently storing an empty incident that nobody can triage.
+export function pickIncident(raw: any): { urgency: string; location: string } | null {
+  const urgency = raw?.urgency
+  if (!(INCIDENT_URGENCIES as readonly string[]).includes(urgency)) return null
+  return {
+    urgency,
+    location: typeof raw?.location === 'string' ? raw.location.trim().slice(0, 160) : '',
+  }
+}

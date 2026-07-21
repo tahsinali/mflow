@@ -31,6 +31,8 @@ import {
   SprayCan,
   Bug,
   CalendarClock,
+  BadgeCheck,
+  AlertOctagon,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -43,6 +45,7 @@ export interface NavItem {
   path: string
   icon: LucideIcon
   roles: Role[]
+  badgeKey?: 'rework' | 'toVerify'
 }
 
 // A group: an expandable parent (one level of nesting) holding leaf children.
@@ -82,6 +85,8 @@ const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager'
 // Compliance registers + schedule setup: managers + supervisor + quality manager (workers use the
 // personal "My Compliance" view only, which is open to ALL_ROLES).
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
+// Roles that can appear as a verifier in the ladder (services/complianceVerify.ts LADDER values).
+const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -183,8 +188,11 @@ export const NAV: NavSectionDef[] = [
     section: 'Compliance',
     entries: [
       // Personal due list — open to EVERY role; a worker only ever sees the items assigned to them.
-      { label: 'My Compliance', path: '/compliance', icon: ClipboardCheck, roles: ALL_ROLES },
+      { label: 'My Compliance', path: '/compliance', icon: ClipboardCheck, roles: ALL_ROLES, badgeKey: 'rework' },
+      { label: 'Report an Incident', path: '/compliance/incident', icon: AlertOctagon, roles: ALL_ROLES },
+      { label: 'To Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toVerify' },
       // Registers + schedule setup are managerial (managers + supervisor + quality manager).
+      { label: 'Compliance Dashboard', path: '/compliance/dashboard', icon: LayoutDashboard, roles: COMPLIANCE_MGR },
       { label: 'Maintenance & Repair', path: '/compliance/maintenance', icon: Wrench, roles: COMPLIANCE_MGR },
       { label: 'Hygiene', path: '/compliance/hygiene', icon: SprayCan, roles: COMPLIANCE_MGR },
       { label: 'Pest Control', path: '/compliance/pest', icon: Bug, roles: COMPLIANCE_MGR },
