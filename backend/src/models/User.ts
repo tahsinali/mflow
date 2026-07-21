@@ -3,7 +3,11 @@ import mongoose from 'mongoose'
 const UserSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   firebaseUid: { type: String, required: true, unique: true },
-  email: { type: String, required: true },
+  email: { type: String, required: true },              // Firebase login identity (may be a shared/role inbox)
+  // Where system notifications for this person actually go (escalations, digests). The login `email`
+  // can be a shared alias like miller@… that nobody reads; notifyEmail is the real reachable address.
+  // Optional — recipient resolution falls back to `email` when it's unset. See services/email.ts.
+  notifyEmail: { type: String },
   displayName: { type: String, required: true },
   roles: {
     type: [String],

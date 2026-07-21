@@ -6,7 +6,7 @@ import MaterialPO from '../models/MaterialPO'
 import { assignLotId } from './shortId'
 import { applyReceipt } from './materials'
 import { lotStatusFromQc, computeRemainingByLot } from './rawStock'
-import { MAX_INSPECTION_PHOTOS, type InspectionPhoto } from './photos'
+import { MAX_INSPECTION_PHOTOS, MAX_LAB_REPORTS, type InspectionPhoto, type LabReport } from './photos'
 
 export interface InwardingInput {
   orgId: string; createdBy: string; rawMaterialId: string; qtyReceived: number
@@ -95,6 +95,7 @@ export async function closeLot(opts: { orgId: string; lotDocId: string; closedRe
 export async function disposeQuarantine(opts: {
   orgId: string; lotDocId: string; decision: 'release' | 'reject'; by: string; byName?: string
   qc?: { moisture?: number; foreignMatter?: number; notes?: string; photos?: InspectionPhoto[] }
+  labReports?: LabReport[]
 }): Promise<void> {
   const lot = await GrainLot.findOne({ _id: opts.lotDocId, orgId: opts.orgId })
   if (!lot) throw new Error('lot_not_found')
@@ -117,6 +118,14 @@ export async function disposeQuarantine(opts: {
   }
   lot.set('qc', qc)
   lot.markModified('qc')
+
+  // Lab reports are additive evidence, like inspection photos — a re-inspection appends rather than
+  // replacing what a prior inspector attached. Capped, oldest kept.
+  if (opts.labReports?.length) {
+    const prev = (lot.get('labReports') as LabReport[] | undefined) ?? []
+    lot.set('labReports', [...prev, ...opts.labReports].slice(0, MAX_LAB_REPORTS))
+  }
+
   lot.set('inspectedBy', opts.by)
   if (opts.byName) lot.set('inspectedByName', opts.byName)
   lot.set('inspectedAt', new Date())

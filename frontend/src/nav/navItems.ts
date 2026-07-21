@@ -99,7 +99,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: ['plant_manager', 'ops_manager'] },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
       { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
-      { label: 'Live Alarms', path: '/flags', icon: AlertTriangle, roles: MGRS },
+      { label: 'Live Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
     ],
   },
   {
@@ -178,6 +178,7 @@ export const NAV: NavSectionDef[] = [
     section: 'Quality',
     entries: [
       { label: 'Quality Dashboard', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
+      { label: 'Incoming Inspection', path: '/quality/inspection', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'inventory_manager'] },
       { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
       { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
       { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },

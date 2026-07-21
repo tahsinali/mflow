@@ -7,11 +7,14 @@ export interface RawMaterialStock {
   parLevel: number; amberThreshold: number; redThreshold: number
 }
 export type LotStatus = 'open' | 'exhausted' | 'closed' | 'quarantined'
+export interface LabReport { url: string; name?: string }
 export interface GrainLot {
   _id: string; lotId: string; materialName: string; varietyKey?: string | null; rawMaterialId: string
+  category?: string        // 'grain' | 'additive' | 'other' — grain vs intermediate goods
   qtyReceived: number; remaining: number; status: LotStatus
-  supplierBatchRef?: string
+  supplierBatchRef?: string; vendorName?: string | null
   qc?: { moisture?: number; foreignMatter?: number; result: 'pass' | 'hold'; photos?: { url: string; tag?: string }[] }
+  labReports?: LabReport[]
   receivedAt?: string; closedReason?: string
   inspectedByName?: string; inspectedAt?: string
 }
@@ -43,8 +46,9 @@ export const adjustMaterial = (materialId: string, delta: number, reason: string
 export const disposeQuarantine = (
   id: string, decision: 'release' | 'reject',
   qc?: { moisture?: number; foreignMatter?: number; notes?: string; photos?: { url: string; tag: string }[] },
+  labReports?: LabReport[],
 ) =>
-  apiPost(`/raw-materials/lots/${id}/quarantine`, { decision, qc })
+  apiPost(`/raw-materials/lots/${id}/quarantine`, { decision, qc, labReports })
 
 export interface InvoiceLine {
   description: string; qty: number; unit: string; unitCost: number | null; hsn?: string; gstRate: number | null; batchRef?: string | null

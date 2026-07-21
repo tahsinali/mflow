@@ -10,6 +10,8 @@ const router = Router()
 const validRoles = (roles: unknown): roles is string[] =>
   Array.isArray(roles) && roles.length > 0 && roles.every(r => typeof r === 'string' && ROLES.includes(r as any))
 
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
 // Guardrails (pure, exported for tests): a caller may not strip plant_manager
 // from their OWN account, nor deactivate themselves.
 export const canEditOwnRoles = (isSelf: boolean, nextRoles: string[]): boolean =>
@@ -29,7 +31,8 @@ router.get('/', requireAuth, async (_req, res) => {
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const users = await User.find({ orgId: res.locals.orgId }).sort({ displayName: 1 })
   res.json(users.map(u => ({
-    id: String(u._id), email: u.get('email'), displayName: u.get('displayName'),
+    id: String(u._id), email: u.get('email'), notifyEmail: u.get('notifyEmail') ?? '',
+    displayName: u.get('displayName'),
     roles: u.get('roles') ?? [], skills: u.get('skills') ?? [], isActive: u.get('isActive') !== false,
   })))
 })
@@ -86,6 +89,26 @@ router.patch('/:id/skills', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[users PATCH skills]', err)
     res.status(400).json({ error: 'skills_update_failed' })
+  }
+})
+
+// Set the real reachable address for system notifications (escalations, digests). Stored in Mongo
+// only — it is not the Firebase login identity, so it never touches Auth. Empty string clears it,
+// so recipient resolution falls back to the login email. Plant-manager only.
+router.patch('/:id/notify-email', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const raw = req.body?.notifyEmail
+  if (typeof raw !== 'string') return res.status(400).json({ error: 'invalid_input' })
+  const notifyEmail = raw.trim().toLowerCase()
+  if (notifyEmail && !EMAIL.test(notifyEmail)) return res.status(400).json({ error: 'invalid_email' })
+  const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+  try {
+    await User.updateOne({ _id: user._id }, { $set: { notifyEmail } })
+    res.json({ id: String(user._id), notifyEmail })
+  } catch (err) {
+    console.error('[users PATCH notify-email]', err)
+    res.status(400).json({ error: 'notify_email_update_failed' })
   }
 })
 

@@ -29,6 +29,27 @@ export function isSafePhotoUrl(raw: unknown): boolean {
   return isAllowedHost(u.hostname.toLowerCase())
 }
 
+// ── Lab-report attachments ──────────────────────────────────────────────────────────────────────
+// A released/rejected lot can carry external lab-report PDFs (uploaded client-side to Firebase Storage,
+// same host allowlist as photos — isSafePhotoUrl is content-agnostic). Kept deliberately lightweight:
+// just the file URL + a display name. The full lab-report registry (lab, validity, product coverage)
+// is the separate ExternalLabTest flow; this is the quick "attach the report to this lot" case.
+export const MAX_LAB_REPORTS = 5
+export interface LabReport { url: string; name?: string }
+
+export function parseLabReports(raw: unknown): LabReport[] {
+  const arr = Array.isArray(raw) ? raw : raw != null ? [raw] : []
+  const out: LabReport[] = []
+  for (const item of arr) {
+    const url = String((typeof item === 'object' && item !== null ? (item as any).url : item) ?? '').trim()
+    if (!isSafePhotoUrl(url)) continue
+    const name = typeof item === 'object' && item !== null ? String((item as any).name ?? '').trim().slice(0, 200) : ''
+    out.push(name ? { url, name } : { url })
+    if (out.length >= MAX_LAB_REPORTS) break
+  }
+  return out
+}
+
 export function parsePhotoUrls(raw: unknown, max: number): string[] {
   const arr = Array.isArray(raw) ? raw : raw != null ? [raw] : []
   return arr

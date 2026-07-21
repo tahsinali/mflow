@@ -12,11 +12,12 @@ import ProductConfig from '../models/ProductConfig'
 import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
-import { parseInspectionPhotos } from '../services/photos'
+import { parseInspectionPhotos, parseLabReports } from '../services/photos'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
+import { grainInspectionSweep, grainInspectionSweepAllOrgs } from '../services/grainInspectionSweep'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -443,7 +444,7 @@ router.get('/lots', requireAuth, async (req, res) => {
     const onlyCat = String(req.query.category || '')
     const exclude = String(req.query.exclude || '')
     const [lots, deltas, materials] = await Promise.all([
-      GrainLot.find(q).sort({ createdAt: -1 }).lean(),
+      GrainLot.find(q).sort({ createdAt: -1 }).populate('vendorId', 'name').lean(),
       RawMaterialLedger.find({ orgId }).select('lotId delta').lean(),
       RawMaterial.find({ orgId }).select('name varietyKey category').lean(),
     ])
@@ -456,6 +457,8 @@ router.get('/lots', requireAuth, async (req, res) => {
         ...l,
         materialName: nameById.get(String(l.rawMaterialId)) ?? '—',
         varietyKey: varietyById.get(String(l.rawMaterialId)) ?? null,
+        category: catById.get(String(l.rawMaterialId)) ?? null,
+        vendorName: (l.vendorId as any)?.name ?? null,
         remaining: remaining[l.lotId] ?? 0,
       }
       if (!canSeeCost) delete item.unitCost   // money stays manager-only; floor forms only need remaining/status
@@ -596,9 +599,10 @@ router.post('/lots/:id/quarantine', requireAuth, async (req, res) => {
     notes: typeof qcBody.notes === 'string' ? qcBody.notes : undefined,
     photos,
   }
+  const labReports = parseLabReports(req.body?.labReports)
   try {
     await disposeQuarantine({ orgId: res.locals.orgId, lotDocId: String(req.params.id), decision,
-      by: res.locals.uid, byName: res.locals.displayName || undefined, qc })
+      by: res.locals.uid, byName: res.locals.displayName || undefined, qc, labReports })
     res.json({ ok: true })
   } catch (err: any) {
     const code = err?.message
@@ -607,6 +611,21 @@ router.post('/lots/:id/quarantine', requireAuth, async (req, res) => {
     console.error('[raw lot quarantine]', err)
     res.status(400).json({ error: 'raw_lot_quarantine_failed' })
   }
+})
+
+// Incoming-goods inspection escalation sweep. Same two-caller shape as the compliance / QC sweeps:
+//   1. Cron: Cloud Scheduler sends `x-cron-secret: <CRON_SECRET>` → sweep every org (run hourly).
+//   2. Manager: a valid Firebase token + plant/ops manager → sweep this org on demand.
+router.post('/grain-inspection/sweep', async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
+    res.json({ results: await grainInspectionSweepAllOrgs() })
+    return
+  }
+  requireAuth(req, res, async () => {
+    if (!['plant_manager', 'ops_manager'].some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+    res.json(await grainInspectionSweep(res.locals.orgId))
+  })
 })
 
 export default router

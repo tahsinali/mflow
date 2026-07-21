@@ -6,7 +6,7 @@ const ROLES = ['plant_manager','ops_manager','analyst','quality_manager','superv
   'inventory_manager','miller','siever','packer','housekeeping'] as const
 // WS-6 21a/21b: packer specializations (mirrors services/skills.ts SKILLS). sealing/cartoning gate.
 const SKILLS = ['batch_coding','stickering','manual_fill','machine_fill'] as const
-type U = { id: string; email: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean }
+type U = { id: string; email: string; notifyEmail: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean }
 type Msg = { ok: boolean; text: string }
 
 export default function UsersAdminPage() {
@@ -20,6 +20,8 @@ export default function UsersAdminPage() {
   const [skillDraft, setSkillDraft] = useState<string[]>([])
   const [pwFor, setPwFor] = useState<string | null>(null)
   const [pwDraft, setPwDraft] = useState('')
+  const [emailFor, setEmailFor] = useState<string | null>(null)
+  const [emailDraft, setEmailDraft] = useState('')
   const [form, setForm] = useState({ email: '', displayName: '', password: '', roles: [] as string[] })
 
   const load = async () => {
@@ -62,6 +64,13 @@ export default function UsersAdminPage() {
   const toggleActive = (u: U) => run(() => apiPatch(`/users/${u.id}/active`, { isActive: !u.isActive }),
     `${u.displayName} ${u.isActive ? 'deactivated' : 'activated'}`,
     'Status change failed — can’t deactivate yourself, or Firebase Auth is unavailable (works in production).')
+
+  const saveNotifyEmail = async (u: U) => {
+    const ok = await run(() => apiPatch(`/users/${u.id}/notify-email`, { notifyEmail: emailDraft.trim() }),
+      `Notification email updated for ${u.displayName}`,
+      'Update failed — check the address is a valid email.')
+    if (ok) { setEmailFor(null); setEmailDraft('') }
+  }
 
   const resetPw = async (u: U) => {
     if (pwDraft.length < 6) return setMsg({ ok: false, text: 'Password must be ≥6 characters' })
@@ -122,6 +131,21 @@ export default function UsersAdminPage() {
                     value={pwDraft} onChange={e => setPwDraft(e.target.value)} />
                   <button onClick={() => resetPw(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">Set</button>
                   <button onClick={() => { setPwFor(null); setPwDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
+                </div>
+              )}
+
+              {emailFor === u.id ? (
+                <div className="mt-2 flex gap-2">
+                  <input className="flex-1 border rounded p-1.5 text-sm" type="email" placeholder="notification email (blank = use login email)"
+                    value={emailDraft} onChange={e => setEmailDraft(e.target.value)} />
+                  <button onClick={() => saveNotifyEmail(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">Save</button>
+                  <button onClick={() => { setEmailFor(null); setEmailDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
+                </div>
+              ) : (
+                <div className="mt-1 flex items-center gap-1 text-xs text-gray-500">
+                  <span className="text-gray-400">notify:</span>
+                  <span>{u.notifyEmail || <span className="italic text-gray-400">login email ({u.email})</span>}</span>
+                  <button onClick={() => { setEmailFor(u.id); setEmailDraft(u.notifyEmail || ''); setMsg(null) }} className="text-blue-600 ml-1">edit</button>
                 </div>
               )}
 
