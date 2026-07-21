@@ -1,6 +1,9 @@
 import { useEffect, useState, useCallback } from 'react'
 import { Hammer, Plus } from 'lucide-react'
 import { apiGet, apiPost, apiErrorMessage } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import LocalPhotoPicker from '../photos/LocalPhotoPicker'
+import { uploadCompliancePhoto } from './photoUpload'
 
 interface Vendor { _id: string; name: string }
 interface Repair {
@@ -13,6 +16,7 @@ interface Repair {
   downtimeMinutes: number | null
   notes: string
   performedByName: string
+  photos: string[]
   payable: { status: string; dueDate: string | null } | null
 }
 
@@ -120,6 +124,15 @@ export default function RepairPage() {
                 {r.notes && <span>{r.notes}</span>}
               </div>
             )}
+            {r.photos.length > 0 && (
+              <div className="flex gap-1.5 mt-2">
+                {r.photos.map((url, i) => (
+                  <a key={i} href={url} target="_blank" rel="noreferrer" className="shrink-0">
+                    <img src={url} alt="repair" className="h-12 w-12 rounded object-cover border border-gray-200" />
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -132,6 +145,8 @@ export default function RepairPage() {
 }
 
 function RepairModal({ vendors, onClose, onSaved }: { vendors: Vendor[]; onClose: () => void; onSaved: () => void }) {
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
   const [target, setTarget] = useState('')
   const [vendorId, setVendorId] = useState('')
   const [performer, setPerformer] = useState('')
@@ -140,6 +155,7 @@ function RepairModal({ vendors, onClose, onSaved }: { vendors: Vendor[]; onClose
   const [parts, setParts] = useState('')
   const [downtime, setDowntime] = useState<number | ''>('')
   const [notes, setNotes] = useState('')
+  const [files, setFiles] = useState<File[]>([])
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -147,12 +163,15 @@ function RepairModal({ vendors, onClose, onSaved }: { vendors: Vendor[]; onClose
     if (!target.trim()) { setErr('Say what was repaired.'); return }
     setSaving(true); setErr(null)
     try {
+      const photos: string[] = []
+      for (const f of files) photos.push(await uploadCompliancePhoto(f, orgId))
       await apiPost('/compliance/repairs', {
         target: target.trim(),
         vendorId: vendorId || undefined,
         externalPerformer: performer.trim() || undefined,
         performedAt,
         notes: notes.trim() || undefined,
+        photos,
         details: {
           cost: cost === '' ? 0 : Number(cost),
           partsReplaced: parts.trim() || undefined,
@@ -219,6 +238,12 @@ function RepairModal({ vendors, onClose, onSaved }: { vendors: Vendor[]; onClose
             <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2}
               className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
           </label>
+          <div className="block text-sm">
+            <span className="text-gray-600">Photos (invoice / evidence)</span>
+            <div className="mt-1">
+              <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} />
+            </div>
+          </div>
           {err && <p className="text-sm text-red-600">{err}</p>}
           <div className="flex gap-2 pt-1">
             <button onClick={onClose} className="flex-1 border border-gray-200 rounded-lg py-2.5 text-sm">Cancel</button>

@@ -192,6 +192,7 @@ router.get('/repairs', requireAuth, async (_req, res) => {
         downtimeMinutes: l.details?.downtimeMinutes ?? null,
         notes: l.notes || '',
         performedByName: l.performedByName || '',
+        photos: Array.isArray(l.photos) ? l.photos.map((p: any) => p.url).filter(Boolean) : [],
         payable: e ? { status: e.status, dueDate: e.dueDate ?? null } : null,
       }
     }) })
