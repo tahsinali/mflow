@@ -39,6 +39,35 @@ cd ~/code/mflow/frontend && npm run dev
 # Expected: Vite dev server at http://localhost:5173
 ```
 
+## Parallel Work (worktrees)
+
+This repo is worked on from multiple Claude sessions at once. To keep them from
+sharing files, **new features go in an isolated git worktree, never in the
+primary checkout.** A worktree isolates the *working directory*; it does not
+isolate branches, merges, or deploys.
+
+- **Primary checkout `~/code/mflow` is the integration + deploy point.** It stays
+  on `main`. Don't do feature editing here — reserve it for merging and
+  deploying, so a deploy from here is always integrated `main` and never ships
+  someone's half-finished work (`gcloud run deploy --source` and `firebase
+  deploy` ship the whole working tree of wherever they run).
+- **When asked to start a new feature, offer to provision a worktree** via the
+  `/feature <name>` command (it runs `git worktree add ~/code/mflow-<name> -b
+  feat/<name> origin/main` and prints the path). The feature is then worked on
+  in a **separate session launched with its cwd set to that worktree** — a
+  command can create the worktree but cannot start the session; the user does
+  that last step.
+- **Rebase feature worktrees onto `main` often** (`git fetch && git rebase
+  origin/main`) so conflicts stay small.
+- **Integrate + deploy only from the primary checkout, after merge.** Always
+  `git status` first — a shared checkout can carry changes another session made.
+- **Clean up after merge:** `git worktree remove ~/code/mflow-<name>` then
+  `git branch -d feat/<name>` (the lowercase `-d` refuses unmerged branches — a
+  safety net; don't force with `-D` without confirming the work is dead).
+- **Session self-check at startup:** `git rev-parse --show-toplevel` and
+  `git branch --show-current`. A feature session sitting in `~/code/mflow` on
+  `main` is in the wrong place — it should be in its worktree.
+
 ## Security Rules (never break these)
 
 - `orgId` always comes from `res.locals.orgId` (Firebase token claim) — NEVER from `req.body`
