@@ -46,6 +46,22 @@ export function aggregateReceived(grnLines: GrnLineLite[], matchBy: GrnMatchBy =
   return [...map.values()]
 }
 
+// Sum dispatched units per SKU(+batch) key BEFORE reconciling a whole PO. A PO shipped in partial loads
+// has the same SKU on several challan lines; reconcile() matches ONE received line per dispatched line,
+// so the PO's dispatched lines must be collapsed to one-per-key first (mirrors aggregateReceived) — else
+// only the first load's line matches and the rest read not_received.
+export function aggregateDispatched(lines: ChallanLineLite[], matchBy: GrnMatchBy = 'sku_batch'): ChallanLineLite[] {
+  const map = new Map<string, ChallanLineLite>()
+  for (const l of lines) {
+    const skuKey = matchBy === 'sku' ? l.clientSku : `${l.clientSku} ${l.batchCode ?? ''}`
+    const key = `${skuKey} ${l.po ?? ''}`
+    const ex = map.get(key)
+    if (ex) ex.dispatchedUnits += l.dispatchedUnits
+    else map.set(key, { ...l })
+  }
+  return [...map.values()]
+}
+
 // Match GRN lines to challan lines by clientSku (+ batchCode when both present, unless matchBy='sku');
 // classify qty + value.
 export function reconcile(lines: ChallanLineLite[], grn: GrnLineLite[], mode: 'intra' | 'inter', matchBy: GrnMatchBy = 'sku_batch') {
