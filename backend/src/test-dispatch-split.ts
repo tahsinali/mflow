@@ -76,7 +76,7 @@ describe('POST /api/challans/split (remaining + idempotent)', () => {
     expect(r.status).toBe(200)
     expect(r.body.dispatches).toHaveLength(1)
     expect(r.body.dispatches[0].dispatchedValue).toBe(1000)   // 10 × 100
-    expect(r.body.dispatches[0].grnUploaded).toBe(false)
+    // Per-challan GRN state is retired — received/GRN reconciles at PO level (GrnReceipt), not per challan.
   })
 
   it('apportions a partially-packed job across its POs instead of over-filling every PO line', async () => {

@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Challan from './models/Challan'
+import GrnReceipt from './models/GrnReceipt'
 import { anon, as, expectDenied, makeChallan, makeJob } from './test/http'
 
 // L2 route-contract tests for the challan/invoice routes — the money path (strategy-doc risk #3).
@@ -56,34 +57,40 @@ describe('GRN reconciliation list (#5)', () => {
     expectDenied(res, [403])
   })
 
-  it('lists dispatched challans (not drafts) with computed dispatched value + pagination shape', async () => {
+  // grn-list now lists per-PO GrnReceipts (reconciliation moved off the challan), not challans.
+  it('lists PO GRN receipts with computed values + pagination shape', async () => {
     const ORG = 'org-grn'
     const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-grn' }
-    await makeChallan(ORG, { status: 'draft', challanNo: 'D-1', lines: [pricedLine(new mongoose.Types.ObjectId())] })
-    await makeChallan(ORG, { status: 'dispatched', challanNo: 'CH-9', dispatchedAt: new Date(), gstMode: 'inter',
-      poNumbers: ['PO-GRN-1'], lines: [pricedLine(new mongoose.Types.ObjectId())] })
+    await GrnReceipt.deleteMany({ orgId: ORG })
+    await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-GRN-1', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'h1', parsedLines: [] }],
+      reconciliation: { lines: [], totalInvoiced: 525, totalReceivedValue: 500, totalValueVariance: 25, hasDiscrepancy: true },
+      status: 'discrepancy' })
     const res = await as(pm).get('/api/challans/grn-list')
     expect(res.status).toBe(200)
     expect(res.body.pageSize).toBe(25)
-    // Only the dispatched challan is listed; the draft is excluded.
     expect(res.body.rows.length).toBe(1)
     const row = res.body.rows[0]
-    expect(row.challanNo).toBe('CH-9')
-    expect(row.poNumbers).toEqual(['PO-GRN-1'])
-    expect(row.dispatchedValue).toBe(525) // 10 units × ₹50 + 5% GST
-    expect(row.grnValue).toBeNull()       // no GRN uploaded yet
-    expect(row.discrepancy).toBeNull()
+    expect(row.poNumber).toBe('PO-GRN-1')
+    expect(row.grnCount).toBe(1)
+    expect(row.dispatchedValue).toBe(525)
+    expect(row.grnValue).toBe(500)
+    expect(row.variance).toBe(25)
+    expect(row.status).toBe('discrepancy')
   })
 
   it('search filters by PO number', async () => {
     const ORG = 'org-grn-search'
     const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-grn-s' }
-    await makeChallan(ORG, { status: 'dispatched', challanNo: 'A', dispatchedAt: new Date(), poNumbers: ['PO-AAA'], lines: [pricedLine(new mongoose.Types.ObjectId())] })
-    await makeChallan(ORG, { status: 'dispatched', challanNo: 'B', dispatchedAt: new Date(), poNumbers: ['PO-BBB'], lines: [pricedLine(new mongoose.Types.ObjectId())] })
+    await GrnReceipt.deleteMany({ orgId: ORG })
+    await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-AAA', clientGstin: 'G1', clientName: 'A', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'a', parsedLines: [] }], status: 'awaiting' })
+    await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-BBB', clientGstin: 'G1', clientName: 'B', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'b', parsedLines: [] }], status: 'awaiting' })
     const res = await as(pm).get('/api/challans/grn-list?q=PO-AAA')
     expect(res.status).toBe(200)
     expect(res.body.rows.length).toBe(1)
-    expect(res.body.rows[0].challanNo).toBe('A')
+    expect(res.body.rows[0].poNumber).toBe('PO-AAA')
   })
 })
 
