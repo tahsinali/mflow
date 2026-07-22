@@ -11,6 +11,7 @@ import packTallyRouter from './routes/packTally'
 import driversRouter from './routes/drivers'
 import trucksRouter from './routes/trucks'
 import challansRouter from './routes/challans'
+import grnRouter from './routes/grn'
 import stockRouter from './routes/stock'
 import flagsRouter from './routes/flags'
 import skuCatalogRouter from './routes/skuCatalog'
@@ -77,6 +78,7 @@ export function createApp() {
   app.use('/api/drivers', driversRouter)
   app.use('/api/trucks', trucksRouter)
   app.use('/api/challans', challansRouter)
+  app.use('/api/grn', grnRouter)
   app.use('/api/materials', materialsRouter)
   app.use('/api/raw-materials', rawMaterialsRouter)
   app.use('/api/org', orgRouter)

@@ -1,0 +1,77 @@
+import { Router } from 'express'
+import { requireAuth, hasRole } from '../middleware/auth'
+import { pdfHash } from '../services/poDedup'
+import { parseGrnPdf } from '../services/grnParse'
+import { resolveGrnToPo } from '../services/grnMatch'
+import { commitGrn } from '../services/grnReceipt'
+import GrnParseCache from '../models/GrnParseCache'
+
+const router = Router()
+
+const CHALLAN_ROLES = ['supervisor', 'ops_manager', 'plant_manager']   // matches challans.ts:21
+const canOperate = (res: any) => CHALLAN_ROLES.some(r => hasRole(res, r))
+
+// Phase 1: parse each uploaded GRN once, cache the parse (authoritative for commit), return a preview row.
+router.post('/resolve', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const files = Array.isArray(req.body?.files) ? req.body.files : []
+  const results: any[] = []
+  for (const f of files) {
+    const dataBase64 = String(f?.dataBase64 ?? '')
+    const fileUrl = typeof f?.fileUrl === 'string' ? f.fileUrl : undefined
+    const fileName = typeof f?.fileName === 'string' ? f.fileName : undefined
+    if (!dataBase64) { results.push({ fileName, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, fileHash: '', error: 'no_file' }); continue }
+    // Reject a fileUrl that isn't this org's GRN prefix (the client uploads to grn/{orgId}/...).
+    if (fileUrl && !fileUrl.includes(`/grn%2F${orgId}%2F`) && !fileUrl.includes(`/grn/${orgId}/`)) {
+      results.push({ fileName, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, fileHash: '', error: 'bad_file_url' }); continue
+    }
+    const fileHash = pdfHash(dataBase64)
+    try {
+      const parsed = await parseGrnPdf(dataBase64)
+      await GrnParseCache.updateOne(
+        { orgId, fileHash },
+        { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: parsed.poNumber ?? null, parsedClient: parsed.client, parsedLines: parsed.lines, createdAt: new Date() } },
+        { upsert: true },
+      )
+      const r = await resolveGrnToPo(orgId, parsed, fileHash, fileUrl)
+      results.push({ fileName, ...r })
+    } catch (err) {
+      console.error('[grn resolve]', err)
+      results.push({ fileName, fileHash, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, error: 'grn_parse_failed' })
+    }
+  }
+  res.json({ results })
+})
+
+// Phase 2: commit reviewed rows. Parse comes from the cache (NOT the body) → tamper-proof quantities.
+router.post('/commit', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const items = Array.isArray(req.body?.items) ? req.body.items : []
+  const results: any[] = []
+  for (const it of items) {
+    const fileHash = String(it?.fileHash ?? '')
+    const poNumber = String(it?.poNumber ?? '').trim()
+    const clientGstin = String(it?.clientGstin ?? '').trim()
+    if (!fileHash || !poNumber || !clientGstin) { results.push({ fileHash, ok: false, error: 'bad_request' }); continue }
+    try {
+      // Cache lookup is inside the try so a transient DB failure fails only THIS row, not the whole batch.
+      const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
+      if (!cached) { results.push({ fileHash, ok: false, error: 'parse_expired' }); continue }
+      const r = await commitGrn(orgId, poNumber, clientGstin, {
+        uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
+        fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
+        parsedLines: cached.parsedLines ?? [],
+      })
+      if (r.ok) await GrnParseCache.deleteOne({ orgId, fileHash })
+      results.push({ fileHash, ...r })
+    } catch (err) {
+      console.error('[grn commit]', err)
+      results.push({ fileHash, ok: false, error: 'grn_commit_failed' })
+    }
+  }
+  res.json({ results })
+})
+
+export default router
