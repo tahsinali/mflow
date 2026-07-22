@@ -109,6 +109,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: WORKFLOW_ROLES },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'Dispatch', path: '/dispatch/new', icon: Truck, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'Upload GRN', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toVerify' },
       { label: 'Report an Incident', path: '/compliance/incident', icon: AlertOctagon, roles: ALL_ROLES },
       // Personal compliance queues, split by type — a worker sees only the items assigned to them.
@@ -124,7 +125,6 @@ export const NAV: NavSectionDef[] = [
     entries: [
       { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-      { label: 'Upload GRN', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       { label: 'Hygiene and Maintenance', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
       { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },

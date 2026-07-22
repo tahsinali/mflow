@@ -2,8 +2,6 @@ import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { DATE_PRESETS, rangeFor, type Preset } from '../lib/dateRange'
-import { useAuth } from '../auth/AuthContext'
-import { uploadGrnPdf } from '../photos/uploadPhoto'
 
 interface Row {
   poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
@@ -17,14 +15,12 @@ const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
 const td = 'px-3 py-2 text-sm'
 
 export default function DispatchHistoryPage() {
-  const { user } = useAuth()
   const [rows, setRows] = useState<Row[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [preset, setPreset] = useState<Preset>('7d')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
-  const [busyId, setBusyId] = useState<string | null>(null)
   const [closingKey, setClosingKey] = useState<string | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [kids, setKids] = useState<Record<string, any[]>>({})
@@ -54,34 +50,6 @@ export default function DispatchHistoryPage() {
     } catch (e) { setErr((e as Error).message) } finally { setLoading(false) }
   }
   useEffect(() => { load() }, [preset, customFrom, customTo])   // eslint-disable-line
-
-  // Upload one GRN for a specific PO row: archive the PDF, resolve (for the fileHash), commit to this PO.
-  const uploadGrn = async (r: Row, file: File) => {
-    const busyKey = `${r.poNumber}|${r.clientGstin}`
-    setBusyId(busyKey); setErr(null)
-    try {
-      const fileUrl = await uploadGrnPdf(file, user?.orgId ?? '')
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const rd = new FileReader()
-        rd.onload = () => resolve(String(rd.result).split(',')[1] ?? '')
-        rd.onerror = () => reject(new Error('file_read_failed'))
-        rd.readAsDataURL(file)
-      })
-      const { results } = await apiPost<{ results: any[] }>('/grn/resolve', { files: [{ fileName: file.name, fileUrl, dataBase64 }] })
-      const first = results[0]
-      if (!first?.fileHash) throw new Error(first?.error ?? 'resolve_failed')
-      // Route to THIS row's PO regardless of what was parsed (the operator picked the row).
-      const commit = await apiPost<{ results: { ok: boolean; error?: string }[] }>('/grn/commit', {
-        items: [{ fileHash: first.fileHash, poNumber: r.poNumber, clientGstin: r.clientGstin }],
-      })
-      const c0 = commit.results[0]
-      if (!c0?.ok) throw new Error(c0?.error ?? 'commit_failed')
-      await load()
-    } catch (e) {
-      const msg = String((e as Error).message ?? e)
-      setErr(msg === 'duplicate_grn' ? 'That GRN file is already uploaded.' : msg)
-    } finally { setBusyId(null) }
-  }
 
   // User-owned close: a fully-dispatched PO drops off Prepare Dispatch but stays 'open' here until closed.
   const closePo = async (r: Row) => {
@@ -125,7 +93,6 @@ export default function DispatchHistoryPage() {
             <th className={th}>PO</th><th className={th}>Client</th><th className={th}>Status</th>
             <th className={`${th} text-right`}>Ordered</th><th className={`${th} text-right`}>Dispatched</th>
             <th className={`${th} text-right`}>Received (GRN)</th>
-            <th className={th}>Upload GRN</th>
             <th className={`${th} text-right`}>MLOT</th>
             <th className={th}>Dispatched On</th>
             <th className={th}>Target Date</th>
@@ -155,22 +122,15 @@ export default function DispatchHistoryPage() {
                   <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
-                  <td className={td}>
-                    <label className="text-xs text-blue-600 cursor-pointer whitespace-nowrap">
-                      {busyId === k ? '…' : 'Upload GRN'}
-                      <input type="file" accept="application/pdf" className="hidden" disabled={busyId === k}
-                        onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(r, f) }} />
-                    </label>
-                  </td>
                   <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : ''}`}>{inr(r.mlotTotal)}</td>
                   <td className={`${td} font-medium`}>{r.dispatchedAt ? fmtDate(r.dispatchedAt) : '—'}</td>
                   <td className={`${td} text-gray-500`}>{fmtDate(r.dispatchTargetDate)}</td>
                 </tr>
                 {open[k] && (
                   kids[k] == null
-                    ? <tr key={`${k}-loading`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={11}>Loading…</td></tr>
+                    ? <tr key={`${k}-loading`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>Loading…</td></tr>
                     : kids[k].length === 0
-                      ? <tr key={`${k}-empty`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={11}>No dispatch events.</td></tr>
+                      ? <tr key={`${k}-empty`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>No dispatch events.</td></tr>
                       : kids[k].map(d => (
                         <tr key={d.challanId} className="border-t border-gray-50 bg-gray-50/50">
                           <td className={td}></td>
@@ -178,7 +138,6 @@ export default function DispatchHistoryPage() {
                           <td className={td} colSpan={3}></td>
                           <td className={`${td} text-right`}>{inr(d.dispatchedValue)}</td>
                           <td className={td}></td>{/* received (GRN) is PO-level — shown on the parent row */}
-                          <td className={td}></td>
                           <td className={td}></td>
                           <td className={`${td} font-medium`}>{d.dispatchedAt ? fmtDate(d.dispatchedAt) : '—'}</td>
                           <td className={td}></td>
@@ -188,7 +147,7 @@ export default function DispatchHistoryPage() {
               </Fragment>
               )
             })}
-            {!loading && rows.length === 0 && <tr><td className={td} colSpan={11}>No POs in this range.</td></tr>}
+            {!loading && rows.length === 0 && <tr><td className={td} colSpan={10}>No POs in this range.</td></tr>}
           </tbody>
         </table>
       </div>
