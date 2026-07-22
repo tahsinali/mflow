@@ -1,12 +1,12 @@
 import AccountEntry from '../models/AccountEntry'
 import Organization from '../models/Organization'
-import ClientTerms from '../models/ClientTerms'
 import { rupees, esc, dedupeEmails, sendResendEmail } from './email'
 
-// Phase 3 of the operational AR/AP layer: the daily reminder sweep. Reads open/committed entries and
-// (1) emails an internal cash digest to the org's financeNotifyEmails, (2) emails opted-in clients a
-// polite dunning digest of what they owe. No vendor emails (spec §5). Everything is best-effort and a
-// no-op without RESEND_API_KEY. The scalar snapshot also powers the Daily Review "Cash" tile.
+// The daily internal cash digest: reads open/committed entries and emails a "don't miss anything" cash
+// snapshot (outstanding / due-next-7-days / overdue, both sides) to the org's financeNotifyEmails. This
+// is the situational-awareness email; the per-item accountability nudges live in dueReminders.ts.
+// Outward client dunning was removed. Best-effort; no-op without RESEND_API_KEY. The scalar snapshot
+// also powers the Daily Review "Cash" tile.
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
 const DAY = 24 * 60 * 60 * 1000
@@ -124,41 +124,12 @@ export function internalDigestContent(d: InternalDigestData): { subject: string;
   return { subject, html, text }
 }
 
-// Outward client dunning digest (AR, opt-in only). Polite, lists their outstanding invoices.
-export function clientDunningContent(clientName: string, orgName: string, lines: DigestLine[], now: Date): { subject: string; html: string; text: string } {
-  const total = lines.reduce((a, l) => a + l.amount, 0)
-  const overdue = lines.filter(l => l.dueDate && l.dueDate.getTime() < istStartOfDay(now).getTime())
-  const subject = `Payment reminder · ${orgName} · ${rupees(total)} outstanding`
-  const rows = lines.map(l => {
-    const isOverdue = l.dueDate && l.dueDate.getTime() < istStartOfDay(now).getTime()
-    return `<tr><td style="padding:4px 8px">${esc(l.ref || '—')}</td>`
-      + `<td style="padding:4px 8px;text-align:right;white-space:nowrap;color:${isOverdue ? '#b91c1c' : '#666'}">${fmtDate(l.dueDate)}${isOverdue ? ' (overdue)' : ''}</td>`
-      + `<td style="padding:4px 8px;text-align:right"><b>${rupees(l.amount)}</b></td></tr>`
-  }).join('')
-  const html = `
-    <div style="font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;color:#111">
-      <p style="font-size:15px">Dear ${esc(clientName || 'Customer')},</p>
-      <p style="font-size:14px">This is a friendly reminder from <b>${esc(orgName)}</b> regarding the following ${lines.length === 1 ? 'invoice' : 'invoices'}${overdue.length ? ` (${overdue.length} overdue)` : ''}:</p>
-      <table style="border-collapse:collapse;width:100%;font-size:13px;border:1px solid #eee">
-        <thead><tr style="background:#f7f7f7"><th style="text-align:left;padding:4px 8px">Invoice</th><th style="text-align:right;padding:4px 8px">Due</th><th style="text-align:right;padding:4px 8px">Amount</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-      <p style="font-size:14px;margin:12px 0"><b>Total outstanding: ${rupees(total)}</b></p>
-      <p style="font-size:13px;color:#666">If payment is already on its way, please disregard this note. Thank you for your business.</p>
-    </div>`
-  const text = `Dear ${clientName || 'Customer'},\n\nA friendly reminder from ${orgName} regarding the following invoice(s):\n\n`
-    + lines.map(l => `  - ${l.ref || '—'} · due ${fmtDate(l.dueDate)} · ${rupees(l.amount)}`).join('\n')
-    + `\n\nTotal outstanding: ${rupees(total)}\n\nIf payment is already on its way, please disregard this note. Thank you.`
-  return { subject, html, text }
-}
-
 // ── sweep (one org) ──────────────────────────────────────────────────────────────────────────────
 
 export interface FinanceSweepResult {
   orgId: string
   snapshot: FinanceSnapshot
   internalSent: boolean
-  clientsReminded: number
 }
 
 const APP_URL = () => `${(process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')}/accounts`
@@ -202,38 +173,7 @@ export async function financeSweep(orgId: string, now = new Date()): Promise<Fin
     internalSent = await sendResendEmail(recipients, subject, html, text, FINANCE_FROM())
   }
 
-  // 2) Client dunning (opt-in). Group open receivables by client GSTIN; a client is dunned only if
-  // opted in (ClientTerms.sendReminders + billingEmail) and not reminded within the anti-spam window.
-  let clientsReminded = 0
-  const byClient = new Map<string, any[]>()
-  for (const e of openReceivables) {
-    const key = e.party?.gstin || e.party?.name || ''
-    if (!key) continue
-    if (!byClient.has(key)) byClient.set(key, [])
-    byClient.get(key)!.push(e)
-  }
-  if (byClient.size) {
-    const terms = await ClientTerms.find({ orgId, sendReminders: true }).select('clientGstin clientName billingEmail').lean() as any[]
-    const termByGstin = new Map(terms.map(t => [t.clientGstin, t]))
-    for (const [key, clientEntries] of byClient) {
-      const t = termByGstin.get(key)
-      const email = dedupeEmails([t?.billingEmail])
-      if (!t || !email.length) continue
-      // Only dun if at least one of this client's invoices is out of its anti-spam window.
-      const remindable = clientEntries.filter((e: any) => shouldRemind(e.lastReminderAt ? new Date(e.lastReminderAt) : null, now))
-      if (!remindable.length) continue
-      const lines = clientEntries.slice().sort(byDue).map(toDigestLine)
-      const { subject, html, text } = clientDunningContent(t.clientName || clientEntries[0].party?.name || 'Customer', org?.name ?? orgId, lines, now)
-      if (await sendResendEmail(email, subject, html, text, FINANCE_FROM())) {
-        clientsReminded++
-        await AccountEntry.updateMany(
-          { _id: { $in: remindable.map((e: any) => e._id) } },
-          { $set: { lastReminderAt: now }, $inc: { reminderCount: 1 } })
-      }
-    }
-  }
-
-  return { orgId, snapshot, internalSent, clientsReminded }
+  return { orgId, snapshot, internalSent }
 }
 
 // Cron entry point: sweep every org.
