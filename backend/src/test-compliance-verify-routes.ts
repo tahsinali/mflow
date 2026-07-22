@@ -129,6 +129,73 @@ describe('verification decisions', () => {
   })
 })
 
+describe('named verifiers override the role ladder', () => {
+  it('a schedule naming a verifier routes the log to that person by uid, not the ladder', async () => {
+    const sch = await makeSchedule(ORG, {
+      assignedTo: 'packer-1', requiresVerify: true,
+      verifierUids: ['ops-1'], verifierNames: ['Olivia Ops'],
+    })
+    const res = await as(packer).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id })
+    expect(res.status).toBe(200)
+    const log: any = await ComplianceLog.findOne({ scheduleId: sch._id }).lean()
+    expect(log.verifyState).toBe('awaiting')
+    expect(log.verifyRole).toBe('')                 // ladder does NOT apply
+    expect(log.verifyUids).toEqual(['ops-1'])
+    expect(log.verifyNames).toEqual(['Olivia Ops'])
+  })
+
+  it('the named verifier can sign off, and a supervisor the ladder WOULD have named cannot', async () => {
+    const sch = await makeSchedule(ORG, {
+      assignedTo: 'packer-1', requiresVerify: true, title: 'named-only',
+      verifierUids: ['ops-1'], verifierNames: ['Olivia Ops'],
+    })
+    await as(packer).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id })
+    const log: any = await ComplianceLog.findOne({ scheduleId: sch._id })
+    // A supervisor (the ladder's default target for a packer) was NOT named — must be refused.
+    expectDenied(await as(sup).post(`/api/compliance/logs/${log._id}/verify`).send({ decision: 'pass' }), [403])
+    // The named ops manager signs off fine.
+    const ok = await as(ops).post(`/api/compliance/logs/${log._id}/verify`).send({ decision: 'pass' })
+    expect(ok.status).toBe(200)
+    const after: any = await ComplianceLog.findById(log._id).lean()
+    expect(after.verifyState).toBe('passed')
+    expect(after.verifiedBy).toBe('ops-1')
+  })
+
+  it('the named verifier sees the entry in their to-verify queue', async () => {
+    const sch = await makeSchedule(ORG, {
+      assignedTo: 'packer-1', requiresVerify: true, title: `named-queue-${Date.now()}`,
+      verifierUids: ['ops-1'], verifierNames: ['Olivia Ops'],
+    })
+    await as(packer).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id })
+    const log: any = await ComplianceLog.findOne({ scheduleId: sch._id }).lean()
+    const q = await as(ops).get('/api/compliance/to-verify')
+    expect(q.body.items.map((i: any) => String(i._id))).toContain(String(log._id))
+  })
+
+  it('when the performer is the sole named verifier, routing falls back to the ladder (never self-verify)', async () => {
+    const sch = await makeSchedule(ORG, {
+      assignedTo: 'packer-1', requiresVerify: true, title: 'self-named',
+      verifierUids: ['packer-1'], verifierNames: ['Pat Packer'],
+    })
+    await as(packer).post('/api/compliance/logs').send({ type: 'hygiene', scheduleId: sch._id })
+    const log: any = await ComplianceLog.findOne({ scheduleId: sch._id }).lean()
+    expect(log.verifyUids).toEqual([])
+    expect(log.verifyRole).toBe('supervisor')       // fell back to the packer's ladder target
+  })
+
+  it('the worker hint on /mine names the verifier instead of the role', async () => {
+    const sch = await makeSchedule(ORG, {
+      assignedTo: 'packer-1', requiresVerify: true, title: `hint-${Date.now()}`,
+      verifierUids: ['ops-1'], verifierNames: ['Olivia Ops'],
+    })
+    const mine = await as(packer).get('/api/compliance/mine')
+    const item = [...mine.body.overdue, ...mine.body.today].find((s: any) => String(s._id) === String(sch._id))
+    expect(item).toBeTruthy()
+    expect(item.verifyNamesHint).toEqual(['Olivia Ops'])
+    expect(item.verifyRoleHint).toBe('')
+  })
+})
+
 describe('rework is derived, not stored', () => {
   it('a failed entry appears as rework for the worker who performed it', async () => {
     const log: any = await loggedByPacker(ORG)

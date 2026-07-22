@@ -14,7 +14,7 @@ import {
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
-import { verifierRoleFor, myReworkItems, myIncidents } from '../services/complianceVerify'
+import { verifierRoleFor, resolveVerifyTarget, myReworkItems, myIncidents } from '../services/complianceVerify'
 import { complianceSummary, attentionRows, byPerson } from '../services/complianceDashboard'
 import { upsertPayableForRepair } from '../services/accountEntries'
 import AccountEntry from '../models/AccountEntry'
@@ -94,6 +94,16 @@ router.get('/mine', requireAuth, async (_req, res) => {
     // Tell the worker WHO will check their work before they record it. Resolved here rather than in
     // the browser because the ladder is server-side truth and must not be duplicated client-side.
     const myVerifier = verifierRoleFor(roles)
+    // Per-schedule hint mirroring resolveVerifyTarget: named verifiers (excluding me) win over the
+    // ladder, so the banner can never promise a different checker than the log will record. Returns
+    // a role hint ('' when the ladder terminates) OR the named-verifier names.
+    const hintFor = (s: any) => {
+      if (!s?.requiresVerify) return { verifyRoleHint: '', verifyNamesHint: [] as string[] }
+      const t = resolveVerifyTarget(s.verifierUids ?? [], s.verifierNames ?? [], uid, roles)
+      return t.uids.length
+        ? { verifyRoleHint: '', verifyNamesHint: t.names.filter(Boolean) }
+        : { verifyRoleHint: myVerifier, verifyNamesHint: [] as string[] }
+    }
 
     // The redo form must be identical to the original: checklist, questions and requiresVerify all
     // live on the schedule, not the failed log. One batched lookup (not per-item) attaches the parent
@@ -110,18 +120,18 @@ router.get('/mine', requireAuth, async (_req, res) => {
       const s = scheduleById.get(String(r.scheduleId))
       return {
         ...r,
-        schedule: s ? { ...s, verifyRoleHint: s.requiresVerify ? myVerifier : '' } : null,
+        schedule: s ? { ...s, ...hintFor(s) } : null,
       }
     })
 
     const awaiting = await ComplianceLog.find({ orgId, performedBy: uid, verifyState: 'awaiting' })
-      .select('type target performedAt verifyRole attempt').sort({ performedAt: -1 }).limit(20).lean()
+      .select('type target performedAt verifyRole verifyNames attempt').sort({ performedAt: -1 }).limit(20).lean()
 
     // Incidents never produce rework (see myReworkItems) — this is the reporter's ONLY window onto
     // what happened to something they reported, including a fail, so it never just vanishes.
     const incidents = await myIncidents(orgId, uid)
 
-    const withHint = (arr: any[]) => arr.map(s => ({ ...s, verifyRoleHint: s.requiresVerify ? myVerifier : '' }))
+    const withHint = (arr: any[]) => arr.map(s => ({ ...s, ...hintFor(s) }))
 
     res.json({ overdue: withHint(overdue), today: withHint(today), rework: reworkWithSchedule, awaiting, incidents, upcoming: [] })
   } catch (err) {
@@ -143,12 +153,14 @@ router.get('/badge', requireAuth, async (_req, res) => {
     for (const r of reworkItems as { type?: keyof typeof reworkByType }[]) {
       if (r.type && r.type in reworkByType) reworkByType[r.type]++
     }
-    const toVerify = roles.length
-      ? await ComplianceLog.countDocuments({
-          orgId, verifyState: 'awaiting', verifyRole: { $in: roles },
-          performedBy: { $ne: res.locals.uid },   // never count my own work
-        })
-      : 0
+    // Work waiting on me: routed to a role I hold OR naming me as a verifier by uid (see /to-verify).
+    const or: any[] = [{ verifyUids: res.locals.uid }]
+    if (roles.length) or.push({ verifyRole: { $in: roles } })
+    const toVerify = await ComplianceLog.countDocuments({
+      orgId, verifyState: 'awaiting',
+      performedBy: { $ne: res.locals.uid },   // never count my own work
+      $or: or,
+    })
     res.json({
       rework, toVerify,
       reworkMaintenance: reworkByType.maintenance,
@@ -251,12 +263,15 @@ router.post('/repairs', requireAuth, async (req, res) => {
 router.get('/to-verify', requireAuth, async (_req, res) => {
   try {
     const roles = (res.locals.roles as string[]) ?? []
-    if (!roles.length) return res.json({ items: [] })
+    // Two ways an entry can wait on me: the ladder routed it to a role I hold, or a schedule named me
+    // as a verifier by uid. A user with no roles can still be a named verifier, so uid always matches.
+    const or: any[] = [{ verifyUids: res.locals.uid }]
+    if (roles.length) or.push({ verifyRole: { $in: roles } })
     const items = await ComplianceLog.find({
       orgId: res.locals.orgId,
       verifyState: 'awaiting',
-      verifyRole: { $in: roles },
       performedBy: { $ne: res.locals.uid },
+      $or: or,
     }).sort({ performedAt: 1 }).limit(100).lean()
     res.json({ items: items.map(i => serializeLog(i, isPlantManager(res))) })
   } catch (err) {
@@ -365,6 +380,25 @@ function pickAssignment(b: any): { uids: string[]; names: string[]; roles: strin
   return { uids, names, roles }
 }
 
+// Named verifiers — same parallel-array shape as pickAssignment. Uids are trusted from the assignee
+// picker (not re-validated against Users here, mirroring assignment); a stale one is caught at display
+// time as a reassign warning. Only meaningful when requiresVerify is on, but always allowlisted.
+function pickVerifiers(b: any): { uids: string[]; names: string[] } {
+  const rawUids: unknown[] = Array.isArray(b.verifierUids) ? b.verifierUids : []
+  const rawNames: unknown[] = Array.isArray(b.verifierNames) ? b.verifierNames : []
+  const uids: string[] = [], names: string[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < rawUids.length && uids.length < MAX_ASSIGNEES; i++) {
+    const u = rawUids[i]
+    if (typeof u !== 'string' || !u.trim() || seen.has(u)) continue
+    seen.add(u)
+    uids.push(u)
+    const n = rawNames[i]
+    names.push(typeof n === 'string' ? n.trim().slice(0, 120) : '')
+  }
+  return { uids, names }
+}
+
 // Allowlist schedule config fields — never spread req.body.
 async function pickSchedule(orgId: string, b: any) {
   const out: Record<string, unknown> = {}
@@ -377,6 +411,11 @@ async function pickSchedule(orgId: string, b: any) {
   out.checklist = pickLabelList(b.checklist)
   out.questions = pickLabelList(b.questions)
   out.requiresVerify = !!b.requiresVerify
+  // Named verifiers override the ladder for this schedule (see resolveVerifyTarget). Set on every
+  // write so de-selecting really clears back to the ladder.
+  const ver = pickVerifiers(b)
+  out.verifierUids = ver.uids
+  out.verifierNames = ver.names
   // Assignment: any number of named people plus any number of roles, each of whom owes their own
   // completion. Accepts the multi-assign arrays, falling back to the legacy singular fields so an
   // older client keeps working. Every field is set on every write so de-selecting really clears.
@@ -570,16 +609,25 @@ router.post('/logs', requireAuth, async (req, res) => {
       createdBy: res.locals.uid,
       ...privilegedFields(!!incident, schedule, type, b, incident),
     }
-    // Verification is opt-in per schedule. The verifying role comes from the PERFORMER's roles via
-    // the ladder — never from the request. If the ladder terminates (plant manager), the entry is
+    // Verification is opt-in per schedule. Routing is resolved from the schedule's named verifiers if
+    // any (excluding the performer), else the PERFORMER's roles via the ladder — never from the
+    // request. Incidents have no schedule, so they always route via the ladder. If nothing resolves
+    // (ladder terminates at plant manager, or the performer was the sole named verifier), the entry is
     // simply complete: there is nobody to escalate to.
     const performerRoles = (res.locals.roles as string[]) ?? []
-    // Incidents always route via the ladder — there is no schedule to read requiresVerify from.
     const requiresVerify = incident ? true : !!schedule?.get('requiresVerify')
-    const verifyRole = requiresVerify ? verifierRoleFor(performerRoles) : ''
+    const target = requiresVerify
+      ? resolveVerifyTarget(
+          incident ? [] : (schedule?.get('verifierUids') ?? []),
+          incident ? [] : (schedule?.get('verifierNames') ?? []),
+          res.locals.uid, performerRoles,
+        )
+      : { uids: [], names: [], role: '' }
     doc.requiresVerify = requiresVerify
-    doc.verifyRole = verifyRole
-    doc.verifyState = verifyRole ? 'awaiting' : 'not_required'
+    doc.verifyRole = target.role
+    doc.verifyUids = target.uids
+    doc.verifyNames = target.names
+    doc.verifyState = (target.role || target.uids.length) ? 'awaiting' : 'not_required'
 
     // reworkParent was already resolved (and existence/already-redone checked) above, before the
     // ownership branch — reuse it rather than re-querying.
@@ -636,11 +684,14 @@ router.post('/logs/:id/verify', requireAuth, async (req, res) => {
 
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
     const log = await ComplianceLog.findOne({ _id: req.params.id, orgId: res.locals.orgId })
-      .select('performedBy verifyState verifyRole').lean()
+      .select('performedBy verifyState verifyRole verifyUids').lean()
     if (!log) return res.status(404).json({ error: 'not_found' })
     if ((log as any).verifyState !== 'awaiting') return res.status(409).json({ error: 'already_decided' })
     if ((log as any).performedBy === res.locals.uid) return res.status(403).json({ error: 'cannot_verify_own_work' })
-    if (!hasRole(res, (log as any).verifyRole)) return res.status(403).json({ error: 'forbidden' })
+    // Authority is EITHER: I'm a named verifier on this entry, OR I hold the role the ladder named.
+    // A named-verifier entry has verifyRole '' — a senior manager who wasn't named cannot muscle in.
+    const namedVerifier = Array.isArray((log as any).verifyUids) && (log as any).verifyUids.includes(res.locals.uid)
+    if (!namedVerifier && !hasRole(res, (log as any).verifyRole)) return res.status(403).json({ error: 'forbidden' })
 
     // Conditional update = the fan-out race is decided by the database, not by read-then-write.
     const updated = await ComplianceLog.findOneAndUpdate(

@@ -37,10 +37,18 @@ export interface Schedule {
   checklist?: string[]
   questions?: string[]
   requiresVerify?: boolean
+  // Named verifiers: specific people who sign off, overriding the role ladder. `verifierNames` is
+  // parallel to `verifierUids`, denormalised for display (survives an account being deactivated so
+  // the setup screen can still name who to reassign). Empty = fall back to the ladder.
+  verifierUids?: string[]
+  verifierNames?: string[]
   // Resolved server-side from the verification ladder — '' means the ladder terminated
   // (e.g. performer is plant_manager) and there is genuinely no one to verify. The
   // browser must never re-derive this; always trust the server's hint as-is.
   verifyRoleHint?: string
+  // Named-verifier equivalent of verifyRoleHint: the people who will check this (excluding the
+  // worker). Present instead of verifyRoleHint when the schedule names verifiers.
+  verifyNamesHint?: string[]
   nextDueAt: string
   lastCompletedAt?: string
 }
@@ -61,6 +69,7 @@ export interface LogEntry {
   requiresVerify?: boolean
   verifyState?: VerifyState
   verifyRole?: string
+  verifyNames?: string[]   // named verifiers snapshotted on the log (empty ⇒ verifyRole applies)
   failReason?: string
   attempt?: number
   reworkOfLogId?: string

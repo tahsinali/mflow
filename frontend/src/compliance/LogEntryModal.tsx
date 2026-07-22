@@ -189,10 +189,12 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
               (verifyRoleHint === ''), which is when the backend sets verifyState to
               'not_required' instead of 'awaiting' — no one will actually verify then, so
               showing this banner would falsely promise a check that never happens. */}
-          {schedule?.requiresVerify && schedule.verifyRoleHint && (
+          {schedule?.requiresVerify && (schedule.verifyNamesHint?.length || schedule.verifyRoleHint) && (
             <div className="rounded-lg bg-indigo-50 text-indigo-700 px-3 py-2.5 text-[13px]">
-              A {ROLE_SHORT(schedule.verifyRoleHint)} will check this and mark it pass or fail.
-              It comes back here if it needs redoing.
+              {schedule.verifyNamesHint?.length
+                ? `${schedule.verifyNamesHint.join(' or ')} will check this and mark it pass or fail.`
+                : `A ${ROLE_SHORT(schedule.verifyRoleHint)} will check this and mark it pass or fail.`}
+              {' '}It comes back here if it needs redoing.
             </div>
           )}
 

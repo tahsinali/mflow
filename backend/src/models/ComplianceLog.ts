@@ -58,6 +58,11 @@ const ComplianceLogSchema = new mongoose.Schema({
     default: 'not_required',
   },
   verifyRole: { type: String, default: '' },
+  // Named verifiers snapshotted from the schedule at creation (excluding the performer). When set,
+  // ANY of these uids may sign off and the role ladder does NOT apply. Empty = ladder via verifyRole.
+  // `verifyNames` is parallel, denormalised for display on the worker's "awaiting" card.
+  verifyUids: { type: [String], default: [] },
+  verifyNames: { type: [String], default: [] },
   failReason: { type: String, default: '' },
   // A rework entry points back at the log it is redoing. The failed log is never edited or deleted —
   // it stays in the register as the audit trail. `attempt` is 1 for an original, 2+ for rework.
@@ -81,6 +86,7 @@ const ComplianceLogSchema = new mongoose.Schema({
 
 ComplianceLogSchema.index({ orgId: 1, type: 1, performedAt: -1 })
 ComplianceLogSchema.index({ orgId: 1, verifyState: 1, verifyRole: 1 })
+ComplianceLogSchema.index({ orgId: 1, verifyState: 1, verifyUids: 1 })   // named-verifier queue lookups
 ComplianceLogSchema.index({ orgId: 1, performedBy: 1, verifyState: 1 })
 // A failed log is never mutated, so `verifyState: 'failed'` alone can't tell whether it has already
 // been redone. Unique+sparse makes "at most one successor per failed log" a DB-level guarantee, not

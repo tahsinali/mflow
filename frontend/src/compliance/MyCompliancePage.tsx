@@ -167,7 +167,9 @@ export default function MyCompliancePage({ filterType }: { filterType?: Complian
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-sm">{l.target || TYPE_LABEL[l.type]}</div>
                   <div className="text-xs text-gray-400">
-                    Recorded {fmtDate(l.performedAt)} · with the {ROLE_SHORT(l.verifyRole)}
+                    Recorded {fmtDate(l.performedAt)} · with {l.verifyNames?.length
+                      ? l.verifyNames.join(' or ')
+                      : l.verifyRole ? `the ${ROLE_SHORT(l.verifyRole)}` : ROLE_SHORT('')}
                   </div>
                 </div>
               </div>

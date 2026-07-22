@@ -26,6 +26,29 @@ export function verifierRoleFor(performerRoles: string[]): string {
   return LADDER[primary] ?? ''
 }
 
+// Resolve who must sign off on a log. Named verifiers configured on the schedule WIN over the role
+// ladder — any one of them may verify — but the performer is never asked to verify their own work,
+// so they are filtered out. If that leaves no one (no verifiers named, or the performer was the only
+// one), we fall back to the role ladder. `uids`/`names` stay positionally aligned. This is the single
+// source of truth for verify routing; both log creation and the worker's "who checks this" hint call
+// it so the hint can never disagree with what the log actually records.
+export function resolveVerifyTarget(
+  verifierUids: string[] | undefined,
+  verifierNames: string[] | undefined,
+  performerUid: string,
+  performerRoles: string[],
+): { uids: string[]; names: string[]; role: string } {
+  const uids: string[] = [], names: string[] = []
+  ;(verifierUids ?? []).forEach((u, i) => {
+    if (typeof u === 'string' && u && u !== performerUid) {
+      uids.push(u)
+      names.push((verifierNames ?? [])[i] || '')
+    }
+  })
+  if (uids.length) return { uids, names, role: '' }
+  return { uids: [], names: [], role: verifierRoleFor(performerRoles) }
+}
+
 // A rework item is DERIVED, never stored: a log I performed that failed verification and which I
 // have not yet redone. Deriving it means there is no second record to keep in sync — redoing the
 // work creates the successor, and the item disappears because the query no longer matches.

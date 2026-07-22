@@ -36,6 +36,14 @@ const ComplianceScheduleSchema = new mongoose.Schema({
   // item (ticked or not), each carries an explicit recorded answer. Snapshotted onto the log too.
   questions: { type: [String], default: [] },
   requiresVerify: { type: Boolean, default: false },    // needs a second-person sign-off
+  // Named verifiers: specific people who sign off on this schedule's work, OVERRIDING the role
+  // ladder (services/complianceVerify) for its logs. Empty = fall back to the ladder (the default).
+  // `verifierNames` is denormalised for display, parallel to `verifierUids`. The performer is never
+  // asked to verify their own work — if they are the sole named verifier the log falls back to the
+  // ladder. A named verifier whose account is later deactivated/deleted is surfaced as a reassign
+  // warning on the setup screen (their uid drops out of the active-assignee list).
+  verifierUids: { type: [String], default: [] },
+  verifierNames: { type: [String], default: [] },
   nextDueAt: { type: Date, required: true },
   lastCompletedAt: { type: Date },
   active: { type: Boolean, default: true },
