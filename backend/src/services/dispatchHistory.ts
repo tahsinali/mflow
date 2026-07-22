@@ -8,8 +8,14 @@ export interface DispatchHistoryRow {
   status: 'open' | 'closed'; closeReason: 'all_dispatched' | 'expired' | null
   orderedValue: number; dispatchedValue: number; receivedValue: number | null
   mlotTotal: number | null; grnUploaded: boolean
-  dispatchTargetDate: string; dispatchedAt: string | null; challanIds: string[]
+  dispatchTargetDate: string; dispatchedAt: string | null
+  dispatchDays: string[]   // every IST calendar day this PO shipped on — the frontend's day filter matches any of them
+  challanIds: string[]
 }
+
+// A dispatch timestamp (ms) → its IST calendar day (YYYY-MM-DD). IST is a fixed +5:30 offset, so a
+// simple shift-then-slice is exact — matches the frontend's istDayKey and the All Tasks board's basis.
+const istDay = (ms: number) => new Date(ms + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
 
 const key = (po: string, gstin: string) => `${po}|||${gstin}`
 
@@ -48,7 +54,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         orderedValue: snap.orderedValue as number, dispatchedValue: snap.dispatchedValue as number,
         receivedValue: (snap.receivedValue as number | null) ?? null, mlotTotal: snap.mlotTotal as number,
         grnUploaded: (snap.receivedValue as number | null) != null,
-        dispatchTargetDate: targetDate, dispatchedAt: null,
+        dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: ((snap.challanIds as any[]) ?? []).map(String),
       })
     } else {
@@ -64,7 +70,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
         orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue,
         mlotTotal, grnUploaded: d.receivedValue != null,
-        dispatchTargetDate: targetDate, dispatchedAt: null,
+        dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: d.challanIds,
       })
     }
@@ -89,7 +95,8 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
     // even if the PO also shipped again today); fall back to the overall latest.
     const capped = dates.filter(t => toMs == null || t <= toMs)
     const shown = capped.length ? Math.max(...capped) : (dates.length ? Math.max(...dates) : null)
-    out.push({ ...r, dispatchedAt: shown != null ? new Date(shown).toISOString() : null })
+    const dispatchDays = [...new Set(dates.map(istDay))].sort()
+    out.push({ ...r, dispatchedAt: shown != null ? new Date(shown).toISOString() : null, dispatchDays })
   }
   // Most recently dispatched first; never-dispatched rows (only present when no window is set) sort last.
   return out.sort((a, b) => (b.dispatchedAt ? Date.parse(b.dispatchedAt) : -Infinity) - (a.dispatchedAt ? Date.parse(a.dispatchedAt) : -Infinity))

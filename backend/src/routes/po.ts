@@ -325,7 +325,8 @@ router.get('/monitor', requireAuth, async (req, res) => {
 // derive live from PoDraft + dispatched challans. Declared before any `/:id`-style route so the literal
 // path isn't captured as an id.
 router.get('/dispatch-history', requireAuth, async (req, res) => {
-  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  // Plant-manager-only: this view carries ₹ Ordered/Dispatched/GRN/MLOT totals, gated per the money-visibility policy.
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const from = req.query.from ? new Date(String(req.query.from)) : undefined
   const to = req.query.to ? new Date(String(req.query.to)) : undefined
