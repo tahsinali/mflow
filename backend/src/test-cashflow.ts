@@ -21,4 +21,22 @@ test('buckets into weeks; running = opening + cumulative net; committed + overdu
   expect(cf.weeks[0]).toMatchObject({ in: 300, out: 450, net: -150, running: 850 })  // 1000 - 150
   expect(cf.weeks[1]).toMatchObject({ in: 210, out: 0, net: 210, running: 1060 })    // 850 + 210
   expect(cf.weeks[2]).toMatchObject({ in: 0, out: 0, net: 0, running: 1060 })
+  expect(cf.currentBalance).toBe(1000)            // no prepaid expenses → current == opening
+  expect(cf.prepaidSpentSinceAnchor).toBe(0)
+})
+
+test('settled pre-paid expenses logged after the anchor decrement the current balance and every running figure', () => {
+  const entries: FlowEntry[] = [
+    { type: 'receivable', status: 'open', amount: 300, dueDate: new Date('2026-07-17') }, // week 0
+    // Paid from the business account AFTER the anchor date → decrements current cash.
+    { type: 'payable', status: 'settled', amount: 200, dueDate: null, sourceKind: 'prepaid_expense', settledAt: new Date('2026-07-17') },
+    // Paid BEFORE the anchor → already baked into the opening balance, ignored.
+    { type: 'payable', status: 'settled', amount: 999, dueDate: null, sourceKind: 'prepaid_expense', settledAt: new Date('2026-07-01') },
+    // A settled reimbursement/PO is NOT a prepaid expense → ignored (reconciled into opening balance).
+    { type: 'payable', status: 'settled', amount: 750, dueDate: null, sourceKind: 'reimbursement', settledAt: new Date('2026-07-17') },
+  ]
+  const cf = buildCashflow(entries, { balance: 1000, asOf: NOW }, NOW, 2)
+  expect(cf.prepaidSpentSinceAnchor).toBe(200)
+  expect(cf.currentBalance).toBe(800)                                   // 1000 − 200
+  expect(cf.weeks[0]).toMatchObject({ in: 300, out: 0, net: 300, running: 1100 }) // 800 + 300
 })

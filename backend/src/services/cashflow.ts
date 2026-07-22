@@ -1,9 +1,15 @@
 // Pure weekly cash-flow bucketing. Weeks are 7-day windows starting at the start of the current IST
 // week (Monday). Open receivables/payables with a dueDate land in a week or the overdue bucket;
-// committed payables (no dueDate) are summed separately; settled/cancelled are ignored. RUNNING is an
-// absolute projected balance = opening balance + cumulative net (opening balance is set manually — we
-// can't read the real bank balance; that's the user's accounting).
-export interface FlowEntry { type: 'receivable' | 'payable'; status: string; amount: number; dueDate: Date | null }
+// committed payables (no dueDate) are summed separately. RUNNING is an absolute projected balance =
+// CURRENT balance + cumulative net. The opening balance is set manually (we can't read the real bank
+// balance) as of `asOf`; the CURRENT balance is that opening balance minus pre-paid business-account
+// expenses that were logged (settled) AFTER the anchor date — real cash that has already left the
+// account since the user last set the balance. Other settled/cancelled entries are ignored (paid
+// POs / reimbursements are assumed reconciled into the manual opening balance).
+export interface FlowEntry {
+  type: 'receivable' | 'payable'; status: string; amount: number; dueDate: Date | null
+  sourceKind?: string; settledAt?: Date | null
+}
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
 const DAY = 24 * 60 * 60 * 1000
@@ -17,6 +23,8 @@ function startOfIstWeek(now: Date): Date {
 
 export interface CashflowResult {
   openingBalance: number
+  currentBalance: number            // openingBalance − prepaidSpentSinceAnchor
+  prepaidSpentSinceAnchor: number   // settled pre-paid expenses logged after the anchor date
   asOf: string
   overdue: { in: number; out: number }
   committed: number
@@ -31,10 +39,20 @@ export function buildCashflow(entries: FlowEntry[], opening: { balance: number; 
 
   const overdue = { in: 0, out: 0 }
   let committed = 0
+  let prepaidSpentSinceAnchor = 0
   const totals = { arOutstanding: 0, apDue: 0 }
   const wk = Array.from({ length: weeks }, () => ({ in: 0, out: 0 }))
 
   for (const e of entries) {
+    // A pre-paid business expense settled after the anchor date is cash that has already left the
+    // account since the balance was last set — it decrements the current balance (and thus every
+    // running figure), rather than being projected as a future outflow.
+    if (e.status === 'settled') {
+      if (e.sourceKind === 'prepaid_expense' && e.settledAt && e.settledAt.getTime() > opening.asOf.getTime()) {
+        prepaidSpentSinceAnchor += e.amount
+      }
+      continue
+    }
     if (e.status === 'committed' && e.type === 'payable') { committed += e.amount; continue }
     if (e.status !== 'open') continue
     if (e.type === 'receivable') totals.arOutstanding += e.amount; else totals.apDue += e.amount
@@ -49,12 +67,16 @@ export function buildCashflow(entries: FlowEntry[], opening: { balance: number; 
     }
   }
 
-  let running = opening.balance
+  const currentBalance = opening.balance - prepaidSpentSinceAnchor
+  let running = currentBalance
   const weeksOut = wk.map((w, i) => {
     const net = w.in - w.out
     running += net
     return { weekStart: new Date(bounds[i]).toISOString(), in: w.in, out: w.out, net, running }
   })
 
-  return { openingBalance: opening.balance, asOf: opening.asOf.toISOString(), overdue, committed, weeks: weeksOut, totals }
+  return {
+    openingBalance: opening.balance, currentBalance, prepaidSpentSinceAnchor,
+    asOf: opening.asOf.toISOString(), overdue, committed, weeks: weeksOut, totals,
+  }
 }

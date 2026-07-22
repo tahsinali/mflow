@@ -18,13 +18,23 @@ router.get('/cashflow', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const weeks = Math.min(26, Math.max(1, Number(req.query.weeks) || 8))
-    const [entries, org] = await Promise.all([
-      AccountEntry.find({ orgId, status: { $in: ['open', 'committed'] } }).select('type status amount dueDate').lean(),
-      Organization.findOne({ slug: orgId }).select('settings').lean(),
-    ])
+    const org = await Organization.findOne({ slug: orgId }).select('settings').lean()
     const s = (org as any)?.settings ?? {}
     const asOf = s.cashOnHandAsOf ? new Date(s.cashOnHandAsOf) : new Date()
-    const flow: FlowEntry[] = entries.map((e: any) => ({ type: e.type, status: e.status, amount: e.amount ?? 0, dueDate: e.dueDate ? new Date(e.dueDate) : null }))
+    // Open/committed entries drive the forward projection; settled pre-paid expenses logged after the
+    // anchor date decrement the current balance (real cash already spent from the business account).
+    const entries = await AccountEntry.find({
+      orgId,
+      $or: [
+        { status: { $in: ['open', 'committed'] } },
+        { 'source.kind': 'prepaid_expense', status: 'settled', settledAt: { $gt: asOf } },
+      ],
+    }).select('type status amount dueDate source.kind settledAt').lean()
+    const flow: FlowEntry[] = entries.map((e: any) => ({
+      type: e.type, status: e.status, amount: e.amount ?? 0,
+      dueDate: e.dueDate ? new Date(e.dueDate) : null,
+      sourceKind: e.source?.kind, settledAt: e.settledAt ? new Date(e.settledAt) : null,
+    }))
     res.json(buildCashflow(flow, { balance: s.cashOnHand ?? 0, asOf }, new Date(), weeks))
   } catch (err) {
     console.error('[cashflow]', err); res.status(400).json({ error: 'cashflow_failed' })

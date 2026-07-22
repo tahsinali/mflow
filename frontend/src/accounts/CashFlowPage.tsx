@@ -101,6 +101,18 @@ export default function CashFlowPage() {
             className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-40">
             {savingBal ? 'Saving…' : 'Save'}</button>
         </div>
+        {cf && cf.prepaidSpentSinceAnchor > 0 && (
+          <div className="mt-3 pt-3 border-t border-gray-100 text-sm space-y-0.5">
+            <div className="flex justify-between text-gray-500">
+              <span>Less business-account expenses since {fmtDate(cf.asOf)}</span>
+              <span className="tabular-nums text-red-700">− {rupees(cf.prepaidSpentSinceAnchor)}</span>
+            </div>
+            <div className="flex justify-between font-semibold text-gray-900">
+              <span>Current cash</span>
+              <span className="tabular-nums">{rupees(cf.currentBalance)}</span>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Weekly timeline */}
