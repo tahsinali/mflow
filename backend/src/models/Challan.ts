@@ -80,6 +80,9 @@ const ChallanSchema = new mongoose.Schema({
   dispatchedBy: String,
   dispatchedAt: Date,
   createdBy: { type: String, required: true },
+  // Not the primary test-data signal for this model (purge scopes Challan via lines.jobId → job.isTest, per
+  // CLAUDE.md); this mirrors the creating PO's challans so a PO-level GrnReceipt can inherit it directly.
+  isTest: { type: Boolean, default: false },
 }, { timestamps: true })
 
 ChallanSchema.index({ orgId: 1, status: 1 })

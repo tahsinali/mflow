@@ -2,6 +2,7 @@ import PoDraft from '../models/PoDraft'
 import Challan from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
 import ProductionJob from '../models/ProductionJob'
+import GrnReceipt from '../models/GrnReceipt'
 import { challanDispatchedValue } from './grnReconcile'
 
 export interface MlotInput { orderedValue: number; dispatchedValue: number; receivedValue: number | null }
@@ -44,34 +45,33 @@ export function memberPosFromDraft(draft: any): MemberPo[] {
 // credited with exactly the line units on challans whose `poNumbers` is that one PO — no inference, no ratio.
 // Legacy debris (untagged `poNumbers: []` or multi-PO challans from the old flow) is NOT attributed here and
 // is removed in Phase C; a multi-PO challan must never credit its full units to each named PO.
-export async function dispatchedForPo(orgId: string, poNumber: string, _clientGstin: string): Promise<{
+export async function dispatchedForPo(orgId: string, poNumber: string, clientGstin: string): Promise<{
   units: number; value: number; receivedValue: number | null; challanIds: string[]
 }> {
+  const gr = await GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('reconciliation grns').lean() as any
+  const receivedValue = gr && (gr.grns as any[])?.length ? round2(Number(gr.reconciliation?.totalReceivedValue) || 0) : null
   const jobs = await ProductionJob.find({
     orgId, $or: [{ poNumber }, { 'sourceAllocations.poNumber': poNumber }],
   }).select('_id').lean()
-  if (!jobs.length) return { units: 0, value: 0, receivedValue: null, challanIds: [] }
+  if (!jobs.length) return { units: 0, value: 0, receivedValue, challanIds: [] }
   const jobIdSet = new Set(jobs.map(j => String(j._id)))
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, poNumbers: poNumber, 'lines.jobId': { $in: jobs.map(j => j._id) } }).lean()
-  let units = 0, value = 0, received = 0, anyGrn = false
+  let units = 0, value = 0
   const challanIds = new Set<string>()
   for (const c of challans) {
     // Only single-PO challans for THIS PO. Skip legacy untagged/multi-PO challans (Phase C debris) so a
     // combined challan can never double-count its units across POs.
     if (((c as any).poNumbers as string[] | undefined)?.length !== 1) continue
-    const recon = (c as any).grnReconciliation
-    const reconByIdx = new Map<number, number>(((recon?.lines as any[]) ?? []).map(rl => [Number(rl.challanLineIndex), Number(rl.receivedValue) || 0]))
-    ;(c.lines as any[]).forEach((l, idx) => {
+    ;(c.lines as any[]).forEach((l) => {
       if (!jobIdSet.has(String(l.jobId))) return
       const u = Number(l.dispatchedUnits) || 0
       if (u <= 0) return
       units += u
       value += challanDispatchedValue([{ clientSku: '', dispatchedUnits: u, unitSellPrice: Number(l.unitSellPrice) || 0, gstRate: Number(l.gstRate) || 0 }], 'inter')
       challanIds.add(String(c._id))
-      if (recon) { received += reconByIdx.get(idx) ?? 0; anyGrn = true }
     })
   }
-  return { units: round2(units), value: round2(value), receivedValue: anyGrn ? round2(received) : null, challanIds: [...challanIds] }
+  return { units: round2(units), value: round2(value), receivedValue, challanIds: [...challanIds] }
 }
 
 // Write/upsert one immutable snapshot per member PO of a closed run. Idempotent on (orgId, poNumber, clientGstin).
@@ -99,17 +99,22 @@ export async function writeCloseoutsForRun(
   }
 }
 
-// After a GRN reconciles a challan whose PO already closed, refresh that snapshot's reconGap/MLOT.
+// After a GRN reconciles a PO whose snapshot already exists, refresh that snapshot's reconGap/MLOT.
 // dispatchGap + orderedValue stay frozen; only the received/recon side fills in. No-op if no snapshot.
+export async function refreshCloseoutReconForPo(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
+  const snap = await PoCloseout.findOne({ orgId, poNumber, clientGstin })
+  if (!snap) return
+  const d = await dispatchedForPo(orgId, poNumber, clientGstin)
+  const mlot = computeMlot({ orderedValue: snap.get('orderedValue'), dispatchedValue: snap.get('dispatchedValue'), receivedValue: d.receivedValue })
+  snap.set({ receivedValue: d.receivedValue, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal })
+  await snap.save()
+}
+
+// Back-compat: resolve a challan to its PO then delegate. Kept for any caller still passing a challanId.
 export async function refreshCloseoutReconForChallan(orgId: string, challanId: string): Promise<void> {
   const ch = await Challan.findOne({ _id: challanId, orgId }).select('poNumbers clientGstin').lean()
   if (!ch) return
   const poNumber = ((ch.poNumbers as string[]) ?? [])[0]
   if (!poNumber) return
-  const snap = await PoCloseout.findOne({ orgId, poNumber, clientGstin: ch.clientGstin as string })
-  if (!snap) return
-  const d = await dispatchedForPo(orgId, poNumber, ch.clientGstin as string)
-  const mlot = computeMlot({ orderedValue: snap.get('orderedValue'), dispatchedValue: snap.get('dispatchedValue'), receivedValue: d.receivedValue })
-  snap.set({ receivedValue: d.receivedValue, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal })
-  await snap.save()
+  await refreshCloseoutReconForPo(orgId, poNumber, ch.clientGstin as string)
 }

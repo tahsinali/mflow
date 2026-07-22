@@ -1,0 +1,70 @@
+import { test, expect } from 'vitest'
+import mongoose from 'mongoose'
+import { connectDB } from './db'
+import Challan from './models/Challan'
+import GrnReceipt from './models/GrnReceipt'
+import PoCloseout from './models/PoCloseout'
+import { commitGrn, poDispatchedLines } from './services/grnReceipt'
+import { dispatchedForPo } from './services/poCloseout'
+
+const ORG = 'grn-receipt-test'
+const GSTIN = '29AAAAA0000A1Z5'
+
+async function reset() {
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG })])
+}
+
+test('poDispatchedLines: unions single-PO challans, skips legacy multi-PO', async () => {
+  await connectDB(); await reset()
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 30, unitSellPrice: 100, gstRate: 5 }] })
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1', 'PO2'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 999, unitSellPrice: 100, gstRate: 5 }] })  // legacy multi-PO → skipped
+  const { lines, gstMode } = await poDispatchedLines(ORG, 'PO1', GSTIN)
+  expect(gstMode).toBe('inter')
+  expect(lines.map(l => l.dispatchedUnits)).toEqual([30])
+})
+
+test('commitGrn: fully-received PO reconciles, flips challans, dedupes by hash', async () => {
+  await connectDB(); await reset()
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, clientName: 'Acme', poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's', isTest: true,
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+
+  const r1 = await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u1', fileHash: 'h1', fileUrl: 'url1',
+    parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
+  expect(r1.ok).toBe(true)
+
+  const gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.status).toBe('reconciled')
+  expect(gr.isTest).toBe(true)                                   // inherited from the challan
+  expect(gr.reconciliation.totalReceivedValue).toBe(2100)        // 20*100*1.05
+  const ch = await Challan.findOne({ orgId: ORG, poNumbers: 'PO1' }).lean() as any
+  expect(ch.status).toBe('reconciled')                           // challan flipped
+
+  const dup = await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u1', fileHash: 'h1',
+    parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
+  expect(dup).toEqual({ ok: false, error: 'duplicate_grn' })
+})
+
+test('commitGrn: short receipt → discrepancy status', async () => {
+  await connectDB(); await reset()
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u1', fileHash: 'h2',
+    parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 15 }] })
+  const gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.status).toBe('discrepancy')
+  const ch = await Challan.findOne({ orgId: ORG, poNumbers: 'PO1' }).lean() as any
+  expect(ch.status).toBe('discrepancy')
+})
+
+test('dispatchedForPo: receivedValue comes from the PO GrnReceipt, not the challan', async () => {
+  await connectDB(); await reset()
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  // No GRN yet → received is null.
+  expect((await dispatchedForPo(ORG, 'PO1', GSTIN)).receivedValue).toBeNull()
+  // After a full GRN → received = 2100.
+  await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'hx', parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
+  expect((await dispatchedForPo(ORG, 'PO1', GSTIN)).receivedValue).toBe(2100)
+})

@@ -5,6 +5,7 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import PoCloseout from './models/PoCloseout'
 import Challan from './models/Challan'
+import GrnReceipt from './models/GrnReceipt'
 import { maybeCompletePo, sweepExpiredPos, reopenPo } from './services/poExpiry'
 import { refreshCloseoutReconForChallan } from './services/poCloseout'
 
@@ -44,12 +45,18 @@ test('sweepExpiredPos is non-destructive: a past-due PO is reported but stays op
 
 test('refreshCloseoutReconForChallan fills reconGap on an existing snapshot', async () => {
   await connectDB()
-  await Promise.all([Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG })])
   const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
     poNumber: 'PO-R', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-R', clientGstin: 'G1', units: 100 }] })
   const ch = await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-R'], status: 'reconciled', gstMode: 'inter', createdBy: 'seed',
-    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }],
-    grnReconciliation: { totalReceivedValue: 9450, totalInvoiced: 10500, totalValueVariance: 1050, hasDiscrepancy: true, lines: [{ challanLineIndex: 0, dispatchedUnits: 100, receivedUnits: 90, qtyStatus: 'short', invoicedValue: 10500, receivedValue: 9450, valueVariance: 1050 }] } })
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
+  // Received value now lives on the PO's GrnReceipt (Task 7), not the challan — seed it there instead of
+  // the old `challan.grnReconciliation` slot.
+  await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-R', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+    grns: [{ uploadedAt: new Date(), uploadedBy: 'seed', fileHash: 'h1', parsedPoNumber: 'PO-R', parsedLines: [{ clientSku: 'S1', receivedQty: 90 }] }],
+    reconciliation: { totalReceivedValue: 9450, totalInvoiced: 10500, totalValueVariance: 1050, hasDiscrepancy: true,
+      lines: [{ clientSku: 'S1', dispatchedUnits: 100, receivedUnits: 90, qtyStatus: 'short', invoicedValue: 10500, receivedValue: 9450, valueVariance: 1050 }] },
+    status: 'discrepancy' })
   await PoCloseout.create({ orgId: ORG, poNumber: 'PO-R', clientGstin: 'G1', closeReason: 'all_dispatched', closedAt: new Date(),
     orderedUnits: 100, orderedValue: 10500, dispatchedUnits: 100, dispatchedValue: 10500, receivedValue: null, dispatchGap: 0, reconGap: null, mlotTotal: 0, challanIds: [ch._id] })
   await refreshCloseoutReconForChallan(ORG, String(ch._id))
