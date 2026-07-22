@@ -54,6 +54,7 @@ import DispatchReviewPage from './challans/DispatchReviewPage'
 import ChallanDetailPage from './challans/ChallanDetailPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import DispatchHistoryPage from './challans/DispatchHistoryPage'
+import GrnUploadPage from './challans/GrnUploadPage'
 import TracePage from './trace/TracePage'
 import QualityDashboardPage from './quality/QualityDashboardPage'
 import QualitySpecsPage from './quality/QualitySpecsPage'
@@ -155,6 +156,7 @@ export default function App() {
             <Route path="/dispatch/discrepancies" element={<DiscrepanciesPage />} />
             <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
             <Route path="/dispatch/review" element={<DispatchReviewPage />} />
+            <Route path="/dispatch/grn-upload" element={<GrnUploadPage />} />
             <Route path="/dispatch/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
             <Route path="/trace/:code" element={<TracePage />} />

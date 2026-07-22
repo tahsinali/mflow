@@ -124,6 +124,7 @@ export const NAV: NavSectionDef[] = [
     entries: [
       { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      { label: 'Upload GRN', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       { label: 'Hygiene and Maintenance', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
       { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
