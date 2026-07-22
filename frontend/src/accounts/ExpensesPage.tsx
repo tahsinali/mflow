@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import LocalPhotoPicker from '../photos/LocalPhotoPicker'
 import { uploadPhoto } from '../photos/uploadPhoto'
 
-// Pre-paid business expenses behind a single role-adaptive "Prepaid Expenses" nav link. A plant_manager
+// Business expenses behind a single role-adaptive "Expenses" nav link. A plant_manager
 // gets the verification queue + history; a supervisor/manager gets their own log form + history. The
 // money already left the business account, so there is NO approval-before-payment and no "mark paid" —
 // logging it just needs a photo and a verifier's confirmation. ₹ shown is either the caller's own
@@ -55,7 +55,7 @@ const EVENT_LABEL: Record<string, string> = {
   verified: 'Verified', rejected: 'Rejected', withdrawn: 'Withdrawn',
 }
 
-export default function PrepaidExpensesPage() {
+export default function ExpensesPage() {
   const { user } = useAuth()
   const isPM = (user?.roles ?? []).includes('plant_manager')
   return isPM ? <VerifyQueueView /> : <MyExpensesView />
@@ -128,7 +128,7 @@ function MyExpensesView() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    try { setExpenses((await apiGet<{ expenses: Expense[] }>('/prepaid-expenses/mine')).expenses); setErr(null) }
+    try { setExpenses((await apiGet<{ expenses: Expense[] }>('/expenses/mine')).expenses); setErr(null) }
     catch (e) { setErr(apiErrorMessage(e)) } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -136,7 +136,7 @@ function MyExpensesView() {
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
       <div className="flex items-start justify-between gap-3 mb-1">
-        <h1 className="text-xl font-bold">Prepaid Expenses</h1>
+        <h1 className="text-xl font-bold">Expenses</h1>
         {canLog && (
           <button onClick={() => setEditing('new')}
             className="bg-gray-900 text-white rounded-lg px-3 py-2 text-sm font-medium flex items-center gap-1.5 shrink-0">
@@ -226,7 +226,7 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
   const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => {
-    apiGet<{ categories: Category[] }>('/prepaid-expenses/categories').then(r => setCategories(r.categories)).catch(() => {})
+    apiGet<{ categories: Category[] }>('/expenses/categories').then(r => setCategories(r.categories)).catch(() => {})
   }, [])
 
   const total = lines.reduce((s, l) => s + (Number(l.amount) || 0), 0)
@@ -264,8 +264,8 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
     const v = validate()
     if (v) { setErr(v); return null }
     const payloadLines = await buildPayloadLines()
-    if (expense) { await apiPatch(`/prepaid-expenses/${expense._id}`, { lines: payloadLines, ...meta }); return expense._id }
-    const r = await apiPost<{ id: string }>('/prepaid-expenses', { lines: payloadLines, ...meta })
+    if (expense) { await apiPatch(`/expenses/${expense._id}`, { lines: payloadLines, ...meta }); return expense._id }
+    const r = await apiPost<{ id: string }>('/expenses', { lines: payloadLines, ...meta })
     return r.id
   }
 
@@ -283,14 +283,14 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
     try {
       const id = await persist()
       if (!id) { setSaving(false); return }
-      await apiPost(`/prepaid-expenses/${id}/submit`)
+      await apiPost(`/expenses/${id}/submit`)
       onSaved()
     } catch (e) { setErr(apiErrorMessage(e)); setSaving(false) }
   }
   const withdraw = async () => {
     if (!expense) return
     setSaving(true); setErr(null)
-    try { await apiPost(`/prepaid-expenses/${expense._id}/withdraw`); onSaved() }
+    try { await apiPost(`/expenses/${expense._id}/withdraw`); onSaved() }
     catch (e) { setErr(apiErrorMessage(e)); setSaving(false) }
   }
 
@@ -430,7 +430,7 @@ function VerifyQueueView() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    try { setExpenses((await apiGet<{ expenses: Expense[] }>('/prepaid-expenses')).expenses); setErr(null) }
+    try { setExpenses((await apiGet<{ expenses: Expense[] }>('/expenses')).expenses); setErr(null) }
     catch (e) { setErr(apiErrorMessage(e)) } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -441,7 +441,7 @@ function VerifyQueueView() {
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
-      <h1 className="text-xl font-bold mb-1">Prepaid Expenses</h1>
+      <h1 className="text-xl font-bold mb-1">Expenses</h1>
       <p className="text-sm text-gray-500 mb-5">Verify expenses paid from the business account. Logged expenses post a settled cash-out to payables — verify that each was recorded correctly.</p>
 
       {!loading && !err && (
@@ -506,9 +506,9 @@ function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () =
     setBusy(true); setErr(null)
     try { await fn(); onChanged() } catch (e) { setErr(apiErrorMessage(e)); setBusy(false) }
   }
-  const verify = () => act(() => apiPost(`/prepaid-expenses/${exp._id}/verify`))
-  const sendBack = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/prepaid-expenses/${exp._id}/send-back`, { reason: reason.trim() })) }
-  const reject = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/prepaid-expenses/${exp._id}/reject`, { reason: reason.trim() })) }
+  const verify = () => act(() => apiPost(`/expenses/${exp._id}/verify`))
+  const sendBack = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/expenses/${exp._id}/send-back`, { reason: reason.trim() })) }
+  const reject = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/expenses/${exp._id}/reject`, { reason: reason.trim() })) }
 
   const canVerify = exp.status === 'logged'
   const canReject = ['logged', 'needs_info', 'verified'].includes(exp.status)

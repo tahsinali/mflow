@@ -1,6 +1,6 @@
 import mongoose from 'mongoose'
 
-// A pre-paid business expense: cash that ALREADY left the business account when the team received or
+// A business expense: cash that ALREADY left the business account when the team received or
 // shipped goods (courier, porter, transport, packing labour, …). Unlike a reimbursement, nobody is
 // owed money and no approval gates a payout — the payment already happened. Logging it posts one
 // already-SETTLED cash-out to the AP ledger (so it shows in the payables paper trail; a settled entry
@@ -43,7 +43,7 @@ const HistorySchema = new mongoose.Schema({
   note: { type: String, default: '' },
 }, { _id: false })
 
-const PrepaidExpenseSchema = new mongoose.Schema({
+const ExpenseSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   loggedBy: { type: String, required: true, index: true },   // uid — the record owner (a supervisor/manager)
   loggedByName: { type: String, default: '' },
@@ -68,7 +68,7 @@ const PrepaidExpenseSchema = new mongoose.Schema({
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 
-PrepaidExpenseSchema.index({ orgId: 1, loggedBy: 1, status: 1 })
-PrepaidExpenseSchema.index({ orgId: 1, status: 1, updatedAt: -1 })
+ExpenseSchema.index({ orgId: 1, loggedBy: 1, status: 1 })
+ExpenseSchema.index({ orgId: 1, status: 1, updatedAt: -1 })
 
-export default mongoose.model('PrepaidExpense', PrepaidExpenseSchema)
+export default mongoose.model('Expense', ExpenseSchema)

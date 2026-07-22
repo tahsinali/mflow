@@ -27,6 +27,8 @@ const OrgSchema = new mongoose.Schema({
   settings: {
     timezone: { type: String, default: 'Asia/Kolkata' },
     currency: { type: String, default: 'INR' },
+    // pilot mode tags newly-created jobs/claims/expenses as test data (isTest). Unset → treated as live.
+    mode: { type: String, enum: ['pilot', 'live'], default: 'live' },
     drumVolumeLitres: Number,
     weeklyMaintenanceDay: String,
     millCheckIntervalMinutes: { type: Number, default: 45 },

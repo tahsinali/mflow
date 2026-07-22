@@ -7,7 +7,7 @@ const AccountEntrySchema = new mongoose.Schema({
   type: { type: String, enum: ['receivable', 'payable'], required: true },
   party: { gstin: String, name: String },
   source: {
-    kind: { type: String, enum: ['challan', 'material_po', 'repair', 'reimbursement', 'prepaid_expense'], required: true },
+    kind: { type: String, enum: ['challan', 'material_po', 'repair', 'reimbursement', 'expense'], required: true },
     id: { type: mongoose.Schema.Types.ObjectId, required: true },
     ref: String, // challanNo / poNumber — for drill-back + display
   },

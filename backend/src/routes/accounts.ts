@@ -21,13 +21,13 @@ router.get('/cashflow', requireAuth, async (req, res) => {
     const org = await Organization.findOne({ slug: orgId }).select('settings').lean()
     const s = (org as any)?.settings ?? {}
     const asOf = s.cashOnHandAsOf ? new Date(s.cashOnHandAsOf) : new Date()
-    // Open/committed entries drive the forward projection; settled pre-paid expenses logged after the
+    // Open/committed entries drive the forward projection; settled expenses logged after the
     // anchor date decrement the current balance (real cash already spent from the business account).
     const entries = await AccountEntry.find({
       orgId,
       $or: [
         { status: { $in: ['open', 'committed'] } },
-        { 'source.kind': 'prepaid_expense', status: 'settled', settledAt: { $gt: asOf } },
+        { 'source.kind': 'expense', status: 'settled', settledAt: { $gt: asOf } },
       ],
     }).select('type status amount dueDate source.kind settledAt').lean()
     const flow: FlowEntry[] = entries.map((e: any) => ({

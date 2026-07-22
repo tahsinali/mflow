@@ -3,8 +3,8 @@ import { apiGet, apiPost, apiPatch } from '../api/client'
 export interface CashflowWeek { weekStart: string; in: number; out: number; net: number; running: number }
 export interface Cashflow {
   openingBalance: number
-  currentBalance: number            // openingBalance − prepaidSpentSinceAnchor
-  prepaidSpentSinceAnchor: number   // pre-paid business expenses logged after the anchor date
+  currentBalance: number            // openingBalance − expenseSpentSinceAnchor
+  expenseSpentSinceAnchor: number   // business expenses logged after the anchor date
   asOf: string
   overdue: { in: number; out: number }
   committed: number
