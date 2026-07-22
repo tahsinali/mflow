@@ -18,6 +18,10 @@ export function makeLocals(claims: { roles?: string[]; role?: string; orgId?: st
 export const hasRole = (res: Response, role: string): boolean =>
   (res.locals.roles as string[]).includes(role)
 
+// Money surface: plant_manager or the dedicated books role. Use for every ₹ view/route.
+export const hasMoneyAccess = (res: Response): boolean =>
+  hasRole(res, 'plant_manager') || hasRole(res, 'accountant')
+
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   const token = req.headers.authorization?.split('Bearer ')[1]
   if (!token) {
