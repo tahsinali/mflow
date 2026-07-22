@@ -9,12 +9,9 @@ import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
 import { upsertReceivableForChallan } from '../services/accountEntries'
 import { spawnRemainderJob } from '../services/makeup'
-import { parseGrnPdf } from '../services/grnParse'
-import { reconcile, aggregateReceived, challanDispatchedValue, grnMatchStrategy } from '../services/grnReconcile'
-import { pdfHash } from '../services/poDedup'
-import { refreshCloseoutReconForChallan } from '../services/poCloseout'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePo } from '../services/poExpiry'
+import GrnReceipt from '../models/GrnReceipt'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -217,61 +214,38 @@ router.get('/', requireAuth, async (_req, res) => {
   res.json(items)
 })
 
-// Discrepancy challans for the ops-manager board. MUST precede GET /:id (route-shadow guard).
+// Discrepancy GRN receipts for the ops-manager board. MUST precede GET /:id (route-shadow guard).
 router.get('/discrepancies', requireAuth, async (_req, res) => {
   if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
-  const items = await Challan.find({ orgId: res.locals.orgId, status: 'discrepancy' }).sort({ dispatchedAt: -1 }).limit(200)
+  const items = await GrnReceipt.find({ orgId: res.locals.orgId, status: 'discrepancy' }).sort({ updatedAt: -1 }).limit(200).lean()
   res.json(items)
 })
 
-// #5: GRN reconciliation list — every dispatched challan (past draft), paginated (25/page) with
-// search by challan no / PO number. Each row carries dispatched value, GRN value, and the variance,
-// so reconciliation has a persistent home (not just the ephemeral challan screen). Managers + operators.
+// #5: GRN reconciliation list — one row per per-PO GrnReceipt, paginated (25/page) with search by
+// PO number / client. Each row carries dispatched (invoiced) value, GRN value, and the variance, so
+// reconciliation has a persistent home (not just the ephemeral challan screen). Managers + operators.
 router.get('/grn-list', requireAuth, async (req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const PAGE_SIZE = 25
   const page = Math.max(1, Number(req.query.page) || 1)
   const q = String(req.query.q ?? '').trim()
-  const filter: Record<string, unknown> = { orgId, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } }
+  const filter: Record<string, unknown> = { orgId }
   if (q) {
     const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-    filter.$or = [{ challanNo: rx }, { poNumbers: rx }, { invoiceNo: rx }]
+    filter.$or = [{ poNumber: rx }, { clientName: rx }, { clientGstin: rx }]
   }
-  const total = await Challan.countDocuments(filter)
-  const challans = await Challan.find(filter).sort({ dispatchedAt: -1 })
-    .skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)
-
-  // Backfill PO numbers for legacy challans (created before poNumbers was stored) via their jobs.
-  const needPo = challans.filter(c => !((c.get('poNumbers') as string[])?.length))
-  const jobIds = needPo.flatMap(c => (c.get('lines') as any[]).map(l => l.jobId))
-  const poByJob = new Map<string, string>()
-  if (jobIds.length) {
-    const jobs = await ProductionJob.find({ _id: { $in: jobIds } }).select('poNumber').lean()
-    for (const j of jobs) poByJob.set(String(j._id), j.poNumber as string)
-  }
-
-  const rows = challans.map(c => {
-    const lines = c.get('lines') as any[]
-    const mode = (c.get('gstMode') as 'intra' | 'inter') ?? 'inter'
-    const dispatchedValue = challanDispatchedValue(
-      lines.map(l => ({ clientSku: l.clientSku, dispatchedUnits: Number(l.dispatchedUnits) || 0, unitSellPrice: Number(l.unitSellPrice) || 0, gstRate: Number(l.gstRate) || 0 })),
-      mode,
-    )
-    // Prefer the multi-GRN aggregate; fall back to the legacy single-GRN slot for old challans.
-    const recon = c.get('grnReconciliation') ?? c.get('grn')?.reconciliation
-    const grnValue = recon ? Number(recon.totalReceivedValue) : null
-    const grnCount = (c.get('grns') as any[] | undefined)?.length ?? (c.get('grn')?.uploadedAt ? 1 : 0)
-    let poNumbers = (c.get('poNumbers') as string[]) ?? []
-    if (!poNumbers.length) poNumbers = [...new Set(lines.map(l => poByJob.get(String(l.jobId))).filter(Boolean) as string[])]
-    return {
-      _id: String(c._id), challanNo: c.get('challanNo'), poNumbers,
-      dispatchedAt: c.get('dispatchedAt'), status: c.get('status'),
-      dispatchedValue, grnValue,
-      discrepancy: grnValue == null ? null : Math.round((dispatchedValue - grnValue) * 100) / 100,
-      grnUploaded: grnCount > 0, grnCount,
-    }
-  })
+  const total = await GrnReceipt.countDocuments(filter)
+  const receipts = await GrnReceipt.find(filter).sort({ updatedAt: -1 })
+    .skip((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean()
+  const rows = (receipts as any[]).map(r => ({
+    _id: String(r._id), poNumber: r.poNumber, clientGstin: r.clientGstin, clientName: r.clientName ?? null,
+    status: r.status, grnCount: (r.grns as any[])?.length ?? 0,
+    grnValue: r.reconciliation ? Number(r.reconciliation.totalReceivedValue) : null,
+    dispatchedValue: r.reconciliation ? Number(r.reconciliation.totalInvoiced) : null,
+    variance: r.reconciliation ? Number(r.reconciliation.totalValueVariance) : null,
+    updatedAt: r.updatedAt,
+  }))
   res.json({ rows, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) })
 })
 
@@ -519,67 +493,6 @@ router.delete('/:id', requireAuth, async (req, res) => {
   if (c.get('status') !== 'draft') return res.status(409).json({ error: 'not_draft' })
   await c.deleteOne()
   res.json({ ok: true })
-})
-
-// Upload the client's GRN PDF → parse received qty → reconcile vs dispatched qty + invoiced value.
-router.post('/:id/grn', requireAuth, async (req, res) => {
-  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
-  const orgId = res.locals.orgId
-  const c = await Challan.findOne({ _id: req.params.id, orgId })
-  if (!c) return res.status(404).json({ error: 'not_found' })
-  if (c.get('status') === 'draft') return res.status(400).json({ error: 'not_dispatched' })
-  const dataBase64 = String(req.body?.dataBase64 ?? '')
-  if (!dataBase64) return res.status(400).json({ error: 'no_file' })
-  try {
-    const fileHash = pdfHash(dataBase64)
-    const parsed = await parseGrnPdf(dataBase64)
-    // #5: PO-match guard — refuse a GRN that names a PO not on this challan.
-    let challanPos = (c.get('poNumbers') as string[]) ?? []
-    if (!challanPos.length) {
-      const jobs = await ProductionJob.find({ _id: { $in: (c.get('lines') as any[]).map(l => l.jobId) } }).select('poNumber').lean()
-      challanPos = [...new Set(jobs.map(j => j.poNumber as string).filter(Boolean))]
-    }
-    if (parsed.poNumber && challanPos.length && !challanPos.some(p => p.toUpperCase() === parsed.poNumber!.toUpperCase())) {
-      return res.status(400).json({ error: 'po_mismatch', grnPo: parsed.poNumber, challanPos })
-    }
-
-    // Existing uploads, migrating a legacy single `grn` into the array on first touch.
-    const existing = (c.get('grns') as any[] | undefined)?.map(u => (u.toObject ? u.toObject() : u)) ?? []
-    let uploads = existing
-    if (!uploads.length) {
-      const legacy = c.get('grn')
-      if (legacy?.uploadedAt) uploads = [{ uploadedAt: legacy.uploadedAt, fileHash: legacy.fileHash, parsedLines: legacy.parsedLines }]
-    }
-    // Don't count the same GRN file twice.
-    if (uploads.some(u => u.fileHash === fileHash)) return res.status(409).json({ error: 'duplicate_grn' })
-    uploads.push({ uploadedAt: new Date(), fileHash, poNumber: parsed.poNumber ?? undefined, parsedLines: parsed.lines })
-
-    // Map each challan line to its PO so the reconciliation attributes received PER PO — a shared challan
-    // has multiple same-SKU lines (one per PO); matching by SKU alone dumped all received on the first line.
-    const lineJobs = await ProductionJob.find({ orgId, _id: { $in: (c.get('lines') as any[]).map(l => l.jobId) } }).select('poNumber sourceAllocations').lean()
-    const poByJob = new Map<string, string>()
-    for (const j of lineJobs) {
-      const allocs = (j.sourceAllocations as any[]) ?? []
-      poByJob.set(String(j._id), (allocs[0]?.poNumber as string) ?? (j.poNumber as string) ?? '')
-    }
-    const lite = c.get('lines').map((l: any) => ({ clientSku: l.clientSku, batchCode: l.batchCode,
-      dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice ?? 0, gstRate: l.gstRate ?? 0, po: poByJob.get(String(l.jobId)) }))
-    // Per-client match strategy: NOICE/Moksh GRNs use their own lot numbers → match on SKU only.
-    const matchBy = grnMatchStrategy(c.get('clientGstin'))
-    // Reconcile the SUM of received qty across every uploaded GRN (a PO group needs several), scoped per PO.
-    const allLines = uploads.flatMap(u => (u.parsedLines as any[]).map(p => ({ clientSku: p.clientSku, batchCode: p.batchCode ?? undefined, receivedQty: p.receivedQty, po: (u.poNumber as string) ?? undefined })))
-    const recon = reconcile(lite, aggregateReceived(allLines, matchBy), c.get('gstMode') ?? 'inter', matchBy)
-    c.set({ grns: uploads, grnReconciliation: recon,
-            status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled' })
-    c.markModified('grns')
-    await c.save()
-    // If this PO already closed, fill in the snapshot's reconGap (best-effort, non-fatal).
-    try { await refreshCloseoutReconForChallan(orgId, String(c._id)) } catch (e) { console.error('[closeout recon refresh]', e) }
-    res.json(c)
-  } catch (err) {
-    console.error('[challan grn]', err)
-    res.status(400).json({ error: 'grn_parse_failed' })
-  }
 })
 
 export default router

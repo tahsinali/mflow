@@ -66,3 +66,28 @@ test('commit is org-scoped — a PO from org B cannot be targeted from org A', a
   expect(res.body.results[0]).toMatchObject({ ok: true })
   expect(await GrnReceipt.findOne({ orgId: 'B' })).toBeNull()
 })
+
+test('grn-list surfaces the PO receipt; discrepancies lists discrepancy receipts', async () => {
+  await connectDB(); await seedPoA()
+  const b64 = 'JVBERi0xLjQK-fake'
+  // fileUrl must carry this org's grn/ Storage prefix (routes/grn.ts's guard) — same fixture fix
+  // task 8 applied to its own test (see task-8-report.md) rather than relaxing the route's guard.
+  await as(OP).post('/api/grn/resolve').send({ files: [{ fileUrl: 'https://firebasestorage.googleapis.com/v0/b/test/o/grn%2FA%2Fu%2F2-g.pdf?alt=media', dataBase64: b64 }] })
+  await as(OP).post('/api/grn/commit').send({ items: [{ fileHash: pdfHash(b64), poNumber: 'PO1', clientGstin: 'G1' }] })  // full → reconciled
+
+  const list = await as(OP).get('/api/challans/grn-list?q=PO1')
+  expect(list.status).toBe(200)
+  expect(list.body.rows.some((r: any) => r.poNumber === 'PO1' && r.grnCount === 1)).toBe(true)
+
+  // Make it a discrepancy directly, then check the board.
+  await GrnReceipt.updateOne({ orgId: 'A', poNumber: 'PO1', clientGstin: 'G1' }, { $set: { status: 'discrepancy' } })
+  const disc = await as(OP).get('/api/challans/discrepancies')
+  expect(disc.body.some((d: any) => d.poNumber === 'PO1')).toBe(true)
+})
+
+test('the old per-challan GRN upload route is gone', async () => {
+  await connectDB(); await seedPoA()
+  const ch = await Challan.findOne({ orgId: 'A', poNumbers: 'PO1' }).lean() as any
+  const res = await as(OP).post(`/api/challans/${ch._id}/grn`).send({ dataBase64: 'x' })
+  expect(res.status).toBe(404)
+})
