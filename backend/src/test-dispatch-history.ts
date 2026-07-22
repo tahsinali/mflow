@@ -84,6 +84,10 @@ test('buildDispatchHistory: multiple partial loads — a day filter shows the lo
   // Filtering to Jul 3 (no load) excludes it.
   const day3 = await buildDispatchHistory(ORG, new Date('2026-07-03T00:00:00Z'), new Date('2026-07-03T23:59:59Z'))
   expect(day3.find(x => x.poNumber === 'PO-MULTI')).toBeUndefined()
+
+  // Unwindowed, the row exposes EVERY IST day it shipped on — the frontend's day filter matches any of them.
+  const all = await buildDispatchHistory(ORG)
+  expect(all.find(x => x.poNumber === 'PO-MULTI')?.dispatchDays).toEqual(['2026-07-01', '2026-07-05'])
 })
 
 test('buildDispatchHistory: a closed PO with dispatched < ordered shows MLOT = the dispatch gap (no snapshot)', async () => {

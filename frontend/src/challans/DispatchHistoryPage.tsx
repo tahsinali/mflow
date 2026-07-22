@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
-import { DATE_PRESETS, rangeFor, type Preset } from '../lib/dateRange'
+import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 
 interface Row {
   poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
   closeReason: 'all_dispatched' | 'expired' | null
   orderedValue: number; dispatchedValue: number; receivedValue: number | null
-  mlotTotal: number | null; grnUploaded: boolean; dispatchTargetDate: string; dispatchedAt: string | null; challanIds: string[]
+  mlotTotal: number | null; grnUploaded: boolean
+  dispatchTargetDate: string; dispatchedAt: string | null; dispatchDays: string[]; challanIds: string[]
 }
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' })
@@ -17,10 +18,12 @@ const td = 'px-3 py-2 text-sm'
 export default function DispatchHistoryPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [preset, setPreset] = useState<Preset>('7d')
-  const [customFrom, setCustomFrom] = useState('')
-  const [customTo, setCustomTo] = useState('')
+  // Client + dispatch-day filters — mirror the All Tasks board. Both survive a refresh (sessionStorage)
+  // and stack; the whole PO list is fetched once and filtered client-side. The date presets are gone.
+  const [clientFilter, setClientFilter] = useStickyState('dispatch.history.client')
+  const [dateFilter, setDateFilter] = useStickyState('dispatch.history.date')
   const [closingKey, setClosingKey] = useState<string | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [kids, setKids] = useState<Record<string, any[]>>({})
@@ -42,14 +45,13 @@ export default function DispatchHistoryPage() {
   const load = async () => {
     setLoading(true); setErr(null)
     try {
-      const { from, to } = rangeFor(preset, customFrom, customTo)
-      const q = new URLSearchParams()
-      if (from) q.set('from', from); if (to) q.set('to', to)
-      const r = await apiGet<{ rows: Row[] }>(`/po/dispatch-history${q.toString() ? `?${q}` : ''}`)
+      const r = await apiGet<{ rows: Row[] }>('/po/dispatch-history')
       setRows(r.rows)
-    } catch (e) { setErr((e as Error).message) } finally { setLoading(false) }
+    } catch {
+      setErr('Dispatch history is available to the plant manager only.')
+    } finally { setLoading(false); setLoaded(true) }
   }
-  useEffect(() => { load() }, [preset, customFrom, customTo])   // eslint-disable-line
+  useEffect(() => { load() }, [])
 
   // User-owned close: a fully-dispatched PO drops off Prepare Dispatch but stays 'open' here until closed.
   const closePo = async (r: Row) => {
@@ -70,21 +72,75 @@ export default function DispatchHistoryPage() {
     } finally { setClosingKey(null) }
   }
 
+  // Distinct clients (by name — a no-GSTIN PO still filters cleanly) + dispatch days across the whole
+  // list, for the ≥2 gate on the client dropdown and the date input's min/max clamp.
+  const clientSet = new Set<string>()
+  for (const r of rows) { const c = (r.clientName ?? '').trim(); if (c) clientSet.add(c) }
+  const clients = [...clientSet].sort((a, b) => a.localeCompare(b))
+  const daySet = new Set<string>()
+  for (const r of rows) for (const d of r.dispatchDays) daySet.add(d)
+  const days = [...daySet].sort()
+
+  usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
+
+  // Client narrows by name; date matches ANY day the PO shipped on (partial loads across days each count).
+  const visible = rows.filter(r =>
+    (!clientFilter || (r.clientName ?? '').trim() === clientFilter) &&
+    (!dateFilter || r.dispatchDays.includes(dateFilter)),
+  )
+
+  // Totals across exactly what's on screen. GRN/MLOT are null on POs with no GRN / still open — summed as 0.
+  const sum = (f: (r: Row) => number | null) => visible.reduce((a, r) => a + (f(r) ?? 0), 0)
+  const totals = [
+    { label: 'Ordered', value: sum(r => r.orderedValue) },
+    { label: 'Dispatched', value: sum(r => r.dispatchedValue) },
+    { label: 'GRN', value: sum(r => r.receivedValue) },
+    { label: 'MLOT', value: sum(r => r.mlotTotal), warn: true },
+  ]
+
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-3">Dispatch History</h1>
-      <div className="flex gap-2 flex-wrap mb-3">
-        {DATE_PRESETS.map(p => (
-          <button key={p.key} onClick={() => setPreset(p.key)}
-            className={`px-2 py-1 rounded text-sm ${preset === p.key ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-700'}`}>{p.label}</button>
+
+      {/* Totals — Ordered / Dispatched / GRN / MLOT across the filtered POs. */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+        {totals.map(t => (
+          <div key={t.label} className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">{t.label}</p>
+            <p className={`text-lg font-semibold ${t.warn && t.value ? 'text-red-600' : 'text-gray-900'}`}>{inr(t.value)}</p>
+          </div>
         ))}
       </div>
-      {preset === 'custom' && (
-        <div className="flex gap-2 mb-3">
-          <input type="date" className="border border-gray-200 rounded px-2 py-1 text-sm" value={customFrom} onChange={e => setCustomFrom(e.target.value)} />
-          <input type="date" className="border border-gray-200 rounded px-2 py-1 text-sm" value={customTo} onChange={e => setCustomTo(e.target.value)} />
+
+      {(clients.length >= 2 || days.length > 0 || dateFilter) && (
+        <div className="flex items-center gap-2 flex-wrap mb-3">
+          {clients.length >= 2 && (
+            <label className="flex items-center gap-1 text-xs text-gray-500">
+              Client
+              <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[11rem]">
+                <option value="">All clients</option>
+                {clients.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+          )}
+          {(days.length > 0 || dateFilter) && (
+            <label className="flex items-center gap-1 text-xs text-gray-500">
+              Dispatched
+              <input type="date" value={dateFilter}
+                min={days[0]} max={days[days.length - 1]}
+                onChange={e => setDateFilter(e.target.value)}
+                aria-label="Filter by dispatch date"
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white text-gray-700" />
+              {dateFilter && (
+                <button onClick={() => setDateFilter('')} aria-label="Clear dispatch date"
+                  className="text-gray-400 hover:text-gray-600 px-1 leading-none">✕</button>
+              )}
+            </label>
+          )}
         </div>
       )}
+
       {err && <p className="text-sm text-red-600 mb-2">{err}</p>}
       <div className="overflow-x-auto border border-gray-100 rounded">
         <table className="w-full">
@@ -98,7 +154,7 @@ export default function DispatchHistoryPage() {
             <th className={th}>Target Date</th>
           </tr></thead>
           <tbody>
-            {rows.map(r => {
+            {visible.map(r => {
               const k = rowKey(r)
               return (
               <Fragment key={k}>
@@ -147,7 +203,7 @@ export default function DispatchHistoryPage() {
               </Fragment>
               )
             })}
-            {!loading && rows.length === 0 && <tr><td className={td} colSpan={10}>No POs in this range.</td></tr>}
+            {!loading && visible.length === 0 && <tr><td className={td} colSpan={10}>{rows.length === 0 ? 'No POs yet.' : 'No POs match the current filters.'}</td></tr>}
           </tbody>
         </table>
       </div>
