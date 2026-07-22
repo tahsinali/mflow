@@ -119,6 +119,8 @@ export const NAV: NavSectionDef[] = [
       { label: 'Pest Control', path: '/compliance/mine/pest', icon: Bug, roles: ALL_ROLES, badgeKey: 'reworkPest' },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ALL_ROLES },
+      // Business-account expenses: supervisors/managers log; plant_manager gets the verification queue.
+      { label: 'Prepaid Expenses', path: '/prepaid-expenses', icon: Wallet, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
     ],
   },
   {

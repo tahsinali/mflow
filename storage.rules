@@ -27,6 +27,15 @@ service firebase.storage {
         && request.resource.size < 15 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
     }
+    // Pre-paid business-expense receipt photos, uploaded client-side when a supervisor/manager logs an
+    // expense paid from the business account (courier / transport / porter).
+    match /expenses/{orgId}/{allPaths=**} {
+      allow read: if request.auth != null && request.auth.token.orgId == orgId;
+      allow write: if request.auth != null
+        && request.auth.token.orgId == orgId
+        && request.resource.size < 15 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
     // Grain-inspection evidence photos, tagged to the reading they back. Written at both inwarding
     // checks: lot-level quarantine release and the QM's per-job grain inspection.
     match /inspections/{orgId}/{allPaths=**} {

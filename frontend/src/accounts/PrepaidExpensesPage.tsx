@@ -1,0 +1,556 @@
+import { useEffect, useState, useCallback } from 'react'
+import { Wallet, Plus, Trash2, ChevronLeft } from 'lucide-react'
+import { apiGet, apiPost, apiPatch, apiErrorMessage } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import LocalPhotoPicker from '../photos/LocalPhotoPicker'
+import { uploadPhoto } from '../photos/uploadPhoto'
+
+// Pre-paid business expenses behind a single role-adaptive "Prepaid Expenses" nav link. A plant_manager
+// gets the verification queue + history; a supervisor/manager gets their own log form + history. The
+// money already left the business account, so there is NO approval-before-payment and no "mark paid" —
+// logging it just needs a photo and a verifier's confirmation. ₹ shown is either the caller's own
+// (logger view) or the plant_manager's remit — no ₹-visibility breach.
+
+type Status = 'draft' | 'logged' | 'needs_info' | 'verified' | 'rejected' | 'withdrawn'
+interface Receipt { url: string }
+interface Line {
+  categoryKey: string; categoryLabel: string; description: string; amount: number
+  expenseDate: string; receipts: Receipt[]; noReceipt: boolean; noReceiptReason: string
+}
+interface HistoryEvent { event: string; byName: string; at: string; note: string }
+interface Expense {
+  _id: string; status: Status; loggedByName: string; payee: string; purpose: string; paidVia: string
+  total: number; lines: Line[]; history: HistoryEvent[]; sendBackReason: string; rejectReason: string
+  decidedByName?: string; decidedAt?: string; createdAt: string; updatedAt: string
+}
+interface Category { key: string; label: string }
+
+const rupees = (n: number) => `₹${Math.round((n || 0)).toLocaleString('en-IN')}`
+const fmtDate = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'
+const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+
+const LOGGER_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
+const PAID_VIA: { value: string; label: string }[] = [
+  { value: '', label: '— how paid —' }, { value: 'cash', label: 'Cash / petty cash' },
+  { value: 'bank', label: 'Bank transfer' }, { value: 'upi', label: 'UPI' },
+  { value: 'card', label: 'Card' }, { value: 'other', label: 'Other' },
+]
+const paidViaLabel = (v: string) => PAID_VIA.find(p => p.value === v)?.label
+
+const STATUS_PILL: Record<Status, string> = {
+  draft: 'bg-gray-100 text-gray-600',
+  logged: 'bg-blue-100 text-blue-700',
+  needs_info: 'bg-amber-100 text-amber-700',
+  verified: 'bg-emerald-100 text-emerald-700',
+  rejected: 'bg-rose-100 text-rose-700',
+  withdrawn: 'bg-gray-100 text-gray-400',
+}
+const STATUS_LABEL: Record<Status, string> = {
+  draft: 'Draft', logged: 'Awaiting verification', needs_info: 'Needs changes',
+  verified: 'Verified', rejected: 'Rejected', withdrawn: 'Withdrawn',
+}
+const EVENT_LABEL: Record<string, string> = {
+  logged: 'Logged', sent_back: 'Sent back', resubmitted: 'Resubmitted',
+  verified: 'Verified', rejected: 'Rejected', withdrawn: 'Withdrawn',
+}
+
+export default function PrepaidExpensesPage() {
+  const { user } = useAuth()
+  const isPM = (user?.roles ?? []).includes('plant_manager')
+  return isPM ? <VerifyQueueView /> : <MyExpensesView />
+}
+
+function StatusPill({ status }: { status: Status }) {
+  return <span className={`text-[11px] px-1.5 py-0.5 rounded-full whitespace-nowrap ${STATUS_PILL[status]}`}>{STATUS_LABEL[status]}</span>
+}
+
+function MetaLine({ exp }: { exp: Expense }) {
+  const bits = [exp.payee && `Paid to ${exp.payee}`, exp.paidVia && paidViaLabel(exp.paidVia), exp.purpose].filter(Boolean)
+  if (!bits.length) return null
+  return <div className="text-xs text-gray-500 mt-1">{bits.join(' · ')}</div>
+}
+
+function LineList({ lines }: { lines: Line[] }) {
+  return (
+    <div className="space-y-2">
+      {lines.map((l, i) => (
+        <div key={i} className="border border-gray-100 rounded-lg p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm font-medium">{l.categoryLabel}</div>
+            <div className="text-sm font-bold tabular-nums">{rupees(l.amount)}</div>
+          </div>
+          <div className="text-xs text-gray-400">{fmtDate(l.expenseDate)}{l.description ? ` · ${l.description}` : ''}</div>
+          {l.receipts.length > 0 && (
+            <div className="flex gap-1.5 mt-2">
+              {l.receipts.map((r, j) => (
+                <a key={j} href={r.url} target="_blank" rel="noreferrer" className="shrink-0">
+                  <img src={r.url} alt="receipt" className="h-12 w-12 rounded object-cover border border-gray-200" />
+                </a>
+              ))}
+            </div>
+          )}
+          {l.noReceipt && <div className="text-xs text-amber-600 mt-1">No receipt — {l.noReceiptReason}</div>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function History({ history }: { history: HistoryEvent[] }) {
+  if (!history.length) return null
+  return (
+    <div className="mt-3 border-t border-gray-100 pt-3">
+      <div className="text-xs font-medium text-gray-500 mb-1.5">History</div>
+      <div className="space-y-1">
+        {history.map((h, i) => (
+          <div key={i} className="text-xs text-gray-500 flex gap-2">
+            <span className="text-gray-400 shrink-0">{fmtDate(h.at)}</span>
+            <span><span className="font-medium text-gray-700">{EVENT_LABEL[h.event] ?? h.event}</span>
+              {h.byName ? ` by ${h.byName}` : ''}{h.note ? ` — ${h.note}` : ''}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Logger view — log + track your own business-account expenses
+// ─────────────────────────────────────────────────────────────────────────────
+function MyExpensesView() {
+  const { user } = useAuth()
+  const canLog = (user?.roles ?? []).some(r => LOGGER_ROLES.includes(r))
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+  const [editing, setEditing] = useState<Expense | 'new' | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try { setExpenses((await apiGet<{ expenses: Expense[] }>('/prepaid-expenses/mine')).expenses); setErr(null) }
+    catch (e) { setErr(apiErrorMessage(e)) } finally { setLoading(false) }
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-5">
+      <div className="flex items-start justify-between gap-3 mb-1">
+        <h1 className="text-xl font-bold">Prepaid Expenses</h1>
+        {canLog && (
+          <button onClick={() => setEditing('new')}
+            className="bg-gray-900 text-white rounded-lg px-3 py-2 text-sm font-medium flex items-center gap-1.5 shrink-0">
+            <Plus className="w-4 h-4" /> Log expense
+          </button>
+        )}
+      </div>
+      <p className="text-sm text-gray-500 mb-5">Record an expense paid from the business account when receiving or shipping goods — no reimbursement needed.</p>
+
+      {loading && <div className="text-sm text-gray-400">Loading…</div>}
+      {!loading && err && <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>}
+      {!loading && !err && expenses.length === 0 && (
+        <div className="text-center py-16 text-gray-400">
+          <Wallet className="w-10 h-10 mx-auto mb-3 opacity-40" />
+          <div className="text-sm">No expenses logged yet.</div>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        {expenses.map(c => (
+          <div key={c._id} className="bg-white border border-gray-200 rounded-lg p-3">
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-sm">{c.lines.map(l => l.categoryLabel).join(', ') || 'Expense'}</div>
+                <div className="text-xs text-gray-400">{fmtDate(c.createdAt)} · {c.lines.length} item{c.lines.length === 1 ? '' : 's'}{c.payee ? ` · ${c.payee}` : ''}</div>
+              </div>
+              <div className="text-right shrink-0">
+                <div className="font-bold text-sm tabular-nums">{rupees(c.total)}</div>
+                <StatusPill status={c.status} />
+              </div>
+            </div>
+            {c.status === 'needs_info' && c.sendBackReason && (
+              <div className="text-xs text-amber-700 bg-amber-50 rounded p-2 mt-2">Changes requested: {c.sendBackReason}</div>
+            )}
+            {c.status === 'rejected' && c.rejectReason && (
+              <div className="text-xs text-rose-700 bg-rose-50 rounded p-2 mt-2">Rejected: {c.rejectReason}</div>
+            )}
+            <div className="flex gap-2 mt-2">
+              {(c.status === 'draft' || c.status === 'needs_info') && (
+                <button onClick={() => setEditing(c)} className="text-xs font-medium text-gray-700 border border-gray-200 rounded-lg px-2.5 py-1.5">
+                  {c.status === 'needs_info' ? 'Fix & resubmit' : 'Edit'}
+                </button>
+              )}
+              <button onClick={() => setEditing(c)} className="text-xs text-gray-500 px-1.5 py-1.5">View</button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {editing && (
+        <ExpenseEditor expense={editing === 'new' ? null : editing}
+          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />
+      )}
+    </div>
+  )
+}
+
+interface FormLine {
+  categoryKey: string; description: string; amount: string; expenseDate: string
+  existingReceipts: string[]; newFiles: File[]; noReceipt: boolean; noReceiptReason: string
+}
+const emptyLine = (): FormLine => ({
+  categoryKey: '', description: '', amount: '', expenseDate: todayIso(),
+  existingReceipts: [], newFiles: [], noReceipt: false, noReceiptReason: '',
+})
+
+// Create / edit / resubmit an expense. A read-only record (verified/rejected/withdrawn) shows detail
+// only. `expense === null` means a fresh log.
+function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null; onClose: () => void; onSaved: () => void }) {
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
+  const editable = !expense || expense.status === 'draft' || expense.status === 'needs_info'
+  const [categories, setCategories] = useState<Category[]>([])
+  const [payee, setPayee] = useState(expense?.payee ?? '')
+  const [purpose, setPurpose] = useState(expense?.purpose ?? '')
+  const [paidVia, setPaidVia] = useState(expense?.paidVia ?? '')
+  const [lines, setLines] = useState<FormLine[]>(
+    expense
+      ? expense.lines.map(l => ({
+          categoryKey: l.categoryKey, description: l.description, amount: String(l.amount),
+          expenseDate: (l.expenseDate || '').slice(0, 10), existingReceipts: l.receipts.map(r => r.url),
+          newFiles: [], noReceipt: l.noReceipt, noReceiptReason: l.noReceiptReason,
+        }))
+      : [emptyLine()],
+  )
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    apiGet<{ categories: Category[] }>('/prepaid-expenses/categories').then(r => setCategories(r.categories)).catch(() => {})
+  }, [])
+
+  const total = lines.reduce((s, l) => s + (Number(l.amount) || 0), 0)
+  const setLine = (i: number, patch: Partial<FormLine>) => setLines(ls => ls.map((l, j) => j === i ? { ...l, ...patch } : l))
+
+  const buildPayloadLines = async () => {
+    const out = []
+    for (const l of lines) {
+      const uploaded: string[] = []
+      for (const f of l.newFiles) uploaded.push(await uploadPhoto(f, orgId, 'expenses'))
+      const receipts = [...l.existingReceipts, ...uploaded].map(url => ({ url }))
+      out.push({
+        categoryKey: l.categoryKey, description: l.description.trim(),
+        amount: Number(l.amount) || 0, expenseDate: l.expenseDate,
+        receipts, noReceipt: l.noReceipt, noReceiptReason: l.noReceiptReason.trim(),
+      })
+    }
+    return out
+  }
+
+  const validate = (): string | null => {
+    if (lines.length === 0) return 'Add at least one expense.'
+    for (const l of lines) {
+      if (!l.categoryKey) return 'Pick a category for every line.'
+      if (!(Number(l.amount) > 0)) return 'Enter an amount for every line.'
+      if (!l.expenseDate) return 'Set a date for every line.'
+    }
+    return null
+  }
+  const receiptsMissing = lines.some(l => l.existingReceipts.length + l.newFiles.length === 0 && !(l.noReceipt && l.noReceiptReason.trim()))
+
+  const meta = { payee: payee.trim(), purpose: purpose.trim(), paidVia }
+
+  const persist = async (): Promise<string | null> => {
+    const v = validate()
+    if (v) { setErr(v); return null }
+    const payloadLines = await buildPayloadLines()
+    if (expense) { await apiPatch(`/prepaid-expenses/${expense._id}`, { lines: payloadLines, ...meta }); return expense._id }
+    const r = await apiPost<{ id: string }>('/prepaid-expenses', { lines: payloadLines, ...meta })
+    return r.id
+  }
+
+  const saveDraft = async () => {
+    setSaving(true); setErr(null)
+    try {
+      const id = await persist()
+      if (!id) { setSaving(false); return }
+      onSaved()
+    } catch (e) { setErr(apiErrorMessage(e)); setSaving(false) }
+  }
+  const submit = async () => {
+    if (receiptsMissing) { setErr('Each line needs a receipt photo, or tick "no receipt" with a reason.'); return }
+    setSaving(true); setErr(null)
+    try {
+      const id = await persist()
+      if (!id) { setSaving(false); return }
+      await apiPost(`/prepaid-expenses/${id}/submit`)
+      onSaved()
+    } catch (e) { setErr(apiErrorMessage(e)); setSaving(false) }
+  }
+  const withdraw = async () => {
+    if (!expense) return
+    setSaving(true); setErr(null)
+    try { await apiPost(`/prepaid-expenses/${expense._id}/withdraw`); onSaved() }
+    catch (e) { setErr(apiErrorMessage(e)); setSaving(false) }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
+      <div className="bg-white w-full sm:max-w-lg sm:rounded-xl rounded-t-xl max-h-[92vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 mb-3">
+          <button onClick={onClose} className="text-gray-400"><ChevronLeft className="w-5 h-5" /></button>
+          <h2 className="text-lg font-bold">{!expense ? 'Log expense' : editable ? 'Edit expense' : 'Expense'}</h2>
+          {expense && <span className="ml-auto"><StatusPill status={expense.status} /></span>}
+        </div>
+
+        {expense && expense.status === 'needs_info' && expense.sendBackReason && (
+          <div className="text-sm text-amber-700 bg-amber-50 rounded-lg p-2.5 mb-3">Changes requested: {expense.sendBackReason}</div>
+        )}
+
+        {!editable && expense ? (
+          <>
+            <MetaLine exp={expense} />
+            <LineList lines={expense.lines} />
+            <div className="flex justify-between text-sm font-bold mt-3"><span>Total</span><span className="tabular-nums">{rupees(expense.total)}</span></div>
+            <History history={expense.history} />
+          </>
+        ) : (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-sm col-span-2">
+                <span className="text-gray-600">Paid to (payee)</span>
+                <input value={payee} onChange={e => setPayee(e.target.value)} placeholder="e.g. Ganesh Transport"
+                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              </label>
+              <label className="block text-sm col-span-2">
+                <span className="text-gray-600">What was it for?</span>
+                <input value={purpose} onChange={e => setPurpose(e.target.value)} placeholder="e.g. inbound wheat unloading labour"
+                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              </label>
+              <label className="block text-sm col-span-2">
+                <span className="text-gray-600">How was it paid?</span>
+                <select value={paidVia} onChange={e => setPaidVia(e.target.value)}
+                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                  {PAID_VIA.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </label>
+            </div>
+
+            {lines.map((l, i) => (
+              <div key={i} className="border border-gray-200 rounded-lg p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-medium text-gray-500">Item {i + 1}</span>
+                  {lines.length > 1 && (
+                    <button onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="text-gray-400"><Trash2 className="w-4 h-4" /></button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-sm col-span-2">
+                    <span className="text-gray-600">Category</span>
+                    <select value={l.categoryKey} onChange={e => setLine(i, { categoryKey: e.target.value })}
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                      <option value="">— pick —</option>
+                      {categories.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-sm">
+                    <span className="text-gray-600">Amount (₹)</span>
+                    <input type="number" min={0} value={l.amount} onChange={e => setLine(i, { amount: e.target.value })}
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm tabular-nums" />
+                  </label>
+                  <label className="block text-sm">
+                    <span className="text-gray-600">Date</span>
+                    <input type="date" value={l.expenseDate} onChange={e => setLine(i, { expenseDate: e.target.value })}
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  </label>
+                  <label className="block text-sm col-span-2">
+                    <span className="text-gray-600">Description</span>
+                    <input value={l.description} onChange={e => setLine(i, { description: e.target.value })} placeholder="e.g. hamali charges"
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  </label>
+                </div>
+                <div className="mt-2">
+                  {l.existingReceipts.length > 0 && (
+                    <div className="flex gap-1.5 mb-2 flex-wrap">
+                      {l.existingReceipts.map((url, j) => (
+                        <div key={j} className="relative">
+                          <img src={url} alt="receipt" className="h-12 w-12 rounded object-cover border border-gray-200" />
+                          <button onClick={() => setLine(i, { existingReceipts: l.existingReceipts.filter((_, k) => k !== j) })}
+                            className="absolute -top-1.5 -right-1.5 bg-white rounded-full border border-gray-300 p-0.5"><Trash2 className="w-3 h-3 text-gray-500" /></button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {!l.noReceipt && (
+                    <>
+                      <span className="text-xs text-gray-500">Receipt photo(s)</span>
+                      <LocalPhotoPicker files={l.newFiles} onChange={files => setLine(i, { newFiles: files })} disabled={saving} />
+                    </>
+                  )}
+                  <label className="flex items-center gap-2 text-xs text-gray-600 mt-2">
+                    <input type="checkbox" checked={l.noReceipt} onChange={e => setLine(i, { noReceipt: e.target.checked })} />
+                    No receipt available
+                  </label>
+                  {l.noReceipt && (
+                    <input value={l.noReceiptReason} onChange={e => setLine(i, { noReceiptReason: e.target.value })} placeholder="Why is there no receipt?"
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  )}
+                </div>
+              </div>
+            ))}
+            <button onClick={() => setLines(ls => [...ls, emptyLine()])}
+              className="w-full border border-dashed border-gray-300 rounded-lg py-2 text-sm text-gray-500 flex items-center justify-center gap-1.5">
+              <Plus className="w-4 h-4" /> Add another item
+            </button>
+
+            <div className="flex justify-between text-sm font-bold pt-1"><span>Total</span><span className="tabular-nums">{rupees(total)}</span></div>
+            {err && <p className="text-sm text-red-600">{err}</p>}
+            <div className="flex gap-2 pt-1">
+              {expense && <button onClick={withdraw} disabled={saving} className="text-sm text-rose-600 px-2">Withdraw</button>}
+              <button onClick={saveDraft} disabled={saving} className="flex-1 border border-gray-200 rounded-lg py-2.5 text-sm disabled:opacity-50">Save draft</button>
+              <button onClick={submit} disabled={saving} className="flex-1 bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
+                {saving ? 'Working…' : expense?.status === 'needs_info' ? 'Resubmit' : 'Log expense'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Plant-manager view — verification queue + history
+// ─────────────────────────────────────────────────────────────────────────────
+function VerifyQueueView() {
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+  const [selected, setSelected] = useState<Expense | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try { setExpenses((await apiGet<{ expenses: Expense[] }>('/prepaid-expenses')).expenses); setErr(null) }
+    catch (e) { setErr(apiErrorMessage(e)) } finally { setLoading(false) }
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  const pendingAmt = expenses.filter(c => c.status === 'logged').reduce((s, c) => s + c.total, 0)
+  const active = expenses.filter(c => ['logged', 'needs_info'].includes(c.status))
+  const history = expenses.filter(c => ['verified', 'rejected', 'withdrawn'].includes(c.status))
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-5">
+      <h1 className="text-xl font-bold mb-1">Prepaid Expenses</h1>
+      <p className="text-sm text-gray-500 mb-5">Verify expenses paid from the business account. Logged expenses post a settled cash-out to payables — verify that each was recorded correctly.</p>
+
+      {!loading && !err && (
+        <div className="grid grid-cols-1 gap-3 mb-5">
+          <div className="bg-white border border-gray-200 rounded-lg p-3">
+            <div className="text-xs text-gray-400">Awaiting verification</div>
+            <div className="text-lg font-bold tabular-nums text-blue-700">{rupees(pendingAmt)}</div>
+          </div>
+        </div>
+      )}
+
+      {loading && <div className="text-sm text-gray-400">Loading…</div>}
+      {!loading && err && <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>}
+
+      {!loading && !err && (
+        <>
+          <SectionLabel>To verify</SectionLabel>
+          {active.length === 0 && <div className="text-sm text-gray-400 py-4">Nothing waiting.</div>}
+          <div className="space-y-2">{active.map(c => <ExpenseRow key={c._id} exp={c} onClick={() => setSelected(c)} />)}</div>
+
+          {history.length > 0 && (
+            <>
+              <SectionLabel>History</SectionLabel>
+              <div className="space-y-2">{history.map(c => <ExpenseRow key={c._id} exp={c} onClick={() => setSelected(c)} />)}</div>
+            </>
+          )}
+        </>
+      )}
+
+      {selected && <VerifyDrawer exp={selected} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); load() }} />}
+    </div>
+  )
+}
+
+const SectionLabel = ({ children }: { children: React.ReactNode }) =>
+  <div className="text-xs font-semibold text-gray-400 uppercase tracking-wide mt-5 mb-2">{children}</div>
+
+function ExpenseRow({ exp, onClick }: { exp: Expense; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="w-full text-left bg-white border border-gray-200 rounded-lg p-3">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="font-medium text-sm">{exp.loggedByName || 'Staff'}{exp.payee ? ` → ${exp.payee}` : ''}</div>
+          <div className="text-xs text-gray-400">{fmtDate(exp.createdAt)} · {exp.lines.map(l => l.categoryLabel).join(', ')}</div>
+        </div>
+        <div className="text-right shrink-0">
+          <div className="font-bold text-sm tabular-nums">{rupees(exp.total)}</div>
+          <StatusPill status={exp.status} />
+        </div>
+      </div>
+    </button>
+  )
+}
+
+function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [mode, setMode] = useState<'view' | 'send_back' | 'reject'>('view')
+  const [reason, setReason] = useState('')
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setErr(null)
+    try { await fn(); onChanged() } catch (e) { setErr(apiErrorMessage(e)); setBusy(false) }
+  }
+  const verify = () => act(() => apiPost(`/prepaid-expenses/${exp._id}/verify`))
+  const sendBack = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/prepaid-expenses/${exp._id}/send-back`, { reason: reason.trim() })) }
+  const reject = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/prepaid-expenses/${exp._id}/reject`, { reason: reason.trim() })) }
+
+  const canVerify = exp.status === 'logged'
+  const canReject = ['logged', 'needs_info', 'verified'].includes(exp.status)
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
+      <div className="bg-white w-full sm:max-w-lg sm:rounded-xl rounded-t-xl max-h-[92vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 mb-1">
+          <button onClick={onClose} className="text-gray-400"><ChevronLeft className="w-5 h-5" /></button>
+          <h2 className="text-lg font-bold">{exp.loggedByName || 'Expense'}</h2>
+          <span className="ml-auto"><StatusPill status={exp.status} /></span>
+        </div>
+        <div className="text-sm text-gray-500 mb-1">{fmtDate(exp.createdAt)} · <span className="font-bold text-gray-800">{rupees(exp.total)}</span></div>
+        <MetaLine exp={exp} />
+        <div className="mt-3" />
+
+        <LineList lines={exp.lines} />
+        <History history={exp.history} />
+
+        {err && <p className="text-sm text-red-600 mt-3">{err}</p>}
+
+        {mode === 'send_back' || mode === 'reject' ? (
+          <div className="mt-3 space-y-2">
+            <textarea value={reason} onChange={e => setReason(e.target.value)} rows={2} autoFocus
+              placeholder={mode === 'send_back' ? 'What needs fixing?' : 'Why is this rejected?'}
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            <div className="flex gap-2">
+              <button onClick={() => { setMode('view'); setReason('') }} className="flex-1 border border-gray-200 rounded-lg py-2.5 text-sm">Cancel</button>
+              <button onClick={mode === 'send_back' ? sendBack : reject} disabled={busy}
+                className={`flex-1 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50 ${mode === 'send_back' ? 'bg-amber-600' : 'bg-rose-600'}`}>
+                {mode === 'send_back' ? 'Send back' : 'Reject'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2 mt-4">
+            {canVerify && <button onClick={verify} disabled={busy} className="flex-1 min-w-[120px] bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Verify</button>}
+            {canVerify && <button onClick={() => setMode('send_back')} className="flex-1 min-w-[100px] border border-amber-300 text-amber-700 rounded-lg py-2.5 text-sm font-medium">Send back</button>}
+            {canReject && <button onClick={() => setMode('reject')} className="flex-1 min-w-[100px] border border-rose-300 text-rose-700 rounded-lg py-2.5 text-sm font-medium">Reject</button>}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

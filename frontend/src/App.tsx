@@ -30,6 +30,7 @@ import IncidentPage from './compliance/IncidentPage'
 import ComplianceDashboardPage from './compliance/ComplianceDashboardPage'
 import RepairPage from './compliance/RepairPage'
 import ReimbursementsPage from './accounts/ReimbursementsPage'
+import PrepaidExpensesPage from './accounts/PrepaidExpensesPage'
 import ClientSetupPage from './company/ClientSetupPage'
 import RawMaterialsConfigPage from './rawmaterials/RawMaterialsConfigPage'
 import RawMaterialsStockPage from './rawmaterials/RawMaterialsStockPage'
@@ -130,6 +131,7 @@ export default function App() {
             <Route path="/compliance/mine/pest" element={<MyCompliancePage filterType="pest" />} />
             <Route path="/repair" element={<RepairPage />} />
             <Route path="/reimbursements" element={<ReimbursementsPage />} />
+            <Route path="/prepaid-expenses" element={<PrepaidExpensesPage />} />
             <Route path="/clients" element={<ClientSetupPage />} />
             <Route path="/compliance/maintenance" element={<ComplianceRegisterPage type="maintenance" />} />
             <Route path="/compliance/hygiene" element={<ComplianceRegisterPage type="hygiene" />} />

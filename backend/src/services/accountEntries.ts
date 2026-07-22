@@ -135,9 +135,34 @@ export async function upsertPayableForReimbursement(
     { upsert: true, setDefaultsOnInsert: true })
 }
 
-// Source voided (PO rejected/deleted, claim rejected after approve) → cancel the entry (kept for
-// history, out of cash flow).
-export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po' | 'repair' | 'reimbursement', id: unknown): Promise<void> {
+// AP settled for a pre-paid business expense: the money already left the business account, so we post
+// a payable that is SETTLED on arrival (party = the payee). Idempotent on the expense id, so
+// re-logging (resubmit after a fix) refreshes the amount rather than duplicating. A settled entry is
+// deliberately ignored by the forward Cash-Flow projection (it already happened) but still appears in
+// the payables paper trail; on reject/withdraw it is cancelled via cancelEntryForSource.
+export async function upsertSettledCashOutForPrepaidExpense(
+  orgId: string,
+  exp: { _id: any; payee?: string; loggedByName?: string; total?: number; loggedAt?: Date },
+): Promise<void> {
+  const amount = Number(exp.total) || 0
+  const paidAt: Date = exp.loggedAt ?? new Date()
+  const partyName = exp.payee || 'Prepaid expense'
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'prepaid_expense', 'source.id': exp._id },
+    { $set: {
+        orgId, type: 'payable',
+        party: { name: partyName },
+        source: { kind: 'prepaid_expense', id: exp._id, ref: `Prepaid · ${partyName}` },
+        amount, termsDays: 0, issuedAt: paidAt,
+        status: 'settled', settledAt: paidAt, settledBy: exp.loggedByName || '',
+        note: 'Paid from business account',
+      } },
+    { upsert: true, setDefaultsOnInsert: true })
+}
+
+// Source voided (PO rejected/deleted, claim rejected after approve, expense rejected/withdrawn) →
+// cancel the entry (kept for history, out of cash flow).
+export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po' | 'repair' | 'reimbursement' | 'prepaid_expense', id: unknown): Promise<void> {
   const query: Record<string, unknown> = { orgId, 'source.kind': kind, 'source.id': id }
   await AccountEntry.findOneAndUpdate(query, { $set: { status: 'cancelled' } })
 }

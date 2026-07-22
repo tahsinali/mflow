@@ -34,6 +34,7 @@ import clientBatchFormatRouter from './routes/clientBatchFormat'
 import clientTermsRouter from './routes/clientTerms'
 import accountsRouter from './routes/accounts'
 import reimbursementsRouter from './routes/reimbursements'
+import prepaidExpensesRouter from './routes/prepaid-expenses'
 import dailyReviewRouter from './routes/dailyReview'
 import workHistoryRouter from './routes/workHistory'
 import purchasingRouter from './routes/purchasing'
@@ -98,6 +99,7 @@ export function createApp() {
   app.use('/api/client-terms', clientTermsRouter)
   app.use('/api/accounts', accountsRouter)
   app.use('/api/reimbursements', reimbursementsRouter)
+  app.use('/api/prepaid-expenses', prepaidExpensesRouter)
   app.use('/api/daily-review', dailyReviewRouter)
   app.use('/api/work-history', workHistoryRouter)
   app.use('/api/purchasing', purchasingRouter)
