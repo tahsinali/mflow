@@ -11,6 +11,7 @@ let orgId: string
 const alice = () => as({ uid: 'alice', roles: ['supervisor'], orgId, displayName: 'Alice' })   // logger
 const bob = () => as({ uid: 'bob', roles: ['packer'], orgId, displayName: 'Bob' })              // not a logger
 const pm = () => as({ uid: 'pm', roles: ['plant_manager'], orgId, displayName: 'Boss' })
+const acc = () => as({ uid: 'acc', roles: ['accountant'], orgId, displayName: 'Accountant' })  // books/money role
 
 beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
 
@@ -158,4 +159,50 @@ test('owner can withdraw a draft or logged expense; withdraw cancels the cash-ou
   expect(entry?.get('status')).toBe('cancelled')
   // Cannot submit a withdrawn expense.
   expect((await alice().post(`/api/expenses/${id}/submit`)).status).toBe(409)
+})
+
+// ── owed-later (due) expenses + role-branched verification ─────────────────────
+
+test('money role logs an owed-later bill → open payable + trusted-at-entry (verified)', async () => {
+  const id = await draft(acc(), [line()], { paymentTiming: 'due', dueDate: '2026-08-15', payee: 'BESCOM' })
+  const sub = await acc().post(`/api/expenses/${id}/submit`)
+  expect(sub.status).toBe(200)
+  expect(sub.body.expense.status).toBe('verified')       // money role skips the verify queue
+  expect(sub.body.expense.paymentTiming).toBe('due')
+  const entry = await AccountEntry.findOne({ orgId, 'source.kind': 'expense', 'source.id': id })
+  expect(entry?.get('type')).toBe('payable')
+  expect(entry?.get('status')).toBe('open')              // owed → in the forward projection
+})
+
+test('mark-paid on an owed-later bill stamps paidDate and settles the payable', async () => {
+  const id = await draft(acc(), [line()], { paymentTiming: 'due', dueDate: '2026-08-15' })
+  await acc().post(`/api/expenses/${id}/submit`)
+  const mp = await acc().post(`/api/expenses/${id}/mark-paid`)
+  expect(mp.status).toBe(200)
+  expect(mp.body.expense.paidDate).toBeTruthy()
+  const entry = await AccountEntry.findOne({ orgId, 'source.kind': 'expense', 'source.id': id })
+  expect(entry?.get('status')).toBe('settled')
+})
+
+test('field logger cannot create an owed-later bill (forced to paid) and goes to the verify queue', async () => {
+  const id = await draft(alice(), [line()], { paymentTiming: 'due', dueDate: '2026-08-15' })
+  expect((await Expense.findById(id))?.get('paymentTiming')).toBe('paid')   // supervisor forced to paid
+  const sub = await alice().post(`/api/expenses/${id}/submit`)
+  expect(sub.body.expense.status).toBe('logged')                            // non-money → verify queue
+  const entry = await AccountEntry.findOne({ orgId, 'source.kind': 'expense', 'source.id': id })
+  expect(entry?.get('status')).toBe('settled')                              // paid → settled cash-out
+})
+
+test('accountant can verify a field logger expense', async () => {
+  const id = await draft(alice())
+  await alice().post(`/api/expenses/${id}/submit`)
+  const v = await acc().post(`/api/expenses/${id}/verify`)
+  expect(v.status).toBe(200)
+  expect(v.body.expense.status).toBe('verified')
+})
+
+test('cannot mark-paid a plain paid expense (no owed payable to settle)', async () => {
+  const id = await draft(acc())
+  await acc().post(`/api/expenses/${id}/submit`)
+  expect((await acc().post(`/api/expenses/${id}/mark-paid`)).status).toBe(409)
 })

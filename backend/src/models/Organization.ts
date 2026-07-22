@@ -76,6 +76,11 @@ const OrgSchema = new mongoose.Schema({
         key: { type: String, required: true },
         label: { type: String, required: true },
         active: { type: Boolean, default: true },
+        // Where this category may be picked. Empty/absent → usable everywhere (legacy safety).
+        usableFor: { type: [String], default: ['expense'] },   // 'expense' | 'reimbursement'
+        // SP3 profitability hook (config-only in SP1): direct=client-attributable,
+        // overhead=allocate by revenue, excluded=keep out of margin.
+        costType: { type: String, enum: ['direct', 'overhead', 'excluded'], default: 'overhead' },
       }, { _id: false })],
       default: [],
     },

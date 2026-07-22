@@ -115,7 +115,8 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'invalid_categories' })
     }
     const seen = new Set<string>()
-    const cats: { key: string; label: string; active: boolean }[] = []
+    const COST_TYPES = ['direct', 'overhead', 'excluded']
+    const cats: { key: string; label: string; active: boolean; usableFor: string[]; costType: string }[] = []
     for (const c of body.expenseCategories as any[]) {
       const label = String(c?.label ?? '').trim().slice(0, 80)
       if (!label) return res.status(400).json({ error: 'invalid_categories' })
@@ -124,7 +125,11 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
       const key = slug(String(c?.key ?? '')) || slug(label)
       if (!key || seen.has(key)) return res.status(400).json({ error: 'invalid_categories' })
       seen.add(key)
-      cats.push({ key, label, active: c?.active !== false })
+      const usableFor = Array.isArray(c?.usableFor)
+        ? c.usableFor.filter((u: any) => u === 'expense' || u === 'reimbursement')
+        : ['expense']
+      const costType = COST_TYPES.includes(c?.costType) ? c.costType : 'overhead'
+      cats.push({ key, label, active: c?.active !== false, usableFor: usableFor.length ? usableFor : ['expense'], costType })
     }
     set['settings.expenseCategories'] = cats
   }

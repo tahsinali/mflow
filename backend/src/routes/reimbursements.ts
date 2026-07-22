@@ -21,12 +21,16 @@ const isPilot = (org: any) => org?.settings?.mode === 'pilot'
 // Starter classification set used when an org hasn't configured its own categories yet (avoids a
 // migration for existing orgs — the form works immediately; the first admin save overrides this).
 export const DEFAULT_EXPENSE_CATEGORIES = [
-  { key: 'travel', label: 'Travel', active: true },
-  { key: 'fuel', label: 'Fuel', active: true },
-  { key: 'supplies', label: 'Supplies', active: true },
-  { key: 'food', label: 'Food', active: true },
-  { key: 'misc', label: 'Misc', active: true },
+  { key: 'travel', label: 'Travel', active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead' },
+  { key: 'fuel', label: 'Fuel', active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead' },
+  { key: 'supplies', label: 'Supplies', active: true, usableFor: ['reimbursement'], costType: 'overhead' },
+  { key: 'food', label: 'Food', active: true, usableFor: ['reimbursement'], costType: 'overhead' },
+  { key: 'misc', label: 'Misc', active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead' },
 ]
+
+// A category is usable in a given picker if it opts in via usableFor, or is legacy (no usableFor set).
+export const usableForKind = (c: any, kind: 'expense' | 'reimbursement'): boolean =>
+  !Array.isArray(c?.usableFor) || c.usableFor.length === 0 || c.usableFor.includes(kind)
 
 // ── line building ────────────────────────────────────────────────────────────
 // Validate structure, snapshot the category label from the org's live config, normalise receipts, and
@@ -71,7 +75,8 @@ function buildLines(rawLines: unknown, categories: { key: string; label: string 
 async function orgCategories(orgId: string): Promise<{ key: string; label: string; active: boolean }[]> {
   const org = await Organization.findOne({ slug: orgId }).select('settings.expenseCategories').lean() as any
   const cats = (org?.settings?.expenseCategories ?? []) as any[]
-  return cats.length ? cats : DEFAULT_EXPENSE_CATEGORIES
+  const list = cats.length ? cats : DEFAULT_EXPENSE_CATEGORIES
+  return list.filter(c => usableForKind(c, 'reimbursement'))
 }
 
 function serialize(c: any) {

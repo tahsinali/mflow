@@ -160,11 +160,43 @@ export async function upsertSettledCashOutForExpense(
     { upsert: true, setDefaultsOnInsert: true })
 }
 
+// AP OPEN for an owed-later expense (a bill entered but not yet paid). Posts an open payable with the
+// user-supplied due date, so it appears in Payables + the forward Cash-Flow projection. Marked paid →
+// settleEntry; rejected/withdrawn → cancelEntryForSource. Idempotent on the expense id.
+export async function upsertPayableForExpense(
+  orgId: string,
+  exp: { _id: any; payee?: string; total?: number; dueDate?: Date | null; issuedAt?: Date },
+): Promise<void> {
+  const amount = Number(exp.total) || 0
+  const due = exp.dueDate ?? null
+  const partyName = exp.payee || 'Expense'
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'expense', 'source.id': exp._id },
+    { $set: {
+        orgId, type: 'payable',
+        party: { name: partyName },
+        source: { kind: 'expense', id: exp._id, ref: `Expense · ${partyName}` },
+        amount, termsDays: 0, issuedAt: exp.issuedAt ?? new Date(), dueDate: due,
+        status: 'open', settledAt: null, note: 'Owed — bill entered',
+      } },
+    { upsert: true, setDefaultsOnInsert: true })
+}
+
 // Source voided (PO rejected/deleted, claim rejected after approve, expense rejected/withdrawn) →
 // cancel the entry (kept for history, out of cash flow).
 export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po' | 'repair' | 'reimbursement' | 'expense', id: unknown): Promise<void> {
   const query: Record<string, unknown> = { orgId, 'source.kind': kind, 'source.id': id }
   await AccountEntry.findOneAndUpdate(query, { $set: { status: 'cancelled' } })
+}
+
+// Settle the open entry backing a given source doc (used when an owed-later expense is marked paid).
+export async function settleEntryForSource(res: Response, kind: 'expense', sourceId: unknown): Promise<boolean> {
+  const query: Record<string, unknown> = {
+    orgId: res.locals.orgId, 'source.kind': kind, 'source.id': sourceId, status: { $in: ['open', 'committed'] },
+  }
+  const entry = await AccountEntry.findOne(query).select('_id')
+  if (!entry) return false
+  return settleEntry(res, String(entry._id))
 }
 
 // Human marks an entry paid/received. Returns false if not found / not settleable.

@@ -50,6 +50,15 @@ const ExpenseSchema = new mongoose.Schema({
   payee: { type: String, default: '' },                       // who the business paid (courier / transporter / porter)
   purpose: { type: String, default: '' },                     // free text: "inbound receipt of X" / "outbound shipment to Y"
   paidVia: { type: String, enum: ['cash', 'bank', 'upi', 'card', 'other', ''], default: '' },
+  // 'paid' = cash already left (posts a settled cash-out). 'due' = owed later (posts an OPEN payable
+  // + shows in the forward projection; mark-paid settles it). Only money roles may create 'due'.
+  paymentTiming: { type: String, enum: ['paid', 'due'], default: 'paid' },
+  dueDate: { type: Date },                                    // when paymentTiming = 'due'
+  paidDate: { type: Date },                                   // stamped when a 'due' expense is marked paid
+  source: { type: String, enum: ['manual', 'recurring'], default: 'manual' },
+  recurringId: { type: mongoose.Schema.Types.ObjectId },      // links a recurring 'expected' draft to its template
+  clientGstin: { type: String, default: '' },                 // SP3 hook — direct client-tagged expense
+  clientName: { type: String, default: '' },                  // SP3 hook — snapshot alongside clientGstin
   status: {
     type: String,
     enum: ['draft', 'logged', 'needs_info', 'verified', 'rejected', 'withdrawn'],
