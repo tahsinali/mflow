@@ -17,3 +17,6 @@ export async function uploadPhoto(file: File, orgId: string, prefix: string): Pr
 
 /** Grain-inspection evidence photos (moisture meter reading, foreign matter, infestation, sample). */
 export const uploadInspectionPhoto = (file: File, orgId: string) => uploadPhoto(file, orgId, 'inspections')
+
+/** Client GRN PDF archived under grn/{orgId}/… — returns the download URL stored on the GrnReceipt. */
+export const uploadGrnPdf = (file: File, orgId: string) => uploadPhoto(file, orgId, 'grn')
