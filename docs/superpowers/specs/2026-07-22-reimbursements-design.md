@@ -22,8 +22,10 @@ per-category reports and financial statements on top without a migration.
   `plant_manager`-only ₹-visibility rule ([[mflow_rupee_visibility_gating]]).
 - **plant_manager** — sees all claims; approves / sends back / rejects / marks
   paid; edits expense categories and the accounting email.
-- The management view (`/reimbursements`) is `plant_manager`-only. A **"My
-  reimbursements"** self-view is open to all roles.
+- **One** nav link, `Reimbursements`, visible to all roles. The page is
+  **role-adaptive**: `plant_manager` sees the approval queue + full history;
+  every other role sees only their own request form + their own request history.
+  There is no second link and no separate "My reimbursements" entry.
 
 Single-level approval only. An ops_manager→plant_manager two-step is explicitly
 out of scope (YAGNI for a ~10-person mill).
@@ -184,18 +186,25 @@ Every transition uses atomic `findOneAndUpdate` with a status-condition filter
 
 ## Frontend
 
-- **`ReimbursementsPage.tsx`** (replace stub) — plant_manager management view:
-  list with status pills + ₹ totals bar (pending / approved-unpaid), per-claim
-  drawer with line detail + receipts, approve / send-back / reject / mark-paid
-  actions.
-- **`MyReimbursementsPage.tsx`** (new) — self-view for all roles: file a claim
-  (multi-line form, category dropdown from active config, per-line receipt
-  picker via `LocalPhotoPicker` + escape hatch), track status, edit + resubmit
+**`ReimbursementsPage.tsx`** (replace stub) — a **single role-adaptive page**
+behind one nav link. It branches on the caller's role:
+
+- **plant_manager** — approval view: the queue of incoming requests (status
+  pills + ₹ totals bar for pending / approved-unpaid), plus full approval
+  history. Per-claim drawer shows line detail + receipts and the approve /
+  send-back / reject / mark-paid actions.
+- **every other role** — requestor view: file a claim (multi-line form, category
+  dropdown from active config, per-line receipt picker via `LocalPhotoPicker` +
+  escape hatch), plus their own request history — track status, edit + resubmit
   when sent back, withdraw.
+
+The page composes two view components (`ApprovalQueueView`, `MyRequestsView`)
+under the one route so the branch is a clean role check, not duplicated routing.
+
 - **System Admin** — add "Accounting messages email" field + expense-category
   editor (add / rename / activate-deactivate).
-- Nav (`navItems.ts`) — "My reimbursements" under My Work for all roles;
-  "Reimbursements" management entry stays plant_manager-only.
+- Nav (`navItems.ts`) — a single "Reimbursements" entry, visible to all roles;
+  its target renders the role-appropriate view. No plant-manager-only variant.
 - ₹ formatting + DD/MM/YYYY IST per app convention. Reuse `LocalPhotoPicker`
   and the client-side Firebase Storage upload helper.
 
