@@ -31,15 +31,20 @@ export default function SystemAdminPage() {
   const [newFinanceEmail, setNewFinanceEmail] = useState('')
   const [savingFinance, setSavingFinance] = useState(false)
   const [defaults, setDefaults] = useState<{ receivable: number; payable: number }>({ receivable: 0, payable: 0 })
+  // Per-payment payable due-date alert recipients (T-1 + T-0), on top of the digest recipients.
+  const [payableAlertEmails, setPayableAlertEmails] = useState<string[]>([])
+  const [newPayableEmail, setNewPayableEmail] = useState('')
+  const [savingPayable, setSavingPayable] = useState(false)
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
+    setPayableAlertEmails(sc.payableAlertEmails ?? [])
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
@@ -49,6 +54,13 @@ export default function SystemAdminPage() {
     try { await apiPatch('/admin/scheduling-config', { financeNotifyEmails: emails, defaultReceivableTermsDays: recv, defaultPayableTermsDays: pay }); setFinanceEmails(emails); setDefaults({ receivable: recv, payable: pay }) }
     catch { await load() }
     finally { setSavingFinance(false) }
+  }
+
+  const savePayableAlerts = async (emails: string[]) => {
+    setSavingPayable(true)
+    try { await apiPatch('/admin/scheduling-config', { payableAlertEmails: emails }); setPayableAlertEmails(emails) }
+    catch { await load() }
+    finally { setSavingPayable(false) }
   }
 
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -273,6 +285,26 @@ export default function SystemAdminPage() {
             className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={() => { const v = newFinanceEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !financeEmails.includes(v)) { setNewFinanceEmail(''); saveFinance([...financeEmails, v], defaults.receivable, defaults.payable) } }}
             disabled={savingFinance} className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+        </div>
+
+        <p className="text-xs font-medium text-gray-600 mt-3">Payment due-date alert recipients</p>
+        <p className="text-xs text-gray-500">A direct email per vendor payment, the day before and on the day it's due. Goes to the digest recipients above plus anyone here (e.g. accounting@millstory.in).</p>
+        <div className="space-y-1.5">
+          {payableAlertEmails.map(e => (
+            <div key={e} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <span className="truncate">{e}</span>
+              <button onClick={() => savePayableAlerts(payableAlertEmails.filter(x => x !== e))} disabled={savingPayable} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+            </div>
+          ))}
+          {payableAlertEmails.length === 0 && <p className="text-sm text-gray-400">No extra recipients — alerts still go to the digest recipients above.</p>}
+        </div>
+        <div className="flex gap-2 items-center">
+          <input type="email" placeholder="accounting@millstory.in" value={newPayableEmail}
+            onChange={e => setNewPayableEmail(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') { const v = newPayableEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !payableAlertEmails.includes(v)) { setNewPayableEmail(''); savePayableAlerts([...payableAlertEmails, v]) } } }}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          <button onClick={() => { const v = newPayableEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !payableAlertEmails.includes(v)) { setNewPayableEmail(''); savePayableAlerts([...payableAlertEmails, v]) } }}
+            disabled={savingPayable} className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
       </div>
 

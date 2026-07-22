@@ -6,6 +6,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { buildCashflow, type FlowEntry } from '../services/cashflow'
 import { settleEntry, unsettleEntry } from '../services/accountEntries'
 import { financeSweep, financeSweepAllOrgs } from '../services/financeDigest'
+import { payableAlertSweep, payableAlertSweepAllOrgs } from '../services/payableAlerts'
 
 // Operational AR/AP read + settle surface. Pure ₹ → plant_manager only.
 const router = Router()
@@ -105,12 +106,14 @@ router.patch('/opening-balance', requireAuth, async (req, res) => {
 router.post('/sweep', async (req, res) => {
   const cronSecret = process.env.CRON_SECRET
   if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
-    res.json({ results: await financeSweepAllOrgs() })
+    const [digest, payableAlerts] = await Promise.all([financeSweepAllOrgs(), payableAlertSweepAllOrgs()])
+    res.json({ results: digest, payableAlerts })
     return
   }
   requireAuth(req, res, async () => {
     if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
-    res.json(await financeSweep(res.locals.orgId))
+    const [digest, payableAlerts] = await Promise.all([financeSweep(res.locals.orgId), payableAlertSweep(res.locals.orgId)])
+    res.json({ ...digest, payableAlerts })
   })
 })
 

@@ -18,6 +18,9 @@ const AccountEntrySchema = new mongoose.Schema({
   status: { type: String, enum: ['committed', 'open', 'settled', 'cancelled'], default: 'open' },
   settledAt: Date, settledBy: String, note: String,
   lastReminderAt: Date, reminderCount: { type: Number, default: 0 },
+  // Per-payment due-date alert milestones (payables): stamped once each so a given entry alerts at
+  // most once the day before its dueDate and once on the day. Distinct from lastReminderAt (client dunning).
+  dueAlerts: { dayBefore: Date, dayOf: Date },
   createdBy: String,
 }, { timestamps: true })
 

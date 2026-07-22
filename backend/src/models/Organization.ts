@@ -54,6 +54,9 @@ const OrgSchema = new mongoose.Schema({
     // Accounts-receivable/payable: internal recipients for the daily AR/AP digest, and default payment
     // terms (net days) applied when a specific client/vendor hasn't set its own.
     financeNotifyEmails: { type: [String], default: [] },
+    // Extra recipients for the per-payment payable due-date alerts (T-1 + T-0), on top of the
+    // plant-manager financeNotifyEmails. E.g. accounting@millstory.in. Plant-manager-editable.
+    payableAlertEmails: { type: [String], default: [] },
     defaultReceivableTermsDays: { type: Number, default: 0 },
     defaultPayableTermsDays: { type: Number, default: 0 },
     // Manual "cash on hand" for the cash-flow projected running balance (we can't read the bank).
