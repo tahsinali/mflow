@@ -62,6 +62,21 @@ const OrgSchema = new mongoose.Schema({
     // Manual "cash on hand" for the cash-flow projected running balance (we can't read the bank).
     cashOnHand: { type: Number },
     cashOnHandAsOf: { type: Date },
+    // Single mailbox that receives reimbursement workflow notifications (submitted / approved / paid).
+    // Plant-manager-editable on the System Admin page. Empty ⇒ accounting copies are not sent.
+    accountingEmail: { type: String, default: '' },
+    // Configurable expense categories for reimbursement line items — the seed of the expense
+    // classification layer (future per-category reports / financial statements). `key` is stable;
+    // `label` is what users pick and is snapshotted onto each line; deactivating hides a category
+    // from new claims without touching historical snapshots.
+    expenseCategories: {
+      type: [new mongoose.Schema({
+        key: { type: String, required: true },
+        label: { type: String, required: true },
+        active: { type: Boolean, default: true },
+      }, { _id: false })],
+      default: [],
+    },
   },
   isActive: { type: Boolean, default: true },
 }, { timestamps: true })

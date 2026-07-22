@@ -3,6 +3,7 @@ import Organization from '../models/Organization'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { seedDemo, DEMO_ORG } from '../demo/seedDemo'
+import { DEFAULT_EXPENSE_CATEGORIES } from './reimbursements'
 
 const router = Router()
 const requirePlantManager = (res: any) => hasRole(res, 'plant_manager')
@@ -37,6 +38,8 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     poNotifyEmails: s?.poNotifyEmails ?? [],
     financeNotifyEmails: s?.financeNotifyEmails ?? [],
     payableAlertEmails: s?.payableAlertEmails ?? [],
+    accountingEmail: s?.accountingEmail ?? '',
+    expenseCategories: (s?.expenseCategories?.length ? s.expenseCategories : DEFAULT_EXPENSE_CATEGORIES),
     defaultReceivableTermsDays: s?.defaultReceivableTermsDays ?? 0,
     defaultPayableTermsDays: s?.defaultPayableTermsDays ?? 0,
   })
@@ -101,6 +104,29 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const emails = body.payableAlertEmails.map((e: unknown) => String(e ?? '').trim().toLowerCase()).filter(Boolean)
     if (emails.length > 25 || emails.some((e: string) => !EMAIL.test(e))) return res.status(400).json({ error: 'invalid_emails' })
     set['settings.payableAlertEmails'] = Array.from(new Set(emails))
+  }
+  if (body.accountingEmail !== undefined) {
+    const e = String(body.accountingEmail ?? '').trim().toLowerCase()
+    if (e && !EMAIL.test(e)) return res.status(400).json({ error: 'invalid_emails' })
+    set['settings.accountingEmail'] = e
+  }
+  if (body.expenseCategories !== undefined) {
+    if (!Array.isArray(body.expenseCategories) || body.expenseCategories.length > 100) {
+      return res.status(400).json({ error: 'invalid_categories' })
+    }
+    const seen = new Set<string>()
+    const cats: { key: string; label: string; active: boolean }[] = []
+    for (const c of body.expenseCategories as any[]) {
+      const label = String(c?.label ?? '').trim().slice(0, 80)
+      if (!label) return res.status(400).json({ error: 'invalid_categories' })
+      // Stable key: reuse a provided key, else slugify the label. Keys must be unique within the org.
+      const slug = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+      const key = slug(String(c?.key ?? '')) || slug(label)
+      if (!key || seen.has(key)) return res.status(400).json({ error: 'invalid_categories' })
+      seen.add(key)
+      cats.push({ key, label, active: c?.active !== false })
+    }
+    set['settings.expenseCategories'] = cats
   }
   for (const [key, field] of [['defaultReceivableTermsDays', 'settings.defaultReceivableTermsDays'], ['defaultPayableTermsDays', 'settings.defaultPayableTermsDays']] as const) {
     if (body[key] !== undefined) {

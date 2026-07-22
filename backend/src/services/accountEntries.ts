@@ -111,8 +111,33 @@ export async function upsertPayableForRepair(
     { upsert: true, setDefaultsOnInsert: true })
 }
 
-// Source voided (PO rejected/deleted) → cancel the entry (kept for history, out of cash flow).
-export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po' | 'repair', id: unknown): Promise<void> {
+// AP for a reimbursement: an approved claim → an open payable owed to the employee, due approvedAt +
+// the org's default payable terms (typically 0 = pay on approval). Party is the submitter (no GSTIN —
+// it's a person, not a vendor). Idempotent on the claim id, so re-approving updates rather than
+// duplicates the payable; on reject-after-approve the entry is cancelled via cancelEntryForSource.
+export async function upsertPayableForReimbursement(
+  orgId: string,
+  claim: { _id: any; submittedByName?: string; total?: number; decidedAt?: Date },
+): Promise<void> {
+  const { defaults } = await orgConfig(orgId)
+  const amount = Number(claim.total) || 0
+  const termsDays = defaults.payable
+  const issuedAt: Date = claim.decidedAt ?? new Date()
+  const partyName = claim.submittedByName || 'Reimbursement'
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'reimbursement', 'source.id': claim._id },
+    { $set: {
+        orgId, type: 'payable',
+        party: { name: partyName },
+        source: { kind: 'reimbursement', id: claim._id, ref: `Reimbursement · ${partyName}` },
+        amount, termsDays, issuedAt, dueDate: dueFrom(issuedAt, termsDays), status: 'open',
+      } },
+    { upsert: true, setDefaultsOnInsert: true })
+}
+
+// Source voided (PO rejected/deleted, claim rejected after approve) → cancel the entry (kept for
+// history, out of cash flow).
+export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po' | 'repair' | 'reimbursement', id: unknown): Promise<void> {
   const query: Record<string, unknown> = { orgId, 'source.kind': kind, 'source.id': id }
   await AccountEntry.findOneAndUpdate(query, { $set: { status: 'cancelled' } })
 }
