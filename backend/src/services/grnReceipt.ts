@@ -60,7 +60,7 @@ export async function recomputeAndSave(doc: any, orgId: string, poNumber: string
   doc.markModified('grns'); doc.markModified('reconciliation')
   await doc.save()
   await Challan.updateMany(
-    { orgId, poNumbers: poNumber, status: { $in: DISPATCHED_STATUSES } },
+    { orgId, poNumbers: poNumber, status: { $in: DISPATCHED_STATUSES }, $expr: { $eq: [{ $size: '$poNumbers' }, 1] } },
     { $set: { status: recon.hasDiscrepancy ? 'discrepancy' : 'reconciled' } },
   )
   try { await refreshCloseoutReconForPo(orgId, poNumber, clientGstin) }
@@ -76,7 +76,7 @@ export async function commitGrn(
     return { ok: false, error: 'duplicate_grn' }
   }
   if (!doc) {
-    const anyCh = await Challan.findOne({ orgId, poNumbers: poNumber }).select('isTest clientName').lean() as any
+    const anyCh = await Challan.findOne({ orgId, poNumbers: poNumber, $expr: { $eq: [{ $size: '$poNumbers' }, 1] } }).select('isTest clientName').lean() as any
     doc = new GrnReceipt({
       orgId, poNumber, clientGstin,
       clientName: anyCh?.clientName ?? null, isTest: !!anyCh?.isTest, grns: [],

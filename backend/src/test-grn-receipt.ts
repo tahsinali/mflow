@@ -68,3 +68,19 @@ test('dispatchedForPo: receivedValue comes from the PO GrnReceipt, not the chall
   await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'hx', parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
   expect((await dispatchedForPo(ORG, 'PO1', GSTIN)).receivedValue).toBe(2100)
 })
+
+test('commitGrn: does not flip a legacy multi-PO challan\'s status', async () => {
+  await connectDB(); await reset()
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1', 'PO2'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S9', dispatchedUnits: 5, unitSellPrice: 100, gstRate: 5 }] })
+
+  await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'hm',
+    parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
+
+  const single = await Challan.findOne({ orgId: ORG, poNumbers: ['PO1'] }).lean() as any
+  expect(single.status).toBe('reconciled')
+  const multi = await Challan.findOne({ orgId: ORG, poNumbers: ['PO1', 'PO2'] }).lean() as any
+  expect(multi.status).toBe('dispatched')
+})
