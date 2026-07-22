@@ -89,10 +89,10 @@ export default function CashFlowPage() {
         </div>
       )}
 
-      {/* Opening balance */}
+      {/* Current cash anchor */}
       <div className="bg-white rounded-lg p-4 shadow-sm">
-        <p className="text-sm font-medium text-gray-700">Cash on hand (opening balance)</p>
-        <p className="text-xs text-gray-400 mb-2">Set this manually — the projected running balance below builds forward from it. As of {cf ? fmtDate(cf.asOf) : '—'}.</p>
+        <p className="text-sm font-medium text-gray-700">Current cash on hand</p>
+        <p className="text-xs text-gray-400 mb-2">As of {cf ? fmtDate(cf.asOf) : '—'} — resets to today each time you save. Enter your actual bank + cash total now; expenses logged afterward are subtracted below automatically, so don't deduct them yourself.</p>
         <div className="flex gap-2 items-center">
           <span className="text-gray-500">₹</span>
           <input type="number" value={balInput} onChange={e => setBalInput(e.target.value)}
