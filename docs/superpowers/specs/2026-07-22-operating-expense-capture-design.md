@@ -7,18 +7,20 @@
 ## Context: the Accounting initiative
 
 MFlow already has a thin, operational AR/AP layer — an `AccountEntry` ledger
-(dispatch→receivable, PO/repair/reimbursement→payable), a Cash Flow projection
-page (manual opening balance), due-reminder emails, and a daily cash digest.
-It is explicitly **not a book of record** and we are keeping it that way.
+(dispatch→receivable, PO/repair/reimbursement→payable, **and a freshly-added
+already-paid expense cash-out**), a Cash Flow projection page (manual opening
+balance, which now also **decrements a "current cash on hand" figure** as
+expenses are logged), due-reminder emails, and a daily cash digest. It is
+explicitly **not a book of record** and we are keeping it that way.
 
 Tahsin wants to "run the business on a daily basis with real numbers" and
 "create accurate monthly statements using bank statements." After brainstorming,
 the work decomposes into three independent sub-projects, each shipping on its own:
 
-1. **Operating Expense Capture** *(this spec)* — record the money-out that
-   doesn't flow through a PO/repair/reimbursement (rent, salaries, utilities,
-   freight, bank charges, GST payments, misc). Establishes the shared
-   expense-category chart the other two reuse.
+1. **Operating Expense Capture** *(this spec)* — capture *all* operational
+   money-out (rent, salaries, utilities, freight, bank charges, GST payments,
+   field petty cash, misc), whether already-paid or owed-later. Establishes the
+   single money-out spine + shared expense-category chart the other two reuse.
 2. **Monthly Bank Statement → Statement** *(future spec)* — upload the month's
    bank statement, tag lines into categories, produce the accurate money-in/out
    statement + real closing balance. A **thin handshake** to the daily system:
@@ -41,88 +43,118 @@ the work decomposes into three independent sub-projects, each shipping on its ow
   monthly truth; MFlow is the approximate live truth. They shake hands once a
   month on the one number MFlow can't otherwise know (closing balance) and one
   sanity comparison — nothing more.
-- **Reuse existing machinery.** An expense that is *owed later* posts an
-  `AccountEntry` payable exactly the way a reimbursement or repair does, so it
-  flows into Payables, Cash Flow, and due reminders for free.
+- **One money-out spine.** Every expense — field petty cash or back-office
+  overhead, paid or owed — lands in one collection and one AR/AP ledger, so SP2
+  and SP3 read a single source.
+
+## IMPORTANT — build on the existing `PrepaidExpense` feature, don't duplicate it
+
+A **`PrepaidExpense` feature already exists on `main`** (commits `6e00351`,
+`11b03e2`, `abe296c`), **built in a prior Claude session, merged to `main`, NOT
+yet deployed to prod** (prod tip is `c09cc3d`/00190). No third party is involved
+— it is our own work, free to refactor and rename.
+
+What it already does — this is the "already-paid" branch of this sub-project:
+- `models/PrepaidExpense.ts` — one evolving record per expense: multi-line
+  (`categoryKey/Label`, `description`, `amount`, `expenseDate`, receipts +
+  `noReceipt` escape hatch), `payee`, `purpose`, `paidVia`
+  (cash/bank/upi/card/other), `history[]` audit, server-recomputed `total`.
+- `routes/prepaid-expenses.ts` — supervisors + managers **log**; plant_manager
+  **verifies** (send-back / reject / withdraw). Status
+  `draft→logged→verified` (+ `needs_info`, `rejected`, `withdrawn`). On submit it
+  posts an already-**settled** cash-out to `AccountEntry`
+  (`source.kind: 'prepaid_expense'`) via
+  `upsertSettledCashOutForPrepaidExpense`; reject/withdraw cancels it.
+- `services/cashflow.ts` — settled `prepaid_expense` entries dated after the
+  balance anchor **decrement `currentBalance`** (`openingBalance −
+  prepaidSpentSinceAnchor`). A real self-correcting-balance mechanism.
+- `services/prepaidExpenseNotify.ts` — emails `accountingEmail` + plant_manager
+  on log/verify/send-back/reject.
+- Nav: **My Work → "Prepaid Expenses"** (`/prepaid-expenses`), roles
+  plant_manager / ops_manager / quality_manager / inventory_manager / supervisor.
+- `test-prepaid-expenses.ts`, `test-cashflow.ts` cover it.
+
+**This sub-project generalizes that feature into one "Expenses" feature** rather
+than adding a parallel model. The naming "prepaid expense" is a misnomer (a
+prepaid expense is really a balance-sheet asset); it becomes plain **Expenses**.
 
 ## Sub-project 1 scope
 
-**In:**
-- A generic `Expense` record: category, amount (incl. tax), date, optional payee,
-  optional receipt photos, optional payment method, optional client tag.
-- Three-state lifecycle (`expected` → `paid`/`due`; `due` → `paid`) that reuses
-  the `AccountEntry` payable path for owed bills.
-- `RecurringExpense` templates that pre-populate one **editable** `expected`
-  draft per month, seeding the cash-flow projection without auto-posting.
-- A **shared, tagged expense-category chart** replacing the reimbursement-only
-  category list.
-- A new money-capable **`accountant` role** and consolidation of ₹-gating into a
-  single `hasMoneyAccess` helper. Seed `accounting@millstory.in` with that role.
-- An `/expenses` page (money roles) + category/template config in System Admin
-  (plant-manager only).
-- Two forward-compatible hooks for SP3 (data capture only, no report logic):
-  optional `clientGstin`/`clientName` on an expense, and a `costType` flag per
-  category.
+**In — extend the existing feature to add:**
+1. **Owed-later (payable) expenses.** Today every expense is already-paid
+   (settled). Add a `paymentTiming: 'paid' | 'due'`. A `due` expense posts an
+   **open** `AccountEntry` payable (with a due date) — so it shows in Payables +
+   the forward cash-flow projection — and a **Mark paid** action later settles it
+   (and decrements current balance like a paid one). Only money roles
+   (plant_manager / accountant) may create `due` expenses; field loggers are
+   always `paid`.
+2. **Recurring templates → editable "expected" monthly drafts** that seed the
+   projection without auto-posting. New `RecurringExpense` model.
+3. **Verification branches by entry role.** Field cash logged by non-money roles
+   keeps `logged → verify` (accountability). Expenses entered by a **money role
+   (plant_manager / accountant) are trusted at entry → straight to `verified`**,
+   no verify queue. Back-office rent/salary shouldn't need someone to double-check
+   the books person.
+4. **A money-capable `accountant` role** + a single `hasMoneyAccess` gate helper.
+   Seed `accounting@millstory.in` with it.
+5. **A shared, tagged expense-category chart** (`usableFor`) replacing the
+   reimbursement-only list, written into `settings` for the first time.
+6. **Money-out actuals** view: per-category monthly totals on the Expenses page —
+   the seed SP2/SP3 consume.
+7. **Rename** `PrepaidExpense`→`Expense` end-to-end (model, route, page, nav,
+   `source.kind`), fixing the misnomer.
+8. Two forward-compatible SP3 hooks (data capture only): optional
+   `clientGstin`/`clientName` on an expense, and a `costType` flag per category.
 
 **Out (deferred):**
 - Bank statement import (SP2) and client profitability *reports* (SP3).
-- GST input-credit / GSTIN / taxable-value breakdown on expenses. An expense is a
-  single incl.-tax amount; the CA claims input credit from real invoices. Not
-  MFlow's job.
+- GST input-credit / GSTIN / taxable-value breakdown. An expense is a single
+  incl.-tax amount; the CA claims input credit from real invoices.
 - Any general ledger / double-entry / chart-of-accounts.
-- Auto-posting of recurring expenses. A human always confirms the editable draft;
-  nothing posts to actuals on its own.
-- A recurring *scheduler* with skip/pause-per-month semantics beyond an
-  `active` toggle — templates just emit an editable monthly draft.
+- Auto-posting of recurring expenses — a human always confirms the editable draft.
+- A recurring scheduler beyond an `active` toggle emitting an editable monthly
+  draft.
 
 ## Data model
 
-### New model: `Expense` (`backend/src/models/Expense.ts`)
+### Rename `PrepaidExpense` → `Expense`, then extend
 
-| Field | Type | Notes |
+Model file `models/Expense.ts` (mongoose model `Expense`, collection `expenses`).
+Since the feature is undeployed, there is **no prod data to migrate**; local/demo
+`prepaidexpenses` collections can be dropped/reseeded. Keep all existing fields;
+add:
+
+| New field | Type | Notes |
 |---|---|---|
-| `orgId` | String, indexed | Always from `res.locals.orgId`, never body |
-| `categoryKey` | String | FK into `settings.expenseCategories[].key` |
-| `categoryLabel` | String | **Snapshot** at write time (survives a later rename) |
-| `amount` | Number | ₹ incl. tax |
-| `expenseDate` | Date | The date the expense is *for* / was paid |
-| `payee` | String, optional | Free-text vendor/payee name (no GSTIN) |
-| `note` | String, optional | |
-| `receipts` | [String], optional | Firebase Storage URLs; reuse `MAX_PHOTOS=5` multi-photo pattern |
-| `paymentMethod` | enum `['cash','bank','upi','']`, optional | No enforcement; helps SP2 sanity check |
+| `paymentTiming` | enum `['paid','due']`, default `'paid'` | `due` → posts an open payable |
+| `dueDate` | Date, when `due` | Drives the payable + projection bucket |
+| `paidDate` | Date | Stamped when a `due` expense is marked paid |
+| `source` | enum `['manual','recurring']`, default `'manual'` | Provenance |
+| `recurringId` | ObjectId, optional | Links back to the `RecurringExpense` template |
 | `clientGstin` | String, optional | **SP3 hook** — direct client-tagged expense (e.g. freight) |
 | `clientName` | String, optional | **SP3 hook** — snapshot alongside `clientGstin` |
-| `status` | enum `['expected','due','paid']` | See lifecycle below |
-| `dueDate` | Date, when `due` | Drives the payable + projection |
-| `paidDate` | Date, when `paid` | Cash-basis date for money-out actuals |
-| `source` | enum `['manual','recurring']` | Provenance |
-| `recurringId` | ObjectId, optional | Links back to the `RecurringExpense` template |
-| `createdBy` / `createdByName` | String | From `res.locals.uid` |
-| `isTest` | Boolean | Mirrors reimbursement: `= org.settings.mode === 'pilot'`. See test-data note. |
-| timestamps | | `createdAt`/`updatedAt` |
 
-**Status lifecycle (the spine):**
+Existing fields kept as-is: `orgId`, `loggedBy/Name`, `payee`, `purpose`,
+`paidVia`, `status`, `lines[]`, `total`, `history[]`, `sendBackReason`,
+`rejectReason`, `decided*`, `isTest` (already `= settings.mode === 'pilot'`),
+`createdBy`, timestamps.
 
-- `expected` — a recurring-generated **editable draft**. Seeds the cash-flow
-  *projection*, not the actuals. No `AccountEntry`. → on **Record**, the user
-  confirms/edits the amount and it becomes `paid` (cash already out) or `due`
-  (bill owed).
-- `due` — a bill owed. On entering this state, **post an `AccountEntry` payable**
-  (`source.kind: 'expense'`, `party.name = payee`, `amount`, `dueDate`, terms =
-  org default payable). Appears in Payables + projection like a reimbursement. →
-  on **Mark paid**, becomes `paid`, stamps `paidDate`, and **settles** the
-  matching `AccountEntry`.
-- `paid` — cash is out. Terminal. Counts toward money-out actuals by `paidDate`.
+**Status model (extended):**
+- `draft` — being entered, **or** a recurring-generated **editable "expected"
+  draft** (`source: 'recurring'`). Seeds the projection when recurring; not
+  posted to the ledger. → on submit/record, advances.
+- `logged` — field cash submitted by a **non-money** role, awaiting PM verify
+  (existing). Ledger entry posted on submit (existing behaviour).
+- `verified` — confirmed. **Money-role entries land here directly on submit**
+  (new: trusted at entry, skip the verify queue).
+- `needs_info`, `rejected`, `withdrawn` — existing.
 
-Manual one-off expenses skip `expected` entirely: the user picks `paid`
-(default) or `due` directly on the form.
+`paymentTiming` is orthogonal to `status`: a `verified` + `due` expense with no
+`paidDate` is "owed, unpaid" (open payable); **Mark paid** stamps `paidDate` and
+settles the ledger entry. A `paid` expense posts the settled cash-out exactly as
+today.
 
-**Delete/void:** deleting a `due`/`paid` expense that has an `AccountEntry`
-cancels the entry via `cancelEntryForSource` (kept for history). Beta stance
-allows hard deletes, but always scope by `orgId` and never touch a settled
-payable without an explicit unsettle first.
-
-### New model: `RecurringExpense` (`backend/src/models/RecurringExpense.ts`)
+### New model: `RecurringExpense` (`models/RecurringExpense.ts`)
 
 | Field | Type | Notes |
 |---|---|---|
@@ -131,23 +163,25 @@ payable without an explicit unsettle first.
 | `categoryKey` | String | FK into the category chart |
 | `defaultAmount` | Number | Starting number for each month's draft (editable) |
 | `dayOfMonth` | Number 1–28 | Expected date within the month |
-| `defaultStatus` | enum `['paid','due']` | What the draft becomes on confirm by default |
+| `defaultTiming` | enum `['paid','due']` | What the draft becomes on Record by default |
 | `active` | Boolean | Inactive templates stop emitting drafts |
 | `createdBy` | String | |
 | timestamps | | |
 
-**Draft generation.** For each active template, MFlow ensures one `expected`
-`Expense` exists per `(orgId, recurringId, month)`. Generation is **lazy +
-idempotent**: computed on read of the Expenses page / cash-flow build for the
-current month (and the next month within the projection horizon), keyed on
-`(recurringId, YYYY-MM)` so it never double-creates. No cron required for SP1.
-(A monthly cron can be added later if we want drafts to exist before anyone opens
-the page, but the projection reads them lazily regardless.)
+**Draft generation** — for each active template, ensure one `draft` `Expense`
+(`source: 'recurring'`, `recurringId`, prefilled `defaultAmount`,
+single line in the template's category) exists per `(orgId, recurringId,
+YYYY-MM)`. **Lazy + idempotent**: computed on read of the Expenses page and the
+cash-flow build for the current month (and next month within the projection
+horizon), keyed on `(recurringId, YYYY-MM)` so it never double-creates. No cron
+for SP1.
 
 ### Category chart change: `settings.expenseCategories[]`
 
-Today each item is `{ key, label, active }` and feeds only the reimbursement
-picker. Extend to:
+Today each item is `{ key, label, active }` and is **empty in every org's DB** —
+both the reimbursement and prepaid-expense pickers fall back to a hardcoded
+`DEFAULT_EXPENSE_CATEGORIES` (Travel/Fuel/Supplies/Food/Misc). SP1 writes the
+real chart for the first time and extends the shape to:
 
 ```
 { key, label, active,
@@ -156,178 +190,172 @@ picker. Extend to:
 ```
 
 - `usableFor` — reimbursement picker filters to items including `'reimbursement'`;
-  the expense form filters to items including `'expense'`; SP2/SP3 see the whole
-  chart. Keeps "Rent"/"Salaries" out of an employee claim and "Food" out of opex.
+  the expense form filters to `'expense'`; SP2/SP3 see the whole chart. Keeps
+  "Rent"/"Salaries" out of an employee claim and "Food" out of opex.
 - `costType` — **SP3 hook, stored as config only in SP1.** `direct` =
-  client-attributable (packing, freight), `overhead` = allocate by revenue (rent,
-  salary, utilities), `excluded` = keep out of margin (e.g. capital purchases).
-  SP1 writes/reads it in config; no report consumes it yet.
+  client-attributable, `overhead` = allocate by revenue, `excluded` = keep out of
+  margin. No report consumes it yet.
 
-**Migration** (one-off, scoped by `orgId`): tag the five existing reimbursement
-categories with `usableFor: ['reimbursement']` (fuel/travel/misc also
-`'expense'`), default `costType` sensibly (fuel/travel → `direct` is wrong for
-opex; default all existing to `overhead` and let the plant manager re-tag). Seed
-a starter set of opex categories: Rent (`overhead`), Salaries (`overhead`),
-Utilities (`overhead`), Freight (`direct`), Bank charges (`overhead`),
-Repairs & maintenance (`overhead`), GST/Taxes (`excluded`), Misc (`overhead`) —
-all `usableFor: ['expense']`.
+**Seed migration** (one-off, scoped by `orgId`, writes the chart since it's
+empty): reimbursement categories Travel/Supplies/Food → `usableFor:
+['reimbursement']`; Fuel/Travel/Misc also `'expense'`. Opex starter set
+`usableFor: ['expense']`: Rent (`overhead`), Salaries (`overhead`), Utilities
+(`overhead`), Freight (`direct`), Bank charges (`overhead`), Repairs &
+maintenance (`overhead`), GST/Taxes (`excluded`), Misc (`overhead`). Plant
+manager re-tags afterwards in System Admin.
 
-### `AccountEntry` change
+### `AccountEntry` + services changes
 
-Add `'expense'` to the `source.kind` enum
-(`['challan','material_po','repair','reimbursement','expense']`). New service
-functions in `backend/src/services/accountEntries.ts`, mirroring the
-reimbursement pair:
-
-- `upsertPayableForExpense(expense)` — status `open`, `party.name = payee`,
-  due = `dueDate`, terms = org default payable. Idempotent on
-  `(orgId, 'expense', expense._id)`.
-- Reuse existing `settleEntry` / `unsettleEntry` / `cancelEntryForSource`.
+- Rename `source.kind` value `'prepaid_expense'` → `'expense'` in the enum,
+  `accountEntries.ts`, and `cashflow.ts`'s special-case (settled `expense`
+  entries after the anchor decrement `currentBalance`).
+- Add a **payable path** alongside the existing settled-cash-out path:
+  - `upsertSettledCashOutForExpense` (renamed from `…ForPrepaidExpense`) — `paid`
+    expenses (settled, ignored by forward projection, decrements current
+    balance).
+  - `upsertPayableForExpense` — `due` expenses: an **open** payable,
+    `party.name = payee`, `dueDate`, terms = org default payable. Appears in
+    Payables + projection.
+  - Reuse `settleEntry` (Mark paid) / `cancelEntryForSource(…, 'expense', …)`.
 
 ### `Organization.settings` — new field
 
 Add `mode` to the schema explicitly (`enum ['pilot','live']`, default `'live'`)
-— it is currently a loose/undocumented field read in `reimbursements.ts`.
-Formalizing it here makes the `isTest` derivation legible for the new `Expense`
-model. (Small cleanup that removes a footgun; scoped to adding the field +
-default, no behavior change for existing orgs where it's unset → treated as
-`live`.)
+— currently a loose/undocumented field read by reimbursements + prepaid
+expenses. Formalizing it makes the `isTest` derivation legible. No behaviour
+change where unset (treated as `live`).
 
 ## Integration (what makes it "run the business daily")
 
 - **Cash-flow projection** (`services/cashflow.ts`) gains two outflow sources:
-  1. `due` expenses — free, they're already `AccountEntry` payables the builder
-     reads.
+  1. `due` expenses — free, they're open `AccountEntry` payables the builder
+     already reads.
   2. `expected` recurring drafts — a **new synthetic projected-out** bucketed by
-     expected date (dayOfMonth in the current/next month within the horizon).
-     These are *not* `AccountEntry` rows; the builder takes them as an extra input
-     list. Settled/recorded drafts drop out.
-  Result: the daily projection finally knows rent/salary/bills are coming.
-- **Payables list** (`GET /accounts/payables`) automatically includes
-  expense-sourced payables — no new plumbing, they're `AccountEntry` rows. Add a
-  small drill-back label using `source.ref` (payee/category).
-- **Money-out actuals** — a new "This month" summary on the Expenses page:
-  `paid` expenses grouped by category + total, filterable by month. This is the
-  seed SP2 (statement) and SP3 (profitability) consume; SP1 only needs the
-  monthly summary view.
+     expected date (`dayOfMonth`, current/next month within horizon). Not ledger
+     rows; the builder takes them as an extra input. Recorded/paid drafts drop
+     out.
+  `paid` expenses keep decrementing `currentBalance` (existing).
+- **Payables list** (`GET /accounts/payables`) automatically includes `due`
+  expense payables (they're `AccountEntry` rows). Drill-back via `source.ref`.
+- **Money-out actuals** — the Expenses page gains a "This month" summary: `paid`
+  (and settled `due`) expenses grouped by category + total, month filter. Seed
+  for SP2 (statement) and SP3 (profitability).
 
 ## Access control
 
-- **New `accountant` role.** Add to the roles enum in
-  `frontend/src/auth/roles.ts`, `AuthContext.tsx`, the backend role types, and
-  the custom-claims flow. It is money-capable but operationally limited.
-- **`hasMoneyAccess(res)` helper** (`backend/src/middleware/auth.ts`) =
-  `hasRole(res,'plant_manager') || hasRole(res,'accountant')`. Flip the
-  hardcoded `plant_manager` money gates in `routes/accounts.ts` (cashflow /
-  receivables / payables / settle / opening-balance / sweep) to this helper, and
-  use it for all new expense read/record/settle routes. This is the
-  ₹-gating consolidation already on the roadmap — scope it to the money surface
-  touched by this feature (accounts + expenses); do not sweep unrelated views in
-  SP1.
-- **Accountant CAN:** view + record + edit + delete expenses; view cash flow /
-  AR / AP and **settle** them (mark received/paid); see ₹ everywhere the plant
-  manager can on the money surface touched here.
-- **Accountant CANNOT:** approve reimbursements/spend (stays `plant_manager`);
-  edit the category chart or recurring templates (config stays `plant_manager`);
-  run production/tasks or manage users.
+- **New `accountant` role** — add to `frontend/src/auth/roles.ts`,
+  `AuthContext.tsx`, backend role types, and the custom-claims flow. Money-capable
+  but operationally limited.
+- **`hasMoneyAccess(res)` helper** (`middleware/auth.ts`) =
+  `hasRole(res,'plant_manager') || hasRole(res,'accountant')`. Flip the hardcoded
+  `plant_manager` money gates in `routes/accounts.ts` (cashflow / receivables /
+  payables / settle / opening-balance / sweep) to it, and use it for the new
+  money-role expense capabilities. **Scoped to the money surface this feature
+  touches (accounts + expenses); not a repo-wide sweep.**
+- **Expense roles:**
+  - **Logging (already-paid field cash):** existing `LOGGER_ROLES`
+    (plant_manager, ops_manager, quality_manager, inventory_manager, supervisor)
+    **+ accountant**.
+  - **Money-role entry** (plant_manager / accountant): may create `due` expenses,
+    are trusted at entry (auto-`verified`), and may **Mark paid** / settle.
+  - **Verify queue** (non-money loggers' entries): plant_manager **and
+    accountant** may verify / send back / reject.
+  - **Accountant CANNOT** approve reimbursements/spend (stays `plant_manager`),
+    edit the category chart or recurring templates (config stays `plant_manager`),
+    or run production/manage users.
 - **Config gating:** category-chart and recurring-template write endpoints are
-  `plant_manager`-only; the expense form reads the chart (both money roles).
-- **Seed** `accounting@millstory.in` via a new script
-  (`backend/src/seed-accountant.ts`) — Firebase user + custom claims
-  (`roles` including `accountant`) + Mongo membership, mirroring
-  `seed-users.ts`. Password printed at seed time.
+  `plant_manager`-only; the expense form reads the chart (money roles + loggers).
+- **Seed** `accounting@millstory.in` via `backend/src/seed-accountant.ts`
+  (Firebase user + claims incl. `accountant` + Mongo membership, mirroring
+  `seed-users.ts`). Password printed at seed time.
 
-## API surface (routes)
+## API surface
 
-New `backend/src/routes/expenses.ts` (mounted `/api/expenses`), all gated by
-`hasMoneyAccess` except config which is `plant_manager`:
+Rename `routes/prepaid-expenses.ts` → `routes/expenses.ts`, mount `/api/expenses`.
+Keep existing endpoints (`/mine`, `/`, `/:id`, POST, PATCH, `/:id/submit`,
+`/:id/verify`, `/:id/send-back`, `/:id/reject`, `/:id/withdraw`, `/categories`),
+renaming source references. Add:
 
-- `GET /expenses?month=YYYY-MM` — list expenses for a month + per-category totals
-  + the month's `expected` recurring drafts (lazily ensured).
-- `POST /expenses` — create (`paid` or `due`). Allowlisted fields only; `orgId`
-  and `createdBy` from token. If `due`, post the payable.
-- `PATCH /expenses/:id` — edit an expense (amount/category/date/payee/etc.). If
-  it toggles `due`↔`paid`, post/settle the payable accordingly.
-- `POST /expenses/:id/record` — confirm an `expected` draft → `paid`/`due` with
-  the (possibly edited) amount.
-- `POST /expenses/:id/mark-paid` — `due` → `paid`, settle the payable.
-- `DELETE /expenses/:id` — void; cancels any `AccountEntry`.
-- `GET /expenses/categories` — the expense-scoped category chart (for the form).
+- `POST /expenses/:id/mark-paid` — `due` + `verified`, unpaid → stamp `paidDate`,
+  settle the payable, decrement current balance.
+- `POST /expenses/:id/record` — confirm a recurring `draft` → submit with the
+  (possibly edited) amount + chosen timing.
+- `GET /expenses?month=YYYY-MM` — money-role monthly view + per-category totals +
+  lazily-ensured recurring drafts.
+- On POST/submit: branch verification by role (money role → `verified`;
+  else `logged`); allow `paymentTiming: 'due'` only for money roles.
 
-Config (in `routes/admin.ts`, `plant_manager`-only, alongside existing settings):
+Config (in `routes/admin.ts`, `plant_manager`-only): category-chart CRUD (with
+`usableFor` + `costType`) and `RecurringExpense` CRUD.
 
-- Category-chart CRUD (add/edit/deactivate categories with `usableFor` +
-  `costType`).
-- `RecurringExpense` CRUD.
-
-**Security rules honored:** `orgId` from `res.locals.orgId`; `createdBy` from
-`res.locals.uid`; explicit field allowlists on `create`/`update` (no `...req.body`
-spread); opaque error codes to client (`expense_create_failed`, etc.); role
-checks on every route.
+**Security rules honored:** `orgId` from `res.locals.orgId`; `createdBy`/`loggedBy`
+from `res.locals.uid`; explicit field allowlists (no `...req.body` spread);
+`total` recomputed server-side; opaque client error codes; atomic
+status-conditioned `findOneAndUpdate` on transitions; role checks on every route.
 
 ## UI surfaces
 
-- **`/expenses` page** (`frontend/src/accounts/ExpensesPage.tsx`), money roles:
-  - Add-expense form: category (expense-scoped), amount, date, payee, payment
-    method, optional client tag, receipt photos, and a paid/due toggle (due
-    reveals a due-date field).
-  - "Expected this month" section: recurring drafts as **editable rows**
-    (amount pre-filled, editable) with a **Record** action. Past-date unconfirmed
-    drafts show an "unconfirmed" nudge; they never auto-post.
-  - "This month" list: `paid`/`due` expenses with per-category totals and a
-    month/category filter.
+- **Rename** nav **"Prepaid Expenses" → "Expenses"**, path `/prepaid-expenses`
+  → `/expenses`, page `PrepaidExpensesPage.tsx` → `ExpensesPage.tsx`, heading
+  "Expenses". Widen nav roles to include `accountant`.
+- **Expense form** gains: a **paid / owed-later toggle** (money roles only; `due`
+  reveals a due-date field), an optional **client tag**, and (unchanged)
+  category/amount/date/payee/paid-via/receipts.
+- **"Expected this month"** section: recurring drafts as **editable rows** (amount
+  pre-filled, editable) with a **Record** action; past-date unconfirmed drafts
+  show an "unconfirmed" nudge; never auto-post.
+- **"This month"** list + per-category totals + month/category filter (money
+  roles). Field loggers keep their own-entries + (for PM/accountant) the verify
+  queue.
 - **System Admin** (plant-manager only): manage the category chart (label,
   active, `usableFor`, `costType`) and recurring templates.
-- **Nav:** an "Expenses" link for money roles under the finance area; the
-  existing Cash Flow page's gate widens to `hasMoneyAccess` and its projection now
+- Existing **Cash Flow** page gate widens to `hasMoneyAccess`; its projection now
   reflects `due` + `expected` expenses.
 
 ## Test-data note (`isTest`)
 
 `Expense` and `RecurringExpense` are **not** job-linked, so they fall outside the
-`services/testData.ts` purge scope (which only touches test *jobs* + operational
-children). Following the reimbursement precedent, `Expense.isTest` derives from
-`org.settings.mode === 'pilot'`. Throwaway test expenses created in a live-mode
-org are real and must be cleaned up by hand. Document this in the model comment.
+`services/testData.ts` purge scope (test *jobs* + operational children only).
+`Expense.isTest` derives from `settings.mode === 'pilot'` (existing behaviour).
+Throwaway test expenses in a live-mode org are real and need hand-cleanup.
 
 ## Testing
 
-Route-contract (L2) tests per the repo strategy (`backend/src/test-*.ts`,
-supertest + firebase-auth mock + factories):
+Extend `test-prepaid-expenses.ts` (→ `test-expenses.ts`) + `test-cashflow.ts`;
+route-contract (L2) per repo strategy:
 
-- Expense create as `paid` — persists, no `AccountEntry`.
-- Expense create as `due` — posts an `open` payable; appears in
-  `GET /accounts/payables`.
-- Mark-paid a `due` expense — settles the payable, stamps `paidDate`.
-- Recurring template → lazy `expected` draft; Record → `paid`/`due`; idempotent
-  per month (no duplicate drafts).
-- Category `usableFor` filtering — expense form excludes reimbursement-only
-  categories and vice-versa.
-- Gating: `accountant` can record + settle (200); `supervisor`/`miller` get 403;
-  category/template config returns 403 for `accountant`, 200 for `plant_manager`.
-- Cash-flow projection includes `due` + `expected` expenses as outflows;
-  excludes `paid` and Recorded drafts.
-- Delete cancels the `AccountEntry`.
+- Existing prepaid flows still green after rename (log → verify → settled cash-out
+  → current-balance decrement).
+- `due` expense (money role) → posts an **open** payable; appears in
+  `GET /accounts/payables` + projection; **Mark paid** settles it + stamps
+  `paidDate`.
+- Field loggers cannot create `due` (forced `paid`).
+- Money-role submit → `verified` directly (skips verify queue); non-money
+  submit → `logged` (verify queue).
+- Recurring template → lazy `draft` per month (idempotent); Record → posts
+  correctly.
+- Category `usableFor` filtering (expense form vs reimbursement form).
+- Gating: `accountant` can log / record / verify / mark-paid / settle (200);
+  `miller`/`siever` 403; category & template config 403 for `accountant`, 200 for
+  `plant_manager`.
+- Cash-flow projection includes `due` + `expected`; excludes recorded/paid.
 
-Plus `npx tsc --noEmit` (backend) and `npm run build` (frontend, `tsc -b && vite
-build`) before commit.
+Plus `npx tsc --noEmit` (backend) and `npm run build` (frontend).
 
 ## Forward compatibility with SP2 / SP3
 
-- **SP2 (bank statement):** reuses the same category chart for line tagging; the
-  `paid` money-out actuals give the MFlow-side monthly net for the sanity
-  comparison; `paymentMethod` helps that comparison.
+- **SP2 (bank statement):** reuses the category chart for line tagging; `paid` +
+  settled `due` money-out actuals give MFlow's monthly net for the sanity
+  comparison; `paidVia` helps that comparison.
 - **SP3 (profitability):** `Expense.clientGstin` traces direct client expenses
   exactly; `category.costType` drives trace (`direct`) vs allocate-by-revenue
-  (`overhead`) vs exclude. No migration or backfill needed later because both are
-  captured from day one.
+  (`overhead`) vs exclude. Captured from day one → no migration/backfill later.
 
 ## Open questions / assumptions
 
-- Assumed org default payable terms apply to `due` expenses (same as
-  reimbursement). If a specific expense should have its own due date only (no
-  "terms"), the form's due-date field already covers it — `termsDays` is
-  cosmetic for expenses.
-- Recurring generation is lazy-on-read for SP1. If Tahsin later wants drafts to
-  exist before the page is opened (so the daily digest sees them), add a monthly
-  cron — out of scope here.
+- `due` expenses use the org default payable terms for reminders; the form's
+  explicit due-date field is the source of truth for the payable's `dueDate`.
+- Recurring generation is lazy-on-read for SP1; a monthly cron can be added later
+  if drafts must exist before the page is opened (so the digest sees them).
+- The `PrepaidExpense` feature stays **undeployed** until SP1 ships the unified
+  "Expenses" feature — one clean rollout, correctly named, verified in-browser.
