@@ -117,7 +117,8 @@ export const NAV: NavSectionDef[] = [
       { label: 'Repair', path: '/repair', icon: Hammer, roles: REPAIR_ROLES },
       { label: 'Hygiene', path: '/compliance/mine/hygiene', icon: SprayCan, roles: ALL_ROLES, badgeKey: 'reworkHygiene' },
       { label: 'Pest Control', path: '/compliance/mine/pest', icon: Bug, roles: ALL_ROLES, badgeKey: 'reworkPest' },
-      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager'] },
+      // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
+      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ALL_ROLES },
     ],
   },
   {

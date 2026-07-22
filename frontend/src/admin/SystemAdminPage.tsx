@@ -35,16 +35,24 @@ export default function SystemAdminPage() {
   const [payableAlertEmails, setPayableAlertEmails] = useState<string[]>([])
   const [newPayableEmail, setNewPayableEmail] = useState('')
   const [savingPayable, setSavingPayable] = useState(false)
+  // Reimbursements: accounting mailbox for workflow notifications + configurable expense categories.
+  const [accountingEmail, setAccountingEmail] = useState('')
+  const [savingAccounting, setSavingAccounting] = useState(false)
+  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean }[]>([])
+  const [newCategory, setNewCategory] = useState('')
+  const [savingCategories, setSavingCategories] = useState(false)
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
     setPayableAlertEmails(sc.payableAlertEmails ?? [])
+    setAccountingEmail(sc.accountingEmail ?? '')
+    setExpenseCategories(sc.expenseCategories ?? [])
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
@@ -61,6 +69,27 @@ export default function SystemAdminPage() {
     try { await apiPatch('/admin/scheduling-config', { payableAlertEmails: emails }); setPayableAlertEmails(emails) }
     catch { await load() }
     finally { setSavingPayable(false) }
+  }
+
+  const saveAccountingEmail = async (email: string) => {
+    setSavingAccounting(true)
+    try { await apiPatch('/admin/scheduling-config', { accountingEmail: email }); setAccountingEmail(email) }
+    catch { await load() }
+    finally { setSavingAccounting(false) }
+  }
+
+  const saveCategories = async (cats: { key: string; label: string; active: boolean }[]) => {
+    setSavingCategories(true)
+    try { await apiPatch('/admin/scheduling-config', { expenseCategories: cats }); setExpenseCategories(cats) }
+    catch { await load() }
+    finally { setSavingCategories(false) }
+  }
+  const addCategory = () => {
+    const label = newCategory.trim()
+    if (!label) return
+    if (expenseCategories.some(c => c.label.toLowerCase() === label.toLowerCase())) { setNewCategory(''); return }
+    setNewCategory('')
+    saveCategories([...expenseCategories, { key: '', label, active: true }])
   }
 
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -305,6 +334,49 @@ export default function SystemAdminPage() {
             className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={() => { const v = newPayableEmail.trim().toLowerCase(); if (EMAIL_RE.test(v) && !payableAlertEmails.includes(v)) { setNewPayableEmail(''); savePayableAlerts([...payableAlertEmails, v]) } }}
             disabled={savingPayable} className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <p className="font-semibold">Reimbursements</p>
+
+        <div>
+          <p className="text-xs font-medium text-gray-600">Accounting messages email</p>
+          <p className="text-xs text-gray-500 mb-1.5">Where reimbursement notifications go (submitted, approved, paid). Leave blank to skip accounting copies.</p>
+          <div className="flex gap-2 items-center">
+            <input type="email" placeholder="accounting@millstory.in" defaultValue={accountingEmail}
+              key={accountingEmail}
+              onBlur={e => { const v = e.target.value.trim().toLowerCase(); if (v !== accountingEmail && (v === '' || EMAIL_RE.test(v))) saveAccountingEmail(v) }}
+              className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            {savingAccounting && <span className="text-xs text-gray-400">Saving…</span>}
+          </div>
+        </div>
+
+        <div>
+          <p className="text-xs font-medium text-gray-600">Expense categories</p>
+          <p className="text-xs text-gray-500 mb-1.5">The categories staff pick when filing a claim. Deactivate to hide from new claims without losing history.</p>
+          <div className="space-y-1.5 mb-2">
+            {expenseCategories.map((c, i) => (
+              <div key={c.key || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                <span className={`truncate ${c.active ? '' : 'text-gray-400 line-through'}`}>{c.label}</span>
+                <button onClick={() => saveCategories(expenseCategories.map((x, j) => j === i ? { ...x, active: !x.active } : x))}
+                  disabled={savingCategories} className="ml-auto text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40">
+                  {c.active ? 'Deactivate' : 'Activate'}
+                </button>
+                <button onClick={() => saveCategories(expenseCategories.filter((_, j) => j !== i))}
+                  disabled={savingCategories} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+              </div>
+            ))}
+            {expenseCategories.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+          </div>
+          <div className="flex gap-2 items-center">
+            <input type="text" placeholder="e.g. Lodging" value={newCategory}
+              onChange={e => setNewCategory(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') addCategory() }}
+              className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+            <button onClick={addCategory} disabled={savingCategories}
+              className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+          </div>
         </div>
       </div>
 
