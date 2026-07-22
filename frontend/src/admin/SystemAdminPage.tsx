@@ -344,12 +344,18 @@ export default function SystemAdminPage() {
           <p className="text-xs font-medium text-gray-600">Accounting messages email</p>
           <p className="text-xs text-gray-500 mb-1.5">Where reimbursement notifications go (submitted, approved, paid). Leave blank to skip accounting copies.</p>
           <div className="flex gap-2 items-center">
-            <input type="email" placeholder="accounting@millstory.in" defaultValue={accountingEmail}
-              key={accountingEmail}
-              onBlur={e => { const v = e.target.value.trim().toLowerCase(); if (v !== accountingEmail && (v === '' || EMAIL_RE.test(v))) saveAccountingEmail(v) }}
+            <input type="email" placeholder="accounting@millstory.in" value={accountingEmail}
+              onChange={e => setAccountingEmail(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { const v = accountingEmail.trim().toLowerCase(); if (v === '' || EMAIL_RE.test(v)) saveAccountingEmail(v) } }}
               className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
-            {savingAccounting && <span className="text-xs text-gray-400">Saving…</span>}
+            <button onClick={() => { const v = accountingEmail.trim().toLowerCase(); if (v === '' || EMAIL_RE.test(v)) saveAccountingEmail(v) }}
+              disabled={savingAccounting}
+              className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
+              {savingAccounting ? 'Saving…' : 'Save'}</button>
           </div>
+          {accountingEmail.trim() !== '' && !EMAIL_RE.test(accountingEmail.trim().toLowerCase()) && (
+            <p className="text-xs text-red-600 mt-1">Enter a valid email address.</p>
+          )}
         </div>
 
         <div>
