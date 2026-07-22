@@ -29,3 +29,20 @@ test('folds challan grns into a per-PO receipt; idempotent', async () => {
   const gr2 = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
   expect(gr2.grns.length).toBe(1)                 // no duplication
 })
+
+test('migrateGrnToPo: attributes a GRN to its own poNumber on a multi-PO challan', async () => {
+  await connectDB()
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG })])
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, clientName: 'Acme', poNumbers: ['PO1', 'PO2'], status: 'reconciled', gstMode: 'inter', createdBy: 's', isTest: true,
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5 }],
+    grns: [{ uploadedAt: new Date(), fileHash: 'mp1', poNumber: 'PO2', parsedLines: [{ clientSku: 'S1', receivedQty: 10 }] }] })
+
+  await migrateGrnToPo(ORG)
+
+  const grPo2 = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO2', clientGstin: GSTIN }).lean() as any
+  expect(grPo2).toBeTruthy()
+  expect(grPo2.grns[0].fileHash).toBe('mp1')
+
+  const grPo1 = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean()
+  expect(grPo1).toBeNull()
+})
