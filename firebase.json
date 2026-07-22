@@ -13,6 +13,18 @@
       "rewrites": [
         { "source": "/api/**", "run": { "serviceId": "mflow-api", "region": "asia-south1" } },
         { "source": "**", "destination": "/index.html" }
+      ],
+      "headers": [
+        {
+          "// ": "Never cache the HTML shell — every deploy renames the hashed JS/CSS, so a stale index.html points at a now-deleted bundle and the app renders blank. no-cache = always revalidate (ETag gives cheap 304s when unchanged).",
+          "source": "**",
+          "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+        },
+        {
+          "// ": "Fingerprinted assets are safe to cache forever — the filename changes when the content does. Listed AFTER the catch-all so it wins for /assets/** (last matching header rule takes precedence).",
+          "source": "/assets/**",
+          "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+        }
       ]
     }
   ]
