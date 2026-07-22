@@ -24,6 +24,7 @@ import Driver from '../models/Driver'
 import Truck from '../models/Truck'
 import Counter from '../models/Counter'
 import Organization from '../models/Organization'
+import GrnReceipt from '../models/GrnReceipt'
 
 const DEMO_ORG = 'millstory-demo'
 
@@ -55,6 +56,7 @@ export async function purgeDemo() {
     Vendor.deleteMany({ orgId: DEMO_ORG }),
     Driver.deleteMany({ orgId: DEMO_ORG }),
     Truck.deleteMany({ orgId: DEMO_ORG }),
+    GrnReceipt.deleteMany({ orgId: DEMO_ORG }),
     Counter.deleteMany({ key: /millstory-demo/ }),
     Organization.deleteMany({ slug: DEMO_ORG }),
   ])
