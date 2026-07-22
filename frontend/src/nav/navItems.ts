@@ -119,8 +119,9 @@ export const NAV: NavSectionDef[] = [
       { label: 'Pest Control', path: '/compliance/mine/pest', icon: Bug, roles: ALL_ROLES, badgeKey: 'reworkPest' },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ALL_ROLES },
-      // Business-account expenses: supervisors/managers log; plant_manager gets the verification queue.
-      { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
+      // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter
+      // owed-later bills. Accountant is the dedicated books role.
+      { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
     ],
   },
   {
@@ -134,7 +135,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
       { label: 'Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
-      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager'] },
+      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
     ],
   },
   {

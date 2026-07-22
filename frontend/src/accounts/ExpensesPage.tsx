@@ -20,6 +20,8 @@ interface Line {
 interface HistoryEvent { event: string; byName: string; at: string; note: string }
 interface Expense {
   _id: string; status: Status; loggedByName: string; payee: string; purpose: string; paidVia: string
+  paymentTiming: 'paid' | 'due'; dueDate?: string | null; paidDate?: string | null
+  clientName?: string; clientGstin?: string
   total: number; lines: Line[]; history: HistoryEvent[]; sendBackReason: string; rejectReason: string
   decidedByName?: string; decidedAt?: string; createdAt: string; updatedAt: string
 }
@@ -30,7 +32,8 @@ const fmtDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'
 const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 
-const LOGGER_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
+const LOGGER_ROLES = ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
+const MONEY_ROLES = ['plant_manager', 'accountant']
 const PAID_VIA: { value: string; label: string }[] = [
   { value: '', label: '— how paid —' }, { value: 'cash', label: 'Cash / petty cash' },
   { value: 'bank', label: 'Bank transfer' }, { value: 'upi', label: 'UPI' },
@@ -210,9 +213,14 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
   const orgId = user?.orgId ?? ''
   const editable = !expense || expense.status === 'draft' || expense.status === 'needs_info'
   const [categories, setCategories] = useState<Category[]>([])
+  const canDue = (user?.roles ?? []).some(r => MONEY_ROLES.includes(r))
   const [payee, setPayee] = useState(expense?.payee ?? '')
   const [purpose, setPurpose] = useState(expense?.purpose ?? '')
   const [paidVia, setPaidVia] = useState(expense?.paidVia ?? '')
+  const [paymentTiming, setPaymentTiming] = useState<'paid' | 'due'>(expense?.paymentTiming ?? 'paid')
+  const [dueDate, setDueDate] = useState((expense?.dueDate ?? '').slice(0, 10))
+  const [clientName, setClientName] = useState(expense?.clientName ?? '')
+  const [clientGstin, setClientGstin] = useState(expense?.clientGstin ?? '')
   const [lines, setLines] = useState<FormLine[]>(
     expense
       ? expense.lines.map(l => ({
@@ -258,7 +266,12 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
   }
   const receiptsMissing = lines.some(l => l.existingReceipts.length + l.newFiles.length === 0 && !(l.noReceipt && l.noReceiptReason.trim()))
 
-  const meta = { payee: payee.trim(), purpose: purpose.trim(), paidVia }
+  const meta = {
+    payee: payee.trim(), purpose: purpose.trim(), paidVia,
+    paymentTiming: canDue ? paymentTiming : 'paid',
+    dueDate: canDue && paymentTiming === 'due' ? dueDate : '',
+    clientName: clientName.trim(), clientGstin: clientGstin.trim(),
+  }
 
   const persist = async (): Promise<string | null> => {
     const v = validate()
@@ -333,6 +346,38 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
                   className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
                   {PAID_VIA.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
+              </label>
+              {canDue && (
+                <div className="col-span-2">
+                  <span className="text-gray-600 text-sm">When?</span>
+                  <div className="mt-1 flex gap-2">
+                    <button type="button" onClick={() => setPaymentTiming('paid')}
+                      className={`flex-1 rounded-lg px-3 py-2 text-sm border ${paymentTiming === 'paid' ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-medium' : 'border-gray-200 text-gray-600'}`}>
+                      Already paid
+                    </button>
+                    <button type="button" onClick={() => setPaymentTiming('due')}
+                      className={`flex-1 rounded-lg px-3 py-2 text-sm border ${paymentTiming === 'due' ? 'bg-amber-50 border-amber-300 text-amber-800 font-medium' : 'border-gray-200 text-gray-600'}`}>
+                      Owed — bill to pay
+                    </button>
+                  </div>
+                </div>
+              )}
+              {canDue && paymentTiming === 'due' && (
+                <label className="block text-sm col-span-2">
+                  <span className="text-gray-600">Due date</span>
+                  <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
+                    className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                </label>
+              )}
+              <label className="block text-sm">
+                <span className="text-gray-600">Client (optional)</span>
+                <input value={clientName} onChange={e => setClientName(e.target.value)} placeholder="if this cost is for one client"
+                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              </label>
+              <label className="block text-sm">
+                <span className="text-gray-600">Client GSTIN (optional)</span>
+                <input value={clientGstin} onChange={e => setClientGstin(e.target.value)}
+                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
               </label>
             </div>
 
@@ -509,9 +554,12 @@ function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () =
   const verify = () => act(() => apiPost(`/expenses/${exp._id}/verify`))
   const sendBack = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/expenses/${exp._id}/send-back`, { reason: reason.trim() })) }
   const reject = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/expenses/${exp._id}/reject`, { reason: reason.trim() })) }
+  const markPaid = () => act(() => apiPost(`/expenses/${exp._id}/mark-paid`))
 
   const canVerify = exp.status === 'logged'
   const canReject = ['logged', 'needs_info', 'verified'].includes(exp.status)
+  // An owed-later bill that's been recorded but not yet paid → offer Mark paid (settles the payable).
+  const canMarkPaid = exp.paymentTiming === 'due' && !exp.paidDate && ['logged', 'verified'].includes(exp.status)
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
@@ -546,6 +594,7 @@ function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () =
         ) : (
           <div className="flex flex-wrap gap-2 mt-4">
             {canVerify && <button onClick={verify} disabled={busy} className="flex-1 min-w-[120px] bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Verify</button>}
+            {canMarkPaid && <button onClick={markPaid} disabled={busy} className="flex-1 min-w-[120px] bg-indigo-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Mark paid</button>}
             {canVerify && <button onClick={() => setMode('send_back')} className="flex-1 min-w-[100px] border border-amber-300 text-amber-700 rounded-lg py-2.5 text-sm font-medium">Send back</button>}
             {canReject && <button onClick={() => setMode('reject')} className="flex-1 min-w-[100px] border border-rose-300 text-rose-700 rounded-lg py-2.5 text-sm font-medium">Reject</button>}
           </div>
