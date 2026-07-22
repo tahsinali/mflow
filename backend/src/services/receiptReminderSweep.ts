@@ -1,5 +1,6 @@
 import MaterialPO from '../models/MaterialPO'
 import Challan from '../models/Challan'
+import GrnReceipt from '../models/GrnReceipt'
 import RawMaterial from '../models/RawMaterial'
 import PackingMaterial from '../models/PackingMaterial'
 import Consumable from '../models/Consumable'
@@ -17,8 +18,9 @@ import {
 // receipt photo is missing" is a state the system can't reach — a sweep for it would never fire. The real,
 // reachable gaps — confirmed with Tahsin — are the two below: the follow-up step simply hasn't been done.
 //
-//   po_unreceived   — a PO is approved/sent (goods ordered/expected) but nothing has been received yet.
-//   challan_no_grn  — a shipment is dispatched but no delivery proof (GRN) has been uploaded.
+//   po_unreceived — a PO is approved/sent (goods ordered/expected) but nothing has been received yet.
+//   po_no_grn     — a PO has shipped (≥1 challan still 'dispatched') but no delivery proof (GRN) has
+//                   been uploaded for it yet.
 //
 // (Uninspected quarantined grain lots are handled separately by services/grainInspectionSweep.ts — its
 // tiered flag+email escalation owns that concern, so this sweep deliberately does not duplicate it.)
@@ -35,7 +37,7 @@ export function ageDaysIST(anchor: Date, now: Date): number {
 }
 
 export interface ReminderItem {
-  source: 'po_unreceived' | 'challan_no_grn'
+  source: 'po_unreceived' | 'po_no_grn'
   refId: string
   title: string
   sourceLabel: string
@@ -97,29 +99,50 @@ async function poUnreceivedItems(orgId: string, now: Date): Promise<ReminderItem
   })
 }
 
-// A dispatched shipment whose GRN (delivery proof) hasn't been uploaded — status stays 'dispatched' until a
-// GRN moves it to reconciled/discrepancy. Owned by whoever dispatched it. Age runs from dispatch.
-async function challanNoGrnItems(orgId: string, now: Date): Promise<ReminderItem[]> {
+// A PO that has shipped (≥1 challan still in 'dispatched') but whose GRN hasn't been uploaded — once any
+// GRN lands, commitGrn flips the PO's challans to reconciled/discrepancy so they leave this set. Aged from
+// the PO's LATEST dispatch (a partial PO isn't nagged before its most recent load). Owned by the
+// dispatcher(s) of its challans.
+async function poNoGrnItems(orgId: string, now: Date): Promise<ReminderItem[]> {
   const chs = await Challan.find({ orgId, status: 'dispatched' })
-    .select('challanNo clientName dispatchedBy createdBy dispatchedAt createdAt').lean()
-  return (chs as any[]).map(c => ({
-    source: 'challan_no_grn' as const,
-    refId: String(c._id),
-    title: `Challan ${c.challanNo || '—'} to ${c.clientName || 'client'} · GRN not uploaded`,
-    sourceLabel: 'Shipments awaiting delivery proof (GRN)',
-    ageDays: ageDaysIST(new Date(c.dispatchedAt ?? c.createdAt), now),
-    responsibleUids: [c.dispatchedBy ?? c.createdBy].filter(Boolean),
-    responsibleRoles: [],
-  }))
+    .select('poNumbers clientGstin clientName dispatchedBy createdBy dispatchedAt createdAt').lean()
+  const byPo = new Map<string, { po: string; gstin: string; clientName: string; latest: Date; owners: Set<string> }>()
+  for (const c of chs as any[]) {
+    const po = ((c.poNumbers as string[]) ?? [])[0]
+    if (!po) continue
+    const gstin = (c.clientGstin as string) ?? ''
+    const k = `${po}|||${gstin}`
+    const at = new Date((c.dispatchedAt ?? c.createdAt) as Date)
+    const e = byPo.get(k) ?? { po, gstin, clientName: (c.clientName as string) ?? 'client', latest: at, owners: new Set<string>() }
+    if (at > e.latest) e.latest = at
+    const owner = (c.dispatchedBy ?? c.createdBy) as string
+    if (owner) e.owners.add(owner)
+    byPo.set(k, e)
+  }
+  const items: ReminderItem[] = []
+  for (const e of byPo.values()) {
+    const gr = await GrnReceipt.findOne({ orgId, poNumber: e.po, clientGstin: e.gstin }).select('grns').lean() as any
+    if (gr && (gr.grns as any[])?.length) continue
+    items.push({
+      source: 'po_no_grn',
+      refId: `${e.po}|||${e.gstin}`,
+      title: `PO ${e.po} to ${e.clientName} · GRN not uploaded`,
+      sourceLabel: 'Shipped POs awaiting delivery proof (GRN)',
+      ageDays: ageDaysIST(e.latest, now),
+      responsibleUids: [...e.owners],
+      responsibleRoles: [],
+    })
+  }
+  return items
 }
 
 // Every outstanding item in one org that is at least one day old (day 0 gets no email).
 export async function collectReminderItems(orgId: string, now: Date = new Date()): Promise<ReminderItem[]> {
-  const [pos, challans] = await Promise.all([
+  const [pos, poNoGrn] = await Promise.all([
     poUnreceivedItems(orgId, now),
-    challanNoGrnItems(orgId, now),
+    poNoGrnItems(orgId, now),
   ])
-  return [...pos, ...challans].filter(i => i.ageDays >= 1)
+  return [...pos, ...poNoGrn].filter(i => i.ageDays >= 1)
 }
 
 export interface ReminderDigest { to: string; subject: string; html: string; text: string; itemCount: number }

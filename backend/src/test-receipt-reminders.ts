@@ -76,18 +76,18 @@ describe('collectReminderItems predicates', () => {
     await MaterialPO.create({ orgId: org, vendorId, poNumber: 'P-3', kind: 'raw', status: 'approved',
       approvedAt: NOW, createdBy: 'u1', lines: [{ materialId: rmId, qtyOrdered: 10 }] })
 
-    // Dispatched challan with no GRN → fires. A 'reconciled' one must not.
+    // Dispatched challan (PO shipped, no GRN) → fires. A 'reconciled' one must not.
     await Challan.create({ orgId: org, clientGstin: 'GST1', clientName: 'Client A', challanNo: 'C-1',
-      status: 'dispatched', dispatchedBy: 'disp1', dispatchedAt: daysAgo(6), createdBy: 'disp1' })
+      poNumbers: ['PO-C1'], status: 'dispatched', dispatchedBy: 'disp1', dispatchedAt: daysAgo(6), createdBy: 'disp1' })
     await Challan.create({ orgId: org, clientGstin: 'GST1', clientName: 'Client B', challanNo: 'C-2',
-      status: 'reconciled', dispatchedBy: 'disp1', dispatchedAt: daysAgo(6), createdBy: 'disp1' })
+      poNumbers: ['PO-C2'], status: 'reconciled', dispatchedBy: 'disp1', dispatchedAt: daysAgo(6), createdBy: 'disp1' })
 
     const items = await collectReminderItems(org, NOW)
     const bySource = (s: string) => items.filter(i => i.source === s)
     expect(bySource('po_unreceived').map(i => i.refId).length).toBe(1)
     expect(bySource('po_unreceived')[0].title).toContain('P-1')
-    expect(bySource('challan_no_grn').length).toBe(1)
-    expect(bySource('challan_no_grn')[0].ageDays).toBe(6)
+    expect(bySource('po_no_grn').length).toBe(1)
+    expect(bySource('po_no_grn')[0].ageDays).toBe(6)
   })
 
   it('anchors PO reminders on expected delivery (approval + material lead time), not the PO date', async () => {
@@ -137,8 +137,8 @@ describe('buildReminderDigests routing', () => {
     // Whoever dispatched the shipment is ALSO the plant manager.
     await User.create({ orgId: org, firebaseUid: 'boss', email: 'boss@x.test', displayName: 'Boss', roles: ['plant_manager'] })
     const items = [{
-      source: 'challan_no_grn' as const, refId: 'c', title: 'Challan C-9 to Client · GRN not uploaded',
-      sourceLabel: 'Shipments awaiting delivery proof (GRN)', ageDays: 6, responsibleUids: ['boss'], responsibleRoles: [],
+      source: 'po_no_grn' as const, refId: 'c', title: 'PO PO-9 to Client · GRN not uploaded',
+      sourceLabel: 'Shipped POs awaiting delivery proof (GRN)', ageDays: 6, responsibleUids: ['boss'], responsibleRoles: [],
     }]
     const digests = await buildReminderDigests(org, 'Acme', items, NOW)
     expect(digests.length).toBe(1)
