@@ -8,17 +8,10 @@ interface Line {
   dispatchedUnits?: number; dispatchedCartons?: number; dispatchedWeightKg?: number
   unitSellPrice?: number | null; hsn?: string | null; gstRate?: number | null; coo?: string
 }
-interface ReconLine {
-  challanLineIndex: number; dispatchedUnits: number; receivedUnits: number
-  qtyStatus: 'match' | 'short' | 'excess' | 'not_received'; invoicedValue: number; receivedValue: number; valueVariance: number
-}
-interface Recon { lines: ReconLine[]; totalInvoiced: number; totalReceivedValue: number; totalValueVariance: number; hasDiscrepancy: boolean }
-interface Grn { uploadedAt?: string; reconciliation?: Recon }   // legacy single-GRN slot
 interface Challan {
   _id: string; clientName?: string; clientGstin?: string; challanNo?: string; invoiceNo?: string; poNumbers?: string[]
   ewayBillNo?: string; externalInvoiceNo?: string
   status: 'draft' | 'dispatched' | 'reconciled' | 'discrepancy'; gstMode?: 'intra' | 'inter'; lines: Line[]
-  grn?: Grn; grns?: { uploadedAt?: string }[]; grnReconciliation?: Recon
   createdAt?: string; dispatchedAt?: string
 }
 
@@ -81,7 +74,9 @@ export default function ChallanDetailPage() {
         ))}
       </div>
 
-      <p className="text-xs text-gray-400">GRN for this dispatch is uploaded from the Dispatch History page.</p>
+      <div className="text-xs text-gray-500">
+        GRN reconciliation is now tracked per PO. See <a className="text-blue-600" href="/dispatch-history">Dispatch History</a> for this PO's received quantities and variance.
+      </div>
     </div>
   )
 }

@@ -2,6 +2,8 @@ import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { DATE_PRESETS, rangeFor, type Preset } from '../lib/dateRange'
+import { useAuth } from '../auth/AuthContext'
+import { uploadGrnPdf } from '../photos/uploadPhoto'
 
 interface Row {
   poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
@@ -15,6 +17,7 @@ const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
 const td = 'px-3 py-2 text-sm'
 
 export default function DispatchHistoryPage() {
+  const { user } = useAuth()
   const [rows, setRows] = useState<Row[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -52,30 +55,31 @@ export default function DispatchHistoryPage() {
   }
   useEffect(() => { load() }, [preset, customFrom, customTo])   // eslint-disable-line
 
-  // Upload the client's GRN against a specific challan; reconciles received vs dispatched. Multiple GRNs per PO are allowed.
-  const uploadGrn = async (challanId: string, file: File, rowKeyToRefresh?: string) => {
-    setBusyId(challanId); setErr(null)
+  // Upload one GRN for a specific PO row: archive the PDF, resolve (for the fileHash), commit to this PO.
+  const uploadGrn = async (r: Row, file: File) => {
+    const busyKey = `${r.poNumber}|${r.clientGstin}`
+    setBusyId(busyKey); setErr(null)
     try {
+      const fileUrl = await uploadGrnPdf(file, user?.orgId ?? '')
       const dataBase64 = await new Promise<string>((resolve, reject) => {
         const rd = new FileReader()
         rd.onload = () => resolve(String(rd.result).split(',')[1] ?? '')
         rd.onerror = () => reject(new Error('file_read_failed'))
         rd.readAsDataURL(file)
       })
-      await apiPost(`/challans/${challanId}/grn`, { dataBase64 })
-      if (rowKeyToRefresh) {
-        setKids(p => { const { [rowKeyToRefresh]: _drop, ...rest } = p; return rest })
-        if (open[rowKeyToRefresh]) await fetchKids(rowKeyToRefresh)
-      }
+      const { results } = await apiPost<{ results: any[] }>('/grn/resolve', { files: [{ fileName: file.name, fileUrl, dataBase64 }] })
+      const first = results[0]
+      if (!first?.fileHash) throw new Error(first?.error ?? 'resolve_failed')
+      // Route to THIS row's PO regardless of what was parsed (the operator picked the row).
+      const commit = await apiPost<{ results: { ok: boolean; error?: string }[] }>('/grn/commit', {
+        items: [{ fileHash: first.fileHash, poNumber: r.poNumber, clientGstin: r.clientGstin }],
+      })
+      const c0 = commit.results[0]
+      if (!c0?.ok) throw new Error(c0?.error ?? 'commit_failed')
       await load()
     } catch (e) {
-      let msg = String((e as Error).message ?? e)
-      try {
-        const j = JSON.parse(msg)
-        if (j.error === 'po_mismatch') msg = `PO mismatch — GRN names ${j.grnPo}, challan is for ${(j.challanPos ?? []).join(', ') || '—'}`
-        else if (j.error === 'duplicate_grn') msg = 'That GRN file is already uploaded.'
-      } catch { /* non-JSON */ }
-      setErr(msg)
+      const msg = String((e as Error).message ?? e)
+      setErr(msg === 'duplicate_grn' ? 'That GRN file is already uploaded.' : msg)
     } finally { setBusyId(null) }
   }
 
@@ -129,7 +133,6 @@ export default function DispatchHistoryPage() {
           <tbody>
             {rows.map(r => {
               const k = rowKey(r)
-              const lastChallanId = r.challanIds[r.challanIds.length - 1]
               return (
               <Fragment key={k}>
                 <tr className="border-t border-gray-100">
@@ -152,15 +155,13 @@ export default function DispatchHistoryPage() {
                   <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
-                  <td className={td}>{
-                    lastChallanId
-                      ? <label className="text-xs text-blue-600 cursor-pointer whitespace-nowrap">
-                          {busyId === lastChallanId ? '…' : 'Upload GRN'}
-                          <input type="file" accept="application/pdf" className="hidden" disabled={busyId === lastChallanId}
-                            onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(lastChallanId, f, k) }} />
-                        </label>
-                      : <span className="text-gray-400">—</span>
-                  }</td>
+                  <td className={td}>
+                    <label className="text-xs text-blue-600 cursor-pointer whitespace-nowrap">
+                      {busyId === k ? '…' : 'Upload GRN'}
+                      <input type="file" accept="application/pdf" className="hidden" disabled={busyId === k}
+                        onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(r, f) }} />
+                    </label>
+                  </td>
                   <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : ''}`}>{inr(r.mlotTotal)}</td>
                   <td className={`${td} font-medium`}>{r.dispatchedAt ? fmtDate(r.dispatchedAt) : '—'}</td>
                   <td className={`${td} text-gray-500`}>{fmtDate(r.dispatchTargetDate)}</td>
@@ -177,13 +178,7 @@ export default function DispatchHistoryPage() {
                           <td className={td} colSpan={3}></td>
                           <td className={`${td} text-right`}>{inr(d.dispatchedValue)}</td>
                           <td className={`${td} text-right`}>{inr(d.receivedValue)}</td>
-                          <td className={td}>{
-                            <label className="text-xs text-blue-600 cursor-pointer whitespace-nowrap">
-                              {busyId === d.challanId ? '…' : 'Upload GRN'}
-                              <input type="file" accept="application/pdf" className="hidden" disabled={busyId === d.challanId}
-                                onChange={e => { const f = e.target.files?.[0]; if (f) uploadGrn(d.challanId, f, k) }} />
-                            </label>
-                          }</td>
+                          <td className={td}></td>
                           <td className={td}></td>
                           <td className={`${td} font-medium`}>{d.dispatchedAt ? fmtDate(d.dispatchedAt) : '—'}</td>
                           <td className={td}></td>
