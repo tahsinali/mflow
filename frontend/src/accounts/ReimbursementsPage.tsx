@@ -249,8 +249,11 @@ function ClaimEditor({ claim, onClose, onSaved }: { claim: Claim | null; onClose
 
   const saveDraft = async () => {
     setSaving(true); setErr(null)
-    try { await persist(); onSaved() }
-    catch (e) { setErr(apiErrorMessage(e)); setSaving(false) }
+    try {
+      const id = await persist()
+      if (!id) { setSaving(false); return } // validation failed — keep the modal open with the error
+      onSaved()
+    } catch (e) { setErr(apiErrorMessage(e)); setSaving(false) }
   }
   const submit = async () => {
     if (receiptsMissing) { setErr('Each line needs a receipt, or tick "no receipt" with a reason.'); return }
