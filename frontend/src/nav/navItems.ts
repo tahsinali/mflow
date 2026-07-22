@@ -132,7 +132,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
       { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager'] },
-      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager'] },
     ],
   },
   {
