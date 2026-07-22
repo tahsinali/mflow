@@ -38,7 +38,7 @@ export default function SystemAdminPage() {
   // Reimbursements: accounting mailbox for workflow notifications + configurable expense categories.
   const [accountingEmail, setAccountingEmail] = useState('')
   const [savingAccounting, setSavingAccounting] = useState(false)
-  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean }[]>([])
+  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean; usableFor?: string[]; costType?: string }[]>([])
   const [newCategory, setNewCategory] = useState('')
   const [savingCategories, setSavingCategories] = useState(false)
 
@@ -46,7 +46,7 @@ export default function SystemAdminPage() {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -78,7 +78,7 @@ export default function SystemAdminPage() {
     finally { setSavingAccounting(false) }
   }
 
-  const saveCategories = async (cats: { key: string; label: string; active: boolean }[]) => {
+  const saveCategories = async (cats: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string }[]) => {
     setSavingCategories(true)
     try { await apiPatch('/admin/scheduling-config', { expenseCategories: cats }); setExpenseCategories(cats) }
     catch { await load() }

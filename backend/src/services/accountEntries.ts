@@ -135,24 +135,24 @@ export async function upsertPayableForReimbursement(
     { upsert: true, setDefaultsOnInsert: true })
 }
 
-// AP settled for a pre-paid business expense: the money already left the business account, so we post
+// AP settled for a business expense: the money already left the business account, so we post
 // a payable that is SETTLED on arrival (party = the payee). Idempotent on the expense id, so
 // re-logging (resubmit after a fix) refreshes the amount rather than duplicating. A settled entry is
 // deliberately ignored by the forward Cash-Flow projection (it already happened) but still appears in
 // the payables paper trail; on reject/withdraw it is cancelled via cancelEntryForSource.
-export async function upsertSettledCashOutForPrepaidExpense(
+export async function upsertSettledCashOutForExpense(
   orgId: string,
   exp: { _id: any; payee?: string; loggedByName?: string; total?: number; loggedAt?: Date },
 ): Promise<void> {
   const amount = Number(exp.total) || 0
   const paidAt: Date = exp.loggedAt ?? new Date()
-  const partyName = exp.payee || 'Prepaid expense'
+  const partyName = exp.payee || 'Expense'
   await AccountEntry.findOneAndUpdate(
-    { orgId, 'source.kind': 'prepaid_expense', 'source.id': exp._id },
+    { orgId, 'source.kind': 'expense', 'source.id': exp._id },
     { $set: {
         orgId, type: 'payable',
         party: { name: partyName },
-        source: { kind: 'prepaid_expense', id: exp._id, ref: `Prepaid · ${partyName}` },
+        source: { kind: 'expense', id: exp._id, ref: `Expense · ${partyName}` },
         amount, termsDays: 0, issuedAt: paidAt,
         status: 'settled', settledAt: paidAt, settledBy: exp.loggedByName || '',
         note: 'Paid from business account',
@@ -160,11 +160,43 @@ export async function upsertSettledCashOutForPrepaidExpense(
     { upsert: true, setDefaultsOnInsert: true })
 }
 
+// AP OPEN for an owed-later expense (a bill entered but not yet paid). Posts an open payable with the
+// user-supplied due date, so it appears in Payables + the forward Cash-Flow projection. Marked paid →
+// settleEntry; rejected/withdrawn → cancelEntryForSource. Idempotent on the expense id.
+export async function upsertPayableForExpense(
+  orgId: string,
+  exp: { _id: any; payee?: string; total?: number; dueDate?: Date | null; issuedAt?: Date },
+): Promise<void> {
+  const amount = Number(exp.total) || 0
+  const due = exp.dueDate ?? null
+  const partyName = exp.payee || 'Expense'
+  await AccountEntry.findOneAndUpdate(
+    { orgId, 'source.kind': 'expense', 'source.id': exp._id },
+    { $set: {
+        orgId, type: 'payable',
+        party: { name: partyName },
+        source: { kind: 'expense', id: exp._id, ref: `Expense · ${partyName}` },
+        amount, termsDays: 0, issuedAt: exp.issuedAt ?? new Date(), dueDate: due,
+        status: 'open', settledAt: null, note: 'Owed — bill entered',
+      } },
+    { upsert: true, setDefaultsOnInsert: true })
+}
+
 // Source voided (PO rejected/deleted, claim rejected after approve, expense rejected/withdrawn) →
 // cancel the entry (kept for history, out of cash flow).
-export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po' | 'repair' | 'reimbursement' | 'prepaid_expense', id: unknown): Promise<void> {
+export async function cancelEntryForSource(orgId: string, kind: 'challan' | 'material_po' | 'repair' | 'reimbursement' | 'expense', id: unknown): Promise<void> {
   const query: Record<string, unknown> = { orgId, 'source.kind': kind, 'source.id': id }
   await AccountEntry.findOneAndUpdate(query, { $set: { status: 'cancelled' } })
+}
+
+// Settle the open entry backing a given source doc (used when an owed-later expense is marked paid).
+export async function settleEntryForSource(res: Response, kind: 'expense', sourceId: unknown): Promise<boolean> {
+  const query: Record<string, unknown> = {
+    orgId: res.locals.orgId, 'source.kind': kind, 'source.id': sourceId, status: { $in: ['open', 'committed'] },
+  }
+  const entry = await AccountEntry.findOne(query).select('_id')
+  if (!entry) return false
+  return settleEntry(res, String(entry._id))
 }
 
 // Human marks an entry paid/received. Returns false if not found / not settleable.

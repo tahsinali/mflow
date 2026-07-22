@@ -2,7 +2,7 @@ import Organization from '../models/Organization'
 import User from '../models/User'
 import { dedupeEmails, resolveRoleRecipients, sendResendEmail, rupees, esc } from './email'
 
-// Pre-paid expense notifications. The money already left the business account, so there is NO "please
+// Expense notifications. The money already left the business account, so there is NO "please
 // pay" step — the action asked of the verifiers is to CONFIRM the entry was logged correctly.
 // Recipients by event:
 //   logged / resubmitted → accountingEmail + plant_manager(s)  ("please verify" — action needed)
@@ -11,7 +11,7 @@ import { dedupeEmails, resolveRoleRecipients, sendResendEmail, rupees, esc } fro
 // Best-effort: composes recipients + a small HTML/text body and hands off to sendResendEmail, which
 // never throws and stays silent in dev/tests (no API key). Never blocks the request path.
 
-export type PrepaidExpenseEvent = 'logged' | 'resubmitted' | 'verified' | 'sent_back' | 'rejected'
+export type ExpenseEvent = 'logged' | 'resubmitted' | 'verified' | 'sent_back' | 'rejected'
 
 interface ExpenseLike {
   loggedBy: string
@@ -30,7 +30,7 @@ async function loggerEmail(orgId: string, firebaseUid: string): Promise<string[]
   return u ? dedupeEmails([u.notifyEmail || u.email]) : []
 }
 
-const LABEL: Record<PrepaidExpenseEvent, string> = {
+const LABEL: Record<ExpenseEvent, string> = {
   logged: 'A business-account expense needs verification',
   resubmitted: 'A business-account expense was updated and needs verification',
   verified: 'Your business-account expense was verified',
@@ -38,7 +38,7 @@ const LABEL: Record<PrepaidExpenseEvent, string> = {
   rejected: 'Your business-account expense was rejected',
 }
 
-export async function notifyPrepaidExpenseEvent(orgId: string, exp: ExpenseLike, event: PrepaidExpenseEvent): Promise<void> {
+export async function notifyExpenseEvent(orgId: string, exp: ExpenseLike, event: ExpenseEvent): Promise<void> {
   const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
   const accounting = dedupeEmails([org?.settings?.accountingEmail])
   const whoPlain = exp.loggedByName || 'a team member'

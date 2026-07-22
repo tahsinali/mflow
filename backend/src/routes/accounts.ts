@@ -2,32 +2,32 @@ import { Router, Response } from 'express'
 import AccountEntry from '../models/AccountEntry'
 import Challan from '../models/Challan'
 import Organization from '../models/Organization'
-import { requireAuth, hasRole } from '../middleware/auth'
+import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { buildCashflow, type FlowEntry } from '../services/cashflow'
 import { settleEntry, unsettleEntry } from '../services/accountEntries'
 import { financeSweep, financeSweepAllOrgs } from '../services/financeDigest'
 import { dueReminderSweep, dueReminderSweepAllOrgs } from '../services/dueReminders'
 
-// Operational AR/AP read + settle surface. Pure ₹ → plant_manager only.
+// Operational AR/AP read + settle surface. Pure ₹ → money roles (plant_manager or accountant).
 const router = Router()
-const pm = (res: Response) => hasRole(res, 'plant_manager')
+const money = (res: Response) => hasMoneyAccess(res)
 
 // GET /accounts/cashflow?weeks=8 — the forward weekly money-in/out timeline + projected balance.
 router.get('/cashflow', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const weeks = Math.min(26, Math.max(1, Number(req.query.weeks) || 8))
     const org = await Organization.findOne({ slug: orgId }).select('settings').lean()
     const s = (org as any)?.settings ?? {}
     const asOf = s.cashOnHandAsOf ? new Date(s.cashOnHandAsOf) : new Date()
-    // Open/committed entries drive the forward projection; settled pre-paid expenses logged after the
+    // Open/committed entries drive the forward projection; settled expenses logged after the
     // anchor date decrement the current balance (real cash already spent from the business account).
     const entries = await AccountEntry.find({
       orgId,
       $or: [
         { status: { $in: ['open', 'committed'] } },
-        { 'source.kind': 'prepaid_expense', status: 'settled', settledAt: { $gt: asOf } },
+        { 'source.kind': 'expense', status: 'settled', settledAt: { $gt: asOf } },
       ],
     }).select('type status amount dueDate source.kind settledAt').lean()
     const flow: FlowEntry[] = entries.map((e: any) => ({
@@ -78,31 +78,31 @@ async function attachDispatchContext(orgId: string, entries: any[]): Promise<voi
 }
 
 router.get('/receivables', requireAuth, async (_req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   const entries = await listEntries(res.locals.orgId, 'receivable')
   await attachDispatchContext(res.locals.orgId, entries)
   res.json({ entries })
 })
 router.get('/payables', requireAuth, async (_req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   res.json({ entries: await listEntries(res.locals.orgId, 'payable') })
 })
 
 router.post('/:id/settle', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 200) : undefined
   if (!(await settleEntry(res, String(req.params.id), note))) return res.status(409).json({ error: 'not_settleable' })
   res.json({ ok: true })
 })
 router.post('/:id/unsettle', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   if (!(await unsettleEntry(res, String(req.params.id)))) return res.status(409).json({ error: 'not_unsettleable' })
   res.json({ ok: true })
 })
 
 // PATCH /accounts/opening-balance { cashOnHand, asOf: 'YYYY-MM-DD' } — the manual cash-on-hand anchor.
 router.patch('/opening-balance', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   const bal = Number(req.body?.cashOnHand)
   if (!Number.isFinite(bal)) return res.status(400).json({ error: 'invalid_value' })
   const raw = typeof req.body?.asOf === 'string' ? req.body.asOf : ''
@@ -122,7 +122,7 @@ router.post('/sweep', async (req, res) => {
     return
   }
   requireAuth(req, res, async () => {
-    if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+    if (!money(res)) return res.status(403).json({ error: 'forbidden' })
     const [digest, dueReminders] = await Promise.all([financeSweep(res.locals.orgId), dueReminderSweep(res.locals.orgId)])
     res.json({ ...digest, dueReminders })
   })

@@ -1,14 +1,14 @@
 import { Router, Response } from 'express'
 import mongoose from 'mongoose'
-import PrepaidExpense from '../models/PrepaidExpense'
+import Expense from '../models/Expense'
 import Organization from '../models/Organization'
-import { requireAuth, hasRole } from '../middleware/auth'
+import { requireAuth, hasRole, hasMoneyAccess } from '../middleware/auth'
 import { pickPhotos } from '../services/compliance'
-import { upsertSettledCashOutForPrepaidExpense, cancelEntryForSource } from '../services/accountEntries'
-import { notifyPrepaidExpenseEvent } from '../services/prepaidExpenseNotify'
-import { DEFAULT_EXPENSE_CATEGORIES } from './reimbursements'
+import { upsertSettledCashOutForExpense, upsertPayableForExpense, settleEntryForSource, cancelEntryForSource } from '../services/accountEntries'
+import { notifyExpenseEvent } from '../services/expenseNotify'
+import { DEFAULT_EXPENSE_CATEGORIES, usableForKind } from './reimbursements'
 
-// Pre-paid business expenses — cash already spent from the business account when the team received or
+// Business expenses — cash already spent from the business account when the team received or
 // shipped goods (courier, porter, transport, packing labour). Supervisors + managers LOG them (a photo
 // is mandatory); a plant_manager VERIFIES / sends back / rejects (accounting is notified by email).
 // There is NO approval-before-payment and NO mark-paid — the money already left. Logging posts one
@@ -18,10 +18,11 @@ import { DEFAULT_EXPENSE_CATEGORIES } from './reimbursements'
 // self-scoped: a logger sees only their own; a plant_manager sees all.
 
 const router = Router()
-const pm = (res: Response) => hasRole(res, 'plant_manager')
+// Verify/reject queue + trusted-at-entry = money roles (plant_manager or accountant).
+const canVerify = (res: Response) => hasMoneyAccess(res)
 
-// Who may log a pre-paid expense: supervisors + all manager roles.
-const LOGGER_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
+// Who may log an expense: supervisors + all manager roles + the books role.
+const LOGGER_ROLES = ['plant_manager', 'ops_manager', 'accountant', 'quality_manager', 'inventory_manager', 'supervisor']
 const canLog = (res: Response) => (res.locals.roles as string[]).some(r => LOGGER_ROLES.includes(r))
 
 // ── line building ────────────────────────────────────────────────────────────
@@ -66,23 +67,40 @@ function buildLines(rawLines: unknown, categories: { key: string; label: string 
 async function orgCategories(orgId: string): Promise<{ key: string; label: string; active: boolean }[]> {
   const org = await Organization.findOne({ slug: orgId }).select('settings.expenseCategories').lean() as any
   const cats = (org?.settings?.expenseCategories ?? []) as any[]
-  return cats.length ? cats : DEFAULT_EXPENSE_CATEGORIES
+  const list = cats.length ? cats : DEFAULT_EXPENSE_CATEGORIES
+  return list.filter(c => usableForKind(c, 'expense'))
 }
 
 const isPilot = (org: any) => org?.settings?.mode === 'pilot'
 const PAID_VIA = ['cash', 'bank', 'upi', 'card', 'other', '']
 function meta(body: any) {
+  const str = (v: any, n: number) => typeof v === 'string' ? v.trim().slice(0, n) : ''
   return {
-    payee: typeof body?.payee === 'string' ? body.payee.trim().slice(0, 200) : '',
-    purpose: typeof body?.purpose === 'string' ? body.purpose.trim().slice(0, 500) : '',
+    payee: str(body?.payee, 200),
+    purpose: str(body?.purpose, 500),
     paidVia: PAID_VIA.includes(body?.paidVia) ? body.paidVia : '',
+    clientGstin: str(body?.clientGstin, 20),
+    clientName: str(body?.clientName, 200),
   }
+}
+
+// Payment timing. Only money roles (plant_manager/accountant) may enter an owed-later bill; everyone
+// else's expense is 'paid' (cash already out). A 'due' bill carries the user-supplied due date.
+function timing(body: any, res: Response): { paymentTiming: 'paid' | 'due'; dueDate: Date | null } {
+  const wantsDue = body?.paymentTiming === 'due' && hasMoneyAccess(res)
+  if (!wantsDue) return { paymentTiming: 'paid', dueDate: null }
+  const raw = typeof body?.dueDate === 'string' ? body.dueDate : ''
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(raw + 'T00:00:00.000Z') : null
+  return { paymentTiming: 'due', dueDate: d }
 }
 
 function serialize(e: any) {
   return {
     _id: e._id, status: e.status, loggedBy: e.loggedBy, loggedByName: e.loggedByName,
     payee: e.payee, purpose: e.purpose, paidVia: e.paidVia,
+    paymentTiming: e.paymentTiming ?? 'paid', dueDate: e.dueDate ?? null, paidDate: e.paidDate ?? null,
+    source: e.source ?? 'manual', recurringId: e.recurringId ?? null,
+    clientGstin: e.clientGstin ?? '', clientName: e.clientName ?? '',
     total: e.total, lines: e.lines, history: e.history,
     sendBackReason: e.sendBackReason, rejectReason: e.rejectReason,
     decidedByName: e.decidedByName, decidedAt: e.decidedAt,
@@ -98,26 +116,26 @@ router.get('/categories', requireAuth, async (_req, res) => {
 
 // ── reads ────────────────────────────────────────────────────────────────────
 router.get('/mine', requireAuth, async (_req, res) => {
-  const rows = await PrepaidExpense.find({ orgId: res.locals.orgId, loggedBy: res.locals.uid })
+  const rows = await Expense.find({ orgId: res.locals.orgId, loggedBy: res.locals.uid })
     .sort({ updatedAt: -1 }).limit(200).lean()
   res.json({ expenses: rows.map(serialize) })
 })
 
 // Plant-manager verification queue + history. Optional ?status= & ?logger= filters.
 router.get('/', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
   const q: Record<string, unknown> = { orgId: res.locals.orgId }
   if (typeof req.query.status === 'string' && req.query.status) q.status = req.query.status
   if (typeof req.query.logger === 'string' && req.query.logger) q.loggedBy = req.query.logger
-  const rows = await PrepaidExpense.find(q).sort({ updatedAt: -1 }).limit(500).lean()
+  const rows = await Expense.find(q).sort({ updatedAt: -1 }).limit(500).lean()
   res.json({ expenses: rows.map(serialize) })
 })
 
 router.get('/:id', requireAuth, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
-  const exp = await PrepaidExpense.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
+  const exp = await Expense.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
   if (!exp) return res.status(404).json({ error: 'not_found' })
-  if (!pm(res) && exp.loggedBy !== res.locals.uid) return res.status(403).json({ error: 'forbidden' })
+  if (!canVerify(res) && exp.loggedBy !== res.locals.uid) return res.status(403).json({ error: 'forbidden' })
   res.json({ expense: serialize(exp) })
 })
 
@@ -130,11 +148,12 @@ router.post('/', requireAuth, async (req, res) => {
     const configured = (org?.settings?.expenseCategories ?? []) as any[]
     const cats = configured.length ? configured : DEFAULT_EXPENSE_CATEGORIES
     const { lines, total } = buildLines(req.body?.lines, cats, res.locals.uid, false)
-    const exp = await PrepaidExpense.create({
+    const exp = await Expense.create({
       orgId,
       loggedBy: res.locals.uid,
       loggedByName: res.locals.displayName || '',
       ...meta(req.body),
+      ...timing(req.body, res),
       status: 'draft',
       lines, total, history: [],
       isTest: isPilot(org),
@@ -143,7 +162,7 @@ router.post('/', requireAuth, async (req, res) => {
     res.status(201).json({ ok: true, id: exp._id, expense: serialize(exp.toObject()) })
   } catch (err) {
     if (err instanceof LineError) return res.status(400).json({ error: err.message })
-    console.error('[prepaid-expense create]', err)
+    console.error('[expense create]', err)
     res.status(400).json({ error: 'create_failed' })
   }
 })
@@ -154,16 +173,16 @@ router.patch('/:id', requireAuth, async (req, res) => {
     const cats = await orgCategories(res.locals.orgId)
     const { lines, total } = buildLines(req.body?.lines, cats, res.locals.uid, false)
     // Only the owner, only while editable (draft / needs_info).
-    const updated = await PrepaidExpense.findOneAndUpdate(
+    const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, orgId: res.locals.orgId, loggedBy: res.locals.uid, status: { $in: ['draft', 'needs_info'] } },
-      { $set: { lines, total, ...meta(req.body) } },
+      { $set: { lines, total, ...meta(req.body), ...timing(req.body, res) } },
       { new: true },
     )
     if (!updated) return res.status(409).json({ error: 'not_editable' })
     res.json({ ok: true, expense: serialize(updated.toObject()) })
   } catch (err) {
     if (err instanceof LineError) return res.status(400).json({ error: err.message })
-    console.error('[prepaid-expense patch]', err)
+    console.error('[expense patch]', err)
     res.status(400).json({ error: 'update_failed' })
   }
 })
@@ -172,7 +191,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 router.post('/:id/submit', requireAuth, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
-    const exp = await PrepaidExpense.findOne({
+    const exp = await Expense.findOne({
       _id: req.params.id, orgId: res.locals.orgId, loggedBy: res.locals.uid, status: { $in: ['draft', 'needs_info'] },
     })
     if (!exp) return res.status(409).json({ error: 'not_submittable' })
@@ -181,25 +200,39 @@ router.post('/:id/submit', requireAuth, async (req, res) => {
     const { lines, total } = buildLines(exp.get('lines'), cats, res.locals.uid, true)
     const wasNeedsInfo = exp.get('status') === 'needs_info'
     const event = wasNeedsInfo ? 'resubmitted' : 'logged'
-    const updated = await PrepaidExpense.findOneAndUpdate(
+    // Money roles (books) are trusted at entry → straight to 'verified' (no verify queue). Everyone
+    // else's entry goes to 'logged' for a plant_manager/accountant to verify.
+    const trusted = canVerify(res)
+    const now = new Date()
+    const history: any[] = [{ event, by: res.locals.uid, byName: res.locals.displayName || '', at: now }]
+    const set: any = { status: trusted ? 'verified' : 'logged', lines, total, sendBackReason: '' }
+    if (trusted) {
+      set.decidedBy = res.locals.uid; set.decidedByName = res.locals.displayName || ''; set.decidedAt = now
+      history.push({ event: 'verified', by: res.locals.uid, byName: res.locals.displayName || '', at: now })
+    }
+    const updated = await Expense.findOneAndUpdate(
       { _id: exp._id, status: { $in: ['draft', 'needs_info'] } },
-      {
-        $set: { status: 'logged', lines, total, sendBackReason: '' },
-        $push: { history: { event, by: res.locals.uid, byName: res.locals.displayName || '', at: new Date() } },
-      },
+      { $set: set, $push: { history: { $each: history } } },
       { new: true },
     )
     if (!updated) return res.status(409).json({ error: 'not_submittable' })
-    // Post (or refresh) the already-settled cash-out to the AP ledger.
-    await upsertSettledCashOutForPrepaidExpense(res.locals.orgId, {
-      _id: updated._id, payee: updated.get('payee'), loggedByName: updated.get('loggedByName'),
-      total: updated.get('total'), loggedAt: updated.get('createdAt'),
-    })
-    notifyPrepaidExpenseEvent(res.locals.orgId, updated.toObject() as any, event).catch(() => {})
+    // 'due' → open payable (owed, in the projection); 'paid' → already-settled cash-out.
+    if (updated.get('paymentTiming') === 'due') {
+      await upsertPayableForExpense(res.locals.orgId, {
+        _id: updated._id, payee: updated.get('payee'), total: updated.get('total'),
+        dueDate: updated.get('dueDate'), issuedAt: updated.get('createdAt'),
+      })
+    } else {
+      await upsertSettledCashOutForExpense(res.locals.orgId, {
+        _id: updated._id, payee: updated.get('payee'), loggedByName: updated.get('loggedByName'),
+        total: updated.get('total'), loggedAt: updated.get('createdAt'),
+      })
+    }
+    notifyExpenseEvent(res.locals.orgId, updated.toObject() as any, trusted ? 'verified' : event).catch(() => {})
     res.json({ ok: true, expense: serialize(updated.toObject()) })
   } catch (err) {
     if (err instanceof LineError) return res.status(400).json({ error: err.message })
-    console.error('[prepaid-expense submit]', err)
+    console.error('[expense submit]', err)
     res.status(400).json({ error: 'submit_failed' })
   }
 })
@@ -207,22 +240,36 @@ router.post('/:id/submit', requireAuth, async (req, res) => {
 // ── withdraw (owner) — cancels any posted cash-out ────────────────────────────
 router.post('/:id/withdraw', requireAuth, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
-  const updated = await PrepaidExpense.findOneAndUpdate(
+  const updated = await Expense.findOneAndUpdate(
     { _id: req.params.id, orgId: res.locals.orgId, loggedBy: res.locals.uid, status: { $in: ['draft', 'logged', 'needs_info'] } },
     { $set: { status: 'withdrawn' }, $push: { history: { event: 'withdrawn', by: res.locals.uid, byName: res.locals.displayName || '', at: new Date() } } },
     { new: true },
   )
   if (!updated) return res.status(409).json({ error: 'not_withdrawable' })
-  await cancelEntryForSource(res.locals.orgId, 'prepaid_expense', updated._id)
+  await cancelEntryForSource(res.locals.orgId, 'expense', updated._id)
   res.json({ ok: true, expense: serialize(updated.toObject()) })
 })
 
-// ── verify (plant_manager) ────────────────────────────────────────────────────
+// ── mark paid (money roles) — an owed-later bill was actually paid → settle the payable ───────────
+router.post('/:id/mark-paid', requireAuth, async (req, res) => {
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  const updated = await Expense.findOneAndUpdate(
+    { _id: req.params.id, orgId: res.locals.orgId, paymentTiming: 'due', paidDate: null, status: { $in: ['logged', 'verified'] } },
+    { $set: { paidDate: new Date() } },
+    { new: true },
+  )
+  if (!updated) return res.status(409).json({ error: 'not_markable' })
+  await settleEntryForSource(res, 'expense', updated._id)
+  res.json({ ok: true, expense: serialize(updated.toObject()) })
+})
+
+// ── verify (money roles) ──────────────────────────────────────────────────────
 router.post('/:id/verify', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
   const now = new Date()
-  const updated = await PrepaidExpense.findOneAndUpdate(
+  const updated = await Expense.findOneAndUpdate(
     { _id: req.params.id, orgId: res.locals.orgId, status: 'logged' },
     {
       $set: { status: 'verified', decidedBy: res.locals.uid, decidedByName: res.locals.displayName || '', decidedAt: now, rejectReason: '' },
@@ -231,18 +278,18 @@ router.post('/:id/verify', requireAuth, async (req, res) => {
     { new: true },
   )
   if (!updated) return res.status(409).json({ error: 'not_verifiable' })
-  notifyPrepaidExpenseEvent(res.locals.orgId, updated.toObject() as any, 'verified').catch(() => {})
+  notifyExpenseEvent(res.locals.orgId, updated.toObject() as any, 'verified').catch(() => {})
   res.json({ ok: true, expense: serialize(updated.toObject()) })
 })
 
 // ── send back for a fix (plant_manager) ───────────────────────────────────────
 router.post('/:id/send-back', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : ''
   if (!reason) return res.status(400).json({ error: 'reason_required' })
   const now = new Date()
-  const updated = await PrepaidExpense.findOneAndUpdate(
+  const updated = await Expense.findOneAndUpdate(
     { _id: req.params.id, orgId: res.locals.orgId, status: 'logged' },
     {
       $set: { status: 'needs_info', sendBackReason: reason },
@@ -251,19 +298,19 @@ router.post('/:id/send-back', requireAuth, async (req, res) => {
     { new: true },
   )
   if (!updated) return res.status(409).json({ error: 'not_sendbackable' })
-  notifyPrepaidExpenseEvent(res.locals.orgId, updated.toObject() as any, 'sent_back').catch(() => {})
+  notifyExpenseEvent(res.locals.orgId, updated.toObject() as any, 'sent_back').catch(() => {})
   res.json({ ok: true, expense: serialize(updated.toObject()) })
 })
 
 // ── reject (plant_manager) — cancels the posted cash-out ──────────────────────
 router.post('/:id/reject', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : ''
   if (!reason) return res.status(400).json({ error: 'reason_required' })
   const now = new Date()
   // Rejectable from logged / needs_info / verified (a rare reversal); either way, cancel the cash-out.
-  const updated = await PrepaidExpense.findOneAndUpdate(
+  const updated = await Expense.findOneAndUpdate(
     { _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['logged', 'needs_info', 'verified'] } },
     {
       $set: { status: 'rejected', rejectReason: reason, decidedBy: res.locals.uid, decidedByName: res.locals.displayName || '', decidedAt: now },
@@ -272,8 +319,8 @@ router.post('/:id/reject', requireAuth, async (req, res) => {
     { new: true },
   )
   if (!updated) return res.status(409).json({ error: 'not_rejectable' })
-  await cancelEntryForSource(res.locals.orgId, 'prepaid_expense', updated._id)
-  notifyPrepaidExpenseEvent(res.locals.orgId, updated.toObject() as any, 'rejected').catch(() => {})
+  await cancelEntryForSource(res.locals.orgId, 'expense', updated._id)
+  notifyExpenseEvent(res.locals.orgId, updated.toObject() as any, 'rejected').catch(() => {})
   res.json({ ok: true, expense: serialize(updated.toObject()) })
 })
 

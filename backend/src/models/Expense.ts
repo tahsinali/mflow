@@ -1,6 +1,6 @@
 import mongoose from 'mongoose'
 
-// A pre-paid business expense: cash that ALREADY left the business account when the team received or
+// A business expense: cash that ALREADY left the business account when the team received or
 // shipped goods (courier, porter, transport, packing labour, …). Unlike a reimbursement, nobody is
 // owed money and no approval gates a payout — the payment already happened. Logging it posts one
 // already-SETTLED cash-out to the AP ledger (so it shows in the payables paper trail; a settled entry
@@ -43,13 +43,22 @@ const HistorySchema = new mongoose.Schema({
   note: { type: String, default: '' },
 }, { _id: false })
 
-const PrepaidExpenseSchema = new mongoose.Schema({
+const ExpenseSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   loggedBy: { type: String, required: true, index: true },   // uid — the record owner (a supervisor/manager)
   loggedByName: { type: String, default: '' },
   payee: { type: String, default: '' },                       // who the business paid (courier / transporter / porter)
   purpose: { type: String, default: '' },                     // free text: "inbound receipt of X" / "outbound shipment to Y"
   paidVia: { type: String, enum: ['cash', 'bank', 'upi', 'card', 'other', ''], default: '' },
+  // 'paid' = cash already left (posts a settled cash-out). 'due' = owed later (posts an OPEN payable
+  // + shows in the forward projection; mark-paid settles it). Only money roles may create 'due'.
+  paymentTiming: { type: String, enum: ['paid', 'due'], default: 'paid' },
+  dueDate: { type: Date },                                    // when paymentTiming = 'due'
+  paidDate: { type: Date },                                   // stamped when a 'due' expense is marked paid
+  source: { type: String, enum: ['manual', 'recurring'], default: 'manual' },
+  recurringId: { type: mongoose.Schema.Types.ObjectId },      // links a recurring 'expected' draft to its template
+  clientGstin: { type: String, default: '' },                 // SP3 hook — direct client-tagged expense
+  clientName: { type: String, default: '' },                  // SP3 hook — snapshot alongside clientGstin
   status: {
     type: String,
     enum: ['draft', 'logged', 'needs_info', 'verified', 'rejected', 'withdrawn'],
@@ -68,7 +77,7 @@ const PrepaidExpenseSchema = new mongoose.Schema({
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 
-PrepaidExpenseSchema.index({ orgId: 1, loggedBy: 1, status: 1 })
-PrepaidExpenseSchema.index({ orgId: 1, status: 1, updatedAt: -1 })
+ExpenseSchema.index({ orgId: 1, loggedBy: 1, status: 1 })
+ExpenseSchema.index({ orgId: 1, status: 1, updatedAt: -1 })
 
-export default mongoose.model('PrepaidExpense', PrepaidExpenseSchema)
+export default mongoose.model('Expense', ExpenseSchema)

@@ -23,8 +23,8 @@ function startOfIstWeek(now: Date): Date {
 
 export interface CashflowResult {
   openingBalance: number
-  currentBalance: number            // openingBalance − prepaidSpentSinceAnchor
-  prepaidSpentSinceAnchor: number   // settled pre-paid expenses logged after the anchor date
+  currentBalance: number            // openingBalance − expenseSpentSinceAnchor
+  expenseSpentSinceAnchor: number   // settled expenses logged after the anchor date
   asOf: string
   overdue: { in: number; out: number }
   committed: number
@@ -39,17 +39,17 @@ export function buildCashflow(entries: FlowEntry[], opening: { balance: number; 
 
   const overdue = { in: 0, out: 0 }
   let committed = 0
-  let prepaidSpentSinceAnchor = 0
+  let expenseSpentSinceAnchor = 0
   const totals = { arOutstanding: 0, apDue: 0 }
   const wk = Array.from({ length: weeks }, () => ({ in: 0, out: 0 }))
 
   for (const e of entries) {
-    // A pre-paid business expense settled after the anchor date is cash that has already left the
+    // A business expense settled after the anchor date is cash that has already left the
     // account since the balance was last set — it decrements the current balance (and thus every
     // running figure), rather than being projected as a future outflow.
     if (e.status === 'settled') {
-      if (e.sourceKind === 'prepaid_expense' && e.settledAt && e.settledAt.getTime() > opening.asOf.getTime()) {
-        prepaidSpentSinceAnchor += e.amount
+      if (e.sourceKind === 'expense' && e.settledAt && e.settledAt.getTime() > opening.asOf.getTime()) {
+        expenseSpentSinceAnchor += e.amount
       }
       continue
     }
@@ -67,7 +67,7 @@ export function buildCashflow(entries: FlowEntry[], opening: { balance: number; 
     }
   }
 
-  const currentBalance = opening.balance - prepaidSpentSinceAnchor
+  const currentBalance = opening.balance - expenseSpentSinceAnchor
   let running = currentBalance
   const weeksOut = wk.map((w, i) => {
     const net = w.in - w.out
@@ -76,7 +76,7 @@ export function buildCashflow(entries: FlowEntry[], opening: { balance: number; 
   })
 
   return {
-    openingBalance: opening.balance, currentBalance, prepaidSpentSinceAnchor,
+    openingBalance: opening.balance, currentBalance, expenseSpentSinceAnchor,
     asOf: opening.asOf.toISOString(), overdue, committed, weeks: weeksOut, totals,
   }
 }
