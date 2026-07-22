@@ -177,7 +177,7 @@ export default function DispatchHistoryPage() {
                           <td className={td}><Link className="text-blue-600" to={`/dispatch/${d.challanId}`}>{d.challanNo ?? d.invoiceNo ?? '—'}</Link></td>
                           <td className={td} colSpan={3}></td>
                           <td className={`${td} text-right`}>{inr(d.dispatchedValue)}</td>
-                          <td className={`${td} text-right`}>{inr(d.receivedValue)}</td>
+                          <td className={td}></td>{/* received (GRN) is PO-level — shown on the parent row */}
                           <td className={td}></td>
                           <td className={td}></td>
                           <td className={`${td} font-medium`}>{d.dispatchedAt ? fmtDate(d.dispatchedAt) : '—'}</td>
