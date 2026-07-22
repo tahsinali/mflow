@@ -6,7 +6,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { buildCashflow, type FlowEntry } from '../services/cashflow'
 import { settleEntry, unsettleEntry } from '../services/accountEntries'
 import { financeSweep, financeSweepAllOrgs } from '../services/financeDigest'
-import { payableAlertSweep, payableAlertSweepAllOrgs } from '../services/payableAlerts'
+import { dueReminderSweep, dueReminderSweepAllOrgs } from '../services/dueReminders'
 
 // Operational AR/AP read + settle surface. Pure ₹ → plant_manager only.
 const router = Router()
@@ -102,18 +102,19 @@ router.patch('/opening-balance', requireAuth, async (req, res) => {
 })
 
 // POST /accounts/sweep — the daily reminder run. Mirrors /compliance/sweep: a cron secret sweeps all
-// orgs (internal digest + client dunning); a plant_manager can trigger their own org manually.
+// orgs; a plant_manager can trigger their own org manually. Runs the internal cash digest (situational
+// awareness) plus the per-item "update the ledger" nudges (one email per open, past-due entry).
 router.post('/sweep', async (req, res) => {
   const cronSecret = process.env.CRON_SECRET
   if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
-    const [digest, payableAlerts] = await Promise.all([financeSweepAllOrgs(), payableAlertSweepAllOrgs()])
-    res.json({ results: digest, payableAlerts })
+    const [digest, dueReminders] = await Promise.all([financeSweepAllOrgs(), dueReminderSweepAllOrgs()])
+    res.json({ results: digest, dueReminders })
     return
   }
   requireAuth(req, res, async () => {
     if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
-    const [digest, payableAlerts] = await Promise.all([financeSweep(res.locals.orgId), payableAlertSweep(res.locals.orgId)])
-    res.json({ ...digest, payableAlerts })
+    const [digest, dueReminders] = await Promise.all([financeSweep(res.locals.orgId), dueReminderSweep(res.locals.orgId)])
+    res.json({ ...digest, dueReminders })
   })
 })
 

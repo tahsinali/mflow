@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest'
 import {
-  financeSnapshot, shouldRemind, internalDigestContent, clientDunningContent,
+  financeSnapshot, shouldRemind, internalDigestContent,
   type SnapEntry, type DigestLine,
 } from './services/financeDigest'
 import { sendResendEmail, dedupeEmails } from './services/email'
@@ -67,19 +67,6 @@ test('internalDigestContent omits projected balance when no opening balance is s
     overdueIn: [], dueSoonIn: [], overdueOut: [], dueSoonOut: [],
   })
   expect(html).not.toContain('Projected balance')
-})
-
-test('clientDunningContent lists invoices, flags overdue, totals the amount', () => {
-  const lines: DigestLine[] = [
-    { party: 'Acme', ref: 'CH-1', amount: 300, dueDate: new Date('2026-07-10') }, // overdue
-    { party: 'Acme', ref: 'CH-2', amount: 200, dueDate: new Date('2026-07-25') }, // upcoming
-  ]
-  const { subject, html, text } = clientDunningContent('Acme Foods', 'MillStory', lines, NOW)
-  expect(subject).toContain('₹500')
-  expect(html).toContain('(overdue)')
-  expect(html).toContain('CH-1')
-  expect(html).toContain('CH-2')
-  expect(text).toContain('Total outstanding: ₹500')
 })
 
 test('sendResendEmail is a no-op (returns false) without RESEND_API_KEY', async () => {
