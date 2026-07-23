@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import Task from '../models/Task'
+import PackTally from '../models/PackTally'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { startOfTodayIST } from './poExpiry'
 
@@ -11,6 +12,18 @@ export interface TaskLite { status: string; dueDate?: Date | null }
 
 const AT_RISK_DAYS = 2
 const NOT_STARTED = ['locked', 'blocked', 'ready']
+
+// Live per-unit packing tallies surfaced on the PO tracker. Each packing stage accumulates PackTally
+// rows as work is recorded (without the task being marked done), so sum(count) by stage is the real
+// in-progress produced figure — shown as "<count>/targetUnits", not just the packedUnits written when
+// the final pack task completes.
+const PACK_STAGE_LABELS: Record<string, string> = {
+  packer_code_all_pouches: 'coded',
+  packer_apply_labels: 'labelled',
+  packer_fill_pouches: 'filled',
+  packer_seal_pouches: 'sealed',
+  packer_box_and_carton: 'packed',
+}
 
 export function classifyTask(t: TaskLite, now: Date = new Date()): 'overdue' | 'at_risk' | 'on_track' {
   if (!t.dueDate) return 'on_track'
@@ -67,6 +80,7 @@ export interface MonitorRow {
     skuLabel: string | null; packSizeGrams: number | null;
     targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null;
     hasRemainder: boolean;
+    stageTallies: Array<{ taskType: string; label: string; count: number }>;
     currentTask: { taskType: string; status: string; since: Date | null } | null;
     tasks: Array<{ taskType: string; dueDate: Date | null; status: string; flag: string }> }>
   recommendation: any | null; recommendationStale: boolean
@@ -106,6 +120,18 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
       tasksByJob.set(String(job._id), ts)
       for (const t of ts) allTasks.push({ status: t.get('status'), dueDate: t.get('dueDate') })
     }
+    // Live packing tallies per job: sum(PackTally.count) grouped by stage. One aggregate for the PO's
+    // jobs, so the tracker can show in-progress produced units before the final pack task completes.
+    const packAgg = jobs.length ? await PackTally.aggregate([
+      { $match: { jobId: { $in: jobs.map(j => j._id) } } },
+      { $group: { _id: { jobId: '$jobId', taskType: '$taskType' }, count: { $sum: '$count' } } },
+    ]) : []
+    const tallyByJob = new Map<string, Map<string, number>>()
+    for (const r of packAgg) {
+      const jid = String(r._id.jobId)
+      if (!tallyByJob.has(jid)) tallyByJob.set(jid, new Map())
+      tallyByJob.get(jid)!.set(r._id.taskType as string, Number(r.count) || 0)
+    }
     const sig = stateSignature(allTasks)
     const rec = po.get('recommendation')
     const hasRec = !!(rec && rec.generatedAt)
@@ -128,6 +154,21 @@ export async function buildMonitorRows(orgId: string, now: Date = new Date()): P
         packedUnits: (job.get('packedUnits') as number | null) ?? null,
         shortfallUnits: (job.get('shortfallUnits') as number | null) ?? null,
         hasRemainder: !!job.get('remainderJobId'),
+        // Packing stages present on this job (in sequence), each with its live summed count. The
+        // conditional label stage is naturally absent when the job has no such task. Only surfaced
+        // once packing has begun (any stage has a count), so jobs still milling stay uncluttered.
+        stageTallies: (() => {
+          const jt = tallyByJob.get(String(job._id)) ?? new Map<string, number>()
+          const stages = (tasksByJob.get(String(job._id)) ?? [])
+            .filter(t => PACK_STAGE_LABELS[t.get('taskType') as string])
+            .sort((a, b) => (Number(a.get('sequence')) || 0) - (Number(b.get('sequence')) || 0))
+            .map(t => ({
+              taskType: t.get('taskType') as string,
+              label: PACK_STAGE_LABELS[t.get('taskType') as string],
+              count: jt.get(t.get('taskType') as string) ?? 0,
+            }))
+          return stages.some(s => s.count > 0) ? stages : []
+        })(),
         currentTask: pickCurrentTask(tasksByJob.get(String(job._id)) ?? []),
         tasks: (tasksByJob.get(String(job._id)) ?? []).map(t => ({
           taskType: t.get('taskType'), dueDate: (t.get('dueDate') as Date) ?? null, status: t.get('status'),

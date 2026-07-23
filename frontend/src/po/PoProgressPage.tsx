@@ -11,6 +11,7 @@ interface JobRow {
   jobId: string; shortId: string | null; variety: string | null; status: string
   skuLabel: string | null; packSizeGrams: number | null
   targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null; hasRemainder: boolean
+  stageTallies?: { taskType: string; label: string; count: number }[]
   currentTask: { taskType: string; status: string; since: string | null } | null
   tasks: TaskRow[]
 }
@@ -129,6 +130,16 @@ export default function PoProgressPage() {
                         </p>
                       ) : (
                         <p className="text-[11px] text-gray-400">{j.status}</p>
+                      )}
+                      {j.stageTallies && j.stageTallies.length > 0 && (
+                        <div className="text-[11px] text-gray-600 tabular-nums space-y-0.5 pt-0.5">
+                          {j.stageTallies.map(s => (
+                            <div key={s.taskType} className="flex justify-between gap-2">
+                              <span>{s.label}</span>
+                              <span>{s.count}/{j.targetUnits ?? 0}</span>
+                            </div>
+                          ))}
+                        </div>
                       )}
                       {short > 0 && (
                         <div className="flex items-center justify-between gap-2 pt-0.5">
