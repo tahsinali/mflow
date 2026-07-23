@@ -41,16 +41,25 @@ test('normalizeParsedStatement shapes and cleans raw Claude output', () => {
     month: ' 2026-07 ', accountLabel: 'HDFC Current',
     openingBalance: '1000', closingBalance: 2500,
     lines: [
-      { date: '2026-07-05', description: 'NEFT ACME', counterparty: ' Acme Foods ', direction: 'in', amount: '420000', suggestedCategory: 'Client receipts' },
-      { date: '2026-07-07', description: 'RENT', counterparty: 'Landlord', direction: 'DEBIT', amount: 45000 }, // bad direction
-      { description: 'no amount', direction: 'out' },                                                            // dropped
+      { date: '2026-07-05', description: 'NEFT ACME', counterparty: ' Acme Foods ', direction: 'credit', amount: '420000', suggestedCategory: 'Client receipts' }, // valid direction, lowercase 'credit' -> in
+      { date: '2026-07-07', description: 'RENT', counterparty: 'Landlord', direction: 'DEBIT', amount: 45000 }, // valid direction, uppercase 'DEBIT' -> out
+      { description: 'no amount', direction: 'out' },                                                            // dropped: missing amount
       { date: '2026-07-09', description: 'x', direction: 'out', amount: -22000 },                                // abs()
+      { date: '2026-07-10', description: 'sideways payment', direction: 'sideways', amount: 100 },               // dropped: unmappable direction
+      { date: '2026-07-11', description: 'no direction field', amount: 200 },                                    // dropped: missing direction
     ],
   })
   expect(out.month).toBe('2026-07')
   expect(out.openingBalance).toBe(1000)
   expect(out.lines).toHaveLength(3)
+  expect(out.lines[0].direction).toBe('in')  // credit → in (case-insensitive)
   expect(out.lines[0].counterparty).toBe('Acme Foods')
-  expect(out.lines[1].direction).toBe('out') // DEBIT → out
+  expect(out.lines[1].direction).toBe('out') // DEBIT → out (case-insensitive)
   expect(out.lines[2].amount).toBe(22000)    // abs
+})
+
+test('normalizeParsedStatement nulls a malformed or absent month', () => {
+  expect(normalizeParsedStatement({ month: '2026/07', lines: [] }).month).toBeNull()   // wrong separator
+  expect(normalizeParsedStatement({ month: 'July 2026', lines: [] }).month).toBeNull() // not YYYY-MM shape
+  expect(normalizeParsedStatement({ lines: [] }).month).toBeNull()                     // absent
 })
