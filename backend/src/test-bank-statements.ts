@@ -1,10 +1,24 @@
-import { test, expect, beforeEach } from 'vitest'
+import { vi, test, expect, beforeEach } from 'vitest'
+vi.mock('./services/bankStatementParse', async (orig) => {
+  const actual = await orig() as any
+  return { ...actual, parseBankStatement: vi.fn(async () => ({
+    month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 466000,
+    lines: [
+      { date: '2026-07-05', description: 'NEFT ACME', counterparty: 'Acme Foods', direction: 'in', amount: 420000, suggestedCategory: 'Client receipts' },
+      { date: '2026-07-07', description: 'RENT', counterparty: 'Landlord', direction: 'out', amount: 45000, suggestedCategory: 'Rent' },
+    ],
+  })) }
+})
+
 import { connectDB } from './db'
 import Organization from './models/Organization'
 import { as, makeOrg } from './test/http'
 import { normalizeParsedStatement } from './services/bankStatementParse'
 import BankStatement from './models/BankStatement'
 import CounterpartyMapping from './models/CounterpartyMapping'
+import BankStatementParseCache from './models/BankStatementParseCache'
+
+const A_CSV = Buffer.from('date,desc,amt\n2026-07-05,NEFT ACME,420000').toString('base64')
 
 let orgId: string
 const pm = () => as({ uid: 'pm', roles: ['plant_manager'], orgId, displayName: 'Boss' })
@@ -81,4 +95,41 @@ test('BankStatement persists embedded lines + unique on (org,month,account)', as
     { $set: { categoryKey: 'client_receipts', categoryLabel: 'Client receipts', updatedBy: 'pm' } }, { upsert: true })
   const m = await CounterpartyMapping.findOne({ orgId, counterpartyKey: 'acme foods', direction: 'in' }).lean() as any
   expect(m.categoryKey).toBe('client_receipts')
+})
+
+test('resolve caches parse + pre-applies mappings; commit writes from cache (tamper-proof)', async () => {
+  // A remembered mapping should pre-tag the ACME line on resolve.
+  await CounterpartyMapping.updateOne({ orgId, counterpartyKey: 'acme foods', direction: 'in' },
+    { $set: { categoryKey: 'client_receipts', categoryLabel: 'Client receipts', updatedBy: 'pm' } }, { upsert: true })
+
+  const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  expect(r.status).toBe(200)
+  expect(r.body.fileHash).toBeTruthy()
+  const acme = r.body.lines.find((l: any) => l.counterparty === 'Acme Foods')
+  expect(acme.categoryKey).toBe('client_receipts')  // pre-applied from memory
+
+  const cached = await BankStatementParseCache.findOne({ orgId, fileHash: r.body.fileHash }).lean() as any
+  expect(cached.parsedLines).toHaveLength(2)
+
+  // Commit: body tries to tamper the amount (99) — must be ignored; cache value (420000) wins.
+  const c = await acc().post('/api/bank-statements/commit').send({
+    fileHash: r.body.fileHash, month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 466000,
+    lines: [{ index: 0, categoryKey: 'client_receipts', amount: 99 }, { index: 1, categoryKey: 'rent' }],
+  })
+  expect(c.status).toBe(200)
+  const stmt = await BankStatement.findOne({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any
+  expect(stmt.status).toBe('committed')
+  expect(stmt.lines[0].amount).toBe(420000)               // NOT 99 — cache wins
+  expect(stmt.lines[0].categoryKey).toBe('client_receipts')
+  expect(stmt.totalsByCategory.in.client_receipts).toBe(420000)
+  // New mapping learned for the rent counterparty.
+  const learned = await CounterpartyMapping.findOne({ orgId, counterpartyKey: 'landlord', direction: 'out' }).lean() as any
+  expect(learned.categoryKey).toBe('rent')
+  // Parse cache cleared after commit.
+  expect(await BankStatementParseCache.findOne({ orgId, fileHash: r.body.fileHash })).toBeNull()
+})
+
+test('miller cannot resolve (403)', async () => {
+  const r = await miller().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  expect(r.status).toBe(403)
 })

@@ -41,6 +41,7 @@ import purchasingRouter from './routes/purchasing'
 import consumablesRouter from './routes/consumables'
 import complianceRouter from './routes/compliance'
 import remindersRouter from './routes/reminders'
+import bankStatementsRouter from './routes/bank-statements'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -106,6 +107,7 @@ export function createApp() {
   app.use('/api/consumables', consumablesRouter)
   app.use('/api/compliance', complianceRouter)
   app.use('/api/reminders', remindersRouter)
+  app.use('/api/bank-statements', bankStatementsRouter)
 
   return app
 }
