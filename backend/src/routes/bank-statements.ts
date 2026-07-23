@@ -138,6 +138,19 @@ router.get('/export', requireAuth, async (req, res) => {
   res.send(buildLedgerCsv(stmts as any[]))
 })
 
+// Category chart for the line-tagging UI. Money-gated (not requirePlantManager, unlike
+// /admin/scheduling-config) so the accountant role — which can commit/retag statements — can
+// actually populate the category dropdowns. Registered BEFORE GET /:id so 'categories' isn't
+// swallowed as an :id.
+router.get('/categories', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const org = await Organization.findOne({ slug: res.locals.orgId }).select('settings').lean() as any
+  const shape = (c: any) => ({ key: c.key, label: c.label, isTransfer: !!c.isTransfer })
+  const income = (org?.settings?.incomeCategories ?? []).filter((c: any) => c.active !== false).map(shape)
+  const expense = (org?.settings?.expenseCategories ?? []).filter((c: any) => c.active !== false).map(shape)
+  res.json({ income, expense })
+})
+
 router.get('/:id', requireAuth, async (req, res) => {
   if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })

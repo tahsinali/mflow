@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { apiGet, apiGetBlob, apiErrorMessage } from '../api/client'
+import { apiGetBlob, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
-  resolveStatement, commitStatement, fetchMonthAggregate, runHandshake, exportUrl,
+  resolveStatement, commitStatement, fetchMonthAggregate, fetchCategories, runHandshake, exportUrl,
   type ResolveResult, type ResolvedLine, type MonthAggregate,
 } from './bankStatementApi'
 
@@ -44,10 +44,10 @@ export default function BankStatementsPage() {
 
   useEffect(() => {
     if (!isMoney) return
-    apiGet<{ expenseCategories?: Category[]; incomeCategories?: Category[] }>('/admin/scheduling-config')
+    fetchCategories()
       .then(r => {
-        setExpenseCats((r.expenseCategories ?? []).filter(c => c.active !== false))
-        setIncomeCats((r.incomeCategories ?? []).filter(c => c.active !== false))
+        setIncomeCats(r.income ?? [])
+        setExpenseCats(r.expense ?? [])
       })
       .catch(() => setCatsErr(true))
   }, [isMoney])

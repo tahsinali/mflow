@@ -204,6 +204,32 @@ test('admin persists incomeCategories + expense isTransfer; accountant blocked',
   expect(denied.status).toBe(403)
 })
 
+test('GET /bank-statements/categories: accountant gets seeded categories, miller 403', async () => {
+  await Organization.updateOne({ slug: orgId }, {
+    $set: {
+      'settings.incomeCategories': [
+        { key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false },
+        { key: 'old_income', label: 'Old income', active: false }, // inactive -> excluded
+      ],
+      'settings.expenseCategories': [
+        { key: 'rent', label: 'Rent', active: true, isTransfer: false },
+        { key: 'xfer', label: 'Inter-account transfer', active: true, isTransfer: true },
+      ],
+    },
+  })
+
+  const ok = await acc().get('/api/bank-statements/categories')
+  expect(ok.status).toBe(200)
+  expect(ok.body.income).toEqual([{ key: 'client_receipts', label: 'Client receipts', isTransfer: false }])
+  expect(ok.body.expense).toEqual([
+    { key: 'rent', label: 'Rent', isTransfer: false },
+    { key: 'xfer', label: 'Inter-account transfer', isTransfer: true },
+  ])
+
+  const denied = await miller().get('/api/bank-statements/categories')
+  expect(denied.status).toBe(403)
+})
+
 test('CSV exports carry category summary + ledger rows', () => {
   const agg = { month: '2026-07',
     accounts: [{ accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 466000 }],

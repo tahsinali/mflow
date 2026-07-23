@@ -16,6 +16,10 @@ export interface MonthAggregate {
   inSum: number; outSum: number; bankNet: number; mflowNet: number; delta: number; match: boolean; closingSum: number
 }
 
+export interface BankStatementCategory { key: string; label: string; isTransfer?: boolean }
+
+export const fetchCategories = () =>
+  apiGet<{ income: BankStatementCategory[]; expense: BankStatementCategory[] }>('/bank-statements/categories')
 export const resolveStatement = (dataBase64: string, mediaType: string, fileUrl?: string | null) =>
   apiPost<ResolveResult>('/bank-statements/resolve', { dataBase64, mediaType, fileUrl })
 export const commitStatement = (body: { fileHash: string; month: string; accountLabel: string; openingBalance: number; closingBalance: number; lines: { index: number; categoryKey: string }[] }) =>
