@@ -241,6 +241,7 @@ test('recording a due-timing recurring draft posts an OPEN payable', async () =>
   const entry = await AccountEntry.findOne({ orgId, 'source.kind': 'expense', 'source.id': exp._id })
   expect(entry?.get('type')).toBe('payable')
   expect(entry?.get('status')).toBe('open')
+  expect(entry?.get('party')?.name).toBe('Office rent')   // named by the template label, not "Expense"
 })
 
 test('template config is plant-manager only; money roles read, non-money blocked', async () => {

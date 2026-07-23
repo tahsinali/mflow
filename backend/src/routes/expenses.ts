@@ -239,12 +239,12 @@ router.post('/:id/submit', requireAuth, async (req, res) => {
     // 'due' → open payable (owed, in the projection); 'paid' → already-settled cash-out.
     if (updated.get('paymentTiming') === 'due') {
       await upsertPayableForExpense(res.locals.orgId, {
-        _id: updated._id, payee: updated.get('payee'), total: updated.get('total'),
+        _id: updated._id, payee: updated.get('payee'), purpose: updated.get('purpose'), categoryLabel: (updated.get('lines') as any)?.[0]?.categoryLabel, total: updated.get('total'),
         dueDate: updated.get('dueDate'), issuedAt: updated.get('createdAt'),
       })
     } else {
       await upsertSettledCashOutForExpense(res.locals.orgId, {
-        _id: updated._id, payee: updated.get('payee'), loggedByName: updated.get('loggedByName'),
+        _id: updated._id, payee: updated.get('payee'), purpose: updated.get('purpose'), categoryLabel: (updated.get('lines') as any)?.[0]?.categoryLabel, loggedByName: updated.get('loggedByName'),
         total: updated.get('total'), loggedAt: updated.get('createdAt'),
       })
     }
@@ -375,12 +375,12 @@ router.post('/:id/record', requireAuth, async (req, res) => {
   if (!updated) return res.status(409).json({ error: 'not_recordable' })
   if (updated.get('paymentTiming') === 'due') {
     await upsertPayableForExpense(res.locals.orgId, {
-      _id: updated._id, payee: updated.get('payee'), total: updated.get('total'),
+      _id: updated._id, payee: updated.get('payee'), purpose: updated.get('purpose'), categoryLabel: (updated.get('lines') as any)?.[0]?.categoryLabel, total: updated.get('total'),
       dueDate: updated.get('dueDate'), issuedAt: updated.get('createdAt'),
     })
   } else {
     await upsertSettledCashOutForExpense(res.locals.orgId, {
-      _id: updated._id, payee: updated.get('payee'), loggedByName: updated.get('loggedByName'),
+      _id: updated._id, payee: updated.get('payee'), purpose: updated.get('purpose'), categoryLabel: (updated.get('lines') as any)?.[0]?.categoryLabel, loggedByName: updated.get('loggedByName'),
       total: updated.get('total'), loggedAt: updated.get('createdAt'),
     })
   }

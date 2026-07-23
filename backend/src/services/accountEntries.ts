@@ -142,11 +142,12 @@ export async function upsertPayableForReimbursement(
 // the payables paper trail; on reject/withdraw it is cancelled via cancelEntryForSource.
 export async function upsertSettledCashOutForExpense(
   orgId: string,
-  exp: { _id: any; payee?: string; loggedByName?: string; total?: number; loggedAt?: Date },
+  exp: { _id: any; payee?: string; purpose?: string; categoryLabel?: string; loggedByName?: string; total?: number; loggedAt?: Date },
 ): Promise<void> {
   const amount = Number(exp.total) || 0
   const paidAt: Date = exp.loggedAt ?? new Date()
-  const partyName = exp.payee || 'Expense'
+  // Name the entry meaningfully: who we paid, else what it was for (recurring template label), else category.
+  const partyName = exp.payee || exp.purpose || exp.categoryLabel || 'Expense'
   await AccountEntry.findOneAndUpdate(
     { orgId, 'source.kind': 'expense', 'source.id': exp._id },
     { $set: {
@@ -165,11 +166,11 @@ export async function upsertSettledCashOutForExpense(
 // settleEntry; rejected/withdrawn → cancelEntryForSource. Idempotent on the expense id.
 export async function upsertPayableForExpense(
   orgId: string,
-  exp: { _id: any; payee?: string; total?: number; dueDate?: Date | null; issuedAt?: Date },
+  exp: { _id: any; payee?: string; purpose?: string; categoryLabel?: string; total?: number; dueDate?: Date | null; issuedAt?: Date },
 ): Promise<void> {
   const amount = Number(exp.total) || 0
   const due = exp.dueDate ?? null
-  const partyName = exp.payee || 'Expense'
+  const partyName = exp.payee || exp.purpose || exp.categoryLabel || 'Expense'
   await AccountEntry.findOneAndUpdate(
     { orgId, 'source.kind': 'expense', 'source.id': exp._id },
     { $set: {
