@@ -186,3 +186,22 @@ test('month aggregate: UTC month window has no boundary gap (timezone-independen
   const august = await computeMonthAggregate(orgId, '2026-08')
   expect(august.mflowNet).toBe(222) // August entry counted, July entry NOT counted
 })
+
+import { buildSummaryCsv, buildLedgerCsv } from './services/bankStatementExport'
+
+test('CSV exports carry category summary + ledger rows', () => {
+  const agg = { month: '2026-07',
+    accounts: [{ accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 466000 }],
+    byCategory: { in: { client_receipts: { label: 'Client receipts', amount: 420000 } }, out: { rent: { label: 'Rent', amount: 45000 } } },
+    inSum: 420000, outSum: 45000, bankNet: 375000, mflowNet: 375000, delta: 0, match: true, closingSum: 466000 }
+  const sc = buildSummaryCsv(agg as any)
+  expect(sc).toContain('Client receipts')
+  expect(sc).toContain('420000')
+  expect(sc).toContain('Closing balance')
+
+  const lc = buildLedgerCsv([{ accountLabel: 'HDFC', lines: [
+    { date: new Date('2026-07-05'), description: 'NEFT ACME', counterparty: 'Acme Foods', direction: 'in', amount: 420000, categoryLabel: 'Client receipts', isTransfer: false },
+  ] }] as any)
+  expect(lc.split('\n')[0]).toContain('Date,Account,Description')
+  expect(lc).toContain('Acme Foods')
+})

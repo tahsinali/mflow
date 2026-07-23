@@ -4,6 +4,7 @@ import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { pdfHash } from '../services/poDedup'
 import { parseBankStatement } from '../services/bankStatementParse'
 import { computeMonthAggregate } from '../services/bankStatementAggregate'
+import { buildSummaryCsv, buildLedgerCsv, streamSummaryPdf, streamLedgerPdf } from '../services/bankStatementExport'
 import BankStatement from '../models/BankStatement'
 import CounterpartyMapping from '../models/CounterpartyMapping'
 import BankStatementParseCache from '../models/BankStatementParseCache'
@@ -116,6 +117,25 @@ router.get('/', requireAuth, async (req, res) => {
   if (!month) return res.status(400).json({ error: 'bad_month' })
   const agg = await computeMonthAggregate(res.locals.orgId, month)
   res.json(agg)
+})
+
+// Exports: summary or ledger, as CSV or PDF, for the given month.
+router.get('/export', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : ''
+  const kind = req.query.kind === 'ledger' ? 'ledger' : 'summary'
+  const format = req.query.format === 'pdf' ? 'pdf' : 'csv'
+  if (!month) return res.status(400).json({ error: 'bad_month' })
+  if (kind === 'summary') {
+    const agg = await computeMonthAggregate(res.locals.orgId, month)
+    if (format === 'pdf') return streamSummaryPdf(res, agg)
+    res.setHeader('Content-Type', 'text/csv'); res.setHeader('Content-Disposition', `attachment; filename="statement-${month}-summary.csv"`)
+    return res.send(buildSummaryCsv(agg))
+  }
+  const stmts = await BankStatement.find({ orgId: res.locals.orgId, month, status: 'committed' }).lean()
+  if (format === 'pdf') return streamLedgerPdf(res, month, stmts as any[])
+  res.setHeader('Content-Type', 'text/csv'); res.setHeader('Content-Disposition', `attachment; filename="statement-${month}-ledger.csv"`)
+  res.send(buildLedgerCsv(stmts as any[]))
 })
 
 router.get('/:id', requireAuth, async (req, res) => {
