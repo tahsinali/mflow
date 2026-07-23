@@ -12,6 +12,7 @@ import ProductConfig from '../models/ProductConfig'
 import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
+import { varietyCode, assignLotId } from '../services/shortId'
 import { parseInspectionPhotos, parseLabReports } from '../services/photos'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
@@ -519,14 +520,22 @@ router.post('/:id/adjust', requireAuth, async (req, res) => {
     const orgId = res.locals.orgId
     const mat = await RawMaterial.findOne({ _id: req.params.id, orgId })
     if (!mat) return res.status(404).json({ error: 'not_found' })
-    const lotId = `ADJ-${String(mat._id)}`
-    let lot = await GrainLot.findOne({ orgId, lotId })
+    // The material's manual/seed lot: qtyReceived 0 is what distinguishes it from a real receipt, so we
+    // find it by (material, qtyReceived 0) regardless of its id. When minting one, give it a readable
+    // "lot 0" — GRN-<code>-000 — not the old ADJ-<objectId>. Grain codes are shared per code (BA covers
+    // barley/baking-soda/…), so if a same-code sibling already took -000, fall back to the next number
+    // from the shared lot counter — still human-readable, and guaranteed unique.
+    let lot = await GrainLot.findOne({ orgId, rawMaterialId: mat._id, qtyReceived: 0 })
     if (!lot) {
+      const seedId = `GRN-${varietyCode((mat as any).varietyKey)}-000`
+      const clash = await GrainLot.findOne({ orgId, lotId: seedId }).lean()
+      const newLotId = clash ? await assignLotId(orgId, (mat as any).varietyKey) : seedId
       lot = await GrainLot.create({
-        orgId, rawMaterialId: mat._id, lotId, qtyReceived: 0, status: 'open',
+        orgId, rawMaterialId: mat._id, lotId: newLotId, qtyReceived: 0, status: 'open',
         receivedBy: res.locals.uid, receivedAt: new Date(),
       })
     }
+    const lotId = lot.get('lotId') as string
     await RawMaterialLedger.create({
       orgId, rawMaterialId: mat._id, lotId, delta, reason: 'adjustment',
       note: `${reason}: ${ADJUST_REASON_LABELS[reason as AdjustReason]}`, createdBy: res.locals.uid,
