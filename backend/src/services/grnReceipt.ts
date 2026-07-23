@@ -71,10 +71,11 @@ export async function recomputeAndSave(doc: any, orgId: string, poNumber: string
 export async function commitGrn(
   orgId: string, poNumber: string, clientGstin: string, entry: GrnCommitEntry,
 ): Promise<{ ok: boolean; error?: string }> {
+  // Org-wide dedup: reject if this exact file was already committed to ANY PO, not just this one — the
+  // resolve preview flags it too, this is the authoritative server-side guard (also covers a mis-picked PO).
+  const priorHash = await GrnReceipt.findOne({ orgId, 'grns.fileHash': entry.fileHash }).select('_id').lean()
+  if (priorHash) return { ok: false, error: 'duplicate_grn' }
   let doc = await GrnReceipt.findOne({ orgId, poNumber, clientGstin })
-  if (doc && (doc.get('grns') as any[]).some(g => g.fileHash === entry.fileHash)) {
-    return { ok: false, error: 'duplicate_grn' }
-  }
   if (!doc) {
     const anyCh = await Challan.findOne({ orgId, poNumbers: poNumber, $expr: { $eq: [{ $size: '$poNumbers' }, 1] } }).select('isTest clientName').lean() as any
     doc = new GrnReceipt({

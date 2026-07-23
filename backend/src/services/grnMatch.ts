@@ -24,6 +24,13 @@ export async function resolveGrnToPo(
     fileHash, fileUrl, parsedPoNumber: po || null,
     parsedClient: { name: parsed.client?.name ?? null, gstin: parsed.client?.gstin ?? null },
   }
+
+  // Org-wide dedup FIRST: a GRN document is ingested at most once. If this exact file was already committed
+  // to ANY PO, it's a duplicate regardless of what it matches now — this catches the ambiguous / mis-picked-PO
+  // re-uploads that a per-PO check can't see (the operator could point the 2nd upload at a different PO).
+  const prior = await GrnReceipt.findOne({ orgId, 'grns.fileHash': fileHash }).select('poNumber clientGstin clientName').lean() as any
+  if (prior) return { ...base, resolution: 'duplicate', matchedPo: { poNumber: prior.poNumber, clientGstin: prior.clientGstin, clientName: prior.clientName ?? null } }
+
   if (!po) return { ...base, resolution: 'no_po' }
 
   const rows = await buildDispatchHistory(orgId)
@@ -43,7 +50,5 @@ export async function resolveGrnToPo(
   if (matches.length > 1) return { ...base, resolution: 'ambiguous', candidatePos: matches }
 
   const only = matches[0]
-  const gr = await GrnReceipt.findOne({ orgId, poNumber: only.poNumber, clientGstin: only.clientGstin }).select('grns.fileHash').lean() as any
-  if (gr && (gr.grns as any[]).some(g => g.fileHash === fileHash)) return { ...base, resolution: 'duplicate', matchedPo: only }
   return { ...base, resolution: 'matched', matchedPo: only }
 }
