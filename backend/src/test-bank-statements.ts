@@ -10,6 +10,7 @@ vi.mock('./services/bankStatementParse', async (orig) => {
   })) }
 })
 
+import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Organization from './models/Organization'
 import { as, makeOrg } from './test/http'
@@ -132,4 +133,40 @@ test('resolve caches parse + pre-applies mappings; commit writes from cache (tam
 test('miller cannot resolve (403)', async () => {
   const r = await miller().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
   expect(r.status).toBe(403)
+})
+
+import AccountEntry from './models/AccountEntry'
+
+async function commitStmt(account: string, opening: number, closing: number, lines: any[]) {
+  await BankStatement.create({ orgId, month: '2026-07', accountLabel: account, openingBalance: opening,
+    closingBalance: closing, status: 'committed', uploadedBy: 'pm', lines,
+    totalsByCategory: { in: {}, out: {} } })
+}
+
+test('month aggregate: transfers excluded from net; handshake sums closings', async () => {
+  await commitStmt('HDFC', 1000, 466000, [
+    { direction: 'in', amount: 420000, categoryKey: 'client_receipts', categoryLabel: 'Client receipts', isTransfer: false },
+    { direction: 'out', amount: 45000, categoryKey: 'rent', categoryLabel: 'Rent', isTransfer: false },
+    { direction: 'out', amount: 100000, categoryKey: 'xfer', categoryLabel: 'Transfer', isTransfer: true }, // excluded
+  ])
+  await commitStmt('ICICI', 0, 100000, [
+    { direction: 'in', amount: 100000, categoryKey: 'xfer', categoryLabel: 'Transfer', isTransfer: true },  // excluded
+  ])
+  // MFlow money-in: a settled receivable in July.
+  await AccountEntry.create({ orgId, type: 'receivable', source: { kind: 'challan', id: new mongoose.Types.ObjectId() },
+    amount: 420000, status: 'settled', settledAt: new Date('2026-07-10') })
+  await AccountEntry.create({ orgId, type: 'payable', source: { kind: 'expense', id: new mongoose.Types.ObjectId() },
+    amount: 45000, status: 'settled', settledAt: new Date('2026-07-08') })
+
+  const g = await acc().get('/api/bank-statements?month=2026-07')
+  expect(g.status).toBe(200)
+  expect(g.body.bankNet).toBe(375000)   // 420000 - 45000 (transfers dropped)
+  expect(g.body.mflowNet).toBe(375000)  // 420000 - 45000
+  expect(g.body.match).toBe(true)
+  expect(g.body.closingSum).toBe(566000) // 466000 + 100000
+
+  const h = await acc().post('/api/bank-statements/handshake?month=2026-07')
+  expect(h.status).toBe(200)
+  const org = await Organization.findOne({ slug: orgId }).lean() as any
+  expect(org.settings.cashOnHand).toBe(566000)
 })

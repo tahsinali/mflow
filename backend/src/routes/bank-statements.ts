@@ -1,7 +1,9 @@
 import { Router } from 'express'
+import mongoose from 'mongoose'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { pdfHash } from '../services/poDedup'
 import { parseBankStatement } from '../services/bankStatementParse'
+import { computeMonthAggregate } from '../services/bankStatementAggregate'
 import BankStatement from '../models/BankStatement'
 import CounterpartyMapping from '../models/CounterpartyMapping'
 import BankStatementParseCache from '../models/BankStatementParseCache'
@@ -105,6 +107,72 @@ router.post('/commit', requireAuth, async (req, res) => {
     console.error('[bank-statement commit]', err)
     res.status(400).json({ error: 'statement_commit_failed' })
   }
+})
+
+// Month view: committed statements + aggregate + sanity line.
+router.get('/', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : ''
+  if (!month) return res.status(400).json({ error: 'bad_month' })
+  const agg = await computeMonthAggregate(res.locals.orgId, month)
+  res.json(agg)
+})
+
+router.get('/:id', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  const s = await BankStatement.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean()
+  if (!s) return res.status(404).json({ error: 'not_found' })
+  res.json({ statement: s })
+})
+
+// Retag lines on an already-committed statement (re-derive totals + refresh mappings).
+router.patch('/:id/lines', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  try {
+    const s = await BankStatement.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!s) return res.status(404).json({ error: 'not_found' })
+    const org = await Organization.findOne({ slug: res.locals.orgId }).select('settings').lean() as any
+    const cats = new Map<string, { label: string; isTransfer: boolean }>()
+    for (const c of (org?.settings?.incomeCategories ?? [])) cats.set(c.key, { label: c.label, isTransfer: !!c.isTransfer })
+    for (const c of (org?.settings?.expenseCategories ?? [])) cats.set(c.key, { label: c.label, isTransfer: !!c.isTransfer })
+    const tagByIndex = new Map<number, string>()
+    for (const t of (Array.isArray(req.body?.lines) ? req.body.lines : [])) {
+      if (Number.isInteger(t?.index) && typeof t?.categoryKey === 'string') tagByIndex.set(t.index, t.categoryKey)
+    }
+    const lines = (s.get('lines') as any[]).map((l, index) => {
+      if (!tagByIndex.has(index)) return l
+      const categoryKey = tagByIndex.get(index)!
+      const cat = cats.get(categoryKey)
+      return { ...(l.toObject ? l.toObject() : l), categoryKey, categoryLabel: cat?.label ?? null, isTransfer: cat?.isTransfer ?? false }
+    })
+    const totalsByCategory: any = { in: {}, out: {} }
+    for (const l of lines) { if (!l.categoryKey) continue; const side = totalsByCategory[l.direction]; side[l.categoryKey] = Math.round(((side[l.categoryKey] ?? 0) + l.amount) * 100) / 100 }
+    s.set('lines', lines); s.set('totalsByCategory', totalsByCategory)
+    await s.save()
+    for (const l of lines) {
+      if (!l.categoryKey || !l.counterparty) continue
+      await CounterpartyMapping.updateOne({ orgId: res.locals.orgId, counterpartyKey: cpKey(l.counterparty), direction: l.direction },
+        { $set: { categoryKey: l.categoryKey, categoryLabel: l.categoryLabel ?? '', updatedBy: res.locals.uid } }, { upsert: true })
+    }
+    res.json({ ok: true })
+  } catch (err) { console.error('[bank-statement retag]', err); res.status(400).json({ error: 'statement_retag_failed' }) }
+})
+
+// Handshake: re-zero cash-on-hand to the summed closing balances for the month.
+router.post('/handshake', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : ''
+  if (!month) return res.status(400).json({ error: 'bad_month' })
+  const stmts = await BankStatement.find({ orgId: res.locals.orgId, month, status: 'committed' }).select('closingBalance').lean() as any[]
+  if (!stmts.length) return res.status(409).json({ error: 'no_statements' })
+  const closingSum = Math.round(stmts.reduce((s, x) => s + (Number(x.closingBalance) || 0), 0) * 100) / 100
+  const start = new Date(`${month}-01T00:00:00.000Z`)
+  const asOf = new Date(start.getFullYear(), start.getMonth() + 1, 0) // last day of month
+  await Organization.findOneAndUpdate({ slug: res.locals.orgId },
+    { $set: { 'settings.cashOnHand': closingSum, 'settings.cashOnHandAsOf': asOf } })
+  res.json({ ok: true, cashOnHand: closingSum, asOf: asOf.toISOString() })
 })
 
 export default router

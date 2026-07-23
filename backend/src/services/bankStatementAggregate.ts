@@ -1,0 +1,37 @@
+import BankStatement from '../models/BankStatement'
+import AccountEntry from '../models/AccountEntry'
+
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+export async function computeMonthAggregate(orgId: string, month: string) {
+  const stmts = await BankStatement.find({ orgId, month, status: 'committed' }).lean() as any[]
+  let inSum = 0, outSum = 0, closingSum = 0
+  const byCategory: { in: Record<string, { label: string; amount: number }>; out: Record<string, { label: string; amount: number }> } = { in: {}, out: {} }
+  const accounts = stmts.map(s => ({ accountLabel: s.accountLabel, openingBalance: s.openingBalance, closingBalance: s.closingBalance }))
+  for (const s of stmts) {
+    closingSum += Number(s.closingBalance) || 0
+    for (const l of (s.lines ?? [])) {
+      if (l.isTransfer) continue                     // transfers excluded from net + category rollup
+      const amt = Number(l.amount) || 0
+      if (l.direction === 'in') inSum += amt; else outSum += amt
+      if (l.categoryKey) {
+        const side = byCategory[l.direction as 'in' | 'out']
+        const cur = side[l.categoryKey] ?? { label: l.categoryLabel ?? l.categoryKey, amount: 0 }
+        cur.amount = r2(cur.amount + amt); side[l.categoryKey] = cur
+      }
+    }
+  }
+  const bankNet = r2(inSum - outSum)
+
+  // MFlow net (cash basis): settled receivables − settled payables, settledAt within the month.
+  const start = new Date(`${month}-01T00:00:00.000Z`)
+  const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)
+  const settled = await AccountEntry.find({ orgId, status: 'settled', settledAt: { $gte: start, $lt: end } })
+    .select('type amount').lean() as any[]
+  let arIn = 0, apOut = 0
+  for (const e of settled) { if (e.type === 'receivable') arIn += Number(e.amount) || 0; else apOut += Number(e.amount) || 0 }
+  const mflowNet = r2(arIn - apOut)
+  const delta = r2(bankNet - mflowNet)
+  const match = Math.abs(delta) <= Math.max(0.05 * Math.abs(bankNet), 1000)
+  return { month, accounts, byCategory, inSum: r2(inSum), outSum: r2(outSum), bankNet, mflowNet, delta, match, closingSum: r2(closingSum) }
+}
