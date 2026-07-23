@@ -136,6 +136,7 @@ test('miller cannot resolve (403)', async () => {
 })
 
 import AccountEntry from './models/AccountEntry'
+import { computeMonthAggregate } from './services/bankStatementAggregate'
 
 async function commitStmt(account: string, opening: number, closing: number, lines: any[]) {
   await BankStatement.create({ orgId, month: '2026-07', accountLabel: account, openingBalance: opening,
@@ -169,4 +170,19 @@ test('month aggregate: transfers excluded from net; handshake sums closings', as
   expect(h.status).toBe(200)
   const org = await Organization.findOne({ slug: orgId }).lean() as any
   expect(org.settings.cashOnHand).toBe(566000)
+})
+
+test('month aggregate: UTC month window has no boundary gap (timezone-independent)', async () => {
+  // One settled receivable at the last instant of July (UTC), one at the first instant of August (UTC).
+  // Both must be counted exactly once — never dropped, never double-counted — regardless of process TZ.
+  await AccountEntry.create({ orgId, type: 'receivable', source: { kind: 'challan', id: new mongoose.Types.ObjectId() },
+    amount: 111, status: 'settled', settledAt: new Date('2026-07-31T23:30:00.000Z') })
+  await AccountEntry.create({ orgId, type: 'receivable', source: { kind: 'challan', id: new mongoose.Types.ObjectId() },
+    amount: 222, status: 'settled', settledAt: new Date('2026-08-01T00:30:00.000Z') })
+
+  const july = await computeMonthAggregate(orgId, '2026-07')
+  expect(july.mflowNet).toBe(111)   // July entry counted, August entry NOT counted
+
+  const august = await computeMonthAggregate(orgId, '2026-08')
+  expect(august.mflowNet).toBe(222) // August entry counted, July entry NOT counted
 })

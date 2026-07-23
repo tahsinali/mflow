@@ -169,7 +169,7 @@ router.post('/handshake', requireAuth, async (req, res) => {
   if (!stmts.length) return res.status(409).json({ error: 'no_statements' })
   const closingSum = Math.round(stmts.reduce((s, x) => s + (Number(x.closingBalance) || 0), 0) * 100) / 100
   const start = new Date(`${month}-01T00:00:00.000Z`)
-  const asOf = new Date(start.getFullYear(), start.getMonth() + 1, 0) // last day of month
+  const asOf = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)) // last day of month at 00:00:00Z
   await Organization.findOneAndUpdate({ slug: res.locals.orgId },
     { $set: { 'settings.cashOnHand': closingSum, 'settings.cashOnHandAsOf': asOf } })
   res.json({ ok: true, cashOnHand: closingSum, asOf: asOf.toISOString() })

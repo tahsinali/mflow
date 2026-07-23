@@ -25,7 +25,7 @@ export async function computeMonthAggregate(orgId: string, month: string) {
 
   // MFlow net (cash basis): settled receivables − settled payables, settledAt within the month.
   const start = new Date(`${month}-01T00:00:00.000Z`)
-  const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)
+  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)) // first instant of next month, UTC
   const settled = await AccountEntry.find({ orgId, status: 'settled', settledAt: { $gte: start, $lt: end } })
     .select('type amount').lean() as any[]
   let arIn = 0, apOut = 0
