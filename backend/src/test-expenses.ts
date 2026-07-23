@@ -250,3 +250,18 @@ test('template config is plant-manager only; money roles read, non-money blocked
   expect((await pm().post('/api/expenses/recurring-templates').send(template())).status).toBe(201)
   expect((await acc().get('/api/expenses/recurring-templates')).body.templates).toHaveLength(1)      // accountant may read
 })
+
+test('monthly-totals sums recorded expenses by category for the requested month only', async () => {
+  const jul1 = await draft(acc(), [line({ amount: 500, expenseDate: '2026-07-10' })])
+  await acc().post(`/api/expenses/${jul1}/submit`)
+  const jul2 = await draft(acc(), [line({ amount: 300, categoryKey: 'fuel', expenseDate: '2026-07-15' })])
+  await acc().post(`/api/expenses/${jul2}/submit`)
+  const jun = await draft(acc(), [line({ amount: 999, expenseDate: '2026-06-10' })])  // other month → excluded
+  await acc().post(`/api/expenses/${jun}/submit`)
+  const r = await acc().get('/api/expenses/monthly-totals?month=2026-07')
+  expect(r.status).toBe(200)
+  expect(r.body.total).toBe(800)
+  expect(r.body.byCategory.find((c: any) => c.categoryKey === 'travel').total).toBe(500)
+  expect(r.body.byCategory.find((c: any) => c.categoryKey === 'fuel').total).toBe(300)
+  expect((await alice().get('/api/expenses/monthly-totals')).status).toBe(403)   // non-money blocked
+})

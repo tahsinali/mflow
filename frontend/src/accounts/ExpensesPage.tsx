@@ -521,6 +521,48 @@ function ExpectedThisMonth({ onRecorded }: { onRecorded: () => void }) {
   )
 }
 
+// Money-out this month by category (recorded expenses), with month nav. The cash-basis-ish "what did
+// we spend" panel; seed for the monthly statement (SP2).
+function MonthlyTotals() {
+  const [month, setMonth] = useState<string>(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7))
+  const [data, setData] = useState<{ total: number; byCategory: { categoryKey: string; categoryLabel: string; total: number }[] } | null>(null)
+  useEffect(() => {
+    apiGet<{ total: number; byCategory: { categoryKey: string; categoryLabel: string; total: number }[] }>(`/expenses/monthly-totals?month=${month}`)
+      .then(setData).catch(() => setData(null))
+  }, [month])
+  const shift = (delta: number) => {
+    const [y, m] = month.split('-').map(Number)
+    const d = new Date(Date.UTC(y, m - 1 + delta, 1))
+    setMonth(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`)
+  }
+  const monthLabel = new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', month: 'long', year: 'numeric' })
+  if (!data) return null
+  return (
+    <>
+      <div className="flex items-center justify-between mt-1">
+        <SectionLabel>Spent · {monthLabel}</SectionLabel>
+        <div className="flex gap-1 -mt-1">
+          <button onClick={() => shift(-1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">‹</button>
+          <button onClick={() => shift(1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">›</button>
+        </div>
+      </div>
+      <div className="bg-white border border-gray-200 rounded-lg p-3 mb-2">
+        <div className="flex justify-between text-sm font-bold mb-2"><span>Total</span><span className="tabular-nums">{rupees(data.total)}</span></div>
+        {data.byCategory.length === 0
+          ? <p className="text-sm text-gray-400">No recorded expenses this month.</p>
+          : <div className="space-y-1">
+              {data.byCategory.map(c => (
+                <div key={c.categoryKey} className="flex justify-between text-sm text-gray-600">
+                  <span className="truncate">{c.categoryLabel}</span>
+                  <span className="tabular-nums">{rupees(c.total)}</span>
+                </div>
+              ))}
+            </div>}
+      </div>
+    </>
+  )
+}
+
 function VerifyQueueView() {
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [loading, setLoading] = useState(true)
@@ -556,6 +598,7 @@ function VerifyQueueView() {
       {!loading && err && <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>}
 
       <ExpectedThisMonth onRecorded={load} />
+      <MonthlyTotals />
 
       {!loading && !err && (
         <>

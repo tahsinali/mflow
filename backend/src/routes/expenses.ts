@@ -134,6 +134,31 @@ router.get('/recurring-templates', requireAuth, async (_req, res) => {
   res.json({ templates: rows.map(serializeTemplate) })
 })
 
+// Money-out this month, grouped by category (recorded expenses only). ?month=YYYY-MM (default: this
+// IST month). Sums each line whose expenseDate falls in the month. The seed for SP2/SP3.
+router.get('/monthly-totals', requireAuth, async (req, res) => {
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : istMonth(new Date())
+  const start = new Date(`${month}-01T00:00:00.000Z`)
+  const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)  // first of next month (UTC)
+  const rows = await Expense.find({ orgId: res.locals.orgId, status: { $in: ['logged', 'verified'] } })
+    .select('lines paymentTiming').lean() as any[]
+  const byKey = new Map<string, { categoryKey: string; categoryLabel: string; total: number }>()
+  let total = 0
+  for (const e of rows) {
+    for (const l of (e.lines ?? [])) {
+      const d = l.expenseDate ? new Date(l.expenseDate) : null
+      if (!d || d < start || d >= end) continue
+      const amt = Number(l.amount) || 0
+      const cur = byKey.get(l.categoryKey) ?? { categoryKey: l.categoryKey, categoryLabel: l.categoryLabel, total: 0 }
+      cur.total += amt; byKey.set(l.categoryKey, cur)
+      total += amt
+    }
+  }
+  const byCategory = [...byKey.values()].sort((a, b) => b.total - a.total)
+  res.json({ month, total: Math.round(total * 100) / 100, byCategory })
+})
+
 // ── reads ────────────────────────────────────────────────────────────────────
 router.get('/mine', requireAuth, async (_req, res) => {
   const rows = await Expense.find({ orgId: res.locals.orgId, loggedBy: res.locals.uid })

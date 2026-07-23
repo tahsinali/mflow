@@ -360,19 +360,40 @@ export default function SystemAdminPage() {
 
         <div>
           <p className="text-xs font-medium text-gray-600">Expense categories</p>
-          <p className="text-xs text-gray-500 mb-1.5">The categories staff pick when filing a claim. Deactivate to hide from new claims without losing history.</p>
+          <p className="text-xs text-gray-500 mb-1.5">Where each is usable (Expenses vs Reimbursements) and its cost type (for profitability). Deactivate to hide from new entries without losing history.</p>
           <div className="space-y-1.5 mb-2">
-            {expenseCategories.map((c, i) => (
-              <div key={c.key || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
-                <span className={`truncate ${c.active ? '' : 'text-gray-400 line-through'}`}>{c.label}</span>
-                <button onClick={() => saveCategories(expenseCategories.map((x, j) => j === i ? { ...x, active: !x.active } : x))}
-                  disabled={savingCategories} className="ml-auto text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40">
-                  {c.active ? 'Deactivate' : 'Activate'}
-                </button>
-                <button onClick={() => saveCategories(expenseCategories.filter((_, j) => j !== i))}
-                  disabled={savingCategories} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
-              </div>
-            ))}
+            {expenseCategories.map((c, i) => {
+              const usable = c.usableFor && c.usableFor.length ? c.usableFor : ['expense', 'reimbursement']
+              const patch = (p: Partial<typeof c>) => saveCategories(expenseCategories.map((x, j) => j === i ? { ...x, ...p } : x))
+              const toggleUse = (k: string) => patch({ usableFor: usable.includes(k) ? usable.filter(u => u !== k) : [...usable, k] })
+              return (
+                <div key={c.key || i} className="border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                  <div className="flex items-center gap-2">
+                    <span className={`truncate ${c.active ? '' : 'text-gray-400 line-through'}`}>{c.label}</span>
+                    <button onClick={() => patch({ active: !c.active })}
+                      disabled={savingCategories} className="ml-auto text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40">
+                      {c.active ? 'Deactivate' : 'Activate'}
+                    </button>
+                    <button onClick={() => saveCategories(expenseCategories.filter((_, j) => j !== i))}
+                      disabled={savingCategories} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                    {[['expense', 'Expense'], ['reimbursement', 'Reimb']].map(([k, lbl]) => (
+                      <button key={k} onClick={() => toggleUse(k)} disabled={savingCategories}
+                        className={`text-xs px-2 py-0.5 rounded-full border disabled:opacity-40 ${usable.includes(k) ? 'bg-blue-50 border-blue-300 text-blue-700' : 'border-gray-200 text-gray-400'}`}>
+                        {lbl}
+                      </button>
+                    ))}
+                    <select value={c.costType ?? 'overhead'} onChange={e => patch({ costType: e.target.value })} disabled={savingCategories}
+                      className="ml-auto text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
+                      <option value="direct">Direct (per-client)</option>
+                      <option value="overhead">Overhead</option>
+                      <option value="excluded">Excluded</option>
+                    </select>
+                  </div>
+                </div>
+              )
+            })}
             {expenseCategories.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
           </div>
           <div className="flex gap-2 items-center">
