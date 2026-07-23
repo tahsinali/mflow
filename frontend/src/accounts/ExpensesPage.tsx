@@ -568,6 +568,7 @@ function VerifyQueueView() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [selected, setSelected] = useState<Expense | null>(null)
+  const [adding, setAdding] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -582,7 +583,10 @@ function VerifyQueueView() {
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
-      <h1 className="text-xl font-bold mb-1">Expenses</h1>
+      <div className="flex items-baseline justify-between">
+        <h1 className="text-xl font-bold mb-1">Expenses</h1>
+        <button onClick={() => setAdding(true)} className="text-sm font-medium text-blue-600 hover:text-blue-800">+ Add an expense</button>
+      </div>
       <p className="text-sm text-gray-500 mb-5">Verify expenses paid from the business account. Logged expenses post a settled cash-out to payables — verify that each was recorded correctly.</p>
 
       {!loading && !err && (
@@ -616,6 +620,7 @@ function VerifyQueueView() {
       )}
 
       {selected && <VerifyDrawer exp={selected} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); load() }} />}
+      {adding && <ExpenseEditor expense={null} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load() }} />}
     </div>
   )
 }

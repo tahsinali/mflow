@@ -384,6 +384,7 @@ function ApprovalQueueView() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [selected, setSelected] = useState<Claim | null>(null)
+  const [adding, setAdding] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -399,7 +400,10 @@ function ApprovalQueueView() {
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
-      <h1 className="text-xl font-bold mb-1">Reimbursements</h1>
+      <div className="flex items-baseline justify-between">
+        <h1 className="text-xl font-bold mb-1">Reimbursements</h1>
+        <button onClick={() => setAdding(true)} className="text-sm font-medium text-blue-600 hover:text-blue-800">+ Add a reimbursement</button>
+      </div>
       <p className="text-sm text-gray-500 mb-5">Approve staff out-of-pocket claims. Approved claims post to payables and appear in Cash Flow.</p>
 
       {!loading && !err && (
@@ -434,6 +438,7 @@ function ApprovalQueueView() {
       )}
 
       {selected && <ApprovalDrawer claim={selected} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); load() }} />}
+      {adding && <ClaimEditor claim={null} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load() }} />}
     </div>
   )
 }
