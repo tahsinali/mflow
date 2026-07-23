@@ -40,6 +40,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     payableAlertEmails: s?.payableAlertEmails ?? [],
     accountingEmail: s?.accountingEmail ?? '',
     expenseCategories: (s?.expenseCategories?.length ? s.expenseCategories : DEFAULT_EXPENSE_CATEGORIES),
+    incomeCategories: (s?.incomeCategories ?? []),
     defaultReceivableTermsDays: s?.defaultReceivableTermsDays ?? 0,
     defaultPayableTermsDays: s?.defaultPayableTermsDays ?? 0,
   })
@@ -116,7 +117,7 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     }
     const seen = new Set<string>()
     const COST_TYPES = ['direct', 'overhead', 'excluded']
-    const cats: { key: string; label: string; active: boolean; usableFor: string[]; costType: string }[] = []
+    const cats: { key: string; label: string; active: boolean; usableFor: string[]; costType: string; isTransfer: boolean }[] = []
     for (const c of body.expenseCategories as any[]) {
       const label = String(c?.label ?? '').trim().slice(0, 80)
       if (!label) return res.status(400).json({ error: 'invalid_categories' })
@@ -129,9 +130,25 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
         ? c.usableFor.filter((u: any) => u === 'expense' || u === 'reimbursement')
         : ['expense']
       const costType = COST_TYPES.includes(c?.costType) ? c.costType : 'overhead'
-      cats.push({ key, label, active: c?.active !== false, usableFor: usableFor.length ? usableFor : ['expense'], costType })
+      const isTransfer = c?.isTransfer === true
+      cats.push({ key, label, active: c?.active !== false, usableFor: usableFor.length ? usableFor : ['expense'], costType, isTransfer })
     }
     set['settings.expenseCategories'] = cats
+  }
+  if (body.incomeCategories !== undefined) {
+    if (!Array.isArray(body.incomeCategories) || body.incomeCategories.length > 100) return res.status(400).json({ error: 'invalid_categories' })
+    const seenIncome = new Set<string>()
+    const slugIncome = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+    const incomeCats: { key: string; label: string; active: boolean; isTransfer: boolean }[] = []
+    for (const c of body.incomeCategories as any[]) {
+      const label = String(c?.label ?? '').trim().slice(0, 80)
+      if (!label) return res.status(400).json({ error: 'invalid_categories' })
+      const key = slugIncome(String(c?.key ?? '')) || slugIncome(label)
+      if (!key || seenIncome.has(key)) return res.status(400).json({ error: 'invalid_categories' })
+      seenIncome.add(key)
+      incomeCats.push({ key, label, active: c?.active !== false, isTransfer: c?.isTransfer === true })
+    }
+    set['settings.incomeCategories'] = incomeCats
   }
   for (const [key, field] of [['defaultReceivableTermsDays', 'settings.defaultReceivableTermsDays'], ['defaultPayableTermsDays', 'settings.defaultPayableTermsDays']] as const) {
     if (body[key] !== undefined) {

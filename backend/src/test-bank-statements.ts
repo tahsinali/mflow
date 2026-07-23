@@ -189,6 +189,21 @@ test('month aggregate: UTC month window has no boundary gap (timezone-independen
 
 import { buildSummaryCsv, buildLedgerCsv } from './services/bankStatementExport'
 
+test('admin persists incomeCategories + expense isTransfer; accountant blocked', async () => {
+  const ok = await pm().patch('/api/admin/scheduling-config').send({
+    incomeCategories: [{ label: 'Client receipts', active: true, isTransfer: false }, { label: 'Inter-account transfer', isTransfer: true }],
+    expenseCategories: [{ key: 'rent', label: 'Rent', usableFor: ['expense'], costType: 'overhead', isTransfer: false },
+      { key: 'xfer', label: 'Inter-account transfer', usableFor: ['expense'], costType: 'excluded', isTransfer: true }],
+  })
+  expect(ok.status).toBe(200)
+  const org = await Organization.findOne({ slug: orgId }).lean() as any
+  expect(org.settings.incomeCategories.find((c: any) => c.key === 'inter_account_transfer').isTransfer).toBe(true)
+  expect(org.settings.expenseCategories.find((c: any) => c.key === 'xfer').isTransfer).toBe(true)
+
+  const denied = await acc().patch('/api/admin/scheduling-config').send({ incomeCategories: [] })
+  expect(denied.status).toBe(403)
+})
+
 test('CSV exports carry category summary + ledger rows', () => {
   const agg = { month: '2026-07',
     accounts: [{ accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 466000 }],
