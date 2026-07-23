@@ -60,8 +60,9 @@ const EVENT_LABEL: Record<string, string> = {
 
 export default function ExpensesPage() {
   const { user } = useAuth()
-  const isPM = (user?.roles ?? []).includes('plant_manager')
-  return isPM ? <VerifyQueueView /> : <MyExpensesView />
+  // Money roles (plant_manager + accountant) get the verify queue + recurring "expected this month".
+  const isMoney = (user?.roles ?? []).some(r => MONEY_ROLES.includes(r))
+  return isMoney ? <VerifyQueueView /> : <MyExpensesView />
 }
 
 function StatusPill({ status }: { status: Status }) {
@@ -467,6 +468,59 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
 // ─────────────────────────────────────────────────────────────────────────────
 // Plant-manager view — verification queue + history
 // ─────────────────────────────────────────────────────────────────────────────
+// Recurring "expected this month" drafts — pre-filled, editable amount + Record (money roles).
+function ExpectedThisMonth({ onRecorded }: { onRecorded: () => void }) {
+  const [drafts, setDrafts] = useState<Expense[]>([])
+  const [amounts, setAmounts] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const r = await apiGet<{ expenses: Expense[] }>('/expenses/expected')
+      setDrafts(r.expenses)
+      setAmounts(Object.fromEntries(r.expenses.map(d => [d._id, String(d.total)])))
+    } catch { /* money-role-only; ignore for others */ }
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  if (drafts.length === 0) return null
+
+  const record = async (d: Expense) => {
+    setBusy(d._id)
+    try {
+      await apiPost(`/expenses/${d._id}/record`, { amount: Number(amounts[d._id]) })
+      await load(); onRecorded()
+    } catch (e) { alert(apiErrorMessage(e)) } finally { setBusy(null) }
+  }
+
+  return (
+    <>
+      <SectionLabel>Expected this month</SectionLabel>
+      <div className="space-y-2 mb-2">
+        {drafts.map(d => {
+          const line = d.lines[0]
+          const overdue = line?.expenseDate ? new Date(line.expenseDate) < new Date() : false
+          return (
+            <div key={d._id} className="bg-white border border-gray-200 rounded-lg p-3 flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium truncate">{d.purpose || line?.categoryLabel || 'Recurring'}</div>
+                <div className="text-xs text-gray-400">
+                  {line?.categoryLabel} · {fmtDate(line?.expenseDate)}{d.paymentTiming === 'due' ? ' · bill' : ''}
+                  {overdue ? ' · unconfirmed' : ''}
+                </div>
+              </div>
+              <input type="number" min={0} value={amounts[d._id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [d._id]: e.target.value }))}
+                className="w-28 border border-gray-200 rounded-lg px-2 py-1.5 text-sm tabular-nums text-right" />
+              <button onClick={() => record(d)} disabled={busy === d._id}
+                className="bg-indigo-600 text-white rounded-lg px-3 py-1.5 text-sm font-semibold disabled:opacity-50 whitespace-nowrap">Record</button>
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
 function VerifyQueueView() {
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [loading, setLoading] = useState(true)
@@ -500,6 +554,8 @@ function VerifyQueueView() {
 
       {loading && <div className="text-sm text-gray-400">Loading…</div>}
       {!loading && err && <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>}
+
+      <ExpectedThisMonth onRecorded={load} />
 
       {!loading && !err && (
         <>

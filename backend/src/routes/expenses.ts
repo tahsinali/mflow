@@ -7,6 +7,8 @@ import { pickPhotos } from '../services/compliance'
 import { upsertSettledCashOutForExpense, upsertPayableForExpense, settleEntryForSource, cancelEntryForSource } from '../services/accountEntries'
 import { notifyExpenseEvent } from '../services/expenseNotify'
 import { DEFAULT_EXPENSE_CATEGORIES, usableForKind } from './reimbursements'
+import RecurringExpense from '../models/RecurringExpense'
+import { ensureMonthlyDrafts, istMonth } from '../services/recurringExpenses'
 
 // Business expenses — cash already spent from the business account when the team received or
 // shipped goods (courier, porter, transport, packing labour). Supervisors + managers LOG them (a photo
@@ -108,10 +110,28 @@ function serialize(e: any) {
   }
 }
 
+const serializeTemplate = (t: any) => ({
+  _id: t._id, label: t.label, categoryKey: t.categoryKey, defaultAmount: t.defaultAmount,
+  dayOfMonth: t.dayOfMonth, defaultTiming: t.defaultTiming, active: t.active,
+})
+
 // ── categories (shared with reimbursements) ──────────────────────────────────
 router.get('/categories', requireAuth, async (_req, res) => {
   const cats = await orgCategories(res.locals.orgId)
   res.json({ categories: cats.filter(c => c.active !== false).map(c => ({ key: c.key, label: c.label })) })
+})
+
+// ── recurring: "expected this month" drafts + template list (static paths BEFORE /:id) ────────────
+router.get('/expected', requireAuth, async (req, res) => {
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : istMonth(new Date())
+  const drafts = await ensureMonthlyDrafts(res.locals.orgId, month)
+  res.json({ month, expenses: drafts.map(serialize) })
+})
+router.get('/recurring-templates', requireAuth, async (_req, res) => {
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  const rows = await RecurringExpense.find({ orgId: res.locals.orgId }).sort({ label: 1 }).lean()
+  res.json({ templates: rows.map(serializeTemplate) })
 })
 
 // ── reads ────────────────────────────────────────────────────────────────────
@@ -322,6 +342,87 @@ router.post('/:id/reject', requireAuth, async (req, res) => {
   await cancelEntryForSource(res.locals.orgId, 'expense', updated._id)
   notifyExpenseEvent(res.locals.orgId, updated.toObject() as any, 'rejected').catch(() => {})
   res.json({ ok: true, expense: serialize(updated.toObject()) })
+})
+
+// Record an "expected" recurring draft with the (possibly edited) amount + timing → posts the ledger,
+// verified at entry (money role). paymentTiming defaults to the draft's; money roles may switch it.
+router.post('/:id/record', requireAuth, async (req, res) => {
+  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  const exp = await Expense.findOne({ _id: req.params.id, orgId: res.locals.orgId, source: 'recurring', status: 'draft' })
+  if (!exp) return res.status(409).json({ error: 'not_recordable' })
+  const amount = Number(req.body?.amount)
+  if (!Number.isFinite(amount) || amount < 0) return res.status(400).json({ error: 'invalid_amount' })
+  const amt = Math.round(amount * 100) / 100
+  const t = req.body?.paymentTiming ? timing(req.body, res)
+    : { paymentTiming: exp.get('paymentTiming') as 'paid' | 'due', dueDate: exp.get('dueDate') as Date | null }
+  const now = new Date()
+  const updated = await Expense.findOneAndUpdate(
+    { _id: exp._id, status: 'draft' },
+    {
+      $set: {
+        status: 'verified', total: amt, 'lines.0.amount': amt,
+        paymentTiming: t.paymentTiming, dueDate: t.dueDate,
+        decidedBy: res.locals.uid, decidedByName: res.locals.displayName || '', decidedAt: now,
+      },
+      $push: { history: { $each: [
+        { event: 'logged', by: res.locals.uid, byName: res.locals.displayName || '', at: now },
+        { event: 'verified', by: res.locals.uid, byName: res.locals.displayName || '', at: now },
+      ] } },
+    },
+    { new: true },
+  )
+  if (!updated) return res.status(409).json({ error: 'not_recordable' })
+  if (updated.get('paymentTiming') === 'due') {
+    await upsertPayableForExpense(res.locals.orgId, {
+      _id: updated._id, payee: updated.get('payee'), total: updated.get('total'),
+      dueDate: updated.get('dueDate'), issuedAt: updated.get('createdAt'),
+    })
+  } else {
+    await upsertSettledCashOutForExpense(res.locals.orgId, {
+      _id: updated._id, payee: updated.get('payee'), loggedByName: updated.get('loggedByName'),
+      total: updated.get('total'), loggedAt: updated.get('createdAt'),
+    })
+  }
+  res.json({ ok: true, expense: serialize(updated.toObject()) })
+})
+
+// ── recurring templates (config: plant_manager only to edit; money roles may list) ────────────────
+const canConfig = (res: Response) => hasRole(res, 'plant_manager')
+function templateBody(body: any) {
+  const label = typeof body?.label === 'string' ? body.label.trim().slice(0, 120) : ''
+  const categoryKey = typeof body?.categoryKey === 'string' ? body.categoryKey.trim() : ''
+  const defaultAmount = Number(body?.defaultAmount)
+  const dayOfMonth = Number(body?.dayOfMonth)
+  const defaultTiming: 'paid' | 'due' = body?.defaultTiming === 'due' ? 'due' : 'paid'
+  if (!label || !categoryKey) throw new Error('missing_fields')
+  if (!Number.isFinite(defaultAmount) || defaultAmount < 0) throw new Error('invalid_amount')
+  if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 28) throw new Error('invalid_day')
+  return { label, categoryKey, defaultAmount: Math.round(defaultAmount * 100) / 100, dayOfMonth, defaultTiming }
+}
+router.post('/recurring-templates', requireAuth, async (req, res) => {
+  if (!canConfig(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const t = await RecurringExpense.create({ orgId: res.locals.orgId, ...templateBody(req.body), active: true, createdBy: res.locals.uid })
+    res.status(201).json({ ok: true, template: serializeTemplate(t.toObject()) })
+  } catch (e: any) { res.status(400).json({ error: e.message === 'missing_fields' || e.message?.startsWith('invalid') ? e.message : 'create_failed' }) }
+})
+router.patch('/recurring-templates/:id', requireAuth, async (req, res) => {
+  if (!canConfig(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  try {
+    const set: any = { ...templateBody(req.body) }
+    if (typeof req.body?.active === 'boolean') set.active = req.body.active
+    const t = await RecurringExpense.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId }, { $set: set }, { new: true })
+    if (!t) return res.status(404).json({ error: 'not_found' })
+    res.json({ ok: true, template: serializeTemplate(t.toObject()) })
+  } catch (e: any) { res.status(400).json({ error: e.message === 'missing_fields' || e.message?.startsWith('invalid') ? e.message : 'update_failed' }) }
+})
+router.delete('/recurring-templates/:id', requireAuth, async (req, res) => {
+  if (!canConfig(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  await RecurringExpense.deleteOne({ _id: req.params.id, orgId: res.locals.orgId })
+  res.json({ ok: true })
 })
 
 export default router

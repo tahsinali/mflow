@@ -384,6 +384,8 @@ export default function SystemAdminPage() {
               className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
           </div>
         </div>
+
+        <RecurringTemplatesManager />
       </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">
@@ -412,6 +414,76 @@ export default function SystemAdminPage() {
             className="ml-auto bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add / update</button>
         </div>
       </div>
+    </div>
+  )
+}
+
+type Template = { _id: string; label: string; categoryKey: string; defaultAmount: number; dayOfMonth: number; defaultTiming: 'paid' | 'due'; active: boolean }
+
+// Recurring-expense templates (rent/salaries/utilities). Plant-manager config; each emits a monthly
+// editable "expected" draft on the Expenses page.
+function RecurringTemplatesManager() {
+  const [templates, setTemplates] = useState<Template[]>([])
+  const [cats, setCats] = useState<{ key: string; label: string }[]>([])
+  const [form, setForm] = useState({ label: '', categoryKey: '', defaultAmount: '', dayOfMonth: '1', defaultTiming: 'paid' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = async () => {
+    try {
+      setTemplates((await apiGet<{ templates: Template[] }>('/expenses/recurring-templates')).templates)
+      setCats((await apiGet<{ categories: { key: string; label: string }[] }>('/expenses/categories')).categories)
+    } catch { /* money-role only */ }
+  }
+  useEffect(() => { load() }, [])
+
+  const add = async () => {
+    setErr(null); setBusy(true)
+    try {
+      await apiPost('/expenses/recurring-templates', {
+        label: form.label.trim(), categoryKey: form.categoryKey,
+        defaultAmount: Number(form.defaultAmount), dayOfMonth: Number(form.dayOfMonth), defaultTiming: form.defaultTiming,
+      })
+      setForm({ label: '', categoryKey: '', defaultAmount: '', dayOfMonth: '1', defaultTiming: 'paid' })
+      await load()
+    } catch { setErr('Could not add — check the fields.') } finally { setBusy(false) }
+  }
+  const toggle = async (t: Template) => { await apiPatch(`/expenses/recurring-templates/${t._id}`, { ...t, active: !t.active }); await load() }
+  const del = async (t: Template) => { await apiDelete(`/expenses/recurring-templates/${t._id}`); await load() }
+
+  return (
+    <div className="border-t border-gray-100 pt-4">
+      <p className="text-xs font-medium text-gray-600">Recurring expenses</p>
+      <p className="text-xs text-gray-500 mb-1.5">Rent, salaries, utilities. Each month a pre-filled, editable "expected" draft appears on the Expenses page — confirm the amount to record it.</p>
+      <div className="space-y-1.5 mb-2">
+        {templates.map(t => (
+          <div key={t._id} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+            <span className={`truncate ${t.active ? '' : 'text-gray-400 line-through'}`}>{t.label}</span>
+            <span className="text-xs text-gray-400 whitespace-nowrap">₹{t.defaultAmount.toLocaleString('en-IN')} · day {t.dayOfMonth} · {t.defaultTiming === 'due' ? 'bill' : 'paid'}</span>
+            <button onClick={() => toggle(t)} className="ml-auto text-xs text-gray-500 hover:text-gray-800">{t.active ? 'Deactivate' : 'Activate'}</button>
+            <button onClick={() => del(t)} className="text-gray-400 hover:text-red-600">✕</button>
+          </div>
+        ))}
+        {templates.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+      </div>
+      {err && <p className="text-xs text-red-600 mb-1">{err}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <input placeholder="Label e.g. Office rent" value={form.label} onChange={e => setForm(f => ({ ...f, label: e.target.value }))} className="col-span-2 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+        <select value={form.categoryKey} onChange={e => setForm(f => ({ ...f, categoryKey: e.target.value }))} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+          <option value="">— category —</option>
+          {cats.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+        </select>
+        <input type="number" placeholder="Amount ₹" value={form.defaultAmount} onChange={e => setForm(f => ({ ...f, defaultAmount: e.target.value }))} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm" />
+        <select value={form.dayOfMonth} onChange={e => setForm(f => ({ ...f, dayOfMonth: e.target.value }))} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+          {Array.from({ length: 28 }, (_, i) => i + 1).map(d => <option key={d} value={d}>Day {d}</option>)}
+        </select>
+        <select value={form.defaultTiming} onChange={e => setForm(f => ({ ...f, defaultTiming: e.target.value }))} className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+          <option value="paid">Already paid</option>
+          <option value="due">Owed (bill)</option>
+        </select>
+      </div>
+      <button onClick={add} disabled={busy || !form.label.trim() || !form.categoryKey || !form.defaultAmount}
+        className="mt-2 bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add recurring</button>
     </div>
   )
 }

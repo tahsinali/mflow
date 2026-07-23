@@ -206,3 +206,46 @@ test('cannot mark-paid a plain paid expense (no owed payable to settle)', async 
   await acc().post(`/api/expenses/${id}/submit`)
   expect((await acc().post(`/api/expenses/${id}/mark-paid`)).status).toBe(409)
 })
+
+// ── recurring templates → editable "expected" monthly drafts ───────────────────
+
+const template = (o: Record<string, unknown> = {}) => ({ label: 'Office rent', categoryKey: 'travel', defaultAmount: 50000, dayOfMonth: 1, defaultTiming: 'paid', ...o })
+
+test('a recurring template emits exactly one editable expected draft per month (idempotent)', async () => {
+  expect((await pm().post('/api/expenses/recurring-templates').send(template({ defaultTiming: 'due' }))).status).toBe(201)
+  const first = await acc().get('/api/expenses/expected')
+  expect(first.status).toBe(200)
+  expect(first.body.expenses).toHaveLength(1)
+  expect(first.body.expenses[0].total).toBe(50000)          // prefilled from defaultAmount
+  expect(first.body.expenses[0].source).toBe('recurring')
+  expect(first.body.expenses[0].status).toBe('draft')
+  expect((await acc().get('/api/expenses/expected')).body.expenses).toHaveLength(1)  // no duplicate on re-read
+})
+
+test('recording an expected draft with an edited amount posts a settled cash-out + verifies + drops out', async () => {
+  await pm().post('/api/expenses/recurring-templates').send(template())
+  const exp = (await acc().get('/api/expenses/expected')).body.expenses[0]
+  const rec = await acc().post(`/api/expenses/${exp._id}/record`).send({ amount: 48000 })
+  expect(rec.status).toBe(200)
+  expect(rec.body.expense.status).toBe('verified')
+  expect(rec.body.expense.total).toBe(48000)                // edited amount wins
+  const entry = await AccountEntry.findOne({ orgId, 'source.kind': 'expense', 'source.id': exp._id })
+  expect(entry?.get('status')).toBe('settled')              // paid timing → settled cash-out
+  expect((await acc().get('/api/expenses/expected')).body.expenses).toHaveLength(0)  // recorded → no longer expected
+})
+
+test('recording a due-timing recurring draft posts an OPEN payable', async () => {
+  await pm().post('/api/expenses/recurring-templates').send(template({ defaultTiming: 'due', dayOfMonth: 5 }))
+  const exp = (await acc().get('/api/expenses/expected')).body.expenses[0]
+  await acc().post(`/api/expenses/${exp._id}/record`).send({ amount: 50000 })
+  const entry = await AccountEntry.findOne({ orgId, 'source.kind': 'expense', 'source.id': exp._id })
+  expect(entry?.get('type')).toBe('payable')
+  expect(entry?.get('status')).toBe('open')
+})
+
+test('template config is plant-manager only; money roles read, non-money blocked', async () => {
+  expect((await acc().post('/api/expenses/recurring-templates').send(template())).status).toBe(403)  // accountant can't config
+  expect((await alice().get('/api/expenses/expected')).status).toBe(403)                             // supervisor not a money role
+  expect((await pm().post('/api/expenses/recurring-templates').send(template())).status).toBe(201)
+  expect((await acc().get('/api/expenses/recurring-templates')).body.templates).toHaveLength(1)      // accountant may read
+})

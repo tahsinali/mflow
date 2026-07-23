@@ -40,3 +40,14 @@ test('settled expenses logged after the anchor decrement the current balance and
   expect(cf.currentBalance).toBe(800)                                   // 1000 − 200
   expect(cf.weeks[0]).toMatchObject({ in: 300, out: 0, net: 300, running: 1100 }) // 800 + 300
 })
+
+test('expected recurring drafts seed the projection as upcoming outflows (overdue if past)', () => {
+  const cf = buildCashflow([], { balance: 1000, asOf: NOW }, NOW, 3, [
+    { amount: 500, date: new Date('2026-07-18') }, // week 0 out
+    { amount: 200, date: new Date('2026-07-23') }, // week 1 out
+    { amount: 90,  date: new Date('2026-07-09') }, // before window → overdue out
+  ])
+  expect(cf.overdue.out).toBe(90)
+  expect(cf.weeks[0]).toMatchObject({ out: 500, net: -500, running: 500 })   // 1000 − 500
+  expect(cf.weeks[1]).toMatchObject({ out: 200, net: -200, running: 300 })   // 500 − 200
+})

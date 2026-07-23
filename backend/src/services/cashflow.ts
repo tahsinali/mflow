@@ -32,7 +32,15 @@ export interface CashflowResult {
   totals: { arOutstanding: number; apDue: number }
 }
 
-export function buildCashflow(entries: FlowEntry[], opening: { balance: number; asOf: Date }, now: Date, weeks: number): CashflowResult {
+// `expected` are recurring "expected this month" drafts not yet recorded — real upcoming outflows that
+// seed the projection (bucketed by their expected date), but post nothing to the ledger yet.
+export function buildCashflow(
+  entries: FlowEntry[],
+  opening: { balance: number; asOf: Date },
+  now: Date,
+  weeks: number,
+  expected: { amount: number; date: Date }[] = [],
+): CashflowResult {
   const weekStart = startOfIstWeek(now)
   const bounds: number[] = []
   for (let i = 0; i <= weeks; i++) bounds.push(weekStart.getTime() + i * 7 * DAY)
@@ -64,6 +72,17 @@ export function buildCashflow(entries: FlowEntry[], opening: { balance: number; 
         if (e.type === 'receivable') wk[i].in += e.amount; else wk[i].out += e.amount
         break
       }
+    }
+  }
+
+  // Expected recurring drafts → projected outflows, bucketed by expected date (overdue if already past).
+  for (const x of expected) {
+    const amt = Number(x.amount) || 0
+    if (amt <= 0 || !x.date) continue
+    const t = x.date.getTime()
+    if (t < bounds[0]) { overdue.out += amt; continue }
+    for (let i = 0; i < weeks; i++) {
+      if (t >= bounds[i] && t < bounds[i + 1]) { wk[i].out += amt; break }
     }
   }
 

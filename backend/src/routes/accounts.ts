@@ -7,6 +7,7 @@ import { buildCashflow, type FlowEntry } from '../services/cashflow'
 import { settleEntry, unsettleEntry } from '../services/accountEntries'
 import { financeSweep, financeSweepAllOrgs } from '../services/financeDigest'
 import { dueReminderSweep, dueReminderSweepAllOrgs } from '../services/dueReminders'
+import { expectedDraftOutflows, istMonth } from '../services/recurringExpenses'
 
 // Operational AR/AP read + settle surface. Pure ₹ → money roles (plant_manager or accountant).
 const router = Router()
@@ -35,7 +36,12 @@ router.get('/cashflow', requireAuth, async (req, res) => {
       dueDate: e.dueDate ? new Date(e.dueDate) : null,
       sourceKind: e.source?.kind, settledAt: e.settledAt ? new Date(e.settledAt) : null,
     }))
-    res.json(buildCashflow(flow, { balance: s.cashOnHand ?? 0, asOf }, new Date(), weeks))
+    // Recurring "expected" drafts for the current + next IST month seed the projection as upcoming out.
+    const now = new Date()
+    const thisM = istMonth(now)
+    const nextM = istMonth(new Date(now.getTime() + 31 * 24 * 60 * 60 * 1000))
+    const expected = await expectedDraftOutflows(orgId, [...new Set([thisM, nextM])])
+    res.json(buildCashflow(flow, { balance: s.cashOnHand ?? 0, asOf }, now, weeks, expected))
   } catch (err) {
     console.error('[cashflow]', err); res.status(400).json({ error: 'cashflow_failed' })
   }
