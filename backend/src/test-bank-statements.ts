@@ -99,6 +99,13 @@ test('BankStatement persists embedded lines + unique on (org,month,account)', as
 })
 
 test('resolve caches parse + pre-applies mappings; commit writes from cache (tamper-proof)', async () => {
+  // Both tags used below must be registered categories — commit now validates categoryKey against the org's chart.
+  await Organization.updateOne({ slug: orgId }, {
+    $set: {
+      'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
+      'settings.expenseCategories': [{ key: 'rent', label: 'Rent', active: true, isTransfer: false }],
+    },
+  })
   // A remembered mapping should pre-tag the ACME line on resolve.
   await CounterpartyMapping.updateOne({ orgId, counterpartyKey: 'acme foods', direction: 'in' },
     { $set: { categoryKey: 'client_receipts', categoryLabel: 'Client receipts', updatedBy: 'pm' } }, { upsert: true })
@@ -245,4 +252,41 @@ test('CSV exports carry category summary + ledger rows', () => {
   ] }] as any)
   expect(lc.split('\n')[0]).toContain('Date,Account,Description')
   expect(lc).toContain('Acme Foods')
+})
+
+test('buildLedgerCsv neutralizes a formula-injection payload (CSV formula-injection guard)', () => {
+  // An AI-parsed counterparty that is itself a spreadsheet formula must never reach Excel/Sheets
+  // as a live formula — a leading apostrophe (OWASP CSV-injection defense) neutralizes it.
+  const lc = buildLedgerCsv([{ accountLabel: 'HDFC', lines: [
+    { date: new Date('2026-07-05'), description: 'x', counterparty: '=HYPERLINK("http://evil","x")',
+      direction: 'in', amount: 100, categoryLabel: 'Misc', isTransfer: false },
+  ] }] as any)
+  expect(lc).toContain('"\'=HYPERLINK') // apostrophe-prefixed, then quote-escaped (cell contains , and ")
+  expect(lc).not.toContain('"=HYPERLINK') // never emitted with a live leading '='
+})
+
+test('commit rejects an unknown categoryKey as untagged (not stored, not learned)', async () => {
+  // Only 'client_receipts' is a registered category — 'not_a_real_category' is not.
+  await Organization.updateOne({ slug: orgId }, {
+    $set: { 'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }] },
+  })
+  const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  expect(r.status).toBe(200)
+
+  const c = await acc().post('/api/bank-statements/commit').send({
+    fileHash: r.body.fileHash, month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 466000,
+    lines: [{ index: 0, categoryKey: 'client_receipts' }, { index: 1, categoryKey: 'not_a_real_category' }],
+  })
+  expect(c.status).toBe(200)
+  const stmt = await BankStatement.findOne({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any
+  const rentLine = stmt.lines.find((l: any) => l.counterparty === 'Landlord')
+  expect(rentLine.categoryKey).toBeNull()
+  expect(rentLine.categoryLabel).toBeNull()
+  expect(rentLine.isTransfer).toBe(false)
+  // The bogus tag must not be learned into CounterpartyMapping for the Landlord/out pair.
+  const learned = await CounterpartyMapping.findOne({ orgId, counterpartyKey: 'landlord', direction: 'out' }).lean()
+  expect(learned).toBeNull()
+  // The valid tag on the other line is unaffected.
+  const acmeLine = stmt.lines.find((l: any) => l.counterparty === 'Acme Foods')
+  expect(acmeLine.categoryKey).toBe('client_receipts')
 })

@@ -71,8 +71,10 @@ router.post('/commit', requireAuth, async (req, res) => {
     }
     // Build lines from CACHE; only the category comes from the body.
     const lines = (cached.parsedLines as any[]).map((p, index) => {
-      const categoryKey = tagByIndex.get(index) ?? null
-      const cat = categoryKey ? cats.get(categoryKey) : undefined
+      const rawKey = tagByIndex.get(index) ?? null
+      const cat = rawKey ? cats.get(rawKey) : undefined
+      // An unrecognized categoryKey is treated as untagged — never stored or learned.
+      const categoryKey = cat ? rawKey : null
       return {
         date: p.date ? new Date(p.date) : null, description: p.description ?? '',
         counterparty: p.counterparty ?? null, direction: p.direction, amount: p.amount,
@@ -176,8 +178,10 @@ router.patch('/:id/lines', requireAuth, async (req, res) => {
     }
     const lines = (s.get('lines') as any[]).map((l, index) => {
       if (!tagByIndex.has(index)) return l
-      const categoryKey = tagByIndex.get(index)!
-      const cat = cats.get(categoryKey)
+      const rawKey = tagByIndex.get(index)!
+      const cat = cats.get(rawKey)
+      // An unrecognized categoryKey is treated as untagged — never stored or learned.
+      const categoryKey = cat ? rawKey : null
       return { ...(l.toObject ? l.toObject() : l), categoryKey, categoryLabel: cat?.label ?? null, isTransfer: cat?.isTransfer ?? false }
     })
     const totalsByCategory: any = { in: {}, out: {} }
