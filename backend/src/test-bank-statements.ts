@@ -2,6 +2,7 @@ import { test, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
 import Organization from './models/Organization'
 import { as, makeOrg } from './test/http'
+import { normalizeParsedStatement } from './services/bankStatementParse'
 
 let orgId: string
 const pm = () => as({ uid: 'pm', roles: ['plant_manager'], orgId, displayName: 'Boss' })
@@ -33,4 +34,23 @@ test('Organization accepts incomeCategories + expense isTransfer', async () => {
   // Income category subdocs must not carry an implicit _id (schema declared with { _id: false }).
   expect(receipts._id).toBeUndefined()
   expect(other._id).toBeUndefined()
+})
+
+test('normalizeParsedStatement shapes and cleans raw Claude output', () => {
+  const out = normalizeParsedStatement({
+    month: ' 2026-07 ', accountLabel: 'HDFC Current',
+    openingBalance: '1000', closingBalance: 2500,
+    lines: [
+      { date: '2026-07-05', description: 'NEFT ACME', counterparty: ' Acme Foods ', direction: 'in', amount: '420000', suggestedCategory: 'Client receipts' },
+      { date: '2026-07-07', description: 'RENT', counterparty: 'Landlord', direction: 'DEBIT', amount: 45000 }, // bad direction
+      { description: 'no amount', direction: 'out' },                                                            // dropped
+      { date: '2026-07-09', description: 'x', direction: 'out', amount: -22000 },                                // abs()
+    ],
+  })
+  expect(out.month).toBe('2026-07')
+  expect(out.openingBalance).toBe(1000)
+  expect(out.lines).toHaveLength(3)
+  expect(out.lines[0].counterparty).toBe('Acme Foods')
+  expect(out.lines[1].direction).toBe('out') // DEBIT → out
+  expect(out.lines[2].amount).toBe(22000)    // abs
 })
