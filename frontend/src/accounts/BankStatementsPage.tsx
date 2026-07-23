@@ -1,3 +1,450 @@
+import { useCallback, useEffect, useState } from 'react'
+import { apiGet, apiGetBlob, apiErrorMessage } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+import { uploadBankStatementFile } from '../photos/uploadPhoto'
+import {
+  resolveStatement, commitStatement, fetchMonthAggregate, runHandshake, exportUrl,
+  type ResolveResult, type ResolvedLine, type MonthAggregate,
+} from './bankStatementApi'
+
+// Monthly bank statement → upload/parse → tag each line against the org's income/expense category
+// chart → commit → month view with the MFlow-vs-bank sanity check → optional cash-on-hand handshake
+// + CSV/PDF exports. Money-gated like the rest of accounts/* (plant_manager + accountant only) — the
+// backend enforces this via hasMoneyAccess on every /bank-statements route; this page mirrors that
+// client-side so the wrong role sees a plain message instead of a flash of 403s.
+
+const MONEY_ROLES = ['plant_manager', 'accountant']
+const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
+const fmtDate = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit' }) : '—'
+const currentMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
+
+interface Category { key: string; label: string; active?: boolean; isTransfer?: boolean }
+
+async function toBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const rd = new FileReader()
+    rd.onload = () => resolve(String(rd.result).split(',')[1] ?? '')
+    rd.onerror = () => reject(new Error('file_read_failed'))
+    rd.readAsDataURL(file)
+  })
+}
+
 export default function BankStatementsPage() {
-  return <div className="p-4"><h1 className="text-xl font-semibold">Bank Statements</h1></div>
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
+  const isMoney = (user?.roles ?? []).some(r => MONEY_ROLES.includes(r))
+
+  const [expenseCats, setExpenseCats] = useState<Category[]>([])
+  const [incomeCats, setIncomeCats] = useState<Category[]>([])
+  const [catsErr, setCatsErr] = useState(false)
+  const [priorLabels, setPriorLabels] = useState<string[]>([])
+  const [viewMonth, setViewMonth] = useState(currentMonth())
+  const [refreshKey, setRefreshKey] = useState(0)
+
+  useEffect(() => {
+    if (!isMoney) return
+    apiGet<{ expenseCategories?: Category[]; incomeCategories?: Category[] }>('/admin/scheduling-config')
+      .then(r => {
+        setExpenseCats((r.expenseCategories ?? []).filter(c => c.active !== false))
+        setIncomeCats((r.incomeCategories ?? []).filter(c => c.active !== false))
+      })
+      .catch(() => setCatsErr(true))
+  }, [isMoney])
+
+  if (!isMoney) {
+    return (
+      <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto">
+        <h1 className="font-semibold text-gray-900">Bank Statements</h1>
+        <p className="mt-3 text-sm text-red-600">Bank Statements are visible to the plant manager and accountant only.</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-4 max-w-4xl mx-auto space-y-4">
+      <div>
+        <h1 className="font-semibold text-gray-900 text-xl">Bank Statements</h1>
+        <p className="text-sm text-gray-500 mt-0.5">
+          Upload a monthly statement, tag each line against the category chart, then reconcile against MFlow's own books.
+        </p>
+      </div>
+      {catsErr && (
+        <p className="text-xs text-amber-600">
+          Could not load the category list — lines can still be committed untagged and tagged later.
+        </p>
+      )}
+
+      <UploadReview
+        orgId={orgId}
+        expenseCats={expenseCats}
+        incomeCats={incomeCats}
+        priorLabels={priorLabels}
+        onCommitted={(month, accountLabel) => {
+          setPriorLabels(p => (p.includes(accountLabel) ? p : [...p, accountLabel]))
+          setViewMonth(month)
+          setRefreshKey(k => k + 1)
+        }}
+      />
+
+      <MonthView
+        month={viewMonth}
+        onMonthChange={setViewMonth}
+        refreshKey={refreshKey}
+        onAccounts={labels => setPriorLabels(p => Array.from(new Set([...p, ...labels])))}
+      />
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Region 1 + 2: upload → resolve/parse → review + tag → commit
+// ─────────────────────────────────────────────────────────────────────────────
+function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted }: {
+  orgId: string; expenseCats: Category[]; incomeCats: Category[]; priorLabels: string[]
+  onCommitted: (month: string, accountLabel: string) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [resolved, setResolved] = useState<ResolveResult | null>(null)
+  const [month, setMonth] = useState('')
+  const [accountLabel, setAccountLabel] = useState('')
+  const [lines, setLines] = useState<ResolvedLine[]>([])
+  const [committing, setCommitting] = useState(false)
+  const [commitMsg, setCommitMsg] = useState('')
+
+  const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
+
+  async function onFile(f: File | null) {
+    if (!f) return
+    setBusy(true); setErr(''); setCommitMsg(''); setResolved(null); setLines([])
+    try {
+      const [fileUrl, dataBase64] = await Promise.all([
+        uploadBankStatementFile(f, orgId),
+        toBase64(f),
+      ])
+      const r = await resolveStatement(dataBase64, f.type || 'text/csv', fileUrl)
+      setResolved(r)
+      setMonth(r.month ?? '')
+      setAccountLabel(r.accountLabel ?? '')
+      setLines(r.lines)
+    } catch (e) {
+      setErr(apiErrorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const setLineCategory = (index: number, categoryKey: string) => {
+    setCommitMsg('')
+    setLines(ls => ls.map(l => (l.index === index ? { ...l, categoryKey: categoryKey || null } : l)))
+  }
+
+  const tagAllFromCounterparty = (line: ResolvedLine) => {
+    if (!line.counterparty || !line.categoryKey) return
+    setCommitMsg('')
+    setLines(ls => ls.map(l =>
+      l.counterparty === line.counterparty && l.direction === line.direction
+        ? { ...l, categoryKey: line.categoryKey }
+        : l,
+    ))
+  }
+
+  const untaggedCount = lines.filter(l => !l.categoryKey).length
+  const canCommit = !!resolved && !!month.trim() && !!accountLabel.trim() && !committing
+
+  async function commit() {
+    if (!resolved) return
+    setCommitting(true); setErr(''); setCommitMsg('')
+    try {
+      await commitStatement({
+        fileHash: resolved.fileHash,
+        month: month.trim(),
+        accountLabel: accountLabel.trim(),
+        openingBalance: resolved.openingBalance ?? 0,
+        closingBalance: resolved.closingBalance ?? 0,
+        lines: lines.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
+      })
+      setCommitMsg('Saved — the month view below has been refreshed.')
+      onCommitted(month.trim(), accountLabel.trim())
+    } catch (e) {
+      setErr(apiErrorMessage(e))
+    } finally {
+      setCommitting(false)
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-lg shadow-sm p-4 space-y-3">
+      <p className="text-sm font-medium text-gray-700">Upload a statement</p>
+      <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium ${busy ? 'opacity-60' : 'cursor-pointer'}`}>
+        {busy ? 'Reading…' : 'Choose PDF or CSV'}
+        <input
+          type="file" accept=".pdf,.csv" className="hidden" disabled={busy}
+          onChange={e => { const f = e.target.files?.[0] ?? null; e.target.value = ''; onFile(f) }}
+        />
+      </label>
+      {err && <p className="text-sm text-red-600">{err}</p>}
+
+      {resolved && (
+        <div className="space-y-3 pt-3 border-t border-gray-100">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <label className="block text-sm col-span-1 sm:col-span-1">
+              <span className="text-gray-600">Month</span>
+              <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCommitMsg('') }}
+                className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+            </label>
+            <label className="block text-sm col-span-1 sm:col-span-1">
+              <span className="text-gray-600">Account</span>
+              <input value={accountLabel} list="prior-account-labels" placeholder="e.g. HDFC current a/c"
+                onChange={e => { setAccountLabel(e.target.value); setCommitMsg('') }}
+                className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+              <datalist id="prior-account-labels">
+                {priorLabels.map(l => <option key={l} value={l} />)}
+              </datalist>
+            </label>
+            <div className="text-sm">
+              <span className="text-gray-500">Opening balance</span>
+              <div className="mt-1 font-semibold tabular-nums">{rupees(resolved.openingBalance ?? 0)}</div>
+            </div>
+            <div className="text-sm">
+              <span className="text-gray-500">Closing balance</span>
+              <div className="mt-1 font-semibold tabular-nums">{rupees(resolved.closingBalance ?? 0)}</div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-gray-100 rounded-lg">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Date</th>
+                  <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Description</th>
+                  <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Counterparty</th>
+                  <th className="text-right text-xs font-medium text-gray-500 px-2 py-2">Amount</th>
+                  <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Category</th>
+                  <th className="px-2 py-2"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map(l => (
+                  <tr key={l.index} className="border-t border-gray-100 align-top">
+                    <td className="px-2 py-1.5 whitespace-nowrap text-gray-600">{fmtDate(l.date)}</td>
+                    <td className="px-2 py-1.5 text-gray-700 max-w-[220px] truncate" title={l.description}>{l.description}</td>
+                    <td className="px-2 py-1.5 text-gray-500 max-w-[140px] truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
+                    <td className={`px-2 py-1.5 text-right tabular-nums font-medium whitespace-nowrap ${l.direction === 'in' ? 'text-green-700' : 'text-red-700'}`}>
+                      {l.direction === 'in' ? '+' : '−'}{rupees(l.amount)}
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <select value={l.categoryKey ?? ''} onChange={e => setLineCategory(l.index, e.target.value)}
+                        className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
+                        <option value="">— untagged —</option>
+                        {catsFor(l.direction).map(c => (
+                          <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-2 py-1.5 whitespace-nowrap">
+                      {l.counterparty && l.categoryKey && (
+                        <button type="button" onClick={() => tagAllFromCounterparty(l)}
+                          className="text-[11px] text-blue-600 hover:text-blue-800">
+                          tag all "{l.counterparty}"
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex items-center justify-between pt-1 gap-3">
+            <span className="text-xs text-gray-400">
+              {lines.length === 0 ? 'No lines parsed.' : untaggedCount > 0 ? `${untaggedCount} untagged` : 'All lines tagged'}
+            </span>
+            <button onClick={commit} disabled={!canCommit}
+              className="bg-emerald-600 text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">
+              {committing ? 'Committing…' : 'Commit'}
+            </button>
+          </div>
+          {commitMsg && <p className="text-sm text-emerald-700">{commitMsg}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Region 3: month view — per-account balances, category totals, sanity check,
+// cash-on-hand handshake, exports.
+// ─────────────────────────────────────────────────────────────────────────────
+function MonthView({ month, onMonthChange, refreshKey, onAccounts }: {
+  month: string; onMonthChange: (m: string) => void; refreshKey: number
+  onAccounts: (labels: string[]) => void
+}) {
+  const [agg, setAgg] = useState<MonthAggregate | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [err, setErr] = useState('')
+  const [handshakeBusy, setHandshakeBusy] = useState(false)
+  const [downloadBusy, setDownloadBusy] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr('')
+    try {
+      const a = await fetchMonthAggregate(month)
+      setAgg(a)
+      onAccounts(a.accounts.map(x => x.accountLabel))
+    } catch (e) {
+      setErr(apiErrorMessage(e))
+      setAgg(null)
+    } finally {
+      setLoading(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [month])
+  useEffect(() => { load() }, [load, refreshKey])
+
+  const shift = (delta: number) => {
+    const [y, m] = month.split('-').map(Number)
+    const d = new Date(Date.UTC(y, m - 1 + delta, 1))
+    onMonthChange(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`)
+  }
+
+  async function handshake() {
+    if (!agg) return
+    const sum = rupees(agg.closingSum)
+    if (!confirm(`Re-zero cash on hand to ${sum} — the sum of committed closing balances for ${month}?`)) return
+    setHandshakeBusy(true)
+    try {
+      await runHandshake(month)
+      alert('Cash on hand updated.')
+    } catch (e) {
+      alert(apiErrorMessage(e))
+    } finally {
+      setHandshakeBusy(false)
+    }
+  }
+
+  async function download(kind: 'summary' | 'ledger', format: 'pdf' | 'csv') {
+    const key = `${kind}-${format}`
+    setDownloadBusy(key)
+    try {
+      // exportUrl() returns a path only — fetch it with the auth header via apiGetBlob (not
+      // window.location, which would drop the Authorization header and 401).
+      const blob = await apiGetBlob(exportUrl(month, kind, format))
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url; a.download = `statement-${month}-${kind}.${format}`
+      document.body.appendChild(a); a.click(); a.remove()
+      URL.revokeObjectURL(url)
+    } catch {
+      alert("Couldn't download that file — try again.")
+    } finally {
+      setDownloadBusy(null)
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-lg shadow-sm p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium text-gray-700">Month view</p>
+        <div className="flex items-center gap-1">
+          <button onClick={() => shift(-1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">‹</button>
+          <input type="month" value={month} onChange={e => onMonthChange(e.target.value)}
+            className="border border-gray-200 rounded-lg px-2 py-1 text-sm" />
+          <button onClick={() => shift(1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">›</button>
+        </div>
+      </div>
+
+      {loading && <p className="text-sm text-gray-400">Loading…</p>}
+      {!loading && err && <p className="text-sm text-red-600">{err}</p>}
+
+      {!loading && !err && agg && (
+        <>
+          {agg.accounts.length === 0 ? (
+            <p className="text-sm text-gray-400">No committed statements for this month yet.</p>
+          ) : (
+            <div className="overflow-x-auto border border-gray-100 rounded-lg">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Account</th>
+                    <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Opening</th>
+                    <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Closing</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {agg.accounts.map(a => (
+                    <tr key={a.accountLabel} className="border-t border-gray-100">
+                      <td className="px-3 py-1.5">{a.accountLabel}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.openingBalance)}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.closingBalance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <CategoryTotals title="Money in" tone="green" data={agg.byCategory.in} sum={agg.inSum} />
+            <CategoryTotals title="Money out" tone="red" data={agg.byCategory.out} sum={agg.outSum} />
+          </div>
+
+          <div className={`rounded-lg p-3 flex items-center justify-between ${agg.match ? 'bg-emerald-50' : 'bg-amber-50'}`}>
+            <span className="text-sm text-gray-700">
+              MFlow {rupees(agg.mflowNet)} · Bank {rupees(agg.bankNet)} · Δ {rupees(agg.delta)}
+            </span>
+            <span className={`text-base font-semibold ${agg.match ? 'text-emerald-700' : 'text-amber-700'}`}>
+              {agg.match ? '✓' : '⚠'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button onClick={handshake} disabled={handshakeBusy || agg.accounts.length === 0}
+              className="border border-gray-300 text-gray-700 rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
+              {handshakeBusy ? 'Re-zeroing…' : 'Re-zero cash on hand'}
+            </button>
+            <span className="text-gray-300 hidden sm:inline">|</span>
+            {(['summary', 'ledger'] as const).flatMap(kind =>
+              (['csv', 'pdf'] as const).map(format => {
+                const key = `${kind}-${format}`
+                return (
+                  <button key={key} onClick={() => download(kind, format)} disabled={downloadBusy === key}
+                    className="text-xs font-medium text-gray-600 border border-gray-200 rounded-lg px-2.5 py-1.5 hover:bg-gray-50 disabled:opacity-40">
+                    {downloadBusy === key ? '…' : `${kind === 'summary' ? 'Summary' : 'Ledger'} ${format.toUpperCase()}`}
+                  </button>
+                )
+              }),
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function CategoryTotals({ title, tone, data, sum }: {
+  title: string; tone: 'green' | 'red'; data: Record<string, { label: string; amount: number }>; sum: number
+}) {
+  const rows = Object.values(data).sort((a, b) => b.amount - a.amount)
+  return (
+    <div className="border border-gray-100 rounded-lg p-3">
+      <div className="flex justify-between text-sm font-semibold mb-1.5">
+        <span>{title}</span>
+        <span className={`tabular-nums ${tone === 'green' ? 'text-green-700' : 'text-red-700'}`}>{rupees(sum)}</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-xs text-gray-400">No tagged lines.</p>
+      ) : (
+        <div className="space-y-1">
+          {rows.map((r, i) => (
+            <div key={i} className="flex justify-between text-xs text-gray-600">
+              <span className="truncate">{r.label}</span>
+              <span className="tabular-nums">{rupees(r.amount)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
