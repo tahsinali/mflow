@@ -89,12 +89,12 @@ const OrgSchema = new mongoose.Schema({
     // expenseCategories). `key` is stable; `label` is user-facing; deactivating hides a category
     // from new classification without touching historical snapshots.
     incomeCategories: {
-      type: [{
+      type: [new mongoose.Schema({
         key: String,
         label: String,
         active: { type: Boolean, default: true },
         isTransfer: { type: Boolean, default: false },  // inter-account transfers — excluded from net
-      }],
+      }, { _id: false })],
       default: [],
     },
   },
