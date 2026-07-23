@@ -3,13 +3,18 @@ import { connectDB } from './db'
 import Organization from './models/Organization'
 import { as, makeOrg } from './test/http'
 import { normalizeParsedStatement } from './services/bankStatementParse'
+import BankStatement from './models/BankStatement'
+import CounterpartyMapping from './models/CounterpartyMapping'
 
 let orgId: string
 const pm = () => as({ uid: 'pm', roles: ['plant_manager'], orgId, displayName: 'Boss' })
 const acc = () => as({ uid: 'acc', roles: ['accountant'], orgId, displayName: 'Accountant' })
 const miller = () => as({ uid: 'm', roles: ['miller'], orgId, displayName: 'Mel' })
 
-beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
+beforeEach(async () => {
+  await connectDB(); orgId = await makeOrg()
+  await BankStatement.syncIndexes()  // ensure the unique (orgId, month, accountLabel) index enforces the reject
+})
 
 test('Organization accepts incomeCategories + expense isTransfer', async () => {
   await Organization.updateOne({ slug: orgId }, {
@@ -62,4 +67,18 @@ test('normalizeParsedStatement nulls a malformed or absent month', () => {
   expect(normalizeParsedStatement({ month: '2026/07', lines: [] }).month).toBeNull()   // wrong separator
   expect(normalizeParsedStatement({ month: 'July 2026', lines: [] }).month).toBeNull() // not YYYY-MM shape
   expect(normalizeParsedStatement({ lines: [] }).month).toBeNull()                     // absent
+})
+
+test('BankStatement persists embedded lines + unique on (org,month,account)', async () => {
+  await BankStatement.create({
+    orgId, month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 2000,
+    status: 'committed', uploadedBy: 'pm',
+    lines: [{ date: new Date('2026-07-05'), description: 'x', direction: 'in', amount: 420000, categoryKey: 'client_receipts', categoryLabel: 'Client receipts', isTransfer: false, source: 'parsed' }],
+  })
+  await expect(BankStatement.create({ orgId, month: '2026-07', accountLabel: 'HDFC', uploadedBy: 'pm' }))
+    .rejects.toThrow() // duplicate key
+  await CounterpartyMapping.updateOne({ orgId, counterpartyKey: 'acme foods', direction: 'in' },
+    { $set: { categoryKey: 'client_receipts', categoryLabel: 'Client receipts', updatedBy: 'pm' } }, { upsert: true })
+  const m = await CounterpartyMapping.findOne({ orgId, counterpartyKey: 'acme foods', direction: 'in' }).lean() as any
+  expect(m.categoryKey).toBe('client_receipts')
 })
