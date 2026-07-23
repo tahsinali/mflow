@@ -159,15 +159,30 @@ export default function SkuCatalogPage() {
     const clientSku = (newSku.clientSku ?? '').trim()
     if (!productLabel || !(ourSku || clientSku)) { setErr('Give a product label and an “Our SKU” code (or a client SKU).'); return }
     setAddBusy(true); setErr(null)
+    const body: Record<string, unknown> = {
+      productLabel, ourSku: ourSku || undefined, clientSku: clientSku || undefined,
+      clientName: (newSku.clientName ?? '').trim() || undefined,
+      clientGstin: (newSku.clientGstin ?? '').trim() || undefined,
+      grainVariety: (newSku.grainVariety ?? '').trim() || undefined,
+      packSizeGrams: newSku.packSizeGrams ? Number(newSku.packSizeGrams) : undefined,
+      productionMode: newSku.productionMode || 'in_house',
+    }
+    const post = async (force: boolean) => { await apiPost('/sku-catalog', force ? { ...body, force: true } : body) }
     try {
-      await apiPost('/sku-catalog', {
-        productLabel, ourSku: ourSku || undefined, clientSku: clientSku || undefined,
-        clientName: (newSku.clientName ?? '').trim() || undefined,
-        clientGstin: (newSku.clientGstin ?? '').trim() || undefined,
-        grainVariety: (newSku.grainVariety ?? '').trim() || undefined,
-        packSizeGrams: newSku.packSizeGrams ? Number(newSku.packSizeGrams) : undefined,
-        productionMode: newSku.productionMode || 'in_house',
-      })
+      try {
+        await post(false)
+      } catch (e) {
+        let body2: { error?: string; match?: { clientSku: string; productLabel: string; packSizeGrams: number | null } } = {}
+        try { body2 = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
+        if (body2.error === 'possible_duplicate' && body2.match) {
+          const mch = body2.match
+          const sz = mch.packSizeGrams ? ` (${mch.packSizeGrams}g)` : ''
+          if (!window.confirm(`This client already has “${mch.productLabel}”${sz} as SKU ${mch.clientSku} with the same pack size. Add this as a separate SKU anyway?`)) {
+            setAddBusy(false); return
+          }
+          await post(true)   // operator confirmed it's genuinely distinct
+        } else { throw e }
+      }
       setAdding(false); setNewSku({}); await load()
     } catch (e) {
       let code = ''; try { code = JSON.parse((e as Error).message)?.error ?? '' } catch { /* non-JSON */ }
@@ -200,6 +215,18 @@ export default function SkuCatalogPage() {
   }
 
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
+
+  // Passive duplicate detection: two SKUs for the same client sharing a label + pack size are almost
+  // certainly the same product entered twice (the '2x Protein Flour 400g' footgun). Badge both so a
+  // reviewer notices — including PO-ingested dupes the create-time guard never sees.
+  const dupKey = (m: Mapping) => `${m.clientGstin}|${(m.productLabel ?? '').toLowerCase().replace(/\s+/g, ' ').trim()}|${m.packSizeGrams ?? ''}`
+  const dupKeys = (() => {
+    const counts = new Map<string, number>()
+    for (const m of items) counts.set(dupKey(m), (counts.get(dupKey(m)) ?? 0) + 1)
+    return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([k]) => k))
+  })()
+  const isDup = (m: Mapping) => dupKeys.has(dupKey(m))
+
   const pending = items.filter(i => i.status === 'pending')
   const confirmed = items.filter(i => i.status === 'confirmed')
   const missingBom = items.filter(needsBom).length
@@ -238,9 +265,12 @@ export default function SkuCatalogPage() {
       <div key={m._id} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${m.status === 'pending' ? 'border-l-amber-400' : 'border-l-green-500'} ${need ? 'ring-2 ring-amber-300' : ''}`}>
         <div className="flex justify-between items-baseline">
           <p className="text-xs text-gray-400">{m.clientName || m.clientGstin} · <span className="font-mono">{m.clientSku}</span></p>
-          {m.status === 'pending'
-            ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW — confirm</span>
-            : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700">confirmed</span>}
+          <div className="flex gap-1 items-center">
+            {isDup(m) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700" title="Another SKU for this client has the same label and pack size — check they aren't the same product entered twice, or fix the pack size.">⚠ possible duplicate</span>}
+            {m.status === 'pending'
+              ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW — confirm</span>
+              : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700">confirmed</span>}
+          </div>
         </div>
         <input className={`${inp} w-full mt-2`} value={v.productLabel ?? ''} onChange={e => edit(m._id, { productLabel: e.target.value })} placeholder="Product label" />
         <input className={`${inp} w-full mt-2`} value={v.shortLabel ?? ''} onChange={e => edit(m._id, { shortLabel: e.target.value })} placeholder="Short label for task cards (e.g. Sharb 1kg)" />

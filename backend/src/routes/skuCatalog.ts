@@ -43,10 +43,31 @@ router.post('/', requireAuth, async (req, res) => {
   const ourSku = String(b.ourSku ?? '').trim()
   const clientSku = String(b.clientSku ?? '').trim() || ourSku    // house SKU ⇒ clientSku = ourSku
   if (!productLabel || !clientSku) return res.status(400).json({ error: 'invalid_value' })
+  const clientGstin = String(b.clientGstin ?? '').trim() || 'INTERNAL'
+  const psgNum = Number(b.packSizeGrams)
+  const hasPsg = Number.isFinite(psgNum) && psgNum > 0
+
+  // Soft duplicate guard: WARN (don't block) when this client already has a SKU with the same label +
+  // pack size — the footgun that let two identical '2x Protein Flour 400g' SKUs coexist. The operator
+  // resubmits with force:true to proceed (a legitimately new size/variant differs on pack size).
+  if (b.force !== true) {
+    const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
+    const target = norm(productLabel)
+    const siblings = await ClientSkuMapping.find(
+      { orgId: res.locals.orgId, clientGstin, clientSku: { $ne: clientSku } },
+      { clientSku: 1, productLabel: 1, packSizeGrams: 1 },
+    ).lean()
+    const dup = siblings.find(s =>
+      norm(s.productLabel) === target && (hasPsg ? Number(s.packSizeGrams) === psgNum : true))
+    if (dup) return res.status(409).json({
+      error: 'possible_duplicate',
+      match: { clientSku: dup.clientSku, productLabel: dup.productLabel, packSizeGrams: dup.packSizeGrams ?? null },
+    })
+  }
 
   const doc: Record<string, unknown> = {
     orgId: res.locals.orgId,
-    clientGstin: String(b.clientGstin ?? '').trim() || 'INTERNAL',
+    clientGstin,
     clientName: String(b.clientName ?? '').trim() || 'Own Brand',
     clientSku, ourSku: ourSku || null, productLabel,
     grainVariety: (typeof b.grainVariety === 'string' && b.grainVariety.trim()) ? b.grainVariety.trim() : null,
