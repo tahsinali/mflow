@@ -1,0 +1,32 @@
+import { apiGet, apiPost, apiPatch } from '../api/client'
+
+export interface ResolvedLine {
+  index: number; date: string | null; description: string; counterparty: string | null
+  direction: 'in' | 'out'; amount: number; suggestedCategory: string | null
+  categoryKey: string | null; categoryLabel: string | null
+}
+export interface ResolveResult {
+  fileHash: string; fileUrl: string | null; month: string | null; accountLabel: string | null
+  openingBalance: number | null; closingBalance: number | null; lines: ResolvedLine[]
+}
+export interface MonthAggregate {
+  month: string
+  accounts: { accountLabel: string; openingBalance: number; closingBalance: number }[]
+  byCategory: { in: Record<string, { label: string; amount: number }>; out: Record<string, { label: string; amount: number }> }
+  inSum: number; outSum: number; bankNet: number; mflowNet: number; delta: number; match: boolean; closingSum: number
+}
+
+export interface BankStatementCategory { key: string; label: string; isTransfer?: boolean }
+
+export const fetchCategories = () =>
+  apiGet<{ income: BankStatementCategory[]; expense: BankStatementCategory[] }>('/bank-statements/categories')
+export const resolveStatement = (dataBase64: string, mediaType: string, fileUrl?: string | null) =>
+  apiPost<ResolveResult>('/bank-statements/resolve', { dataBase64, mediaType, fileUrl })
+export const commitStatement = (body: { fileHash: string; month: string; accountLabel: string; openingBalance: number; closingBalance: number; lines: { index: number; categoryKey: string }[] }) =>
+  apiPost<{ ok: boolean; id: string }>('/bank-statements/commit', body)
+export const fetchMonthAggregate = (month: string) => apiGet<MonthAggregate>(`/bank-statements?month=${month}`)
+export const retagStatement = (id: string, lines: { index: number; categoryKey: string }[]) =>
+  apiPatch(`/bank-statements/${id}/lines`, { lines })
+export const runHandshake = (month: string) => apiPost<{ ok: boolean; cashOnHand: number; asOf: string }>(`/bank-statements/handshake?month=${month}`)
+export const exportUrl = (month: string, kind: 'summary' | 'ledger', format: 'pdf' | 'csv') =>
+  `/bank-statements/export?month=${month}&kind=${kind}&format=${format}`

@@ -26,6 +26,7 @@ interface Expense {
   decidedByName?: string; decidedAt?: string; createdAt: string; updatedAt: string
 }
 interface Category { key: string; label: string }
+interface ClientRow { clientGstin: string; clientName: string }
 
 const rupees = (n: number) => `₹${Math.round((n || 0)).toLocaleString('en-IN')}`
 const fmtDate = (iso?: string | null) =>
@@ -222,6 +223,10 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
   const [dueDate, setDueDate] = useState((expense?.dueDate ?? '').slice(0, 10))
   const [clientName, setClientName] = useState(expense?.clientName ?? '')
   const [clientGstin, setClientGstin] = useState(expense?.clientGstin ?? '')
+  // Client dropdown: '' = none picked, 'manual' = free-form (escape hatch for a client not yet in
+  // Client Setup), else a clientGstin value selected from the directory (auto-fills clientName too).
+  const [clientRows, setClientRows] = useState<ClientRow[]>([])
+  const [clientMode, setClientMode] = useState<string>(expense?.clientGstin ? 'manual' : '')
   const [lines, setLines] = useState<FormLine[]>(
     expense
       ? expense.lines.map(l => ({
@@ -236,6 +241,14 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
 
   useEffect(() => {
     apiGet<{ categories: Category[] }>('/expenses/categories').then(r => setCategories(r.categories)).catch(() => {})
+  }, [])
+  useEffect(() => {
+    apiGet<{ clients: ClientRow[] }>('/client-terms').then(r => {
+      setClientRows(r.clients)
+      // If the existing client matches the directory, prefer the dropdown over manual entry.
+      if (expense?.clientGstin && r.clients.some(c => c.clientGstin === expense.clientGstin)) setClientMode(expense.clientGstin)
+    }).catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const total = lines.reduce((s, l) => s + (Number(l.amount) || 0), 0)
@@ -370,16 +383,36 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
                     className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
                 </label>
               )}
-              <label className="block text-sm">
+              <label className="block text-sm col-span-2">
                 <span className="text-gray-600">Client (optional)</span>
-                <input value={clientName} onChange={e => setClientName(e.target.value)} placeholder="if this cost is for one client"
-                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                <select value={clientMode} onChange={e => {
+                  const v = e.target.value
+                  setClientMode(v)
+                  if (v === '') { setClientName(''); setClientGstin('') }
+                  else if (v !== 'manual') {
+                    const c = clientRows.find(c => c.clientGstin === v)
+                    if (c) { setClientName(c.clientName); setClientGstin(c.clientGstin) }
+                  }
+                }} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                  <option value="">— none —</option>
+                  {clientRows.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+                  <option value="manual">+ Enter manually</option>
+                </select>
               </label>
-              <label className="block text-sm">
-                <span className="text-gray-600">Client GSTIN (optional)</span>
-                <input value={clientGstin} onChange={e => setClientGstin(e.target.value)}
-                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-              </label>
+              {clientMode === 'manual' && (
+                <>
+                  <label className="block text-sm">
+                    <span className="text-gray-600">Client name</span>
+                    <input value={clientName} onChange={e => setClientName(e.target.value)} placeholder="if this cost is for one client"
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  </label>
+                  <label className="block text-sm">
+                    <span className="text-gray-600">Client GSTIN</span>
+                    <input value={clientGstin} onChange={e => setClientGstin(e.target.value)}
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  </label>
+                </>
+              )}
             </div>
 
             {lines.map((l, i) => (

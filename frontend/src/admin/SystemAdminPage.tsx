@@ -38,21 +38,26 @@ export default function SystemAdminPage() {
   // Reimbursements: accounting mailbox for workflow notifications + configurable expense categories.
   const [accountingEmail, setAccountingEmail] = useState('')
   const [savingAccounting, setSavingAccounting] = useState(false)
-  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean; usableFor?: string[]; costType?: string }[]>([])
+  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]>([])
   const [newCategory, setNewCategory] = useState('')
   const [savingCategories, setSavingCategories] = useState(false)
+  // Bank statements: income categories mirror expense categories, minus usableFor/costType.
+  const [incomeCategories, setIncomeCategories] = useState<{ key: string; label: string; active: boolean; isTransfer?: boolean }[]>([])
+  const [newIncomeCategory, setNewIncomeCategory] = useState('')
+  const [savingIncomeCategories, setSavingIncomeCategories] = useState(false)
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
     setPayableAlertEmails(sc.payableAlertEmails ?? [])
     setAccountingEmail(sc.accountingEmail ?? '')
     setExpenseCategories(sc.expenseCategories ?? [])
+    setIncomeCategories(sc.incomeCategories ?? [])
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
@@ -90,6 +95,20 @@ export default function SystemAdminPage() {
     if (expenseCategories.some(c => c.label.toLowerCase() === label.toLowerCase())) { setNewCategory(''); return }
     setNewCategory('')
     saveCategories([...expenseCategories, { key: '', label, active: true }])
+  }
+
+  const saveIncomeCategories = async (cats: { key: string; label: string; active: boolean; isTransfer?: boolean }[]) => {
+    setSavingIncomeCategories(true)
+    try { await apiPatch('/admin/scheduling-config', { incomeCategories: cats }); setIncomeCategories(cats) }
+    catch { await load() }
+    finally { setSavingIncomeCategories(false) }
+  }
+  const addIncomeCategory = () => {
+    const label = newIncomeCategory.trim()
+    if (!label) return
+    if (incomeCategories.some(c => c.label.toLowerCase() === label.toLowerCase())) { setNewIncomeCategory(''); return }
+    setNewIncomeCategory('')
+    saveIncomeCategories([...incomeCategories, { key: '', label, active: true }])
   }
 
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -384,6 +403,11 @@ export default function SystemAdminPage() {
                         {lbl}
                       </button>
                     ))}
+                    <label className="flex items-center gap-1 text-xs text-gray-500 ml-1">
+                      <input type="checkbox" checked={!!c.isTransfer} disabled={savingCategories}
+                        onChange={e => patch({ isTransfer: e.target.checked })} />
+                      Transfer
+                    </label>
                     <select value={c.costType ?? 'overhead'} onChange={e => patch({ costType: e.target.value })} disabled={savingCategories}
                       className="ml-auto text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
                       <option value="direct">Direct (per-client)</option>
@@ -407,6 +431,45 @@ export default function SystemAdminPage() {
         </div>
 
         <RecurringTemplatesManager />
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Income categories</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">Used to tag bank-statement credit lines. Mark inter-account transfers so they're excluded from net income. Deactivate to hide from new entries without losing history.</p>
+        <div className="space-y-1.5 mb-2">
+          {incomeCategories.map((c, i) => {
+            const patch = (p: Partial<typeof c>) => saveIncomeCategories(incomeCategories.map((x, j) => j === i ? { ...x, ...p } : x))
+            return (
+              <div key={c.key || i} className="border border-gray-200 rounded-lg px-3 py-2 text-sm">
+                <div className="flex items-center gap-2">
+                  <span className={`truncate ${c.active ? '' : 'text-gray-400 line-through'}`}>{c.label}</span>
+                  <button onClick={() => patch({ active: !c.active })}
+                    disabled={savingIncomeCategories} className="ml-auto text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40">
+                    {c.active ? 'Deactivate' : 'Activate'}
+                  </button>
+                  <button onClick={() => saveIncomeCategories(incomeCategories.filter((_, j) => j !== i))}
+                    disabled={savingIncomeCategories} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+                </div>
+                <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                  <label className="flex items-center gap-1 text-xs text-gray-500">
+                    <input type="checkbox" checked={!!c.isTransfer} disabled={savingIncomeCategories}
+                      onChange={e => patch({ isTransfer: e.target.checked })} />
+                    Transfer
+                  </label>
+                </div>
+              </div>
+            )
+          })}
+          {incomeCategories.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+        </div>
+        <div className="flex gap-2 items-center">
+          <input type="text" placeholder="e.g. Client receipts" value={newIncomeCategory}
+            onChange={e => setNewIncomeCategory(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') addIncomeCategory() }}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          <button onClick={addIncomeCategory} disabled={savingIncomeCategories}
+            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+        </div>
       </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">

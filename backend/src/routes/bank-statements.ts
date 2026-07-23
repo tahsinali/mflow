@@ -1,0 +1,215 @@
+import { Router } from 'express'
+import mongoose from 'mongoose'
+import { requireAuth, hasMoneyAccess } from '../middleware/auth'
+import { pdfHash } from '../services/poDedup'
+import { parseBankStatement } from '../services/bankStatementParse'
+import { computeMonthAggregate } from '../services/bankStatementAggregate'
+import { buildSummaryCsv, buildLedgerCsv, streamSummaryPdf, streamLedgerPdf } from '../services/bankStatementExport'
+import BankStatement from '../models/BankStatement'
+import CounterpartyMapping from '../models/CounterpartyMapping'
+import BankStatementParseCache from '../models/BankStatementParseCache'
+import Organization from '../models/Organization'
+
+const router = Router()
+const cpKey = (s: string | null | undefined) => String(s ?? '').trim().toLowerCase()
+
+// Phase 1: parse once, cache the parse (authoritative for commit), pre-apply remembered mappings.
+router.post('/resolve', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const dataBase64 = String(req.body?.dataBase64 ?? '')
+  const mediaType = req.body?.mediaType === 'application/pdf' ? 'application/pdf' : 'text/csv'
+  const fileUrl = typeof req.body?.fileUrl === 'string' ? req.body.fileUrl : null
+  if (!dataBase64) return res.status(400).json({ error: 'no_file' })
+  if (fileUrl && !fileUrl.includes(`/bank-statements%2F${orgId}%2F`) && !fileUrl.includes(`/bank-statements/${orgId}/`)) {
+    return res.status(400).json({ error: 'bad_file_url' })
+  }
+  const fileHash = pdfHash(dataBase64)
+  try {
+    const parsed = await parseBankStatement(dataBase64, mediaType)
+    await BankStatementParseCache.updateOne({ orgId, fileHash }, { $set: {
+      fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
+      openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance,
+      parsedLines: parsed.lines, createdAt: new Date(),
+    } }, { upsert: true })
+    // Pre-apply remembered mappings by (counterparty, direction).
+    const maps = await CounterpartyMapping.find({ orgId }).lean() as any[]
+    const byKey = new Map(maps.map(m => [`${m.counterpartyKey}|${m.direction}`, m]))
+    const lines = parsed.lines.map((l, index) => {
+      const m = byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)
+      return { index, ...l, categoryKey: m?.categoryKey ?? null, categoryLabel: m?.categoryLabel ?? l.suggestedCategory ?? null }
+    })
+    res.json({ fileHash, fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
+      openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance, lines })
+  } catch (err) {
+    console.error('[bank-statement resolve]', err)
+    res.status(400).json({ error: 'statement_parse_failed' })
+  }
+})
+
+// Phase 2: commit reviewed rows. Amounts/dates come from the CACHE (not body) → tamper-proof.
+router.post('/commit', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const fileHash = String(req.body?.fileHash ?? '')
+  const month = /^\d{4}-\d{2}$/.test(String(req.body?.month)) ? String(req.body.month) : ''
+  const accountLabel = String(req.body?.accountLabel ?? '').trim().slice(0, 120)
+  if (!fileHash || !month || !accountLabel) return res.status(400).json({ error: 'bad_request' })
+  try {
+    const cached = await BankStatementParseCache.findOne({ orgId, fileHash }).lean() as any
+    if (!cached) return res.status(409).json({ error: 'parse_expired' })
+    const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
+    const isTest = org?.settings?.mode === 'pilot'
+    // Category chart for isTransfer lookup (income + expense).
+    const cats = new Map<string, { label: string; isTransfer: boolean }>()
+    for (const c of (org?.settings?.incomeCategories ?? [])) cats.set(c.key, { label: c.label, isTransfer: !!c.isTransfer })
+    for (const c of (org?.settings?.expenseCategories ?? [])) cats.set(c.key, { label: c.label, isTransfer: !!c.isTransfer })
+
+    const tagByIndex = new Map<number, string>()
+    for (const t of (Array.isArray(req.body?.lines) ? req.body.lines : [])) {
+      if (Number.isInteger(t?.index) && typeof t?.categoryKey === 'string') tagByIndex.set(t.index, t.categoryKey)
+    }
+    // Build lines from CACHE; only the category comes from the body.
+    const lines = (cached.parsedLines as any[]).map((p, index) => {
+      const rawKey = tagByIndex.get(index) ?? null
+      const cat = rawKey ? cats.get(rawKey) : undefined
+      // An unrecognized categoryKey is treated as untagged — never stored or learned.
+      const categoryKey = cat ? rawKey : null
+      return {
+        date: p.date ? new Date(p.date) : null, description: p.description ?? '',
+        counterparty: p.counterparty ?? null, direction: p.direction, amount: p.amount,
+        categoryKey, categoryLabel: cat?.label ?? null, isTransfer: cat?.isTransfer ?? false, source: 'parsed',
+      }
+    })
+    // Server-recomputed per-category totals.
+    const totalsByCategory: any = { in: {}, out: {} }
+    for (const l of lines) {
+      if (!l.categoryKey) continue
+      const side = totalsByCategory[l.direction]
+      side[l.categoryKey] = Math.round(((side[l.categoryKey] ?? 0) + l.amount) * 100) / 100
+    }
+    const opening = Number(cached.openingBalance) || 0, closing = Number(cached.closingBalance) || 0
+    const stmt = await BankStatement.findOneAndUpdate(
+      { orgId, month, accountLabel },
+      { $set: { openingBalance: opening, closingBalance: closing, status: 'committed',
+        fileUrl: cached.fileUrl ?? null, fileHash, lines, totalsByCategory, uploadedBy: res.locals.uid, isTest } },
+      { upsert: true, new: true },
+    )
+    // Learn mappings from the confirmed tags.
+    for (const l of lines) {
+      if (!l.categoryKey || !l.counterparty) continue
+      await CounterpartyMapping.updateOne(
+        { orgId, counterpartyKey: cpKey(l.counterparty), direction: l.direction },
+        { $set: { categoryKey: l.categoryKey, categoryLabel: l.categoryLabel ?? '', updatedBy: res.locals.uid } },
+        { upsert: true },
+      )
+    }
+    await BankStatementParseCache.deleteOne({ orgId, fileHash })
+    res.json({ ok: true, id: stmt._id })
+  } catch (err) {
+    console.error('[bank-statement commit]', err)
+    res.status(400).json({ error: 'statement_commit_failed' })
+  }
+})
+
+// Month view: committed statements + aggregate + sanity line.
+router.get('/', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : ''
+  if (!month) return res.status(400).json({ error: 'bad_month' })
+  const agg = await computeMonthAggregate(res.locals.orgId, month)
+  res.json(agg)
+})
+
+// Exports: summary or ledger, as CSV or PDF, for the given month.
+router.get('/export', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : ''
+  const kind = req.query.kind === 'ledger' ? 'ledger' : 'summary'
+  const format = req.query.format === 'pdf' ? 'pdf' : 'csv'
+  if (!month) return res.status(400).json({ error: 'bad_month' })
+  if (kind === 'summary') {
+    const agg = await computeMonthAggregate(res.locals.orgId, month)
+    if (format === 'pdf') return streamSummaryPdf(res, agg)
+    res.setHeader('Content-Type', 'text/csv'); res.setHeader('Content-Disposition', `attachment; filename="statement-${month}-summary.csv"`)
+    return res.send(buildSummaryCsv(agg))
+  }
+  const stmts = await BankStatement.find({ orgId: res.locals.orgId, month, status: 'committed' }).lean()
+  if (format === 'pdf') return streamLedgerPdf(res, month, stmts as any[])
+  res.setHeader('Content-Type', 'text/csv'); res.setHeader('Content-Disposition', `attachment; filename="statement-${month}-ledger.csv"`)
+  res.send(buildLedgerCsv(stmts as any[]))
+})
+
+// Category chart for the line-tagging UI. Money-gated (not requirePlantManager, unlike
+// /admin/scheduling-config) so the accountant role — which can commit/retag statements — can
+// actually populate the category dropdowns. Registered BEFORE GET /:id so 'categories' isn't
+// swallowed as an :id.
+router.get('/categories', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const org = await Organization.findOne({ slug: res.locals.orgId }).select('settings').lean() as any
+  const shape = (c: any) => ({ key: c.key, label: c.label, isTransfer: !!c.isTransfer })
+  const income = (org?.settings?.incomeCategories ?? []).filter((c: any) => c.active !== false).map(shape)
+  const expense = (org?.settings?.expenseCategories ?? []).filter((c: any) => c.active !== false).map(shape)
+  res.json({ income, expense })
+})
+
+router.get('/:id', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  const s = await BankStatement.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean()
+  if (!s) return res.status(404).json({ error: 'not_found' })
+  res.json({ statement: s })
+})
+
+// Retag lines on an already-committed statement (re-derive totals + refresh mappings).
+router.patch('/:id/lines', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  try {
+    const s = await BankStatement.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!s) return res.status(404).json({ error: 'not_found' })
+    const org = await Organization.findOne({ slug: res.locals.orgId }).select('settings').lean() as any
+    const cats = new Map<string, { label: string; isTransfer: boolean }>()
+    for (const c of (org?.settings?.incomeCategories ?? [])) cats.set(c.key, { label: c.label, isTransfer: !!c.isTransfer })
+    for (const c of (org?.settings?.expenseCategories ?? [])) cats.set(c.key, { label: c.label, isTransfer: !!c.isTransfer })
+    const tagByIndex = new Map<number, string>()
+    for (const t of (Array.isArray(req.body?.lines) ? req.body.lines : [])) {
+      if (Number.isInteger(t?.index) && typeof t?.categoryKey === 'string') tagByIndex.set(t.index, t.categoryKey)
+    }
+    const lines = (s.get('lines') as any[]).map((l, index) => {
+      if (!tagByIndex.has(index)) return l
+      const rawKey = tagByIndex.get(index)!
+      const cat = cats.get(rawKey)
+      // An unrecognized categoryKey is treated as untagged — never stored or learned.
+      const categoryKey = cat ? rawKey : null
+      return { ...(l.toObject ? l.toObject() : l), categoryKey, categoryLabel: cat?.label ?? null, isTransfer: cat?.isTransfer ?? false }
+    })
+    const totalsByCategory: any = { in: {}, out: {} }
+    for (const l of lines) { if (!l.categoryKey) continue; const side = totalsByCategory[l.direction]; side[l.categoryKey] = Math.round(((side[l.categoryKey] ?? 0) + l.amount) * 100) / 100 }
+    s.set('lines', lines); s.set('totalsByCategory', totalsByCategory)
+    await s.save()
+    for (const l of lines) {
+      if (!l.categoryKey || !l.counterparty) continue
+      await CounterpartyMapping.updateOne({ orgId: res.locals.orgId, counterpartyKey: cpKey(l.counterparty), direction: l.direction },
+        { $set: { categoryKey: l.categoryKey, categoryLabel: l.categoryLabel ?? '', updatedBy: res.locals.uid } }, { upsert: true })
+    }
+    res.json({ ok: true })
+  } catch (err) { console.error('[bank-statement retag]', err); res.status(400).json({ error: 'statement_retag_failed' }) }
+})
+
+// Handshake: re-zero cash-on-hand to the summed closing balances for the month.
+router.post('/handshake', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : ''
+  if (!month) return res.status(400).json({ error: 'bad_month' })
+  const stmts = await BankStatement.find({ orgId: res.locals.orgId, month, status: 'committed' }).select('closingBalance').lean() as any[]
+  if (!stmts.length) return res.status(409).json({ error: 'no_statements' })
+  const closingSum = Math.round(stmts.reduce((s, x) => s + (Number(x.closingBalance) || 0), 0) * 100) / 100
+  const start = new Date(`${month}-01T00:00:00.000Z`)
+  const asOf = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)) // last day of month at 00:00:00Z
+  await Organization.findOneAndUpdate({ slug: res.locals.orgId },
+    { $set: { 'settings.cashOnHand': closingSum, 'settings.cashOnHandAsOf': asOf } })
+  res.json({ ok: true, cashOnHand: closingSum, asOf: asOf.toISOString() })
+})
+
+export default router

@@ -81,6 +81,19 @@ const OrgSchema = new mongoose.Schema({
         // SP3 profitability hook (config-only in SP1): direct=client-attributable,
         // overhead=allocate by revenue, excluded=keep out of margin.
         costType: { type: String, enum: ['direct', 'overhead', 'excluded'], default: 'overhead' },
+        isTransfer: { type: Boolean, default: false },  // inter-account transfers — excluded from net
+      }, { _id: false })],
+      default: [],
+    },
+    // Configurable income categories for bank-statement money-in classification (mirrors
+    // expenseCategories). `key` is stable; `label` is user-facing; deactivating hides a category
+    // from new classification without touching historical snapshots.
+    incomeCategories: {
+      type: [new mongoose.Schema({
+        key: String,
+        label: String,
+        active: { type: Boolean, default: true },
+        isTransfer: { type: Boolean, default: false },  // inter-account transfers — excluded from net
       }, { _id: false })],
       default: [],
     },

@@ -1,0 +1,25 @@
+import { Schema, model } from 'mongoose'
+
+const LineSchema = new Schema({
+  date: Date, description: { type: String, default: '' }, counterparty: { type: String, default: null },
+  direction: { type: String, enum: ['in', 'out'], required: true }, amount: { type: Number, required: true },
+  categoryKey: { type: String, default: null }, categoryLabel: { type: String, default: null },
+  isTransfer: { type: Boolean, default: false },
+  source: { type: String, enum: ['parsed', 'manual'], default: 'parsed' },
+}, { _id: false })
+
+const BankStatementSchema = new Schema({
+  orgId: { type: String, required: true, index: true },
+  month: { type: String, required: true },        // 'YYYY-MM'
+  accountLabel: { type: String, required: true },
+  openingBalance: { type: Number, default: 0 }, closingBalance: { type: Number, default: 0 },
+  status: { type: String, enum: ['draft', 'committed'], default: 'draft' },
+  fileUrl: { type: String, default: null }, fileHash: { type: String, default: null },
+  lines: { type: [LineSchema], default: [] },
+  totalsByCategory: { type: Schema.Types.Mixed, default: {} },  // { in: {catKey: amt}, out: {catKey: amt} }
+  uploadedBy: { type: String, required: true },
+  isTest: { type: Boolean, default: false },
+}, { timestamps: true })
+
+BankStatementSchema.index({ orgId: 1, month: 1, accountLabel: 1 }, { unique: true })
+export default model('BankStatement', BankStatementSchema)

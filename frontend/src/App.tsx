@@ -48,6 +48,7 @@ import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
 import VendorsPage from './vendors/VendorsPage'
 import CashFlowPage from './accounts/CashFlowPage'
+import BankStatementsPage from './accounts/BankStatementsPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
 import MakeupJobsPage from './jobs/MakeupJobsPage'
 import CreateChallanPage from './challans/CreateChallanPage'
@@ -105,6 +106,7 @@ export default function App() {
             <Route path="/admin/users" element={<UsersAdminPage />} />
             <Route path="/vendors" element={<VendorsPage />} />
             <Route path="/accounts" element={<CashFlowPage />} />
+            <Route path="/bank-statements" element={<BankStatementsPage />} />
             <Route path="/stock" element={<StockView />} />
             <Route path="/stock-alerts" element={<StockAlertsPage />} />
             <Route path="/jobs" element={<JobsPage />} />

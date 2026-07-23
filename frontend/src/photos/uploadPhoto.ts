@@ -20,3 +20,6 @@ export const uploadInspectionPhoto = (file: File, orgId: string) => uploadPhoto(
 
 /** Client GRN PDF archived under grn/{orgId}/… — returns the download URL stored on the GrnReceipt. */
 export const uploadGrnPdf = (file: File, orgId: string) => uploadPhoto(file, orgId, 'grn')
+
+/** Bank statement file (PDF/CSV) archived under bank-statements/{orgId}/… — returns the download URL. */
+export const uploadBankStatementFile = (file: File, orgId: string) => uploadPhoto(file, orgId, 'bank-statements')
