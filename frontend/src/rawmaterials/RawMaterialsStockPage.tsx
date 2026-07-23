@@ -172,10 +172,26 @@ export default function RawMaterialsStockPage() {
         <select value={adj.lotId} onChange={e => setAdj(a => ({ ...a, lotId: e.target.value }))}
           className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
           <option value="">Select lot…</option>
-          {/* open + exhausted: an over-drawn lot goes exhausted (may be negative) and must stay adjustable. */}
-          {lots.filter(l => l.status === 'open' || l.status === 'exhausted').map(l => (
-            <option key={l._id} value={l.lotId}>{l.lotId} · {l.materialName} (rem {Math.round(l.remaining)}{l.status === 'exhausted' ? ', empty' : ''})</option>
-          ))}
+          {/* open + exhausted: an over-drawn lot goes exhausted (may be negative) and must stay adjustable.
+              Grouped by grain (optgroup) so same-grain lots cluster together — avoids picking the wrong grain's lot. */}
+          {(() => {
+            const adjustable = lots.filter(l => l.status === 'open' || l.status === 'exhausted')
+            const groups = new Map<string, { name: string; lots: GrainLot[] }>()
+            for (const l of adjustable) {
+              const key = l.rawMaterialId || l.varietyKey || l.materialName
+              if (!groups.has(key)) groups.set(key, { name: l.materialName, lots: [] })
+              groups.get(key)!.lots.push(l)
+            }
+            return [...groups.values()]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map(g => (
+                <optgroup key={g.name} label={g.name}>
+                  {[...g.lots].sort((a, b) => a.lotId.localeCompare(b.lotId)).map(l => (
+                    <option key={l._id} value={l.lotId}>{l.lotId} (rem {Math.round(l.remaining)}{l.status === 'exhausted' ? ', empty' : ''})</option>
+                  ))}
+                </optgroup>
+              ))
+          })()}
         </select>
         <div className="flex gap-2">
           <input type="number" value={adj.delta} onChange={e => { setAdj(a => ({ ...a, delta: e.target.value })); setOkLot(null) }}
