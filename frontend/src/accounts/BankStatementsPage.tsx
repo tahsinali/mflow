@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { apiGetBlob, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
@@ -136,7 +136,6 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
     } catch { return null }
   }
   const [initialDraft] = useState(loadDraft)
-  const committedRef = useRef(false)
 
   const [busy, setBusy] = useState(false)
   const [elapsed, setElapsed] = useState(0)
@@ -170,23 +169,25 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
 
   const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
 
-  // Persist the working draft on every change so a refresh restores it; clear once committed/emptied.
+  // Persist the working draft on every change so a refresh restores it. It lives until the user
+  // Discards it or uploads a different file — NOT cleared on commit, since committing is just
+  // "save progress" (idempotent upsert) and the operator often commits repeatedly while tagging.
   useEffect(() => {
     try {
-      if (resolved && !committedRef.current)
+      if (resolved)
         localStorage.setItem(draftKey, JSON.stringify({ resolved, lines, month, accountLabel, savedAt: Date.now() }))
       else localStorage.removeItem(draftKey)
     } catch { /* storage full/disabled — non-fatal, just loses refresh-safety */ }
   }, [resolved, lines, month, accountLabel, draftKey])
 
   const discardDraft = () => {
-    setResolved(null); setLines([]); setMonth(''); setAccountLabel(''); setRestored(false)
+    if (!confirm('Discard this upload and its tagging? Anything you already committed stays saved — this only clears the in-progress upload.')) return
+    setResolved(null); setLines([]); setMonth(''); setAccountLabel(''); setRestored(false); setCommitMsg('')
     try { localStorage.removeItem(draftKey) } catch { /* noop */ }
   }
 
   async function onFile(f: File | null) {
     if (!f) return
-    committedRef.current = false
     setBusy(true); setErr(''); setCommitMsg(''); setResolved(null); setLines([]); setRestored(false)
     try {
       const [fileUrl, dataBase64] = await Promise.all([
@@ -302,10 +303,8 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
         closingBalance: resolved.closingBalance ?? 0,
         lines: lines.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
       })
-      committedRef.current = true
-      try { localStorage.removeItem(draftKey) } catch { /* noop */ }
       setRestored(false)
-      setCommitMsg('Saved — the month view below has been refreshed.')
+      setCommitMsg('Saved — your upload stays open, so keep tagging and Commit again anytime. Use “Discard” when you’re done with it.')
       onCommitted(month.trim(), accountLabel.trim())
     } catch (e) {
       setErr(apiErrorMessage(e))
@@ -517,11 +516,15 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
           )}
 
           <div className="flex items-center justify-between pt-1 gap-3">
-            <span className="text-xs">
-              {resolved && (!month.trim() || !accountLabel.trim())
-                ? <span className="text-amber-600 font-medium">Enter Month &amp; Account above to enable Commit</span>
-                : <span className="text-gray-400">{lines.length === 0 ? 'No lines parsed.' : untaggedCount > 0 ? `${untaggedCount} untagged` : 'All lines tagged'}</span>}
-            </span>
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={discardDraft}
+                className="text-xs text-gray-400 hover:text-red-600 underline whitespace-nowrap">Discard upload</button>
+              <span className="text-xs">
+                {resolved && (!month.trim() || !accountLabel.trim())
+                  ? <span className="text-amber-600 font-medium">Enter Month &amp; Account above to enable Commit</span>
+                  : <span className="text-gray-400">{lines.length === 0 ? 'No lines parsed.' : untaggedCount > 0 ? `${untaggedCount} untagged` : 'All lines tagged'}</span>}
+              </span>
+            </div>
             <button onClick={commit} disabled={!canCommit}
               className="bg-emerald-600 text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">
               {committing ? 'Committing…' : 'Commit'}
