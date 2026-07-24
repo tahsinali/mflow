@@ -12,6 +12,7 @@ import { createTasksForJob, rescheduleJobTasks } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind, startOfTodayIST } from '../services/poExpiry'
 import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
+import { buildTracerRows } from '../services/poTracer'
 import { deleteJobsCascade } from '../services/jobCascade'
 import { cleanupTaskTimers } from '../services/timerCleanup'
 import Task from '../models/Task'
@@ -319,6 +320,12 @@ router.get('/expired', requireAuth, async (req, res) => {
 router.get('/monitor', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   res.json(await buildMonitorRows(res.locals.orgId))
+})
+
+// Tracer: SO → PO → Job → Task drill-down with live per-task progress (see services/poTracer.ts).
+router.get('/tracer', requireAuth, async (req, res) => {
+  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  res.json(await buildTracerRows(res.locals.orgId))
 })
 
 // Per-PO dispatch history across the org: closed POs read their frozen PoCloseout snapshot, open POs

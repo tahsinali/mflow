@@ -55,11 +55,15 @@ function taskLabel(taskType: string): string {
 }
 
 // Produced quantity from completionData (mirrors the floor card's "done summary"), with job fallbacks.
+// Unit-based pack steps show progress against the job's ordered target ("241 / 540 units labelled")
+// so the reader sees how much of the order that step actually covered.
 function produced(task: any, job: any): { label: string | null; qty: number | null; unit: 'kg' | 'units' | null } {
   const cd = (task.completionData || {}) as Record<string, unknown>
   const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : null }
   const none = { label: null, qty: null, unit: null as 'kg' | 'units' | null }
-  const units = (x: number, verb: string) => ({ label: `${x.toLocaleString('en-IN')} units ${verb}`, qty: x, unit: 'units' as const })
+  const target = n(job?.targetUnits)
+  const outOf = (x: number) => target ? `${x.toLocaleString('en-IN')} / ${target.toLocaleString('en-IN')}` : x.toLocaleString('en-IN')
+  const units = (x: number, verb: string) => ({ label: `${outOf(x)} units ${verb}`, qty: x, unit: 'units' as const })
   const kg = (x: number, verb: string) => ({ label: `${Math.round(x).toLocaleString('en-IN')} kg ${verb}`, qty: Math.round(x), unit: 'kg' as const })
   switch (task.taskType) {
     case 'packer_code_all_pouches': { const t = n(cd.total); return t ? units(t, 'coded') : none }
@@ -100,7 +104,7 @@ export async function computeWorkHistory(orgId: string, f: WorkHistoryFilters): 
 
   const jobIds = [...new Set(tasks.map((t) => String((t as any).jobId)).filter(Boolean))]
   const jobs = await ProductionJob.find({ _id: { $in: jobIds } })
-    .select('shortId product grainVariety status poNumber sourceAllocations packedUnits milledTotalKg deliveryDeadline')
+    .select('shortId product grainVariety status poNumber sourceAllocations targetUnits packedUnits milledTotalKg deliveryDeadline')
     .lean()
   const jobById = new Map(jobs.map((j) => [String(j._id), j]))
 

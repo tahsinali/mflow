@@ -40,6 +40,18 @@ describe('work history', () => {
     expect(r.goodsDispatched).toBe(true)
   })
 
+  it('shows unit progress against the job target ("241 / 540 units labelled")', async () => {
+    const job = await makeJob(ORG, { shortId: 'SH-T', product: 'Atta', poNumber: 'PO-T', targetUnits: 540 })
+    await makeTask(ORG, {
+      jobId: job._id, taskType: 'packer_apply_labels', status: 'done',
+      assignedTo: 'uid-lab', completedAt: new Date('2026-07-13T05:00:00Z'), completionData: { total: 241 },
+    })
+    const res = await as(pm).get('/api/work-history?userId=uid-lab')
+    const r = res.body.rows[0]
+    expect(r.producedLabel).toBe('241 / 540 units labelled')
+    expect(r.producedQty).toBe(241)
+  })
+
   it('filters by product name and date range', async () => {
     const jobA = await makeJob(ORG, { shortId: 'SH-A', product: 'Besan', poNumber: 'PO-A' })
     const jobB = await makeJob(ORG, { shortId: 'SH-B', product: 'Khapli Atta', poNumber: 'PO-B' })

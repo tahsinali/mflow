@@ -1,24 +1,28 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiPost, apiErrorMessage } from '../api/client'
-import { useAuth } from '../auth/AuthContext'
+import { apiGet } from '../api/client'
 import { TASK_DISPLAY } from '../tasks/TaskCard'
 
-// Read-only per-active-PO completion view (#16). Reuses the /po/monitor payload (buildMonitorRows)
-// — same per-PO job/task state the monitor uses — and derives a completion % from task statuses.
-interface TaskRow { taskType: string; status: string }
-interface JobRow {
-  jobId: string; shortId: string | null; variety: string | null; status: string
-  skuLabel: string | null; packSizeGrams: number | null
-  targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null; hasRemainder: boolean
-  stageTallies?: { taskType: string; label: string; count: number }[]
-  currentTask: { taskType: string; status: string; since: string | null } | null
-  tasks: TaskRow[]
+// Tracer (formerly "Sales Order Progress"). Drill down Sales Order → PO → Job → Task via cascading
+// dropdowns — each downstream dropdown scopes to the upstream selection — and read the task board for a
+// job: what's done, what's in progress (with live "241 / 510 units batch-coded"-style progress), what's
+// remaining, and anything held/failed. Fed by GET /po/tracer (services/poTracer.ts). Sales Orders use
+// the same MEG21/FTG21 soCode + dispatch-date label as the Daily Review.
+
+interface TracerTask {
+  taskType: string; sequence: number; status: string
+  dueDate: string | null; assignedToName: string | null
+  flag: 'overdue' | 'at_risk' | 'on_track'; detail: string | null
 }
-const fmtPack = (g?: number | null) => g == null ? '' : g >= 1000 ? `${g / 1000} kg` : `${g} g`
-interface MonitorRow {
-  _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; riskLevel: string
-  jobs: JobRow[]
+interface TracerJob {
+  jobId: string; shortId: string | null; skuLabel: string | null; variety: string | null
+  product: string | null; packSizeGrams: number | null; status: string; holdReason: string | null
+  targetUnits: number | null; packedUnits: number | null; shortfallUnits: number | null
+  hasRemainder: boolean; isMakeup: boolean; poNumbers: string[]; tasks: TracerTask[]
+}
+interface TracerSO {
+  _id: string; soCode: string; clientName: string; dispatchTargetDate: string | null
+  status: string; poNumbers: string[]; riskLevel: 'behind' | 'at_risk' | 'on_track'; jobs: TracerJob[]
 }
 
 const RISK: Record<string, { label: string; tag: string; bar: string }> = {
@@ -26,147 +30,249 @@ const RISK: Record<string, { label: string; tag: string; bar: string }> = {
   at_risk: { label: 'AT RISK', tag: 'bg-amber-100 text-amber-700', bar: 'bg-amber-500' },
   on_track: { label: 'ON TRACK', tag: 'bg-green-100 text-green-700', bar: 'bg-green-500' },
 }
-const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
-// #9: how long the current open task has been sitting, e.g. "open 2h 15m".
-const ageOf = (since?: string | null) => {
-  if (!since) return 'just opened'
-  const mins = Math.floor((Date.now() - new Date(since).getTime()) / 60000)
-  if (mins < 1) return 'just opened'
-  if (mins < 60) return `open ${mins}m`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `open ${hrs}h ${mins % 60}m`
-  return `open ${Math.floor(hrs / 24)}d ${hrs % 24}h`
+// Task status → chip (all six states: locked | ready | in_progress | done | blocked | expired).
+const STATUS: Record<string, { text: string; cls: string }> = {
+  done: { text: 'Done', cls: 'bg-emerald-100 text-emerald-700' },
+  in_progress: { text: 'In progress', cls: 'bg-blue-100 text-blue-700' },
+  ready: { text: 'Waiting', cls: 'bg-amber-100 text-amber-700' },
+  locked: { text: 'Not started', cls: 'bg-gray-100 text-gray-500' },
+  blocked: { text: 'Blocked', cls: 'bg-red-100 text-red-700' },
+  expired: { text: 'Expired', cls: 'bg-red-100 text-red-700' },
 }
-const pctOf = (tasks: TaskRow[]) => {
-  if (!tasks.length) return 0
-  return Math.round((tasks.filter(t => t.status === 'done').length / tasks.length) * 100)
-}
+const statusOf = (s: string) => STATUS[s] ?? { text: s, cls: 'bg-gray-100 text-gray-600' }
+const taskName = (t: string) => TASK_DISPLAY[t] ?? t
+const fmtPack = (g?: number | null) => (g == null ? '' : g >= 1000 ? `${g / 1000} kg` : `${g} g`)
+const fmtDay = (d?: string | null) =>
+  d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : 'no date'
+const fmtFullDay = (d?: string | null) =>
+  d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
 
-function Bar({ pct, cls }: { pct: number; cls: string }) {
+const jobLabel = (j: TracerJob) =>
+  `${j.shortId ? `${j.shortId} · ` : ''}${j.skuLabel ?? j.variety ?? j.product ?? '—'}${j.packSizeGrams ? ` · ${fmtPack(j.packSizeGrams)}` : ''}`
+const pct = (tasks: TracerTask[]) =>
+  tasks.length ? Math.round((tasks.filter(t => t.status === 'done').length / tasks.length) * 100) : 0
+
+function Bar({ v, cls }: { v: number; cls: string }) {
   return (
     <div className="h-2 w-full rounded-full bg-gray-200 overflow-hidden">
-      <div className={`h-full rounded-full ${cls}`} style={{ width: `${pct}%` }} />
+      <div className={`h-full rounded-full ${cls}`} style={{ width: `${v}%` }} />
     </div>
   )
 }
 
-export default function PoProgressPage() {
+// One task row on the board — name, live detail, who/when, status.
+function TaskRow({ t }: { t: TracerTask }) {
+  const st = statusOf(t.status)
+  const late = t.flag === 'overdue' && t.status !== 'done'
+  return (
+    <div className="flex items-start justify-between gap-3 py-2 border-b border-gray-100 last:border-0">
+      <div className="min-w-0">
+        <p className="text-sm text-gray-800">{taskName(t.taskType)}</p>
+        {t.detail && <p className="text-xs font-medium text-gray-600 mt-0.5 tabular-nums">{t.detail}</p>}
+        <p className="text-[11px] text-gray-400 mt-0.5">
+          {t.assignedToName ? `${t.assignedToName}` : 'unassigned'}
+          {t.dueDate ? ` · due ${fmtDay(t.dueDate)}` : ''}
+          {late ? ' · overdue' : t.flag === 'at_risk' && t.status !== 'done' ? ' · due soon' : ''}
+        </p>
+      </div>
+      <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${st.cls}`}>{st.text}</span>
+    </div>
+  )
+}
+
+// A collapsible bucket of tasks (Completed / In progress / Remaining / Held or failed).
+function Bucket({ title, tasks, tint }: { title: string; tasks: TracerTask[]; tint: string }) {
+  if (!tasks.length) return null
+  return (
+    <div className="bg-white rounded-lg shadow-sm p-3">
+      <p className={`text-xs font-bold uppercase tracking-wide mb-1 ${tint}`}>
+        {title} · {tasks.length}
+      </p>
+      <div>{tasks.map(t => <TaskRow key={t.taskType + t.sequence} t={t} />)}</div>
+    </div>
+  )
+}
+
+export default function TracerPage() {
   const nav = useNavigate()
-  const { user } = useAuth()
-  const isManager = !!user?.roles.some(r => r === 'plant_manager' || r === 'ops_manager')
-  const [rows, setRows] = useState<MonitorRow[]>([])
-  const [open, setOpen] = useState<string | null>(null)
+  const [sos, setSos] = useState<TracerSO[]>([])
   const [loaded, setLoaded] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [remErr, setRemErr] = useState<string | null>(null)
+  const [soId, setSoId] = useState('')
+  const [po, setPo] = useState('')       // '' = all POs
+  const [jobId, setJobId] = useState('') // '' = all jobs
 
-  const load = () => apiGet<MonitorRow[]>('/po/monitor').then(r => { setRows(r); setLoaded(true) })
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    apiGet<TracerSO[]>('/po/tracer').then(r => { setSos(r); setLoaded(true) })
+  }, [])
 
-  const produceRemainder = async (jobId: string) => {
-    setBusy(jobId); setRemErr(null)
-    try { await apiPost(`/jobs/${jobId}/produce-remainder`); await load() }
-    catch (e) { setRemErr(apiErrorMessage(e)) }
-    finally { setBusy(null) }
-  }
+  const so = useMemo(() => sos.find(s => s._id === soId) ?? null, [sos, soId])
+  // Jobs scoped to the chosen PO (a job serves the PO if its poNumbers include it).
+  const scopedJobs = useMemo(() => {
+    if (!so) return []
+    return po ? so.jobs.filter(j => j.poNumbers.includes(po)) : so.jobs
+  }, [so, po])
+  const job = useMemo(() => scopedJobs.find(j => j.jobId === jobId) ?? null, [scopedJobs, jobId])
+
+  // Cascade resets: changing an upstream selection clears everything downstream.
+  const pickSo = (v: string) => { setSoId(v); setPo(''); setJobId('') }
+  const pickPo = (v: string) => { setPo(v); setJobId('') }
+
+  const buckets = useMemo(() => {
+    const t = job?.tasks ?? []
+    return {
+      done: t.filter(x => x.status === 'done'),
+      inProgress: t.filter(x => x.status === 'in_progress'),
+      remaining: t.filter(x => x.status === 'locked' || x.status === 'ready'),
+      heldFailed: t.filter(x => x.status === 'blocked' || x.status === 'expired'),
+    }
+  }, [job])
+
+  const Dropdown = ({ label, value, onChange, disabled, children }: {
+    label: string; value: string; onChange: (v: string) => void; disabled?: boolean; children: React.ReactNode
+  }) => (
+    <label className="flex-1 min-w-0 block">
+      <span className="text-[11px] font-medium text-gray-500 uppercase tracking-wide">{label}</span>
+      <select
+        value={value} onChange={e => onChange(e.target.value)} disabled={disabled}
+        className="mt-0.5 w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm text-gray-800 disabled:bg-gray-100 disabled:text-gray-400"
+      >
+        {children}
+      </select>
+    </label>
+  )
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
+    <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Sales Order Progress</h1>
+        <h1 className="font-semibold text-gray-900">Tracer</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
-      {remErr && (
-        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{remErr}</p>
-      )}
-      {loaded && rows.length === 0 && <p className="text-sm text-gray-400">No active Sales Orders.</p>}
-      {rows.map(po => {
-        const risk = RISK[po.riskLevel] ?? RISK.on_track
-        const allTasks = po.jobs.flatMap(j => j.tasks)
-        const total = allTasks.length
-        const done = allTasks.filter(t => t.status === 'done').length
-        const pct = pctOf(allTasks)
-        // PO-level partial-fulfilment flag: any job short of target. Orange = still needs a makeup
-        // (click in to produce remainder); muted once a makeup child has been spawned.
-        const anyPartial = po.jobs.some(j => (j.shortfallUnits ?? 0) > 0)
-        const needsMakeup = po.jobs.some(j => (j.shortfallUnits ?? 0) > 0 && !j.hasRemainder)
+      <p className="text-xs text-gray-400">Drill down Sales Order → PO → Job → Task to see progress at every stage.</p>
+
+      {/* Cascading dropdowns — each scopes to the one above it. */}
+      <div className="flex gap-2 items-end">
+        <Dropdown label="Sales Order" value={soId} onChange={pickSo}>
+          <option value="">Choose a Sales Order…</option>
+          {sos.map(s => (
+            <option key={s._id} value={s._id}>
+              {s.soCode} ({fmtDay(s.dispatchTargetDate)}) · {s.clientName}{s.status === 'completed' ? ' · completed' : ''}
+            </option>
+          ))}
+        </Dropdown>
+        <Dropdown label="PO" value={po} onChange={pickPo} disabled={!so}>
+          <option value="">All POs</option>
+          {so?.poNumbers.map(n => <option key={n} value={n}>{n}</option>)}
+        </Dropdown>
+        <Dropdown label="Job" value={jobId} onChange={setJobId} disabled={!so}>
+          <option value="">All jobs</option>
+          {scopedJobs.map(j => <option key={j.jobId} value={j.jobId}>{jobLabel(j)}</option>)}
+        </Dropdown>
+      </div>
+
+      {!loaded && <p className="text-sm text-gray-400">Loading…</p>}
+      {loaded && !sos.length && <p className="text-sm text-gray-400">No Sales Orders to trace.</p>}
+
+      {/* Level 0 — no SO chosen: list every SO as a card (click to drill in). */}
+      {loaded && !so && sos.map(s => {
+        const risk = RISK[s.riskLevel] ?? RISK.on_track
+        const all = s.jobs.flatMap(j => j.tasks)
         return (
-          <div key={po._id} className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+          <button key={s._id} onClick={() => pickSo(s._id)}
+            className="w-full text-left bg-white rounded-lg p-3 shadow-sm space-y-2 hover:ring-1 hover:ring-blue-200">
             <div className="flex justify-between items-baseline gap-2">
-              <button onClick={() => setOpen(open === po._id ? null : po._id)} className="text-sm font-medium text-gray-900 text-left">
-                {po.poNumber || '(no PO#)'} <span className="text-gray-400">▾</span>
-              </button>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {anyPartial && (
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${needsMakeup ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-500'}`}>
-                    {needsMakeup ? 'PARTIAL ⚠' : 'PARTIAL · More jobs created'}
-                  </span>
-                )}
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.tag}`}>{risk.label}</span>
-              </div>
+              <span className="text-sm font-semibold text-gray-900">
+                <span className="font-mono">{s.soCode}</span> <span className="text-gray-400 font-normal">({fmtDay(s.dispatchTargetDate)})</span>
+              </span>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.tag}`}>{risk.label}</span>
             </div>
-            <p className="text-xs text-gray-400">{po.clientName} · dispatch by {dateVal(po.dispatchTargetDate)}</p>
+            <p className="text-xs text-gray-400">{s.clientName} · dispatch by {fmtFullDay(s.dispatchTargetDate)}</p>
             <div className="flex items-center gap-2">
-              <div className="flex-1"><Bar pct={pct} cls={risk.bar} /></div>
-              <span className="text-xs font-semibold text-gray-700 tabular-nums w-9 text-right">{pct}%</span>
+              <div className="flex-1"><Bar v={pct(all)} cls={risk.bar} /></div>
+              <span className="text-xs font-semibold text-gray-700 tabular-nums w-9 text-right">{pct(all)}%</span>
             </div>
-            <p className="text-[11px] text-gray-400">{done}/{total} tasks done · {po.jobs.length} job{po.jobs.length === 1 ? '' : 's'}</p>
-            {open === po._id && (
-              <div className="pt-1 space-y-2 border-t">
-                {po.jobs.map(j => {
-                  const jp = pctOf(j.tasks)
-                  const short = j.shortfallUnits ?? 0
-                  return (
-                    <div key={j.jobId} className="pt-2 space-y-1">
-                      <div className="flex justify-between items-baseline">
-                        <p className="text-xs text-gray-700">{j.shortId ? `${j.shortId} · ` : ''}{j.skuLabel ?? j.variety ?? '—'}{j.packSizeGrams ? ` · ${fmtPack(j.packSizeGrams)}` : ''}</p>
-                        <span className="text-[11px] text-gray-500 tabular-nums">{jp}%</span>
-                      </div>
-                      <Bar pct={jp} cls={risk.bar} />
-                      {j.currentTask ? (
-                        <p className="text-[11px] text-gray-500">
-                          ▸ {TASK_DISPLAY[j.currentTask.taskType] ?? j.currentTask.taskType}
-                          <span className="text-gray-400"> · {ageOf(j.currentTask.since)}</span>
-                        </p>
-                      ) : (
-                        <p className="text-[11px] text-gray-400">{j.status}</p>
-                      )}
-                      {j.stageTallies && j.stageTallies.length > 0 && (
-                        <div className="text-[11px] text-gray-600 tabular-nums space-y-0.5 pt-0.5">
-                          {j.stageTallies.map(s => (
-                            <div key={s.taskType} className="flex justify-between gap-2">
-                              <span>{s.label}</span>
-                              <span>{s.count}/{j.targetUnits ?? 0}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {short > 0 && (
-                        <div className="flex items-center justify-between gap-2 pt-0.5">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">
-                            SHORT {short} ({j.packedUnits ?? 0}/{j.targetUnits ?? 0})
-                          </span>
-                          {j.hasRemainder ? (
-                            <span className="text-[10px] text-gray-400">remainder job created</span>
-                          ) : isManager ? (
-                            <button
-                              onClick={() => produceRemainder(j.jobId)}
-                              disabled={busy === j.jobId}
-                              className="text-[11px] font-medium text-blue-600 disabled:text-gray-300"
-                            >
-                              {busy === j.jobId ? 'Creating…' : 'Produce remainder →'}
-                            </button>
-                          ) : null}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
+            <p className="text-[11px] text-gray-400">{s.jobs.length} job{s.jobs.length === 1 ? '' : 's'} · {s.poNumbers.join(' + ') || 'no PO#'}</p>
+          </button>
         )
       })}
+
+      {/* Level 1 — SO chosen, no single job: header + scoped job cards. */}
+      {so && !job && (
+        <div className="space-y-3">
+          <SoHeader so={so} onClear={() => pickSo('')} />
+          {!scopedJobs.length && <p className="text-sm text-gray-400">No jobs for this PO.</p>}
+          {scopedJobs.map(j => {
+            const risk = RISK[so.riskLevel] ?? RISK.on_track
+            const cur = j.tasks.find(t => t.status === 'in_progress') ?? j.tasks.find(t => t.status === 'ready')
+            const short = j.shortfallUnits ?? 0
+            return (
+              <button key={j.jobId} onClick={() => setJobId(j.jobId)}
+                className="w-full text-left bg-white rounded-lg p-3 shadow-sm space-y-1.5 hover:ring-1 hover:ring-blue-200">
+                <div className="flex justify-between items-baseline gap-2">
+                  <span className="text-sm text-gray-800">{jobLabel(j)}</span>
+                  <span className="text-[11px] text-gray-500 tabular-nums">{pct(j.tasks)}%</span>
+                </div>
+                <Bar v={pct(j.tasks)} cls={risk.bar} />
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {j.status === 'qc_hold' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">ON HOLD</span>}
+                  {j.isMakeup && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">MAKEUP</span>}
+                  {short > 0 && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">SHORT {short}</span>}
+                  <span className="text-[11px] text-gray-500">
+                    {cur ? `▸ ${taskName(cur.taskType)}` : j.status === 'completed' || j.status === 'dispatched' ? '✓ complete' : j.status}
+                  </span>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Level 2 — a single job chosen: the task board. */}
+      {so && job && (
+        <div className="space-y-3">
+          <SoHeader so={so} onClear={() => pickSo('')} />
+          <div className="bg-white rounded-lg p-3 shadow-sm space-y-1">
+            <div className="flex justify-between items-baseline gap-2">
+              <button onClick={() => setJobId('')} className="text-sm font-semibold text-gray-900 text-left">
+                {jobLabel(job)}
+              </button>
+              <span className="text-xs font-semibold text-gray-700 tabular-nums">{pct(job.tasks)}%</span>
+            </div>
+            <p className="text-[11px] text-gray-400">
+              {job.poNumbers.join(' + ') || 'no PO#'}
+              {job.targetUnits != null ? ` · target ${job.targetUnits.toLocaleString('en-IN')} units` : ''}
+              {job.packedUnits != null ? ` · packed ${job.packedUnits.toLocaleString('en-IN')}` : ''}
+            </p>
+            {job.status === 'qc_hold' && (
+              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mt-1">
+                On hold{job.holdReason ? ` — ${job.holdReason}` : ''}
+              </p>
+            )}
+          </div>
+          <Bucket title="In progress" tasks={buckets.inProgress} tint="text-blue-700" />
+          <Bucket title="Held / failed" tasks={buckets.heldFailed} tint="text-red-700" />
+          <Bucket title="Remaining" tasks={buckets.remaining} tint="text-gray-500" />
+          <Bucket title="Completed" tasks={buckets.done} tint="text-emerald-700" />
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Breadcrumb-ish header shown once an SO is selected: soCode + dispatch date, with a way back to the list.
+function SoHeader({ so, onClear }: { so: TracerSO; onClear: () => void }) {
+  const risk = RISK[so.riskLevel] ?? RISK.on_track
+  return (
+    <div className="flex justify-between items-center gap-2 px-1">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-gray-900">
+          <span className="font-mono">{so.soCode}</span>
+          <span className="text-gray-400 font-normal"> ({fmtDay(so.dispatchTargetDate)}) · {so.clientName}</span>
+        </p>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${risk.tag}`}>{risk.label}</span>
+        <button onClick={onClear} className="text-xs text-gray-500 hover:text-gray-700">← All orders</button>
+      </div>
     </div>
   )
 }

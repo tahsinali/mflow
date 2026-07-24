@@ -15,6 +15,7 @@ import {
   Layers,
   Settings,
   ScanSearch,
+  Waypoints,
   Activity,
   FlaskConical,
   SlidersHorizontal,
@@ -142,7 +143,7 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Tools',
     entries: [
-      { label: 'Sales Order History', path: '/po/progress', icon: BarChart3, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      { label: 'Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Traceability', path: '/trace', icon: ScanSearch, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       { label: 'Job History', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
