@@ -78,6 +78,32 @@ test('normalizeParsedStatement shapes and cleans raw Claude output', () => {
   expect(out.lines[2].amount).toBe(22000)    // abs
 })
 
+test('normalizeParsedStatement validates categoryKey against the chart + direction', () => {
+  const chart = {
+    income: [{ key: 'client_receipts', label: 'Client receipts' }],
+    expense: [{ key: 'delivery', label: 'Delivery' }],
+  }
+  const out = normalizeParsedStatement({
+    lines: [
+      { date: '2026-07-05', description: 'PORTER rider A', direction: 'out', amount: 120, categoryKey: 'delivery', sourceCategory: 'Delivery' },     // valid expense key on a debit
+      { date: '2026-07-06', description: 'PORTER rider B', direction: 'out', amount: 130, categoryKey: 'client_receipts' },                           // income key on a debit → dropped
+      { date: '2026-07-07', description: 'mystery', direction: 'out', amount: 50, categoryKey: 'not_a_key', sourceCategory: 'Genset Diesel' },        // hallucinated key → dropped, source label kept
+    ],
+  }, chart)
+  expect(out.lines[0].categoryKey).toBe('delivery')
+  expect(out.lines[0].sourceCategory).toBe('Delivery')
+  expect(out.lines[1].categoryKey).toBeNull()             // income key rejected on a debit
+  expect(out.lines[2].categoryKey).toBeNull()             // key not in chart rejected
+  expect(out.lines[2].sourceCategory).toBe('Genset Diesel')
+})
+
+test('normalizeParsedStatement leaves categoryKey null when no chart is supplied', () => {
+  const out = normalizeParsedStatement({
+    lines: [{ date: '2026-07-05', description: 'x', direction: 'out', amount: 10, categoryKey: 'delivery' }],
+  })
+  expect(out.lines[0].categoryKey).toBeNull()
+})
+
 test('normalizeParsedStatement nulls a malformed or absent month', () => {
   expect(normalizeParsedStatement({ month: '2026/07', lines: [] }).month).toBeNull()   // wrong separator
   expect(normalizeParsedStatement({ month: 'July 2026', lines: [] }).month).toBeNull() // not YYYY-MM shape

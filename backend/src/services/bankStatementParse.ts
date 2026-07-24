@@ -1,8 +1,22 @@
 import Anthropic from '@anthropic-ai/sdk'
 
+// The org's income/expense category chart, passed into the parse so Claude can assign a real
+// categoryKey per line instead of a free-text guess. Income keys are valid on credits ('in'),
+// expense keys on debits ('out').
+export interface CategoryChart {
+  income: { key: string; label: string }[]
+  expense: { key: string; label: string }[]
+}
+
 export interface ParsedStatementLine {
   date: string | null; description: string; counterparty: string | null
-  direction: 'in' | 'out'; amount: number; suggestedCategory: string | null
+  direction: 'in' | 'out'; amount: number
+  // A real key from the provided chart, validated server-side (null if none matched or no chart).
+  categoryKey: string | null
+  // The category/tag text the source itself carried for this row (authoritative import), or null
+  // when the source had no category column. Used to surface "unrecognized category" labels — the
+  // ones the user tagged locally that don't yet exist in the MFlow chart.
+  sourceCategory: string | null
 }
 export interface ParsedStatement {
   month: string | null; accountLabel: string | null
@@ -21,7 +35,12 @@ const dir = (v: any): 'in' | 'out' | null => {
 }
 
 // Pure: shape + clean whatever Claude returned. Extracted so it's testable without a network call.
-export function normalizeParsedStatement(raw: any): ParsedStatement {
+// When a chart is provided, categoryKey is validated against it AND against the row's direction
+// (income keys only on credits, expense keys only on debits) — anything else is dropped to null so
+// a hallucinated or misdirected key can never be committed.
+export function normalizeParsedStatement(raw: any, chart?: CategoryChart): ParsedStatement {
+  const incomeKeys = new Set((chart?.income ?? []).map(c => c.key))
+  const expenseKeys = new Set((chart?.expense ?? []).map(c => c.key))
   const monthRaw = str(raw?.month)
   const month = monthRaw && /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : null
   const lines: ParsedStatementLine[] = (raw?.lines ?? [])
@@ -29,18 +48,22 @@ export function normalizeParsedStatement(raw: any): ParsedStatement {
       const direction = dir(l?.direction)
       const amount = num(l?.amount)
       if (!direction || amount === null) return null
+      const rawKey = str(l?.categoryKey)
+      const validKeys = direction === 'in' ? incomeKeys : expenseKeys
+      const categoryKey = rawKey && validKeys.has(rawKey) ? rawKey : null
       return {
         date: str(l?.date), description: str(l?.description) ?? '',
         counterparty: str(l?.counterparty), direction,
         amount: Math.abs(Math.round(amount * 100) / 100),
-        suggestedCategory: str(l?.suggestedCategory),
+        categoryKey,
+        sourceCategory: str(l?.sourceCategory),
       }
     })
     .filter((l: ParsedStatementLine | null): l is ParsedStatementLine => l !== null)
   return { month, accountLabel: str(raw?.accountLabel), openingBalance: num(raw?.openingBalance), closingBalance: num(raw?.closingBalance), lines }
 }
 
-const INSTRUCTION = `Extract this bank statement. Return ONLY a JSON object, no prose:
+const BASE_INSTRUCTION = `Extract this bank statement. Return ONLY a JSON object, no prose:
 {"month": "YYYY-MM"|null,               // the statement period
  "accountLabel": string|null,           // bank + account type if shown, e.g. "HDFC Current"
  "openingBalance": number|null,
@@ -50,19 +73,45 @@ const INSTRUCTION = `Extract this bank statement. Return ONLY a JSON object, no 
             "counterparty": string|null,  // normalized payer/payee name, e.g. "ACME FOODS", "Landlord"
             "direction": "in"|"out",       // credit=in, debit=out
             "amount": number,              // positive rupees
-            "suggestedCategory": string|null}]}  // your best-guess category label
+            "sourceCategory": string|null, // the value from the source's OWN category/tag column for this row, or null if the source has no such column
+            "categoryKey": string|null}]}  // see category instructions below
 Amounts are positive. Ignore running-balance columns for the amount. If a field is absent, use null.`
 
-// Parse a bank statement (PDF or CSV) by handing it straight to Claude.
-export async function parseBankStatement(base64: string, mediaType: string): Promise<ParsedStatement> {
+// Append the category chart so Claude can assign a real key. It's told to (a) honor a category
+// column when the source has one, mapping it to the closest chart key, and (b) otherwise infer
+// semantically — so hundreds of differently-named delivery riders all map to one "Delivery" key.
+function buildInstruction(chart?: CategoryChart): string {
+  if (!chart || (!chart.income.length && !chart.expense.length)) return BASE_INSTRUCTION
+  const fmt = (cs: { key: string; label: string }[]) => cs.map(c => `${c.key} (${c.label})`).join(', ') || '(none)'
+  return `${BASE_INSTRUCTION}
+
+For "categoryKey", choose the single best-matching key from the chart below, or null if none fits.
+- If the source has its own category/tag column, map that label to the closest chart key.
+- Otherwise infer from the narration (e.g. many differently-named delivery riders all map to one delivery key).
+- Use an INCOME key only when direction is "in"; use an EXPENSE key only when direction is "out".
+- Return the key exactly as written (the part before the parenthesis). If unsure, use null — never invent a key.
+INCOME keys: ${fmt(chart.income)}
+EXPENSE keys: ${fmt(chart.expense)}`
+}
+
+// Parse a bank statement (PDF or CSV) by handing it straight to Claude. When a category chart is
+// supplied, Claude also assigns a real categoryKey per line (authoritative import + semantic tagging).
+export async function parseBankStatement(base64: string, mediaType: string, chart?: CategoryChart): Promise<ParsedStatement> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set')
   const client = new Anthropic({ apiKey })
+  const instruction = buildInstruction(chart)
   const content: any[] = mediaType === 'application/pdf'
-    ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } }, { type: 'text', text: INSTRUCTION }]
-    : [{ type: 'text', text: `CSV bank statement:\n\n${Buffer.from(base64, 'base64').toString('utf8')}\n\n${INSTRUCTION}` }]
-  const resp = await client.messages.create({ model: 'claude-opus-4-8', max_tokens: 8192, messages: [{ role: 'user', content }] })
+    ? [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } }, { type: 'text', text: instruction }]
+    : [{ type: 'text', text: `CSV bank statement:\n\n${Buffer.from(base64, 'base64').toString('utf8')}\n\n${instruction}` }]
+  // Stream with a high output ceiling: a full month of transactions can run well past
+  // the old 8192-token cap, which silently truncated the JSON mid-array and made the
+  // whole upload fail. Streaming avoids the SDK/Cloud Run timeout at large max_tokens.
+  const stream = client.messages.stream({ model: 'claude-opus-4-8', max_tokens: 64000, messages: [{ role: 'user', content }] })
+  const resp = await stream.finalMessage()
+  // Fail loudly on truncation instead of handing a half-written array to JSON.parse.
+  if (resp.stop_reason === 'max_tokens') throw new Error('statement too large: parse output hit the token limit')
   const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')
   const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)
-  return normalizeParsedStatement(JSON.parse(json))
+  return normalizeParsedStatement(JSON.parse(json), chart)
 }

@@ -112,6 +112,9 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   const [lines, setLines] = useState<ResolvedLine[]>([])
   const [committing, setCommitting] = useState(false)
   const [commitMsg, setCommitMsg] = useState('')
+  const [page, setPage] = useState(0)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [untaggedOnly, setUntaggedOnly] = useState(false)
 
   const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
 
@@ -128,6 +131,9 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
       setMonth(r.month ?? '')
       setAccountLabel(r.accountLabel ?? '')
       setLines(r.lines)
+      setPage(0)
+      setSelected(new Set())
+      setUntaggedOnly(false)
     } catch (e) {
       setErr(apiErrorMessage(e))
     } finally {
@@ -152,6 +158,36 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
 
   const untaggedCount = lines.filter(l => !l.categoryKey).length
   const canCommit = !!resolved && !!month.trim() && !!accountLabel.trim() && !committing
+
+  // "Show untagged only" narrows the review to what Claude couldn't pre-tag — the residual you
+  // actually have to touch. Pagination then runs over the filtered set.
+  const displayLines = untaggedOnly ? lines.filter(l => !l.categoryKey) : lines
+
+  // Client-side pagination: a full month can be hundreds of rows, each with its own
+  // category <select> — mounting them all at once is slow. Show one page at a time.
+  const PAGE_SIZE = 50
+  const pageCount = Math.max(1, Math.ceil(displayLines.length / PAGE_SIZE))
+  const safePage = Math.min(page, pageCount - 1)
+  const visibleLines = displayLines.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
+
+  // Multi-select → bulk apply: the cleanup tool for the residual. Selection is by line index so it
+  // survives paging and filtering. Applying a category only touches rows whose direction matches
+  // the chosen category (an income key can't tag a debit), so a mixed selection is safe.
+  const toggleRow = (index: number) => setSelected(s => { const n = new Set(s); n.has(index) ? n.delete(index) : n.add(index); return n })
+  const pageAllSelected = visibleLines.length > 0 && visibleLines.every(l => selected.has(l.index))
+  const togglePage = () => setSelected(s => {
+    const n = new Set(s)
+    if (pageAllSelected) visibleLines.forEach(l => n.delete(l.index))
+    else visibleLines.forEach(l => n.add(l.index))
+    return n
+  })
+  const applyToSelected = (categoryKey: string) => {
+    if (!categoryKey) return
+    const dir: 'in' | 'out' = incomeCats.some(c => c.key === categoryKey) ? 'in' : 'out'
+    setCommitMsg('')
+    setLines(ls => ls.map(l => (selected.has(l.index) && l.direction === dir ? { ...l, categoryKey } : l)))
+    setSelected(new Set())
+  }
 
   async function commit() {
     if (!resolved) return
@@ -213,10 +249,47 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
             </div>
           </div>
 
+          {resolved.unrecognizedCategories.length > 0 && (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+              {resolved.unrecognizedCategories.length} categor{resolved.unrecognizedCategories.length === 1 ? 'y' : 'ies'} in your file
+              {resolved.unrecognizedCategories.length === 1 ? " isn't" : " aren't"} in the chart yet, so those rows are untagged:{' '}
+              <span className="font-medium">{resolved.unrecognizedCategories.join(', ')}</span>. Add them under System Admin → categories and
+              re-upload, or tag those rows below.
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <label className="inline-flex items-center gap-1.5 text-gray-600">
+              <input type="checkbox" checked={untaggedOnly}
+                onChange={e => { setUntaggedOnly(e.target.checked); setPage(0); setSelected(new Set()) }} />
+              Show untagged only{untaggedCount > 0 ? ` (${untaggedCount})` : ''}
+            </label>
+            {selected.size > 0 && (
+              <div className="inline-flex items-center gap-2">
+                <span className="text-gray-500">{selected.size} selected — tag as</span>
+                <select value="" onChange={e => applyToSelected(e.target.value)}
+                  className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
+                  <option value="">choose…</option>
+                  <optgroup label="Money in">
+                    {incomeCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
+                  </optgroup>
+                  <optgroup label="Money out">
+                    {expenseCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
+                  </optgroup>
+                </select>
+                <button type="button" onClick={() => setSelected(new Set())}
+                  className="text-xs text-gray-400 hover:text-gray-600">clear</button>
+              </div>
+            )}
+          </div>
+
           <div className="overflow-x-auto border border-gray-100 rounded-lg">
             <table className="w-full text-sm">
               <thead className="bg-gray-50">
                 <tr>
+                  <th className="px-2 py-2 w-8">
+                    <input type="checkbox" aria-label="Select all on page" checked={pageAllSelected} onChange={togglePage} />
+                  </th>
                   <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Date</th>
                   <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Description</th>
                   <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Counterparty</th>
@@ -226,8 +299,11 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
                 </tr>
               </thead>
               <tbody>
-                {lines.map(l => (
-                  <tr key={l.index} className="border-t border-gray-100 align-top">
+                {visibleLines.map(l => (
+                  <tr key={l.index} className={`border-t border-gray-100 align-top ${selected.has(l.index) ? 'bg-blue-50/50' : ''}`}>
+                    <td className="px-2 py-1.5">
+                      <input type="checkbox" aria-label="Select row" checked={selected.has(l.index)} onChange={() => toggleRow(l.index)} />
+                    </td>
                     <td className="px-2 py-1.5 whitespace-nowrap text-gray-600">{fmtDate(l.date)}</td>
                     <td className="px-2 py-1.5 text-gray-700 max-w-[220px] truncate" title={l.description}>{l.description}</td>
                     <td className="px-2 py-1.5 text-gray-500 max-w-[140px] truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
@@ -256,6 +332,19 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
               </tbody>
             </table>
           </div>
+
+          {pageCount > 1 && (
+            <div className="flex items-center justify-center gap-3 text-sm">
+              <button type="button" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={safePage === 0}
+                className="border border-gray-200 rounded-lg px-3 py-1 disabled:opacity-40">Prev</button>
+              <span className="text-gray-500 tabular-nums">
+                Page {safePage + 1} of {pageCount}
+                <span className="text-gray-400"> · rows {safePage * PAGE_SIZE + 1}–{Math.min(displayLines.length, safePage * PAGE_SIZE + PAGE_SIZE)} of {displayLines.length}</span>
+              </span>
+              <button type="button" onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))} disabled={safePage >= pageCount - 1}
+                className="border border-gray-200 rounded-lg px-3 py-1 disabled:opacity-40">Next</button>
+            </div>
+          )}
 
           <div className="flex items-center justify-between pt-1 gap-3">
             <span className="text-xs text-gray-400">

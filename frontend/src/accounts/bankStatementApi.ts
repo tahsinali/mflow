@@ -2,12 +2,14 @@ import { apiGet, apiPost, apiPatch } from '../api/client'
 
 export interface ResolvedLine {
   index: number; date: string | null; description: string; counterparty: string | null
-  direction: 'in' | 'out'; amount: number; suggestedCategory: string | null
+  direction: 'in' | 'out'; amount: number; sourceCategory: string | null
   categoryKey: string | null; categoryLabel: string | null
 }
 export interface ResolveResult {
   fileHash: string; fileUrl: string | null; month: string | null; accountLabel: string | null
   openingBalance: number | null; closingBalance: number | null; lines: ResolvedLine[]
+  // Labels the user had tagged locally that don't map to any category in the MFlow chart.
+  unrecognizedCategories: string[]
 }
 export interface MonthAggregate {
   month: string

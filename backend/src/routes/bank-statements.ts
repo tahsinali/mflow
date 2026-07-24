@@ -26,21 +26,37 @@ router.post('/resolve', requireAuth, async (req, res) => {
   }
   const fileHash = pdfHash(dataBase64)
   try {
-    const parsed = await parseBankStatement(dataBase64, mediaType)
+    // Load the org's category chart so Claude assigns real keys during the parse — this is what
+    // pre-tags an authoritative import (the sheet's own category column) and semantically tags a
+    // raw statement (e.g. hundreds of differently-named delivery riders → one Delivery key).
+    const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
+    const income = (org?.settings?.incomeCategories ?? []).filter((c: any) => c.active !== false).map((c: any) => ({ key: c.key, label: c.label }))
+    const expense = (org?.settings?.expenseCategories ?? []).filter((c: any) => c.active !== false).map((c: any) => ({ key: c.key, label: c.label }))
+    const labelByKey = new Map<string, string>()
+    for (const c of [...income, ...expense]) labelByKey.set(c.key, c.label)
+
+    const parsed = await parseBankStatement(dataBase64, mediaType, { income, expense })
     await BankStatementParseCache.updateOne({ orgId, fileHash }, { $set: {
       fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance,
       parsedLines: parsed.lines, createdAt: new Date(),
     } }, { upsert: true })
-    // Pre-apply remembered mappings by (counterparty, direction).
+    // Pre-apply the tag per line: a remembered (counterparty, direction) mapping wins, then the
+    // key Claude assigned from the chart. Labels the user tagged locally but that don't map to any
+    // chart category are collected so the client can prompt to add them once.
     const maps = await CounterpartyMapping.find({ orgId }).lean() as any[]
     const byKey = new Map(maps.map(m => [`${m.counterpartyKey}|${m.direction}`, m]))
+    const unrecognized = new Set<string>()
     const lines = parsed.lines.map((l, index) => {
       const m = byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)
-      return { index, ...l, categoryKey: m?.categoryKey ?? null, categoryLabel: m?.categoryLabel ?? l.suggestedCategory ?? null }
+      const categoryKey = m?.categoryKey ?? l.categoryKey ?? null
+      if (!categoryKey && l.sourceCategory) unrecognized.add(l.sourceCategory)
+      const categoryLabel = categoryKey ? (labelByKey.get(categoryKey) ?? m?.categoryLabel ?? null) : (l.sourceCategory ?? null)
+      return { index, ...l, categoryKey, categoryLabel }
     })
     res.json({ fileHash, fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
-      openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance, lines })
+      openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance, lines,
+      unrecognizedCategories: Array.from(unrecognized).slice(0, 50) })
   } catch (err) {
     console.error('[bank-statement resolve]', err)
     res.status(400).json({ error: 'statement_parse_failed' })
