@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPatch } from '../api/client'
+import { apiGet, apiPost, apiPatch, apiPostLong } from '../api/client'
 
 export interface ResolvedLine {
   index: number; date: string | null; description: string; counterparty: string | null
@@ -22,8 +22,10 @@ export interface BankStatementCategory { key: string; label: string; isTransfer?
 
 export const fetchCategories = () =>
   apiGet<{ income: BankStatementCategory[]; expense: BankStatementCategory[] }>('/bank-statements/categories')
+// The parse runs the statement through Claude (~60–120s for a full month), so it goes direct to
+// Cloud Run via apiPostLong — the same-origin path would be killed by Firebase Hosting's 60s cap.
 export const resolveStatement = (dataBase64: string, mediaType: string, fileUrl?: string | null) =>
-  apiPost<ResolveResult>('/bank-statements/resolve', { dataBase64, mediaType, fileUrl })
+  apiPostLong<ResolveResult>('/bank-statements/resolve', { dataBase64, mediaType, fileUrl })
 export const commitStatement = (body: { fileHash: string; month: string; accountLabel: string; openingBalance: number; closingBalance: number; lines: { index: number; categoryKey: string }[] }) =>
   apiPost<{ ok: boolean; id: string }>('/bank-statements/commit', body)
 export const fetchMonthAggregate = (month: string) => apiGet<MonthAggregate>(`/bank-statements?month=${month}`)

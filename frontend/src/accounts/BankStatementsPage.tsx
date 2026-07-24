@@ -105,8 +105,18 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   onCommitted: (month: string, accountLabel: string) => void
 }) {
   const [busy, setBusy] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
   const [err, setErr] = useState('')
   const [resolved, setResolved] = useState<ResolveResult | null>(null)
+
+  // The parse is a single ~60–120s request with no incremental signal, so a true progress bar isn't
+  // possible — instead tick an elapsed-seconds counter so the operator can see it's working, not stuck.
+  useEffect(() => {
+    if (!busy) { setElapsed(0); return }
+    const started = Date.now()
+    const id = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000)
+    return () => clearInterval(id)
+  }, [busy])
   const [month, setMonth] = useState('')
   const [accountLabel, setAccountLabel] = useState('')
   const [lines, setLines] = useState<ResolvedLine[]>([])
@@ -214,12 +224,17 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
     <div className="bg-white rounded-lg shadow-sm p-4 space-y-3">
       <p className="text-sm font-medium text-gray-700">Upload a statement</p>
       <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium ${busy ? 'opacity-60' : 'cursor-pointer'}`}>
-        {busy ? 'Reading…' : 'Choose PDF or CSV'}
+        {busy ? `Reading… ${elapsed}s` : 'Choose PDF or CSV'}
         <input
           type="file" accept=".pdf,.csv" className="hidden" disabled={busy}
           onChange={e => { const f = e.target.files?.[0] ?? null; e.target.value = ''; onFile(f) }}
         />
       </label>
+      {busy && (
+        <p className="text-sm text-gray-500">
+          Reading the statement with AI — a full month can take up to ~90 seconds. Please keep this tab open.
+        </p>
+      )}
       {err && <p className="text-sm text-red-600">{err}</p>}
 
       {resolved && (

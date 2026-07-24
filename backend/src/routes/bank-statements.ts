@@ -59,9 +59,19 @@ router.post('/resolve', requireAuth, async (req, res) => {
       unrecognizedCategories: Array.from(unrecognized).slice(0, 50) })
   } catch (err) {
     console.error('[bank-statement resolve]', err)
-    res.status(400).json({ error: 'statement_parse_failed' })
+    res.status(400).json({ error: classifyParseError(err) })
   }
 })
+
+// Turn a parse exception into an operator-facing code. A billing/usage block from Anthropic is an
+// office-must-act problem (top up credits / raise the limit) that retrying can't fix, so it gets its
+// own code; a token-limit truncation means "split the statement"; everything else is a generic fail.
+function classifyParseError(err: unknown): string {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase()
+  if (msg.includes('credit balance') || msg.includes('usage limit') || msg.includes('billing') || msg.includes('quota')) return 'ai_unavailable'
+  if (msg.includes('token limit') || msg.includes('too large')) return 'statement_too_large'
+  return 'statement_parse_failed'
+}
 
 // Phase 2: commit reviewed rows. Amounts/dates come from the CACHE (not body) → tamper-proof.
 router.post('/commit', requireAuth, async (req, res) => {

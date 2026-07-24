@@ -7,6 +7,14 @@ const isLocalhost = typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
 export const BASE_URL = import.meta.env.VITE_API_URL || (isLocalhost ? 'http://localhost:4000' : '')
 
+// Some endpoints (the bank-statement AI parse) legitimately run 60–120s. The same-origin '/api/**'
+// path is proxied by Firebase Hosting, which hard-caps a rewrite at 60s and cuts the browser off
+// even though Cloud Run finishes at ~69s (→ a spurious "Could not save"). Calling Cloud Run directly
+// bypasses that cap (Cloud Run's own timeout is 300s; the service allows public calls and its CORS
+// already permits this origin). Only slow endpoints should use this base — keep the rest same-origin.
+export const LONG_BASE_URL = import.meta.env.VITE_LONG_API_URL ||
+  (isLocalhost ? 'http://localhost:4000' : 'https://mflow-api-a6h3stkuaq-el.a.run.app')
+
 async function getToken(): Promise<string> {
   const user = auth.currentUser
   if (!user) throw new Error('Not authenticated')
@@ -39,6 +47,26 @@ export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
+// Like apiPost but targets Cloud Run directly (see LONG_BASE_URL) so the request isn't killed by
+// Firebase Hosting's 60s rewrite cap. Use only for endpoints that can run longer than that.
+export async function apiPostLong<T>(path: string, body?: unknown): Promise<T> {
+  const token = await getToken()
+  let res: Response
+  try {
+    res = await fetch(`${LONG_BASE_URL}/api${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    // fetch() rejects only on network failure / the browser aborting a very long request — surface a
+    // code the UI can map to a "took too long" message instead of the opaque "Failed to fetch".
+    throw new Error(JSON.stringify({ error: 'request_timeout' }))
+  }
   if (!res.ok) throw new Error(await res.text())
   return res.json()
 }
@@ -92,6 +120,11 @@ const ERR_MESSAGES: Record<string, string> = {
   already_decided: 'Someone else already verified this — no action needed.',
   cannot_verify_own_work: "You can't verify your own work — ask another supervisor to sign off.",
   fail_reason_required: 'Enter a reason before failing this — the worker needs to know what to fix.',
+  // bank-statement AI parse
+  ai_unavailable: 'AI reading is temporarily unavailable — the office needs to top up the AI service (API credits/limit). Retrying will not help until that is done.',
+  statement_too_large: 'This statement has too many transactions to read in one go — split it into shorter date ranges and upload each separately.',
+  statement_parse_failed: "Couldn't read this statement — check it's a normal bank PDF or CSV and try again.",
+  request_timeout: 'This took too long and was cut off — try again; if it keeps happening the statement may be too large, so split it into shorter date ranges.',
 }
 
 // Shared by apiErrorMessage and callers that need to branch on the code itself (e.g. treating a
