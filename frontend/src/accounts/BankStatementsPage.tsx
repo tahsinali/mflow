@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiGetBlob, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
@@ -119,10 +119,30 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   orgId: string; expenseCats: Category[]; incomeCats: Category[]; priorLabels: string[]
   onCommitted: (month: string, accountLabel: string) => void
 }) {
+  // Restore an in-progress upload (parsed lines + taggings) after a refresh so the expensive Claude
+  // parse never has to re-run and no tokens are spent again. Persisted in localStorage per org,
+  // dropped on commit or after 7 days — matching the server parse-cache TTL, past which a restored
+  // draft couldn't be committed anyway.
+  const draftKey = `bankStmtDraft:${orgId}`
+  const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000
+  const loadDraft = (): { resolved: ResolveResult; lines: ResolvedLine[]; month: string; accountLabel: string; savedAt: number } | null => {
+    try {
+      const raw = localStorage.getItem(draftKey)
+      if (!raw) return null
+      const d = JSON.parse(raw)
+      if (!d?.resolved || !Array.isArray(d.lines) || typeof d.savedAt !== 'number') return null
+      if (Date.now() - d.savedAt > DRAFT_TTL_MS) { localStorage.removeItem(draftKey); return null }
+      return d
+    } catch { return null }
+  }
+  const [initialDraft] = useState(loadDraft)
+  const committedRef = useRef(false)
+
   const [busy, setBusy] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [err, setErr] = useState('')
-  const [resolved, setResolved] = useState<ResolveResult | null>(null)
+  const [restored, setRestored] = useState(!!initialDraft)
+  const [resolved, setResolved] = useState<ResolveResult | null>(initialDraft?.resolved ?? null)
 
   // The parse is a single ~60–120s request with no incremental signal, so a true progress bar isn't
   // possible — instead tick an elapsed-seconds counter so the operator can see it's working, not stuck.
@@ -132,9 +152,9 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
     const id = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000)
     return () => clearInterval(id)
   }, [busy])
-  const [month, setMonth] = useState('')
-  const [accountLabel, setAccountLabel] = useState('')
-  const [lines, setLines] = useState<ResolvedLine[]>([])
+  const [month, setMonth] = useState(initialDraft?.month ?? '')
+  const [accountLabel, setAccountLabel] = useState(initialDraft?.accountLabel ?? '')
+  const [lines, setLines] = useState<ResolvedLine[]>(initialDraft?.lines ?? [])
   const [committing, setCommitting] = useState(false)
   const [commitMsg, setCommitMsg] = useState('')
   const [page, setPage] = useState(0)
@@ -150,9 +170,24 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
 
   const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
 
+  // Persist the working draft on every change so a refresh restores it; clear once committed/emptied.
+  useEffect(() => {
+    try {
+      if (resolved && !committedRef.current)
+        localStorage.setItem(draftKey, JSON.stringify({ resolved, lines, month, accountLabel, savedAt: Date.now() }))
+      else localStorage.removeItem(draftKey)
+    } catch { /* storage full/disabled — non-fatal, just loses refresh-safety */ }
+  }, [resolved, lines, month, accountLabel, draftKey])
+
+  const discardDraft = () => {
+    setResolved(null); setLines([]); setMonth(''); setAccountLabel(''); setRestored(false)
+    try { localStorage.removeItem(draftKey) } catch { /* noop */ }
+  }
+
   async function onFile(f: File | null) {
     if (!f) return
-    setBusy(true); setErr(''); setCommitMsg(''); setResolved(null); setLines([])
+    committedRef.current = false
+    setBusy(true); setErr(''); setCommitMsg(''); setResolved(null); setLines([]); setRestored(false)
     try {
       const [fileUrl, dataBase64] = await Promise.all([
         uploadBankStatementFile(f, orgId),
@@ -267,6 +302,9 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
         closingBalance: resolved.closingBalance ?? 0,
         lines: lines.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
       })
+      committedRef.current = true
+      try { localStorage.removeItem(draftKey) } catch { /* noop */ }
+      setRestored(false)
       setCommitMsg('Saved — the month view below has been refreshed.')
       onCommitted(month.trim(), accountLabel.trim())
     } catch (e) {
@@ -292,6 +330,13 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
         </p>
       )}
       {err && <p className="text-sm text-red-600">{err}</p>}
+
+      {restored && resolved && (
+        <div className="flex items-center justify-between gap-2 text-sm bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
+          <span className="text-blue-800">Restored your in-progress upload — no re-parse needed. Finish tagging and Commit, or discard to start over.</span>
+          <button type="button" onClick={discardDraft} className="text-xs text-blue-700 underline hover:text-blue-900 whitespace-nowrap">Discard</button>
+        </div>
+      )}
 
       {resolved && (
         <div className="space-y-3 pt-3 border-t border-gray-100">
@@ -472,8 +517,10 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
           )}
 
           <div className="flex items-center justify-between pt-1 gap-3">
-            <span className="text-xs text-gray-400">
-              {lines.length === 0 ? 'No lines parsed.' : untaggedCount > 0 ? `${untaggedCount} untagged` : 'All lines tagged'}
+            <span className="text-xs">
+              {resolved && (!month.trim() || !accountLabel.trim())
+                ? <span className="text-amber-600 font-medium">Enter Month &amp; Account above to enable Commit</span>
+                : <span className="text-gray-400">{lines.length === 0 ? 'No lines parsed.' : untaggedCount > 0 ? `${untaggedCount} untagged` : 'All lines tagged'}</span>}
             </span>
             <button onClick={commit} disabled={!canCommit}
               className="bg-emerald-600 text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">

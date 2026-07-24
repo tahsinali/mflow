@@ -124,6 +124,7 @@ const ERR_MESSAGES: Record<string, string> = {
   ai_unavailable: 'AI reading is temporarily unavailable — the office needs to top up the AI service (API credits/limit). Retrying will not help until that is done.',
   statement_too_large: 'This statement has too many transactions to read in one go — split it into shorter date ranges and upload each separately.',
   statement_parse_failed: "Couldn't read this statement — check it's a normal bank PDF or CSV and try again.",
+  parse_expired: 'This upload has expired — please re-upload the file to save it.',
   request_timeout: 'This took too long and was cut off — try again; if it keeps happening the statement may be too large, so split it into shorter date ranges.',
 }
 

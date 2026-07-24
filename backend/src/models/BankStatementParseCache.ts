@@ -19,5 +19,8 @@ const BankStatementParseCacheSchema = new Schema({
 })
 
 BankStatementParseCacheSchema.index({ orgId: 1, fileHash: 1 }, { unique: true })
-BankStatementParseCacheSchema.index({ createdAt: 1 }, { expireAfterSeconds: 2 * 60 * 60 })  // TTL: 2h
+// TTL 7d: a parsed upload can be reviewed/tagged over several sessions and restored from the
+// browser after a refresh (see BankStatementsPage draft persistence); commit reads amounts from
+// here, so the window must outlive that review — not just the original 2h.
+BankStatementParseCacheSchema.index({ createdAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 * 60 })  // TTL: 7d
 export default model('BankStatementParseCache', BankStatementParseCacheSchema)
