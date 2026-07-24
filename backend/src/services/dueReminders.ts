@@ -4,13 +4,12 @@ import { rupees, esc, dedupeEmails, sendResendEmail } from './email'
 
 // Per-item "update the ledger" nudge — the accountability layer over AR/AP. The ledger only goes stale
 // one way: an entry stays status:'open' until a human clicks "settle" after the real-world payment or
-// collection. This emails the internal finance recipients ONE reminder per open entry, for BOTH
-// receivables and payables, starting the day BEFORE the entry falls due (T-1 — dispatch + client terms
-// for AR; receipt + vendor hold days for AP, both already baked into dueDate) and repeating every day
-// until it's settled. The T-1 email is a "due tomorrow, get it scheduled" heads-up; from the due date
-// onward it's "settle it or chase it". One email per item (not a digest), so each is individually
-// actionable. Internal only; best-effort; no-op without RESEND_API_KEY. Replaces the old payable T-1/T-0
-// alerts and the reconcile digest.
+// collection. This emails the internal finance recipients ONE reminder per open entry, then repeats
+// daily until it's settled. Payables start the day BEFORE they fall due (T-1) — a "due tomorrow, get it
+// scheduled" heads-up. Receivables start only once 2 days overdue (T+2), giving the customer a short
+// grace period before we chase the collection. dueDate already bakes in dispatch + client terms (AR) or
+// receipt + vendor hold days (AP). One email per item (not a digest), so each is individually
+// actionable. Internal only; best-effort; no-op without RESEND_API_KEY.
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
 const DAY = 24 * 60 * 60 * 1000
@@ -32,16 +31,20 @@ export interface NudgeCandidate {
   dueNudgeCount?: number | null
 }
 
-// Pure: pick which open entries to nudge right now. An entry qualifies from T-1 onward — its due day is
-// tomorrow or earlier (IST) — and only if it hasn't already been nudged today (daily cadence). `now` is
-// injected for testability. Entries more than a day out, or already nudged today, produce nothing.
-// Settled/cancelled entries never reach here (the query filters status:'open'). Returns most-overdue-first.
+// Pure: pick which open entries to nudge right now. Payables qualify from T-1 onward (due tomorrow or
+// earlier, IST); receivables only from T+2 onward (2+ days overdue). Skipped if already nudged today
+// (daily cadence). `now` is injected for testability. Settled/cancelled entries never reach here
+// (the query filters status:'open'). Returns most-overdue-first.
 export function selectDueNudges(entries: NudgeCandidate[], now: Date): NudgeCandidate[] {
   const today = istDayKey(now)
   const tomorrow = istDayKey(new Date(now.getTime() + DAY))
+  const arStart = istDayKey(new Date(now.getTime() - 2 * DAY)) // receivables: T+2 (2 days overdue)
   const due = entries.filter(e => {
     if (!e.dueDate) return false
-    if (istDayKey(new Date(e.dueDate)) > tomorrow) return false         // more than a day out
+    // Payables get the T-1 heads-up (threshold = tomorrow); receivables only start once they're 2 days
+    // overdue (T+2) — a short grace period before chasing a collection.
+    const threshold = e.type === 'receivable' ? arStart : tomorrow
+    if (istDayKey(new Date(e.dueDate)) > threshold) return false
     if (e.lastDueNudgeAt && istDayKey(new Date(e.lastDueNudgeAt)) === today) return false // already nudged today
     return true
   })
