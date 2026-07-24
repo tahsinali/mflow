@@ -7,7 +7,7 @@ interface Row {
   poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
   closeReason: 'all_dispatched' | 'expired' | null
   orderedValue: number; dispatchedValue: number; receivedValue: number | null
-  mlotTotal: number | null; grnUploaded: boolean
+  mlotTotal: number | null; mlotProvisional: boolean; grnUploaded: boolean
   dispatchTargetDate: string; dispatchedAt: string | null; dispatchDays: string[]; challanIds: string[]
 }
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
@@ -178,7 +178,10 @@ export default function DispatchHistoryPage() {
                   <td className={`${td} text-right`}>{inr(r.orderedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
                   <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
-                  <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : ''}`}>{inr(r.mlotTotal)}</td>
+                  <td className={`${td} text-right ${r.mlotTotal ? (r.mlotProvisional ? 'text-amber-600' : 'text-red-600') : ''}`}
+                    title={r.mlotProvisional ? 'Provisional — reconciliation gap so far on an open PO (dispatched − received). May change as more ships; finalises when the PO closes.' : undefined}>
+                    {r.mlotProvisional && r.mlotTotal != null ? '~' : ''}{inr(r.mlotTotal)}{r.mlotProvisional && r.mlotTotal != null ? '*' : ''}
+                  </td>
                   <td className={`${td} font-medium`}>{r.dispatchedAt ? fmtDate(r.dispatchedAt) : '—'}</td>
                   <td className={`${td} text-gray-500`}>{fmtDate(r.dispatchTargetDate)}</td>
                 </tr>
@@ -207,6 +210,10 @@ export default function DispatchHistoryPage() {
           </tbody>
         </table>
       </div>
+      <p className="text-xs text-gray-400 mt-2">
+        <span className="text-amber-600">~₹ *</span> = provisional MLOT — the reconciliation gap so far on an <b>open</b> PO
+        (dispatched − received). It excludes any undispatched balance and finalises when the PO is closed.
+      </p>
     </div>
   )
 }

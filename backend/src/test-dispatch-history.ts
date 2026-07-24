@@ -5,6 +5,7 @@ import PoDraft from './models/PoDraft'
 import Challan from './models/Challan'
 import PoCloseout from './models/PoCloseout'
 import ProductionJob from './models/ProductionJob'
+import GrnReceipt from './models/GrnReceipt'
 import { buildDispatchHistory } from './services/dispatchHistory'
 
 const ORG = 'disp-hist-test'
@@ -105,4 +106,25 @@ test('buildDispatchHistory: a closed PO with dispatched < ordered shows MLOT = t
   expect(r.orderedValue).toBe(10500)     // 100*100*1.05
   expect(r.dispatchedValue).toBe(6300)   // 60*100*1.05
   expect(r.mlotTotal).toBe(4200)         // 10500 - 6300 (dispatch gap; recon gap excluded)
+})
+
+test('buildDispatchHistory: an OPEN PO with a GRN shows a PROVISIONAL recon-gap MLOT (dispatch gap excluded)', async () => {
+  await connectDB()
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG })])
+  await PoDraft.create({ orgId: ORG, poNumber: 'PO-OPEN-GRN', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created', dispatchTargetDate: new Date('2026-07-04'),
+    sourcePos: [{ poNumber: 'PO-OPEN-GRN', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 40, unitPrice: 100, gstRate: 5 }] }] })   // ordered 4200
+  const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 40, unit: 'kg', deliveryDeadline: new Date('2026-07-04'), createdBy: 'seed',
+    poNumber: 'PO-OPEN-GRN', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-OPEN-GRN', clientGstin: 'G1', units: 40 }] })
+  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-OPEN-GRN'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-04'),
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })   // dispatched 2100
+  await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-OPEN-GRN', clientGstin: 'G1',
+    grns: [{ uploadedAt: new Date('2026-07-05'), uploadedBy: 'seed', fileHash: 'h1' }],
+    reconciliation: { totalReceivedValue: 1800 } })   // received 1800 → recon gap 300
+  const rows = await buildDispatchHistory(ORG)
+  const r = rows.find(x => x.poNumber === 'PO-OPEN-GRN')!
+  expect(r.status).toBe('open')
+  expect(r.dispatchedValue).toBe(2100)
+  expect(r.grnUploaded).toBe(true)
+  expect(r.mlotProvisional).toBe(true)
+  expect(r.mlotTotal).toBe(300)          // recon gap only (2100-1800); dispatch gap (4200-2100) excluded
 })

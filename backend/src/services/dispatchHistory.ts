@@ -7,7 +7,9 @@ export interface DispatchHistoryRow {
   poNumber: string; clientGstin: string; clientName: string | null
   status: 'open' | 'closed'; closeReason: 'all_dispatched' | 'expired' | null
   orderedValue: number; dispatchedValue: number; receivedValue: number | null
-  mlotTotal: number | null; grnUploaded: boolean
+  // mlotTotal is the money-left-on-table value. Final for closed POs; for an OPEN PO that already has a
+  // GRN it's a PROVISIONAL recon gap (dispatched−received only) with mlotProvisional=true; null otherwise.
+  mlotTotal: number | null; mlotProvisional: boolean; grnUploaded: boolean
   dispatchTargetDate: string; dispatchedAt: string | null
   dispatchDays: string[]   // every IST calendar day this PO shipped on — the frontend's day filter matches any of them
   challanIds: string[]
@@ -52,7 +54,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (snap.clientName as string) ?? m.clientName,
         status: 'closed', closeReason: snap.closeReason as 'all_dispatched' | 'expired',
         orderedValue: snap.orderedValue as number, dispatchedValue: snap.dispatchedValue as number,
-        receivedValue: (snap.receivedValue as number | null) ?? null, mlotTotal: snap.mlotTotal as number,
+        receivedValue: (snap.receivedValue as number | null) ?? null, mlotTotal: snap.mlotTotal as number, mlotProvisional: false,
         grnUploaded: (snap.receivedValue as number | null) != null,
         dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: ((snap.challanIds as any[]) ?? []).map(String),
@@ -61,15 +63,21 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
       const d = await dispatchedForPo(orgId, m.poNumber, m.clientGstin)
       // A run already marked completed/expired is "closed" (a legacy close, pre-snapshot). For a closed PO
       // MLOT is final, so compute it live (ordered−dispatched + dispatched−received) even without a snapshot.
-      // An open PO is still in progress → no MLOT yet (dispatched<ordered just means unfinished).
       const closed = m.draftStatus === 'completed' || m.draftStatus === 'expired'
-      const mlotTotal = closed ? computeMlot({ orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue }).mlotTotal : null
+      const mlot = computeMlot({ orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue })
+      // Closed → final MLOT. Open but a GRN is already in → PROVISIONAL MLOT = the recon gap alone
+      // (dispatched−received); the dispatch gap is excluded because more may still ship. Open with no GRN
+      // yet → nothing meaningful (dispatched<ordered just means unfinished), so blank.
+      let mlotTotal: number | null = null
+      let mlotProvisional = false
+      if (closed) mlotTotal = mlot.mlotTotal
+      else if (d.receivedValue != null) { mlotTotal = mlot.reconGap ?? 0; mlotProvisional = true }
       rows.push({
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
         status: closed ? 'closed' : 'open',
         closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
         orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue,
-        mlotTotal, grnUploaded: d.receivedValue != null,
+        mlotTotal, mlotProvisional, grnUploaded: d.receivedValue != null,
         dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: d.challanIds,
       })
