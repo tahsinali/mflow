@@ -144,6 +144,8 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   const [catSearch, setCatSearch] = useState('')
   const [minAmt, setMinAmt] = useState('')
   const [maxAmt, setMaxAmt] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [amountSort, setAmountSort] = useState<'none' | 'asc' | 'desc'>('none')
 
   const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
@@ -192,12 +194,15 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   // Category label for a line (for the category search + so filtering matches what the user sees).
   const catLabelOf = (l: ResolvedLine) =>
     l.categoryKey ? (catsFor(l.direction).find(c => c.key === l.categoryKey)?.label ?? '') : ''
+  // Line date as YYYY-MM-DD for range comparison ('' when the parse couldn't read a date).
+  const dateOf = (l: ResolvedLine) => (l.date ? new Date(l.date).toISOString().slice(0, 10) : '')
 
   // "Show untagged only" narrows the review to what Claude couldn't pre-tag — the residual you
   // actually have to touch. On top of that: free-text search on counterparty (also matches the raw
-  // description) and category, an amount range (min/max, Indian shorthand via parseAmt), and an
-  // optional amount sort. Pagination then runs over this filtered+sorted set; selection is by
-  // line.index so it survives every filter/sort change.
+  // description) and category, an amount range (min/max, Indian shorthand via parseAmt), a date
+  // range, and an optional amount sort. Pagination runs over this filtered+sorted set; selection is
+  // by line.index so it survives every filter/sort change. Rows with no readable date are excluded
+  // once a date bound is set (can't confirm they fall in range).
   const cpq = cpSearch.trim().toLowerCase()
   const catq = catSearch.trim().toLowerCase()
   const minV = parseAmt(minAmt)
@@ -209,14 +214,20 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   if (catq) displayLines = displayLines.filter(l => catLabelOf(l).toLowerCase().includes(catq))
   if (minV !== null) displayLines = displayLines.filter(l => l.amount >= minV)
   if (maxV !== null) displayLines = displayLines.filter(l => l.amount <= maxV)
+  if (fromDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) >= fromDate)
+  if (toDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) <= toDate)
   if (amountSort !== 'none') displayLines = [...displayLines].sort((a, b) =>
     amountSort === 'asc' ? a.amount - b.amount : b.amount - a.amount)
-  const filtersActive = untaggedOnly || !!cpq || !!catq || minAmt.trim() !== '' || maxAmt.trim() !== '' || amountSort !== 'none'
+  const filtersActive = untaggedOnly || !!cpq || !!catq || minAmt.trim() !== '' || maxAmt.trim() !== ''
+    || !!fromDate || !!toDate || amountSort !== 'none'
   const clearFilters = () => {
-    setUntaggedOnly(false); setCpSearch(''); setCatSearch(''); setMinAmt(''); setMaxAmt(''); setAmountSort('none')
-    setPage(0)
+    setUntaggedOnly(false); setCpSearch(''); setCatSearch(''); setMinAmt(''); setMaxAmt('')
+    setFromDate(''); setToDate(''); setAmountSort('none'); setPage(0)
   }
   const cycleAmountSort = () => { setAmountSort(s => (s === 'none' ? 'desc' : s === 'desc' ? 'asc' : 'none')); setPage(0) }
+  // Totals for the current view, split by direction so a mixed in/out view isn't summed misleadingly.
+  const shownIn = displayLines.reduce((s, l) => s + (l.direction === 'in' ? l.amount : 0), 0)
+  const shownOut = displayLines.reduce((s, l) => s + (l.direction === 'out' ? l.amount : 0), 0)
 
   // Client-side pagination: a full month can be hundreds of rows, each with its own
   // category <select> — mounting them all at once is slow. Show one page at a time.
@@ -364,11 +375,32 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
               <input value={maxAmt} onChange={e => { setMaxAmt(e.target.value); setPage(0) }}
                 placeholder="e.g. 5L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" />
             </label>
+            <label className="flex flex-col text-xs text-gray-500">
+              From date
+              <input type="date" value={fromDate} onChange={e => { setFromDate(e.target.value); setPage(0) }}
+                className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm" />
+            </label>
+            <label className="flex flex-col text-xs text-gray-500">
+              To date
+              <input type="date" value={toDate} onChange={e => { setToDate(e.target.value); setPage(0) }}
+                className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm" />
+            </label>
             {filtersActive && (
               <button type="button" onClick={clearFilters}
                 className="text-xs text-gray-500 hover:text-gray-800 underline pb-1.5">Clear filters</button>
             )}
-            <span className="text-xs text-gray-400 pb-1.5 ml-auto tabular-nums">{displayLines.length} shown</span>
+          </div>
+
+          {/* Running total for whatever the filters currently show — split by direction so a mixed
+              in/out view is unambiguous. Reflects every search / amount / date filter above. */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm bg-gray-50 rounded-lg px-3 py-2">
+            <span className="text-gray-500 tabular-nums">{displayLines.length} shown</span>
+            {shownIn > 0 && <span className="text-green-700 font-medium tabular-nums">+{rupees(shownIn)} in</span>}
+            {shownOut > 0 && <span className="text-red-700 font-medium tabular-nums">−{rupees(shownOut)} out</span>}
+            {shownIn > 0 && shownOut > 0 && (
+              <span className="text-gray-600 tabular-nums">net {rupees(shownIn - shownOut)}</span>
+            )}
+            {displayLines.length === 0 && <span className="text-gray-400">nothing matches these filters</span>}
           </div>
 
           <div className="overflow-x-auto border border-gray-100 rounded-lg">
