@@ -19,6 +19,21 @@ const fmtDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit' }) : '—'
 const currentMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
 
+// Parse an amount filter box into rupees. Accepts plain numbers ("100000") and Indian shorthand
+// ("50k", "1L"/"1lakh", "2cr"/"2crore") so "show me all items > 1L" is one keystroke. Returns null
+// for empty/unparseable input (→ that bound is simply not applied).
+const parseAmt = (s: string): number | null => {
+  const t = s.trim().toLowerCase().replace(/[₹,\s]/g, '')
+  const m = t.match(/^(\d*\.?\d+)(k|l|lac|lakh|cr|crore)?$/)
+  if (!m) return null
+  const n = parseFloat(m[1])
+  const unit = m[2]
+  if (unit === 'k') return n * 1_000
+  if (unit === 'l' || unit === 'lac' || unit === 'lakh') return n * 100_000
+  if (unit === 'cr' || unit === 'crore') return n * 10_000_000
+  return n
+}
+
 interface Category { key: string; label: string; active?: boolean; isTransfer?: boolean }
 
 async function toBase64(file: File): Promise<string> {
@@ -125,6 +140,11 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [untaggedOnly, setUntaggedOnly] = useState(false)
+  const [cpSearch, setCpSearch] = useState('')
+  const [catSearch, setCatSearch] = useState('')
+  const [minAmt, setMinAmt] = useState('')
+  const [maxAmt, setMaxAmt] = useState('')
+  const [amountSort, setAmountSort] = useState<'none' | 'asc' | 'desc'>('none')
 
   const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
 
@@ -169,9 +189,34 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   const untaggedCount = lines.filter(l => !l.categoryKey).length
   const canCommit = !!resolved && !!month.trim() && !!accountLabel.trim() && !committing
 
+  // Category label for a line (for the category search + so filtering matches what the user sees).
+  const catLabelOf = (l: ResolvedLine) =>
+    l.categoryKey ? (catsFor(l.direction).find(c => c.key === l.categoryKey)?.label ?? '') : ''
+
   // "Show untagged only" narrows the review to what Claude couldn't pre-tag — the residual you
-  // actually have to touch. Pagination then runs over the filtered set.
-  const displayLines = untaggedOnly ? lines.filter(l => !l.categoryKey) : lines
+  // actually have to touch. On top of that: free-text search on counterparty (also matches the raw
+  // description) and category, an amount range (min/max, Indian shorthand via parseAmt), and an
+  // optional amount sort. Pagination then runs over this filtered+sorted set; selection is by
+  // line.index so it survives every filter/sort change.
+  const cpq = cpSearch.trim().toLowerCase()
+  const catq = catSearch.trim().toLowerCase()
+  const minV = parseAmt(minAmt)
+  const maxV = parseAmt(maxAmt)
+  let displayLines = lines
+  if (untaggedOnly) displayLines = displayLines.filter(l => !l.categoryKey)
+  if (cpq) displayLines = displayLines.filter(l =>
+    (l.counterparty ?? '').toLowerCase().includes(cpq) || l.description.toLowerCase().includes(cpq))
+  if (catq) displayLines = displayLines.filter(l => catLabelOf(l).toLowerCase().includes(catq))
+  if (minV !== null) displayLines = displayLines.filter(l => l.amount >= minV)
+  if (maxV !== null) displayLines = displayLines.filter(l => l.amount <= maxV)
+  if (amountSort !== 'none') displayLines = [...displayLines].sort((a, b) =>
+    amountSort === 'asc' ? a.amount - b.amount : b.amount - a.amount)
+  const filtersActive = untaggedOnly || !!cpq || !!catq || minAmt.trim() !== '' || maxAmt.trim() !== '' || amountSort !== 'none'
+  const clearFilters = () => {
+    setUntaggedOnly(false); setCpSearch(''); setCatSearch(''); setMinAmt(''); setMaxAmt(''); setAmountSort('none')
+    setPage(0)
+  }
+  const cycleAmountSort = () => { setAmountSort(s => (s === 'none' ? 'desc' : s === 'desc' ? 'asc' : 'none')); setPage(0) }
 
   // Client-side pagination: a full month can be hundreds of rows, each with its own
   // category <select> — mounting them all at once is slow. Show one page at a time.
@@ -298,6 +343,34 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
             )}
           </div>
 
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex flex-col text-xs text-gray-500">
+              Search counterparty
+              <input value={cpSearch} onChange={e => { setCpSearch(e.target.value); setPage(0) }}
+                placeholder="name or description" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-44" />
+            </label>
+            <label className="flex flex-col text-xs text-gray-500">
+              Search category
+              <input value={catSearch} onChange={e => { setCatSearch(e.target.value); setPage(0) }}
+                placeholder="e.g. Delivery" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-40" />
+            </label>
+            <label className="flex flex-col text-xs text-gray-500">
+              Min amount
+              <input value={minAmt} onChange={e => { setMinAmt(e.target.value); setPage(0) }}
+                placeholder="e.g. 1L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" />
+            </label>
+            <label className="flex flex-col text-xs text-gray-500">
+              Max amount
+              <input value={maxAmt} onChange={e => { setMaxAmt(e.target.value); setPage(0) }}
+                placeholder="e.g. 5L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" />
+            </label>
+            {filtersActive && (
+              <button type="button" onClick={clearFilters}
+                className="text-xs text-gray-500 hover:text-gray-800 underline pb-1.5">Clear filters</button>
+            )}
+            <span className="text-xs text-gray-400 pb-1.5 ml-auto tabular-nums">{displayLines.length} shown</span>
+          </div>
+
           <div className="overflow-x-auto border border-gray-100 rounded-lg">
             <table className="w-full text-sm">
               <thead className="bg-gray-50">
@@ -308,7 +381,12 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
                   <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Date</th>
                   <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Description</th>
                   <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Counterparty</th>
-                  <th className="text-right text-xs font-medium text-gray-500 px-2 py-2">Amount</th>
+                  <th className="text-right text-xs font-medium text-gray-500 px-2 py-2">
+                    <button type="button" onClick={cycleAmountSort} className="inline-flex items-center gap-1 hover:text-gray-800"
+                      title="Sort by amount">
+                      Amount{amountSort === 'desc' ? ' ▼' : amountSort === 'asc' ? ' ▲' : ''}
+                    </button>
+                  </th>
                   <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Category</th>
                   <th className="px-2 py-2"></th>
                 </tr>
