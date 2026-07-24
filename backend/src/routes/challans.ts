@@ -7,7 +7,7 @@ import { assignChallanNo } from '../services/challanNumber'
 import { gstMode } from '../services/gst'
 import { completeDispatchTask } from '../services/taskEngine'
 import { recordDispatch } from '../services/finishedGoods'
-import { upsertReceivableForChallan } from '../services/accountEntries'
+import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from '../services/accountEntries'
 import { spawnRemainderJob } from '../services/makeup'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePo } from '../services/poExpiry'
@@ -375,6 +375,13 @@ router.post('/finalize', requireAuth, async (req, res) => {
   for (const jobId of jobIds) {
     try { await maybeCompletePo(orgId, jobId) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
   }
+  // AR: after any close (explicit or auto), net each touched PO's receivable down to its GRN value.
+  // Self-gates on closed+GRN, so calling it for every PO in the batch is safe (no-op otherwise).
+  for (const kv of new Set(challans.map(c => `${((c.get('poNumbers') as string[]) ?? [])[0]}|||${c.get('clientGstin')}`))) {
+    const [po, g] = kv.split('|||')
+    if (!po) continue
+    try { await reconcileReceivableCreditForPo(orgId, po, g) } catch (e) { console.error('[ar credit] non-fatal:', e) }
+  }
   res.json({ ok: true, dispatched: challans.length, closed: closedCount })
 })
 
@@ -411,6 +418,7 @@ router.post('/close-po', requireAuth, async (req, res) => {
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!draft) return res.status(404).json({ error: 'not_found' })
   await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin)
+  try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
   res.json({ ok: true })
 })
 

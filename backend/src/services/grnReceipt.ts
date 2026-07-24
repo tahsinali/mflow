@@ -4,6 +4,7 @@ import {
   ChallanLineLite, GrnMatchBy, aggregateDispatched, aggregateReceived, grnMatchStrategy, reconcile,
 } from './grnReconcile'
 import { refreshCloseoutReconForPo } from './poCloseout'
+import { reconcileReceivableCreditForPo } from './accountEntries'
 
 const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
 
@@ -65,6 +66,10 @@ export async function recomputeAndSave(doc: any, orgId: string, poNumber: string
   )
   try { await refreshCloseoutReconForPo(orgId, poNumber, clientGstin) }
   catch (e) { console.error('[grn closeout refresh]', e) }
+  // AR: net the receivable down to the GRN-acknowledged value (books/updates the PO's credit note if
+  // it's closed; no-op while still open). Non-fatal — a failure here must not block the GRN save.
+  try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) }
+  catch (e) { console.error('[grn ar credit]', e) }
 }
 
 // Append one GRN to a PO's receipt (creating it, inheriting isTest from the PO's challans) and recompute.

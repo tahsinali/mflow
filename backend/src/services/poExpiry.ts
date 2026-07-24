@@ -7,6 +7,7 @@ import PackTally from '../models/PackTally'
 import ProductConfig from '../models/ProductConfig'
 import PoCloseout from '../models/PoCloseout'
 import { writeCloseoutsForRun, memberPosFromDraft } from './poCloseout'
+import { reconcileReceivableCreditForPo } from './accountEntries'
 
 // 00:00 IST (UTC+5:30) for the IST day containing `now`, as a UTC Date.
 export function startOfTodayIST(now: Date = new Date()): Date {
@@ -85,6 +86,9 @@ export async function maybeCompletePo(orgId: string, jobId: string): Promise<voi
     await po.save()
     try {
       await writeCloseoutsForRun(orgId, String(po._id), 'all_dispatched')
+      for (const m of memberPosFromDraft(po)) {
+        try { await reconcileReceivableCreditForPo(orgId, m.poNumber, m.clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
+      }
     } catch (e) { console.error('[closeout snapshot write - complete]', e) }
   }
 }

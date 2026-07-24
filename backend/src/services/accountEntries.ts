@@ -3,8 +3,11 @@ import AccountEntry from '../models/AccountEntry'
 import Organization from '../models/Organization'
 import ClientTerms from '../models/ClientTerms'
 import Vendor from '../models/Vendor'
+import GrnReceipt from '../models/GrnReceipt'
 import { computePoTotals } from './poTotals'
 import { challanDispatchedValue } from './grnReconcile'
+import { dispatchedForPo } from './poCloseout'
+import { isPoClosed } from './dispatchOps'
 
 // Generation + lifecycle for the operational AR/AP ledger. Entries are upserted idempotently per
 // source document (challan / material PO). Kept intentionally thin — the only human action is
@@ -34,6 +37,32 @@ function poGrandTotal(po: any, orgGstin?: string, vendorGstin?: string): number 
 }
 
 // AR: a finalized/dispatched challan → an open receivable due dispatchedAt + client terms.
+// Option A "GRN short-receipt credit note" (per PO). Once a PO is CLOSED and has a GRN, book ONE
+// negative receivable = the reconciliation gap (dispatched − received, shortfall only) so net AR for
+// the PO drops to the GRN-acknowledged value. The per-challan dispatch receivables stay intact
+// (auditable); this credit nets them down. Keyed to the GrnReceipt (one per PO) → idempotent, and
+// recomputed on every GRN change and at PO close. No dueDate: it reduces AR outstanding, stays out of
+// the collection timeline, and is never nudged/dunned (those require a dueDate). Excess receipt never
+// credits (gap floored at 0). Safe to call for any PO — it self-gates on "closed AND has a GRN".
+export async function reconcileReceivableCreditForPo(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
+  const gr = await GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('_id clientName reconciliation grns').lean() as any
+  if (!gr?._id) return
+  const key: any = { orgId, 'source.kind': 'grn_credit', 'source.id': gr._id }
+  const cancel = () => AccountEntry.updateOne(key, { $set: { amount: 0, status: 'cancelled' } })
+  const hasGrn = Array.isArray(gr.grns) && gr.grns.length > 0 && gr.reconciliation != null
+  if (!hasGrn || !(await isPoClosed(orgId, poNumber, clientGstin))) { await cancel(); return }
+  const d = await dispatchedForPo(orgId, poNumber, clientGstin)
+  const gap = d.receivedValue == null ? 0 : Math.max(0, Math.round((d.value - d.receivedValue) * 100) / 100)
+  if (gap <= 0) { await cancel(); return }
+  await AccountEntry.findOneAndUpdate(key, { $set: {
+    orgId, type: 'receivable',
+    party: { gstin: clientGstin, name: gr.clientName ?? null },
+    source: { kind: 'grn_credit', id: gr._id, ref: poNumber },
+    amount: -gap, status: 'open', dueDate: null, termsDays: 0,
+    note: `GRN short-receipt: dispatched ₹${Math.round(d.value)}, client acknowledged ₹${Math.round(d.receivedValue as number)} — AR reduced by ₹${Math.round(gap)}.`,
+  } }, { upsert: true, setDefaultsOnInsert: true })
+}
+
 export async function upsertReceivableForChallan(orgId: string, challan: any): Promise<void> {
   const amount = challanDispatchedValue(challan.lines ?? [], challan.gstMode ?? 'intra')
   const { defaults } = await orgConfig(orgId)

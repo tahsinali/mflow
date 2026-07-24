@@ -165,7 +165,10 @@ export default function CashFlowPage() {
           {rows.map(e => (
             <div key={e._id} className="px-4 py-2.5 flex items-center gap-3">
               <div className="flex-1 min-w-0">
-                <p className="text-sm text-gray-800 truncate">{e.party?.name || e.party?.gstin || '—'}</p>
+                <p className="text-sm text-gray-800 truncate">
+                  {e.party?.name || e.party?.gstin || '—'}
+                  {e.source?.kind === 'grn_credit' && <span className="ml-1.5 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded px-1 py-0.5">GRN credit</span>}
+                </p>
                 <p className="text-[11px] text-gray-400">
                   {entryRef(e)} · {rupees(e.amount)}
                   {e.status === 'committed' ? ' · committed (awaiting receipt)' : e.dueDate ? ` · due ${fmtDate(e.dueDate)}` : ''}
@@ -176,7 +179,7 @@ export default function CashFlowPage() {
               {e.status !== 'committed' && (
                 <button onClick={() => toggle(e)} disabled={busy === e._id}
                   className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-40 ${e.status === 'settled' ? 'border border-gray-200 text-gray-600' : 'bg-teal-600 text-white'}`}>
-                  {busy === e._id ? '…' : e.status === 'settled' ? 'Undo' : (e.type === 'receivable' ? 'Mark received' : 'Mark paid')}</button>
+                  {busy === e._id ? '…' : e.status === 'settled' ? 'Undo' : (e.source?.kind === 'grn_credit' ? 'Mark applied' : e.type === 'receivable' ? 'Mark received' : 'Mark paid')}</button>
               )}
             </div>
           ))}
