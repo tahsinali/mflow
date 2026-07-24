@@ -521,6 +521,9 @@ function MonthView({ month, onMonthChange, refreshKey, onAccounts }: {
               }),
             )}
           </div>
+          <p className="text-xs text-gray-500">
+            Re-zero cash on hand sets MFlow's cash to the bank's month-end balance — do this once the month's statements are all committed (Δ badge green).
+          </p>
         </>
       )}
     </div>
