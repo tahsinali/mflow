@@ -239,7 +239,7 @@ Keep actions specific (name the stage/variety; expedite or reassign). PO:
 ${JSON.stringify(snapshot)}`
     try {
       const client = new Anthropic({ apiKey })
-      const resp = await client.messages.create({ model: 'claude-opus-4-8', max_tokens: 500, messages: [{ role: 'user', content: prompt }] })
+      const resp = await client.messages.create({ model: 'claude-haiku-4-5', max_tokens: 500, messages: [{ role: 'user', content: prompt }] })
       const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')
       const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
       const lvl: RiskLevel = ['on_track', 'at_risk', 'behind'].includes(json.riskLevel) ? json.riskLevel : risk

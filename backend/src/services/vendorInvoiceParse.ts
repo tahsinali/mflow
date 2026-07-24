@@ -34,7 +34,7 @@ export async function parseVendorInvoice(base64Pdf: string): Promise<ParsedInvoi
             "batchRef": string|null}]} // supplier batch/lot number if printed, else null
 Dates may be ISO or like "Jun 20, 2026" — normalise to YYYY-MM-DD. Strip currency symbols/commas from numbers.`
   const resp = await client.messages.create({
-    model: 'claude-opus-4-8', max_tokens: 4096,
+    model: 'claude-haiku-4-5', max_tokens: 4096,
     messages: [{ role: 'user', content: [
       { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64Pdf } },
       { type: 'text', text: instruction },

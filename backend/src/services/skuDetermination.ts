@@ -56,7 +56,7 @@ PO line description (may be garbled): "${description.replace(/"/g, "'")}"`
   try {
     const client = new Anthropic({ apiKey })
     const resp = await client.messages.create({
-      model: 'claude-opus-4-8', max_tokens: 200,
+      model: 'claude-haiku-4-5', max_tokens: 200,
       messages: [{ role: 'user', content: prompt }],
     })
     const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')

@@ -107,7 +107,7 @@ export async function parseBankStatement(base64: string, mediaType: string, char
   // Stream with a high output ceiling: a full month of transactions can run well past
   // the old 8192-token cap, which silently truncated the JSON mid-array and made the
   // whole upload fail. Streaming avoids the SDK/Cloud Run timeout at large max_tokens.
-  const stream = client.messages.stream({ model: 'claude-opus-4-8', max_tokens: 64000, messages: [{ role: 'user', content }] })
+  const stream = client.messages.stream({ model: 'claude-haiku-4-5', max_tokens: 64000, messages: [{ role: 'user', content }] })
   const resp = await stream.finalMessage()
   // Fail loudly on truncation instead of handing a half-written array to JSON.parse.
   if (resp.stop_reason === 'max_tokens') throw new Error('statement too large: parse output hit the token limit')

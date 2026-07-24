@@ -42,7 +42,7 @@ export async function parseGrnPdf(base64Pdf: string): Promise<ParsedGrn> {
 Quantities are integers. Ignore prices. If a column is absent, use null.`
 
   const resp = await client.messages.create({
-    model: 'claude-opus-4-8',
+    model: 'claude-haiku-4-5',
     max_tokens: 4096,
     messages: [{
       role: 'user',

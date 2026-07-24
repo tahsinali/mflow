@@ -25,7 +25,7 @@ Return ONLY JSON: {"name": string, "varietyKey": string, "category": "grain"|"ad
 Invoice line (may be garbled): "${description.replace(/"/g, "'")}"`
   try {
     const client = new Anthropic({ apiKey })
-    const resp = await client.messages.create({ model: 'claude-opus-4-8', max_tokens: 200,
+    const resp = await client.messages.create({ model: 'claude-haiku-4-5', max_tokens: 200,
       messages: [{ role: 'user', content: prompt }] })
     const text = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('')
     const j = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))

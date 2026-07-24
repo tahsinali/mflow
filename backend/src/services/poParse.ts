@@ -33,7 +33,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
 Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ignore PO/order/invoice dates and use null if none is shown. Extract unitPrice as a plain number (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
 
   const resp = await client.messages.create({
-    model: 'claude-opus-4-8',
+    model: 'claude-haiku-4-5',
     max_tokens: 4096,
     messages: [{
       role: 'user',
