@@ -10,12 +10,14 @@ import { parsePhotoUrls, MAX_PHOTOS } from './photos'
 // (which material collection a line points to) stays in each route file — this module only moves
 // POs through their status machine, which is identical everywhere.
 
-// Plant + inventory managers are the only approvers. A submit by an approver approves immediately;
-// a submit by anyone else (e.g. supervisor) parks the PO in pending_approval.
-export const PO_APPROVER_ROLES = ['plant_manager', 'inventory_manager']
+// Only the plant manager may approve material/vendor POs. A submit by an approver approves
+// immediately; a submit by anyone else (e.g. inventory manager, supervisor) parks the PO in
+// pending_approval for the plant manager. Inventory managers still raise POs and receive goods —
+// they just no longer approve.
+export const PO_APPROVER_ROLES = ['plant_manager']
 
 export const PENDING_APPROVAL_MESSAGE =
-  'Your request has been submitted for approval. Please contact inventory manager if you have any questions.'
+  'Your request has been submitted for approval. Please contact the plant manager if you have any questions.'
 
 // A PO is "open" (live work) until it is fully received or closed. Open POs always show in history
 // regardless of the date window so in-progress orders never fall out of view.

@@ -12,7 +12,11 @@ import type { Role } from '../auth/AuthContext'
 // so the four pages stay in lockstep. Per-type differences (labels, endpoints, line-item source,
 // low-stock generation, receive flow) come in through the `config` prop.
 
-const APPROVER_ROLES: Role[] = ['plant_manager', 'inventory_manager']
+// Only the plant manager approves material/vendor POs. Inventory managers still raise POs, edit their
+// own drafts, download the PO PDF and receive goods — so those "stock manager" abilities stay on the
+// wider set while approval is plant-manager-only.
+const APPROVER_ROLES: Role[] = ['plant_manager']
+const STOCK_MANAGER_ROLES: Role[] = ['plant_manager', 'inventory_manager']
 
 export type PoStatus =
   | 'draft' | 'pending_approval' | 'approved' | 'sent' | 'partially_received' | 'received' | 'closed'
@@ -245,6 +249,7 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
 export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchConfig; embedded?: boolean }) {
   const { user } = useAuth()
   const isApprover = APPROVER_ROLES.some(r => user?.roles.includes(r))
+  const isStockManager = STOCK_MANAGER_ROLES.some(r => user?.roles.includes(r))
   const noun = config.itemNoun ?? 'item'
   const qtyLabel = config.qtyLabel ?? 'Qty'
 
@@ -668,7 +673,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                     className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40">
                     {busy === `submit:${po._id}` ? 'Submitting…' : 'Submit for approval'}</button>
                 ) : (
-                  <p className="text-xs text-purple-700 text-center">Submitted — awaiting a plant/inventory manager.</p>
+                  <p className="text-xs text-purple-700 text-center">Submitted — awaiting the plant manager.</p>
                 )}
                 {canReject && (
                   <button onClick={() => rejectPo(po._id)} disabled={busy === `reject:${po._id}`}
@@ -678,10 +683,10 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
               </div>
             )}
 
-            {/* Approved / sent: PDF (managers only) + receive note */}
+            {/* Approved / sent: PDF (stock managers — plant + inventory) + receive note */}
             {(po.status === 'approved' || po.status === 'sent' || po.status === 'partially_received') && (
               <div className="space-y-1">
-                {isApprover && (
+                {isStockManager && (
                   <div className="flex gap-2">
                     <button onClick={() => download(po)} disabled={busy === `download:${po._id}`}
                       className="flex-1 border border-blue-200 text-blue-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
@@ -691,7 +696,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                       Copy as text</button>
                   </div>
                 )}
-                {config.receiveMode && isApprover && (
+                {config.receiveMode && isStockManager && (
                   <ReceivePanel po={po} apiBase={config.apiBase} mode={config.receiveMode}
                     reload={load} nameMap={nameMap} hint={config.receiveHint} orgId={user?.orgId}
                     onDone={m => { setFlash(m); window.setTimeout(() => setFlash(null), 6000) }} />

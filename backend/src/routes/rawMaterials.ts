@@ -324,7 +324,7 @@ router.post('/po/:id/submit', requireAuth, async (req, res) => {
 })
 
 router.post('/po/:id/approve', requireAuth, async (req, res) => {
-  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (!isApprover(res)) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await approvePoByKind(res, 'raw', req.params.id)
     if ('error' in r) return res.status(r.error === 'price_required' ? 400 : 409).json({ error: r.error === 'price_required' ? 'price_required' : 'raw_po_not_approvable' })

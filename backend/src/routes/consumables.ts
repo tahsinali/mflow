@@ -249,7 +249,7 @@ router.post('/po/:id/submit', requireAuth, async (req, res) => {
 })
 
 router.post('/po/:id/approve', requireAuth, async (req, res) => {
-  if (!inv(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!isApprover(res)) return res.status(403).json({ error: 'forbidden' })
   try {
     const r = await approvePoByKind(res, 'consumable', req.params.id)
     if ('error' in r) return res.status(r.error === 'price_required' ? 400 : 409).json({ error: r.error === 'price_required' ? 'price_required' : 'consumable_po_not_approvable' })
