@@ -241,7 +241,7 @@ function RepairModal({ vendors, onClose, onSaved }: { vendors: Vendor[]; onClose
           <div className="block text-sm">
             <span className="text-gray-600">Photos (invoice / evidence)</span>
             <div className="mt-1">
-              <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} />
+              <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} allowFile={false} />
             </div>
           </div>
           {err && <p className="text-sm text-red-600">{err}</p>}

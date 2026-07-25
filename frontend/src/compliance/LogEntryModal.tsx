@@ -180,7 +180,7 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
           <div>
             <span className={lbl}>Photos (evidence)</span>
             <div className="mt-1">
-              <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} />
+              <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} allowFile={false} />
             </div>
           </div>
 

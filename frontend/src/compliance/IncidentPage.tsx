@@ -103,7 +103,7 @@ export default function IncidentPage() {
         <div>
           <span className={lbl}>Photos</span>
           <div className="mt-1">
-            <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} />
+            <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} allowFile={false} />
           </div>
         </div>
 
