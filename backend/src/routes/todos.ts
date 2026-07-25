@@ -3,16 +3,31 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { isTodoRole } from '../lib/todoRoles'
 import Todo from '../models/Todo'
 import User from '../models/User'
+import { notifyAssignment, todoDigestSweep, todoDigestSweepAllOrgs } from '../services/todoNotify'
 
 const router = Router()
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
 
-// Every to-do route is behind auth + the seven-role gate.
+// The cron caller hitting /sweep carries no user token at all (Cloud Scheduler POSTs x-cron-secret,
+// same shape as routes/reminders.ts), so it must bypass BOTH requireAuth and the role gate below —
+// checked once here, ahead of both, rather than duplicated in each. The /sweep handler itself still
+// re-checks manager role for the non-cron (authed) case, so an authed-but-wrong-role caller is still 403'd.
+function isCronSweepCall(req: Request): boolean {
+  return req.path === '/sweep' && !!process.env.CRON_SECRET && req.headers['x-cron-secret'] === process.env.CRON_SECRET
+}
+
+// Every to-do route is behind auth + the seven-role gate (except the cron /sweep bypass above).
 function requireTodoRole(req: Request, res: Response, next: NextFunction) {
   if (!isTodoRole(res.locals.roles as string[])) return res.status(403).json({ error: 'todo_forbidden' })
   next()
 }
-router.use(requireAuth, requireTodoRole)
+router.use((req, res, next) => {
+  if (isCronSweepCall(req)) return next()
+  requireAuth(req, res, next)
+}, (req, res, next) => {
+  if (isCronSweepCall(req)) return next()
+  requireTodoRole(req, res, next)
+})
 
 // Validate that a uid belongs to an active org user with a TODO_ROLES role
 async function validateAssignee(orgId: string, assignedTo: string): Promise<boolean> {
@@ -110,6 +125,9 @@ router.post('/', async (req, res) => {
       assignedTo: b.scope === 'shared' && typeof b.assignedTo === 'string' ? b.assignedTo : undefined,
       // status/completedAt/completedBy are NEVER accepted on create.
     })
+    if (doc.scope === 'shared' && doc.assignedTo) {
+      notifyAssignment(res.locals.orgId, doc, res.locals.uid).catch(e => console.error('[todo assign notify]', e))
+    }
     res.json(doc)
   } catch (e) {
     console.error('[todo create]', e)
@@ -123,6 +141,7 @@ router.patch('/:id', async (req, res) => {
     if (!doc) return res.status(404).json({ error: 'todo_not_found' })
     if (!canEdit(res, doc)) return res.status(403).json({ error: 'todo_forbidden' })
     const b = req.body ?? {}
+    const prevAssignee = doc.assignedTo
 
     if (typeof b.title === 'string') doc.title = b.title
     if (typeof b.notes === 'string') doc.notes = b.notes
@@ -145,6 +164,9 @@ router.patch('/:id', async (req, res) => {
       else { doc.completedAt = undefined; doc.completedBy = undefined }
     }
     await doc.save()
+    if (doc.assignedTo && doc.assignedTo !== prevAssignee) {
+      notifyAssignment(res.locals.orgId, doc, res.locals.uid).catch(e => console.error('[todo assign notify]', e))
+    }
     res.json(doc)
   } catch (e) {
     console.error('[todo patch]', e)
@@ -162,6 +184,31 @@ router.delete('/:id', async (req, res) => {
   } catch (e) {
     console.error('[todo delete]', e)
     res.status(500).json({ error: 'todo_delete_failed' })
+  }
+})
+
+// Daily digest sweep. Two callers, same shape as routes/reminders.ts:
+//   1. Cron (Cloud Scheduler POSTs x-cron-secret) → every org. Already bypassed requireAuth +
+//      requireTodoRole above via isCronSweepCall, so req.locals is NOT populated for this caller.
+//   2. A manager (plant_manager/ops_manager) with a valid token → their own org, on demand.
+router.post('/sweep', async (req, res) => {
+  if (isCronSweepCall(req)) {
+    try {
+      res.json({ results: await todoDigestSweepAllOrgs() })
+    } catch (e) {
+      console.error('[todo sweep]', e)
+      res.status(500).json({ error: 'todo_sweep_failed' })
+    }
+    return
+  }
+  if (!hasRole(res, 'plant_manager') && !hasRole(res, 'ops_manager')) {
+    return res.status(403).json({ error: 'todo_forbidden' })
+  }
+  try {
+    res.json(await todoDigestSweep(res.locals.orgId))
+  } catch (e) {
+    console.error('[todo sweep]', e)
+    res.status(500).json({ error: 'todo_sweep_failed' })
   }
 })
 

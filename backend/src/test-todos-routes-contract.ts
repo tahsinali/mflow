@@ -117,3 +117,26 @@ describe('GET /api/users/directory', () => {
     expect(uids).not.toContain('mill-x') // miller → excluded
   })
 })
+
+describe('POST /api/todos/sweep — cron bypass', () => {
+  it('runs for a cron-secret caller without a token', async () => {
+    process.env.CRON_SECRET = 'test-secret'
+    const res = await anon().post('/api/todos/sweep').set('x-cron-secret', 'test-secret')
+    expect(res.status).toBe(200)
+    expect(Array.isArray(res.body.results)).toBe(true)
+    delete process.env.CRON_SECRET
+  })
+  it('still 401s an anonymous caller with no/wrong secret', async () => {
+    process.env.CRON_SECRET = 'test-secret'
+    expectDenied(await anon().post('/api/todos/sweep'), [401])
+    expectDenied(await anon().post('/api/todos/sweep').set('x-cron-secret', 'wrong'), [401])
+    delete process.env.CRON_SECRET
+  })
+  it('runs for an authed manager (own org) and 403s a non-manager TODO role', async () => {
+    const res = await as(pmA).post('/api/todos/sweep')
+    expect(res.status).toBe(200)
+    expect(res.body.orgId).toBe(ORG_A)
+    const qmA = { roles: ['quality_manager'], orgId: ORG_A, uid: 'qm-a', displayName: 'QM' }
+    expectDenied(await as(qmA).post('/api/todos/sweep'), [403])
+  })
+})
