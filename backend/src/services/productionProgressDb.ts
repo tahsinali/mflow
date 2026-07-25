@@ -1,6 +1,6 @@
 import MillRun from '../models/MillRun'
 import PackTally from '../models/PackTally'
-import Challan from '../models/Challan'
+import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import SubLot from '../models/SubLot'
 import PoDraft from '../models/PoDraft'
@@ -17,7 +17,7 @@ function deltaPct(cur: number, prev: number): number | null {
 
 // dispatched units per job — summed across dispatched challans (for the "shipped" fill segment)
 async function shippedUnitsByJobMap(orgId: string, jobIds: any[]): Promise<Map<string, number>> {
-  const chs = await Challan.find({ orgId, status: 'dispatched', 'lines.jobId': { $in: jobIds } }).select('lines').lean()
+  const chs = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, 'lines.jobId': { $in: jobIds } }).select('lines').lean()
   const m = new Map<string, number>()
   for (const ch of chs) for (const l of ((ch as any).lines ?? [])) {
     if (!l.jobId) continue
@@ -148,8 +148,10 @@ export async function computeThroughput(orgId: string, from: Date, to: Date): Pr
     tiles.push({ stage, value: cur, unit: 'units', count: curJobs.size, countLabel: `${curJobs.size} runs`, deltaPct: deltaPct(cur, prev), lastAt: lastAtIso(stage), breakdown: [] })
   }
 
-  // dispatched — units on dispatched challans, by dispatch time (already event-based)
-  const challans = await Challan.find({ orgId, status: 'dispatched', dispatchedAt: { $gte: prevFrom, $lt: to } })
+  // dispatched — units on dispatched challans, by dispatch time (already event-based). Counts
+  // reconciled/discrepancy too (DISPATCHED_STATUSES): those shipped, then got GRN'd — excluding them
+  // undercounts the tile by everything already reconciled (often most of a day's dispatch).
+  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: { $gte: prevFrom, $lt: to } })
     .select('dispatchedAt lines').lean()
   let dCur = 0, dPrev = 0, dCount = 0
   for (const ch of challans) {

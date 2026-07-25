@@ -1,5 +1,5 @@
 import PoDraft from '../models/PoDraft'
-import Challan from '../models/Challan'
+import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import type { OutcomeSection } from './dailyReview'
 import { startOfIstDay } from './fgValueReport'
@@ -26,7 +26,7 @@ export async function computeOutcome7d(orgId: string, now: Date): Promise<Outcom
   ]).filter(Boolean).map(String))]
   const jobDocs = await ProductionJob.find({ _id: { $in: allJobIds } }).select('parentJobId').lean()
   const childrenByParent = buildChildrenIndex(jobDocs as any)
-  const challans = await Challan.find({ orgId, status: 'dispatched', 'lines.jobId': { $in: allJobIds } })
+  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, 'lines.jobId': { $in: allJobIds } })
     .select('dispatchedAt lines').lean()
   // per jobId → list of { at, units }
   const movesByJob = new Map<string, { at: Date; units: number }[]>()

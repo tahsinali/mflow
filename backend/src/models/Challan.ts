@@ -86,4 +86,12 @@ const ChallanSchema = new mongoose.Schema({
 }, { timestamps: true })
 
 ChallanSchema.index({ orgId: 1, status: 1 })
+
+// The statuses that mean a challan HAS physically shipped: 'dispatched' plus the post-GRN states
+// 'reconciled'/'discrepancy' (a GRN upload flips a dispatched challan to one of these, but the goods
+// still left the door). Any report of "what was dispatched/shipped/delivered" must count all three —
+// filtering to 'dispatched' alone silently drops everything already GRN-reconciled. (Contrast:
+// receiptReminderSweep intentionally wants 'dispatched'-only — the not-yet-GRN'd set.)
+export const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
+
 export default mongoose.model('Challan', ChallanSchema)

@@ -49,6 +49,22 @@ test('sums production since start of yesterday IST, delta vs the equal span befo
   assert.equal(dispatched.count, 1)
 })
 
+test('dispatch tile counts reconciled/discrepancy challans too — they shipped, then got GRN-reconciled', async () => {
+  await connectDB()
+  const orgId = 'tp-reconciled'
+  const at = new Date('2026-07-12T02:00:00Z') // inside the rolling 24h ending at `now`
+  await makeChallan(orgId, { status: 'dispatched', dispatchedAt: at, lines: [{ jobId: new mongoose.Types.ObjectId(), dispatchedUnits: 100 }] as any })
+  await makeChallan(orgId, { status: 'reconciled', dispatchedAt: at, lines: [{ jobId: new mongoose.Types.ObjectId(), dispatchedUnits: 943 }] as any })
+  await makeChallan(orgId, { status: 'discrepancy', dispatchedAt: at, lines: [{ jobId: new mongoose.Types.ObjectId(), dispatchedUnits: 50 }] as any })
+  // draft never shipped — must stay excluded even with a dispatchedAt set
+  await makeChallan(orgId, { status: 'draft', dispatchedAt: at, lines: [{ jobId: new mongoose.Types.ObjectId(), dispatchedUnits: 7 }] as any })
+
+  const tiles = await computeThroughput24h(orgId, now)
+  const dispatched = tiles.find(t => t.stage === 'dispatched')!
+  assert.equal(dispatched.value, 100 + 943 + 50) // reconciled + discrepancy counted; draft excluded
+  assert.equal(dispatched.count, 3)
+})
+
 test('each tile carries lastAt = the newest in-window event time for that stage', async () => {
   await connectDB()
   const orgId = 'tp-lastat'

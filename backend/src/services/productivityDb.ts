@@ -1,7 +1,7 @@
 import MillRun from '../models/MillRun'
 import SubLot from '../models/SubLot'
 import PackTally from '../models/PackTally'
-import Challan from '../models/Challan'
+import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 
 // Observed productivity = ACTUAL logged output per hour, straight from the event stream (mill hopper
 // loads, sub-lots, pack tallies, dispatched challans) by event time — NEVER task target `volume`, and
@@ -69,7 +69,7 @@ export async function computeProductivity(orgId: string, from: Date, to: Date): 
 
   // dispatched — units on dispatched challans, by dispatch time
   {
-    const challans = await Challan.find({ orgId, status: 'dispatched', dispatchedAt: { $gte: from, $lt: to } })
+    const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: { $gte: from, $lt: to } })
       .select('dispatchedAt lines').lean()
     let units = 0
     for (const ch of challans) {
