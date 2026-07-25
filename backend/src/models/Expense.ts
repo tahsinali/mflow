@@ -57,6 +57,7 @@ const ExpenseSchema = new mongoose.Schema({
   paidDate: { type: Date },                                   // stamped when a 'due' expense is marked paid
   source: { type: String, enum: ['manual', 'recurring'], default: 'manual' },
   recurringId: { type: mongoose.Schema.Types.ObjectId },      // links a recurring 'expected' draft to its template
+  labOrderId: { type: mongoose.Schema.Types.ObjectId },       // links an auto-drafted expense to its LabTestOrder
   recurringMonth: { type: String },                            // 'YYYY-MM' — one draft per (recurringId, month)
   clientGstin: { type: String, default: '' },                 // SP3 hook — direct client-tagged expense
   clientName: { type: String, default: '' },                  // SP3 hook — snapshot alongside clientGstin

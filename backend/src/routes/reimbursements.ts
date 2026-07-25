@@ -26,6 +26,7 @@ export const DEFAULT_EXPENSE_CATEGORIES = [
   { key: 'supplies', label: 'Supplies', active: true, usableFor: ['reimbursement'], costType: 'overhead' },
   { key: 'food', label: 'Food', active: true, usableFor: ['reimbursement'], costType: 'overhead' },
   { key: 'maintenance', label: 'Maintenance & Repair', active: true, usableFor: ['expense'], costType: 'overhead' },
+  { key: 'lab_tests', label: 'Lab Tests', active: true, usableFor: ['expense'], costType: 'overhead' },
   { key: 'misc', label: 'Misc', active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead' },
 ]
 

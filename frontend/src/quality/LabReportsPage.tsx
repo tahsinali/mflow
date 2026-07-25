@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiDelete } from '../api/client'
+import { Link } from 'react-router-dom'
+import { apiGet, apiPost, apiPut, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadPhoto } from '../photos/uploadPhoto'
 import { deletePhoto } from '../photos/deletePhoto'
@@ -36,17 +37,45 @@ export default function LabReportsPage() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  // Cadence policy: productKey → 3 | 6 | null(never). Absent from the map = default cadence.
+  const [cadence, setCadence] = useState<Record<string, number | null>>({})
+  const [lastTested, setLastTested] = useState<Record<string, string>>({})
+  const [defaultCadence, setDefaultCadence] = useState(3)
 
   const load = async () => {
     const r = await apiGet<{ tests: LabTest[]; validityMonths: number }>('/lab-tests')
     setTests(r.tests); setValidityMonths(r.validityMonths)
   }
+  const loadCoverage = async () => {
+    const c = await apiGet<{ defaultCadence: number; policies: { productKey: string; cadenceMonths: number | null }[]; lastTested: { productKey: string; testedAt: string }[] }>('/lab-tests/coverage')
+    setDefaultCadence(c.defaultCadence)
+    setCadence(Object.fromEntries(c.policies.map(p => [p.productKey, p.cadenceMonths])))
+    setLastTested(Object.fromEntries(c.lastTested.map(l => [l.productKey, l.testedAt])))
+  }
   useEffect(() => {
     load().catch(() => setErr("Couldn't load reports."))
+    loadCoverage().catch(() => {})
     apiGet<any[]>('/product-config').then(c => setProducts((c ?? []).map(x => String(x.productKey)).sort())).catch(() => {})
     apiGet<{ items: { lotId: string }[] }>('/raw-materials/lots?filter=category=grain')
       .then(r => setLots((r.items ?? []).map(l => l.lotId).slice(0, 200))).catch(() => {})
   }, [])
+
+  // Effective cadence for a product: its policy if set, else the org default. `null` = never.
+  const effectiveCadence = (p: string): number | null => (p in cadence ? cadence[p] : defaultCadence)
+  const isDue = (p: string): boolean => {
+    const c = effectiveCadence(p)
+    if (c === null) return false                        // "never" opts the product out
+    const last = lastTested[p]
+    if (!last) return true                              // never tested → due
+    const next = new Date(last); next.setMonth(next.getMonth() + c)
+    return next.getTime() < Date.now()
+  }
+  const setProductCadence = async (productKey: string, months: number | null) => {
+    setCadence(prev => ({ ...prev, [productKey]: months }))   // optimistic
+    try { await apiPut('/lab-tests/cadence', { productKey, cadenceMonths: months }) }
+    catch { setErr("Couldn't save cadence."); loadCoverage().catch(() => {}) }
+  }
+  const dueProducts = products.filter(isDue)
 
   // Upload eagerly as each file is picked (a report can be several documents — certificate + annexes)
   // so the list only ever holds settled Storage URLs, capped at MAX_PHOTOS.
@@ -174,6 +203,42 @@ export default function LabReportsPage() {
           className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-medium disabled:opacity-50">
           {busy ? 'Saving…' : 'Save report'}
         </button>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-gray-600">Test cadence &amp; what's due</p>
+          <Link to="/quality/lab-orders" className="text-xs font-medium text-indigo-600">Order lab reports →</Link>
+        </div>
+        <p className="text-[11px] text-gray-400">
+          Pick how often each product should be tested. This is a guide, not a rule — “due” just flags products past their
+          chosen interval (default every {defaultCadence} months). Set “Never” to opt a product out.
+        </p>
+        {dueProducts.length > 0 && (
+          <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+            Due for a report: {dueProducts.join(', ')}
+          </div>
+        )}
+        <div className="divide-y divide-gray-100">
+          {products.map(p => {
+            const eff = effectiveCadence(p)
+            const due = isDue(p)
+            return (
+              <div key={p} className="flex items-center gap-2 py-1.5">
+                <span className="text-sm text-gray-800 flex-1 truncate">{p}</span>
+                {due && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 shrink-0">Due</span>}
+                <select value={eff === null ? 'never' : String(eff)}
+                  onChange={e => setProductCadence(p, e.target.value === 'never' ? null : Number(e.target.value))}
+                  className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white shrink-0">
+                  <option value="3">Every 3 months</option>
+                  <option value="6">Every 6 months</option>
+                  <option value="never">Never</option>
+                </select>
+              </div>
+            )
+          })}
+          {!products.length && <p className="text-xs text-gray-400 py-2">No products configured.</p>}
+        </div>
       </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">

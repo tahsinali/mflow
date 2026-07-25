@@ -153,6 +153,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Incoming Inspection', path: '/quality/inspection', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'inventory_manager'] },
       { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
       { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
+      { label: 'Lab Orders', path: '/quality/lab-orders', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
     ],
   },
   {

@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import ExternalLabTest from '../models/ExternalLabTest'
+import LabReportPolicy from '../models/LabReportPolicy'
 import { validUntilFrom, VALIDITY_MONTHS } from '../services/externalLabTests'
 import { isSafePhotoUrl, MAX_PHOTOS } from '../services/photos'
 import { labTestSweep, labTestSweepAllOrgs } from '../services/labTestSweep'
@@ -42,6 +43,47 @@ router.get('/', requireAuth, async (_req, res) => {
     validityMonths: VALIDITY_MONTHS,
     tests: (rows as any[]).map(r => ({ ...r, expired: new Date(r.validUntil).getTime() < now })),
   })
+})
+
+// ── cadence policy + coverage (drives the NON-BINDING "due for a lab report" list) ──────────────────
+// Per-product cadence lives here (deliberately not on product config). The page merges these with its
+// full product list: a product with no policy defaults to the DEFAULT_CADENCE-month standard; `null` =
+// never. Coverage returns the raw pieces (policies + latest test date per product) and the browser
+// computes "due" against its product list — the server never needs the product catalogue.
+const DEFAULT_CADENCE = VALIDITY_MONTHS
+const CADENCE_OPTIONS = [3, 6, null]
+
+router.get('/coverage', requireAuth, async (_req, res) => {
+  if (!canRead(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const [policies, agg] = await Promise.all([
+    LabReportPolicy.find({ orgId }).select('productKey cadenceMonths').lean(),
+    ExternalLabTest.aggregate([
+      { $match: { orgId } },
+      { $unwind: '$appliesToProducts' },
+      { $group: { _id: '$appliesToProducts', testedAt: { $max: '$testedAt' } } },
+    ]),
+  ])
+  res.json({
+    defaultCadence: DEFAULT_CADENCE,
+    policies: (policies as any[]).map(p => ({ productKey: p.productKey, cadenceMonths: p.cadenceMonths })),
+    lastTested: (agg as any[]).map(a => ({ productKey: a._id, testedAt: a.testedAt })),
+  })
+})
+
+router.put('/cadence', requireAuth, async (req, res) => {
+  if (!canWrite(res)) return res.status(403).json({ error: 'forbidden' })
+  const productKey = String(req.body?.productKey ?? '').trim().slice(0, 120)
+  if (!productKey) return res.status(400).json({ error: 'product_required' })
+  const raw = req.body?.cadenceMonths
+  const cadenceMonths = raw === null ? null : Number(raw)
+  if (!CADENCE_OPTIONS.includes(cadenceMonths as any)) return res.status(400).json({ error: 'invalid_cadence' })
+  await LabReportPolicy.findOneAndUpdate(
+    { orgId: res.locals.orgId, productKey },
+    { $set: { cadenceMonths, updatedBy: res.locals.uid } },
+    { upsert: true, setDefaultsOnInsert: true },
+  )
+  res.json({ ok: true })
 })
 
 router.post('/', requireAuth, async (req, res) => {

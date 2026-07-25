@@ -61,6 +61,7 @@ import TracePage from './trace/TracePage'
 import QualityDashboardPage from './quality/QualityDashboardPage'
 import QualitySpecsPage from './quality/QualitySpecsPage'
 import LabReportsPage from './quality/LabReportsPage'
+import LabOrdersPage from './quality/LabOrdersPage'
 import GrainInspectionQueuePage from './quality/GrainInspectionQueuePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DailyReviewPage from './dailyreview/DailyReviewPage'
@@ -97,6 +98,7 @@ export default function App() {
             <Route path="/quality/inspection" element={<GrainInspectionQueuePage />} />
             <Route path="/quality/specs" element={<QualitySpecsPage />} />
             <Route path="/quality/lab-reports" element={<LabReportsPage />} />
+            <Route path="/quality/lab-orders" element={<LabOrdersPage />} />
             <Route path="/supervisor" element={<Navigate to="/tasks" replace />} />
             <Route path="/inventory" element={<Navigate to="/stock" replace />} />
             <Route path="/dashboard" element={<Navigate to="/admin" replace />} />
