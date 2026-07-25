@@ -1,8 +1,19 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { connectDB } from './db'
 import Todo from './models/Todo'
 import User from './models/User'
 import { anon, as, expectDenied } from './test/http'
+
+// Mocks `sendResendEmail` for the whole file the same reliable way test-todo-notify.ts does — a
+// vi.spyOn on the module namespace does NOT intercept todoNotify.ts's internal named-import call
+// (confirmed in Task 5). vi.mock replaces the module binding itself, which every importer (routes/
+// todos.ts → services/todoNotify.ts → services/email.ts) resolves against, so route-level assertions
+// on the assignment-email side effect are reliable too.
+const { sendResendEmailMock } = vi.hoisted(() => ({ sendResendEmailMock: vi.fn() }))
+vi.mock('./services/email', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./services/email')>()
+  return { ...actual, sendResendEmail: sendResendEmailMock }
+})
 
 const ORG_A = 'org-a'
 const pmA = { roles: ['plant_manager'], orgId: ORG_A, uid: 'pm-a', displayName: 'PM' }
@@ -119,18 +130,31 @@ describe('GET /api/users/directory', () => {
 })
 
 describe('POST /api/todos/sweep — cron bypass', () => {
+  // Save/restore the prior value in try/finally so a thrown assertion never leaves CRON_SECRET set
+  // (which would otherwise leak into unrelated later tests/suites run in the same process).
+  async function withCronSecret(value: string, run: () => Promise<void>) {
+    const prev = process.env.CRON_SECRET
+    process.env.CRON_SECRET = value
+    try {
+      await run()
+    } finally {
+      if (prev === undefined) delete process.env.CRON_SECRET
+      else process.env.CRON_SECRET = prev
+    }
+  }
+
   it('runs for a cron-secret caller without a token', async () => {
-    process.env.CRON_SECRET = 'test-secret'
-    const res = await anon().post('/api/todos/sweep').set('x-cron-secret', 'test-secret')
-    expect(res.status).toBe(200)
-    expect(Array.isArray(res.body.results)).toBe(true)
-    delete process.env.CRON_SECRET
+    await withCronSecret('test-secret', async () => {
+      const res = await anon().post('/api/todos/sweep').set('x-cron-secret', 'test-secret')
+      expect(res.status).toBe(200)
+      expect(Array.isArray(res.body.results)).toBe(true)
+    })
   })
   it('still 401s an anonymous caller with no/wrong secret', async () => {
-    process.env.CRON_SECRET = 'test-secret'
-    expectDenied(await anon().post('/api/todos/sweep'), [401])
-    expectDenied(await anon().post('/api/todos/sweep').set('x-cron-secret', 'wrong'), [401])
-    delete process.env.CRON_SECRET
+    await withCronSecret('test-secret', async () => {
+      expectDenied(await anon().post('/api/todos/sweep'), [401])
+      expectDenied(await anon().post('/api/todos/sweep').set('x-cron-secret', 'wrong'), [401])
+    })
   })
   it('runs for an authed manager (own org) and 403s a non-manager TODO role', async () => {
     const res = await as(pmA).post('/api/todos/sweep')
@@ -138,5 +162,31 @@ describe('POST /api/todos/sweep — cron bypass', () => {
     expect(res.body.orgId).toBe(ORG_A)
     const qmA = { roles: ['quality_manager'], orgId: ORG_A, uid: 'qm-a', displayName: 'QM' }
     expectDenied(await as(qmA).post('/api/todos/sweep'), [403])
+  })
+})
+
+describe('POST/PATCH /api/todos — assignment email wiring', () => {
+  beforeEach(() => {
+    sendResendEmailMock.mockReset().mockResolvedValue(true)
+  })
+
+  it('POST with scope shared + a valid assignedTo fires the assignment email once', async () => {
+    await User.create({ firebaseUid: 'vk-post', orgId: ORG_A, email: 'vk@x.com', notifyEmail: 'vk@real.com', displayName: 'Vedika', roles: ['quality_manager'] })
+    const res = await as(pmA).post('/api/todos').send({ scope: 'shared', title: 'chase lab result', assignedTo: 'vk-post' })
+    expect(res.status).toBe(200)
+    // notifyAssignment is fire-and-forget (route doesn't await it) — poll rather than assert
+    // immediately, since the mocked send may still be in flight when the HTTP response returns.
+    await vi.waitFor(() => expect(sendResendEmailMock).toHaveBeenCalledTimes(1))
+    expect(sendResendEmailMock.mock.calls[0][0]).toContain('vk@real.com')
+  })
+
+  it('a title-only PATCH does not fire the assignment email', async () => {
+    const t = await Todo.create({ orgId: ORG_A, scope: 'shared', title: 'existing', createdBy: 'ops-a', assignedTo: 'vk-post' })
+    const res = await as(pmA).patch(`/api/todos/${t._id}`).send({ title: 'renamed' })
+    expect(res.status).toBe(200)
+    // No async race here: the route only calls notifyAssignment inside `if (doc.assignedTo &&
+    // doc.assignedTo !== prevAssignee)`, and a title-only body never touches assignedTo at all, so
+    // that branch is never entered (nothing fire-and-forget to wait for).
+    expect(sendResendEmailMock).not.toHaveBeenCalled()
   })
 })

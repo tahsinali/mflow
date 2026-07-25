@@ -60,4 +60,24 @@ describe('todoNotify', () => {
     const r2 = await todoDigestSweep('org-n')
     expect(r2.sent).toBe(0)
   })
+
+  it('classifies a due-today item using IST boundaries, not naive server-local (UTC) ones', async () => {
+    // Cloud Run has no TZ override, so the server clock is UTC. NOW = 2026-07-16T06:00:00Z is
+    // 11:30 IST on 16 Jul. dueDate = 2026-07-15T20:30:00Z is 02:00 IST on 16 Jul — i.e. earlier
+    // TODAY in IST. Under the OLD naive `Date.setHours(0,0,0,0)` math (server-local == UTC on
+    // Cloud Run), start-of-today would land at 2026-07-16T00:00:00Z, and this dueDate — being
+    // before that — would be wrongly bucketed as Overdue. Under the fixed IST math,
+    // istStartOfToday(NOW) is 2026-07-15T18:30:00Z, so this dueDate falls AFTER it → correctly
+    // due-today, not overdue. This test only passes with the IST-anchored `windows()`.
+    sendResendEmailMock.mockReset().mockResolvedValue(true)
+    const now = new Date('2026-07-16T06:00:00.000Z')
+    const dueTodayIST = new Date('2026-07-15T20:30:00.000Z')
+    await Todo.create({ orgId: 'org-n', scope: 'personal', title: 'ist-boundary-item', createdBy: 'vk', dueDate: dueTodayIST })
+    const r = await todoDigestSweep('org-n', now)
+    expect(r.sent).toBe(1)
+    const html = sendResendEmailMock.mock.calls[0][2] as string
+    expect(html).toContain('Due today / tomorrow (1)')
+    expect(html).toContain('ist-boundary-item')
+    expect(html).not.toContain('Overdue')
+  })
 })

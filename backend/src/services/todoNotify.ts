@@ -1,4 +1,5 @@
 import { sendResendEmail, dedupeEmails, esc } from './email'
+import { istStartOfToday } from './compliance'
 import Todo from '../models/Todo'
 import User from '../models/User'
 import Organization from '../models/Organization'
@@ -29,10 +30,15 @@ export async function notifyAssignment(
   await sendResendEmail(to, subject, html, text)
 }
 
-// Start-of-day (IST) boundaries used to classify overdue vs due-today/tomorrow.
+// Start-of-day (IST) boundaries used to classify overdue vs due-today/tomorrow. Deliberately IST,
+// not server-local: Cloud Run runs UTC with no TZ override, so naive `Date.setHours(...)` boundaries
+// (server-local midnight == UTC midnight) misclassify anything due in the 00:00–05:30 IST band —
+// e.g. an item due today at 2am IST would wrongly look "overdue" against a UTC-midnight floor taken
+// at server-local time. `istStartOfToday` (services/compliance.ts) is the same IST-anchor already
+// used by the rest of the app's due-date logic.
 function windows(now: Date) {
-  const endOfTomorrow = new Date(now); endOfTomorrow.setHours(23, 59, 59, 999); endOfTomorrow.setDate(endOfTomorrow.getDate() + 1)
-  const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0)
+  const startOfToday = istStartOfToday(now)
+  const endOfTomorrow = new Date(startOfToday.getTime() + 2 * 24 * 3600 * 1000 - 1) // end of tomorrow, IST
   return { startOfToday, endOfTomorrow }
 }
 
