@@ -150,16 +150,23 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
   const catLabelOf = (l: GridLine) => l.categoryKey ? (catsFor(l.direction).find(c => c.key === l.categoryKey)?.label ?? '') : ''
   const dateOf = (l: GridLine) => (l.date ? new Date(l.date).toISOString().slice(0, 10) : '')
-  const untaggedCount = lines.filter(l => !l.categoryKey).length
+  // "Untagged" = has no category label in the CURRENT chart — so a blank tag AND an orphan key (one
+  // whose category was removed from the chart, e.g. an old "Client receipts") both count. Those
+  // orphan rows show blank in the dropdown, so they must be filterable as untagged / needs-tagging.
+  const isUntagged = (l: GridLine) => !catLabelOf(l)
+  // Category-search text: the real label, or "untagged" for rows with none — so typing "untagged"
+  // finds exactly the rows that need a category (matching what the checkbox surfaces).
+  const catSearchText = (l: GridLine) => catLabelOf(l) || 'untagged'
+  const untaggedCount = lines.filter(isUntagged).length
 
   const cpq = cpSearch.trim().toLowerCase()
   const catq = catSearch.trim().toLowerCase()
   const minV = parseAmt(minAmt)
   const maxV = parseAmt(maxAmt)
   let displayLines = lines
-  if (untaggedOnly) displayLines = displayLines.filter(l => !l.categoryKey)
+  if (untaggedOnly) displayLines = displayLines.filter(isUntagged)
   if (cpq) displayLines = displayLines.filter(l => (l.counterparty ?? '').toLowerCase().includes(cpq) || l.description.toLowerCase().includes(cpq))
-  if (catq) displayLines = displayLines.filter(l => catLabelOf(l).toLowerCase().includes(catq))
+  if (catq) displayLines = displayLines.filter(l => catSearchText(l).toLowerCase().includes(catq))
   if (minV !== null) displayLines = displayLines.filter(l => l.amount >= minV)
   if (maxV !== null) displayLines = displayLines.filter(l => l.amount <= maxV)
   if (fromDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) >= fromDate)
@@ -213,7 +220,7 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
         <label className="flex flex-col text-xs text-gray-500">Search counterparty
           <input value={cpSearch} onChange={e => { setCpSearch(e.target.value); setPage(0) }} placeholder="name or description" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-44" /></label>
         <label className="flex flex-col text-xs text-gray-500">Search category
-          <input value={catSearch} onChange={e => { setCatSearch(e.target.value); setPage(0) }} placeholder="e.g. Delivery" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-40" /></label>
+          <input value={catSearch} onChange={e => { setCatSearch(e.target.value); setPage(0) }} placeholder="e.g. Delivery or untagged" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-40" /></label>
         <label className="flex flex-col text-xs text-gray-500">Min amount
           <input value={minAmt} onChange={e => { setMinAmt(e.target.value); setPage(0) }} placeholder="e.g. 1L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" /></label>
         <label className="flex flex-col text-xs text-gray-500">Max amount
