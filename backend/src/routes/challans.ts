@@ -346,7 +346,7 @@ router.post('/finalize', requireAuth, async (req, res) => {
       if (!close && closeSet && !closeSet.has(po)) continue
       const key = `${po}|${g}`; if (seen.has(key)) continue; seen.add(key)
       const draft = await draftForMemberPo(orgId, po, g)
-      if (draft) { await closeMemberPo(orgId, String(draft._id), po, g); closedCount++ }
+      if (draft) { await closeMemberPo(orgId, String(draft._id), po, g, res.locals.uid); closedCount++ }
     }
   }
   // Auto-spawn makeup CHILD jobs for the un-produced remainder of any dispatched job whose PO was
@@ -417,7 +417,7 @@ router.post('/close-po', requireAuth, async (req, res) => {
   if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed', poNumber })
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!draft) return res.status(404).json({ error: 'not_found' })
-  await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin)
+  await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin, res.locals.uid)
   try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
   res.json({ ok: true })
 })

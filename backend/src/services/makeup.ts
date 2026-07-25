@@ -239,15 +239,14 @@ export async function listMakeupChildren(orgId: string): Promise<VoidableChild[]
 
 export type VoidReason = 'not_found' | 'not_makeup_child' | 'not_voidable' | 'has_production'
 
-// Void one makeup child. Throws a VoidReason-coded Error on any guard failure so the route can map it.
-export async function voidMakeupChild(orgId: string, jobId: string, uid: string, reason: string): Promise<void> {
-  const job = await ProductionJob.findOne({ _id: jobId, orgId })
-  if (!job) throw new Error('not_found')
-  if (!job.get('parentJobId')) throw new Error('not_makeup_child')
-  if (!['pending', 'in_progress'].includes(job.get('status') as string)) throw new Error('not_voidable')
-  if (await childHasProduction(orgId, job._id)) throw new Error('has_production')
-
+// Mechanical cancellation cleanup shared by the manual void AND the PO-close cascade. Marks the job
+// cancelled, EXPIRES its still-open floor tasks (so no dead cards linger on the floor), and — for a
+// makeup child — REVERSES the parent's makeup accounting so the parent no longer counts these units as
+// spawned. Resolves the job's standing alarms and writes an audit row. NO guards: the caller decides
+// eligibility (void refuses a child with production; close accepts the short unconditionally).
+export async function cancelJobWithCleanup(orgId: string, job: any, uid: string, reason: string): Promise<void> {
   const now = new Date()
+  const prevStatus = job.get('status') as string
   const units = Number(job.get('targetUnits')) || 0
 
   job.set({ status: 'cancelled', closedReason: reason, closedBy: uid, closedAt: now })
@@ -259,23 +258,37 @@ export async function voidMakeupChild(orgId: string, jobId: string, uid: string,
     { $set: { status: 'expired' } },
   )
 
-  // Reverse the parent's makeup accounting so it doesn't still count these units as spawned.
-  const parent = await ProductionJob.findOne({ _id: job.get('parentJobId'), orgId })
-  if (parent) {
-    parent.set('makeupSpawnedUnits', Math.max(0, (Number(parent.get('makeupSpawnedUnits')) || 0) - units))
-    const remaining = ((parent.get('makeupChildJobIds') as any[]) ?? []).filter(id => String(id) !== String(job._id))
-    parent.set('makeupChildJobIds', remaining)
-    if (String(parent.get('remainderJobId')) === String(job._id)) parent.set('remainderJobId', remaining[0] ?? undefined)
-    await parent.save()
+  // Reverse the parent's makeup accounting so it doesn't still count these units as spawned. No-op for a
+  // non-makeup job (no parentJobId).
+  const parentId = job.get('parentJobId')
+  if (parentId) {
+    const parent = await ProductionJob.findOne({ _id: parentId, orgId })
+    if (parent) {
+      parent.set('makeupSpawnedUnits', Math.max(0, (Number(parent.get('makeupSpawnedUnits')) || 0) - units))
+      const remaining = ((parent.get('makeupChildJobIds') as any[]) ?? []).filter(id => String(id) !== String(job._id))
+      parent.set('makeupChildJobIds', remaining)
+      if (String(parent.get('remainderJobId')) === String(job._id)) parent.set('remainderJobId', remaining[0] ?? undefined)
+      await parent.save()
+    }
   }
 
-  // Clear any standing alarms for the voided child, then audit.
+  // Clear any standing alarms for the cancelled job, then audit.
   await SystemFlag.updateMany(
     { orgId, 'payload.jobId': String(job._id), status: { $in: ['open', 'acknowledged'] } },
     { $set: { status: 'resolved', resolvedBy: uid, resolvedAt: now } },
   )
   await ConfigAuditLog.create({
     orgId, scope: 'job', key: String(job._id), param: 'status',
-    oldValue: 'makeup child (active)', newValue: 'cancelled (voided)', changedBy: uid, reason,
+    oldValue: prevStatus, newValue: 'cancelled', changedBy: uid, reason,
   })
+}
+
+// Void one makeup child. Throws a VoidReason-coded Error on any guard failure so the route can map it.
+export async function voidMakeupChild(orgId: string, jobId: string, uid: string, reason: string): Promise<void> {
+  const job = await ProductionJob.findOne({ _id: jobId, orgId })
+  if (!job) throw new Error('not_found')
+  if (!job.get('parentJobId')) throw new Error('not_makeup_child')
+  if (!['pending', 'in_progress'].includes(job.get('status') as string)) throw new Error('not_voidable')
+  if (await childHasProduction(orgId, job._id)) throw new Error('has_production')
+  await cancelJobWithCleanup(orgId, job, uid, reason)
 }

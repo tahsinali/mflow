@@ -3,6 +3,7 @@ import ProductionJob from '../models/ProductionJob'
 import PoCloseout from '../models/PoCloseout'
 import PoDraft from '../models/PoDraft'
 import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
+import { cancelJobWithCleanup } from './makeup'
 
 const DISPATCHED = ['dispatched', 'reconciled', 'discrepancy'] as const
 
@@ -83,7 +84,7 @@ export async function refreshJobDispatchState(orgId: string, jobId: string): Pro
 
 // Close ONE member PO: write its immutable PoCloseout snapshot, cancel its single-PO open jobs, and if it
 // was the run's last open member PO, complete the run.
-export async function closeMemberPo(orgId: string, draftId: string, poNumber: string, clientGstin: string, now: Date = new Date()): Promise<void> {
+export async function closeMemberPo(orgId: string, draftId: string, poNumber: string, clientGstin: string, uid: string = 'system', now: Date = new Date()): Promise<void> {
   const draft = await PoDraft.findOne({ _id: draftId, orgId })
   if (!draft) return
   const member = memberPosFromDraft(draft).find(m => m.poNumber === poNumber && m.clientGstin === clientGstin)
@@ -96,13 +97,15 @@ export async function closeMemberPo(orgId: string, draftId: string, poNumber: st
       receivedValue: d.receivedValue, dispatchGap: mlot.dispatchGap, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal, challanIds: d.challanIds,
     } }, { upsert: true })
   }
-  // Cancel this PO's SINGLE-PO open jobs (jobs whose allocation is only this PO), not yet fully dispatched.
+  // Cancel this PO's SINGLE-PO open jobs (jobs whose allocation is only this PO), not yet fully
+  // dispatched. Full cleanup (expire the job's floor tasks + reverse the parent's makeup accounting for
+  // a makeup child), not a bare status flip — a closed-short makeup child must leave nothing behind.
   const jobIds = ((draft.get('createdJobIds') as any[]) ?? []).filter(Boolean)
   const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId, status: { $in: ['pending', 'in_progress', 'qc_hold', 'completed'] } })
   for (const j of jobs) {
     const allocs = ((j.get('sourceAllocations') as any[]) ?? []).map(a => a.poNumber)
     const onlyThisPo = allocs.length ? allocs.every(p => p === poNumber) : j.get('poNumber') === poNumber
-    if (j.get('dispatchState') !== 'dispatched' && onlyThisPo) { j.set('status', 'cancelled'); await j.save() }
+    if (j.get('dispatchState') !== 'dispatched' && onlyThisPo) await cancelJobWithCleanup(orgId, j, uid, 'po_closed')
   }
   // Complete the run when every member PO now has a closeout.
   const members = memberPosFromDraft(draft)
