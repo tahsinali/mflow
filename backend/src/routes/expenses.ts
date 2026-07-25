@@ -282,6 +282,33 @@ router.post('/:id/submit', requireAuth, async (req, res) => {
   }
 })
 
+// ── attach a receipt (owner or money role) — works AFTER approval/verify ──────
+// A vendor invoice often arrives after the work is done and even after the expense is verified, so
+// unlike the full edit (draft/needs_info only) this appends a receipt at any LIVE stage. It never
+// touches the amount, so the posted ledger entry is unaffected — only the paper trail is completed.
+router.post('/:id/receipt', requireAuth, async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  const photos = pickPhotos(req.body?.photos, res.locals.uid)
+  if (!photos.length) return res.status(400).json({ error: 'photo_required' })
+  const exp = await Expense.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!exp) return res.status(404).json({ error: 'not_found' })
+  // The person holding the invoice is the logger; a money role may also complete the trail.
+  if (exp.get('loggedBy') !== res.locals.uid && !canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  // Any live status — a rejected/withdrawn expense is dead and takes no more receipts.
+  if (!['draft', 'logged', 'needs_info', 'verified'].includes(exp.get('status'))) return res.status(409).json({ error: 'not_editable' })
+  const lines = (exp.get('lines') as any[]) ?? []
+  if (!lines.length) return res.status(409).json({ error: 'no_lines' })
+  const raw = Number(req.body?.lineIndex)
+  const idx = Number.isInteger(raw) && raw >= 0 && raw < lines.length ? raw : 0
+  lines[idx].receipts = [...(lines[idx].receipts ?? []), ...photos]
+  lines[idx].noReceipt = false
+  lines[idx].noReceiptReason = ''
+  exp.set('lines', lines)
+  exp.get('history').push({ event: 'receipt_added', by: res.locals.uid, byName: res.locals.displayName || '', at: new Date() })
+  await exp.save()
+  res.json({ ok: true, expense: serialize(exp.toObject()) })
+})
+
 // ── withdraw (owner) — cancels any posted cash-out ────────────────────────────
 router.post('/:id/withdraw', requireAuth, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })

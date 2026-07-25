@@ -59,7 +59,7 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
         {item.label}
         {item.badgeKey && badge[item.badgeKey] > 0 && (
           <span className={`ml-auto text-[11px] font-bold text-white rounded-full min-w-[19px] h-[19px] px-1.5 grid place-items-center ${
-            item.badgeKey.startsWith('rework') ? 'bg-amber-500' : 'bg-indigo-600'}`}>
+            item.badgeKey === 'myUpkeep' ? 'bg-amber-500' : 'bg-indigo-600'}`}>
             {badge[item.badgeKey]}
           </span>
         )}

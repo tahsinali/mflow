@@ -36,6 +36,8 @@ export interface Schedule {
   vendorId?: string
   checklist?: string[]
   questions?: string[]
+  // Reference-only "what to bring" for this recurring task. Not a stock movement.
+  materials?: { item: string; qty?: number; unit?: string; cost?: number }[]
   requiresVerify?: boolean
   // Named verifiers: specific people who sign off, overriding the role ladder. `verifierNames` is
   // parallel to `verifierUids`, denormalised for display (survives an account being deactivated so

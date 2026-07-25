@@ -29,8 +29,6 @@ import {
   ShoppingCart,
   HardHat,
   ClipboardCheck,
-  SprayCan,
-  Bug,
   CalendarClock,
   BadgeCheck,
   AlertOctagon,
@@ -49,7 +47,7 @@ export interface NavItem {
   path: string
   icon: LucideIcon
   roles: Role[]
-  badgeKey?: 'rework' | 'toVerify' | 'reworkMaintenance' | 'reworkHygiene' | 'reworkPest'
+  badgeKey?: 'myUpkeep' | 'toReview' | 'toTriage'
 }
 
 // A group: an expandable parent (one level of nesting) holding leaf children.
@@ -91,8 +89,6 @@ const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager'
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 // Roles that can appear as a verifier in the ladder (services/complianceVerify.ts LADDER values).
 const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
-// Repair is a cost-bearing record (feeds payables) — supervisors + managers only, never floor workers.
-const REPAIR_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -111,13 +107,13 @@ export const NAV: NavSectionDef[] = [
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'Dispatch', path: '/dispatch/new', icon: Truck, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'Upload GRN', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
-      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toVerify' },
-      { label: 'Report an Incident', path: '/compliance/incident', icon: AlertOctagon, roles: ALL_ROLES },
-      // Personal compliance queues, split by type — a worker sees only the items assigned to them.
-      { label: 'Maintenance', path: '/compliance/mine/maintenance', icon: Wrench, roles: ALL_ROLES, badgeKey: 'reworkMaintenance' },
-      { label: 'Repair', path: '/repair', icon: Hammer, roles: REPAIR_ROLES },
-      { label: 'Hygiene', path: '/compliance/mine/hygiene', icon: SprayCan, roles: ALL_ROLES, badgeKey: 'reworkHygiene' },
-      { label: 'Pest Control', path: '/compliance/mine/pest', icon: Bug, roles: ALL_ROLES, badgeKey: 'reworkPest' },
+      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
+      { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
+      // Incident triage + register — managers turn reports into assigned work and track them.
+      { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
+      // One personal upkeep queue (recurring maintenance / hygiene / pest + incidents assigned to me),
+      // sectioned by type inside. A worker sees only the items assigned to them.
+      { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ALL_ROLES },
       // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter

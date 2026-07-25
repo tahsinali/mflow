@@ -15,22 +15,19 @@ import {
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
 import { verifierRoleFor, resolveVerifyTarget, myReworkItems, myIncidents } from '../services/complianceVerify'
+import { pickMaterials } from '../services/incidents'
 import { complianceSummary, attentionRows, byPerson } from '../services/complianceDashboard'
-import { upsertPayableForRepair } from '../services/accountEntries'
-import AccountEntry from '../models/AccountEntry'
 
-// Facility-compliance logs (Maintenance & Repair, Hygiene, Pest Control). One engine, three log
-// types. Personal "My Compliance" is open to every authenticated user (they only ever see items
-// assigned to them); the full registers + schedule setup are managerial. ₹ costs are plant_manager-
-// only and stripped server-side for everyone else.
+// Facility-compliance logs (Maintenance, Hygiene, Pest Control). One engine, three log types.
+// Personal "My Compliance" is open to every authenticated user (they only ever see items assigned to
+// them); the full registers + schedule setup are managerial. ₹ costs are plant_manager-only and
+// stripped server-side for everyone else. Reactive/cost-bearing REPAIRS moved to the incident engine
+// (routes/incidents.ts): a repair is now an unplanned-work ticket whose cost spawns an Expense.
 const router = Router()
 
 // Managers + supervisor + quality manager: view registers, verify, and configure schedules.
 const MGR = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 const canManage = (res: any) => MGR.some(r => hasRole(res, r))
-// Repairs are cost-bearing and post to payables — supervisors + managers only, never floor workers.
-const REPAIR_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
-const canRepair = (res: any) => REPAIR_ROLES.some(r => hasRole(res, r))
 const isType = (t: any): t is ComplianceType => COMPLIANCE_TYPES.includes(t)
 
 // ── serialisation ───────────────────────────────────────────────────────────────
@@ -170,91 +167,6 @@ router.get('/badge', requireAuth, async (_req, res) => {
   } catch (err) {
     console.error('[compliance badge]', err)
     res.status(400).json({ error: 'compliance_badge_failed' })
-  }
-})
-
-// ── Repairs ───────────────────────────────────────────────────────────────────
-// A repair is a maintenance log with kind='repair' and a cost. Unlike the rest of compliance, the
-// cost is shown here to supervisors + managers (not plant-manager-only): this is the surface where
-// they record repair spend, and each cost posts to the AP ledger (Cash Flow reads it). Every repair
-// with a cost > 0 becomes an open payable, due performedAt + vendor/default terms.
-router.get('/repairs', requireAuth, async (_req, res) => {
-  if (!canRepair(res)) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const orgId = res.locals.orgId
-    const logs = await ComplianceLog.find({ orgId, type: 'maintenance', 'details.kind': 'repair' })
-      .sort({ performedAt: -1 }).limit(300).lean()
-    const vendorIds = [...new Set(logs.map((l: any) => String(l.vendorId)).filter(v => v && v !== 'undefined'))]
-    const vendors = vendorIds.length ? await Vendor.find({ orgId, _id: { $in: vendorIds } }).select('name').lean() : []
-    const vendorName = new Map(vendors.map((v: any) => [String(v._id), v.name]))
-    const entries = logs.length
-      ? await AccountEntry.find({ orgId, 'source.kind': 'repair', 'source.id': { $in: logs.map((l: any) => l._id) } })
-          .select('source.id status dueDate amount').lean()
-      : []
-    const entryByLog = new Map(entries.map((e: any) => [String(e.source.id), e]))
-    res.json({ repairs: logs.map((l: any) => {
-      const e = entryByLog.get(String(l._id))
-      return {
-        _id: l._id,
-        performedAt: l.performedAt,
-        target: l.target || '',
-        vendorName: (l.vendorId && vendorName.get(String(l.vendorId))) || l.externalPerformer || '',
-        cost: Number(l.details?.cost) || 0,
-        partsReplaced: l.details?.partsReplaced || '',
-        downtimeMinutes: l.details?.downtimeMinutes ?? null,
-        notes: l.notes || '',
-        performedByName: l.performedByName || '',
-        photos: Array.isArray(l.photos) ? l.photos.map((p: any) => p.url).filter(Boolean) : [],
-        payable: e ? { status: e.status, dueDate: e.dueDate ?? null } : null,
-      }
-    }) })
-  } catch (err) {
-    console.error('[compliance repairs]', err)
-    res.status(400).json({ error: 'repairs_failed' })
-  }
-})
-
-router.post('/repairs', requireAuth, async (req, res) => {
-  if (!canRepair(res)) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const orgId = res.locals.orgId
-    const b = req.body ?? {}
-    const performedAt = b.performedAt ? new Date(b.performedAt) : new Date()
-    if (isNaN(performedAt.getTime())) return res.status(400).json({ error: 'invalid_value' })
-    // Reuse the maintenance detail allowlist (cost, partsReplaced, downtimeMinutes), force kind=repair.
-    const details = pickDetails('maintenance', { ...(b.details ?? {}), kind: 'repair' })
-    details.kind = 'repair'
-    const vendorId = mongoose.isValidObjectId(b.vendorId) ? b.vendorId : undefined
-    const doc: any = {
-      orgId, type: 'maintenance',
-      isIncident: false,
-      performedAt,
-      performedBy: res.locals.uid,
-      performedByName: res.locals.displayName || '',
-      result: 'ok',
-      notes: typeof b.notes === 'string' ? b.notes.trim().slice(0, 1000) : '',
-      target: typeof b.target === 'string' ? b.target.trim().slice(0, 160) : '',
-      externalPerformer: typeof b.externalPerformer === 'string' ? b.externalPerformer.trim().slice(0, 120) : '',
-      vendorId,
-      equipmentId: mongoose.isValidObjectId(b.equipmentId) ? b.equipmentId : undefined,
-      details,
-      photos: pickPhotos(b.photos, res.locals.uid),
-      requiresVerify: false,
-      verifyRole: '',
-      verifyState: 'not_required',
-      createdBy: res.locals.uid,
-    }
-    const log = await ComplianceLog.create(doc)
-    // Only a real spend hits payables — an in-house repair with no cost is just a maintenance record.
-    const cost = Number(details.cost) || 0
-    if (cost > 0) {
-      const vendor = vendorId ? await Vendor.findOne({ _id: vendorId, orgId }).select('gstin name paymentTermsDays').lean() : null
-      await upsertPayableForRepair(orgId, log.toObject(), vendor as any)
-    }
-    res.status(201).json({ ok: true, id: log._id })
-  } catch (err) {
-    console.error('[compliance repair create]', err)
-    res.status(400).json({ error: 'repair_create_failed' })
   }
 })
 
@@ -410,6 +322,7 @@ async function pickSchedule(orgId: string, b: any) {
   if (b.intervalDays != null && Number.isFinite(iv) && iv > 0) out.intervalDays = iv
   out.checklist = pickLabelList(b.checklist)
   out.questions = pickLabelList(b.questions)
+  out.materials = pickMaterials(b.materials)
   out.requiresVerify = !!b.requiresVerify
   // Named verifiers override the ladder for this schedule (see resolveVerifyTarget). Set on every
   // write so de-selecting really clears back to the ladder.

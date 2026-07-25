@@ -23,12 +23,13 @@ interface Form {
   equipmentId: string
   checklist: string   // one item per line in the form; split to string[] on save
   questions: string   // ditto — yes/no questions
+  materials: string   // reference-only "what to bring", one item per line
   requiresVerify: boolean
   verifierUids: string[]   // specific people who sign off; empty ⇒ the auto role-ladder decides
   verifierNames: string[]  // parallel to verifierUids — kept so a deactivated verifier can still be named
   nextDueAt: string
 }
-const empty: Form = { type: 'hygiene', title: '', target: '', frequency: 'daily', assignedUids: [], assignedRoles: [], equipmentId: '', checklist: '', questions: '', requiresVerify: false, verifierUids: [], verifierNames: [], nextDueAt: '' }
+const empty: Form = { type: 'hygiene', title: '', target: '', frequency: 'daily', assignedUids: [], assignedRoles: [], equipmentId: '', checklist: '', questions: '', materials: '', requiresVerify: false, verifierUids: [], verifierNames: [], nextDueAt: '' }
 
 // Toggle a value in/out of a selection array, preserving order of first selection.
 const toggle = (list: string[], v: string) => list.includes(v) ? list.filter(x => x !== v) : [...list, v]
@@ -72,7 +73,8 @@ export default function ComplianceSetupPage() {
   const startEdit = (s: Schedule) => setForm({
     id: s._id, type: s.type, title: s.title, target: s.target ?? '', frequency: s.frequency,
     assignedUids: scheduleUids(s), assignedRoles: scheduleRoles(s),
-    equipmentId: s.equipmentId ?? '', checklist: (s.checklist ?? []).join('\n'), questions: (s.questions ?? []).join('\n'), requiresVerify: !!s.requiresVerify,
+    equipmentId: s.equipmentId ?? '', checklist: (s.checklist ?? []).join('\n'), questions: (s.questions ?? []).join('\n'),
+    materials: (s.materials ?? []).map(m => m.item).join('\n'), requiresVerify: !!s.requiresVerify,
     verifierUids: s.verifierUids ?? [], verifierNames: s.verifierNames ?? [],
     nextDueAt: s.nextDueAt ? s.nextDueAt.slice(0, 10) : '',
   })
@@ -101,6 +103,8 @@ export default function ComplianceSetupPage() {
       assignedRoles: form.assignedRoles,
       checklist: form.checklist.split('\n').map(s => s.trim()).filter(Boolean),
       questions: form.questions.split('\n').map(s => s.trim()).filter(Boolean),
+      // Reference-only "what to bring" — sent as {item} objects the server allowlists into materials.
+      materials: form.materials.split('\n').map(s => s.trim()).filter(Boolean).map(item => ({ item })),
       requiresVerify: form.requiresVerify,
       verifierUids,
       verifierNames: verifierUids.map(u => assignees.find(a => a.uid === u)?.displayName ?? ''),
@@ -211,6 +215,14 @@ export default function ComplianceSetupPage() {
                 value={form.questions} onChange={e => set({ questions: e.target.value })} />
               <span className="text-[11px] text-gray-400 font-normal">
                 Each line the worker answers Yes or No. Use for questions where “No” is a real answer worth recording, not just an unticked box. Max 20.
+              </span>
+            </label>
+            <label className={`${lbl} sm:col-span-2`}>Materials to bring (one per line)
+              <textarea className={`${inp} mt-0.5 w-full font-normal`} rows={2}
+                placeholder={'Food-grade grease\nLint-free cloth'}
+                value={form.materials} onChange={e => set({ materials: e.target.value })} />
+              <span className="text-[11px] text-gray-400 font-normal">
+                Reference list shown to the worker — what to carry for this task. Not a stock deduction. Leave blank for none.
               </span>
             </label>
             <label className="flex items-center gap-2 text-sm text-gray-600 sm:col-span-2 mt-1">

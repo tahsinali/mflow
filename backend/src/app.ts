@@ -40,6 +40,7 @@ import workHistoryRouter from './routes/workHistory'
 import purchasingRouter from './routes/purchasing'
 import consumablesRouter from './routes/consumables'
 import complianceRouter from './routes/compliance'
+import incidentsRouter from './routes/incidents'
 import remindersRouter from './routes/reminders'
 import bankStatementsRouter from './routes/bank-statements'
 
@@ -106,6 +107,7 @@ export function createApp() {
   app.use('/api/purchasing', purchasingRouter)
   app.use('/api/consumables', consumablesRouter)
   app.use('/api/compliance', complianceRouter)
+  app.use('/api/incidents', incidentsRouter)
   app.use('/api/reminders', remindersRouter)
   app.use('/api/bank-statements', bankStatementsRouter)
 

@@ -34,7 +34,7 @@ const LineSchema = new mongoose.Schema({
 const HistorySchema = new mongoose.Schema({
   event: {
     type: String,
-    enum: ['logged', 'sent_back', 'resubmitted', 'verified', 'rejected', 'withdrawn'],
+    enum: ['logged', 'sent_back', 'resubmitted', 'verified', 'rejected', 'withdrawn', 'receipt_added'],
     required: true,
   },
   by: { type: String },

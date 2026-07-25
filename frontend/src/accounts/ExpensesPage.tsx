@@ -179,13 +179,14 @@ function MyExpensesView() {
             {c.status === 'rejected' && c.rejectReason && (
               <div className="text-xs text-rose-700 bg-rose-50 rounded p-2 mt-2">Rejected: {c.rejectReason}</div>
             )}
-            <div className="flex gap-2 mt-2">
+            <div className="flex gap-2 mt-2 items-center">
               {(c.status === 'draft' || c.status === 'needs_info') && (
                 <button onClick={() => setEditing(c)} className="text-xs font-medium text-gray-700 border border-gray-200 rounded-lg px-2.5 py-1.5">
                   {c.status === 'needs_info' ? 'Fix & resubmit' : 'Edit'}
                 </button>
               )}
               <button onClick={() => setEditing(c)} className="text-xs text-gray-500 px-1.5 py-1.5">View</button>
+              <AddReceipt expense={c} onDone={load} />
             </div>
           </div>
         ))}
@@ -711,6 +712,7 @@ function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () =
         <div className="mt-3" />
 
         <LineList lines={exp.lines} />
+        <AddReceipt expense={exp} onDone={onChanged} />
         <History history={exp.history} />
 
         {err && <p className="text-sm text-red-600 mt-3">{err}</p>}
@@ -736,6 +738,52 @@ function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () =
             {canReject && <button onClick={() => setMode('reject')} className="flex-1 min-w-[100px] border border-rose-300 text-rose-700 rounded-lg py-2.5 text-sm font-medium">Reject</button>}
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+// Attach a receipt to an expense AFTER it is past editing (logged / verified) — the late-invoice
+// case. Draft/needs_info already have full receipt editing in the editor, so this only shows once the
+// expense is closed to edits. Appends to the first line; never changes the amount. Visible to the
+// owner and to money roles (the server enforces the same rule).
+function AddReceipt({ expense, onDone }: { expense: Expense; onDone: () => void }) {
+  const { user } = useAuth()
+  const orgId = user?.orgId ?? ''
+  const [open, setOpen] = useState(false)
+  const [files, setFiles] = useState<File[]>([])
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  if (!['logged', 'verified'].includes(expense.status)) return null
+
+  const save = async () => {
+    if (!files.length) return
+    setSaving(true); setErr(null)
+    try {
+      const photos: string[] = []
+      for (const f of files) photos.push(await uploadPhoto(f, orgId, 'expenses'))
+      await apiPost(`/expenses/${expense._id}/receipt`, { photos })
+      setFiles([]); setOpen(false); onDone()
+    } catch (e) { setErr(apiErrorMessage(e)); setSaving(false) }
+  }
+
+  if (!open) return (
+    <button onClick={() => setOpen(true)}
+      className="text-xs font-medium text-indigo-600 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+      Add receipt
+    </button>
+  )
+  return (
+    <div className="mt-2 w-full">
+      <LocalPhotoPicker files={files} onChange={setFiles} disabled={saving} />
+      {err && <div className="text-xs text-red-600 mt-1">{err}</div>}
+      <div className="flex gap-2 mt-2">
+        <button onClick={() => { setOpen(false); setFiles([]) }} className="text-xs border border-gray-200 rounded-lg px-2.5 py-1.5">Cancel</button>
+        <button onClick={save} disabled={saving || !files.length}
+          className="text-xs bg-indigo-600 text-white rounded-lg px-2.5 py-1.5 disabled:opacity-50">
+          {saving ? 'Uploading…' : 'Save receipt'}
+        </button>
       </div>
     </div>
   )

@@ -35,6 +35,18 @@ const ComplianceScheduleSchema = new mongoose.Schema({
   // Optional yes/no questions — "Any pest sighting?", "Machine guard in place?". Unlike a checklist
   // item (ticked or not), each carries an explicit recorded answer. Snapshotted onto the log too.
   questions: { type: [String], default: [] },
+  // Optional reference-only material/parts list — "what to bring" for this recurring task (grease,
+  // cleaning agent, bait). NOT a stock movement — Consumables inventory is never touched. `cost` is
+  // optional ₹, for costing only.
+  materials: {
+    type: [new mongoose.Schema({
+      item: { type: String, required: true },
+      qty: { type: Number },
+      unit: { type: String, default: '' },
+      cost: { type: Number },
+    }, { _id: false })],
+    default: [],
+  },
   requiresVerify: { type: Boolean, default: false },    // needs a second-person sign-off
   // Named verifiers: specific people who sign off on this schedule's work, OVERRIDING the role
   // ladder (services/complianceVerify) for its logs. Empty = fall back to the ladder (the default).

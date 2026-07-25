@@ -265,3 +265,27 @@ test('monthly-totals sums recorded expenses by category for the requested month 
   expect(r.body.byCategory.find((c: any) => c.categoryKey === 'fuel').total).toBe(300)
   expect((await alice().get('/api/expenses/monthly-totals')).status).toBe(403)   // non-money blocked
 })
+
+const RURL = 'https://firebasestorage.googleapis.com/v0/b/x/o/late.jpg'
+
+test('a receipt can be attached AFTER the expense is verified (late invoice)', async () => {
+  // acc (money role) is trusted at entry → submit lands straight in 'verified'; noReceipt+reason clears the submit gate.
+  const id = await draft(acc(), [line({ receipts: [], noReceipt: true, noReceiptReason: 'invoice pending' })])
+  const sub = await acc().post(`/api/expenses/${id}/submit`)
+  expect(sub.body.expense.status).toBe('verified')
+
+  const r = await acc().post(`/api/expenses/${id}/receipt`).send({ photos: [RURL] })
+  expect(r.status).toBe(200)
+  const exp = await Expense.findById(id).lean() as any
+  expect(exp.lines[0].receipts.map((x: any) => x.url)).toContain(RURL)
+  expect(exp.lines[0].noReceipt).toBe(false)                       // attaching one clears the "no receipt" flag
+  expect(exp.history.some((h: any) => h.event === 'receipt_added')).toBe(true)
+})
+
+test('a stranger cannot attach a receipt; a dead expense takes none', async () => {
+  const id = await draft(alice())
+  await alice().post(`/api/expenses/${id}/submit`)                 // logged
+  expectDenied(await bob().post(`/api/expenses/${id}/receipt`).send({ photos: [RURL] }), [403])
+  await pm().post(`/api/expenses/${id}/reject`).send({ reason: 'bogus' })
+  expect((await alice().post(`/api/expenses/${id}/receipt`).send({ photos: [RURL] })).status).toBe(409)
+})

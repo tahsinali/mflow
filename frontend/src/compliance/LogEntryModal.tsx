@@ -92,6 +92,12 @@ export default function LogEntryModal({ type, schedule, reworkOf, title, onClose
         </div>
 
         <div className="p-4 space-y-3">
+          {/* reference-only "what to bring" from the schedule — shown, never recorded */}
+          {schedule?.materials && schedule.materials.length > 0 && (
+            <div className="text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+              <span className="font-medium text-gray-600">Bring:</span> {schedule.materials.map(m => m.item).join(', ')}
+            </div>
+          )}
           {/* checklist — the substance of the check, so it leads the form */}
           {checklist.length > 0 && (
             <div>

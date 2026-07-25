@@ -26,9 +26,9 @@ import MyCompliancePage from './compliance/MyCompliancePage'
 import ComplianceRegisterPage from './compliance/ComplianceRegisterPage'
 import ComplianceSetupPage from './compliance/ComplianceSetupPage'
 import VerifyQueuePage from './compliance/VerifyQueuePage'
-import IncidentPage from './compliance/IncidentPage'
 import ComplianceDashboardPage from './compliance/ComplianceDashboardPage'
-import RepairPage from './compliance/RepairPage'
+import IncidentReportPage from './incidents/IncidentReportPage'
+import IncidentsPage from './incidents/IncidentsPage'
 import ReimbursementsPage from './accounts/ReimbursementsPage'
 import ExpensesPage from './accounts/ExpensesPage'
 import ClientSetupPage from './company/ClientSetupPage'
@@ -128,10 +128,9 @@ export default function App() {
             <Route path="/consumables" element={<ConsumablesPage />} />
             <Route path="/consumables/po" element={<ConsumablePoPage />} />
             <Route path="/compliance" element={<MyCompliancePage />} />
-            <Route path="/compliance/mine/maintenance" element={<MyCompliancePage filterType="maintenance" />} />
-            <Route path="/compliance/mine/hygiene" element={<MyCompliancePage filterType="hygiene" />} />
-            <Route path="/compliance/mine/pest" element={<MyCompliancePage filterType="pest" />} />
-            <Route path="/repair" element={<RepairPage />} />
+            <Route path="/compliance/mine" element={<MyCompliancePage />} />
+            <Route path="/incidents" element={<IncidentsPage />} />
+            <Route path="/incidents/report" element={<IncidentReportPage />} />
             <Route path="/reimbursements" element={<ReimbursementsPage />} />
             <Route path="/expenses" element={<ExpensesPage />} />
             <Route path="/clients" element={<ClientSetupPage />} />
@@ -140,7 +139,6 @@ export default function App() {
             <Route path="/compliance/pest" element={<ComplianceRegisterPage type="pest" />} />
             <Route path="/compliance/setup" element={<ComplianceSetupPage />} />
             <Route path="/compliance/verify" element={<VerifyQueuePage />} />
-            <Route path="/compliance/incident" element={<IncidentPage />} />
             <Route path="/compliance/dashboard" element={<ComplianceDashboardPage />} />
             <Route path="/raw-materials/po" element={<RawPoPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
