@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { apiGetBlob, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
-  resolveStatement, commitStatement, fetchMonthAggregate, fetchCategories, runHandshake, exportUrl,
-  type ResolveResult, type ResolvedLine, type MonthAggregate,
+  resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, fetchCategories, runHandshake, exportUrl,
+  type ResolveResult, type ResolvedLine, type MonthAggregate, type CommittedLine,
 } from './bankStatementApi'
 
 // Monthly bank statement → upload/parse → tag each line against the org's income/expense category
@@ -550,6 +550,8 @@ function MonthView({ month, onMonthChange, refreshKey, onAccounts }: {
   const [err, setErr] = useState('')
   const [handshakeBusy, setHandshakeBusy] = useState(false)
   const [downloadBusy, setDownloadBusy] = useState<string | null>(null)
+  // Which committed account is expanded to show its stored transaction rows (one at a time).
+  const [expandedId, setExpandedId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true); setErr('')
@@ -637,13 +639,28 @@ function MonthView({ month, onMonthChange, refreshKey, onAccounts }: {
                   </tr>
                 </thead>
                 <tbody>
-                  {agg.accounts.map(a => (
-                    <tr key={a.accountLabel} className="border-t border-gray-100">
-                      <td className="px-3 py-1.5">{a.accountLabel}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.openingBalance)}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.closingBalance)}</td>
-                    </tr>
-                  ))}
+                  {agg.accounts.map(a => {
+                    const open = expandedId === a.id
+                    return (
+                      <Fragment key={a.id}>
+                        <tr className="border-t border-gray-100 cursor-pointer hover:bg-gray-50"
+                          onClick={() => setExpandedId(open ? null : a.id)}>
+                          <td className="px-3 py-1.5">
+                            <span className="mr-1.5 inline-block w-3 text-gray-400">{open ? '▾' : '▸'}</span>
+                            {a.accountLabel}
+                            <span className="ml-2 text-xs text-gray-400">{a.lineCount} row{a.lineCount === 1 ? '' : 's'}</span>
+                          </td>
+                          <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.openingBalance)}</td>
+                          <td className="px-3 py-1.5 text-right tabular-nums">{rupees(a.closingBalance)}</td>
+                        </tr>
+                        {open && (
+                          <tr>
+                            <td colSpan={3} className="p-0"><StatementRows id={a.id} /></td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -685,6 +702,77 @@ function MonthView({ month, onMonthChange, refreshKey, onAccounts }: {
             Re-zero cash on hand sets MFlow's cash to the bank's month-end balance — do this once the month's statements are all committed (Δ badge green).
           </p>
         </>
+      )}
+    </div>
+  )
+}
+
+// The committed transaction rows for one account, fetched on demand when its month-view row is
+// expanded. Read-only + paginated (a busy month runs to hundreds of rows). This is the "see the data
+// I uploaded" view — the rows live in the DB but weren't surfaced anywhere after commit.
+const ROWS_PER_PAGE = 50
+function StatementRows({ id }: { id: string }) {
+  const [lines, setLines] = useState<CommittedLine[] | null>(null)
+  const [err, setErr] = useState('')
+  const [page, setPage] = useState(0)
+  useEffect(() => {
+    let live = true
+    setLines(null); setErr(''); setPage(0)
+    fetchStatement(id)
+      .then(r => { if (live) setLines(r.statement.lines) })
+      .catch(e => { if (live) setErr(apiErrorMessage(e)) })
+    return () => { live = false }
+  }, [id])
+
+  if (err) return <p className="px-3 py-2 text-xs text-red-600">{err}</p>
+  if (!lines) return <p className="px-3 py-2 text-xs text-gray-400">Loading rows…</p>
+  if (!lines.length) return <p className="px-3 py-2 text-xs text-gray-400">No rows in this statement.</p>
+
+  const pages = Math.ceil(lines.length / ROWS_PER_PAGE)
+  const start = page * ROWS_PER_PAGE
+  const slice = lines.slice(start, start + ROWS_PER_PAGE)
+  return (
+    <div className="bg-gray-50 border-t border-gray-200 px-2 py-2">
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-gray-400">
+              <th className="text-left font-medium px-2 py-1">Date</th>
+              <th className="text-left font-medium px-2 py-1">Counterparty / description</th>
+              <th className="text-left font-medium px-2 py-1">Category</th>
+              <th className="text-right font-medium px-2 py-1">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {slice.map((l, i) => (
+              <tr key={start + i} className="border-t border-gray-200">
+                <td className="px-2 py-1 whitespace-nowrap text-gray-500">{l.date ? l.date.slice(0, 10) : '—'}</td>
+                <td className="px-2 py-1">
+                  <span className="text-gray-800">{l.counterparty || l.description || '—'}</span>
+                  {l.counterparty && l.description && <span className="ml-1 text-gray-400">· {l.description}</span>}
+                </td>
+                <td className="px-2 py-1 text-gray-600">
+                  {l.categoryLabel || <span className="text-amber-600">untagged</span>}
+                  {l.isTransfer && <span className="ml-1 text-gray-400">(transfer)</span>}
+                </td>
+                <td className={`px-2 py-1 text-right tabular-nums ${l.direction === 'in' ? 'text-green-700' : 'text-red-700'}`}>
+                  {l.direction === 'in' ? '+' : '−'}{rupees(l.amount)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pages > 1 && (
+        <div className="flex items-center justify-between px-2 pt-2 text-xs text-gray-500">
+          <span>{start + 1}–{Math.min(start + ROWS_PER_PAGE, lines.length)} of {lines.length}</span>
+          <div className="flex gap-1">
+            <button onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0}
+              className="rounded border border-gray-200 px-2 py-0.5 disabled:opacity-40">‹ Prev</button>
+            <button onClick={() => setPage(p => Math.min(pages - 1, p + 1))} disabled={page >= pages - 1}
+              className="rounded border border-gray-200 px-2 py-0.5 disabled:opacity-40">Next ›</button>
+          </div>
+        </div>
       )}
     </div>
   )

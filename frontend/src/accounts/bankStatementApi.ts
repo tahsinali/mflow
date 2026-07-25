@@ -13,9 +13,21 @@ export interface ResolveResult {
 }
 export interface MonthAggregate {
   month: string
-  accounts: { accountLabel: string; openingBalance: number; closingBalance: number }[]
+  accounts: { id: string; accountLabel: string; openingBalance: number; closingBalance: number; lineCount: number }[]
   byCategory: { in: Record<string, { label: string; amount: number }>; out: Record<string, { label: string; amount: number }> }
   inSum: number; outSum: number; bankNet: number; mflowNet: number; delta: number; match: boolean; closingSum: number
+}
+
+// A committed statement's stored transaction rows (GET /bank-statements/:id). Read-only view so a
+// user can see the data they uploaded + tagged after they've navigated away or committed.
+export interface CommittedLine {
+  date: string | null; description: string; counterparty: string | null
+  direction: 'in' | 'out'; amount: number
+  categoryKey: string | null; categoryLabel: string | null; isTransfer: boolean; source: 'parsed' | 'manual'
+}
+export interface CommittedStatement {
+  _id: string; month: string; accountLabel: string
+  openingBalance: number; closingBalance: number; lines: CommittedLine[]
 }
 
 export interface BankStatementCategory { key: string; label: string; isTransfer?: boolean }
@@ -29,6 +41,7 @@ export const resolveStatement = (dataBase64: string, mediaType: string, fileUrl?
 export const commitStatement = (body: { fileHash: string; month: string; accountLabel: string; openingBalance: number; closingBalance: number; lines: { index: number; categoryKey: string }[] }) =>
   apiPost<{ ok: boolean; id: string }>('/bank-statements/commit', body)
 export const fetchMonthAggregate = (month: string) => apiGet<MonthAggregate>(`/bank-statements?month=${month}`)
+export const fetchStatement = (id: string) => apiGet<{ statement: CommittedStatement }>(`/bank-statements/${id}`)
 export const retagStatement = (id: string, lines: { index: number; categoryKey: string }[]) =>
   apiPatch(`/bank-statements/${id}/lines`, { lines })
 export const runHandshake = (month: string) => apiPost<{ ok: boolean; cashOnHand: number; asOf: string }>(`/bank-statements/handshake?month=${month}`)

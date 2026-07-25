@@ -205,6 +205,23 @@ test('month aggregate: transfers excluded from net; handshake sums closings', as
   expect(org.settings.cashOnHand).toBe(566000)
 })
 
+test('month aggregate exposes account id + lineCount; GET /:id returns the committed rows', async () => {
+  await commitStmt('AXIS', 0, 5000, [
+    { direction: 'in', amount: 5000, categoryKey: 'client_receipts', categoryLabel: 'Client receipts', isTransfer: false },
+    { direction: 'out', amount: 200, categoryKey: 'rent', categoryLabel: 'Rent', isTransfer: false },
+  ])
+  const g = await acc().get('/api/bank-statements?month=2026-07')
+  expect(g.status).toBe(200)
+  const axis = g.body.accounts.find((a: any) => a.accountLabel === 'AXIS')
+  expect(typeof axis.id).toBe('string')     // frontend needs the id to fetch rows
+  expect(axis.lineCount).toBe(2)
+  // The rows are fetchable on demand and carry the tagged detail.
+  const s = await acc().get(`/api/bank-statements/${axis.id}`)
+  expect(s.status).toBe(200)
+  expect(s.body.statement.lines).toHaveLength(2)
+  expect(s.body.statement.lines[0].amount).toBe(5000)
+})
+
 test('month aggregate: UTC month window has no boundary gap (timezone-independent)', async () => {
   // One settled receivable at the last instant of July (UTC), one at the first instant of August (UTC).
   // Both must be counted exactly once — never dropped, never double-counted — regardless of process TZ.

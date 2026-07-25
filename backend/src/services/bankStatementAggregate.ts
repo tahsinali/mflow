@@ -7,7 +7,10 @@ export async function computeMonthAggregate(orgId: string, month: string) {
   const stmts = await BankStatement.find({ orgId, month, status: 'committed' }).lean() as any[]
   let inSum = 0, outSum = 0, closingSum = 0
   const byCategory: { in: Record<string, { label: string; amount: number }>; out: Record<string, { label: string; amount: number }> } = { in: {}, out: {} }
-  const accounts = stmts.map(s => ({ accountLabel: s.accountLabel, openingBalance: s.openingBalance, closingBalance: s.closingBalance }))
+  // Include the statement id + row count so the month view can expand an account and fetch its
+  // committed transaction rows on demand (GET /bank-statements/:id) — the rows aren't inlined here
+  // because a busy month runs to hundreds per account.
+  const accounts = stmts.map(s => ({ id: String(s._id), accountLabel: s.accountLabel, openingBalance: s.openingBalance, closingBalance: s.closingBalance, lineCount: (s.lines ?? []).length }))
   for (const s of stmts) {
     closingSum += Number(s.closingBalance) || 0
     for (const l of (s.lines ?? [])) {
