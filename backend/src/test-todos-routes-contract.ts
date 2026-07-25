@@ -1,6 +1,7 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { connectDB } from './db'
 import Todo from './models/Todo'
+import User from './models/User'
 import { anon, as, expectDenied } from './test/http'
 
 const ORG_A = 'org-a'
@@ -27,5 +28,43 @@ describe('POST /api/todos — gate + allowlist', () => {
     expect(doc.createdBy).toBe('pm-a')
     expect(doc.status).toBe('not_started')   // status not mass-assigned on create
     expect(doc.completedBy).toBeUndefined()
+  })
+})
+
+describe('GET /api/todos — views, isolation, search', () => {
+  beforeEach(async () => {
+    await Todo.deleteMany({})
+    await User.deleteMany({})
+    await Todo.create({ orgId: 'org-a', scope: 'personal', title: 'mine-personal', createdBy: 'pm-a' })
+    await Todo.create({ orgId: 'org-a', scope: 'personal', title: 'ops-personal', createdBy: 'ops-a' })
+    await Todo.create({ orgId: 'org-a', scope: 'shared', title: 'assigned-to-pm', createdBy: 'ops-a', assignedTo: 'pm-a' })
+    await Todo.create({ orgId: 'org-a', scope: 'shared', title: 'unassigned', createdBy: 'ops-a' })
+  })
+
+  it('view=mine returns own personal + shared-assigned-to-me, not others\' personal', async () => {
+    const res = await as(pmA).get('/api/todos?view=mine')
+    const titles = res.body.map((t: any) => t.title)
+    expect(titles).toContain('mine-personal')
+    expect(titles).toContain('assigned-to-pm')
+    expect(titles).not.toContain('ops-personal')
+    expect(titles).not.toContain('unassigned')
+  })
+  it('view=all returns all shared in org but never personal items', async () => {
+    const res = await as(pmA).get('/api/todos?view=all')
+    const titles = res.body.map((t: any) => t.title)
+    expect(titles).toContain('unassigned')
+    expect(titles).toContain('assigned-to-pm')
+    expect(titles).not.toContain('mine-personal')
+  })
+  it('does not leak another org\'s shared items', async () => {
+    await Todo.create({ orgId: 'org-b', scope: 'shared', title: 'orgB-shared', createdBy: 'qm-b' })
+    const res = await as(pmA).get('/api/todos?view=all')
+    expect(res.body.map((t: any) => t.title)).not.toContain('orgB-shared')
+  })
+  it('q matches assignee display name', async () => {
+    await User.create({ firebaseUid: 'vk-a', orgId: 'org-a', email: 'v@x', displayName: 'Vedika', roles: ['quality_manager'] })
+    await Todo.create({ orgId: 'org-a', scope: 'shared', title: 'chase lab', createdBy: 'ops-a', assignedTo: 'vk-a' })
+    const res = await as(pmA).get('/api/todos?view=all&q=vedika')
+    expect(res.body.map((t: any) => t.title)).toContain('chase lab')
   })
 })
