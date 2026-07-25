@@ -35,6 +35,7 @@ import {
   Hammer,
   Receipt,
   Contact,
+  CheckSquare,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -72,7 +73,7 @@ export function isGroup(entry: NavEntry): entry is NavGroup {
 // Every role in the system. Use for things genuinely open to all staff (personal compliance queues).
 const ALL_ROLES: Role[] = [
   'plant_manager', 'ops_manager', 'analyst', 'quality_manager', 'supervisor',
-  'inventory_manager', 'miller', 'siever', 'packer', 'housekeeping',
+  'inventory_manager', 'accountant', 'miller', 'siever', 'packer', 'housekeeping',
 ]
 
 // Roles that participate in the production task workflow. Housekeeping deliberately excluded —
@@ -80,6 +81,7 @@ const ALL_ROLES: Role[] = [
 const WORKFLOW_ROLES: Role[] = ALL_ROLES.filter(r => r !== 'housekeeping')
 
 const MGRS: Role[] = ['plant_manager', 'ops_manager']
+const TODO_ROLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'analyst', 'quality_manager', 'accountant']
 const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager']
 const INV_CONFIG: Role[] = ['inventory_manager', 'plant_manager']
 // Consumables are open to supervisors + all managers (per the standalone-inventory brief).
@@ -103,8 +105,9 @@ export const NAV: NavSectionDef[] = [
     section: 'My Work',
     entries: [
       { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-      { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: WORKFLOW_ROLES },
+      { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
+      { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
       { label: 'Dispatch', path: '/dispatch/new', icon: Truck, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'Upload GRN', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
