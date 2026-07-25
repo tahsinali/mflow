@@ -98,3 +98,22 @@ describe('PATCH/DELETE /api/todos/:id — permissions & stamping', () => {
     expect((await as(pmA).delete(`/api/todos/${t._id}`)).status).toBe(200)  // plant_manager
   })
 })
+
+describe('GET /api/users/directory', () => {
+  beforeEach(async () => {
+    await User.deleteMany({})
+  })
+
+  it('403 for a non-TODO_ROLES caller', async () => {
+    expectDenied(await as(millerA).get('/api/users/directory'), [403])
+  })
+  it('returns only active TODO_ROLES users in the caller\'s org', async () => {
+    await User.create({ firebaseUid: 'vk-a', orgId: 'org-a', email: 'v@x', displayName: 'Vedika', roles: ['quality_manager'] })
+    await User.create({ firebaseUid: 'mill-x', orgId: 'org-a', email: 'm@x', displayName: 'Miller X', roles: ['miller'] })
+    const res = await as(pmA).get('/api/users/directory')
+    expect(res.status).toBe(200)
+    const uids = res.body.map((u: any) => u.uid)
+    expect(uids).toContain('vk-a')       // quality_manager → included
+    expect(uids).not.toContain('mill-x') // miller → excluded
+  })
+})

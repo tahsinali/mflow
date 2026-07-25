@@ -4,6 +4,7 @@ import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { ROLES, primaryRole } from '../services/roles'
 import { validSkills } from '../services/skills'
+import { isTodoRole, TODO_ROLES } from '../lib/todoRoles'
 
 const router = Router()
 
@@ -55,6 +56,18 @@ router.post('/', requireAuth, async (req, res) => {
     console.error('[users POST]', err)
     res.status(400).json({ error: 'user_create_failed' })
   }
+})
+
+// Read-only directory of assignable users (the seven oversight roles), for the To-Do assignee
+// pickers. Any TODO_ROLES caller may read it — unlike the plant-manager-only full user admin list.
+router.get('/directory', requireAuth, async (_req, res) => {
+  if (!isTodoRole(res.locals.roles as string[])) return res.status(403).json({ error: 'forbidden' })
+  const users = await User.find({
+    orgId: res.locals.orgId,
+    isActive: true,
+    roles: { $in: [...TODO_ROLES] },
+  } as any).select('firebaseUid displayName roles').lean()
+  res.json(users.map((u: any) => ({ uid: u.firebaseUid, name: u.displayName, roles: u.roles ?? [] })))
 })
 
 router.patch('/:id/roles', requireAuth, async (req, res) => {
