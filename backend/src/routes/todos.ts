@@ -1,5 +1,5 @@
 import { Router, type Request, type Response, type NextFunction } from 'express'
-import { requireAuth } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { isTodoRole } from '../lib/todoRoles'
 import Todo from '../models/Todo'
 import User from '../models/User'
@@ -13,6 +13,23 @@ function requireTodoRole(req: Request, res: Response, next: NextFunction) {
   next()
 }
 router.use(requireAuth, requireTodoRole)
+
+// Validate that a uid belongs to an active org user with a TODO_ROLES role
+async function validateAssignee(orgId: string, assignedTo: string): Promise<boolean> {
+  const u = await User.findOne({ orgId, firebaseUid: assignedTo, isActive: true }).select('roles').lean() as any
+  return !!u && isTodoRole(u.roles ?? [])
+}
+
+// Permission predicates for edit/delete on a loaded doc
+function canEdit(res: Response, doc: any): boolean {
+  if (doc.scope === 'personal') return doc.createdBy === res.locals.uid
+  return true // shared: any TODO_ROLES user may edit/complete (gate already applied)
+}
+
+function canDelete(res: Response, doc: any): boolean {
+  if (doc.scope === 'personal') return doc.createdBy === res.locals.uid
+  return doc.createdBy === res.locals.uid || hasRole(res, 'plant_manager') || hasRole(res, 'ops_manager')
+}
 
 router.get('/', async (req, res) => {
   try {
@@ -97,6 +114,54 @@ router.post('/', async (req, res) => {
   } catch (e) {
     console.error('[todo create]', e)
     res.status(500).json({ error: 'todo_create_failed' })
+  }
+})
+
+router.patch('/:id', async (req, res) => {
+  try {
+    const doc = await Todo.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!doc) return res.status(404).json({ error: 'todo_not_found' })
+    if (!canEdit(res, doc)) return res.status(403).json({ error: 'todo_forbidden' })
+    const b = req.body ?? {}
+
+    if (typeof b.title === 'string') doc.title = b.title
+    if (typeof b.notes === 'string') doc.notes = b.notes
+    if (['low', 'medium', 'high'].includes(b.priority)) doc.priority = b.priority
+    if ('dueDate' in b) doc.dueDate = b.dueDate ? new Date(b.dueDate) : undefined
+
+    if ('assignedTo' in b) {
+      if (doc.scope !== 'shared') return res.status(400).json({ error: 'todo_invalid_assignee' })
+      if (b.assignedTo) {
+        if (!(await validateAssignee(res.locals.orgId, b.assignedTo))) {
+          return res.status(400).json({ error: 'todo_invalid_assignee' })
+        }
+        doc.assignedTo = b.assignedTo
+      } else { doc.assignedTo = undefined }
+    }
+
+    if (['not_started', 'in_progress', 'completed'].includes(b.status) && b.status !== doc.status) {
+      doc.status = b.status
+      if (b.status === 'completed') { doc.completedAt = new Date(); doc.completedBy = res.locals.uid }
+      else { doc.completedAt = undefined; doc.completedBy = undefined }
+    }
+    await doc.save()
+    res.json(doc)
+  } catch (e) {
+    console.error('[todo patch]', e)
+    res.status(500).json({ error: 'todo_update_failed' })
+  }
+})
+
+router.delete('/:id', async (req, res) => {
+  try {
+    const doc = await Todo.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!doc) return res.status(404).json({ error: 'todo_not_found' })
+    if (!canDelete(res, doc)) return res.status(403).json({ error: 'todo_forbidden' })
+    await doc.deleteOne()
+    res.json({ ok: true })
+  } catch (e) {
+    console.error('[todo delete]', e)
+    res.status(500).json({ error: 'todo_delete_failed' })
   }
 })
 

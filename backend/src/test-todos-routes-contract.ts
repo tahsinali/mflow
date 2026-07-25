@@ -68,3 +68,33 @@ describe('GET /api/todos — views, isolation, search', () => {
     expect(res.body.map((t: any) => t.title)).toContain('chase lab')
   })
 })
+
+describe('PATCH/DELETE /api/todos/:id — permissions & stamping', () => {
+  it('personal item: non-owner cannot edit (404-style denial) and owner can', async () => {
+    const t = await Todo.create({ orgId: 'org-a', scope: 'personal', title: 'p', createdBy: 'pm-a' })
+    expectDenied(await as({ roles: ['ops_manager'], orgId: 'org-a', uid: 'ops-a', displayName: 'Ops' }).patch(`/api/todos/${t._id}`).send({ title: 'hacked' }), [403, 404])
+    const ok = await as(pmA).patch(`/api/todos/${t._id}`).send({ title: 'edited' })
+    expect(ok.status).toBe(200)
+    expect((await Todo.findById(t._id).lean() as any).title).toBe('edited')
+  })
+  it('status→completed stamps completedAt/By; reopening clears them', async () => {
+    const t = await Todo.create({ orgId: 'org-a', scope: 'shared', title: 's', createdBy: 'ops-a' })
+    await as(pmA).patch(`/api/todos/${t._id}`).send({ status: 'completed' })
+    let d = await Todo.findById(t._id).lean() as any
+    expect(d.status).toBe('completed'); expect(d.completedBy).toBe('pm-a'); expect(d.completedAt).toBeTruthy()
+    await as(pmA).patch(`/api/todos/${t._id}`).send({ status: 'in_progress' })
+    d = await Todo.findById(t._id).lean() as any
+    expect(d.completedAt == null).toBe(true); expect(d.completedBy == null).toBe(true)
+  })
+  it('rejects assigning to a non-TODO_ROLES user', async () => {
+    await User.create({ firebaseUid: 'mill-x', orgId: 'org-a', email: 'm@x', displayName: 'Miller X', roles: ['miller'] })
+    const t = await Todo.create({ orgId: 'org-a', scope: 'shared', title: 's2', createdBy: 'ops-a' })
+    expectDenied(await as(pmA).patch(`/api/todos/${t._id}`).send({ assignedTo: 'mill-x' }), [400])
+  })
+  it('shared delete: non-creator non-manager blocked; manager allowed', async () => {
+    const t = await Todo.create({ orgId: 'org-a', scope: 'shared', title: 's3', createdBy: 'ops-a' })
+    const qmA = { roles: ['quality_manager'], orgId: 'org-a', uid: 'qm-a', displayName: 'QM' }
+    expectDenied(await as(qmA).delete(`/api/todos/${t._id}`), [403, 404])
+    expect((await as(pmA).delete(`/api/todos/${t._id}`)).status).toBe(200)  // plant_manager
+  })
+})
