@@ -15,6 +15,23 @@ const GrainLotSchema = new mongoose.Schema({
   qc: {
     moisture: { type: Number },
     foreignMatter: { type: Number },
+    // Full numeric reading set for the detailed grain inward inspection, keyed by the parameter keys
+    // in constants/qualityParameters.ts (grain_inspection stage): broken, damaged, weevilled,
+    // admixture, discoloured, chalky, immature, sizeUniformity, bulkDensity, liveInsects, deadInsects,
+    // gluten — plus moisture/foreignMatter mirrored here so the conformance evaluator has one bag to
+    // read. Mixed on purpose: adding a parameter is a constants edit, never a schema change.
+    readings: { type: mongoose.Schema.Types.Mixed },
+    // Qualitative visual checks (present vs none): colour, appearance, liveInsects, mould, webbing.
+    visual: { type: mongoose.Schema.Types.Mixed },
+    odour: { type: String, enum: ['normal', 'musty'] },
+    // CO₂ fumigation treatment date (its own field — recorded whether or not a COA is on hand).
+    fumigationDate: { type: Date },
+    // Supplier Certificate of Analysis, attached when available (Firebase Storage URL + display name).
+    coa: { url: { type: String }, name: { type: String } },
+    // Parameters the inspector released despite being outside the reviewed limits, plus the required
+    // written justification — the same override trail the task-level QC forms keep.
+    outOfSpec: { type: [String], default: undefined },
+    overrideNote: { type: String },
     result: { type: String, enum: ['pass', 'hold'], default: 'pass' },
     // Evidence photos, each tagged with the reading it backs (see services/photos.ts). Storage
     // download URLs only — the bytes live in Firebase under inspections/{orgId}/.

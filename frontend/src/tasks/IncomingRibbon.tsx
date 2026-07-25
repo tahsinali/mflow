@@ -89,9 +89,8 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
     // render into autoLot); if it's no longer the sole non-empty lot, send the operator to the full form.
     if (!autoLot) return 'open'
     return {
-      moisture: null, foreignMatter: null, broken: null, liveInsects: null, weevilled: null,
-      admixture: null, discoloured: null, bulkDensity: null,
-      odour: 'normal', sensory: { mold: false, weevils: false, infestation: false, chalkage: false, brokenKernels: false, tunneling: false },
+      moisture: null, odour: 'normal',
+      visual: { colour: false, appearance: false, liveInsects: false, mould: false, webbing: false },
       result: 'not_tested', declaredLots: [{ lotId: autoLot.lotId, rawMaterialId: autoLot.rawMaterialId }],
       method: 'quick_pass', quickPass: true,
     }

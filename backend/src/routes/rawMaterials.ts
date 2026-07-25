@@ -19,8 +19,15 @@ import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isAppro
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 import { grainInspectionSweep, grainInspectionSweepAllOrgs } from '../services/grainInspectionSweep'
+import { parametersForStage } from '../constants/qualityParameters'
 
 const router = Router()
+
+// The numeric parameters a grain inward inspection may carry a reading for — the allowlist for the
+// readings bag, so the client can never write a key that isn't a known quality parameter.
+const GRAIN_READING_KEYS = new Set(parametersForStage('grain_inspection').map(p => p.key))
+// Qualitative visual checks captured on the inward inspection (present vs none).
+const GRAIN_VISUAL_KEYS = new Set(['colour', 'appearance', 'liveInsects', 'mould', 'webbing'])
 const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 // Floor production roles consume from raw-material lots in their task forms (e.g. a packer running a
@@ -602,9 +609,35 @@ router.post('/lots/:id/quarantine', requireAuth, async (req, res) => {
   // most likely to be argued about later (vendor claim, insurance), so it needs a picture too.
   const photos = parseInspectionPhotos(qcBody.photos)
   if (!photos.length) return res.status(400).json({ error: 'inspection_photo_required' })
+  // Numeric reading bag: keep only known grain-inspection parameters with a finite value.
+  const readings: Record<string, number> = {}
+  const rawReadings = (qcBody.readings ?? {}) as Record<string, unknown>
+  for (const k of Object.keys(rawReadings)) {
+    if (!GRAIN_READING_KEYS.has(k)) continue
+    const n = Number(rawReadings[k])
+    if (rawReadings[k] !== null && rawReadings[k] !== '' && Number.isFinite(n)) readings[k] = n
+  }
+  // Qualitative visual checks: only the known keys, coerced to booleans.
+  const visual: Record<string, boolean> = {}
+  const rawVisual = (qcBody.visual ?? {}) as Record<string, unknown>
+  for (const k of Object.keys(rawVisual)) if (GRAIN_VISUAL_KEYS.has(k)) visual[k] = !!rawVisual[k]
+  // CO₂ fumigation treatment date — its own field, independent of any COA.
+  const fd = qcBody.fumigationDate ? new Date(String(qcBody.fumigationDate)) : undefined
+  const fumigationDate = fd && !isNaN(fd.getTime()) ? fd : undefined
+  // Supplier COA attachment (optional): validate the URL through the same storage-only guard as lab
+  // reports, so the client can't stash an arbitrary link on the lot.
+  const coaEntry = parseLabReports(qcBody.coa ? [qcBody.coa] : [])[0]
+  const coa = coaEntry ? { url: coaEntry.url, name: coaEntry.name } : undefined
   const qc = {
-    moisture: qcBody.moisture != null && Number.isFinite(Number(qcBody.moisture)) ? Number(qcBody.moisture) : undefined,
-    foreignMatter: qcBody.foreignMatter != null && Number.isFinite(Number(qcBody.foreignMatter)) ? Number(qcBody.foreignMatter) : undefined,
+    moisture: qcBody.moisture != null && Number.isFinite(Number(qcBody.moisture)) ? Number(qcBody.moisture) : readings.moisture,
+    foreignMatter: qcBody.foreignMatter != null && Number.isFinite(Number(qcBody.foreignMatter)) ? Number(qcBody.foreignMatter) : readings.foreignMatter,
+    readings,
+    visual,
+    odour: qcBody.odour === 'musty' ? 'musty' as const : qcBody.odour === 'normal' ? 'normal' as const : undefined,
+    fumigationDate,
+    coa,
+    outOfSpec: Array.isArray(qcBody.outOfSpec) ? qcBody.outOfSpec.filter((s: unknown) => typeof s === 'string').slice(0, 40) : undefined,
+    overrideNote: typeof qcBody.overrideNote === 'string' ? qcBody.overrideNote : undefined,
     notes: typeof qcBody.notes === 'string' ? qcBody.notes : undefined,
     photos,
   }
@@ -617,6 +650,8 @@ router.post('/lots/:id/quarantine', requireAuth, async (req, res) => {
     const code = err?.message
     if (code === 'lot_not_found') return res.status(404).json({ error: code })
     if (code === 'lot_not_quarantined') return res.status(409).json({ error: code })
+    // Releasing a lot with a reading outside the reviewed limits needs a written justification.
+    if (code === 'override_note_required') return res.status(400).json({ error: code, outOfSpec: err.outOfSpec ?? [] })
     console.error('[raw lot quarantine]', err)
     res.status(400).json({ error: 'raw_lot_quarantine_failed' })
   }

@@ -64,16 +64,19 @@ export function parsePhotoUrls(raw: unknown, max: number): string[] {
 // to 'other' rather than being rejected, so a client that adds a reading can't 400 the whole submit.
 
 export const INSPECTION_PHOTO_TAGS = [
-  'moisture', 'foreignMatter', 'broken', 'liveInsects', 'weevilled', 'admixture',
-  'discoloured', 'bulkDensity', 'odour', 'sensory', 'sample', 'other',
+  'moisture', 'foreignMatter', 'broken', 'damaged', 'liveInsects', 'deadInsects', 'weevilled',
+  'admixture', 'discoloured', 'chalky', 'immature', 'sizeUniformity', 'bulkDensity', 'gluten',
+  'odour', 'visual', 'fumigation', 'sensory', 'sample', 'other',
 ] as const
 export type InspectionPhotoTag = typeof INSPECTION_PHOTO_TAGS[number]
 
 export const INSPECTION_PHOTO_TAG_LABELS: Record<string, string> = {
-  moisture: 'Moisture', foreignMatter: 'Foreign matter', broken: 'Broken/damaged',
-  liveInsects: 'Live insects', weevilled: 'Weevilled', admixture: 'Admixture',
-  discoloured: 'Discoloured', bulkDensity: 'Bulk density', odour: 'Odour',
-  sensory: 'Sensory', sample: 'Sample', other: 'Other',
+  moisture: 'Moisture', foreignMatter: 'Foreign matter', broken: 'Broken grains',
+  damaged: 'Damaged grains', liveInsects: 'Live insects', deadInsects: 'Dead insects',
+  weevilled: 'Weevilled', admixture: 'Foreign edible grains', discoloured: 'Mouldy/discoloured',
+  chalky: 'Chalky/black tip', immature: 'Immature/shrivelled', sizeUniformity: 'Size uniformity',
+  bulkDensity: 'Bulk density', gluten: 'Gluten/protein', odour: 'Odour', visual: 'Visual',
+  fumigation: 'Fumigation/COA', sensory: 'Sensory', sample: 'Sample', other: 'Other',
 }
 
 // One cap for every photo/document upload surface (inspection, QC, compliance, incidents, PO

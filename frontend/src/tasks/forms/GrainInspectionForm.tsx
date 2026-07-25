@@ -11,12 +11,15 @@ import { ReadingPhotoButton, InspectionPhotoGallery } from '../../photos/Inspect
 import { uploadInspectionPhoto, type InspectionPhoto } from '../../photos/inspectionTags'
 
 type Num = number | ''
-const NUM_KEYS = ['moisture', 'foreignMatter', 'broken', 'liveInsects', 'weevilled', 'admixture', 'discoloured', 'bulkDensity'] as const
+// The job-start grain check is deliberately light — odour, a visual scan, and moisture — plus the lot
+// assignment that drives FIFO consumption. The detailed 16-reading inspection happens once at receipt
+// (rawmaterials/LotInspection.tsx), not again on every job.
+const NUM_KEYS = ['moisture'] as const
 
-// Qualitative sensory / visual checks (present vs none).
-const SENSORY: [string, string][] = [
-  ['mold', 'Visible mold'], ['weevils', 'Weevils'], ['infestation', 'Infestation'],
-  ['chalkage', 'Chalkage'], ['brokenKernels', 'Broken kernels'], ['tunneling', 'Excessive tunneling'],
+// Qualitative visual checks (present vs none).
+const VISUAL: [string, string][] = [
+  ['colour', 'Colour off'], ['appearance', 'Abnormal appearance'],
+  ['liveInsects', 'Live insects seen'], ['mould', 'Mould'], ['webbing', 'Webbing'],
 ]
 
 // A lot row. For a multi-grain BLEND, rows are bound to a recipe ingredient (rawMaterialId +
@@ -76,9 +79,9 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   // Sensory/odour default to the clean/nominal case so the QM taps only the exceptions; the overall
   // Pass/Reject result below stays unset (an explicit gate decision is still required to submit).
   const [odour, setOdour] = useState<'normal' | 'musty' | null>(priorEnum(prior, 'odour', ['normal', 'musty'] as const) ?? 'normal')
-  const priorSensory = (prior.sensory ?? {}) as Record<string, unknown>
-  const [sensory, setSensory] = useState<Record<string, boolean | null>>(() =>
-    Object.fromEntries(SENSORY.map(([k]) => [k, typeof priorSensory[k] === 'boolean' ? priorSensory[k] as boolean : false])))
+  const priorVisual = (prior.visual ?? {}) as Record<string, unknown>
+  const [visual, setVisual] = useState<Record<string, boolean | null>>(() =>
+    Object.fromEntries(VISUAL.map(([k]) => [k, typeof priorVisual[k] === 'boolean' ? priorVisual[k] as boolean : false])))
   const [result, setResult] = useState<'pass' | 'fail' | 'not_tested'>(priorEnum(prior, 'result', ['pass', 'fail', 'not_tested'] as const) ?? 'not_tested')
   // Tagged evidence photos. Uploaded as they're taken, so this holds settled Storage URLs; a reopened
   // task restores what was already captured rather than making the QM shoot it all again.
@@ -92,7 +95,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   // batch and surfaced on the Quality dashboard; the server rejects a pass-with-out-of-spec without it.
   const [overrideNote, setOverrideNote] = useState<string>('')
   const set = (k: string) => (val: Num) => setV(prev => ({ ...prev, [k]: val }))
-  const setSens = (k: string, val: boolean) => setSensory(prev => ({ ...prev, [k]: val }))
+  const setVis = (k: string, val: boolean) => setVisual(prev => ({ ...prev, [k]: val }))
 
   // Lot declaration state
   const [openLots, setOpenLots] = useState<GrainLot[]>([])
@@ -121,12 +124,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
       .catch(() => setLotsStatus('error'))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fields: [string, string][] = [
-    ['moisture', 'Moisture %'], ['foreignMatter', 'Foreign matter %'],
-    ['broken', 'Broken / damaged %'], ['liveInsects', 'Live insects (count)'],
-    ['weevilled', 'Weevilled %'], ['admixture', 'Admixture %'],
-    ['discoloured', 'Discoloured %'], ['bulkDensity', 'Bulk density (kg/L)'],
-  ]
+  const fields: [string, string][] = [['moisture', 'Grain moisture %']]
 
   const addLotRow = () => setLotRows(prev => [...prev, { id: uuid(), lotId: '' }])
   const removeLotRow = (id: string) => setLotRows(prev => prev.length > 1 ? prev.filter(r => r.id !== id) : prev)
@@ -190,7 +188,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
     const method = task.taskType === 'qm_incoming_goods_check' ? 'incoming_goods_check_form' : 'grain_inspection_form'
     const needsOverride = result === 'pass' && outOfSpec.length > 0
     onSubmit({
-      ...nums, odour, sensory, result, method, declaredLots, inspectionPhotos: photos,
+      ...nums, odour, visual, result, method, declaredLots, inspectionPhotos: photos,
       outOfSpec, overrideNote: needsOverride ? overrideNote.trim() : '',
     })
   }
@@ -201,36 +199,35 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   return (
     <div className="space-y-3 mt-2">
       <div>
-        <p className="text-xs text-gray-600 mb-1">Sensory / visual checks</p>
+        <p className="text-xs text-gray-600 mb-1">Visual inspection</p>
         <div className="space-y-1.5">
-          {SENSORY.map(([k, label]) => (
+          {VISUAL.map(([k, label]) => (
             <div key={k} className="flex items-center justify-between gap-2">
               <span className="text-sm text-gray-700">{label}</span>
               <div className="grid grid-cols-2 gap-1 w-36 shrink-0">
-                <button type="button" onClick={() => setSens(k, false)}
-                  className={`border rounded-lg py-1 text-xs ${sensory[k] === false ? 'bg-green-600 text-white border-green-600' : 'border-gray-200'}`}>None</button>
-                <button type="button" onClick={() => setSens(k, true)}
-                  className={`border rounded-lg py-1 text-xs ${sensory[k] === true ? 'bg-red-600 text-white border-red-600' : 'border-gray-200'}`}>Present</button>
+                <button type="button" onClick={() => setVis(k, false)}
+                  className={`border rounded-lg py-1 text-xs ${visual[k] === false ? 'bg-green-600 text-white border-green-600' : 'border-gray-200'}`}>None</button>
+                <button type="button" onClick={() => setVis(k, true)}
+                  className={`border rounded-lg py-1 text-xs ${visual[k] === true ? 'bg-red-600 text-white border-red-600' : 'border-gray-200'}`}>Present</button>
               </div>
             </div>
           ))}
         </div>
         <div className="mt-1.5 flex items-center gap-2">
           <span className="text-[11px] text-gray-500">Photo of what you observed</span>
-          <ReadingPhotoButton tag="sensory" photos={photos} onChange={setPhotos} disabled={loading}
+          <ReadingPhotoButton tag="visual" photos={photos} onChange={setPhotos} disabled={loading}
             upload={f => uploadInspectionPhoto(f, orgId)} />
         </div>
       </div>
-      <p className="text-xs font-medium text-gray-500">Record values — you decide the overall result</p>
       {outOfSpec.length > 0 && (
         <div className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-2 text-xs text-red-700">
           <b>{outOfSpec.length === 1 ? '1 reading is' : `${outOfSpec.length} readings are`} out of spec</b> for
           this grain. Rejecting is the normal outcome; passing anyway needs a reason below.
         </div>
       )}
-      <div className="grid grid-cols-2 gap-2">
+      <div>
         {fields.map(([k, label]) => (
-          <div key={k}>
+          <div key={k} className="max-w-[10rem]">
             <SpecField param={k} label={label} value={v[k]} onChange={set(k)} spec={qspec} />
             <div className="mt-1">
               <ReadingPhotoButton tag={k} photos={photos} onChange={setPhotos} disabled={loading}

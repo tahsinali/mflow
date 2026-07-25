@@ -7,6 +7,7 @@ import { assignLotId } from './shortId'
 import { applyReceipt } from './materials'
 import { lotStatusFromQc, computeRemainingByLot } from './rawStock'
 import { MAX_INSPECTION_PHOTOS, MAX_LAB_REPORTS, type InspectionPhoto, type LabReport } from './photos'
+import { loadSpecs, evaluateReadings } from './qualitySpec'
 
 export interface InwardingInput {
   orgId: string; createdBy: string; rawMaterialId: string; qtyReceived: number
@@ -92,21 +93,59 @@ export async function closeLot(opts: { orgId: string; lotDocId: string; closedRe
 // Resolve a quarantined lot via the HACCP incoming-goods inspection: release (record the QC reading,
 // write the held receipt → open/available) or reject (record the reading + reason, close, no ledger).
 // The moisture/foreign-matter reading and inspector are stamped on the lot either way for the audit trail.
+export interface GrainInwardQc {
+  moisture?: number; foreignMatter?: number; notes?: string; photos?: InspectionPhoto[]
+  // Full numeric reading set keyed by qualityParameters key (already coerced to finite numbers by the route).
+  readings?: Record<string, number>
+  visual?: Record<string, boolean>
+  odour?: 'normal' | 'musty'
+  fumigationDate?: Date
+  coa?: { url: string; name?: string }
+  outOfSpec?: string[]
+  overrideNote?: string
+}
+
 export async function disposeQuarantine(opts: {
   orgId: string; lotDocId: string; decision: 'release' | 'reject'; by: string; byName?: string
-  qc?: { moisture?: number; foreignMatter?: number; notes?: string; photos?: InspectionPhoto[] }
+  qc?: GrainInwardQc
   labReports?: LabReport[]
 }): Promise<void> {
   const lot = await GrainLot.findOne({ _id: opts.lotDocId, orgId: opts.orgId })
   if (!lot) throw new Error('lot_not_found')
   if (lot.get('status') !== 'quarantined') throw new Error('lot_not_quarantined')
 
+  // Numeric readings, with moisture/foreignMatter folded in so both the conformance evaluator and the
+  // stored bag see one consistent set. Route has already validated the values are finite numbers.
+  const readings: Record<string, number> = { ...(opts.qc?.readings ?? {}) }
+  if (opts.qc?.moisture != null && Number.isFinite(opts.qc.moisture)) readings.moisture = opts.qc.moisture
+  if (opts.qc?.foreignMatter != null && Number.isFinite(opts.qc.foreignMatter)) readings.foreignMatter = opts.qc.foreignMatter
+
+  // Conformance gate — same rule the task-level QC forms enforce: releasing a lot with a reading
+  // outside the reviewed limits is allowed but never silent; it needs a written justification. A
+  // reject never needs one. Keyed by this lot's raw material (grain_inspection stage).
+  if (opts.decision === 'release') {
+    const specs = await loadSpecs(opts.orgId, 'grain_inspection', String(lot.get('rawMaterialId')))
+    const summary = evaluateReadings(specs, readings)
+    if (summary.outOfSpec.length > 0 && !String(opts.qc?.overrideNote ?? '').trim()) {
+      const e: any = new Error('override_note_required')
+      e.outOfSpec = summary.outOfSpec.map(r => ({ parameter: r.parameter, value: r.value, min: r.min, max: r.max }))
+      throw e
+    }
+  }
+
   // Stamp the recorded inspection reading + who/when (HACCP evidence), regardless of outcome. Build a
   // fresh plain object (mutating the existing subdocument in place doesn't mark it modified).
   const prev = (lot.get('qc') as Record<string, unknown>) ?? {}
   const qc: Record<string, unknown> = {
-    moisture: opts.qc?.moisture != null && Number.isFinite(opts.qc.moisture) ? opts.qc.moisture : prev.moisture,
-    foreignMatter: opts.qc?.foreignMatter != null && Number.isFinite(opts.qc.foreignMatter) ? opts.qc.foreignMatter : prev.foreignMatter,
+    moisture: readings.moisture != null ? readings.moisture : prev.moisture,
+    foreignMatter: readings.foreignMatter != null ? readings.foreignMatter : prev.foreignMatter,
+    readings: Object.keys(readings).length ? readings : prev.readings,
+    visual: opts.qc?.visual && Object.keys(opts.qc.visual).length ? opts.qc.visual : prev.visual,
+    odour: opts.qc?.odour ?? prev.odour,
+    fumigationDate: opts.qc?.fumigationDate ?? prev.fumigationDate,
+    coa: opts.qc?.coa?.url ? opts.qc.coa : prev.coa,
+    outOfSpec: opts.qc?.outOfSpec?.length ? opts.qc.outOfSpec : prev.outOfSpec,
+    overrideNote: opts.qc?.overrideNote ? String(opts.qc.overrideNote).slice(0, 500) : prev.overrideNote,
     notes: opts.qc?.notes ? String(opts.qc.notes).slice(0, 500) : prev.notes,
     // Inspection photos are additive evidence — a re-inspection adds to the trail rather than
     // silently replacing what a previous inspector saw. Capped, oldest kept.

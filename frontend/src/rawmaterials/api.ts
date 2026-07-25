@@ -13,7 +13,16 @@ export interface GrainLot {
   category?: string        // 'grain' | 'additive' | 'other' — grain vs intermediate goods
   qtyReceived: number; remaining: number; status: LotStatus
   supplierBatchRef?: string; vendorName?: string | null
-  qc?: { moisture?: number; foreignMatter?: number; result: 'pass' | 'hold'; photos?: { url: string; tag?: string }[] }
+  qc?: {
+    moisture?: number; foreignMatter?: number; result: 'pass' | 'hold'
+    photos?: { url: string; tag?: string }[]
+    readings?: Record<string, number>
+    visual?: Record<string, boolean>
+    odour?: 'normal' | 'musty'
+    fumigationDate?: string
+    coa?: { url: string; name?: string }
+    outOfSpec?: string[]; overrideNote?: string
+  }
   labReports?: LabReport[]
   receivedAt?: string; closedReason?: string
   inspectedByName?: string; inspectedAt?: string
@@ -43,9 +52,19 @@ export const adjustLot = (lotId: string, delta: number, reason: string) =>
 // Material-level adjustment — works even when the material has no lot yet (seeds/corrects on-hand).
 export const adjustMaterial = (materialId: string, delta: number, reason: string) =>
   apiPost(`/raw-materials/${materialId}/adjust`, { delta, reason })
+export interface InwardInspectionQc {
+  moisture?: number; foreignMatter?: number; notes?: string
+  photos?: { url: string; tag: string }[]
+  readings?: Record<string, number>
+  visual?: Record<string, boolean>
+  odour?: 'normal' | 'musty'
+  fumigationDate?: string
+  coa?: { url: string; name?: string }
+  outOfSpec?: string[]; overrideNote?: string
+}
 export const disposeQuarantine = (
   id: string, decision: 'release' | 'reject',
-  qc?: { moisture?: number; foreignMatter?: number; notes?: string; photos?: { url: string; tag: string }[] },
+  qc?: InwardInspectionQc,
   labReports?: LabReport[],
 ) =>
   apiPost(`/raw-materials/lots/${id}/quarantine`, { decision, qc, labReports })
