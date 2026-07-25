@@ -153,7 +153,9 @@ export default function TracerPage() {
       <div className="flex gap-2 items-end">
         <Dropdown label="Sales Order" value={soId} onChange={pickSo}>
           <option value="">Choose a Sales Order…</option>
-          {sos.map(s => (
+          {/* Dropdown lists SOs in reverse of the card order (backend sorts soonest-dispatch first,
+              so the dropdown shows latest-dispatch first). The card list below keeps the original order. */}
+          {[...sos].reverse().map(s => (
             <option key={s._id} value={s._id}>
               {s.soCode} ({fmtDay(s.dispatchTargetDate)}) · {s.clientName}{s.status === 'completed' ? ' · completed' : ''}
             </option>
