@@ -3,8 +3,8 @@ import { apiGetBlob, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
-  resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, fetchCategories, runHandshake, exportUrl,
-  type ResolveResult, type ResolvedLine, type MonthAggregate, type CommittedLine,
+  resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, retagStatement, fetchCategories, runHandshake, exportUrl,
+  type ResolveResult, type ResolvedLine, type MonthAggregate,
 } from './bankStatementApi'
 
 // Monthly bank statement → upload/parse → tag each line against the org's income/expense category
@@ -107,6 +107,8 @@ export default function BankStatementsPage() {
         onMonthChange={setViewMonth}
         refreshKey={refreshKey}
         onAccounts={labels => setPriorLabels(p => Array.from(new Set([...p, ...labels])))}
+        incomeCats={incomeCats}
+        expenseCats={expenseCats}
       />
     </div>
   )
@@ -115,6 +117,173 @@ export default function BankStatementsPage() {
 // ─────────────────────────────────────────────────────────────────────────────
 // Region 1 + 2: upload → resolve/parse → review + tag → commit
 // ─────────────────────────────────────────────────────────────────────────────
+// A line the review grid can show + tag. Both a fresh upload (ResolvedLine) and a committed
+// statement (built from CommittedLine) satisfy this shape; `index` is the stable key used for
+// selection and for the retag/commit payloads.
+interface GridLine {
+  index: number; date: string | null; description: string; counterparty: string | null
+  direction: 'in' | 'out'; amount: number; categoryKey: string | null
+}
+
+// The interactive review grid — filters (untagged-only, counterparty/category search, amount range,
+// date range, amount sort), a running total for the current view, multi-select + bulk tagging,
+// per-row category edit + "tag all this counterparty", and pagination. Extracted so the SAME grid
+// drives both a fresh upload AND an already-committed statement (edit-after-the-fact). It owns only
+// view state (filters/selection/page); the line data + tag changes live in the parent via onTag.
+const GRID_PAGE_SIZE = 50
+function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
+  lines: GridLine[]
+  onTag: (indices: number[], categoryKey: string | null) => void
+  incomeCats: Category[]; expenseCats: Category[]
+}) {
+  const [page, setPage] = useState(0)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [untaggedOnly, setUntaggedOnly] = useState(false)
+  const [cpSearch, setCpSearch] = useState('')
+  const [catSearch, setCatSearch] = useState('')
+  const [minAmt, setMinAmt] = useState('')
+  const [maxAmt, setMaxAmt] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [amountSort, setAmountSort] = useState<'none' | 'asc' | 'desc'>('none')
+
+  const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
+  const catLabelOf = (l: GridLine) => l.categoryKey ? (catsFor(l.direction).find(c => c.key === l.categoryKey)?.label ?? '') : ''
+  const dateOf = (l: GridLine) => (l.date ? new Date(l.date).toISOString().slice(0, 10) : '')
+  const untaggedCount = lines.filter(l => !l.categoryKey).length
+
+  const cpq = cpSearch.trim().toLowerCase()
+  const catq = catSearch.trim().toLowerCase()
+  const minV = parseAmt(minAmt)
+  const maxV = parseAmt(maxAmt)
+  let displayLines = lines
+  if (untaggedOnly) displayLines = displayLines.filter(l => !l.categoryKey)
+  if (cpq) displayLines = displayLines.filter(l => (l.counterparty ?? '').toLowerCase().includes(cpq) || l.description.toLowerCase().includes(cpq))
+  if (catq) displayLines = displayLines.filter(l => catLabelOf(l).toLowerCase().includes(catq))
+  if (minV !== null) displayLines = displayLines.filter(l => l.amount >= minV)
+  if (maxV !== null) displayLines = displayLines.filter(l => l.amount <= maxV)
+  if (fromDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) >= fromDate)
+  if (toDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) <= toDate)
+  if (amountSort !== 'none') displayLines = [...displayLines].sort((a, b) => amountSort === 'asc' ? a.amount - b.amount : b.amount - a.amount)
+  const filtersActive = untaggedOnly || !!cpq || !!catq || minAmt.trim() !== '' || maxAmt.trim() !== '' || !!fromDate || !!toDate || amountSort !== 'none'
+  const clearFilters = () => { setUntaggedOnly(false); setCpSearch(''); setCatSearch(''); setMinAmt(''); setMaxAmt(''); setFromDate(''); setToDate(''); setAmountSort('none'); setPage(0) }
+  const cycleAmountSort = () => { setAmountSort(s => (s === 'none' ? 'desc' : s === 'desc' ? 'asc' : 'none')); setPage(0) }
+  const shownIn = displayLines.reduce((s, l) => s + (l.direction === 'in' ? l.amount : 0), 0)
+  const shownOut = displayLines.reduce((s, l) => s + (l.direction === 'out' ? l.amount : 0), 0)
+
+  const pageCount = Math.max(1, Math.ceil(displayLines.length / GRID_PAGE_SIZE))
+  const safePage = Math.min(page, pageCount - 1)
+  const visibleLines = displayLines.slice(safePage * GRID_PAGE_SIZE, safePage * GRID_PAGE_SIZE + GRID_PAGE_SIZE)
+
+  const toggleRow = (index: number) => setSelected(s => { const n = new Set(s); n.has(index) ? n.delete(index) : n.add(index); return n })
+  const pageAllSelected = visibleLines.length > 0 && visibleLines.every(l => selected.has(l.index))
+  const togglePage = () => setSelected(s => { const n = new Set(s); if (pageAllSelected) visibleLines.forEach(l => n.delete(l.index)); else visibleLines.forEach(l => n.add(l.index)); return n })
+  const applyToSelected = (categoryKey: string) => {
+    if (!categoryKey) return
+    const dir: 'in' | 'out' = incomeCats.some(c => c.key === categoryKey) ? 'in' : 'out'
+    onTag(lines.filter(l => selected.has(l.index) && l.direction === dir).map(l => l.index), categoryKey)
+    setSelected(new Set())
+  }
+  const tagAllFromCounterparty = (line: GridLine) => {
+    if (!line.counterparty || !line.categoryKey) return
+    onTag(lines.filter(l => l.counterparty === line.counterparty && l.direction === line.direction).map(l => l.index), line.categoryKey)
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <label className="inline-flex items-center gap-1.5 text-gray-600">
+          <input type="checkbox" checked={untaggedOnly} onChange={e => { setUntaggedOnly(e.target.checked); setPage(0); setSelected(new Set()) }} />
+          Show untagged only{untaggedCount > 0 ? ` (${untaggedCount})` : ''}
+        </label>
+        {selected.size > 0 && (
+          <div className="inline-flex items-center gap-2">
+            <span className="text-gray-500">{selected.size} selected — tag as</span>
+            <select value="" onChange={e => applyToSelected(e.target.value)} className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
+              <option value="">choose…</option>
+              <optgroup label="Money in">{incomeCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
+              <optgroup label="Money out">{expenseCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}</optgroup>
+            </select>
+            <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-gray-400 hover:text-gray-600">clear</button>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col text-xs text-gray-500">Search counterparty
+          <input value={cpSearch} onChange={e => { setCpSearch(e.target.value); setPage(0) }} placeholder="name or description" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-44" /></label>
+        <label className="flex flex-col text-xs text-gray-500">Search category
+          <input value={catSearch} onChange={e => { setCatSearch(e.target.value); setPage(0) }} placeholder="e.g. Delivery" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-40" /></label>
+        <label className="flex flex-col text-xs text-gray-500">Min amount
+          <input value={minAmt} onChange={e => { setMinAmt(e.target.value); setPage(0) }} placeholder="e.g. 1L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" /></label>
+        <label className="flex flex-col text-xs text-gray-500">Max amount
+          <input value={maxAmt} onChange={e => { setMaxAmt(e.target.value); setPage(0) }} placeholder="e.g. 5L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" /></label>
+        <label className="flex flex-col text-xs text-gray-500">From date
+          <input type="date" value={fromDate} onChange={e => { setFromDate(e.target.value); setPage(0) }} className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm" /></label>
+        <label className="flex flex-col text-xs text-gray-500">To date
+          <input type="date" value={toDate} onChange={e => { setToDate(e.target.value); setPage(0) }} className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm" /></label>
+        {filtersActive && <button type="button" onClick={clearFilters} className="text-xs text-gray-500 hover:text-gray-800 underline pb-1.5">Clear filters</button>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm bg-gray-50 rounded-lg px-3 py-2">
+        <span className="text-gray-500 tabular-nums">{displayLines.length} shown</span>
+        {shownIn > 0 && <span className="text-green-700 font-medium tabular-nums">+{rupees(shownIn)} in</span>}
+        {shownOut > 0 && <span className="text-red-700 font-medium tabular-nums">−{rupees(shownOut)} out</span>}
+        {shownIn > 0 && shownOut > 0 && <span className="text-gray-600 tabular-nums">net {rupees(shownIn - shownOut)}</span>}
+        {displayLines.length === 0 && <span className="text-gray-400">nothing matches these filters</span>}
+      </div>
+
+      <div className="overflow-x-auto border border-gray-100 rounded-lg">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50">
+            <tr>
+              <th className="px-2 py-2 w-8"><input type="checkbox" aria-label="Select all on page" checked={pageAllSelected} onChange={togglePage} /></th>
+              <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Date</th>
+              <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Description</th>
+              <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Counterparty</th>
+              <th className="text-right text-xs font-medium text-gray-500 px-2 py-2">
+                <button type="button" onClick={cycleAmountSort} className="inline-flex items-center gap-1 hover:text-gray-800" title="Sort by amount">
+                  Amount{amountSort === 'desc' ? ' ▼' : amountSort === 'asc' ? ' ▲' : ''}</button></th>
+              <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Category</th>
+              <th className="px-2 py-2"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleLines.map(l => (
+              <tr key={l.index} className={`border-t border-gray-100 align-top ${selected.has(l.index) ? 'bg-blue-50/50' : ''}`}>
+                <td className="px-2 py-1.5"><input type="checkbox" aria-label="Select row" checked={selected.has(l.index)} onChange={() => toggleRow(l.index)} /></td>
+                <td className="px-2 py-1.5 whitespace-nowrap text-gray-600">{fmtDate(l.date)}</td>
+                <td className="px-2 py-1.5 text-gray-700 max-w-[220px] truncate" title={l.description}>{l.description}</td>
+                <td className="px-2 py-1.5 text-gray-500 max-w-[140px] truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
+                <td className={`px-2 py-1.5 text-right tabular-nums font-medium whitespace-nowrap ${l.direction === 'in' ? 'text-green-700' : 'text-red-700'}`}>
+                  {l.direction === 'in' ? '+' : '−'}{rupees(l.amount)}</td>
+                <td className="px-2 py-1.5">
+                  <select value={l.categoryKey ?? ''} onChange={e => onTag([l.index], e.target.value || null)} className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
+                    <option value="">— untagged —</option>
+                    {catsFor(l.direction).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
+                  </select></td>
+                <td className="px-2 py-1.5 whitespace-nowrap">
+                  {l.counterparty && l.categoryKey && (
+                    <button type="button" onClick={() => tagAllFromCounterparty(l)} className="text-[11px] text-blue-600 hover:text-blue-800">tag all "{l.counterparty}"</button>)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {pageCount > 1 && (
+        <div className="flex items-center justify-center gap-3 text-sm">
+          <button type="button" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={safePage === 0} className="border border-gray-200 rounded-lg px-3 py-1 disabled:opacity-40">Prev</button>
+          <span className="text-gray-500 tabular-nums">Page {safePage + 1} of {pageCount}
+            <span className="text-gray-400"> · rows {safePage * GRID_PAGE_SIZE + 1}–{Math.min(displayLines.length, safePage * GRID_PAGE_SIZE + GRID_PAGE_SIZE)} of {displayLines.length}</span></span>
+          <button type="button" onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))} disabled={safePage >= pageCount - 1} className="border border-gray-200 rounded-lg px-3 py-1 disabled:opacity-40">Next</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted }: {
   orgId: string; expenseCats: Category[]; incomeCats: Category[]; priorLabels: string[]
   onCommitted: (month: string, accountLabel: string) => void
@@ -156,18 +325,6 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   const [lines, setLines] = useState<ResolvedLine[]>(initialDraft?.lines ?? [])
   const [committing, setCommitting] = useState(false)
   const [commitMsg, setCommitMsg] = useState('')
-  const [page, setPage] = useState(0)
-  const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [untaggedOnly, setUntaggedOnly] = useState(false)
-  const [cpSearch, setCpSearch] = useState('')
-  const [catSearch, setCatSearch] = useState('')
-  const [minAmt, setMinAmt] = useState('')
-  const [maxAmt, setMaxAmt] = useState('')
-  const [fromDate, setFromDate] = useState('')
-  const [toDate, setToDate] = useState('')
-  const [amountSort, setAmountSort] = useState<'none' | 'asc' | 'desc'>('none')
-
-  const catsFor = (dir: 'in' | 'out') => (dir === 'in' ? incomeCats : expenseCats)
 
   // Persist the working draft on every change so a refresh restores it. It lives until the user
   // Discards it or uploads a different file — NOT cleared on commit, since committing is just
@@ -199,9 +356,6 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
       setMonth(r.month ?? '')
       setAccountLabel(r.accountLabel ?? '')
       setLines(r.lines)
-      setPage(0)
-      setSelected(new Set())
-      setUntaggedOnly(false)
     } catch (e) {
       setErr(apiErrorMessage(e))
     } finally {
@@ -209,87 +363,15 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
     }
   }
 
-  const setLineCategory = (index: number, categoryKey: string) => {
+  // Apply a category (or null to untag) to a set of line indices — the single mutation the grid needs.
+  const applyTag = (indices: number[], categoryKey: string | null) => {
     setCommitMsg('')
-    setLines(ls => ls.map(l => (l.index === index ? { ...l, categoryKey: categoryKey || null } : l)))
-  }
-
-  const tagAllFromCounterparty = (line: ResolvedLine) => {
-    if (!line.counterparty || !line.categoryKey) return
-    setCommitMsg('')
-    setLines(ls => ls.map(l =>
-      l.counterparty === line.counterparty && l.direction === line.direction
-        ? { ...l, categoryKey: line.categoryKey }
-        : l,
-    ))
+    const idx = new Set(indices)
+    setLines(ls => ls.map(l => (idx.has(l.index) ? { ...l, categoryKey } : l)))
   }
 
   const untaggedCount = lines.filter(l => !l.categoryKey).length
   const canCommit = !!resolved && !!month.trim() && !!accountLabel.trim() && !committing
-
-  // Category label for a line (for the category search + so filtering matches what the user sees).
-  const catLabelOf = (l: ResolvedLine) =>
-    l.categoryKey ? (catsFor(l.direction).find(c => c.key === l.categoryKey)?.label ?? '') : ''
-  // Line date as YYYY-MM-DD for range comparison ('' when the parse couldn't read a date).
-  const dateOf = (l: ResolvedLine) => (l.date ? new Date(l.date).toISOString().slice(0, 10) : '')
-
-  // "Show untagged only" narrows the review to what Claude couldn't pre-tag — the residual you
-  // actually have to touch. On top of that: free-text search on counterparty (also matches the raw
-  // description) and category, an amount range (min/max, Indian shorthand via parseAmt), a date
-  // range, and an optional amount sort. Pagination runs over this filtered+sorted set; selection is
-  // by line.index so it survives every filter/sort change. Rows with no readable date are excluded
-  // once a date bound is set (can't confirm they fall in range).
-  const cpq = cpSearch.trim().toLowerCase()
-  const catq = catSearch.trim().toLowerCase()
-  const minV = parseAmt(minAmt)
-  const maxV = parseAmt(maxAmt)
-  let displayLines = lines
-  if (untaggedOnly) displayLines = displayLines.filter(l => !l.categoryKey)
-  if (cpq) displayLines = displayLines.filter(l =>
-    (l.counterparty ?? '').toLowerCase().includes(cpq) || l.description.toLowerCase().includes(cpq))
-  if (catq) displayLines = displayLines.filter(l => catLabelOf(l).toLowerCase().includes(catq))
-  if (minV !== null) displayLines = displayLines.filter(l => l.amount >= minV)
-  if (maxV !== null) displayLines = displayLines.filter(l => l.amount <= maxV)
-  if (fromDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) >= fromDate)
-  if (toDate) displayLines = displayLines.filter(l => dateOf(l) !== '' && dateOf(l) <= toDate)
-  if (amountSort !== 'none') displayLines = [...displayLines].sort((a, b) =>
-    amountSort === 'asc' ? a.amount - b.amount : b.amount - a.amount)
-  const filtersActive = untaggedOnly || !!cpq || !!catq || minAmt.trim() !== '' || maxAmt.trim() !== ''
-    || !!fromDate || !!toDate || amountSort !== 'none'
-  const clearFilters = () => {
-    setUntaggedOnly(false); setCpSearch(''); setCatSearch(''); setMinAmt(''); setMaxAmt('')
-    setFromDate(''); setToDate(''); setAmountSort('none'); setPage(0)
-  }
-  const cycleAmountSort = () => { setAmountSort(s => (s === 'none' ? 'desc' : s === 'desc' ? 'asc' : 'none')); setPage(0) }
-  // Totals for the current view, split by direction so a mixed in/out view isn't summed misleadingly.
-  const shownIn = displayLines.reduce((s, l) => s + (l.direction === 'in' ? l.amount : 0), 0)
-  const shownOut = displayLines.reduce((s, l) => s + (l.direction === 'out' ? l.amount : 0), 0)
-
-  // Client-side pagination: a full month can be hundreds of rows, each with its own
-  // category <select> — mounting them all at once is slow. Show one page at a time.
-  const PAGE_SIZE = 50
-  const pageCount = Math.max(1, Math.ceil(displayLines.length / PAGE_SIZE))
-  const safePage = Math.min(page, pageCount - 1)
-  const visibleLines = displayLines.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
-
-  // Multi-select → bulk apply: the cleanup tool for the residual. Selection is by line index so it
-  // survives paging and filtering. Applying a category only touches rows whose direction matches
-  // the chosen category (an income key can't tag a debit), so a mixed selection is safe.
-  const toggleRow = (index: number) => setSelected(s => { const n = new Set(s); n.has(index) ? n.delete(index) : n.add(index); return n })
-  const pageAllSelected = visibleLines.length > 0 && visibleLines.every(l => selected.has(l.index))
-  const togglePage = () => setSelected(s => {
-    const n = new Set(s)
-    if (pageAllSelected) visibleLines.forEach(l => n.delete(l.index))
-    else visibleLines.forEach(l => n.add(l.index))
-    return n
-  })
-  const applyToSelected = (categoryKey: string) => {
-    if (!categoryKey) return
-    const dir: 'in' | 'out' = incomeCats.some(c => c.key === categoryKey) ? 'in' : 'out'
-    setCommitMsg('')
-    setLines(ls => ls.map(l => (selected.has(l.index) && l.direction === dir ? { ...l, categoryKey } : l)))
-    setSelected(new Set())
-  }
 
   async function commit() {
     if (!resolved) return
@@ -373,147 +455,8 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
             </p>
           )}
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-            <label className="inline-flex items-center gap-1.5 text-gray-600">
-              <input type="checkbox" checked={untaggedOnly}
-                onChange={e => { setUntaggedOnly(e.target.checked); setPage(0); setSelected(new Set()) }} />
-              Show untagged only{untaggedCount > 0 ? ` (${untaggedCount})` : ''}
-            </label>
-            {selected.size > 0 && (
-              <div className="inline-flex items-center gap-2">
-                <span className="text-gray-500">{selected.size} selected — tag as</span>
-                <select value="" onChange={e => applyToSelected(e.target.value)}
-                  className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
-                  <option value="">choose…</option>
-                  <optgroup label="Money in">
-                    {incomeCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
-                  </optgroup>
-                  <optgroup label="Money out">
-                    {expenseCats.map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
-                  </optgroup>
-                </select>
-                <button type="button" onClick={() => setSelected(new Set())}
-                  className="text-xs text-gray-400 hover:text-gray-600">clear</button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex flex-col text-xs text-gray-500">
-              Search counterparty
-              <input value={cpSearch} onChange={e => { setCpSearch(e.target.value); setPage(0) }}
-                placeholder="name or description" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-44" />
-            </label>
-            <label className="flex flex-col text-xs text-gray-500">
-              Search category
-              <input value={catSearch} onChange={e => { setCatSearch(e.target.value); setPage(0) }}
-                placeholder="e.g. Delivery" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-40" />
-            </label>
-            <label className="flex flex-col text-xs text-gray-500">
-              Min amount
-              <input value={minAmt} onChange={e => { setMinAmt(e.target.value); setPage(0) }}
-                placeholder="e.g. 1L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" />
-            </label>
-            <label className="flex flex-col text-xs text-gray-500">
-              Max amount
-              <input value={maxAmt} onChange={e => { setMaxAmt(e.target.value); setPage(0) }}
-                placeholder="e.g. 5L" className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm w-24 tabular-nums" />
-            </label>
-            <label className="flex flex-col text-xs text-gray-500">
-              From date
-              <input type="date" value={fromDate} onChange={e => { setFromDate(e.target.value); setPage(0) }}
-                className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm" />
-            </label>
-            <label className="flex flex-col text-xs text-gray-500">
-              To date
-              <input type="date" value={toDate} onChange={e => { setToDate(e.target.value); setPage(0) }}
-                className="mt-0.5 border border-gray-200 rounded-lg px-2 py-1 text-sm" />
-            </label>
-            {filtersActive && (
-              <button type="button" onClick={clearFilters}
-                className="text-xs text-gray-500 hover:text-gray-800 underline pb-1.5">Clear filters</button>
-            )}
-          </div>
-
-          {/* Running total for whatever the filters currently show — split by direction so a mixed
-              in/out view is unambiguous. Reflects every search / amount / date filter above. */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm bg-gray-50 rounded-lg px-3 py-2">
-            <span className="text-gray-500 tabular-nums">{displayLines.length} shown</span>
-            {shownIn > 0 && <span className="text-green-700 font-medium tabular-nums">+{rupees(shownIn)} in</span>}
-            {shownOut > 0 && <span className="text-red-700 font-medium tabular-nums">−{rupees(shownOut)} out</span>}
-            {shownIn > 0 && shownOut > 0 && (
-              <span className="text-gray-600 tabular-nums">net {rupees(shownIn - shownOut)}</span>
-            )}
-            {displayLines.length === 0 && <span className="text-gray-400">nothing matches these filters</span>}
-          </div>
-
-          <div className="overflow-x-auto border border-gray-100 rounded-lg">
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-2 py-2 w-8">
-                    <input type="checkbox" aria-label="Select all on page" checked={pageAllSelected} onChange={togglePage} />
-                  </th>
-                  <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Date</th>
-                  <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Description</th>
-                  <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Counterparty</th>
-                  <th className="text-right text-xs font-medium text-gray-500 px-2 py-2">
-                    <button type="button" onClick={cycleAmountSort} className="inline-flex items-center gap-1 hover:text-gray-800"
-                      title="Sort by amount">
-                      Amount{amountSort === 'desc' ? ' ▼' : amountSort === 'asc' ? ' ▲' : ''}
-                    </button>
-                  </th>
-                  <th className="text-left text-xs font-medium text-gray-500 px-2 py-2">Category</th>
-                  <th className="px-2 py-2"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleLines.map(l => (
-                  <tr key={l.index} className={`border-t border-gray-100 align-top ${selected.has(l.index) ? 'bg-blue-50/50' : ''}`}>
-                    <td className="px-2 py-1.5">
-                      <input type="checkbox" aria-label="Select row" checked={selected.has(l.index)} onChange={() => toggleRow(l.index)} />
-                    </td>
-                    <td className="px-2 py-1.5 whitespace-nowrap text-gray-600">{fmtDate(l.date)}</td>
-                    <td className="px-2 py-1.5 text-gray-700 max-w-[220px] truncate" title={l.description}>{l.description}</td>
-                    <td className="px-2 py-1.5 text-gray-500 max-w-[140px] truncate" title={l.counterparty ?? ''}>{l.counterparty ?? '—'}</td>
-                    <td className={`px-2 py-1.5 text-right tabular-nums font-medium whitespace-nowrap ${l.direction === 'in' ? 'text-green-700' : 'text-red-700'}`}>
-                      {l.direction === 'in' ? '+' : '−'}{rupees(l.amount)}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <select value={l.categoryKey ?? ''} onChange={e => setLineCategory(l.index, e.target.value)}
-                        className="border border-gray-200 rounded-lg px-2 py-1 text-xs bg-white">
-                        <option value="">— untagged —</option>
-                        {catsFor(l.direction).map(c => (
-                          <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="px-2 py-1.5 whitespace-nowrap">
-                      {l.counterparty && l.categoryKey && (
-                        <button type="button" onClick={() => tagAllFromCounterparty(l)}
-                          className="text-[11px] text-blue-600 hover:text-blue-800">
-                          tag all "{l.counterparty}"
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {pageCount > 1 && (
-            <div className="flex items-center justify-center gap-3 text-sm">
-              <button type="button" onClick={() => setPage(p => Math.max(0, p - 1))} disabled={safePage === 0}
-                className="border border-gray-200 rounded-lg px-3 py-1 disabled:opacity-40">Prev</button>
-              <span className="text-gray-500 tabular-nums">
-                Page {safePage + 1} of {pageCount}
-                <span className="text-gray-400"> · rows {safePage * PAGE_SIZE + 1}–{Math.min(displayLines.length, safePage * PAGE_SIZE + PAGE_SIZE)} of {displayLines.length}</span>
-              </span>
-              <button type="button" onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))} disabled={safePage >= pageCount - 1}
-                className="border border-gray-200 rounded-lg px-3 py-1 disabled:opacity-40">Next</button>
-            </div>
-          )}
+          <LineGridEditor key={resolved.fileHash} lines={lines} onTag={applyTag}
+            incomeCats={incomeCats} expenseCats={expenseCats} />
 
           <div className="flex items-center justify-between pt-1 gap-3">
             <div className="flex items-center gap-3">
@@ -541,9 +484,10 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
 // Region 3: month view — per-account balances, category totals, sanity check,
 // cash-on-hand handshake, exports.
 // ─────────────────────────────────────────────────────────────────────────────
-function MonthView({ month, onMonthChange, refreshKey, onAccounts }: {
+function MonthView({ month, onMonthChange, refreshKey, onAccounts, incomeCats, expenseCats }: {
   month: string; onMonthChange: (m: string) => void; refreshKey: number
   onAccounts: (labels: string[]) => void
+  incomeCats: Category[]; expenseCats: Category[]
 }) {
   const [agg, setAgg] = useState<MonthAggregate | null>(null)
   const [loading, setLoading] = useState(true)
@@ -655,7 +599,9 @@ function MonthView({ month, onMonthChange, refreshKey, onAccounts }: {
                         </tr>
                         {open && (
                           <tr>
-                            <td colSpan={3} className="p-0"><StatementRows id={a.id} /></td>
+                            <td colSpan={3} className="p-0">
+                              <CommittedStatementEditor id={a.id} incomeCats={incomeCats} expenseCats={expenseCats} onSaved={load} />
+                            </td>
                           </tr>
                         )}
                       </Fragment>
@@ -708,72 +654,65 @@ function MonthView({ month, onMonthChange, refreshKey, onAccounts }: {
 }
 
 // The committed transaction rows for one account, fetched on demand when its month-view row is
-// expanded. Read-only + paginated (a busy month runs to hundreds of rows). This is the "see the data
-// I uploaded" view — the rows live in the DB but weren't surfaced anywhere after commit.
-const ROWS_PER_PAGE = 50
-function StatementRows({ id }: { id: string }) {
-  const [lines, setLines] = useState<CommittedLine[] | null>(null)
+// expanded. FULL PARITY with the upload review: the SAME LineGridEditor (filters, search, amount/
+// date range, bulk multi-select, per-row category edit, pagination) drives it — so the data stays
+// as viewable + editable later as it was at upload time. Tag edits persist via retagStatement
+// (PATCH /:id/lines), which re-derives the month totals + sanity line, so onSaved reloads the month.
+function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
+  id: string; incomeCats: Category[]; expenseCats: Category[]; onSaved: () => void
+}) {
+  const [lines, setLines] = useState<GridLine[] | null>(null)
   const [err, setErr] = useState('')
-  const [page, setPage] = useState(0)
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [dirty, setDirty] = useState(false)
   useEffect(() => {
     let live = true
-    setLines(null); setErr(''); setPage(0)
+    setLines(null); setErr(''); setMsg(''); setDirty(false)
     fetchStatement(id)
-      .then(r => { if (live) setLines(r.statement.lines) })
+      .then(r => {
+        if (!live) return
+        // index = array position — the key the retag endpoint applies tags by.
+        setLines(r.statement.lines.map((l, i) => ({
+          index: i, date: l.date, description: l.description, counterparty: l.counterparty,
+          direction: l.direction, amount: l.amount, categoryKey: l.categoryKey,
+        })))
+      })
       .catch(e => { if (live) setErr(apiErrorMessage(e)) })
     return () => { live = false }
   }, [id])
 
+  const applyTag = (indices: number[], categoryKey: string | null) => {
+    setMsg(''); setDirty(true)
+    const idx = new Set(indices)
+    setLines(ls => (ls ? ls.map(l => (idx.has(l.index) ? { ...l, categoryKey } : l)) : ls))
+  }
+  async function save() {
+    if (!lines) return
+    setSaving(true); setErr(''); setMsg('')
+    try {
+      await retagStatement(id, lines.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })))
+      setDirty(false); setMsg('Saved — the month totals and reconciliation updated too.')
+      onSaved()
+    } catch (e) { setErr(apiErrorMessage(e)) } finally { setSaving(false) }
+  }
+
   if (err) return <p className="px-3 py-2 text-xs text-red-600">{err}</p>
   if (!lines) return <p className="px-3 py-2 text-xs text-gray-400">Loading rows…</p>
   if (!lines.length) return <p className="px-3 py-2 text-xs text-gray-400">No rows in this statement.</p>
-
-  const pages = Math.ceil(lines.length / ROWS_PER_PAGE)
-  const start = page * ROWS_PER_PAGE
-  const slice = lines.slice(start, start + ROWS_PER_PAGE)
+  const untagged = lines.filter(l => !l.categoryKey).length
   return (
-    <div className="bg-gray-50 border-t border-gray-200 px-2 py-2">
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-gray-400">
-              <th className="text-left font-medium px-2 py-1">Date</th>
-              <th className="text-left font-medium px-2 py-1">Counterparty / description</th>
-              <th className="text-left font-medium px-2 py-1">Category</th>
-              <th className="text-right font-medium px-2 py-1">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {slice.map((l, i) => (
-              <tr key={start + i} className="border-t border-gray-200">
-                <td className="px-2 py-1 whitespace-nowrap text-gray-500">{l.date ? l.date.slice(0, 10) : '—'}</td>
-                <td className="px-2 py-1">
-                  <span className="text-gray-800">{l.counterparty || l.description || '—'}</span>
-                  {l.counterparty && l.description && <span className="ml-1 text-gray-400">· {l.description}</span>}
-                </td>
-                <td className="px-2 py-1 text-gray-600">
-                  {l.categoryLabel || <span className="text-amber-600">untagged</span>}
-                  {l.isTransfer && <span className="ml-1 text-gray-400">(transfer)</span>}
-                </td>
-                <td className={`px-2 py-1 text-right tabular-nums ${l.direction === 'in' ? 'text-green-700' : 'text-red-700'}`}>
-                  {l.direction === 'in' ? '+' : '−'}{rupees(l.amount)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <div className="bg-gray-50 border-t border-gray-200 p-3 space-y-3">
+      <LineGridEditor lines={lines} onTag={applyTag} incomeCats={incomeCats} expenseCats={expenseCats} />
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={save} disabled={!dirty || saving}
+          className="bg-emerald-600 text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-40">
+          {saving ? 'Saving…' : 'Save changes'}
+        </button>
+        <span className="text-xs text-gray-400">{untagged > 0 ? `${untagged} untagged` : 'All rows tagged'}</span>
+        {msg && <span className="text-xs text-emerald-700">{msg}</span>}
+        {err && <span className="text-xs text-red-600">{err}</span>}
       </div>
-      {pages > 1 && (
-        <div className="flex items-center justify-between px-2 pt-2 text-xs text-gray-500">
-          <span>{start + 1}–{Math.min(start + ROWS_PER_PAGE, lines.length)} of {lines.length}</span>
-          <div className="flex gap-1">
-            <button onClick={() => setPage(p => Math.max(0, p - 1))} disabled={page === 0}
-              className="rounded border border-gray-200 px-2 py-0.5 disabled:opacity-40">‹ Prev</button>
-            <button onClick={() => setPage(p => Math.min(pages - 1, p + 1))} disabled={page >= pages - 1}
-              className="rounded border border-gray-200 px-2 py-0.5 disabled:opacity-40">Next ›</button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

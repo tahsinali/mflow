@@ -205,6 +205,21 @@ test('month aggregate: transfers excluded from net; handshake sums closings', as
   expect(org.settings.cashOnHand).toBe(566000)
 })
 
+test('PATCH /:id/lines retags a committed statement + re-derives totals (edit-after-commit)', async () => {
+  // Seed an expense key so the endpoint's chart validation accepts the retag.
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.expenseCategories': [{ key: 'rent', label: 'Rent', active: true, isTransfer: false }] } })
+  await commitStmt('KOTAK', 0, 1000, [
+    { direction: 'out', amount: 300, categoryKey: null, categoryLabel: null, isTransfer: false, counterparty: 'PORTER RIDER 9', description: 'UPI' },
+  ])
+  const g = await acc().get('/api/bank-statements?month=2026-07')
+  const kotak = g.body.accounts.find((a: any) => a.accountLabel === 'KOTAK')
+  const res = await acc().patch(`/api/bank-statements/${kotak.id}/lines`).send({ lines: [{ index: 0, categoryKey: 'rent' }] })
+  expect(res.status).toBe(200)
+  const s = await acc().get(`/api/bank-statements/${kotak.id}`)
+  expect(s.body.statement.lines[0].categoryKey).toBe('rent')
+  expect(s.body.statement.totalsByCategory.out.rent).toBe(300)
+})
+
 test('month aggregate exposes account id + lineCount; GET /:id returns the committed rows', async () => {
   await commitStmt('AXIS', 0, 5000, [
     { direction: 'in', amount: 5000, categoryKey: 'client_receipts', categoryLabel: 'Client receipts', isTransfer: false },
