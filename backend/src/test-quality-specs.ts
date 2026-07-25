@@ -184,8 +184,21 @@ async function moistureTask(variety = 'sharbati') {
 }
 const complete = (taskId: string, cd: Record<string, unknown>) =>
   qm().post(`/api/tasks/${taskId}/complete`).send({
-    completionData: { sensoryNotes: 'clean', inspectionPhotos: [], ...cd },
+    completionData: {
+      appearance: 'even', aroma: 'clean', tearability: 'good', mouthfeel: 'soft', taste: 'nutty',
+      inspectionPhotos: [], ...cd,
+    },
   })
+
+test('all five sensory fields are mandatory — omitting one is rejected', async () => {
+  const task = await moistureTask()
+  // Send four of the five (taste omitted) — the server must reject regardless of a passing result.
+  const res = await qm().post(`/api/tasks/${task._id}/complete`).send({
+    completionData: { appearance: 'even', aroma: 'clean', tearability: 'good', mouthfeel: 'soft', result: 'pass' },
+  })
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('sensory_notes_required')
+})
 
 test('passing with a reading OUT of spec is rejected without a justification', async () => {
   await qm().post('/api/quality/specs').send(body({ parameter: 'ash', max: 0.7 }))

@@ -35,7 +35,7 @@ const READING_LABELS: Record<string, { label: string; unit?: string }> = {
 const isInternalKey = (k: string) => /(^_)|(id$)|(uid$)|(by$)|(at$)|photo|url|signature/i.test(k)
 const looksLikeObjectId = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{24}$/i.test(v)
 // Free-text fields printed as their own wrapped line, not crammed into the one-row readings strip.
-const PROSE_KEYS = new Set(['sensoryNotes'])
+const PROSE_KEYS = new Set(['sensoryNotes', 'appearance', 'aroma', 'tearability', 'mouthfeel', 'taste'])
 interface Reading { label: string; value: string }
 function readingsFrom(data: Record<string, unknown> | undefined | null): Reading[] {
   if (!data) return []
@@ -392,7 +392,7 @@ function complianceCard(
 const THUMB = 184, THUMB_GAP = 10, CAPTION_H = 11
 
 function photoGrid(
-  doc: PDFKit.PDFDocument, list: { url: string; tag: string }[], bytes: PhotoBytes,
+  doc: PDFKit.PDFDocument, list: { url: string; tag: string; dateUnverified?: boolean }[], bytes: PhotoBytes,
   L: number, W: number, label = 'Inspection photos', showCaptions = true,
 ): void {
   if (!list.length) return
@@ -420,8 +420,9 @@ function photoGrid(
       // Captions name the reading a photo evidences. Suppressed where tags carry no meaning (e.g.
       // compliance photos), so the grid isn't a row of identical "Other" labels.
       if (showCaptions) {
-        doc.font('Helvetica').fontSize(7).fillColor(MUTED)
-          .text(INSPECTION_PHOTO_TAG_LABELS[p.tag] ?? 'Other', x, top + THUMB + 2, { width: THUMB, align: 'center' })
+        const caption = `${INSPECTION_PHOTO_TAG_LABELS[p.tag] ?? 'Other'}${p.dateUnverified ? ' · date unverified' : ''}`
+        doc.font('Helvetica').fontSize(7).fillColor(p.dateUnverified ? AMBER : MUTED)
+          .text(caption, x, top + THUMB + 2, { width: THUMB, align: 'center' })
       }
     })
     doc.y = top + THUMB + (showCaptions ? CAPTION_H : 0) + 6
@@ -437,11 +438,14 @@ function photoGrid(
 }
 
 /** Tagged photos recorded on a task form (completionData.inspectionPhotos). */
-function stepPhotos(s: any): { url: string; tag: string }[] {
+function stepPhotos(s: any): { url: string; tag: string; dateUnverified?: boolean }[] {
   const raw = s?.completionData?.inspectionPhotos
   if (!Array.isArray(raw)) return []
   return raw
-    .map((p: any) => ({ url: String((typeof p === 'object' && p !== null ? p.url : p) ?? ''), tag: String(p?.tag ?? 'other') }))
+    .map((p: any) => ({
+      url: String((typeof p === 'object' && p !== null ? p.url : p) ?? ''), tag: String(p?.tag ?? 'other'),
+      ...(p?.dateUnverified === true ? { dateUnverified: true } : {}),
+    }))
     .filter((p: { url: string }) => p.url)
 }
 
@@ -455,6 +459,9 @@ function qcStepCard(doc: PDFKit.PDFDocument, s: any, L: number, W: number, R: nu
       `Performed by ${pretty(s.roleRequired)}${s.assignedToName ? ` · ${s.assignedToName}` : ''}`,
       `${s.startedAt ? `Started ${dt(s.startedAt)}` : ''}${s.completedAt ? `${s.startedAt ? ' · ' : ''}Completed ${dt(s.completedAt)}` : ''}` || PH,
       ...(s.completionData?.sensoryNotes ? [`Sensory notes: ${s.completionData.sensoryNotes}`] : []),
+      ...([['appearance', 'Appearance'], ['aroma', 'Aroma'], ['tearability', 'Tearability'], ['mouthfeel', 'Mouthfeel'], ['taste', 'Taste']] as const)
+        .filter(([k]) => s.completionData?.[k])
+        .map(([k, label]) => `${label}: ${s.completionData![k]}`),
       ...(s.notes ? [`Note: ${s.notes}`] : []),
     ].filter(Boolean),
     readings: readingsFrom(s.completionData),

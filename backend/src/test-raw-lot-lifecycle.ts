@@ -78,8 +78,8 @@ test('inward inspection persists the full reading set + visual/odour/fumigation 
   await disposeQuarantine({ orgId: 'qa', lotDocId: held._id, decision: 'release', by: 'qa', byName: 'Vedika',
     qc: {
       moisture: 11.5,
-      readings: { moisture: 11.5, broken: 2, damaged: 1, deadInsects: 3, discoloured: 4, sizeUniformity: 92, gluten: 10.2 },
-      visual: { colour: false, appearance: false, webbing: true },
+      readings: { moisture: 11.5, broken: 2, damaged: 1, deadInsects: 3, discoloured: 4, gluten: 10.2 },
+      visual: { colour: false, appearance: false, webbing: true, sizeUniformity: true },
       odour: 'normal',
       fumigationDate: new Date('2026-07-01'),
       coa: { url: 'https://firebasestorage.googleapis.com/v0/b/mflow/o/coa-a.pdf', name: 'COA A12' },
@@ -91,6 +91,7 @@ test('inward inspection persists the full reading set + visual/odour/fumigation 
   assert.equal(lot.qc.readings.discoloured, 4)    // mouldy/discoloured is a count now
   assert.equal(lot.qc.readings.gluten, 10.2)
   assert.equal(lot.qc.visual.webbing, true)
+  assert.equal(lot.qc.visual.sizeUniformity, true)   // grain size uniformity is a yes/no visual now
   assert.equal(lot.qc.odour, 'normal')
   assert.ok(lot.qc.fumigationDate)
   assert.equal(lot.qc.coa.name, 'COA A12')

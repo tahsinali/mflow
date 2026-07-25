@@ -17,7 +17,7 @@ const NUM_FIELDS: [string, string][] = [
   ['admixture', 'Foreign edible grains %'], ['immature', 'Immature / shrivelled %'],
   ['liveInsects', 'Live insects (count)'], ['deadInsects', 'Dead insects / fragments (count)'],
   ['discoloured', 'Mouldy / discoloured (count)'], ['chalky', 'Chalky / black tip %'],
-  ['sizeUniformity', 'Grain size uniformity %'], ['gluten', 'Gluten / protein %'],
+  ['gluten', 'Gluten / protein %'],
 ]
 const NUM_KEYS = NUM_FIELDS.map(([k]) => k)
 
@@ -37,6 +37,10 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
     Object.fromEntries(NUM_KEYS.map(k => [k, typeof priorReadings[k] === 'number' ? priorReadings[k] as number : ''])))
   const [visual, setVisual] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(VISUAL.map(([k]) => [k, priorVisual[k] === true])))
+  // Grain size uniformity is a yes/no judgement (uniform vs mixed sizes), not a percent. null = not yet
+  // answered so neither button is pre-selected; true = uniform (good), false = mixed.
+  const [sizeUniform, setSizeUniform] = useState<boolean | null>(
+    typeof priorVisual.sizeUniformity === 'boolean' ? priorVisual.sizeUniformity as boolean : null)
   const [odour, setOdour] = useState<'normal' | 'musty'>(lot.qc?.odour === 'musty' ? 'musty' : 'normal')
   const [fumDate, setFumDate] = useState('')
   const [coa, setCoa] = useState<LabReport | null>(null)
@@ -72,7 +76,8 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
       await disposeQuarantine(lot._id, d, {
         moisture: v.moisture === '' ? undefined : Number(v.moisture),
         foreignMatter: v.foreignMatter === '' ? undefined : Number(v.foreignMatter),
-        readings, visual, odour,
+        readings, odour,
+        visual: sizeUniform === null ? visual : { ...visual, sizeUniformity: sizeUniform },
         fumigationDate: fumDate || undefined,
         coa: coa ?? undefined,
         outOfSpec: d === 'release' ? outOfSpec : undefined,
@@ -111,7 +116,7 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
         {hasPhotos && (
           <div>
             <p className="mb-1 text-[11px] text-gray-500">Inspection photos{lot.inspectedByName ? ` · ${lot.inspectedByName}` : ''}</p>
-            <InspectionPhotoGallery photos={lot.qc!.photos!.map(p => ({ url: p.url, tag: p.tag ?? 'other' }))} disabled />
+            <InspectionPhotoGallery photos={lot.qc!.photos!.map(p => ({ url: p.url, tag: p.tag ?? 'other', ...((p as { dateUnverified?: boolean }).dateUnverified ? { dateUnverified: true } : {}) }))} disabled />
           </div>
         )}
         {hasReports && <LabReportLinks reports={lot.labReports!} />}
@@ -152,6 +157,22 @@ export function LotInspection({ lot, orgId, onDone }: { lot: GrainLot; orgId: st
         <div className="mt-1.5 flex items-center gap-2">
           <span className="text-[11px] text-gray-500">Photo of what you observed</span>
           <ReadingPhotoButton tag="visual" photos={photos} onChange={setPhotos} disabled={saving}
+            upload={f => uploadInspectionPhoto(f, orgId)} />
+        </div>
+      </div>
+
+      {/* Grain size uniformity — yes/no judgement with its own photo, not a measured percent */}
+      <div>
+        <p className="text-xs text-gray-600 mb-1">Grain size uniform?</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => setSizeUniform(true)}
+            className={seg(sizeUniform === true)}>Uniform</button>
+          <button type="button" onClick={() => setSizeUniform(false)}
+            className={seg(sizeUniform === false, true)}>Mixed sizes</button>
+        </div>
+        <div className="mt-1.5 flex items-center gap-2">
+          <span className="text-[11px] text-gray-500">Photo (optional)</span>
+          <ReadingPhotoButton tag="sizeUniformity" photos={photos} onChange={setPhotos} disabled={saving}
             upload={f => uploadInspectionPhoto(f, orgId)} />
         </div>
       </div>

@@ -27,7 +27,7 @@ const router = Router()
 // readings bag, so the client can never write a key that isn't a known quality parameter.
 const GRAIN_READING_KEYS = new Set(parametersForStage('grain_inspection').map(p => p.key))
 // Qualitative visual checks captured on the inward inspection (present vs none).
-const GRAIN_VISUAL_KEYS = new Set(['colour', 'appearance', 'liveInsects', 'mould', 'webbing'])
+const GRAIN_VISUAL_KEYS = new Set(['colour', 'appearance', 'liveInsects', 'mould', 'webbing', 'sizeUniformity'])
 const INV_ROLES = ['plant_manager', 'inventory_manager']
 const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager', 'quality_manager']
 // Floor production roles consume from raw-material lots in their task forms (e.g. a packer running a

@@ -83,7 +83,11 @@ export const INSPECTION_PHOTO_TAG_LABELS: Record<string, string> = {
 // receipts, lab reports). Kept in step with the frontend's MAX_PHOTOS in photos/inspectionTags.ts.
 export const MAX_PHOTOS = 5
 export const MAX_INSPECTION_PHOTOS = MAX_PHOTOS
-export interface InspectionPhoto { url: string; tag: InspectionPhotoTag }
+// dateUnverified: set by the client on a file-picked photo whose EXIF carried no readable capture
+// date (see frontend photos/captureDate.ts). Advisory only — persisted so the trace can surface that
+// the "taken today" claim couldn't be confirmed. The 24h recency check itself is client-side (the
+// bytes never reach us — they go straight to Firebase Storage).
+export interface InspectionPhoto { url: string; tag: InspectionPhotoTag; dateUnverified?: boolean }
 
 const TAGS = new Set<string>(INSPECTION_PHOTO_TAGS)
 
@@ -98,7 +102,8 @@ export function parseInspectionPhotos(raw: unknown): InspectionPhoto[] {
     const url = String((typeof item === 'object' && item !== null ? (item as any).url : item) ?? '').trim()
     if (!isSafePhotoUrl(url)) continue
     const rawTag = typeof item === 'object' && item !== null ? String((item as any).tag ?? '') : ''
-    out.push({ url, tag: (TAGS.has(rawTag) ? rawTag : 'other') as InspectionPhotoTag })
+    const dateUnverified = typeof item === 'object' && item !== null && (item as any).dateUnverified === true
+    out.push({ url, tag: (TAGS.has(rawTag) ? rawTag : 'other') as InspectionPhotoTag, ...(dateUnverified ? { dateUnverified: true } : {}) })
     if (out.length >= MAX_INSPECTION_PHOTOS) break
   }
   return out

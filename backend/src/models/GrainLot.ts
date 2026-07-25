@@ -17,11 +17,11 @@ const GrainLotSchema = new mongoose.Schema({
     foreignMatter: { type: Number },
     // Full numeric reading set for the detailed grain inward inspection, keyed by the parameter keys
     // in constants/qualityParameters.ts (grain_inspection stage): broken, damaged, weevilled,
-    // admixture, discoloured, chalky, immature, sizeUniformity, bulkDensity, liveInsects, deadInsects,
-    // gluten — plus moisture/foreignMatter mirrored here so the conformance evaluator has one bag to
-    // read. Mixed on purpose: adding a parameter is a constants edit, never a schema change.
+    // admixture, discoloured, chalky, immature, bulkDensity, liveInsects, deadInsects, gluten — plus
+    // moisture/foreignMatter mirrored here so the conformance evaluator has one bag to read. Mixed on
+    // purpose: adding a parameter is a constants edit, never a schema change.
     readings: { type: mongoose.Schema.Types.Mixed },
-    // Qualitative visual checks (present vs none): colour, appearance, liveInsects, mould, webbing.
+    // Qualitative visual checks (yes/no): colour, appearance, webbing, sizeUniformity (uniform vs mixed).
     visual: { type: mongoose.Schema.Types.Mixed },
     odour: { type: String, enum: ['normal', 'musty'] },
     // CO₂ fumigation treatment date (its own field — recorded whether or not a COA is on hand).
@@ -35,7 +35,7 @@ const GrainLotSchema = new mongoose.Schema({
     result: { type: String, enum: ['pass', 'hold'], default: 'pass' },
     // Evidence photos, each tagged with the reading it backs (see services/photos.ts). Storage
     // download URLs only — the bytes live in Firebase under inspections/{orgId}/.
-    photos: { type: [{ url: { type: String, required: true }, tag: { type: String } }], default: undefined },
+    photos: { type: [{ url: { type: String, required: true }, tag: { type: String }, dateUnverified: { type: Boolean } }], default: undefined },
     photoPath: { type: String },                    // legacy single-photo field: never written, read-only for old lots
     notes: { type: String },                        // inspector free-text (e.g. reject reason)
   },

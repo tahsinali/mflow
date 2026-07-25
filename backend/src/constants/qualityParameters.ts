@@ -91,12 +91,8 @@ export const QUALITY_PARAMETERS: QualityParameter[] = [
     publicLabel: 'Immature grain',
     plainMeaning: 'The share of kernels that are shrivelled or did not fill out fully.',
   },
-  {
-    key: 'sizeUniformity', label: 'Grain size uniformity', unit: '%',
-    stages: ['grain_inspection'],
-    publicLabel: 'Size uniformity',
-    plainMeaning: 'The share of kernels that fall within the expected size range for the variety.',
-  },
+  // Grain size uniformity is a yes/no visual check (uniform vs mixed), NOT a scalar with a spec —
+  // it's captured under qc.visual on the inward inspection, not here. See LotInspection.tsx.
   {
     key: 'bulkDensity', label: 'Bulk density', unit: 'kg/L',
     stages: ['grain_inspection'],

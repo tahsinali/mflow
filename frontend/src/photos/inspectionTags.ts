@@ -16,7 +16,10 @@ export const INSPECTION_PHOTO_TAG_LABELS: Record<string, string> = {
 export const MAX_PHOTOS = 5
 export const MAX_INSPECTION_PHOTOS = MAX_PHOTOS
 
-export interface InspectionPhoto { url: string; tag: string }
+// dateUnverified is set on a file-picked photo whose EXIF carried no readable capture date, so the
+// review gallery / trace can show that its "taken today" claim couldn't be confirmed. Absent on
+// live-camera shots and on file uploads with a valid in-window date.
+export interface InspectionPhoto { url: string; tag: string; dateUnverified?: boolean }
 
 export const tagLabel = (tag: string) => INSPECTION_PHOTO_TAG_LABELS[tag] ?? 'Other'
 

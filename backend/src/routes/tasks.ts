@@ -15,9 +15,10 @@ import { specSubjectForTask, loadSpecs, evaluateReadings, isOverride } from '../
 // reconciled against target on completion (under/over variance alarm).
 const MATERIAL_GATED = new Set(['packer_fill_pouches', 'packer_code_all_pouches'])
 
-// Max length of the mandatory sensory-notes field on the Intermediate Goods Quality Check.
-// Mirrors SENSORY_NOTES_MAX in frontend/src/tasks/forms/MoistureForm.tsx.
-const SENSORY_NOTES_MAX = 400
+// The five mandatory sensory attributes on the Intermediate Goods Quality Check, and their max
+// length. Mirrors SENSORY_FIELDS / SENSORY_FIELD_MAX in frontend/src/tasks/forms/MoistureForm.tsx.
+const SENSORY_FIELD_MAX = 200
+const SENSORY_FIELDS = ['appearance', 'aroma', 'tearability', 'mouthfeel', 'taste'] as const
 
 const router = Router()
 
@@ -244,12 +245,15 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
         return res.status(403).json({ error: 'machine_skill_required' })
       }
     }
-    // Intermediate Goods Quality Check: sensory notes are mandatory HACCP evidence (they print on the
-    // traceability report), so the client-side "required" is re-checked here. Capped at 400 chars.
+    // Intermediate Goods Quality Check: the five sensory attributes are mandatory HACCP evidence (they
+    // print on the traceability report), so the client-side "required" is re-checked here. Each capped.
     if (task.get('taskType') === 'qm_flour_moisture_test') {
-      const sn = String(req.body?.completionData?.sensoryNotes ?? '').trim()
-      if (!sn) return res.status(400).json({ error: 'sensory_notes_required' })
-      if (sn.length > SENSORY_NOTES_MAX) return res.status(400).json({ error: 'sensory_notes_too_long' })
+      const cd = (req.body?.completionData ?? {}) as Record<string, unknown>
+      for (const k of SENSORY_FIELDS) {
+        const val = String(cd[k] ?? '').trim()
+        if (!val) return res.status(400).json({ error: 'sensory_notes_required' })
+        if (val.length > SENSORY_FIELD_MAX) return res.status(400).json({ error: 'sensory_notes_too_long' })
+      }
     }
     // Grain inspection (and its outsourced twin): photo evidence is mandatory. Tagged per reading, so
     // an auditor can see which picture backs which number. Re-checked here, not just in the form.

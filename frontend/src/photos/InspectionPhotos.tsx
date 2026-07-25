@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import CameraCapture from './CameraCapture'
 import { deletePhoto } from './deletePhoto'
+import { checkCaptureRecency } from './captureDate'
 import { tagLabel, MAX_INSPECTION_PHOTOS, type InspectionPhoto } from './inspectionTags'
 
 // Tagged photo evidence for grain inspections. Each reading gets its own compact capture control
@@ -18,25 +19,37 @@ interface CaptureProps {
   disabled?: boolean
 }
 
-/** Compact live-camera control for one reading. Shows a count once photos exist. */
+/** Compact camera + file-upload control for one reading. Shows a count once photos exist. File
+ *  uploads (taken elsewhere, entered later) are date-checked; live-camera shots are fresh by design. */
 export function ReadingPhotoButton({ tag, photos, onChange, upload, disabled }: CaptureProps) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const mine = photos.filter(p => p.tag === tag)
   const full = photos.length >= MAX_INSPECTION_PHOTOS
 
-  const add = async (files: File[]) => {
+  // `checkDate` is set for file-picked photos (taken elsewhere, could be old) and skipped for live
+  // camera shots (fresh by definition). A file older than the 24h window is rejected; one with no
+  // readable capture date is accepted but flagged (dateUnverified) so review can see it wasn't proven.
+  const add = async (files: File[], checkDate = false) => {
     if (full) return
     setBusy(true)
     setErr(null)
     try {
       const added: InspectionPhoto[] = []
+      let rejected: string | null = null
       // Serial, not Promise.all: floor uploads run on flaky mobile data and one failure shouldn't
       // discard the photos that already landed.
       for (const f of files.slice(0, MAX_INSPECTION_PHOTOS - photos.length)) {
-        added.push({ url: await upload(f), tag })
+        let dateUnverified = false
+        if (checkDate) {
+          const chk = await checkCaptureRecency(f)
+          if (!chk.ok) { rejected = chk.reason; continue }
+          dateUnverified = !chk.verified
+        }
+        added.push({ url: await upload(f), tag, ...(dateUnverified ? { dateUnverified: true } : {}) })
       }
-      onChange([...photos, ...added])
+      if (added.length) onChange([...photos, ...added])
+      if (rejected) setErr(`Photo not accepted — ${rejected}. Use one from the last 24 hours.`)
     } catch {
       setErr('Upload failed')
     } finally {
@@ -49,6 +62,11 @@ export function ReadingPhotoButton({ tag, photos, onChange, upload, disabled }: 
     <span className="inline-flex items-center gap-1">
       <CameraCapture onCapture={f => void add([f])} disabled={disabled || busy || full}
         namePrefix={`insp-${tag}`} label={busy ? '⏳' : '📷'} />
+      <label className={`rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-[11px] text-gray-600 ${disabled || busy || full ? 'opacity-40' : 'cursor-pointer'}`}>
+        File
+        <input type="file" accept="image/*" multiple hidden disabled={disabled || busy || full}
+          onChange={ev => { void add(Array.from(ev.target.files ?? []), true); ev.target.value = '' }} />
+      </label>
       {mine.length > 0 && <span className="text-[11px] font-medium text-green-700">{mine.length} ✓</span>}
       {err && <span className="text-[11px] text-red-600">{err}</span>}
     </span>
@@ -75,9 +93,13 @@ export function InspectionPhotoGallery(
               <span key={p.url} className="relative">
                 <a href={p.url} target="_blank" rel="noreferrer">
                   <img src={p.url} alt={tagLabel(tag)} loading="lazy"
-                    className="size-22 rounded-lg border border-gray-200 object-cover"
+                    className={`size-22 rounded-lg border object-cover ${p.dateUnverified ? 'border-amber-400' : 'border-gray-200'}`}
                     onError={ev => { (ev.currentTarget as HTMLImageElement).style.display = 'none' }} />
                 </a>
+                {p.dateUnverified && (
+                  <span title="Capture date could not be verified from the file"
+                    className="absolute bottom-0.5 left-0.5 rounded bg-amber-500 px-1 text-[9px] font-medium leading-tight text-white">⚠ date?</span>
+                )}
                 {onChange && !disabled && (
                   <button type="button" aria-label={`Remove ${tagLabel(tag)} photo`}
                     // These photos upload as they're captured, so a removal must also drop the bytes

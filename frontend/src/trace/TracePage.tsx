@@ -424,10 +424,14 @@ export default function TracePage() {
                         </Row>
                       )}
                       {s.completionData?.sensoryNotes && <Row label="Sensory notes">{s.completionData.sensoryNotes}</Row>}
+                      {([['appearance', 'Appearance'], ['aroma', 'Aroma'], ['tearability', 'Tearability'], ['mouthfeel', 'Mouthfeel'], ['taste', 'Taste']] as const)
+                        .map(([k, label]) => s.completionData?.[k]
+                          ? <Row key={k} label={label}>{String(s.completionData[k])}</Row> : null)}
                       {Array.isArray(s.completionData?.inspectionPhotos) && s.completionData.inspectionPhotos.length > 0 && (
                         <Row label="Photos">
                           <InspectionPhotoGallery photos={s.completionData.inspectionPhotos.map((p: any) => ({
                             url: String(p?.url ?? p ?? ''), tag: String(p?.tag ?? 'other'),
+                            ...(p?.dateUnverified ? { dateUnverified: true } : {}),
                           })).filter((p: { url: string }) => p.url)} disabled />
                         </Row>
                       )}

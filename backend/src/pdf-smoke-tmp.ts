@@ -24,7 +24,9 @@ async function main() {
     flags: { system: [], stockVariety: [] },
     timeline: [{ taskType: 'qm_flour_moisture_test', roleRequired: 'quality_manager', assignedToName: 'Vedika',
       status: 'done', startedAt: new Date(), completedAt: new Date(),
-      completionData: { moisture: 12.4, ash: 0.81, result: 'pass', sensoryNotes: 'Clean nutty aroma.' } }],
+      completionData: { moisture: 12.4, ash: 0.81, result: 'pass',
+        appearance: 'Even golden colour', aroma: 'Clean nutty aroma', tearability: 'Tears cleanly',
+        mouthfeel: 'Soft, not gritty', taste: 'Mild sweet nutty' } }],
     millEnvironment: {
       window: win,
       inWindow: [
