@@ -18,7 +18,7 @@ interface CaptureProps {
   disabled?: boolean
 }
 
-/** Compact camera + file control for one reading. Shows a count once photos exist. */
+/** Compact live-camera control for one reading. Shows a count once photos exist. */
 export function ReadingPhotoButton({ tag, photos, onChange, upload, disabled }: CaptureProps) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -49,11 +49,6 @@ export function ReadingPhotoButton({ tag, photos, onChange, upload, disabled }: 
     <span className="inline-flex items-center gap-1">
       <CameraCapture onCapture={f => void add([f])} disabled={disabled || busy || full}
         namePrefix={`insp-${tag}`} label={busy ? '⏳' : '📷'} />
-      <label className={`rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-[11px] text-gray-600 ${disabled || busy || full ? 'opacity-40' : 'cursor-pointer'}`}>
-        File
-        <input type="file" accept="image/*" multiple hidden disabled={disabled || busy || full}
-          onChange={ev => { void add(Array.from(ev.target.files ?? [])); ev.target.value = '' }} />
-      </label>
       {mine.length > 0 && <span className="text-[11px] font-medium text-green-700">{mine.length} ✓</span>}
       {err && <span className="text-[11px] text-red-600">{err}</span>}
     </span>

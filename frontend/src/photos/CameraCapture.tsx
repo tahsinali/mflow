@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
-// Live camera capture for the receipt photo. Uses getUserMedia so it works on a desktop webcam AND a
-// mobile rear camera (facingMode 'environment'), over HTTPS. Produces a JPEG File so it flows through
-// the same upload path as a file chosen from disk. Degrades gracefully: if the camera can't be opened
-// (no device / permission denied / insecure context), it surfaces a message and the caller's
-// "Choose file" input remains the fallback.
+// Live camera capture for floor photos. Uses getUserMedia so it works on a desktop webcam AND a
+// mobile rear camera (facingMode 'environment'), over HTTPS. Produces a JPEG File on the spot.
+// This is the ONLY way to add a photo in MFlow — there is no file-picker fallback, so every picture
+// must be taken as the work happens and an old shot from the camera roll can't be submitted. If the
+// camera can't be opened (no device / permission denied / insecure context), it surfaces a message
+// and no photo can be added until the camera works.
 export default function CameraCapture(
   { onCapture, disabled, namePrefix = 'photo', label = '📷 Take photo' }:
   { onCapture: (f: File) => void; disabled?: boolean; namePrefix?: string; label?: string },
@@ -30,14 +31,14 @@ export default function CameraCapture(
   const start = async () => {
     setErr(null)
     if (!navigator.mediaDevices?.getUserMedia) {
-      setErr('Camera not available here — use Choose file.')
+      setErr('Camera not available on this device.')
       return
     }
     try {
       streamRef.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
       setOpen(true)
     } catch {
-      setErr('Could not open the camera (permission denied?) — use Choose file instead.')
+      setErr('Could not open the camera — check camera permission and try again.')
     }
   }
 
