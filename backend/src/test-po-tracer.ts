@@ -57,6 +57,24 @@ describe('po tracer', () => {
     expect(byType.qm_qc_gate_2.status).toBe('blocked')
   })
 
+  it('keeps recent completed SOs but drops ones dispatched beyond the window', async () => {
+    const dayMs = 86_400_000
+    const oldJob = await makeJob(ORG, { shortId: 'SH-OLD' })
+    await makePoDraft(ORG, {
+      status: 'completed', clientName: 'OldHistory', poNumber: 'PO-OLD',
+      dispatchTargetDate: new Date(Date.now() - 60 * dayMs), createdJobIds: [oldJob._id],
+    })
+    const recentJob = await makeJob(ORG, { shortId: 'SH-RECENT' })
+    await makePoDraft(ORG, {
+      status: 'completed', clientName: 'RecentHistory', poNumber: 'PO-RECENT',
+      dispatchTargetDate: new Date(Date.now() - 5 * dayMs), createdJobIds: [recentJob._id],
+    })
+    const res = await as(pm).get('/api/po/tracer')
+    const names = (res.body as any[]).map(s => s.clientName)
+    expect(names).toContain('RecentHistory')   // dispatched 5 days ago — within 30-day window
+    expect(names).not.toContain('OldHistory')  // dispatched 60 days ago — dropped
+  })
+
   it('scopes jobs to their member PO via sourceAllocations', async () => {
     const jobA = await makeJob(ORG, { shortId: 'SH-A', poNumber: 'PO-A', sourceAllocations: [{ poNumber: 'PO-A', units: 10 }] })
     const jobB = await makeJob(ORG, { shortId: 'SH-B', poNumber: 'PO-B', sourceAllocations: [{ poNumber: 'PO-B', units: 20 }] })

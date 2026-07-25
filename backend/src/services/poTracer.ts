@@ -14,6 +14,10 @@ import { classifyTask, classifyPoRisk, type RiskLevel, type TaskLite } from './p
 // so far, and how many kg milled/sieved, computed live from PackTally / MillRun / SubLot (the same
 // sources the floor task card and completion rollups use), so an in-progress task shows "241/510".
 
+// Completed runs are kept only while recent, so the SO picker doesn't grow without bound as history
+// piles up. Active (`created`) runs are naturally limited by WIP; completed ones accumulate forever.
+const COMPLETED_WINDOW_DAYS = 30
+
 // pack stage taskType → past-tense verb for the per-task detail line.
 const PACK_VERB: Record<string, string> = {
   packer_code_all_pouches: 'batch-coded',
@@ -95,9 +99,17 @@ function taskDetail(
 }
 
 export async function buildTracerRows(orgId: string, now: Date = new Date()): Promise<TracerSO[]> {
-  // Active runs + completed history — enough to trace an order end-to-end. Review/discarded/expired
-  // drafts have no live production worth tracing.
-  const sos = await PoDraft.find({ orgId, status: { $in: ['created', 'completed'] } })
+  // Active runs + RECENT completed history — enough to trace an order end-to-end without the picker
+  // growing forever. Review/discarded/expired drafts have no live production worth tracing; completed
+  // runs are kept only if dispatched within the last COMPLETED_WINDOW_DAYS (older history drops off).
+  const completedCutoff = new Date(now.getTime() - COMPLETED_WINDOW_DAYS * 86_400_000)
+  const sos = await PoDraft.find({
+    orgId,
+    $or: [
+      { status: 'created' },
+      { status: 'completed', dispatchTargetDate: { $gte: completedCutoff } },
+    ],
+  })
 
   // One pass to collect every job across every SO, so the per-task aggregations are 3 batched queries
   // (PackTally / MillRun / SubLot) rather than N×jobs round-trips.
