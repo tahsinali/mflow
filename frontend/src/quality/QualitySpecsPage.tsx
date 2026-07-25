@@ -37,16 +37,19 @@ export default function QualitySpecsPage() {
       apiGet<any[]>('/product-config').catch(() => []),
       apiGet<{ items: { _id: string; name: string; category: string }[] }>('/raw-materials?category=grain').catch(() => ({ items: [] })),
     ]).then(([configs, raws]) => {
-      const list: Subject[] = [
-        ...(raws.items ?? []).map(m => ({
-          ref: String(m._id), label: `${m.name} — grain`,
-          stage: 'grain_inspection' as const, subjectType: 'raw_material' as const,
-        })),
-        ...(Array.isArray(configs) ? configs : []).map((c: any) => ({
-          ref: String(c.productKey), label: `${c.productKey} — product`,
-          stage: 'intermediate_goods' as const, subjectType: 'product' as const,
-        })),
-      ]
+      // Two disjoint kinds of subject: grains (grain_inspection, ~14 checks) and flour products
+      // (intermediate_goods, 3 checks). They live in one <select> but under separate <optgroup>s so a
+      // 3-row product sheet never reads as an incomplete grain sheet. Labels carry no "— grain/product"
+      // suffix — the optgroup already says which is which. Each group sorted for scanning.
+      const grains: Subject[] = (raws.items ?? []).map(m => ({
+        ref: String(m._id), label: m.name,
+        stage: 'grain_inspection' as const, subjectType: 'raw_material' as const,
+      })).sort((a, b) => a.label.localeCompare(b.label))
+      const products: Subject[] = (Array.isArray(configs) ? configs : []).map((c: any) => ({
+        ref: String(c.productKey), label: String(c.productKey),
+        stage: 'intermediate_goods' as const, subjectType: 'product' as const,
+      })).sort((a, b) => a.label.localeCompare(b.label))
+      const list: Subject[] = [...grains, ...products]
       setSubjects(list)
       if (list.length) setSubjectRef(list[0].ref)
     })
@@ -72,6 +75,12 @@ export default function QualitySpecsPage() {
   const rows = useMemo(
     () => (subject ? params.filter(p => p.stages.includes(subject.stage)) : []),
     [params, subject])
+
+  // Check counts per stage — shown in the optgroup labels so the 14-vs-3 split reads as intentional.
+  const grainParamCount = useMemo(() => params.filter(p => p.stages.includes('grain_inspection')).length, [params])
+  const intParamCount = useMemo(() => params.filter(p => p.stages.includes('intermediate_goods')).length, [params])
+  const grainSubjects = useMemo(() => subjects.filter(s => s.subjectType === 'raw_material'), [subjects])
+  const productSubjects = useMemo(() => subjects.filter(s => s.subjectType === 'product'), [subjects])
 
   const needsReviewCount = rows.filter(p => specs[p.key]?.needsReview).length
 
@@ -130,12 +139,28 @@ export default function QualitySpecsPage() {
       {msg && <p className="text-xs text-green-700">{msg}</p>}
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <label className="block text-xs text-gray-600">Product / material
+        <label className="block text-xs text-gray-600">Grain / product
           <select value={subjectRef} onChange={e => setSubjectRef(e.target.value)}
             className="mt-1 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm bg-white">
-            {subjects.map(s => <option key={s.ref} value={s.ref}>{s.label}</option>)}
+            {grainSubjects.length > 0 && (
+              <optgroup label={`Grains — inward inspection${grainParamCount ? ` · ${grainParamCount} checks` : ''}`}>
+                {grainSubjects.map(s => <option key={s.ref} value={s.ref}>{s.label}</option>)}
+              </optgroup>
+            )}
+            {productSubjects.length > 0 && (
+              <optgroup label={`Products — intermediate goods${intParamCount ? ` · ${intParamCount} checks` : ''}`}>
+                {productSubjects.map(s => <option key={s.ref} value={s.ref}>{s.label}</option>)}
+              </optgroup>
+            )}
           </select>
         </label>
+        {subject && (
+          <p className="text-[11px] text-gray-500 -mt-1">
+            {subject.subjectType === 'raw_material'
+              ? `Grain inward inspection — ${grainParamCount} checks.`
+              : `Flour intermediate-goods check — ${intParamCount} checks (moisture, ash, gluten).`}
+          </p>
+        )}
 
         {!!copySources.length && (
           <div className="flex items-end gap-2">
