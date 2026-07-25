@@ -106,7 +106,10 @@ All routes behind `requireAuth` + a `TODO_ROLES` guard. `orgId`/`uid` always fro
 - `assignee=<uid>` → filter (view=all only).
 - `status=<csv>` → filter by one or more statuses.
 - `from` / `to` → **due-date range** filter (from → to).
-- `q` → keyword search over `title` + `notes`.
+- `q` → keyword search over `title` + `notes` **+ assignee name**. Since `assignedTo` is a
+  uid, the server first resolves matching org users by `displayName` (case-insensitive
+  contains) to a uid set, then matches todos whose `title`/`notes` match **or** whose
+  `assignedTo` is in that set.
 - **Default bound:** when no explicit range/status is given, return all open items
   (`not_started` + `in_progress`) plus items completed within the **last 30 days**. Older
   completed items appear only when the range is widened. Result set is server-capped
@@ -154,8 +157,8 @@ New `frontend/src/todos/` module. Cards grouped under status headers
 a left colour-bar + pill for **priority**, an **overdue** (red) or due-soon (amber) badge, an
 **assignee** chip (or italic *Unassigned* on the shared board), and a notes preview.
 
-**Filter bar:** keyword search (title + notes), assignee (All To-Dos only), status,
-due-date **from → to** range.
+**Filter bar:** keyword search (title + notes + assignee name), assignee (All To-Dos only),
+status, due-date **from → to** range.
 
 **Tapping a card → overlay bottom-sheet** (not inline expand). Inline expansion would reflow
 every card below it, violating the floor-UI-stability rule (cards must not jump). The sheet
