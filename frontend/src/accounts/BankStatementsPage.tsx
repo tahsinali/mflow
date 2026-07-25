@@ -620,8 +620,8 @@ function MonthView({ month, onMonthChange, refreshKey, onAccounts, incomeCats, e
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <CategoryTotals title="Money in" tone="green" data={agg.byCategory.in} sum={agg.inSum} />
-            <CategoryTotals title="Money out" tone="red" data={agg.byCategory.out} sum={agg.outSum} />
+            <CategoryTotals title="Money in" tone="green" data={agg.byCategory.in} sum={agg.inSum} untagged={agg.untagged.in} />
+            <CategoryTotals title="Money out" tone="red" data={agg.byCategory.out} sum={agg.outSum} untagged={agg.untagged.out} />
           </div>
 
           <div className={`rounded-lg p-3 flex items-center justify-between ${agg.match ? 'bg-emerald-50' : 'bg-amber-50'}`}>
@@ -724,8 +724,9 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
   )
 }
 
-function CategoryTotals({ title, tone, data, sum }: {
+function CategoryTotals({ title, tone, data, sum, untagged }: {
   title: string; tone: 'green' | 'red'; data: Record<string, { label: string; amount: number }>; sum: number
+  untagged: { count: number; amount: number }
 }) {
   const rows = Object.values(data).sort((a, b) => b.amount - a.amount)
   return (
@@ -734,8 +735,8 @@ function CategoryTotals({ title, tone, data, sum }: {
         <span>{title}</span>
         <span className={`tabular-nums ${tone === 'green' ? 'text-green-700' : 'text-red-700'}`}>{rupees(sum)}</span>
       </div>
-      {rows.length === 0 ? (
-        <p className="text-xs text-gray-400">No tagged lines.</p>
+      {rows.length === 0 && untagged.count === 0 ? (
+        <p className="text-xs text-gray-400">No lines.</p>
       ) : (
         <div className="space-y-1">
           {rows.map((r, i) => (
@@ -744,6 +745,14 @@ function CategoryTotals({ title, tone, data, sum }: {
               <span className="tabular-nums">{rupees(r.amount)}</span>
             </div>
           ))}
+          {/* Untagged remainder — makes the section reconcile (categories + untagged = total) and
+              flags money that still needs a category. Expand the account below to tag those rows. */}
+          {untagged.count > 0 && (
+            <div className="flex justify-between text-xs text-amber-700 border-t border-amber-100 pt-1 mt-1">
+              <span className="truncate">⚠ Untagged · {untagged.count} line{untagged.count === 1 ? '' : 's'}</span>
+              <span className="tabular-nums">{rupees(untagged.amount)}</span>
+            </div>
+          )}
         </div>
       )}
     </div>

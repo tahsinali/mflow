@@ -7,6 +7,11 @@ export async function computeMonthAggregate(orgId: string, month: string) {
   const stmts = await BankStatement.find({ orgId, month, status: 'committed' }).lean() as any[]
   let inSum = 0, outSum = 0, closingSum = 0
   const byCategory: { in: Record<string, { label: string; amount: number }>; out: Record<string, { label: string; amount: number }> } = { in: {}, out: {} }
+  // Untagged remainder per direction (non-transfer lines with no categoryKey). Surfaced as its own
+  // row so the summary reconciles — listed categories + untagged = section total — instead of untagged
+  // money silently hiding inside the total. (Orphan-key rows still show under their stale label here;
+  // the editable grid treats those as untagged for re-tagging — see LineGridEditor.)
+  const untagged = { in: { count: 0, amount: 0 }, out: { count: 0, amount: 0 } }
   // Include the statement id + row count so the month view can expand an account and fetch its
   // committed transaction rows on demand (GET /bank-statements/:id) — the rows aren't inlined here
   // because a busy month runs to hundreds per account.
@@ -21,6 +26,9 @@ export async function computeMonthAggregate(orgId: string, month: string) {
         const side = byCategory[l.direction as 'in' | 'out']
         const cur = side[l.categoryKey] ?? { label: l.categoryLabel ?? l.categoryKey, amount: 0 }
         cur.amount = r2(cur.amount + amt); side[l.categoryKey] = cur
+      } else {
+        const u = untagged[l.direction as 'in' | 'out']
+        u.count += 1; u.amount = r2(u.amount + amt)
       }
     }
   }
@@ -36,5 +44,5 @@ export async function computeMonthAggregate(orgId: string, month: string) {
   const mflowNet = r2(arIn - apOut)
   const delta = r2(bankNet - mflowNet)
   const match = Math.abs(delta) <= Math.max(0.05 * Math.abs(bankNet), 1000)
-  return { month, accounts, byCategory, inSum: r2(inSum), outSum: r2(outSum), bankNet, mflowNet, delta, match, closingSum: r2(closingSum) }
+  return { month, accounts, byCategory, untagged, inSum: r2(inSum), outSum: r2(outSum), bankNet, mflowNet, delta, match, closingSum: r2(closingSum) }
 }

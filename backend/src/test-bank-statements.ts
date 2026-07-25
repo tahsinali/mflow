@@ -220,6 +220,21 @@ test('PATCH /:id/lines retags a committed statement + re-derives totals (edit-af
   expect(s.body.statement.totalsByCategory.out.rent).toBe(300)
 })
 
+test('month aggregate surfaces the untagged remainder per direction (reconciles the section total)', async () => {
+  await commitStmt('IDFC', 0, 700, [
+    { direction: 'out', amount: 500, categoryKey: 'rent', categoryLabel: 'Rent', isTransfer: false },
+    { direction: 'out', amount: 200, categoryKey: null, categoryLabel: null, isTransfer: false },  // untagged out
+    { direction: 'in', amount: 900, categoryKey: null, categoryLabel: null, isTransfer: false },   // untagged in
+  ])
+  const g = await acc().get('/api/bank-statements?month=2026-07')
+  expect(g.status).toBe(200)
+  expect(g.body.untagged.out).toMatchObject({ count: 1, amount: 200 })
+  expect(g.body.untagged.in).toMatchObject({ count: 1, amount: 900 })
+  // listed categories + untagged must equal the section total.
+  const outCats = Object.values(g.body.byCategory.out).reduce((s: number, c: any) => s + c.amount, 0)
+  expect(outCats + g.body.untagged.out.amount).toBe(g.body.outSum)
+})
+
 test('month aggregate exposes account id + lineCount; GET /:id returns the committed rows', async () => {
   await commitStmt('AXIS', 0, 5000, [
     { direction: 'in', amount: 5000, categoryKey: 'client_receipts', categoryLabel: 'Client receipts', isTransfer: false },

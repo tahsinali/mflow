@@ -15,6 +15,7 @@ export interface MonthAggregate {
   month: string
   accounts: { id: string; accountLabel: string; openingBalance: number; closingBalance: number; lineCount: number }[]
   byCategory: { in: Record<string, { label: string; amount: number }>; out: Record<string, { label: string; amount: number }> }
+  untagged: { in: { count: number; amount: number }; out: { count: number; amount: number } }
   inSum: number; outSum: number; bankNet: number; mflowNet: number; delta: number; match: boolean; closingSum: number
 }
 
