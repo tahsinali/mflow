@@ -163,13 +163,14 @@ const fmtStamp = (d: Date) =>
 const fmtUpdated = (d: Date) =>
   d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })
 
-// The initial payload already carries a rolling last-24h window, so the '24h' preset renders it
-// without a round-trip; any other choice fetches /daily-review/throughput for that [from, to).
+// The initial payload carries a rolling last-24h window (the '24h' preset renders it without a
+// round-trip); the view defaults to the IST calendar day ("Today"), which is fetched on mount.
+// Any other choice fetches /daily-review/throughput for that [from, to).
 function ThroughputSection({ initialTiles }: { initialTiles: ThroughputTile[] }) {
   const [tiles, setTiles] = useState<ThroughputTile[]>(initialTiles)
-  const [rangeKey, setRangeKey] = useState('24h')
-  const [rangeLabel, setRangeLabel] = useState('last 24 hours')
-  const [loading, setLoading] = useState(false)
+  const [rangeKey, setRangeKey] = useState('today')
+  const [rangeLabel, setRangeLabel] = useState('today')
+  const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [showCustom, setShowCustom] = useState(false)
   const [from, setFrom] = useState(() => toLocalInput(new Date(Date.now() - 24 * 3600_000)))
@@ -183,6 +184,13 @@ function ThroughputSection({ initialTiles }: { initialTiles: ThroughputTile[] })
     } catch { setErr("Couldn't load that range.") }
     finally { setLoading(false) }
   }
+
+  // Default the throughput view to today (IST calendar day), not the rolling-24h initial payload.
+  useEffect(() => {
+    const now = new Date()
+    load(istMidnight(now), now, 'today', 'today')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const pickPreset = (p: typeof PRESETS[number]) => {
     setShowCustom(false)
