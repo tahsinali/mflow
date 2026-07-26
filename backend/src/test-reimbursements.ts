@@ -4,12 +4,14 @@ import ReimbursementClaim from './models/ReimbursementClaim'
 import AccountEntry from './models/AccountEntry'
 import { as, expectDenied, makeOrg } from './test/http'
 
-// Reimbursements: staff-submit + plant-manager approval flow with rework, receipt policy, self-scoped
-// reads, and one AP payable per approved claim.
+// Reimbursements: oversight-staff-submit + plant-manager approval flow with rework, receipt policy,
+// self-scoped reads, and one AP payable per approved claim. Claiming is limited to managers,
+// supervisors, and accounting — floor workers are denied (see the last test).
 
 let orgId: string
-const alice = () => as({ uid: 'alice', roles: ['miller'], orgId, displayName: 'Alice' })
-const bob = () => as({ uid: 'bob', roles: ['packer'], orgId, displayName: 'Bob' })
+const alice = () => as({ uid: 'alice', roles: ['supervisor'], orgId, displayName: 'Alice' })       // claimant
+const bob = () => as({ uid: 'bob', roles: ['inventory_manager'], orgId, displayName: 'Bob' })       // another claimant
+const worker = () => as({ uid: 'worker', roles: ['packer'], orgId, displayName: 'Floor' })          // floor — no access
 const pm = () => as({ uid: 'pm', roles: ['plant_manager'], orgId, displayName: 'Boss' })
 
 beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
@@ -128,6 +130,12 @@ test('only plant_manager can approve / send-back / reject / mark-paid or see the
   expectDenied(await bob().post(`/api/reimbursements/${id}/reject`).send({ reason: 'x' }))
   // pm sees it in the queue.
   expect((await pm().get('/api/reimbursements')).body.claims).toHaveLength(1)
+})
+
+test('floor workers cannot use reimbursements at all', async () => {
+  expectDenied(await worker().get('/api/reimbursements/categories'))
+  expectDenied(await worker().get('/api/reimbursements/mine'))
+  expectDenied(await worker().post('/api/reimbursements').send({ lines: [line()] }))
 })
 
 test('mark-paid requires a valid payout method and an approved claim', async () => {

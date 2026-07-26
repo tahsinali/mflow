@@ -16,6 +16,11 @@ import { notifyReimbursementEvent } from '../services/reimbursementNotify'
 
 const router = Router()
 const pm = (res: Response) => hasRole(res, 'plant_manager')
+// Reimbursements are oversight-staff only — managers, supervisors, and accounting. Floor workers
+// (miller/siever/packer/dispatcher/housekeeping) and the money-blind analyst cannot raise or view
+// claims. Mirrors the nav-link visibility. Approval stays plant_manager-only (`pm`).
+const CLAIM_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant']
+const canClaim = (res: Response) => CLAIM_ROLES.some(r => hasRole(res, r))
 const isPilot = (org: any) => org?.settings?.mode === 'pilot'
 
 // Starter classification set used when an org hasn't configured its own categories yet (avoids a
@@ -94,12 +99,14 @@ function serialize(c: any) {
 
 // ── categories (for the claim form) ──────────────────────────────────────────
 router.get('/categories', requireAuth, async (_req, res) => {
+  if (!canClaim(res)) return res.status(403).json({ error: 'forbidden' })
   const cats = await orgCategories(res.locals.orgId)
   res.json({ categories: cats.filter(c => c.active !== false).map(c => ({ key: c.key, label: c.label })) })
 })
 
 // ── reads ────────────────────────────────────────────────────────────────────
 router.get('/mine', requireAuth, async (_req, res) => {
+  if (!canClaim(res)) return res.status(403).json({ error: 'forbidden' })
   const claims = await ReimbursementClaim.find({ orgId: res.locals.orgId, submittedBy: res.locals.uid })
     .sort({ updatedAt: -1 }).limit(200).lean()
   res.json({ claims: claims.map(serialize) })
@@ -126,6 +133,7 @@ router.get('/:id', requireAuth, async (req, res) => {
 // ── create / edit (owner) ────────────────────────────────────────────────────
 router.post('/', requireAuth, async (req, res) => {
   try {
+    if (!canClaim(res)) return res.status(403).json({ error: 'forbidden' })
     const orgId = res.locals.orgId
     const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
     const configured = (org?.settings?.expenseCategories ?? []) as any[]
@@ -150,6 +158,7 @@ router.post('/', requireAuth, async (req, res) => {
 
 router.patch('/:id', requireAuth, async (req, res) => {
   try {
+    if (!canClaim(res)) return res.status(403).json({ error: 'forbidden' })
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
     const cats = await orgCategories(res.locals.orgId)
     const { lines, total } = buildLines(req.body?.lines, cats, res.locals.uid, false)
@@ -171,6 +180,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
 // ── submit / resubmit (owner) ────────────────────────────────────────────────
 router.post('/:id/submit', requireAuth, async (req, res) => {
   try {
+    if (!canClaim(res)) return res.status(403).json({ error: 'forbidden' })
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
     const claim = await ReimbursementClaim.findOne({
       _id: req.params.id, orgId: res.locals.orgId, submittedBy: res.locals.uid, status: { $in: ['draft', 'needs_info'] },
@@ -201,6 +211,7 @@ router.post('/:id/submit', requireAuth, async (req, res) => {
 
 // ── withdraw (owner) ─────────────────────────────────────────────────────────
 router.post('/:id/withdraw', requireAuth, async (req, res) => {
+  if (!canClaim(res)) return res.status(403).json({ error: 'forbidden' })
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
   const updated = await ReimbursementClaim.findOneAndUpdate(
     { _id: req.params.id, orgId: res.locals.orgId, submittedBy: res.locals.uid, status: { $in: ['draft', 'submitted', 'needs_info'] } },

@@ -47,10 +47,23 @@ const EVENT_LABEL: Record<string, string> = {
   approved: 'Approved', rejected: 'Rejected', paid: 'Paid', withdrawn: 'Withdrawn',
 }
 
+// Oversight staff only — managers, supervisors, and accounting. Mirrors the nav-link visibility and
+// the backend `canClaim` gate; a floor worker reaching this via a direct link gets a clear message
+// rather than a broken form. plant_manager gets the approval queue; everyone else their own requests.
+const CLAIM_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant']
+
 export default function ReimbursementsPage() {
   const { user } = useAuth()
-  const isPM = (user?.roles ?? []).includes('plant_manager')
-  return isPM ? <ApprovalQueueView /> : <MyRequestsView />
+  const roles = user?.roles ?? []
+  if (!roles.some(r => CLAIM_ROLES.includes(r))) {
+    return (
+      <div className="max-w-lg mx-auto px-4 py-16 text-center text-gray-400">
+        <Receipt className="w-10 h-10 mx-auto mb-3 opacity-40" />
+        <div className="text-sm">Reimbursements aren’t available for your role.</div>
+      </div>
+    )
+  }
+  return roles.includes('plant_manager') ? <ApprovalQueueView /> : <MyRequestsView />
 }
 
 function StatusPill({ status }: { status: Status }) {
