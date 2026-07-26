@@ -10,6 +10,7 @@ import IncomingRibbon from './IncomingRibbon'
 import { groupByVariety, groupCompletedRuns } from './consolidation'
 import MillStatusBar from '../miller/MillStatusBar'
 import MillCheckWatcher from '../miller/MillCheckWatcher'
+import TodoRegions from '../todos/TodoRegions'
 import type { Task as BaseTask, TaskAvailability } from './types'
 
 // Local view extends the shared Task with queue-only sort fields (priority/readyAt).
@@ -283,6 +284,9 @@ export default function TaskQueue() {
 
   return (
     <div>
+      <div className="p-4 pb-0">
+        <TodoRegions />
+      </div>
       <MillStatusBar />
       <MillCheckWatcher />
 
