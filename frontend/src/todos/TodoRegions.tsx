@@ -32,12 +32,10 @@ export default function TodoRegions() {
   const isTodoUser = (user?.roles ?? []).some(r => (TODO_ROLES as string[]).includes(r))
   if (!isTodoUser) return null
 
-  const isManager = (user?.roles ?? []).some(r => r === 'plant_manager' || r === 'ops_manager')
   const assigned = todos.filter(t => t.scope === 'shared' && t.status !== 'completed')
   const personal = todos.filter(t => t.scope === 'personal' && t.status !== 'completed')
-  // The assignee must not delete a task assigned to them — only the creator, or a manager who is not
-  // the assignee (oversight). Mirrors the backend canDelete.
-  const canDelete = (t: Todo) => t.createdBy === user?.uid || (isManager && t.assignedTo !== user?.uid)
+  // Only the creator may delete a to-do. Mirrors the backend canDelete.
+  const canDelete = (t: Todo) => t.createdBy === user?.uid
 
   return (
     <div className="space-y-2">

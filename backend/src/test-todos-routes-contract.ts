@@ -117,17 +117,13 @@ describe('PATCH/DELETE /api/todos/:id — permissions & stamping', () => {
     const t = await Todo.create({ orgId: 'org-a', scope: 'shared', title: 's2', createdBy: 'ops-a' })
     expectDenied(await as(pmA).patch(`/api/todos/${t._id}`).send({ assignedTo: 'mill-x' }), [400])
   })
-  it('shared delete: non-creator non-manager blocked; manager allowed', async () => {
-    const t = await Todo.create({ orgId: 'org-a', scope: 'shared', title: 's3', createdBy: 'ops-a' })
+  it('shared delete: ONLY the creator may delete — not a manager, not the assignee', async () => {
+    const t = await Todo.create({ orgId: 'org-a', scope: 'shared', title: 's3', createdBy: 'ops-a', assignedTo: 'pm-a' })
     const qmA = { roles: ['quality_manager'], orgId: 'org-a', uid: 'qm-a', displayName: 'QM' }
-    expectDenied(await as(qmA).delete(`/api/todos/${t._id}`), [403, 404])
-    expect((await as(pmA).delete(`/api/todos/${t._id}`)).status).toBe(200)  // plant_manager, not the assignee
-  })
-  it('shared delete: the ASSIGNEE cannot delete, even a manager — only the creator (or a non-assignee manager)', async () => {
-    const t = await Todo.create({ orgId: 'org-a', scope: 'shared', title: 's4', createdBy: 'ops-a', assignedTo: 'pm-a' })
-    expectDenied(await as(pmA).delete(`/api/todos/${t._id}`), [403])   // pm-a IS the assignee → blocked
+    expectDenied(await as(qmA).delete(`/api/todos/${t._id}`), [403, 404])   // non-creator
+    expectDenied(await as(pmA).delete(`/api/todos/${t._id}`), [403])        // plant_manager, but not the creator (and is the assignee)
     const opsA = { roles: ['ops_manager'], orgId: 'org-a', uid: 'ops-a', displayName: 'Ops' }
-    expect((await as(opsA).delete(`/api/todos/${t._id}`)).status).toBe(200)  // the creator can
+    expect((await as(opsA).delete(`/api/todos/${t._id}`)).status).toBe(200)  // the creator
   })
 })
 
