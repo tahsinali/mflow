@@ -11,6 +11,16 @@ interface NavDrawerProps {
   onClose: () => void
 }
 
+// Copy the expanded map with every top-level `section:*` key removed (nested
+// group keys kept). Used to enforce single-open accordion behaviour for sections.
+function withoutSections(state: Record<string, boolean>): Record<string, boolean> {
+  const next: Record<string, boolean> = {}
+  for (const [k, v] of Object.entries(state)) {
+    if (!k.startsWith('section:')) next[k] = v
+  }
+  return next
+}
+
 // Slide-out drawer + dimmed overlay. Top-level sections collapse/expand, as do
 // nested material groups. Only entries whose roles intersect the user's roles
 // show. The section (and group) holding the current route auto-expands. Closes
@@ -27,23 +37,36 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
   // section name (as `section:<name>`) or group label -> expanded?
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
-  // Auto-expand the section (and any nested group) holding the active route (never auto-collapses).
+  // Auto-expand the section (and any nested group) holding the active route.
+  // Accordion: opening the active section closes any other open section.
   useEffect(() => {
     for (const { section, entries } of NAV) {
       const sectionKey = `section:${section}`
       for (const entry of entries) {
-        if (isGroup(entry)) {
-          if (entry.children.some(c => c.path === location.pathname)) {
-            setExpanded(prev => ({ ...prev, [sectionKey]: true, [entry.label]: true }))
-          }
-        } else if (entry.path === location.pathname) {
-          setExpanded(prev => (prev[sectionKey] ? prev : { ...prev, [sectionKey]: true }))
+        const match = isGroup(entry)
+          ? entry.children.some(c => c.path === location.pathname)
+          : entry.path === location.pathname
+        if (match) {
+          setExpanded(prev => {
+            const next = withoutSections(prev)
+            next[sectionKey] = true
+            if (isGroup(entry)) next[entry.label] = true
+            return next
+          })
         }
       }
     }
   }, [location.pathname])
 
   const toggle = (label: string) => setExpanded(prev => ({ ...prev, [label]: !prev[label] }))
+  // Accordion toggle for top-level sections: only one open at a time. Clears every
+  // other `section:*` key (nested group state is preserved).
+  const toggleSection = (sectionKey: string) => setExpanded(prev => {
+    const willOpen = !prev[sectionKey]
+    const next = withoutSections(prev)
+    if (willOpen) next[sectionKey] = true
+    return next
+  })
   const go = (path: string) => {
     onClose()
     navigate(path)
@@ -143,7 +166,7 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
             return (
               <div key={section} className="mb-1">
                 <button
-                  onClick={() => toggle(sectionKey)}
+                  onClick={() => toggleSection(sectionKey)}
                   aria-expanded={isOpen}
                   className="flex w-full items-center px-4 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-gray-400 hover:text-gray-600"
                 >
