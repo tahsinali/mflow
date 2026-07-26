@@ -114,6 +114,10 @@ router.post('/', async (req, res) => {
     if (!b.title || (b.scope !== 'personal' && b.scope !== 'shared')) {
       return res.status(400).json({ error: 'todo_create_failed' })
     }
+    const assignedTo = b.scope === 'shared' && typeof b.assignedTo === 'string' ? b.assignedTo : undefined
+    if (assignedTo && !(await validateAssignee(res.locals.orgId, assignedTo))) {
+      return res.status(400).json({ error: 'todo_invalid_assignee' })
+    }
     const doc = await Todo.create({
       orgId: res.locals.orgId,
       createdBy: res.locals.uid,
@@ -122,7 +126,7 @@ router.post('/', async (req, res) => {
       notes: typeof b.notes === 'string' ? b.notes : '',
       priority: ['low', 'medium', 'high'].includes(b.priority) ? b.priority : 'medium',
       dueDate: b.dueDate ? new Date(b.dueDate) : undefined,
-      assignedTo: b.scope === 'shared' && typeof b.assignedTo === 'string' ? b.assignedTo : undefined,
+      assignedTo,
       // status/completedAt/completedBy are NEVER accepted on create.
     })
     if (doc.scope === 'shared' && doc.assignedTo) {

@@ -40,6 +40,21 @@ describe('POST /api/todos — gate + allowlist', () => {
     expect(doc.status).toBe('not_started')   // status not mass-assigned on create
     expect(doc.completedBy).toBeUndefined()
   })
+  it('rejects assigning to a non-TODO_ROLES user on create', async () => {
+    await User.create({ firebaseUid: 'mill-y', orgId: 'org-a', email: 'my@x', displayName: 'Miller Y', roles: ['miller'] })
+    expectDenied(
+      await as(pmA).post('/api/todos').send({ scope: 'shared', title: 'x', assignedTo: 'mill-y' }),
+      [400],
+    )
+  })
+  it('creates a shared todo with a valid TODO_ROLES assignee and persists assignedTo', async () => {
+    await User.create({ firebaseUid: 'qm-y', orgId: 'org-a', email: 'qy@x', displayName: 'QM Y', roles: ['quality_manager'] })
+    const res = await as(pmA).post('/api/todos').send({ scope: 'shared', title: 'valid assignee', assignedTo: 'qm-y' })
+    expect(res.status).toBe(200)
+    expect(res.body.assignedTo).toBe('qm-y')
+    const doc = await Todo.findById(res.body._id).lean() as any
+    expect(doc.assignedTo).toBe('qm-y')
+  })
 })
 
 describe('GET /api/todos — views, isolation, search', () => {
