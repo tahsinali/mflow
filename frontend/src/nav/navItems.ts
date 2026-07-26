@@ -115,7 +115,8 @@ export const NAV: NavSectionDef[] = [
       // sectioned by type inside. A worker sees only the items assigned to them.
       { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
-      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ALL_ROLES },
+      // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
+      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant'] },
       // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter
       // owed-later bills. Accountant is the dedicated books role.
       { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
