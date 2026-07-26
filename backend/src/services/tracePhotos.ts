@@ -30,6 +30,9 @@ export function tracePhotoUrls(t: TraceResult): string[] {
   for (const e of [...t.millEnvironment.inWindow, ...t.millEnvironment.prior]) {
     for (const p of e.photos) urls.push(p.url)
   }
+  for (const e of [...t.incidents.during, ...t.incidents.prior]) {
+    for (const p of e.photos) urls.push(p.url)
+  }
   for (const s of t.timeline as any[]) {
     const raw = s?.completionData?.inspectionPhotos
     if (Array.isArray(raw)) for (const p of raw) {

@@ -173,22 +173,35 @@ export function streamTracePdf(
     doc.fillColor(INK)
   })
 
-  // ── Flags ──
+  // ── Flags (split Open / Resolved so an auditor sees what's still outstanding) ──
   const flagCount = t.flags.system.length + t.flags.stockVariety.length
   header(doc, `Flags & Alerts (${flagCount})`, L, W, R)
   if (!flagCount) note(doc, 'No flags raised against this batch.', L, W)
-  t.flags.system.forEach((f: any) => {
+  const isResolved = (f: any) => f.status === 'resolved'
+  const sysRow = (f: any) => {
     ensure(doc, 12)
     doc.fontSize(8).font('Helvetica').fillColor('#374151')
       .text(`[${pretty(f.type)} · ${D(f.severity)} · ${pretty(f.status)}] ${D(f.message)} · ${dt(f.createdAt)}`, L, doc.y, { width: W })
     doc.fillColor(INK)
-  })
-  t.flags.stockVariety.forEach((f: any) => {
+  }
+  const stkRow = (f: any) => {
     ensure(doc, 12)
     doc.fontSize(8).font('Helvetica').fillColor(MUTED)
       .text(`(variety-level) ${D(f.grainVariety)} declared empty by ${D(f.declaredByName)} · ${pretty(f.status)} · ${dt(f.createdAt)}`, L, doc.y, { width: W })
     doc.fillColor(INK)
-  })
+  }
+  const sysOpen = t.flags.system.filter((f: any) => !isResolved(f))
+  const sysDone = t.flags.system.filter(isResolved)
+  const stkOpen = t.flags.stockVariety.filter((f: any) => !isResolved(f))
+  const stkDone = t.flags.stockVariety.filter(isResolved)
+  if (sysOpen.length + stkOpen.length) {
+    flagGroup(doc, `Open (${sysOpen.length + stkOpen.length})`, L, W)
+    sysOpen.forEach(sysRow); stkOpen.forEach(stkRow)
+  }
+  if (sysDone.length + stkDone.length) {
+    flagGroup(doc, `Resolved (${sysDone.length + stkDone.length})`, L, W)
+    sysDone.forEach(sysRow); stkDone.forEach(stkRow)
+  }
 
   // ── Dispatch ──
   header(doc, 'Dispatch', L, W, R)
@@ -207,6 +220,7 @@ export function streamTracePdf(
   // ── Quality Control Records (dedicated page) ────────────────────────────────────
   qcRecordsPage(doc, t, L, W, R, photos)
   millEnvironmentPage(doc, t, L, W, R, photos)
+  incidentsPage(doc, t, L, W, R, photos)
   externalLabPage(doc, t, L, W, R)
 
   doc.moveDown(1).fontSize(7).font('Helvetica-Oblique').fillColor(MUTED)
@@ -380,6 +394,73 @@ function complianceCard(
   }, L, W, R)
   photoGrid(doc, e.photos.map((p: { url: string }) => ({ url: p.url, tag: 'other' })), photos, L, W,
     isPrior ? 'Photos (prior to production)' : 'Photos', false)
+}
+
+// ── facility incidents ──────────────────────────────────────────────────────────────────────────
+// Reactive tickets (broken machine, spill, pest sighting) overlapping the production window, plus a
+// 24h look-back for issues that led into the run. Sibling of the mill-environment page: that reports
+// scheduled upkeep, this reports the unplanned. Money is deliberately absent (plant_manager-only).
+const INCIDENT_TYPE_HEADINGS: Record<string, string> = {
+  maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest',
+}
+const INCIDENT_STATUS_LABEL: Record<string, string> = {
+  reported: 'REPORTED', assigned: 'ASSIGNED', awaiting_review: 'AWAITING REVIEW',
+  rework: 'REWORK', approved: 'RESOLVED', rejected: 'REJECTED', dismissed: 'DISMISSED',
+}
+const incidentStatusColor = (s: string): string =>
+  s === 'approved' ? GREEN : s === 'rejected' ? RED : s === 'dismissed' ? MUTED : BLUE
+
+function incidentsPage(
+  doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: number, R: number, photos: PhotoBytes,
+): void {
+  const inc = t.incidents
+  if (!inc) return
+  if (doc.y > doc.page.margins.top + 60) doc.addPage()
+  doc.roundedRect(L, doc.y, W, 26, 4).fill(TEAL)
+  doc.fillColor('#fff').font('Helvetica-Bold').fontSize(13)
+    .text('Facility Incidents Around Production', L + 10, doc.y + 7, { width: W - 20 })
+  doc.fillColor(INK).font('Helvetica')
+  doc.y += 34
+
+  if (!inc.window) {
+    note(doc, 'Production window not available — this job has no started tasks.', L, W)
+    return
+  }
+  doc.font('Helvetica').fontSize(8).fillColor(MUTED)
+  doc.text(`Production window: ${dt(inc.window.from)} → ${dt(inc.window.to)}  (incidents within, plus up to 24h before)`,
+    L, doc.y, { width: W })
+  doc.fillColor(INK)
+  doc.y += 14
+
+  if (!inc.during.length && !inc.prior.length) {
+    note(doc, 'No facility incidents recorded in or just before this production window.', L, W)
+    return
+  }
+  inc.prior.forEach(e => incidentCard(doc, e, L, W, R, photos))
+  inc.during.forEach(e => incidentCard(doc, e, L, W, R, photos))
+}
+
+function incidentCard(
+  doc: PDFKit.PDFDocument, e: any, L: number, W: number, R: number, photos: PhotoBytes,
+): void {
+  const heading = INCIDENT_TYPE_HEADINGS[e.type] ?? pretty(e.type)
+  const title = e.location ? `${heading} — ${e.location}` : heading
+  const when = e.prior
+    ? `Reported ${dt(e.reportedAt)} — ${e.gapLabel ?? ''} before production started`
+    : `Reported ${dt(e.reportedAt)}`
+  qcCard(doc, {
+    title: e.urgency === 'stop_work' ? `${title}  ·  STOP WORK` : title,
+    status: { text: INCIDENT_STATUS_LABEL[e.status] ?? pretty(e.status).toUpperCase(), color: incidentStatusColor(e.status) },
+    lines: [
+      when,
+      ...(e.reportedByName ? [`By ${e.reportedByName}`] : []),
+      ...(e.resolvedAt ? [`Closed ${dt(e.resolvedAt)}`] : []),
+      ...(e.notes ? [e.notes] : []),
+      ...(e.outcomeReason ? [`Outcome: ${e.outcomeReason}`] : []),
+    ],
+    readings: [],
+  }, L, W, R)
+  photoGrid(doc, (e.photos ?? []).map((p: { url: string }) => ({ url: p.url, tag: 'other' })), photos, L, W, 'Photos', false)
 }
 
 // ── evidence photos ───────────────────────────────────────────────────────────────────────────────
@@ -558,6 +639,14 @@ function bullet(doc: PDFKit.PDFDocument, main: string, sub: string, L: number, W
   doc.fontSize(8.5).font('Helvetica-Bold').fillColor(INK).text(main, L + 4, doc.y, { width: W - 4 })
   if (sub) doc.fontSize(7.5).font('Helvetica').fillColor(MUTED).text(sub, L + 4, doc.y, { width: W - 4 })
   doc.fillColor(INK).font('Helvetica').moveDown(0.2)
+}
+// A small bold subgroup label inside a slate-bar section (e.g. Flags → Open / Resolved).
+function flagGroup(doc: PDFKit.PDFDocument, label: string, L: number, W: number): void {
+  ensure(doc, 16)
+  doc.moveDown(0.2)
+  doc.fontSize(8.5).font('Helvetica-Bold').fillColor(SLATE).text(label, L, doc.y, { width: W })
+  doc.fillColor(INK).font('Helvetica')
+  doc.y += 2
 }
 function note(doc: PDFKit.PDFDocument, text: string, L: number, W: number): void {
   ensure(doc, 14)

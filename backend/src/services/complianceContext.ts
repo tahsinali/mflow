@@ -35,7 +35,7 @@ export interface ComplianceEntry {
   gapLabel?: string
 }
 
-function humanGap(ms: number): string {
+export function humanGap(ms: number): string {
   const mins = Math.max(0, Math.round(ms / 60_000))
   if (mins < 90) return `${mins} minute${mins === 1 ? '' : 's'}`
   const hours = Math.round(mins / 60)

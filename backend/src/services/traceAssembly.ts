@@ -11,6 +11,7 @@ import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import SystemFlag from '../models/SystemFlag'
 import { millEnvironmentForJob, type MillEnvironment } from './complianceContext'
+import { incidentsForJob, type IncidentContext } from './incidentContext'
 import { labCoverageForBatch, type LabCoverage } from './externalLabTests'
 import StockFlag from '../models/StockFlag'
 import Organization from '../models/Organization'
@@ -59,6 +60,8 @@ export interface TraceResult {
   flourDrawnBy: TraceFlourDrawnBy[]
   /** State of the mill during production — compliance activity overlapping the job's task window. */
   millEnvironment: MillEnvironment
+  /** Unplanned facility incidents overlapping (or just before) the job's production window. */
+  incidents: IncidentContext
   /** Independent lab report(s) covering this batch's product at the time it was produced. */
   externalLab: LabCoverage
 }
@@ -165,6 +168,8 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   // Mill environment during production. Depends only on the job's own task timestamps, so it is
   // independent of everything above and safe to fetch here.
   const millEnvironment = await millEnvironmentForJob(orgId, String(jobId))
+  // Reactive facility incidents around the production window — same time-only matching as above.
+  const incidents = await incidentsForJob(orgId, String(jobId))
   // Coverage is judged at the moment the batch was produced, so an old batch keeps the certificate
   // that was current when it was made rather than silently losing it as the report ages.
   const externalLab = await labCoverageForBatch(
@@ -189,6 +194,7 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
       subLotId: String(r.subLotId), consumingJobId: String(r.consumingJobId), variety: r.variety, kg: r.kg, reason: r.reason,
     })),
     millEnvironment,
+    incidents,
     externalLab,
   }
 }

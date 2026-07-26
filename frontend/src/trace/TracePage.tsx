@@ -31,6 +31,7 @@ interface Trace {
   flags: { system: any[]; stockVariety: any[] }
   dispatch: any | null
   millEnvironment?: MillEnvironment
+  incidents?: IncidentContext
   externalLab?: LabCoverage
 }
 
@@ -63,8 +64,79 @@ interface MillEnvironment {
   prior: ComplianceEntry[]
 }
 
+interface IncidentEntry {
+  id: string
+  type: 'maintenance' | 'hygiene' | 'pest'
+  status: string
+  urgency: string
+  location: string
+  reportedByName: string
+  reportedAt: string
+  notes: string
+  photos: { url: string }[]
+  resolvedAt: string | null
+  outcomeReason: string
+  prior?: boolean
+  gapLabel?: string
+}
+interface IncidentContext {
+  window: { from: string; to: string } | null
+  during: IncidentEntry[]
+  prior: IncidentEntry[]
+}
+
 const COMPLIANCE_LABEL: Record<string, string> = {
   maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest control',
+}
+
+// Terminal incident states read as resolved; anything mid-lifecycle (reported/assigned/…) is open.
+const INCIDENT_STATUS_CHIP: Record<string, { text: string; cls: string }> = {
+  reported: { text: 'Reported', cls: 'bg-amber-100 text-amber-700' },
+  assigned: { text: 'Assigned', cls: 'bg-blue-100 text-blue-700' },
+  awaiting_review: { text: 'Awaiting review', cls: 'bg-blue-100 text-blue-700' },
+  rework: { text: 'Rework', cls: 'bg-amber-100 text-amber-700' },
+  approved: { text: 'Resolved', cls: 'bg-green-100 text-green-700' },
+  rejected: { text: 'Rejected', cls: 'bg-red-100 text-red-700' },
+  dismissed: { text: 'Dismissed', cls: 'bg-gray-200 text-gray-600' },
+}
+function IncidentRow({ entry }: { entry: IncidentEntry }) {
+  const chip = INCIDENT_STATUS_CHIP[entry.status] ?? { text: pretty(entry.status), cls: 'bg-gray-100 text-gray-600' }
+  return (
+    <div className={`rounded-lg px-2.5 py-2 mb-1.5 last:mb-0 ${
+      entry.prior ? 'border border-dashed border-gray-300 bg-gray-50' : 'border border-gray-200 bg-white'
+    }`}>
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${chip.cls}`}>{chip.text}</span>
+        {entry.urgency === 'stop_work' && (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-red-100 text-red-700">STOP WORK</span>
+        )}
+        <span className="text-sm font-medium text-gray-800">{COMPLIANCE_LABEL[entry.type] ?? pretty(entry.type)}</span>
+        {entry.location && <span className="text-xs text-gray-500">· {entry.location}</span>}
+        {entry.prior && (
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">
+            Prior · {entry.gapLabel ?? ''} before
+          </span>
+        )}
+      </div>
+      <p className="text-[11px] text-gray-500 mt-0.5">
+        Reported {formatDateTime(entry.reportedAt)}{entry.reportedByName ? ` · ${entry.reportedByName}` : ''}
+        {entry.resolvedAt ? ` · closed ${formatDateTime(entry.resolvedAt)}` : ''}
+      </p>
+      {entry.notes && <p className="text-[11px] text-gray-600 mt-0.5">{entry.notes}</p>}
+      {entry.outcomeReason && <p className="text-[11px] text-gray-500 mt-0.5 italic">{entry.outcomeReason}</p>}
+      {!!entry.photos.length && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {entry.photos.map(p => (
+            <a key={p.url} href={p.url} target="_blank" rel="noreferrer">
+              <img src={p.url} alt="" loading="lazy"
+                className="size-22 rounded-lg border border-gray-200 object-cover"
+                onError={ev => { (ev.currentTarget as HTMLImageElement).style.display = 'none' }} />
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 const pretty = (s: unknown) => String(s ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
@@ -390,6 +462,24 @@ export default function TracePage() {
             </Card>
           )}
 
+          {/* Facility incidents around production — reactive tickets (broken machine, spill, pest)
+              matched to the batch by time, with a 24h look-back for issues that led into the run. */}
+          {trace.incidents && (
+            <Card title="Incidents around production"
+              count={trace.incidents.during.length + trace.incidents.prior.length}>
+              {!trace.incidents.window ? (
+                <p className="text-sm text-gray-400">Production window not available — no started tasks.</p>
+              ) : (trace.incidents.during.length + trace.incidents.prior.length) === 0 ? (
+                <p className="text-sm text-gray-400">No facility incidents recorded in or just before this window.</p>
+              ) : (
+                <>
+                  {trace.incidents.prior.map(e => <IncidentRow key={e.id} entry={e} />)}
+                  {trace.incidents.during.map(e => <IncidentRow key={e.id} entry={e} />)}
+                </>
+              )}
+            </Card>
+          )}
+
           {/* Step-by-step timeline */}
           <Card title="Process timeline" count={timeline.length}>
             {timeline.length === 0 && <p className="text-sm text-gray-400">No steps recorded.</p>}
@@ -479,18 +569,45 @@ export default function TracePage() {
             ))}
           </Card>
 
-          {/* Flags & alerts */}
-          <Card title="Flags & alerts" count={trace.flags.system.length + trace.flags.stockVariety.length}>
-            {trace.flags.system.length + trace.flags.stockVariety.length === 0 && <p className="text-sm text-gray-400">No flags raised against this batch.</p>}
-            {trace.flags.system.map((f, i) => (
-              <p key={i} className="text-xs text-gray-700">
+          {/* Flags & alerts — split Open vs Resolved so an auditor sees what's still outstanding at a
+              glance. "Open" is anything not yet resolved (an acknowledged flag is still open). */}
+          {(() => {
+            const isResolved = (f: any) => f.status === 'resolved'
+            const sysOpen = trace.flags.system.filter((f: any) => !isResolved(f))
+            const sysDone = trace.flags.system.filter(isResolved)
+            const stkOpen = trace.flags.stockVariety.filter((f: any) => !isResolved(f))
+            const stkDone = trace.flags.stockVariety.filter(isResolved)
+            const total = trace.flags.system.length + trace.flags.stockVariety.length
+            const openCount = sysOpen.length + stkOpen.length
+            const doneCount = sysDone.length + stkDone.length
+            const sysRow = (f: any, i: number) => (
+              <p key={`s${i}`} className="text-xs text-gray-700">
                 <span className="font-medium">{pretty(f.type)}</span> <span className="text-gray-400">· {f.severity} · {pretty(f.status)}</span> — {f.message} <span className="text-gray-400">· {formatDateTime(f.createdAt)}</span>
               </p>
-            ))}
-            {trace.flags.stockVariety.map((f, i) => (
-              <p key={i} className="text-xs text-gray-400">(variety-level) {f.grainVariety} declared empty by {f.declaredByName || '—'} · {pretty(f.status)} · {formatDateTime(f.createdAt)}</p>
-            ))}
-          </Card>
+            )
+            const stkRow = (f: any, i: number) => (
+              <p key={`k${i}`} className="text-xs text-gray-400">(variety-level) {f.grainVariety} declared empty by {f.declaredByName || '—'} · {pretty(f.status)} · {formatDateTime(f.createdAt)}</p>
+            )
+            return (
+              <Card title="Flags & alerts" count={total}>
+                {total === 0 && <p className="text-sm text-gray-400">No flags raised against this batch.</p>}
+                {openCount > 0 && (
+                  <div className="mb-3 last:mb-0">
+                    <p className="text-[11px] font-semibold text-gray-600 mb-1">Open · {openCount}</p>
+                    {sysOpen.map(sysRow)}
+                    {stkOpen.map(stkRow)}
+                  </div>
+                )}
+                {doneCount > 0 && (
+                  <div className="mb-3 last:mb-0">
+                    <p className="text-[11px] font-semibold text-gray-400 mb-1">Resolved · {doneCount}</p>
+                    {sysDone.map(sysRow)}
+                    {stkDone.map(stkRow)}
+                  </div>
+                )}
+              </Card>
+            )
+          })()}
 
           {/* Dispatch */}
           <Card title="Dispatch">
