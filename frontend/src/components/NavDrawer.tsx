@@ -11,10 +11,10 @@ interface NavDrawerProps {
   onClose: () => void
 }
 
-// Slide-out drawer + dimmed overlay. Sections always render; material groups
-// collapse/expand inline. Only entries whose roles intersect the user's roles
-// show. The group holding the current route auto-expands. Closes on item click
-// and overlay tap.
+// Slide-out drawer + dimmed overlay. Top-level sections collapse/expand, as do
+// nested material groups. Only entries whose roles intersect the user's roles
+// show. The section (and group) holding the current route auto-expands. Closes
+// on item click and overlay tap.
 export default function NavDrawer({ open, onClose }: NavDrawerProps) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
@@ -24,15 +24,20 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
   const roles = user?.roles ?? []
   const canSee = (item: NavItem) => item.roles.some(r => roles.includes(r))
 
-  // group label -> expanded?
+  // section name (as `section:<name>`) or group label -> expanded?
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
-  // Auto-expand whichever group contains the active route (never auto-collapses).
+  // Auto-expand the section (and any nested group) holding the active route (never auto-collapses).
   useEffect(() => {
-    for (const { entries } of NAV) {
+    for (const { section, entries } of NAV) {
+      const sectionKey = `section:${section}`
       for (const entry of entries) {
-        if (isGroup(entry) && entry.children.some(c => c.path === location.pathname)) {
-          setExpanded(prev => (prev[entry.label] ? prev : { ...prev, [entry.label]: true }))
+        if (isGroup(entry)) {
+          if (entry.children.some(c => c.path === location.pathname)) {
+            setExpanded(prev => ({ ...prev, [sectionKey]: true, [entry.label]: true }))
+          }
+        } else if (entry.path === location.pathname) {
+          setExpanded(prev => (prev[sectionKey] ? prev : { ...prev, [sectionKey]: true }))
         }
       }
     }
@@ -132,12 +137,20 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
               })
               .filter(Boolean)
             if (rendered.length === 0) return null
+            const sectionKey = `section:${section}`
+            const isOpen = !!expanded[sectionKey]
+            const Chevron = isOpen ? ChevronDown : ChevronRight
             return (
               <div key={section} className="mb-1">
-                <p className="px-4 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-gray-400">
+                <button
+                  onClick={() => toggle(sectionKey)}
+                  aria-expanded={isOpen}
+                  className="flex w-full items-center px-4 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-gray-400 hover:text-gray-600"
+                >
                   {section}
-                </p>
-                {rendered}
+                  <Chevron className="ml-auto h-3.5 w-3.5 shrink-0" />
+                </button>
+                {isOpen && rendered}
               </div>
             )
           })}

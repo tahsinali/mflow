@@ -1,15 +1,18 @@
 import type { Role } from '../auth/AuthContext'
 
 // Best existing landing page per role for the empty-role-landing redirects.
-// No new dashboards — sensible defaults, trivially changed later. See M1 spec.
+// Sensible defaults, trivially changed later. See M1 spec.
 export const ROLE_LANDING: Record<Role, string> = {
-  plant_manager: '/watchtower',
-  ops_manager: '/watchtower',
+  // Managers + supervisor open on the Daily Review standup. Supervisor can't
+  // actually access it (see DAILY_REVIEW_ROLES) — landingFor bounces them to the
+  // My Tasks fallback, so the rule is "Daily Review if accessible, else My Tasks".
+  plant_manager: '/daily-review',
+  ops_manager: '/daily-review',
+  supervisor: '/daily-review',
   // The books role lives in the money surface — land them on the cash-flow overview.
   accountant: '/accounts',
   analyst: '/tasks',
   quality_manager: '/tasks',
-  supervisor: '/tasks',
   inventory_manager: '/stock',
   miller: '/tasks',
   siever: '/tasks',
@@ -20,6 +23,15 @@ export const ROLE_LANDING: Record<Role, string> = {
 
 export const FALLBACK_LANDING = '/tasks'
 
+// Roles that can actually open the Daily Review dashboard. Keep in sync with the
+// NAV entry + /daily-review route access.
+const DAILY_REVIEW_ROLES: Role[] = ['plant_manager', 'ops_manager', 'analyst']
+
 export function landingFor(role: Role | undefined): string {
-  return (role && ROLE_LANDING[role]) || FALLBACK_LANDING
+  const target = (role && ROLE_LANDING[role]) || FALLBACK_LANDING
+  // Never strand a role on a Daily Review they can't access — fall back to My Tasks.
+  if (target === '/daily-review' && (!role || !DAILY_REVIEW_ROLES.includes(role))) {
+    return FALLBACK_LANDING
+  }
+  return target
 }

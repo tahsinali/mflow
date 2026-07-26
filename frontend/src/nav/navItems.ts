@@ -14,7 +14,6 @@ import {
   Package,
   Layers,
   Settings,
-  ScanSearch,
   Waypoints,
   Activity,
   FlaskConical,
@@ -40,7 +39,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Alarms' | 'Dashboards' | 'My Work' | 'Money' | 'Tools' | 'Quality' | 'Inventory' | 'Setup'
+export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'Money' | 'Tools' | 'Quality' | 'Inventory' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -96,26 +95,18 @@ const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 // section, entries render in this order. Groups nest their children one level deep.
 export const NAV: NavSectionDef[] = [
   {
-    section: 'Alarms',
-    entries: [
-      { label: 'Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
-    ],
-  },
-  {
     section: 'Dashboards',
     entries: [
+      { label: 'Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
       { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
       { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
-      { label: 'Hygiene and Maintenance', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
+      { label: 'Upkeep', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
       // Incident triage + register — managers turn reports into assigned work and track them.
       { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
-      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
       { label: 'Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
-      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
-      { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
     ],
   },
   {
@@ -126,31 +117,38 @@ export const NAV: NavSectionDef[] = [
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
       { label: 'Dispatch', path: '/dispatch/new', icon: Truck, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
-      { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
-      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
+    ],
+  },
+  {
+    section: 'My Warehouse',
+    entries: [
       // One personal upkeep queue (recurring maintenance / hygiene / pest + incidents assigned to me),
       // sectioned by type inside. A worker sees only the items assigned to them.
       { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
+      { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
+      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
     ],
   },
   {
     section: 'Money',
     entries: [
-      { label: 'Upload GRN', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'Upload GRNs', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
       { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant'] },
       // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter
       // owed-later bills. Accountant is the dedicated books role.
       { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
+      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
+      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
     ],
   },
   {
     section: 'Tools',
     entries: [
       { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-      { label: 'Traceability', path: '/trace', icon: ScanSearch, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
-      { label: 'Job History', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
+      { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
       { label: 'Purchase History', path: '/purchasing', icon: ShoppingCart, roles: INV },
       { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: MGRS },
@@ -162,7 +160,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Incoming Inspection', path: '/quality/inspection', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'inventory_manager'] },
       { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
       { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
-      { label: 'Lab Orders', path: '/quality/lab-orders', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
+      { label: 'Lab Test Orders', path: '/quality/lab-orders', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
     ],
   },
   {
@@ -178,15 +176,6 @@ export const NAV: NavSectionDef[] = [
         ],
       },
       {
-        label: 'Packing Materials',
-        icon: Package,
-        children: [
-          { label: 'Stock Levels', path: '/materials', icon: Package, roles: INV },
-          { label: 'Add/Update Stock', path: '/materials/po', icon: PackagePlus, roles: INV },
-          { label: 'Config', path: '/materials/config', icon: Cog, roles: INV_CONFIG },
-        ],
-      },
-      {
         label: 'Intermediate Goods',
         icon: Layers,
         children: [
@@ -194,6 +183,15 @@ export const NAV: NavSectionDef[] = [
           { label: 'Add/Update Stock', path: '/intake/intermediate', icon: PackagePlus, roles: INV_CONFIG },
           { label: 'Config', path: '/intermediate-goods/config', icon: Settings, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager'] },
           { label: 'Intermediate Materials', path: '/intermediate-materials/config', icon: Cog, roles: INV_CONFIG },
+        ],
+      },
+      {
+        label: 'Packing Materials',
+        icon: Package,
+        children: [
+          { label: 'Stock Levels', path: '/materials', icon: Package, roles: INV },
+          { label: 'Add/Update Stock', path: '/materials/po', icon: PackagePlus, roles: INV },
+          { label: 'Config', path: '/materials/config', icon: Cog, roles: INV_CONFIG },
         ],
       },
       {
@@ -220,9 +218,9 @@ export const NAV: NavSectionDef[] = [
     entries: [
       { label: 'Profile', path: '/company', icon: Building2, roles: ['plant_manager'] },
       { label: 'Admin', path: '/admin', icon: Wrench, roles: ['plant_manager'] },
-      { label: 'User & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager'] },
+      { label: 'Users & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager'] },
       { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
-      { label: 'Schedule Setup', path: '/compliance/setup', icon: CalendarClock, roles: COMPLIANCE_MGR },
+      { label: 'Upkeep Schedules', path: '/compliance/setup', icon: CalendarClock, roles: COMPLIANCE_MGR },
       { label: 'Productivity Setup', path: '/watchtower/durations', icon: Gauge, roles: MGRS },
       { label: 'Client Setup', path: '/clients', icon: Contact, roles: MGRS },
       { label: 'Vendor Setup', path: '/vendors', icon: Building2, roles: ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager'] },
