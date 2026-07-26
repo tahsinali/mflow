@@ -19,8 +19,11 @@ export default function AllTodosPage() {
   const [filters, setFilters] = useState<TodoFilters>({})
   const [showCompleted, setShowCompleted] = useState(false)
   const [sheet, setSheet] = useState<{ mode: 'create' | 'edit'; todo?: Todo } | null>(null)
+  // The assignee must not delete a task assigned to them — only the creator, or a manager who is not
+  // the assignee (oversight). Mirrors the backend canDelete.
   const canDeleteShared = (t: Todo) =>
-    t.createdBy === user?.uid || (user?.roles ?? []).some(r => r === 'plant_manager' || r === 'ops_manager')
+    t.createdBy === user?.uid
+    || ((user?.roles ?? []).some(r => r === 'plant_manager' || r === 'ops_manager') && t.assignedTo !== user?.uid)
 
   // Fetched once on mount — used both to label TodoFilterBar's assignee <select> and to
   // hydrate each Todo's assigneeName for TodoCard's "👤 name" chip (the API only returns uids).

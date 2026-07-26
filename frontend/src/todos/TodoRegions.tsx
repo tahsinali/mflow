@@ -1,7 +1,7 @@
 // frontend/src/todos/TodoRegions.tsx
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
-import { listTodos } from './api'
+import { listTodos, getDirectory, type DirectoryUser } from './api'
 import { TODO_ROLES } from './roles'
 import TodoCard from './TodoCard'
 import TodoSheet from './TodoSheet'
@@ -20,16 +20,24 @@ function Separator({ label }: { label: string }) {
 export default function TodoRegions() {
   const { user } = useAuth()
   const [todos, setTodos] = useState<Todo[]>([])
+  const [directory, setDirectory] = useState<DirectoryUser[]>([])
   const [sheet, setSheet] = useState<{ mode: 'create' | 'edit'; todo?: Todo } | null>(null)
   const load = useCallback(() => { listTodos('mine').then(setTodos).catch(() => setTodos([])) }, [])
   useEffect(() => { load() }, [load])
+  // The assignee dropdown in the edit sheet needs the user directory — without it, opening a shared
+  // to-do can't show (and would drop) its current assignee.
+  useEffect(() => { getDirectory().then(setDirectory).catch(() => setDirectory([])) }, [])
+  const nameByUid = useMemo(() => new Map(directory.map(u => [u.uid, u.name])), [directory])
 
   const isTodoUser = (user?.roles ?? []).some(r => (TODO_ROLES as string[]).includes(r))
   if (!isTodoUser) return null
 
+  const isManager = (user?.roles ?? []).some(r => r === 'plant_manager' || r === 'ops_manager')
   const assigned = todos.filter(t => t.scope === 'shared' && t.status !== 'completed')
   const personal = todos.filter(t => t.scope === 'personal' && t.status !== 'completed')
-  const canDelete = (t: Todo) => t.createdBy === user?.uid || (user?.roles ?? []).some(r => r === 'plant_manager' || r === 'ops_manager')
+  // The assignee must not delete a task assigned to them — only the creator, or a manager who is not
+  // the assignee (oversight). Mirrors the backend canDelete.
+  const canDelete = (t: Todo) => t.createdBy === user?.uid || (isManager && t.assignedTo !== user?.uid)
 
   return (
     <div className="space-y-2">
@@ -46,9 +54,10 @@ export default function TodoRegions() {
 
       <Separator label="JOB TASKS" />
 
-      {sheet && <TodoSheet mode={sheet.mode} todo={sheet.todo}
+      {sheet && <TodoSheet mode={sheet.mode}
+        todo={sheet.todo ? { ...sheet.todo, assigneeName: sheet.todo.assigneeName ?? nameByUid.get(sheet.todo.assignedTo ?? '') } : undefined}
         defaultScope={sheet.todo?.scope ?? 'personal'} canDelete={sheet.todo ? canDelete(sheet.todo) : false}
-        onClose={() => setSheet(null)} onSaved={load} />}
+        assignees={directory} onClose={() => setSheet(null)} onSaved={load} />}
     </div>
   )
 }

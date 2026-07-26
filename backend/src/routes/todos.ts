@@ -43,7 +43,12 @@ function canEdit(res: Response, doc: any): boolean {
 
 function canDelete(res: Response, doc: any): boolean {
   if (doc.scope === 'personal') return doc.createdBy === res.locals.uid
-  return doc.createdBy === res.locals.uid || hasRole(res, 'plant_manager') || hasRole(res, 'ops_manager')
+  if (doc.createdBy === res.locals.uid) return true
+  // A manager may delete a shared to-do for oversight — but the ASSIGNEE must NOT delete a task
+  // assigned to them (they complete it; the creator or another manager removes it). So being the
+  // assignee never grants delete on its own, even for a manager.
+  const isManager = hasRole(res, 'plant_manager') || hasRole(res, 'ops_manager')
+  return isManager && String(doc.assignedTo ?? '') !== res.locals.uid
 }
 
 router.get('/', async (req, res) => {

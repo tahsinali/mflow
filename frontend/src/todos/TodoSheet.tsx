@@ -56,7 +56,7 @@ export default function TodoSheet({ mode, todo, defaultScope = 'shared', canDele
               <input className="w-full border rounded p-2 text-sm mt-1" value={title} onChange={e => setTitle(e.target.value)} />
             </div>
             <div>
-              <label className="text-[11px] font-semibold text-slate-500">Notes</label>
+              <label className="text-[11px] font-semibold text-slate-500">Updates</label>
               <textarea className="w-full border rounded p-2 text-sm mt-1" rows={2} value={notes} onChange={e => setNotes(e.target.value)} />
             </div>
             <div>
@@ -94,6 +94,12 @@ export default function TodoSheet({ mode, todo, defaultScope = 'shared', canDele
                 <label className="text-[11px] font-semibold text-slate-500">Assign to <span className="font-normal text-slate-400">(7 oversight roles)</span></label>
                 <select className="w-full border rounded p-2 text-sm mt-1" value={assignedTo} onChange={e => setAssignedTo(e.target.value)}>
                   <option value="">Unassigned</option>
+                  {/* Always include the CURRENT assignee as an option — even if the directory hasn't
+                      loaded or the person was deactivated — so opening the card keeps the assignment
+                      instead of silently showing (and saving) "Unassigned". */}
+                  {assignedTo && !assignees.some(a => a.uid === assignedTo) && (
+                    <option value={assignedTo}>{todo?.assigneeName || 'Currently assigned'}</option>
+                  )}
                   {assignees.map(a => <option key={a.uid} value={a.uid}>{a.name}</option>)}
                 </select>
               </div>
