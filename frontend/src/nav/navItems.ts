@@ -40,7 +40,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Alarms' | 'My Work' | 'Dashboards' | 'Tools' | 'Quality' | 'Inventory' | 'Setup'
+export type Section = 'Alarms' | 'Dashboards' | 'My Work' | 'Money' | 'Tools' | 'Quality' | 'Inventory' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -102,21 +102,41 @@ export const NAV: NavSectionDef[] = [
     ],
   },
   {
+    section: 'Dashboards',
+    entries: [
+      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
+      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
+      { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
+      { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
+      { label: 'Hygiene and Maintenance', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
+      // Incident triage + register — managers turn reports into assigned work and track them.
+      { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
+      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
+      { label: 'Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
+      { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
+      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
+    ],
+  },
+  {
     section: 'My Work',
     entries: [
-      { label: 'Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      { label: 'Upload Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
       { label: 'Dispatch', path: '/dispatch/new', icon: Truck, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
-      { label: 'Upload GRN', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
-      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
       { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
-      // Incident triage + register — managers turn reports into assigned work and track them.
-      { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
+      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
       // One personal upkeep queue (recurring maintenance / hygiene / pest + incidents assigned to me),
       // sectioned by type inside. A worker sees only the items assigned to them.
       { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
+    ],
+  },
+  {
+    section: 'Money',
+    entries: [
+      { label: 'Upload GRN', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
       { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant'] },
@@ -126,28 +146,13 @@ export const NAV: NavSectionDef[] = [
     ],
   },
   {
-    section: 'Dashboards',
-    entries: [
-      { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
-      { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
-      { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
-      { label: 'Hygiene and Maintenance', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
-      { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
-      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
-      { label: 'Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
-      { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
-      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
-      { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
-    ],
-  },
-  {
     section: 'Tools',
     entries: [
-      { label: 'Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Traceability', path: '/trace', icon: ScanSearch, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       { label: 'Job History', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
-      { label: 'Purchase Order History', path: '/purchasing', icon: ShoppingCart, roles: INV },
+      { label: 'Purchase History', path: '/purchasing', icon: ShoppingCart, roles: INV },
       { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: MGRS },
     ],
   },
