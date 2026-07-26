@@ -72,6 +72,7 @@ import InventoryValuationPage from './inventory/InventoryValuationPage'
 import FlagsPage from './flags/FlagsPage'
 import IntermediateIntakePage from './intake/IntermediateIntakePage'
 import WhiteLabelIntakePage from './intake/WhiteLabelIntakePage'
+import AllTodosPage from './todos/AllTodosPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -92,6 +93,7 @@ export default function App() {
             <Route path="/" element={<RoleRouter />} />
             <Route path="/tasks" element={<TaskQueue />} />
             <Route path="/tasks/all" element={<AllTasksPage />} />
+            <Route path="/todos/all" element={<AllTodosPage />} />
             {/* Empty role landings → redirect to each role's best existing page. */}
             <Route path="/ops" element={<Navigate to="/po/monitor" replace />} />
             <Route path="/quality" element={<QualityDashboardPage />} />
