@@ -437,7 +437,7 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
       </div>
 
       <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium ${busy ? 'opacity-60' : 'cursor-pointer'}`}>
-        {busy ? `Reading… ${elapsed}s` : 'Choose CSV'}
+        {busy ? `Reading… ${elapsed}s` : 'Upload CSV'}
         <input
           type="file" accept=".csv,text/csv" className="hidden" disabled={busy}
           onChange={e => { const f = e.target.files?.[0] ?? null; e.target.value = ''; onFile(f) }}
