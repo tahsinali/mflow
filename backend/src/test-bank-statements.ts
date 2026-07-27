@@ -460,7 +460,7 @@ test('identical re-upload (uncommitted) is served from the parse cache — no se
   expect((parseBankStatement as any).mock.calls).toHaveLength(1)  // still 1 — no re-parse
 })
 
-test('re-upload of an already-committed file is rejected (409) without re-parsing', async () => {
+test('re-upload of an already-committed file reopens from stored data — no re-parse, tags preserved, no duplicate', async () => {
   await Organization.updateOne({ slug: orgId }, {
     $set: {
       'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
@@ -475,14 +475,31 @@ test('re-upload of an already-committed file is rejected (409) without re-parsin
   })
   expect(c.status).toBe(200)
 
-  // Commit deleted the parse cache; the committed statement's fileHash is what catches the dup.
+  // Commit deleted the parse cache; a re-upload rebuilds the parse from the committed statement —
+  // no AI call, tags carried forward, and it does NOT hard-block (re-uploading is legitimate).
   ;(parseBankStatement as any).mockClear?.()
   const dup = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
-  expect(dup.status).toBe(409)
-  expect(dup.body.error).toBe('already_committed')
-  expect(dup.body.month).toBe('2026-07')
-  expect(dup.body.accountLabel).toBe('HDFC')
+  expect(dup.status).toBe(200)
+  expect(dup.body.cached).toBe(true)
   expect((parseBankStatement as any).mock.calls).toHaveLength(0)  // never re-parsed
+  expect(dup.body.lines).toHaveLength(2)
+  // The committed tags are preserved on reopen (not re-derived), so a re-commit won't lose them.
+  const acme = dup.body.lines.find((l: any) => l.counterparty === 'Acme Foods')
+  expect(acme.categoryKey).toBe('client_receipts')
+  const rent = dup.body.lines.find((l: any) => l.counterparty === 'Landlord')
+  expect(rent.categoryKey).toBe('rent')
+  // The parse cache was re-seeded so a subsequent commit still works (tamper-proof amounts).
+  const reseeded = await BankStatementParseCache.findOne({ orgId, fileHash: dup.body.fileHash }).lean() as any
+  expect(reseeded.parsedLines).toHaveLength(2)
+
+  // Re-committing overwrites in place — still exactly one committed doc for this account+month.
+  const c2 = await acc().post('/api/bank-statements/commit').send({
+    fileHash: dup.body.fileHash, month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 466000,
+    lines: dup.body.lines.map((l: any) => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
+  })
+  expect(c2.status).toBe(200)
+  const docs = await BankStatement.find({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any[]
+  expect(docs).toHaveLength(1)
 })
 
 test('GET /accounts returns active declared accounts (inactive excluded); miller 403', async () => {

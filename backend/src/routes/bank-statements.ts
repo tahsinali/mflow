@@ -26,14 +26,6 @@ router.post('/resolve', requireAuth, async (req, res) => {
   }
   const fileHash = pdfHash(dataBase64)
   try {
-    // Dedup #1 — this exact file is ALREADY COMMITTED. Byte-identical bytes → same fileHash. Don't
-    // re-run the AI parse (no token burn) and don't invite a duplicate: send the operator to the
-    // View and Tag section to edit the committed statement instead.
-    const committed = await BankStatement.findOne({ orgId, fileHash }).select('month accountLabel').lean() as any
-    if (committed) {
-      return res.status(409).json({ error: 'already_committed', month: committed.month ?? null, accountLabel: committed.accountLabel ?? null })
-    }
-
     // Load the org's category labels so learned mappings can be shown with their human label.
     // We deliberately do NOT pass the chart to the parser: AI-assigned category guesses are mostly
     // wrong, so the parse only extracts raw rows and we pre-tag EXCLUSIVELY from what the system has
@@ -44,34 +36,56 @@ router.post('/resolve', requireAuth, async (req, res) => {
     const labelByKey = new Map<string, string>()
     for (const c of [...income, ...expense]) labelByKey.set(c.key, c.label)
 
-    // Dedup #2 — an uncommitted parse of this exact file is still cached (within the 7d TTL). Serve it
-    // and SKIP the AI call. Refresh the file link + TTL so the cache tracks this latest upload and
-    // stays alive through the review. Mappings/labels are re-applied fresh below, so a cache hit still
-    // reflects anything the operator has taught since the original parse.
+    // Skip the AI parse (no token burn) whenever we've seen this EXACT file (byte-identical fileHash)
+    // before, from either source — and still let the upload proceed (re-uploading to replace/re-review
+    // a statement is legitimate; we never hard-block it):
+    //   (a) a still-cached uncommitted parse (within the 7d TTL), or
+    //   (b) an already-committed statement → rebuild the parse from its stored rows AND carry its
+    //       existing tags forward, so re-committing overwrites in place without losing tagging.
+    // Only a genuinely-new file falls through to parseBankStatement.
     const cached = await BankStatementParseCache.findOne({ orgId, fileHash }).lean() as any
-    const fromCache = !!cached
-    const parsed = cached
-      ? { month: cached.month, accountLabel: cached.accountLabel, openingBalance: cached.openingBalance, closingBalance: cached.closingBalance, lines: cached.parsedLines ?? [] }
-      : await parseBankStatement(dataBase64, mediaType)
+    const committed = cached ? null : await BankStatement.findOne({ orgId, fileHash })
+      .select('month accountLabel openingBalance closingBalance lines').lean() as any
+    const fromStored = !!(cached || committed)
+    // Tags to preserve by line index when reopening a committed statement (null otherwise → tag from
+    // learned mappings below, same as a fresh parse).
+    let committedTags: (string | null)[] | null = null
+    let parsed: { month: any; accountLabel: any; openingBalance: any; closingBalance: any; lines: any[] }
+    if (cached) {
+      parsed = { month: cached.month, accountLabel: cached.accountLabel, openingBalance: cached.openingBalance, closingBalance: cached.closingBalance, lines: cached.parsedLines ?? [] }
+    } else if (committed) {
+      const cl = (committed.lines ?? []) as any[]
+      parsed = {
+        month: committed.month, accountLabel: committed.accountLabel,
+        openingBalance: committed.openingBalance, closingBalance: committed.closingBalance,
+        lines: cl.map(l => ({ date: l.date ? new Date(l.date).toISOString() : null, description: l.description ?? '', counterparty: l.counterparty ?? null, direction: l.direction, amount: l.amount })),
+      }
+      committedTags = cl.map(l => l.categoryKey ?? null)
+    } else {
+      parsed = await parseBankStatement(dataBase64, mediaType)
+    }
+    // (Re)seed the parse cache so amounts/dates stay tamper-proof for a subsequent commit and the TTL
+    // tracks this latest upload.
     await BankStatementParseCache.updateOne({ orgId, fileHash }, { $set: {
       fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance,
       parsedLines: parsed.lines, createdAt: new Date(),
     } }, { upsert: true })
-    // Pre-apply the tag per line ONLY from a remembered (counterparty, direction) mapping learned
-    // from past human tagging. No AI/source-column auto-tagging — unmatched lines stay untagged for
-    // the human to tag, which in turn teaches new mappings on commit.
+    // Tag each line: a reopened committed statement keeps its OWN reviewed tags; otherwise pre-apply
+    // ONLY a remembered (counterparty, direction) mapping learned from past human tagging. No AI/
+    // source-column auto-tagging — unmatched lines stay untagged for the human to tag.
     const maps = await CounterpartyMapping.find({ orgId }).lean() as any[]
     const byKey = new Map(maps.map(m => [`${m.counterpartyKey}|${m.direction}`, m]))
     const lines = (parsed.lines as any[]).map((l: any, index: number) => {
-      const m = byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)
-      const categoryKey = m?.categoryKey ?? null
-      const categoryLabel = categoryKey ? (labelByKey.get(categoryKey) ?? m?.categoryLabel ?? null) : null
+      const categoryKey = committedTags
+        ? (committedTags[index] ?? null)
+        : (byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)?.categoryKey ?? null)
+      const categoryLabel = categoryKey ? (labelByKey.get(categoryKey) ?? null) : null
       return { index, ...l, categoryKey, categoryLabel }
     })
     res.json({ fileHash, fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance, lines,
-      unrecognizedCategories: [], cached: fromCache })
+      unrecognizedCategories: [], cached: fromStored })
   } catch (err) {
     console.error('[bank-statement resolve]', err)
     res.status(400).json({ error: classifyParseError(err) })
