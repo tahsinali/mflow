@@ -10,6 +10,8 @@ export interface ResolveResult {
   openingBalance: number | null; closingBalance: number | null; lines: ResolvedLine[]
   // Labels the user had tagged locally that don't map to any category in the MFlow chart.
   unrecognizedCategories: string[]
+  // True when this parse was served from the cache (identical re-upload) — no AI call was made.
+  cached?: boolean
 }
 export interface MonthAggregate {
   month: string

@@ -26,6 +26,14 @@ router.post('/resolve', requireAuth, async (req, res) => {
   }
   const fileHash = pdfHash(dataBase64)
   try {
+    // Dedup #1 — this exact file is ALREADY COMMITTED. Byte-identical bytes → same fileHash. Don't
+    // re-run the AI parse (no token burn) and don't invite a duplicate: send the operator to the
+    // View and Tag section to edit the committed statement instead.
+    const committed = await BankStatement.findOne({ orgId, fileHash }).select('month accountLabel').lean() as any
+    if (committed) {
+      return res.status(409).json({ error: 'already_committed', month: committed.month ?? null, accountLabel: committed.accountLabel ?? null })
+    }
+
     // Load the org's category labels so learned mappings can be shown with their human label.
     // We deliberately do NOT pass the chart to the parser: AI-assigned category guesses are mostly
     // wrong, so the parse only extracts raw rows and we pre-tag EXCLUSIVELY from what the system has
@@ -36,7 +44,15 @@ router.post('/resolve', requireAuth, async (req, res) => {
     const labelByKey = new Map<string, string>()
     for (const c of [...income, ...expense]) labelByKey.set(c.key, c.label)
 
-    const parsed = await parseBankStatement(dataBase64, mediaType)
+    // Dedup #2 — an uncommitted parse of this exact file is still cached (within the 7d TTL). Serve it
+    // and SKIP the AI call. Refresh the file link + TTL so the cache tracks this latest upload and
+    // stays alive through the review. Mappings/labels are re-applied fresh below, so a cache hit still
+    // reflects anything the operator has taught since the original parse.
+    const cached = await BankStatementParseCache.findOne({ orgId, fileHash }).lean() as any
+    const fromCache = !!cached
+    const parsed = cached
+      ? { month: cached.month, accountLabel: cached.accountLabel, openingBalance: cached.openingBalance, closingBalance: cached.closingBalance, lines: cached.parsedLines ?? [] }
+      : await parseBankStatement(dataBase64, mediaType)
     await BankStatementParseCache.updateOne({ orgId, fileHash }, { $set: {
       fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance,
@@ -47,7 +63,7 @@ router.post('/resolve', requireAuth, async (req, res) => {
     // the human to tag, which in turn teaches new mappings on commit.
     const maps = await CounterpartyMapping.find({ orgId }).lean() as any[]
     const byKey = new Map(maps.map(m => [`${m.counterpartyKey}|${m.direction}`, m]))
-    const lines = parsed.lines.map((l, index) => {
+    const lines = (parsed.lines as any[]).map((l: any, index: number) => {
       const m = byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)
       const categoryKey = m?.categoryKey ?? null
       const categoryLabel = categoryKey ? (labelByKey.get(categoryKey) ?? m?.categoryLabel ?? null) : null
@@ -55,7 +71,7 @@ router.post('/resolve', requireAuth, async (req, res) => {
     })
     res.json({ fileHash, fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance, lines,
-      unrecognizedCategories: [] })
+      unrecognizedCategories: [], cached: fromCache })
   } catch (err) {
     console.error('[bank-statement resolve]', err)
     res.status(400).json({ error: classifyParseError(err) })

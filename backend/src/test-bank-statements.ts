@@ -400,17 +400,20 @@ test('re-upload of the same declared account overwrites — one doc, no double-c
       'settings.bankAccounts': [{ label: 'Kotak Current', active: true }],
     },
   })
-  const commitOnce = async (labelVariant: string) => {
-    const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  const commitOnce = async (dataBase64: string, labelVariant: string) => {
+    const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64, mediaType: 'text/csv' })
     const c = await acc().post('/api/bank-statements/commit').send({
       fileHash: r.body.fileHash, month: '2026-07', accountLabel: labelVariant, openingBalance: 1000, closingBalance: 466000,
       lines: [{ index: 0, categoryKey: 'client_receipts' }],
     })
     expect(c.status).toBe(200)
   }
-  // Two uploads for the same account, the label typed in different casing each time.
-  await commitOnce('kotak current')
-  await commitOnce('KOTAK CURRENT')
+  // Two NEAR-duplicate uploads for the same account (different bytes → different fileHash, so the
+  // identical-file dedup doesn't apply; the parser mock returns the same month/rows), with the label
+  // typed in different casing each time. This exercises the canonical-label + unique-index overwrite.
+  const A2_CSV = Buffer.from('date,desc,amt\n2026-07-05,NEFT ACME,420000 ').toString('base64')  // trailing space → different hash
+  await commitOnce(A_CSV, 'kotak current')
+  await commitOnce(A2_CSV, 'KOTAK CURRENT')
   // Exactly one committed doc, stored under the canonical declared label.
   const docs = await BankStatement.find({ orgId, month: '2026-07' }).lean() as any[]
   expect(docs).toHaveLength(1)
@@ -436,6 +439,50 @@ test('resolve does NOT auto-tag from the AI — parser called without a category
   const call = (parseBankStatement as any).mock.calls.at(-1)
   expect(call.length).toBe(2)
   expect(call[2]).toBeUndefined()
+})
+
+test('identical re-upload (uncommitted) is served from the parse cache — no second AI call', async () => {
+  await Organization.updateOne({ slug: orgId }, {
+    $set: { 'settings.bankAccounts': [{ label: 'HDFC', active: true }] },
+  })
+  ;(parseBankStatement as any).mockClear?.()
+  const first = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  expect(first.status).toBe(200)
+  expect(first.body.cached).toBe(false)
+  expect((parseBankStatement as any).mock.calls).toHaveLength(1)
+
+  // Same bytes again → cache hit, parser NOT called again, same parsed rows returned.
+  const second = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  expect(second.status).toBe(200)
+  expect(second.body.cached).toBe(true)
+  expect(second.body.fileHash).toBe(first.body.fileHash)
+  expect(second.body.lines).toHaveLength(2)
+  expect((parseBankStatement as any).mock.calls).toHaveLength(1)  // still 1 — no re-parse
+})
+
+test('re-upload of an already-committed file is rejected (409) without re-parsing', async () => {
+  await Organization.updateOne({ slug: orgId }, {
+    $set: {
+      'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
+      'settings.expenseCategories': [{ key: 'rent', label: 'Rent', active: true, isTransfer: false }],
+      'settings.bankAccounts': [{ label: 'HDFC', active: true }],
+    },
+  })
+  const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  const c = await acc().post('/api/bank-statements/commit').send({
+    fileHash: r.body.fileHash, month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 466000,
+    lines: [{ index: 0, categoryKey: 'client_receipts' }, { index: 1, categoryKey: 'rent' }],
+  })
+  expect(c.status).toBe(200)
+
+  // Commit deleted the parse cache; the committed statement's fileHash is what catches the dup.
+  ;(parseBankStatement as any).mockClear?.()
+  const dup = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  expect(dup.status).toBe(409)
+  expect(dup.body.error).toBe('already_committed')
+  expect(dup.body.month).toBe('2026-07')
+  expect(dup.body.accountLabel).toBe('HDFC')
+  expect((parseBankStatement as any).mock.calls).toHaveLength(0)  // never re-parsed
 })
 
 test('GET /accounts returns active declared accounts (inactive excluded); miller 403', async () => {

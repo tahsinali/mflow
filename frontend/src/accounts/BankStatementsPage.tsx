@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { apiGetBlob, apiErrorMessage } from '../api/client'
+import { apiGetBlob, apiErrorMessage, apiErrorCode } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
@@ -371,7 +371,15 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
       setDetectedLabel(r.accountLabel ?? '')
       setLines(r.lines)
     } catch (e) {
-      setErr(apiErrorMessage(e))
+      // Identical file that's already committed — name the month/account it lives under so the
+      // operator knows exactly where to edit it, instead of a generic error.
+      if (apiErrorCode(e) === 'already_committed') {
+        let where = ''
+        try { const p = JSON.parse((e as Error).message); if (p?.month || p?.accountLabel) where = ` (${[p.accountLabel, p.month].filter(Boolean).join(' · ')})` } catch { /* noop */ }
+        setErr(`This exact statement is already uploaded${where}. Find it in “View and Tag Records” below to edit it — no re-upload needed.`)
+      } else {
+        setErr(apiErrorMessage(e))
+      }
     } finally {
       setBusy(false)
     }
@@ -459,6 +467,11 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
 
       {resolved && (
         <div className="space-y-3 pt-3 border-t border-gray-100">
+          {resolved.cached && (
+            <p className="text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-1.5">
+              Recognised this file from a recent upload — reused the saved parse, so no AI re-read (and no cost).
+            </p>
+          )}
           <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
             <div>
               <span className="text-gray-500">Rows parsed</span>
