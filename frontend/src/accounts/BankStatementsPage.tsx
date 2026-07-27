@@ -96,8 +96,6 @@ export default function BankStatementsPage() {
 
       <UploadReview
         orgId={orgId}
-        expenseCats={expenseCats}
-        incomeCats={incomeCats}
         declaredAccounts={declaredAccounts}
         onCommitted={(month) => {
           setViewMonth(month)
@@ -293,8 +291,8 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   )
 }
 
-function UploadReview({ orgId, expenseCats, incomeCats, declaredAccounts, onCommitted }: {
-  orgId: string; expenseCats: Category[]; incomeCats: Category[]; declaredAccounts: string[]
+function UploadReview({ orgId, declaredAccounts, onCommitted }: {
+  orgId: string; declaredAccounts: string[]
   onCommitted: (month: string, accountLabel: string) => void
 }) {
   // Restore an in-progress upload (parsed lines + taggings) after a refresh so the expensive Claude
@@ -365,12 +363,12 @@ function UploadReview({ orgId, expenseCats, incomeCats, declaredAccounts, onComm
       ])
       const r = await resolveStatement(dataBase64, f.type || 'text/csv', fileUrl)
       setResolved(r)
-      setMonth(r.month ?? '')
-      // Pre-select the declared account only if the parsed name matches one (case-insensitive);
-      // otherwise leave it unchosen so the user picks deliberately.
-      const detected = r.accountLabel ?? ''
-      setDetectedLabel(detected)
-      setAccountLabel(declaredAccounts.find(a => a.toLowerCase() === detected.toLowerCase()) ?? '')
+      // Fill the month from the parse only if the operator hasn't already chosen one above.
+      if (r.month) setMonth(prev => prev || r.month!)
+      // Show the account name read off the statement only as a hint — we deliberately do NOT
+      // auto-select it. The operator must pick the declared account by hand so the CSV lands in
+      // the right bank account (a wrong auto-match caused same-month double-counting before).
+      setDetectedLabel(r.accountLabel ?? '')
       setLines(r.lines)
     } catch (e) {
       setErr(apiErrorMessage(e))
@@ -379,14 +377,6 @@ function UploadReview({ orgId, expenseCats, incomeCats, declaredAccounts, onComm
     }
   }
 
-  // Apply a category (or null to untag) to a set of line indices — the single mutation the grid needs.
-  const applyTag = (indices: number[], categoryKey: string | null) => {
-    setCommitMsg('')
-    const idx = new Set(indices)
-    setLines(ls => ls.map(l => (idx.has(l.index) ? { ...l, categoryKey } : l)))
-  }
-
-  const untaggedCount = lines.filter(l => !l.categoryKey).length
   const canCommit = !!resolved && !!month.trim() && !!accountLabel.trim() && !committing
 
   async function commit() {
@@ -402,7 +392,7 @@ function UploadReview({ orgId, expenseCats, incomeCats, declaredAccounts, onComm
         lines: lines.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
       })
       setRestored(false)
-      setCommitMsg('Saved — your upload stays open, so keep tagging and Commit again anytime. Use “Discard” when you’re done with it.')
+      setCommitMsg('Saved. Find this statement in “View and Tag Records” below to tag its rows. Use “Discard” when you’re done here.')
       onCommitted(month.trim(), accountLabel.trim())
     } catch (e) {
       setErr(apiErrorMessage(e))
@@ -413,11 +403,43 @@ function UploadReview({ orgId, expenseCats, incomeCats, declaredAccounts, onComm
 
   return (
     <div className="bg-white rounded-lg shadow-sm p-4 space-y-3">
-      <p className="text-sm font-medium text-gray-700">Upload a statement</p>
+      <p className="text-sm font-medium text-gray-700">Upload a Bank Statement</p>
+
+      {/* Month + account are chosen FIRST, above the file picker — the operator picks the account
+          deliberately (default empty) so each CSV lands in the right bank account. Tagging is not
+          done here: rows commit untagged (except what the system has already learned) and are
+          tagged in the "View and Tag Records" section below. */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <label className="block text-sm">
+          <span className="text-gray-600">Month</span>
+          <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCommitMsg('') }}
+            className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        </label>
+        <label className="block text-sm">
+          <span className="text-gray-600">Bank account</span>
+          {declaredAccounts.length === 0 ? (
+            <p className="mt-1 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-2">
+              No bank accounts declared yet. Add them under System Admin → Bank accounts, then reload this page.
+            </p>
+          ) : (
+            <>
+              <select value={accountLabel} onChange={e => { setAccountLabel(e.target.value); setCommitMsg('') }}
+                className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                <option value="">Select account…</option>
+                {declaredAccounts.map(l => <option key={l} value={l}>{l}</option>)}
+              </select>
+              {detectedLabel && !accountLabel && (
+                <span className="mt-1 block text-xs text-gray-400">Detected on statement: "{detectedLabel}"</span>
+              )}
+            </>
+          )}
+        </label>
+      </div>
+
       <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium ${busy ? 'opacity-60' : 'cursor-pointer'}`}>
-        {busy ? `Reading… ${elapsed}s` : 'Choose PDF or CSV'}
+        {busy ? `Reading… ${elapsed}s` : 'Choose CSV'}
         <input
-          type="file" accept=".pdf,.csv" className="hidden" disabled={busy}
+          type="file" accept=".csv,text/csv" className="hidden" disabled={busy}
           onChange={e => { const f = e.target.files?.[0] ?? null; e.target.value = ''; onFile(f) }}
         />
       </label>
@@ -430,74 +452,42 @@ function UploadReview({ orgId, expenseCats, incomeCats, declaredAccounts, onComm
 
       {restored && resolved && (
         <div className="flex items-center justify-between gap-2 text-sm bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-          <span className="text-blue-800">Restored your in-progress upload — no re-parse needed. Finish tagging and Commit, or discard to start over.</span>
+          <span className="text-blue-800">Restored your in-progress upload — no re-parse needed. Confirm the month &amp; account and Commit, or discard to start over.</span>
           <button type="button" onClick={discardDraft} className="text-xs text-blue-700 underline hover:text-blue-900 whitespace-nowrap">Discard</button>
         </div>
       )}
 
       {resolved && (
         <div className="space-y-3 pt-3 border-t border-gray-100">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <label className="block text-sm col-span-1 sm:col-span-1">
-              <span className="text-gray-600">Month</span>
-              <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCommitMsg('') }}
-                className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-            </label>
-            <label className="block text-sm col-span-1 sm:col-span-1">
-              <span className="text-gray-600">Account</span>
-              {declaredAccounts.length === 0 ? (
-                <p className="mt-1 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-2">
-                  No bank accounts declared yet. Add them under System Admin → Bank accounts, then reload this page.
-                </p>
-              ) : (
-                <>
-                  <select value={accountLabel} onChange={e => { setAccountLabel(e.target.value); setCommitMsg('') }}
-                    className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
-                    <option value="">Select account…</option>
-                    {declaredAccounts.map(l => <option key={l} value={l}>{l}</option>)}
-                  </select>
-                  {detectedLabel && !accountLabel && (
-                    <span className="mt-1 block text-xs text-gray-400">Detected on statement: "{detectedLabel}"</span>
-                  )}
-                </>
-              )}
-            </label>
-            <div className="text-sm">
+          <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+            <div>
+              <span className="text-gray-500">Rows parsed</span>
+              <div className="mt-1 font-semibold tabular-nums">{lines.length}</div>
+            </div>
+            <div>
               <span className="text-gray-500">Opening balance</span>
               <div className="mt-1 font-semibold tabular-nums">{rupees(resolved.openingBalance ?? 0)}</div>
             </div>
-            <div className="text-sm">
+            <div>
               <span className="text-gray-500">Closing balance</span>
               <div className="mt-1 font-semibold tabular-nums">{rupees(resolved.closingBalance ?? 0)}</div>
             </div>
           </div>
 
-          {resolved.unrecognizedCategories.length > 0 && (
-            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-              {resolved.unrecognizedCategories.length} categor{resolved.unrecognizedCategories.length === 1 ? 'y' : 'ies'} in your file
-              {resolved.unrecognizedCategories.length === 1 ? " isn't" : " aren't"} in the chart yet, so those rows are untagged:{' '}
-              <span className="font-medium">{resolved.unrecognizedCategories.join(', ')}</span>. Add them under System Admin → categories and
-              re-upload, or tag those rows below.
-            </p>
-          )}
-
-          <LineGridEditor key={resolved.fileHash} lines={lines} onTag={applyTag}
-            incomeCats={incomeCats} expenseCats={expenseCats} />
-
           <div className="flex items-center justify-between pt-1 gap-3">
+            <button type="button" onClick={discardDraft}
+              className="text-xs text-gray-400 hover:text-red-600 underline whitespace-nowrap">Discard upload</button>
             <div className="flex items-center gap-3">
-              <button type="button" onClick={discardDraft}
-                className="text-xs text-gray-400 hover:text-red-600 underline whitespace-nowrap">Discard upload</button>
               <span className="text-xs">
-                {resolved && (!month.trim() || !accountLabel.trim())
-                  ? <span className="text-amber-600 font-medium">Enter Month &amp; Account above to enable Commit</span>
-                  : <span className="text-gray-400">{lines.length === 0 ? 'No lines parsed.' : untaggedCount > 0 ? `${untaggedCount} untagged` : 'All lines tagged'}</span>}
+                {(!month.trim() || !accountLabel.trim())
+                  ? <span className="text-amber-600 font-medium">Pick Month &amp; Bank account above to enable Commit</span>
+                  : <span className="text-gray-400">{lines.length === 0 ? 'No lines parsed.' : 'Commit to save, then tag below.'}</span>}
               </span>
+              <button onClick={commit} disabled={!canCommit}
+                className="bg-emerald-600 text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">
+                {committing ? 'Committing…' : 'Commit'}
+              </button>
             </div>
-            <button onClick={commit} disabled={!canCommit}
-              className="bg-emerald-600 text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">
-              {committing ? 'Committing…' : 'Commit'}
-            </button>
           </div>
           {commitMsg && <p className="text-sm text-emerald-700">{commitMsg}</p>}
         </div>
@@ -580,7 +570,7 @@ function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }
   return (
     <div className="bg-white rounded-lg shadow-sm p-4 space-y-3">
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium text-gray-700">Month view</p>
+        <p className="text-sm font-medium text-gray-700">View and Tag Records</p>
         <div className="flex items-center gap-1">
           <button onClick={() => shift(-1)} className="text-gray-400 hover:text-gray-700 px-2 text-lg leading-none">‹</button>
           <input type="month" value={month} onChange={e => onMonthChange(e.target.value)}
@@ -729,13 +719,13 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
     <div className="bg-gray-50 border-t border-gray-200 p-3 space-y-3">
       <LineGridEditor lines={lines} onTag={applyTag} incomeCats={incomeCats} expenseCats={expenseCats} />
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={save} disabled={!dirty || saving}
-          className="bg-emerald-600 text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-40">
-          {saving ? 'Saving…' : 'Save changes'}
-        </button>
         <span className="text-xs text-gray-400">{untagged > 0 ? `${untagged} untagged` : 'All rows tagged'}</span>
         {msg && <span className="text-xs text-emerald-700">{msg}</span>}
         {err && <span className="text-xs text-red-600">{err}</span>}
+        <button type="button" onClick={save} disabled={!dirty || saving}
+          className="ml-auto bg-emerald-600 text-white rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-40">
+          {saving ? 'Saving…' : 'Save changes'}
+        </button>
       </div>
     </div>
   )
