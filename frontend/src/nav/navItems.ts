@@ -39,7 +39,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'Money' | 'Tools' | 'Quality' | 'Inventory' | 'Setup'
+export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'Inventory' | 'Quality' | 'Money' | 'Tools' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -130,40 +130,6 @@ export const NAV: NavSectionDef[] = [
     ],
   },
   {
-    section: 'Money',
-    entries: [
-      { label: 'Upload GRNs', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
-      // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
-      // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
-      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant'] },
-      // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter
-      // owed-later bills. Accountant is the dedicated books role.
-      { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
-      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
-      { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
-      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
-    ],
-  },
-  {
-    section: 'Tools',
-    entries: [
-      { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
-      { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
-      { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
-      { label: 'Purchase History', path: '/purchasing', icon: ShoppingCart, roles: INV },
-      { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: MGRS },
-    ],
-  },
-  {
-    section: 'Quality',
-    entries: [
-      { label: 'Incoming Inspection', path: '/quality/inspection', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'inventory_manager'] },
-      { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
-      { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
-      { label: 'Lab Test Orders', path: '/quality/lab-orders', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
-    ],
-  },
-  {
     section: 'Inventory',
     entries: [
       {
@@ -211,6 +177,40 @@ export const NAV: NavSectionDef[] = [
           { label: 'Add/Update Stock', path: '/consumables/po', icon: PackagePlus, roles: CONSUMABLES },
         ],
       },
+    ],
+  },
+  {
+    section: 'Quality',
+    entries: [
+      { label: 'Incoming Inspection', path: '/quality/inspection', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'inventory_manager'] },
+      { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
+      { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
+      { label: 'Lab Test Orders', path: '/quality/lab-orders', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
+    ],
+  },
+  {
+    section: 'Money',
+    entries: [
+      { label: 'Upload GRNs', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
+      // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
+      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant'] },
+      // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter
+      // owed-later bills. Accountant is the dedicated books role.
+      { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
+      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
+      { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
+    ],
+  },
+  {
+    section: 'Tools',
+    entries: [
+      { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
+      { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
+      { label: 'Purchase History', path: '/purchasing', icon: ShoppingCart, roles: INV },
+      { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: MGRS },
     ],
   },
   {
