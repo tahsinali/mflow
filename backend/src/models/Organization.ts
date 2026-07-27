@@ -97,6 +97,18 @@ const OrgSchema = new mongoose.Schema({
       }, { _id: false })],
       default: [],
     },
+    // Declared bank accounts, picked from a dropdown when uploading a statement so the same real
+    // account always resolves to the same label. Identity is the `label` string (it is what the
+    // BankStatement unique index {orgId, month, accountLabel} keys on) — a re-upload of the same
+    // account/month then overwrites rather than spawning a second doc + double-counting the overlap.
+    // Deactivating hides an account from the upload dropdown without touching committed statements.
+    bankAccounts: {
+      type: [new mongoose.Schema({
+        label: { type: String, required: true },
+        active: { type: Boolean, default: true },
+      }, { _id: false })],
+      default: [],
+    },
   },
   isActive: { type: Boolean, default: true },
 }, { timestamps: true })

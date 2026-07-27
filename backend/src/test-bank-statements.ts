@@ -14,7 +14,7 @@ import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Organization from './models/Organization'
 import { as, makeOrg } from './test/http'
-import { normalizeParsedStatement } from './services/bankStatementParse'
+import { normalizeParsedStatement, parseBankStatement } from './services/bankStatementParse'
 import BankStatement from './models/BankStatement'
 import CounterpartyMapping from './models/CounterpartyMapping'
 import BankStatementParseCache from './models/BankStatementParseCache'
@@ -130,6 +130,7 @@ test('resolve caches parse + pre-applies mappings; commit writes from cache (tam
     $set: {
       'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
       'settings.expenseCategories': [{ key: 'rent', label: 'Rent', active: true, isTransfer: false }],
+      'settings.bankAccounts': [{ label: 'HDFC', active: true }],
     },
   })
   // A remembered mapping should pre-tag the ACME line on resolve.
@@ -341,7 +342,10 @@ test('buildLedgerCsv neutralizes a formula-injection payload (CSV formula-inject
 test('commit rejects an unknown categoryKey as untagged (not stored, not learned)', async () => {
   // Only 'client_receipts' is a registered category — 'not_a_real_category' is not.
   await Organization.updateOne({ slug: orgId }, {
-    $set: { 'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }] },
+    $set: {
+      'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
+      'settings.bankAccounts': [{ label: 'HDFC', active: true }],
+    },
   })
   const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
   expect(r.status).toBe(200)
@@ -362,4 +366,112 @@ test('commit rejects an unknown categoryKey as untagged (not stored, not learned
   // The valid tag on the other line is unaffected.
   const acmeLine = stmt.lines.find((l: any) => l.counterparty === 'Acme Foods')
   expect(acmeLine.categoryKey).toBe('client_receipts')
+})
+
+test('commit rejects an account the org has not declared (unknown_account)', async () => {
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.bankAccounts': [{ label: 'HDFC', active: true }] } })
+  const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  expect(r.status).toBe(200)
+  const c = await acc().post('/api/bank-statements/commit').send({
+    fileHash: r.body.fileHash, month: '2026-07', accountLabel: 'Some Undeclared Account', openingBalance: 0, closingBalance: 0, lines: [],
+  })
+  expect(c.status).toBe(400)
+  expect(c.body.error).toBe('unknown_account')
+  expect(await BankStatement.countDocuments({ orgId, month: '2026-07' })).toBe(0)
+})
+
+test('commit is blocked for a deactivated account', async () => {
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.bankAccounts': [{ label: 'HDFC', active: false }] } })
+  const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  const c = await acc().post('/api/bank-statements/commit').send({
+    fileHash: r.body.fileHash, month: '2026-07', accountLabel: 'HDFC', openingBalance: 0, closingBalance: 0, lines: [],
+  })
+  expect(c.status).toBe(400)
+  expect(c.body.error).toBe('unknown_account')
+})
+
+test('re-upload of the same declared account overwrites — one doc, no double-count (the bug)', async () => {
+  // Root-cause guard: the same account picked from the dropdown must always resolve to the SAME
+  // canonical label so the {orgId, month, accountLabel} unique index overwrites the earlier upload
+  // instead of spawning a second doc that double-counts the overlapping rows.
+  await Organization.updateOne({ slug: orgId }, {
+    $set: {
+      'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
+      'settings.bankAccounts': [{ label: 'Kotak Current', active: true }],
+    },
+  })
+  const commitOnce = async (labelVariant: string) => {
+    const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+    const c = await acc().post('/api/bank-statements/commit').send({
+      fileHash: r.body.fileHash, month: '2026-07', accountLabel: labelVariant, openingBalance: 1000, closingBalance: 466000,
+      lines: [{ index: 0, categoryKey: 'client_receipts' }],
+    })
+    expect(c.status).toBe(200)
+  }
+  // Two uploads for the same account, the label typed in different casing each time.
+  await commitOnce('kotak current')
+  await commitOnce('KOTAK CURRENT')
+  // Exactly one committed doc, stored under the canonical declared label.
+  const docs = await BankStatement.find({ orgId, month: '2026-07' }).lean() as any[]
+  expect(docs).toHaveLength(1)
+  expect(docs[0].accountLabel).toBe('Kotak Current')
+  // The aggregate is NOT doubled — the ACME credit counts once (420000), not 840000.
+  const g = await acc().get('/api/bank-statements?month=2026-07')
+  expect(g.body.byCategory.in.client_receipts.amount).toBe(420000)
+})
+
+test('resolve does NOT auto-tag from the AI — parser called without a category chart', async () => {
+  // Only learned CounterpartyMappings pre-tag; the parser must not receive the chart, so it can't
+  // assign category guesses (which are mostly wrong).
+  await Organization.updateOne({ slug: orgId }, {
+    $set: { 'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }] },
+  })
+  ;(parseBankStatement as any).mockClear?.()
+  const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: A_CSV, mediaType: 'text/csv' })
+  expect(r.status).toBe(200)
+  // No mapping seeded for these counterparties → every line comes back untagged.
+  expect(r.body.lines.every((l: any) => l.categoryKey === null)).toBe(true)
+  expect(r.body.unrecognizedCategories).toEqual([])
+  // The parser was invoked with (base64, mediaType) only — no third chart argument.
+  const call = (parseBankStatement as any).mock.calls.at(-1)
+  expect(call.length).toBe(2)
+  expect(call[2]).toBeUndefined()
+})
+
+test('GET /accounts returns active declared accounts (inactive excluded); miller 403', async () => {
+  await Organization.updateOne({ slug: orgId }, {
+    $set: { 'settings.bankAccounts': [
+      { label: 'Kotak Current', active: true },
+      { label: 'Old Closed A/c', active: false },
+    ] },
+  })
+  const ok = await acc().get('/api/bank-statements/accounts')
+  expect(ok.status).toBe(200)
+  expect(ok.body.accounts).toEqual([{ label: 'Kotak Current' }])
+  const denied = await miller().get('/api/bank-statements/accounts')
+  expect(denied.status).toBe(403)
+})
+
+test('admin persists + dedupes bankAccounts; accountant blocked', async () => {
+  const ok = await pm().patch('/api/admin/scheduling-config').send({
+    bankAccounts: [{ label: 'Kotak Current', active: true }, { label: 'HDFC Savings', active: false }],
+  })
+  expect(ok.status).toBe(200)
+  const org = await Organization.findOne({ slug: orgId }).lean() as any
+  expect(org.settings.bankAccounts).toEqual([
+    { label: 'Kotak Current', active: true },
+    { label: 'HDFC Savings', active: false },
+  ])
+  // Case-insensitive duplicate label is rejected.
+  const dup = await pm().patch('/api/admin/scheduling-config').send({
+    bankAccounts: [{ label: 'Kotak Current' }, { label: 'kotak current' }],
+  })
+  expect(dup.status).toBe(400)
+  expect(dup.body.error).toBe('invalid_accounts')
+  // A blank label is rejected.
+  const blank = await pm().patch('/api/admin/scheduling-config').send({ bankAccounts: [{ label: '  ' }] })
+  expect(blank.status).toBe(400)
+  // Accountant may not edit org settings.
+  const denied = await acc().patch('/api/admin/scheduling-config').send({ bankAccounts: [] })
+  expect(denied.status).toBe(403)
 })

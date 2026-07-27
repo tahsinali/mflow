@@ -46,11 +46,17 @@ export default function SystemAdminPage() {
   const [newIncomeCategory, setNewIncomeCategory] = useState('')
   const [savingIncomeCategories, setSavingIncomeCategories] = useState(false)
 
+  // Bank accounts: declared once, then picked from a dropdown when uploading a statement so the
+  // same account always resolves to the same label (prevents duplicate same-month statements).
+  const [bankAccounts, setBankAccounts] = useState<{ label: string; active: boolean }[]>([])
+  const [newBankAccount, setNewBankAccount] = useState('')
+  const [savingBankAccounts, setSavingBankAccounts] = useState(false)
+
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -58,6 +64,7 @@ export default function SystemAdminPage() {
     setAccountingEmail(sc.accountingEmail ?? '')
     setExpenseCategories(sc.expenseCategories ?? [])
     setIncomeCategories(sc.incomeCategories ?? [])
+    setBankAccounts(sc.bankAccounts ?? [])
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
@@ -109,6 +116,20 @@ export default function SystemAdminPage() {
     if (incomeCategories.some(c => c.label.toLowerCase() === label.toLowerCase())) { setNewIncomeCategory(''); return }
     setNewIncomeCategory('')
     saveIncomeCategories([...incomeCategories, { key: '', label, active: true }])
+  }
+
+  const saveBankAccounts = async (accts: { label: string; active: boolean }[]) => {
+    setSavingBankAccounts(true)
+    try { await apiPatch('/admin/scheduling-config', { bankAccounts: accts }); setBankAccounts(accts) }
+    catch { await load() }
+    finally { setSavingBankAccounts(false) }
+  }
+  const addBankAccount = () => {
+    const label = newBankAccount.trim()
+    if (!label) return
+    if (bankAccounts.some(a => a.label.toLowerCase() === label.toLowerCase())) { setNewBankAccount(''); return }
+    setNewBankAccount('')
+    saveBankAccounts([...bankAccounts, { label, active: true }])
   }
 
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -468,6 +489,33 @@ export default function SystemAdminPage() {
             onKeyDown={e => { if (e.key === 'Enter') addIncomeCategory() }}
             className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
           <button onClick={addIncomeCategory} disabled={savingIncomeCategories}
+            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Bank accounts</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">The accounts you pick from when uploading a bank statement. Declaring them here keeps the same account under one name, so re-uploading a longer statement for a month replaces the earlier one instead of double-counting. Deactivate to hide from the upload dropdown without touching committed statements.</p>
+        <div className="space-y-1.5 mb-2">
+          {bankAccounts.map((a, i) => (
+            <div key={a.label || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <span className={`truncate ${a.active ? '' : 'text-gray-400 line-through'}`}>{a.label}</span>
+              <button onClick={() => saveBankAccounts(bankAccounts.map((x, j) => j === i ? { ...x, active: !x.active } : x))}
+                disabled={savingBankAccounts} className="ml-auto text-xs text-gray-500 hover:text-gray-800 disabled:opacity-40">
+                {a.active ? 'Deactivate' : 'Activate'}
+              </button>
+              <button onClick={() => saveBankAccounts(bankAccounts.filter((_, j) => j !== i))}
+                disabled={savingBankAccounts} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+            </div>
+          ))}
+          {bankAccounts.length === 0 && <p className="text-sm text-gray-400">None configured.</p>}
+        </div>
+        <div className="flex gap-2 items-center">
+          <input type="text" placeholder="e.g. Kotak current a/c" value={newBankAccount}
+            onChange={e => setNewBankAccount(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') addBankAccount() }}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          <button onClick={addBankAccount} disabled={savingBankAccounts}
             className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
       </div>

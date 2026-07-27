@@ -3,7 +3,7 @@ import { apiGetBlob, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
-  resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, retagStatement, fetchCategories, runHandshake, exportUrl,
+  resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, retagStatement, fetchCategories, fetchBankAccounts, runHandshake, exportUrl,
   type ResolveResult, type ResolvedLine, type MonthAggregate,
 } from './bankStatementApi'
 
@@ -53,7 +53,8 @@ export default function BankStatementsPage() {
   const [expenseCats, setExpenseCats] = useState<Category[]>([])
   const [incomeCats, setIncomeCats] = useState<Category[]>([])
   const [catsErr, setCatsErr] = useState(false)
-  const [priorLabels, setPriorLabels] = useState<string[]>([])
+  // Declared bank accounts (from System Admin) — the authoritative dropdown for the upload form.
+  const [declaredAccounts, setDeclaredAccounts] = useState<string[]>([])
   const [viewMonth, setViewMonth] = useState(currentMonth())
   const [refreshKey, setRefreshKey] = useState(0)
 
@@ -65,6 +66,9 @@ export default function BankStatementsPage() {
         setExpenseCats(r.expense ?? [])
       })
       .catch(() => setCatsErr(true))
+    fetchBankAccounts()
+      .then(r => setDeclaredAccounts((r.accounts ?? []).map(a => a.label)))
+      .catch(() => setDeclaredAccounts([]))
   }, [isMoney])
 
   if (!isMoney) {
@@ -94,9 +98,8 @@ export default function BankStatementsPage() {
         orgId={orgId}
         expenseCats={expenseCats}
         incomeCats={incomeCats}
-        priorLabels={priorLabels}
-        onCommitted={(month, accountLabel) => {
-          setPriorLabels(p => (p.includes(accountLabel) ? p : [...p, accountLabel]))
+        declaredAccounts={declaredAccounts}
+        onCommitted={(month) => {
           setViewMonth(month)
           setRefreshKey(k => k + 1)
         }}
@@ -106,7 +109,6 @@ export default function BankStatementsPage() {
         month={viewMonth}
         onMonthChange={setViewMonth}
         refreshKey={refreshKey}
-        onAccounts={labels => setPriorLabels(p => Array.from(new Set([...p, ...labels])))}
         incomeCats={incomeCats}
         expenseCats={expenseCats}
       />
@@ -291,8 +293,8 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
   )
 }
 
-function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted }: {
-  orgId: string; expenseCats: Category[]; incomeCats: Category[]; priorLabels: string[]
+function UploadReview({ orgId, expenseCats, incomeCats, declaredAccounts, onCommitted }: {
+  orgId: string; expenseCats: Category[]; incomeCats: Category[]; declaredAccounts: string[]
   onCommitted: (month: string, accountLabel: string) => void
 }) {
   // Restore an in-progress upload (parsed lines + taggings) after a refresh so the expensive Claude
@@ -329,6 +331,9 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
   }, [busy])
   const [month, setMonth] = useState(initialDraft?.month ?? '')
   const [accountLabel, setAccountLabel] = useState(initialDraft?.accountLabel ?? '')
+  // The account name the parser read off the statement — shown only as a hint for picking the
+  // declared account from the dropdown (it is NOT used as the stored label).
+  const [detectedLabel, setDetectedLabel] = useState(initialDraft?.accountLabel ?? '')
   const [lines, setLines] = useState<ResolvedLine[]>(initialDraft?.lines ?? [])
   const [committing, setCommitting] = useState(false)
   const [commitMsg, setCommitMsg] = useState('')
@@ -346,7 +351,7 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
 
   const discardDraft = () => {
     if (!confirm('Discard this upload and its tagging? Anything you already committed stays saved — this only clears the in-progress upload.')) return
-    setResolved(null); setLines([]); setMonth(''); setAccountLabel(''); setRestored(false); setCommitMsg('')
+    setResolved(null); setLines([]); setMonth(''); setAccountLabel(''); setDetectedLabel(''); setRestored(false); setCommitMsg('')
     try { localStorage.removeItem(draftKey) } catch { /* noop */ }
   }
 
@@ -361,7 +366,11 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
       const r = await resolveStatement(dataBase64, f.type || 'text/csv', fileUrl)
       setResolved(r)
       setMonth(r.month ?? '')
-      setAccountLabel(r.accountLabel ?? '')
+      // Pre-select the declared account only if the parsed name matches one (case-insensitive);
+      // otherwise leave it unchosen so the user picks deliberately.
+      const detected = r.accountLabel ?? ''
+      setDetectedLabel(detected)
+      setAccountLabel(declaredAccounts.find(a => a.toLowerCase() === detected.toLowerCase()) ?? '')
       setLines(r.lines)
     } catch (e) {
       setErr(apiErrorMessage(e))
@@ -436,12 +445,22 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
             </label>
             <label className="block text-sm col-span-1 sm:col-span-1">
               <span className="text-gray-600">Account</span>
-              <input value={accountLabel} list="prior-account-labels" placeholder="e.g. HDFC current a/c"
-                onChange={e => { setAccountLabel(e.target.value); setCommitMsg('') }}
-                className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-              <datalist id="prior-account-labels">
-                {priorLabels.map(l => <option key={l} value={l} />)}
-              </datalist>
+              {declaredAccounts.length === 0 ? (
+                <p className="mt-1 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-2">
+                  No bank accounts declared yet. Add them under System Admin → Bank accounts, then reload this page.
+                </p>
+              ) : (
+                <>
+                  <select value={accountLabel} onChange={e => { setAccountLabel(e.target.value); setCommitMsg('') }}
+                    className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+                    <option value="">Select account…</option>
+                    {declaredAccounts.map(l => <option key={l} value={l}>{l}</option>)}
+                  </select>
+                  {detectedLabel && !accountLabel && (
+                    <span className="mt-1 block text-xs text-gray-400">Detected on statement: "{detectedLabel}"</span>
+                  )}
+                </>
+              )}
             </label>
             <div className="text-sm">
               <span className="text-gray-500">Opening balance</span>
@@ -491,9 +510,8 @@ function UploadReview({ orgId, expenseCats, incomeCats, priorLabels, onCommitted
 // Region 3: month view — per-account balances, category totals, sanity check,
 // cash-on-hand handshake, exports.
 // ─────────────────────────────────────────────────────────────────────────────
-function MonthView({ month, onMonthChange, refreshKey, onAccounts, incomeCats, expenseCats }: {
+function MonthView({ month, onMonthChange, refreshKey, incomeCats, expenseCats }: {
   month: string; onMonthChange: (m: string) => void; refreshKey: number
-  onAccounts: (labels: string[]) => void
   incomeCats: Category[]; expenseCats: Category[]
 }) {
   const [agg, setAgg] = useState<MonthAggregate | null>(null)
@@ -509,7 +527,6 @@ function MonthView({ month, onMonthChange, refreshKey, onAccounts, incomeCats, e
     try {
       const a = await fetchMonthAggregate(month)
       setAgg(a)
-      onAccounts(a.accounts.map(x => x.accountLabel))
     } catch (e) {
       setErr(apiErrorMessage(e))
       setAgg(null)

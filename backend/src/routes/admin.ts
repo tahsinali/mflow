@@ -41,6 +41,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     accountingEmail: s?.accountingEmail ?? '',
     expenseCategories: (s?.expenseCategories?.length ? s.expenseCategories : DEFAULT_EXPENSE_CATEGORIES),
     incomeCategories: (s?.incomeCategories ?? []),
+    bankAccounts: (s?.bankAccounts ?? []),
     defaultReceivableTermsDays: s?.defaultReceivableTermsDays ?? 0,
     defaultPayableTermsDays: s?.defaultPayableTermsDays ?? 0,
   })
@@ -149,6 +150,21 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
       incomeCats.push({ key, label, active: c?.active !== false, isTransfer: c?.isTransfer === true })
     }
     set['settings.incomeCategories'] = incomeCats
+  }
+  if (body.bankAccounts !== undefined) {
+    if (!Array.isArray(body.bankAccounts) || body.bankAccounts.length > 100) return res.status(400).json({ error: 'invalid_accounts' })
+    // Identity is the label; dedupe case-insensitively so the same account can't be declared twice.
+    const seenAcct = new Set<string>()
+    const accounts: { label: string; active: boolean }[] = []
+    for (const a of body.bankAccounts as any[]) {
+      const label = String(a?.label ?? '').trim().slice(0, 120)
+      if (!label) return res.status(400).json({ error: 'invalid_accounts' })
+      const dedupeKey = label.toLowerCase()
+      if (seenAcct.has(dedupeKey)) return res.status(400).json({ error: 'invalid_accounts' })
+      seenAcct.add(dedupeKey)
+      accounts.push({ label, active: a?.active !== false })
+    }
+    set['settings.bankAccounts'] = accounts
   }
   for (const [key, field] of [['defaultReceivableTermsDays', 'settings.defaultReceivableTermsDays'], ['defaultPayableTermsDays', 'settings.defaultPayableTermsDays']] as const) {
     if (body[key] !== undefined) {

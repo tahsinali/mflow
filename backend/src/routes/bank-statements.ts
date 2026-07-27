@@ -26,37 +26,36 @@ router.post('/resolve', requireAuth, async (req, res) => {
   }
   const fileHash = pdfHash(dataBase64)
   try {
-    // Load the org's category chart so Claude assigns real keys during the parse — this is what
-    // pre-tags an authoritative import (the sheet's own category column) and semantically tags a
-    // raw statement (e.g. hundreds of differently-named delivery riders → one Delivery key).
+    // Load the org's category labels so learned mappings can be shown with their human label.
+    // We deliberately do NOT pass the chart to the parser: AI-assigned category guesses are mostly
+    // wrong, so the parse only extracts raw rows and we pre-tag EXCLUSIVELY from what the system has
+    // already learned from past human tagging (CounterpartyMapping). Everything else stays untagged.
     const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
     const income = (org?.settings?.incomeCategories ?? []).filter((c: any) => c.active !== false).map((c: any) => ({ key: c.key, label: c.label }))
     const expense = (org?.settings?.expenseCategories ?? []).filter((c: any) => c.active !== false).map((c: any) => ({ key: c.key, label: c.label }))
     const labelByKey = new Map<string, string>()
     for (const c of [...income, ...expense]) labelByKey.set(c.key, c.label)
 
-    const parsed = await parseBankStatement(dataBase64, mediaType, { income, expense })
+    const parsed = await parseBankStatement(dataBase64, mediaType)
     await BankStatementParseCache.updateOne({ orgId, fileHash }, { $set: {
       fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance,
       parsedLines: parsed.lines, createdAt: new Date(),
     } }, { upsert: true })
-    // Pre-apply the tag per line: a remembered (counterparty, direction) mapping wins, then the
-    // key Claude assigned from the chart. Labels the user tagged locally but that don't map to any
-    // chart category are collected so the client can prompt to add them once.
+    // Pre-apply the tag per line ONLY from a remembered (counterparty, direction) mapping learned
+    // from past human tagging. No AI/source-column auto-tagging — unmatched lines stay untagged for
+    // the human to tag, which in turn teaches new mappings on commit.
     const maps = await CounterpartyMapping.find({ orgId }).lean() as any[]
     const byKey = new Map(maps.map(m => [`${m.counterpartyKey}|${m.direction}`, m]))
-    const unrecognized = new Set<string>()
     const lines = parsed.lines.map((l, index) => {
       const m = byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)
-      const categoryKey = m?.categoryKey ?? l.categoryKey ?? null
-      if (!categoryKey && l.sourceCategory) unrecognized.add(l.sourceCategory)
-      const categoryLabel = categoryKey ? (labelByKey.get(categoryKey) ?? m?.categoryLabel ?? null) : (l.sourceCategory ?? null)
+      const categoryKey = m?.categoryKey ?? null
+      const categoryLabel = categoryKey ? (labelByKey.get(categoryKey) ?? m?.categoryLabel ?? null) : null
       return { index, ...l, categoryKey, categoryLabel }
     })
     res.json({ fileHash, fileUrl, month: parsed.month, accountLabel: parsed.accountLabel,
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance, lines,
-      unrecognizedCategories: Array.from(unrecognized).slice(0, 50) })
+      unrecognizedCategories: [] })
   } catch (err) {
     console.error('[bank-statement resolve]', err)
     res.status(400).json({ error: classifyParseError(err) })
@@ -86,6 +85,13 @@ router.post('/commit', requireAuth, async (req, res) => {
     if (!cached) return res.status(409).json({ error: 'parse_expired' })
     const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
     const isTest = org?.settings?.mode === 'pilot'
+    // The account must be one the org has declared (active) — enforced server-side so a re-upload of
+    // the same account always resolves to the same canonical label, and the {orgId, month, label}
+    // unique index overwrites rather than creating a second doc (which double-counts the overlap).
+    const declaredAccount = (org?.settings?.bankAccounts ?? [])
+      .find((a: any) => a.active !== false && String(a.label).toLowerCase() === accountLabel.toLowerCase())
+    if (!declaredAccount) return res.status(400).json({ error: 'unknown_account' })
+    const canonicalLabel = String(declaredAccount.label)
     // Category chart for isTransfer lookup (income + expense).
     const cats = new Map<string, { label: string; isTransfer: boolean }>()
     for (const c of (org?.settings?.incomeCategories ?? [])) cats.set(c.key, { label: c.label, isTransfer: !!c.isTransfer })
@@ -116,7 +122,7 @@ router.post('/commit', requireAuth, async (req, res) => {
     }
     const opening = Number(cached.openingBalance) || 0, closing = Number(cached.closingBalance) || 0
     const stmt = await BankStatement.findOneAndUpdate(
-      { orgId, month, accountLabel },
+      { orgId, month, accountLabel: canonicalLabel },
       { $set: { openingBalance: opening, closingBalance: closing, status: 'committed',
         fileUrl: cached.fileUrl ?? null, fileHash, lines, totalsByCategory, uploadedBy: res.locals.uid, isTest } },
       { upsert: true, new: true },
@@ -177,6 +183,15 @@ router.get('/categories', requireAuth, async (req, res) => {
   const income = (org?.settings?.incomeCategories ?? []).filter((c: any) => c.active !== false).map(shape)
   const expense = (org?.settings?.expenseCategories ?? []).filter((c: any) => c.active !== false).map(shape)
   res.json({ income, expense })
+})
+
+// Declared bank accounts for the upload dropdown (active only). Registered BEFORE GET /:id so
+// 'accounts' isn't swallowed as an :id.
+router.get('/accounts', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  const org = await Organization.findOne({ slug: res.locals.orgId }).select('settings.bankAccounts').lean() as any
+  const accounts = (org?.settings?.bankAccounts ?? []).filter((a: any) => a.active !== false).map((a: any) => ({ label: a.label }))
+  res.json({ accounts })
 })
 
 router.get('/:id', requireAuth, async (req, res) => {

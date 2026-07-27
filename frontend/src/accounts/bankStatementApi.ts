@@ -35,6 +35,9 @@ export interface BankStatementCategory { key: string; label: string; isTransfer?
 
 export const fetchCategories = () =>
   apiGet<{ income: BankStatementCategory[]; expense: BankStatementCategory[] }>('/bank-statements/categories')
+// Declared bank accounts (active) for the upload dropdown.
+export const fetchBankAccounts = () =>
+  apiGet<{ accounts: { label: string }[] }>('/bank-statements/accounts')
 // The parse runs the statement through Claude (~60–120s for a full month), so it goes direct to
 // Cloud Run via apiPostLong — the same-origin path would be killed by Firebase Hosting's 60s cap.
 export const resolveStatement = (dataBase64: string, mediaType: string, fileUrl?: string | null) =>
