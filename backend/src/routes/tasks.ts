@@ -13,7 +13,15 @@ import { specSubjectForTask, loadSpecs, evaluateReadings, isOverride } from '../
 
 // Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
 // reconciled against target on completion (under/over variance alarm).
-const MATERIAL_GATED = new Set(['packer_fill_pouches', 'packer_code_all_pouches'])
+// Packing steps whose live capacity + running count the queue surfaces, and which raise a
+// completion-variance alarm on partial/over completion.
+const PACK_TRACKED = new Set(['packer_fill_pouches', 'packer_code_all_pouches', 'packer_box_and_carton'])
+// Of those, the steps that DRAW FLOUR and are HARD-blocked at completion when on-hand can't cover the
+// units still owed (restored after the staged-rollout soft period). Coding is intentionally excluded —
+// it's a root track that consumes no flour. The terminal Pack card is the merged flour-draw step for
+// new-graph jobs; evaluateTask only counts flour there when the job has no separate fill task, so
+// legacy (fill-bearing) jobs never spuriously block on the Pack card.
+const FLOUR_GATED = new Set(['packer_fill_pouches', 'packer_box_and_carton'])
 
 // The five mandatory sensory attributes on the Intermediate Goods Quality Check, and their max
 // length. Mirrors SENSORY_FIELDS / SENSORY_FIELD_MAX in frontend/src/tasks/forms/MoistureForm.tsx.
@@ -83,7 +91,7 @@ router.get('/availability', requireAuth, async (req, res) => {
     // W4: the terminal Pack card (packer_box_and_carton) is the merged fill/seal/carton flour-draw
     // step for new-graph jobs, so it reports live flour+packing capacity here too. packer_apply_labels
     // has no material gate, but it's probed so the card can show its done/target running count.
-    taskType: { $in: [...MATERIAL_GATED, 'packer_box_and_carton', 'packer_apply_labels', 'blender_blend_mix'] },
+    taskType: { $in: [...PACK_TRACKED, 'packer_apply_labels', 'blender_blend_mix'] },
   }).select('jobId taskType').lean()
   const jobIds = [...new Set(tasks.map(t => String(t.jobId)))]
   const jobs = jobIds.length
@@ -107,7 +115,10 @@ router.get('/availability', requireAuth, async (req, res) => {
         productionMode: job.productionMode as string | null,
       }, t.taskType as string)
     }
-    out[String(t._id)] = { maxUnits: a.maxUnits, remaining: a.remaining, blocked: a.maxUnits <= 0 && a.remaining > 0, shortages: a.shortages }
+    // Only flour-drawing steps (and the blend) hard-block, so only they surface as "Waiting on
+    // materials". Coding / apply-labels are probed for their running count but never flagged blocked.
+    const gated = FLOUR_GATED.has(t.taskType as string) || t.taskType === 'blender_blend_mix'
+    out[String(t._id)] = { maxUnits: a.maxUnits, remaining: a.remaining, blocked: gated && a.maxUnits <= 0 && a.remaining > 0, shortages: a.shortages }
   }
   res.json(out)
 })
@@ -221,6 +232,18 @@ router.post('/:id/start', requireAuth, async (req, res) => {
     if (!canDoTask(res.locals.roles, task)) return res.status(403).json({ error: 'Role mismatch' })
     const gateErr = await skillGateError(res.locals.uid, task.get('taskType'), task.get('fillMethod'))
     if (gateErr) return res.status(403).json({ error: gateErr })
+    // Assembly-blend start gate: don't let a blend begin with no component stock (kg-based, mirrors
+    // the packing flour gate). Surfaces the scarce component as a shortage list. Restored after the
+    // staged-rollout soft period.
+    if (task.get('taskType') === 'blender_blend_mix') {
+      const job = await ProductionJob.findById(task.get('jobId'))
+      if (job) {
+        const a = await evaluateBlend(res.locals.orgId, { _id: job._id, grainVariety: job.get('grainVariety'), qty: job.get('qty') })
+        if (a.maxKg === 0 && a.remaining > 0) {
+          return res.status(409).json({ error: 'task_blocked_insufficient_material', shortages: a.shortages })
+        }
+      }
+    }
     await startTask(req.params.id as string, res.locals.uid, res.locals.displayName || '', res.locals.orgId)
     res.json({ ok: true })
   } catch (err: any) {
@@ -287,7 +310,7 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
     // completed (the "0 of N" block). Derived live from stock; a stocked task passes straight through.
     const taskType = task.get('taskType') as string
     let varianceCtx: { jobId: string; target: number; label: string } | null = null
-    if (MATERIAL_GATED.has(taskType)) {
+    if (PACK_TRACKED.has(taskType)) {
       const job = await ProductionJob.findById(task.get('jobId'))
       if (job) {
         const avail = await evaluateTask(res.locals.orgId, {
@@ -295,6 +318,12 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
           grainVariety: job.get('grainVariety'), packSizeGrams: job.get('packSizeGrams'),
           productionMode: job.get('productionMode'),
         }, taskType)
+        // Hard flour block: a flour-drawing step (the fill, or the terminal Pack card for merged-graph
+        // jobs) can't complete when on-hand flour can't cover the units still owed. Coding is excluded
+        // (FLOUR_GATED), so it still records variance below without being blocked.
+        if (FLOUR_GATED.has(taskType) && avail.maxUnits === 0 && avail.remaining > 0) {
+          return res.status(409).json({ error: 'task_blocked_insufficient_material', shortages: avail.shortages })
+        }
         varianceCtx = {
           jobId: String(job._id), target: Number(job.get('targetUnits')) || 0,
           label: (job.get('shortId') as string) || (job.get('clientSku') as string) || 'job',

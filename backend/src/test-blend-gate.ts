@@ -12,7 +12,7 @@ async function cleanup() {
   await Promise.all([ProductionJob.deleteMany({ orgId: ORG }), ProductConfig.deleteMany({ orgId: ORG })])
 }
 
-test('starting a blend step is allowed (soft) when components are empty — no more 409 block', async () => {
+test('starting a blend step is HARD-blocked (409) when components are empty', async () => {
   await connectDB()
   await cleanup()
   await ProductConfig.create({ orgId: ORG, productKey: 'ragi', kgPerDrum: 50, updatedBy: 'qa' }) // pool 0 (no sub-lots)
@@ -22,7 +22,8 @@ test('starting a blend step is allowed (soft) when components are empty — no m
   const task = await makeTask(ORG, { jobId: job._id, taskType: 'blender_blend_mix', roleRequired: 'miller', status: 'ready' })
 
   const res = await as({ roles: ['miller'], orgId: ORG, uid: 'miller-x' }).post(`/api/tasks/${task._id}/start`)
-  assert.notEqual(res.status, 409)
-  assert.equal((await Task.findById(task._id))!.get('status'), 'in_progress')
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error, 'task_blocked_insufficient_material')
+  assert.equal((await Task.findById(task._id))!.get('status'), 'ready') // never started
   await cleanup()
 })

@@ -407,9 +407,14 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
         <PackerStockBar grainVariety={job.grainVariety} />
       )}
 
-      {/* Advisory only — shortage never blocks start/complete; the backend allows the over-draw and
-          alarms it (negative_stock sweep). Shown whenever `/tasks/availability` reports short inputs. */}
-      {!reopenable && avail?.shortages?.length ? (
+      {/* A flour-drawing step with zero capacity (`blocked`) is HARD-blocked server-side — completing
+          it 409s — so we say so, not "you can proceed". A partial shortage (some capacity, `blocked`
+          false) is advisory: the backend allows the over-draw and alarms it (negative_stock sweep). */}
+      {!reopenable && avail?.blocked ? (
+        <div className="text-xs bg-red-50 text-red-700 rounded px-2 py-1 mt-2 mb-1">
+          ⛔ Blocked — no {avail.shortages?.[0]?.name ?? 'flour'} on hand to pack any units. Add stock to continue; a supervisor has been alerted.
+        </div>
+      ) : !reopenable && avail?.shortages?.length ? (
         <div className="text-xs bg-amber-50 text-amber-800 rounded px-2 py-1 mt-2 mb-1">
           ⚠ Short: {avail.shortages.map(s => `${s.name} (−${Math.round(s.deficit)})`).join(', ')} — you can proceed; stock will go negative and be flagged.
         </div>

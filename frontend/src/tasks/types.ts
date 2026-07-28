@@ -29,9 +29,10 @@ export interface Task {
   completionData: Record<string, unknown>
 }
 
-// Live material-availability snapshot for a gated packing task (`/tasks/availability`). `blocked` and
-// `shortages` are advisory only — a shortage never disables the start/complete action; the UI just
-// warns (amber banner) and lets the worker proceed (backend allows the over-draw and alarms it).
+// Live material-availability snapshot for a gated packing task (`/tasks/availability`). `blocked`
+// (zero flour capacity on a flour-drawing step) is a HARD server block — completing 409s, so the UI
+// shows a red blocked banner. A partial `shortage` with capacity left is advisory: the UI warns
+// (amber) and lets the worker proceed, since the backend allows that over-draw and alarms it.
 export interface TaskShortage {
   kind: 'packing' | 'flour' | 'grain' | 'intermediate' | 'additive'; refId: string; name: string
   required: number; onHand: number; deficit: number
