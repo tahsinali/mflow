@@ -181,7 +181,7 @@ export default function FinishedGoodsValuePage() {
             </div>
           </div>
 
-          {flowTable('Value sealed', 'Goods produced at Box & Carton in each window', w => w.sealed)}
+          {flowTable('Value sealed', 'Goods produced at Pack & Carton in each window', w => w.sealed)}
           {flowTable('Value dispatched', 'Goods shipped on challans in each window', w => w.dispatched)}
 
           {report.missingPrices.length > 0 && (

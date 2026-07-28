@@ -40,7 +40,7 @@ const TASK_META: Record<string, { label: string; stage: StageId }> = {
   packer_apply_labels:         { label: 'Labels Applied',       stage: 'packing' },
   packer_fill_pouches:         { label: 'Pouches Filled',       stage: 'packing' },
   packer_seal_pouches:         { label: 'Pouches Sealed',       stage: 'packing' },
-  packer_box_and_carton:       { label: 'Boxed & Cartoned',     stage: 'packing' },
+  packer_box_and_carton:       { label: 'Packed & Cartoned',    stage: 'packing' },
   dispatcher_dispatch:         { label: 'Dispatched',           stage: 'dispatch' },
 }
 

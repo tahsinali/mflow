@@ -43,7 +43,7 @@ const TASK_LABELS: Record<string, string> = {
   packer_apply_labels: 'Apply labels',
   packer_fill_pouches: 'Fill pouches',
   packer_seal_pouches: 'Seal pouches',
-  packer_box_and_carton: 'Box & carton',
+  packer_box_and_carton: 'Pack & carton',
   qm_release_batch_code: 'Release batch code',
   qm_grain_inspection: 'Grain inspection',
   qm_final_inspection: 'Final inspection',

@@ -522,7 +522,7 @@ export default function SystemAdminPage() {
 
       <div className="bg-white rounded-lg p-4 shadow-sm">
         <p className="font-semibold">Packs per carton · by pack size</p>
-        <p className="text-xs text-gray-600 mt-1 mb-3">Drives the packer's carton reconciliation warning at Box &amp; Carton.</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">Drives the packer's carton reconciliation warning at Pack &amp; Carton.</p>
         <div className="space-y-1.5 mb-3">
           {cartons.map(c => (
             <div key={c.packSizeGrams} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">

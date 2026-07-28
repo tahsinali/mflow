@@ -34,7 +34,7 @@ describe('work history', () => {
     expect(r.jobShortId).toBe('SH-9')
     expect(r.product).toBe('Jowar Atta')
     expect(r.poNumbers).toContain('PO-XYZ')
-    expect(r.taskLabel).toBe('Box & carton')
+    expect(r.taskLabel).toBe('Pack & carton')
     expect(r.producedQty).toBe(200)
     expect(r.producedUnit).toBe('units')
     expect(r.goodsDispatched).toBe(true)

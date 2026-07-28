@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { apiGet, apiPost } from '../api/client'
+import { TASK_DISPLAY } from './TaskCard'
 
 interface TaskRow {
   _id: string; taskType: string; roleRequired: string; status: 'ready' | 'in_progress'
@@ -21,6 +22,7 @@ const RUN_TYPES = new Set(['miller_milling', 'siever_sieve_setup', 'siever_sieve
 
 // Humanise a taskType: drop the role prefix, spaces, capitalise. e.g. qm_grain_inspection → Grain inspection.
 const humanType = (t: string) => {
+  if (TASK_DISPLAY[t]) return TASK_DISPLAY[t]
   const s = t.replace(/^(qm|miller|siever|packer|blender)_/, '').replace(/_/g, ' ')
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
