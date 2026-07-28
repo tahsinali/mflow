@@ -10,7 +10,7 @@ import { stageJobToStep } from '../demo/stageJob'
 import { workflowFor } from '../workflows/flour'
 import { computeStock } from '../services/stock'
 import { assignShortId, childShortId } from '../services/shortId'
-import { spawnRemainderJob, listMakeupChildren, voidMakeupChild } from '../services/makeup'
+import { spawnRemainderJob, listMakeupChildren, voidMakeupChild, cancelJobWithCleanup, reopenCancelledJob } from '../services/makeup'
 import { requireAuth, hasRole } from '../middleware/auth'
 import MillRun from '../models/MillRun'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -227,6 +227,42 @@ router.post('/:id/void-makeup', requireAuth, async (req, res) => {
     if (['not_makeup_child', 'not_voidable', 'has_production'].includes(code)) return res.status(409).json({ error: code })
     console.error('[jobs void-makeup]', err)
     res.status(400).json({ error: 'void_makeup_failed' })
+  }
+})
+
+// Cancel ONE production job (e.g. "we won't fulfil the Guntur line") without touching its PO siblings.
+// Full cleanup (expire its floor tasks, reverse makeup accounting) with a restore snapshot, so it is
+// reversible via /reopen. Managers only; reason required. Refuses a job that's already shipped anything
+// (can't un-dispatch) or isn't in a live state.
+router.post('/:id/cancel', requireAuth, async (req, res) => {
+  if (!canManageMakeup(res)) return res.status(403).json({ error: 'forbidden' })
+  const reason = String(req.body?.reason ?? '').trim()
+  if (!reason) return res.status(400).json({ error: 'reason_required' })
+  try {
+    const job = await ProductionJob.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!job) return res.status(404).json({ error: 'not_found' })
+    if (job.get('dispatchState') && job.get('dispatchState') !== 'not_dispatched') return res.status(409).json({ error: 'already_dispatched' })
+    if (!['pending', 'in_progress', 'qc_hold', 'completed'].includes(job.get('status') as string)) return res.status(409).json({ error: 'not_cancellable' })
+    await cancelJobWithCleanup(res.locals.orgId, job, res.locals.uid, `job_cancelled: ${reason}`)
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[jobs cancel]', err)
+    res.status(400).json({ error: 'job_cancel_failed' })
+  }
+})
+
+// Reopen a cancelled job: undo a /cancel (or PO-close) from its snapshot. Managers only.
+router.post('/:id/reopen', requireAuth, async (req, res) => {
+  if (!canManageMakeup(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    await reopenCancelledJob(res.locals.orgId, String(req.params.id), res.locals.uid)
+    res.json({ ok: true })
+  } catch (err: any) {
+    const code = err?.message
+    if (code === 'not_found') return res.status(404).json({ error: 'not_found' })
+    if (['not_cancelled', 'no_snapshot'].includes(code)) return res.status(409).json({ error: code })
+    console.error('[jobs reopen]', err)
+    res.status(400).json({ error: 'job_reopen_failed' })
   }
 })
 

@@ -1,7 +1,22 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Search } from 'lucide-react'
-import { apiGet } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
+
+const MANAGER_ROLES = ['plant_manager', 'ops_manager']
+// A job can be cancelled while it's live and nothing has shipped yet.
+const CANCELLABLE = ['pending', 'in_progress', 'qc_hold', 'completed']
+const isCancellable = (j: { status: string; dispatchState: string | null }) =>
+  CANCELLABLE.includes(j.status) && (!j.dispatchState || j.dispatchState === 'not_dispatched')
+const CANCEL_ERR: Record<string, string> = {
+  reason_required: 'A reason is required.', already_dispatched: 'Already dispatched — cannot cancel.',
+  not_cancellable: 'Not in a cancellable state.', not_cancelled: 'Job is not cancelled.',
+  no_snapshot: 'This job was cancelled before undo was supported — no restore point.', forbidden: 'Managers only.',
+}
+const errMsg = (e: unknown) => {
+  try { return CANCEL_ERR[JSON.parse((e as Error).message)?.error] ?? 'Action failed.' } catch { return 'Action failed.' }
+}
 
 interface JobRow {
   _id: string; shortId: string | null; status: string
@@ -25,6 +40,8 @@ const fmtPack = (g?: number | null) => g ? (g >= 1000 ? `${g / 1000}kg` : `${g}g
 const humanStatus = (s: string) => s.replace(/_/g, ' ')
 
 export default function JobsPage() {
+  const { user } = useAuth()
+  const canManage = (user?.roles ?? []).some(r => MANAGER_ROLES.includes(r))
   const [jobs, setJobs] = useState<JobRow[]>([])
   const [clients, setClients] = useState<Client[]>([])
   const [q, setQ] = useState('')
@@ -32,6 +49,23 @@ export default function JobsPage() {
   const [clientGstin, setClientGstin] = useState('')
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // Per-row cancel flow: the job whose reason input is open, its text, and any busy/error state.
+  const [cancelId, setCancelId] = useState<string | null>(null)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [rowErr, setRowErr] = useState<{ id: string; msg: string } | null>(null)
+
+  const cancelJob = async (id: string) => {
+    if (!reason.trim()) return
+    setBusy(true); setRowErr(null)
+    try { await apiPost(`/jobs/${id}/cancel`, { reason: reason.trim() }); setCancelId(null); setReason(''); load() }
+    catch (e) { setRowErr({ id, msg: errMsg(e) }) } finally { setBusy(false) }
+  }
+  const reopenJob = async (id: string) => {
+    setBusy(true); setRowErr(null)
+    try { await apiPost(`/jobs/${id}/reopen`, {}); load() }
+    catch (e) { setRowErr({ id, msg: errMsg(e) }) } finally { setBusy(false) }
+  }
 
   const load = async (search = q) => {
     setLoading(true); setErr(null)
@@ -85,26 +119,51 @@ export default function JobsPage() {
       <div className="bg-white rounded-lg shadow-sm divide-y divide-gray-100">
         {jobs.map(j => {
           const short = (j.shortfallUnits ?? 0) > 0
+          const open = cancelId === j._id
           return (
-            <Link key={j._id} to={`/trace/${encodeURIComponent(j.shortId ?? j._id)}`}
-              className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50">
-              <span className="text-[11px] text-gray-400 tabular-nums w-12 shrink-0">{fmtDate(j.deliveryDeadline)}</span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-gray-800 truncate">
-                  {j.shortId && <span className="font-medium">{j.shortId}</span>}
-                  {j.shortId ? ' · ' : ''}<span className="capitalize">{j.skuLabel ?? '—'}</span>
-                  {j.packSizeGrams ? <span className="text-gray-400"> · {fmtPack(j.packSizeGrams)}</span> : ''}
-                </p>
-                <p className="text-[11px] text-gray-400 truncate">
-                  {j.clientName ?? '—'}{j.poNumber ? ` · ${j.poNumber}` : ''}
-                  {j.packedUnits != null && j.targetUnits != null ? ` · ${j.packedUnits}/${j.targetUnits}` : ''}
-                  {short ? <span className="text-red-600 font-medium"> · {j.shortfallUnits} short</span> : ''}
-                </p>
+            <div key={j._id}>
+              <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50">
+                <Link to={`/trace/${encodeURIComponent(j.shortId ?? j._id)}`} className="flex items-center gap-3 min-w-0 flex-1">
+                  <span className="text-[11px] text-gray-400 tabular-nums w-12 shrink-0">{fmtDate(j.deliveryDeadline)}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-gray-800 truncate">
+                      {j.shortId && <span className="font-medium">{j.shortId}</span>}
+                      {j.shortId ? ' · ' : ''}<span className="capitalize">{j.skuLabel ?? '—'}</span>
+                      {j.packSizeGrams ? <span className="text-gray-400"> · {fmtPack(j.packSizeGrams)}</span> : ''}
+                    </p>
+                    <p className="text-[11px] text-gray-400 truncate">
+                      {j.clientName ?? '—'}{j.poNumber ? ` · ${j.poNumber}` : ''}
+                      {j.packedUnits != null && j.targetUnits != null ? ` · ${j.packedUnits}/${j.targetUnits}` : ''}
+                      {short ? <span className="text-red-600 font-medium"> · {j.shortfallUnits} short</span> : ''}
+                    </p>
+                  </div>
+                </Link>
+                <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 capitalize ${STATUS_CHIP[j.status] ?? 'bg-gray-100 text-gray-500'}`}>
+                  {j.status === 'completed' && j.dispatchState === 'partially_dispatched' ? 'partial' : humanStatus(j.status)}
+                </span>
+                {canManage && isCancellable(j) && (
+                  <button onClick={() => { setCancelId(open ? null : j._id); setReason(''); setRowErr(null) }}
+                    className="text-[11px] text-red-600 hover:text-red-700 shrink-0">{open ? 'close' : 'Cancel'}</button>
+                )}
+                {canManage && j.status === 'cancelled' && (
+                  <button onClick={() => reopenJob(j._id)} disabled={busy}
+                    className="text-[11px] text-blue-600 hover:text-blue-700 shrink-0 disabled:opacity-40">Reopen</button>
+                )}
               </div>
-              <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 capitalize ${STATUS_CHIP[j.status] ?? 'bg-gray-100 text-gray-500'}`}>
-                {j.status === 'completed' && j.dispatchState === 'partially_dispatched' ? 'partial' : humanStatus(j.status)}
-              </span>
-            </Link>
+              {open && (
+                <div className="px-4 pb-3 pt-1 bg-gray-50 space-y-2">
+                  <p className="text-[11px] text-gray-500">Cancel this job (won't fulfil) — its PO siblings are untouched. Reversible via Reopen.</p>
+                  <input value={reason} onChange={e => setReason(e.target.value)} placeholder="reason (required)"
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  <div className="flex gap-2">
+                    <button onClick={() => cancelJob(j._id)} disabled={!reason.trim() || busy}
+                      className="bg-red-600 text-white rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">Confirm cancel</button>
+                    <button onClick={() => { setCancelId(null); setRowErr(null) }} className="text-sm text-gray-500 px-3 py-1.5">Keep job</button>
+                  </div>
+                </div>
+              )}
+              {rowErr?.id === j._id && <p className="px-4 pb-2 text-[11px] text-red-600">{rowErr.msg}</p>}
+            </div>
           )
         })}
       </div>
