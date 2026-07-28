@@ -19,6 +19,13 @@ interface GrainLot {
   } | null
 }
 interface WhiteLabelSource { batchCode: string | null; vendorName: string | null; receivedAt: string | null; units: number }
+// One possible job a typed code resolves to. A short code (SH-2) can match several jobs, so the
+// search box shows these and traces by the chosen jobId — never by the ambiguous short code.
+interface Candidate {
+  jobId: string; shortId: string | null; batchCode: string | null
+  product: string | null; clientName: string | null; poNumber: string | null
+  status: string; createdAt: string | null
+}
 // One line of the cross-job flour genealogy: a counterparty job + how much flour of a variety moved.
 interface FlourJobDraw {
   jobId: string; shortId: string | null; batchCode: string | null
@@ -243,20 +250,40 @@ export default function TracePage() {
   const params = useParams()
   const [code, setCode] = useState(params.code ?? '')
   const [trace, setTrace] = useState<Trace | null>(null)
+  const [candidates, setCandidates] = useState<Candidate[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
 
+  // Trace one specific job by its unique id — the only code we ever pass to /trace so a wrapped short
+  // code can't resolve to the wrong batch.
+  const traceJob = async (jobId: string) => {
+    setLoading(true); setErr(null); setTrace(null); setCandidates(null)
+    try {
+      setTrace(await apiGet<Trace>(`/trace/${encodeURIComponent(jobId)}`))
+    } catch {
+      setErr("Couldn't load the trace — check the backend connection.")
+    } finally { setLoading(false) }
+  }
+
   const search = async (override?: string) => {
     const c = (override ?? code).trim()
     if (!c) return
-    setLoading(true); setErr(null); setTrace(null)
+    setLoading(true); setErr(null); setTrace(null); setCandidates(null)
     try {
-      setTrace(await apiGet<Trace>(`/trace/${encodeURIComponent(c)}`))
-    } catch (e: any) {
-      setErr(String(e?.message).includes('not_found')
-        ? `No batch found for "${c}". Try the batch code, short ID (e.g. SH-7), or PO number.`
-        : "Couldn't load the trace — check the backend connection.")
+      // A 24-hex jobId is already unique — trace straight away (deep-links from the Jobs list use this).
+      if (/^[a-f0-9]{24}$/i.test(c)) { setTrace(await apiGet<Trace>(`/trace/${encodeURIComponent(c)}`)); return }
+      // Otherwise resolve candidates first: a short code can name several jobs.
+      const cands = await apiGet<Candidate[]>(`/trace/candidates/${encodeURIComponent(c)}`)
+      if (cands.length === 0) {
+        setErr(`No batch found for "${c}". Try the batch code, short ID (e.g. SH-7), or PO number.`)
+      } else if (cands.length === 1) {
+        setTrace(await apiGet<Trace>(`/trace/${encodeURIComponent(cands[0].jobId)}`))
+      } else {
+        setCandidates(cands)   // ambiguous — let the user pick the exact batch
+      }
+    } catch {
+      setErr("Couldn't load the trace — check the backend connection.")
     } finally { setLoading(false) }
   }
 
@@ -267,11 +294,12 @@ export default function TracePage() {
     if (!trace) return
     setPdfBusy(true)
     try {
-      const c = (trace.job.batchCode || trace.job.shortId || code).trim()
-      const blob = await apiGetBlob(`/trace/${encodeURIComponent(c)}/pdf`)
+      // Fetch by the unique jobId (not shortId/batchCode) so the PDF can't resolve to a different job.
+      const blob = await apiGetBlob(`/trace/${encodeURIComponent(String(trace.job._id))}/pdf`)
+      const fname = (trace.job.batchCode || trace.job.shortId || 'batch').trim()
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
-      a.href = url; a.download = `trace-${c}.pdf`; a.click()
+      a.href = url; a.download = `trace-${fname}.pdf`; a.click()
       URL.revokeObjectURL(url)
     } catch { setErr("Couldn't generate the PDF report.") }
     finally { setPdfBusy(false) }
@@ -304,6 +332,33 @@ export default function TracePage() {
       </div>
 
       {err && <p className="text-sm text-red-600">{err}</p>}
+
+      {/* Disambiguation: the typed code matched several jobs (short codes wrap 1..99 and repeat).
+          Pick the exact batch — tracing then goes by the unique jobId. */}
+      {candidates && !trace && (
+        <Card title={`${candidates.length} jobs match "${code.trim()}"`}>
+          <p className="text-xs text-gray-500 mb-2">Short codes repeat over time. Pick the batch you mean:</p>
+          <div className="divide-y divide-gray-100">
+            {candidates.map(c => (
+              <button key={c.jobId} onClick={() => traceJob(c.jobId)}
+                className="w-full text-left py-2 hover:bg-gray-50 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm text-gray-800 truncate">
+                    {c.shortId && <span className="font-mono font-semibold">{c.shortId}</span>}
+                    {c.shortId ? ' · ' : ''}<span>{c.batchCode || 'no batch code'}</span>
+                    {c.product ? <span className="text-gray-400"> · {c.product}</span> : ''}
+                  </p>
+                  <p className="text-[11px] text-gray-400 truncate">
+                    {c.clientName ?? '—'}{c.poNumber ? ` · ${c.poNumber}` : ''}
+                    {c.createdAt ? ` · created ${formatDate(c.createdAt)}` : ''}
+                  </p>
+                </div>
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 capitalize bg-gray-100 text-gray-600">{pretty(c.status)}</span>
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {trace && job && (
         <>

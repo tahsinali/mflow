@@ -74,6 +74,41 @@ export interface TraceResult {
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+export interface TraceCandidate {
+  jobId: string
+  shortId: string | null
+  batchCode: string | null
+  product: string | null
+  clientName: string | null
+  poNumber: string | null
+  status: string
+  createdAt: Date | null
+}
+
+// Resolve a typed/clicked code to the set of jobs it could mean. A short code (e.g. "SH-2") wraps
+// 1..99 and repeats over time, so it can name SEVERAL jobs — the search box uses this to disambiguate
+// before tracing, rather than silently tracing whichever job is newest. A 24-hex jobId or a unique
+// batch code returns a single candidate; a bare shortId may return many (newest first).
+export async function listTraceCandidates(orgId: string, code: string): Promise<TraceCandidate[]> {
+  const trimmed = (code ?? '').trim()
+  if (!trimmed) return []
+  const project = 'shortId batchCode product clientName poNumber status createdAt'
+  const toMeta = (j: any): TraceCandidate => ({
+    jobId: String(j._id), shortId: j.shortId ?? null, batchCode: j.batchCode ?? null,
+    product: j.product ?? null, clientName: j.clientName ?? null, poNumber: j.poNumber ?? null,
+    status: j.status, createdAt: j.createdAt ?? null,
+  })
+  if (/^[a-f0-9]{24}$/i.test(trimmed)) {
+    const j = await ProductionJob.findOne({ orgId, _id: trimmed }).select(project).lean() as any
+    return j ? [toMeta(j)] : []
+  }
+  const rx = new RegExp(`^${escapeRegex(trimmed)}$`, 'i')
+  const jobs = await ProductionJob.find({
+    orgId, $or: [{ batchCode: rx }, { shortId: rx }, { poNumber: rx }, { 'sourceAllocations.poNumber': rx }],
+  }).select(project).sort({ createdAt: -1 }).lean() as any[]
+  return jobs.map(toMeta)
+}
+
 export async function assembleTrace(orgId: string, code: string): Promise<TraceResult | null> {
   const trimmed = (code ?? '').trim()
   if (!trimmed) return null

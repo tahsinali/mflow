@@ -123,7 +123,7 @@ export default function JobsPage() {
           return (
             <div key={j._id}>
               <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50">
-                <Link to={`/trace/${encodeURIComponent(j.shortId ?? j._id)}`} className="flex items-center gap-3 min-w-0 flex-1">
+                <Link to={`/trace/${encodeURIComponent(j._id)}`} className="flex items-center gap-3 min-w-0 flex-1">
                   <span className="text-[11px] text-gray-400 tabular-nums w-12 shrink-0">{fmtDate(j.deliveryDeadline)}</span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-gray-800 truncate">
