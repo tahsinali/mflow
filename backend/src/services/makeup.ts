@@ -239,23 +239,27 @@ export async function listMakeupChildren(orgId: string): Promise<VoidableChild[]
 
 export type VoidReason = 'not_found' | 'not_makeup_child' | 'not_voidable' | 'has_production'
 
-// Mechanical cancellation cleanup shared by the manual void AND the PO-close cascade. Marks the job
-// cancelled, EXPIRES its still-open floor tasks (so no dead cards linger on the floor), and — for a
-// makeup child — REVERSES the parent's makeup accounting so the parent no longer counts these units as
-// spawned. Resolves the job's standing alarms and writes an audit row. NO guards: the caller decides
-// eligibility (void refuses a child with production; close accepts the short unconditionally).
+// Mechanical cancellation cleanup shared by the manual void, the per-job cancel AND the PO-close cascade.
+// Marks the job cancelled, EXPIRES its still-open floor tasks (so no dead cards linger on the floor), and
+// — for a makeup child — REVERSES the parent's makeup accounting so the parent no longer counts these
+// units as spawned. Resolves the job's standing alarms and writes an audit row. NO guards: the caller
+// decides eligibility (void refuses a child with production; close accepts the short unconditionally).
+// SNAPSHOTS the prior job + per-task status into `statusBeforeExpiry` so the whole cancel is reversible
+// by reopenCancelledJob — the previous behaviour lost the pre-cancel state and left no way back.
 export async function cancelJobWithCleanup(orgId: string, job: any, uid: string, reason: string): Promise<void> {
   const now = new Date()
   const prevStatus = job.get('status') as string
   const units = Number(job.get('targetUnits')) || 0
 
-  job.set({ status: 'cancelled', closedReason: reason, closedBy: uid, closedAt: now })
+  job.set({ status: 'cancelled', statusBeforeExpiry: prevStatus, closedReason: reason, closedBy: uid, closedAt: now })
   await job.save()
 
   // Drop its floor tasks (queue only shows ready/in_progress; expired is a valid non-active state).
+  // Pipeline update snapshots each task's own prior status into statusBeforeExpiry for a faithful reopen.
   await Task.updateMany(
     { orgId, jobId: job._id, status: { $in: ['locked', 'ready', 'in_progress', 'blocked'] } },
-    { $set: { status: 'expired' } },
+    [{ $set: { statusBeforeExpiry: '$status', status: 'expired' } }],
+    { updatePipeline: true },
   )
 
   // Reverse the parent's makeup accounting so it doesn't still count these units as spawned. No-op for a
@@ -291,4 +295,52 @@ export async function voidMakeupChild(orgId: string, jobId: string, uid: string,
   if (!['pending', 'in_progress'].includes(job.get('status') as string)) throw new Error('not_voidable')
   if (await childHasProduction(orgId, job._id)) throw new Error('has_production')
   await cancelJobWithCleanup(orgId, job, uid, reason)
+}
+
+// Inverse of cancelJobWithCleanup: bring a cancelled job back to life from its snapshot. Restores the
+// job's prior status, un-expires each task to the status it held before the cancel (recomputing readyAt),
+// and — for a makeup child — RE-APPLIES the parent's makeup accounting the cancel had reversed. Throws a
+// coded Error the route maps to HTTP. Only reversible if the cancel ran through cancelJobWithCleanup
+// (which writes statusBeforeExpiry); a job cancelled before snapshots existed has no restore point.
+export async function reopenCancelledJob(orgId: string, jobId: string, uid: string): Promise<void> {
+  const job = await ProductionJob.findOne({ _id: jobId, orgId })
+  if (!job) throw new Error('not_found')
+  if (job.get('status') !== 'cancelled') throw new Error('not_cancelled')
+  const prior = job.get('statusBeforeExpiry') as string | undefined
+  if (!prior) throw new Error('no_snapshot')
+  const now = new Date()
+
+  job.set({ status: prior })
+  job.set('statusBeforeExpiry', undefined)
+  job.set('closedReason', undefined); job.set('closedBy', undefined); job.set('closedAt', undefined)
+  await job.save()
+
+  // Restore every task the cancel expired, back to its own snapshotted status.
+  const tasks = await Task.find({ orgId, jobId: job._id, status: 'expired', statusBeforeExpiry: { $exists: true, $ne: null } })
+  for (const t of tasks) {
+    const tp = t.get('statusBeforeExpiry') as string
+    t.set('status', tp); t.set('statusBeforeExpiry', undefined)
+    if (tp === 'ready') t.set('readyAt', now)
+    await t.save()
+  }
+
+  // Re-apply the makeup accounting the cancel reversed (mirror of cancelJobWithCleanup). No-op for a
+  // non-makeup job. Idempotent: only re-adds the child link if it's currently absent.
+  const parentId = job.get('parentJobId')
+  if (parentId) {
+    const parent = await ProductionJob.findOne({ _id: parentId, orgId })
+    if (parent) {
+      const units = Number(job.get('targetUnits')) || 0
+      const kids = ((parent.get('makeupChildJobIds') as any[]) ?? []).map(String)
+      if (!kids.includes(String(job._id))) parent.set('makeupChildJobIds', [...(parent.get('makeupChildJobIds') as any[] ?? []), job._id])
+      parent.set('makeupSpawnedUnits', (Number(parent.get('makeupSpawnedUnits')) || 0) + units)
+      if (!parent.get('remainderJobId')) parent.set('remainderJobId', job._id)
+      await parent.save()
+    }
+  }
+
+  await ConfigAuditLog.create({
+    orgId, scope: 'job', key: String(job._id), param: 'status',
+    oldValue: 'cancelled', newValue: prior, changedBy: uid, reason: 'reopen',
+  })
 }
