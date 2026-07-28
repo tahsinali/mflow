@@ -77,13 +77,21 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export async function assembleTrace(orgId: string, code: string): Promise<TraceResult | null> {
   const trimmed = (code ?? '').trim()
   if (!trimmed) return null
-  const rx = new RegExp(`^${escapeRegex(trimmed)}$`, 'i')
 
-  // Look up by batch code, short ID, or PO number (primary or a member PO of an aggregated run).
-  // A PO can spawn several batches — resolve to the most recent so a bare PO still traces something.
-  const job = await ProductionJob.findOne({
-    orgId, $or: [{ batchCode: rx }, { shortId: rx }, { poNumber: rx }, { 'sourceAllocations.poNumber': rx }],
-  }).sort({ createdAt: -1 }).lean() as any
+  // A 24-hex code is a precise jobId — used by the cross-job flour genealogy deep-links, where a
+  // shortId would be ambiguous (short codes wrap 1..99 and repeat over time, so "SH-4" can name
+  // several jobs). Resolve it directly, org-scoped so it can't reach across orgs.
+  let job: any = /^[a-f0-9]{24}$/i.test(trimmed)
+    ? await ProductionJob.findOne({ orgId, _id: trimmed }).lean()
+    : null
+  if (!job) {
+    // Look up by batch code, short ID, or PO number (primary or a member PO of an aggregated run).
+    // A PO can spawn several batches — resolve to the most recent so a bare PO still traces something.
+    const rx = new RegExp(`^${escapeRegex(trimmed)}$`, 'i')
+    job = await ProductionJob.findOne({
+      orgId, $or: [{ batchCode: rx }, { shortId: rx }, { poNumber: rx }, { 'sourceAllocations.poNumber': rx }],
+    }).sort({ createdAt: -1 }).lean()
+  }
   if (!job) return null
   const jobId = job._id
 

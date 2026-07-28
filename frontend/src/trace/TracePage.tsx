@@ -219,14 +219,13 @@ function FlourDrawCard({ title, blurb, draws }: { title: string; blurb: string; 
       <p className="text-[11px] text-gray-500 mb-2">{blurb}</p>
       <div className="space-y-1.5">
         {draws.map((d, i) => {
-          const ref = d.shortId || d.batchCode
+          // Link by jobId, never shortId: short codes wrap 1..99 and repeat, so a shortId link could
+          // resolve to the wrong job. The label stays human-readable (shortId / batch code).
           const label = d.shortId || d.batchCode || 'Job'
           return (
             <div key={i} className="text-sm text-gray-800">
               <span className="font-semibold">
-                {ref
-                  ? <Link to={`/trace/${encodeURIComponent(ref)}`} className="text-blue-600 hover:underline">{label}</Link>
-                  : label}
+                <Link to={`/trace/${encodeURIComponent(d.jobId)}`} className="text-blue-600 hover:underline">{label}</Link>
               </span>
               <span className="text-gray-500"> · {d.variety} · {d.kg.toLocaleString('en-IN')} kg</span>
               <span className="block text-xs text-gray-500">

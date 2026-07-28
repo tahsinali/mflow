@@ -33,4 +33,11 @@ test('assembleTrace surfaces cross-job flour draws (consumer sees source lots; p
   assert.equal(prodTrace.flourDrawnBy[0].shortId, 'CONS', 'forward leg carries the consuming job identity')
   assert.equal(prodTrace.flourDrawnBy[0].clientName, 'Acme')
   assert.equal(prodTrace.flourDrawnBy[0].kg, 65)
+
+  // Genealogy deep-links resolve by jobId (shortId wraps 1..99 and repeats, so it's ambiguous). A
+  // 24-hex code must resolve the EXACT producing job, org-scoped so it can't reach across orgs.
+  const byId = await assembleTrace(orgId, String(prod._id)) as any
+  assert.ok(byId, 'jobId resolves a trace')
+  assert.equal(byId.job.shortId, 'PROD', 'jobId resolves the exact job')
+  assert.equal(await assembleTrace('other-org', String(prod._id)), null, 'jobId is org-scoped (no cross-org)')
 })
