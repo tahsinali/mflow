@@ -1,5 +1,5 @@
 import { useState, useEffect, Fragment } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, Link } from 'react-router-dom'
 import { Check, FileText } from 'lucide-react'
 import { apiGet, apiGetBlob } from '../api/client'
 import {
@@ -19,6 +19,12 @@ interface GrainLot {
   } | null
 }
 interface WhiteLabelSource { batchCode: string | null; vendorName: string | null; receivedAt: string | null; units: number }
+// One line of the cross-job flour genealogy: a counterparty job + how much flour of a variety moved.
+interface FlourJobDraw {
+  jobId: string; shortId: string | null; batchCode: string | null
+  product: string | null; clientName: string | null
+  variety: string; kg: number; reason: string
+}
 interface Trace {
   company: { legalName?: string; gstin?: string }
   job: any
@@ -30,6 +36,8 @@ interface Trace {
   materialUsage: any[]
   flags: { system: any[]; stockVariety: any[] }
   dispatch: any | null
+  flourDrawnFrom?: FlourJobDraw[]
+  flourDrawnBy?: FlourJobDraw[]
   millEnvironment?: MillEnvironment
   incidents?: IncidentContext
   externalLab?: LabCoverage
@@ -195,6 +203,40 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <dt className="w-20 shrink-0 text-gray-400">{label}</dt>
       <dd className="text-gray-800 min-w-0">{children ?? '—'}</dd>
     </div>
+  )
+}
+
+const DRAW_REASON_LABEL: Record<string, string> = {
+  fill_consumption: 'packed', blend_intermediate: 'blended',
+}
+
+// Cross-job flour genealogy card. Each row is a counterparty job the flour moved to/from, made
+// clickable so an auditor can walk the chain (pouch → producing job → its grain lots) hop by hop.
+function FlourDrawCard({ title, blurb, draws }: { title: string; blurb: string; draws: FlourJobDraw[] }) {
+  if (!draws.length) return null
+  return (
+    <Card title={title} count={draws.length}>
+      <p className="text-[11px] text-gray-500 mb-2">{blurb}</p>
+      <div className="space-y-1.5">
+        {draws.map((d, i) => {
+          const ref = d.shortId || d.batchCode
+          const label = d.shortId || d.batchCode || 'Job'
+          return (
+            <div key={i} className="text-sm text-gray-800">
+              <span className="font-semibold">
+                {ref
+                  ? <Link to={`/trace/${encodeURIComponent(ref)}`} className="text-blue-600 hover:underline">{label}</Link>
+                  : label}
+              </span>
+              <span className="text-gray-500"> · {d.variety} · {d.kg.toLocaleString('en-IN')} kg</span>
+              <span className="block text-xs text-gray-500">
+                {[d.product, d.clientName, DRAW_REASON_LABEL[d.reason] ?? pretty(d.reason)].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+    </Card>
   )
 }
 
@@ -368,6 +410,13 @@ export default function TracePage() {
               </div>
             )}
           </Card>
+
+          {/* Backward flour genealogy — the shared-pool draws that fed this batch, traced to their
+              producing jobs. This is the pouch → grain-lot chain across the sieving boundary. */}
+          <FlourDrawCard
+            title="Flour sourced from"
+            blurb="Intermediate flour this batch drew from the shared pool, traced to the jobs that produced it. Open a job to see its grain lots."
+            draws={trace.flourDrawnFrom ?? []} />
 
           {/* Journey ribbon — the batch's path through the floor at a glance */}
           <Card title="Journey">
@@ -558,6 +607,12 @@ export default function TracePage() {
               ))}
             </Card>
           )}
+
+          {/* Forward flour genealogy — where this batch's produced flour went once it entered the pool. */}
+          <FlourDrawCard
+            title="Flour supplied to"
+            blurb="Where this batch's produced flour went — the jobs that later drew it from the shared pool."
+            draws={trace.flourDrawnBy ?? []} />
 
           {/* Packing materials used */}
           <Card title="Packing materials used" count={trace.materialUsage.length}>

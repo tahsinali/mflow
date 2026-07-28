@@ -36,14 +36,18 @@ export interface TraceGrainLot {
 export interface TraceWhiteLabelSource {
   batchCode: string | null; vendorName: string | null; receivedAt: Date | null; units: number
 }
-export interface TraceFlourDraw {
-  subLotId: string; variety: string; kg: number; reason: string
-}
-export interface TraceFlourDrawnFrom extends TraceFlourDraw {
-  producingJobId: string
-}
-export interface TraceFlourDrawnBy extends TraceFlourDraw {
-  consumingJobId: string
+// Cross-job flour draw, aggregated to job granularity (the HACCP unit: "this batch's flour
+// came from job SH-24"), not one anonymous row per sub-lot. Carries the counterparty job's
+// human identity so the trace can label it and deep-link to that job's own trace.
+export interface TraceFlourJobDraw {
+  jobId: string
+  shortId: string | null
+  batchCode: string | null
+  product: string | null
+  clientName: string | null
+  variety: string
+  kg: number
+  reason: string   // fill_consumption | blend_intermediate
 }
 export interface TraceResult {
   company: TraceCompany
@@ -56,8 +60,10 @@ export interface TraceResult {
   materialUsage: any[]
   flags: { system: any[]; stockVariety: any[] }
   dispatch: any | null
-  flourDrawnFrom: TraceFlourDrawnFrom[]
-  flourDrawnBy: TraceFlourDrawnBy[]
+  /** Backward genealogy: producing jobs whose sub-lots this batch's fill/blend drew from. */
+  flourDrawnFrom: TraceFlourJobDraw[]
+  /** Forward genealogy: consuming jobs that drew this batch's produced sub-lots. */
+  flourDrawnBy: TraceFlourJobDraw[]
   /** State of the mill during production — compliance activity overlapping the job's task window. */
   millEnvironment: MillEnvironment
   /** Unplanned facility incidents overlapping (or just before) the job's production window. */
@@ -175,6 +181,38 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   const externalLab = await labCoverageForBatch(
     orgId, job.grainVariety, job.mfgDate ?? millEnvironment.window?.to ?? null)
 
+  // Resolve the counterparty jobs (producing side of drawnFrom, consuming side of drawnBy) to human
+  // identity so the trace reads at job granularity and deep-links to each job's own trace.
+  const drawJobIds = [...new Set([
+    ...(drawnFromRows as any[]).map(r => String(r.producingJobId)),
+    ...(drawnByRows as any[]).map(r => String(r.consumingJobId)),
+  ])].filter(id => id && id !== String(jobId))
+  const drawJobs = drawJobIds.length
+    ? await ProductionJob.find({ orgId, _id: { $in: drawJobIds } }).select('shortId batchCode product clientName').lean() as any[]
+    : []
+  const drawJobMeta = new Map(drawJobs.map(j => [String(j._id), j]))
+
+  // Collapse the per-sub-lot ledger rows into one line per (counterparty job, variety), summing kg.
+  // Self-hops (a job that both produced and consumed the same flour) aren't cross-job genealogy — skip.
+  const aggregateDraw = (rows: any[], sideKey: 'producingJobId' | 'consumingJobId'): TraceFlourJobDraw[] => {
+    const byKey = new Map<string, TraceFlourJobDraw>()
+    for (const r of rows) {
+      const cpId = String(r[sideKey])
+      if (cpId === String(jobId)) continue
+      const key = `${cpId}|${r.variety}|${r.reason}`
+      const cur = byKey.get(key)
+      if (cur) { cur.kg = Math.round((cur.kg + (Number(r.kg) || 0)) * 100) / 100; continue }
+      const meta = drawJobMeta.get(cpId)
+      byKey.set(key, {
+        jobId: cpId,
+        shortId: meta?.shortId ?? null, batchCode: meta?.batchCode ?? null,
+        product: meta?.product ?? null, clientName: meta?.clientName ?? null,
+        variety: r.variety, kg: Math.round((Number(r.kg) || 0) * 100) / 100, reason: r.reason,
+      })
+    }
+    return [...byKey.values()]
+  }
+
   const company = org?.company ?? {}
   return {
     company: { legalName: company.legalName ?? org?.name, gstin: company.gstin, logoData: company.logo?.data },
@@ -187,12 +225,8 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
     materialUsage: ledger,
     flags: { system: systemFlags, stockVariety },
     dispatch,
-    flourDrawnFrom: (drawnFromRows as any[]).map(r => ({
-      subLotId: String(r.subLotId), producingJobId: String(r.producingJobId), variety: r.variety, kg: r.kg, reason: r.reason,
-    })),
-    flourDrawnBy: (drawnByRows as any[]).map(r => ({
-      subLotId: String(r.subLotId), consumingJobId: String(r.consumingJobId), variety: r.variety, kg: r.kg, reason: r.reason,
-    })),
+    flourDrawnFrom: aggregateDraw(drawnFromRows as any[], 'producingJobId'),
+    flourDrawnBy: aggregateDraw(drawnByRows as any[], 'consumingJobId'),
     millEnvironment,
     incidents,
     externalLab,

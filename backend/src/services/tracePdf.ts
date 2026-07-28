@@ -162,6 +162,26 @@ export function streamTracePdf(
     })
   }
 
+  // ── Cross-job flour genealogy (shared-pool draws) ──
+  if (t.flourDrawnFrom.length) {
+    header(doc, `Flour Sourced From (${t.flourDrawnFrom.length})`, L, W, R)
+    note(doc, 'Intermediate flour this batch drew from the shared pool, traced to the jobs that produced it.', L, W)
+    t.flourDrawnFrom.forEach(d => {
+      ensure(doc, 16)
+      bullet(doc, `${D(d.shortId || d.batchCode || d.jobId)} · ${D(d.variety)} · ${D(d.kg)} kg`,
+        [d.product, d.clientName, pretty(d.reason)].filter(Boolean).join(' · '), L, W)
+    })
+  }
+  if (t.flourDrawnBy.length) {
+    header(doc, `Flour Supplied To (${t.flourDrawnBy.length})`, L, W, R)
+    note(doc, "Where this batch's produced flour went — the jobs that later drew it from the shared pool.", L, W)
+    t.flourDrawnBy.forEach(d => {
+      ensure(doc, 16)
+      bullet(doc, `${D(d.shortId || d.batchCode || d.jobId)} · ${D(d.variety)} · ${D(d.kg)} kg`,
+        [d.product, d.clientName, pretty(d.reason)].filter(Boolean).join(' · '), L, W)
+    })
+  }
+
   // ── Packing materials ──
   header(doc, `Packing Materials Used (${t.materialUsage.length})`, L, W, R)
   if (!t.materialUsage.length) note(doc, 'No packing-material movements recorded.', L, W)

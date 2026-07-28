@@ -18,8 +18,11 @@ export async function subLotRemainingKg(orgId: string, subLotId: string, produce
 }
 
 // FEFO draw of `requiredKg` intermediate flour of `variety` across the variety's SubLots (any producing
-// job), oldest createdAt first. Idempotent per (consumingJobId, reason). Last lot absorbs overflow
-// (its remaining may go negative) so the ledger total always equals requiredKg. No SubLots → flag + skip.
+// job), oldest createdAt first. Idempotent per (consumingJobId, reason). The ledger is the AUTHORITATIVE
+// traceability record, so it never fabricates: each lot contributes at most its real remaining (never
+// forced negative). If the traceable remaining can't cover the fill, the coverable part is recorded and
+// the untraceable shortfall is raised as a `traceability_gap` flag rather than papered over. No SubLots →
+// flag + skip.
 export async function drawIntermediateFefo(
   orgId: string, variety: string, requiredKg: number, consumingJobId: string,
   reason: 'fill_consumption' | 'blend_intermediate', userId: string, taskId?: string,
@@ -50,14 +53,19 @@ export async function drawIntermediateFefo(
     const lot = lots[i]
     const produced = subLotKg(lot.kg, lot.drumCount, perDrum)
     const remaining = await subLotRemainingKg(orgId, String(lot._id), produced)
-    const isLast = i === lots.length - 1
-    // Take what this lot has; the LAST lot absorbs any remainder (may go negative) so total == requiredKg.
-    let take = Math.min(Math.max(0, remaining), need)
-    if (isLast && need - take > 0) take = need
-    if (take <= 0 && !isLast) continue
+    // Take only what this lot genuinely has left — never forced negative, so per-lot remaining
+    // stays physically honest and the ledger is a defensible record, not a balancing fiction.
+    const take = Math.min(Math.max(0, remaining), need)
+    if (take <= 0) continue
     await SubLotLedger.create({ orgId, subLotId: lot._id, producingJobId: lot.jobId, consumingJobId, taskId, variety, kg: take, reason, createdBy: userId })
     rows++
     need -= take
   }
-  return { drawn: requiredKg - Math.max(0, need), rows, noLots: false }
+  // Traceable remaining couldn't cover the fill → surface the untraceable kg instead of fabricating it.
+  if (need > 0.0001) {
+    await emitFlag({ orgId, type: 'traceability_gap', severity: 'warning', audience: ['inventory_manager', 'supervisor', 'ops_manager', 'plant_manager'],
+      message: `Filled ${requiredKg.toFixed(1)} kg of ${variety} but only ${(requiredKg - need).toFixed(1)} kg could be traced to produced lots — ${need.toFixed(1)} kg is untraceable`,
+      source: 'intermediate_draw', payload: { variety, consumingJobId, requiredKg, tracedKg: requiredKg - need, untracedKg: need }, createdBy: 'system' })
+  }
+  return { drawn: requiredKg - need, rows, noLots: false }
 }

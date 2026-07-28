@@ -5,6 +5,7 @@ import ProductionJob from './models/ProductionJob'
 import ProductConfig from './models/ProductConfig'
 import SubLot from './models/SubLot'
 import SubLotLedger from './models/SubLotLedger'
+import SystemFlag from './models/SystemFlag'
 import { drawIntermediateFefo } from './services/intermediateConsumption'
 
 async function mkJob(orgId: string, shortId: string) {
@@ -37,7 +38,7 @@ test('drawIntermediateFefo draws oldest SubLots first, last lot absorbs overflow
   assert.equal(await SubLotLedger.countDocuments({ orgId, consumingJobId: consumer._id, reason: 'fill_consumption' }), 2)
 })
 
-test('drawIntermediateFefo overflow: pool < required → last lot goes negative, total == required', async () => {
+test('drawIntermediateFefo authoritative: pool < required → traceable-only, no negative, shortfall flagged', async () => {
   await connectDB()
   const orgId = 'co-fefo2'
   await ProductConfig.create({ orgId, productKey: 'ragi', productType: 'milled', kgPerDrum: 50, isTest: false, updatedBy: 'qa' } as any)
@@ -45,10 +46,15 @@ test('drawIntermediateFefo overflow: pool < required → last lot goes negative,
   const only = await SubLot.create({ orgId, jobId: pj._id, index: 1, drumCount: 1, quality: 'normal', status: 'pending', qcPassed: true, createdBy: 'qa' } as any)
   const consumer = await mkJob(orgId, 'CJ2'); consumer.set('grainVariety', 'ragi'); await consumer.save()
   const r = await drawIntermediateFefo(orgId, 'ragi', 80, String(consumer._id), 'fill_consumption', 'qa') // only 50 exists
-  assert.equal(r.drawn, 80)                                   // total drawn == required (overflow absorbed)
+  assert.equal(r.drawn, 50)                                   // only the genuinely-traceable 50kg recorded
   const rows = await SubLotLedger.find({ orgId, consumingJobId: consumer._id }).lean()
-  assert.equal(rows.reduce((s, x) => s + x.kg, 0), 80)        // ledger total == required
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].kg, 50)                                // never forced negative — physically honest
   assert.equal(String(rows[0].subLotId), String(only._id))
+  // 30kg untraceable → surfaced as a traceability_gap flag, not papered over.
+  const flag = await SystemFlag.findOne({ orgId, type: 'traceability_gap', 'payload.consumingJobId': String(consumer._id) }).lean() as any
+  assert.ok(flag, 'expected a traceability_gap flag for the untraceable shortfall')
+  assert.equal(Math.round(flag.payload.untracedKg), 30)
 })
 
 test('drawIntermediateFefo with no SubLots → noLots flag, no rows', async () => {
