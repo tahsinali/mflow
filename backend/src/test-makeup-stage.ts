@@ -6,6 +6,8 @@ import PoDraft from './models/PoDraft'
 import Task from './models/Task'
 import MillRun from './models/MillRun'
 import PackTally from './models/PackTally'
+import SubLot from './models/SubLot'
+import ProductConfig from './models/ProductConfig'
 import { spawnStageMakeup } from './services/makeup'
 import { createTasksForJob, completeTask } from './services/taskEngine'
 
@@ -197,5 +199,43 @@ describe('completeTask wiring — a short apply-labels stage spawns a makeup (SH
     // Packing-side loss (flour + coded pouches already exist) → makeup starts at packing, not re-milling.
     const millTask = await Task.findOne({ orgId: org, jobId: child!._id, taskType: 'miller_milling' })
     expect(millTask!.status).not.toBe('ready')
+  })
+})
+
+// A blend job's mix step is its flour-production stage (replaces milling+sieving). A short mix must
+// spawn a re-mix makeup like a short milling run does — it was missing from the trigger.
+describe('completeTask wiring — a short blend mix spawns a re-mix makeup', () => {
+  beforeAll(async () => { await connectDB() })
+
+  it('a blend outputting 60 of 100kg spawns a 40-unit child that re-mixes (not packing-start)', async () => {
+    const org = 'ms-blend'
+    await ProductConfig.create({
+      orgId: org, productKey: 'pancake', productType: 'blend', blendRecipe: [], kgPerDrum: 0, updatedBy: 'seed',
+    } as any)
+    const parent = await ProductionJob.create({
+      orgId: org, product: 'Pancake Mix', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-08-01'), createdBy: 'seed', clientGstin: 'G1', clientName: 'Acme',
+      clientSku: 'S1', status: 'in_progress', targetUnits: 100, packSizeGrams: 1000,
+      grainVariety: 'pancake', shortId: 'SH-BLD', productionMode: 'in_house',
+    } as any)
+    // Just the mix task (skip full blend-graph provisioning noise), assigned + in progress.
+    const mix = await Task.create({
+      orgId: org, jobId: parent._id, taskType: 'blender_blend_mix', roleRequired: 'packer',
+      sequence: 4, status: 'in_progress', dependsOn: [], assignedTo: 'blender-u', startedAt: new Date(),
+    } as any)
+    // Blender mixed only 60 of the 100kg target (sievers/blenders enter kg directly).
+    await SubLot.create({ orgId: org, jobId: parent._id, index: 0, kg: 60, quality: 'normal', createdBy: 'blender-u' } as any)
+
+    await completeTask(String(mix._id), {}, 'blender-u', 'Blender')
+
+    const child = await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })
+    expect(child).not.toBeNull()
+    expect(child!.get('targetUnits')).toBe(40)
+    const p = await ProductionJob.findById(parent._id)
+    expect(p!.get('makeupSpawnedUnits')).toBe(40)
+    // No shared pool for a blend → the child must re-mix: its own mix task exists and isn't skipped.
+    const childMix = await Task.findOne({ orgId: org, jobId: child!._id, taskType: 'blender_blend_mix' })
+    expect(childMix).not.toBeNull()
+    expect(childMix!.status).not.toBe('done')
   })
 })

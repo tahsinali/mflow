@@ -3,6 +3,7 @@ import User from '../models/User'
 import ProductionJob from '../models/ProductionJob'
 import MillRun from '../models/MillRun'
 import SubLot from '../models/SubLot'
+import { subLotKg } from './subLotKg'
 import PackTally from '../models/PackTally'
 import { workflowFor, ProductionMode, blendWorkflow, millingOnlyWorkflow } from '../workflows/flour'
 import ConfigAuditLog from '../models/ConfigAuditLog'
@@ -634,7 +635,7 @@ async function maybeSpawnStageMakeup(
 ): Promise<void> {
   if (opts.merged) return
   const type = task.taskType
-  if (!['miller_milling', 'siever_sieve_run', 'packer_code_all_pouches', 'packer_apply_labels', 'packer_box_and_carton'].includes(type)) return
+  if (!['miller_milling', 'siever_sieve_run', 'blender_blend_mix', 'packer_code_all_pouches', 'packer_apply_labels', 'packer_box_and_carton'].includes(type)) return
 
   const job = await ProductionJob.findById(task.jobId)
   if (!job) return
@@ -664,6 +665,21 @@ async function maybeSpawnStageMakeup(
     if (qtyFlourKg <= 0) return
     const sievedKg = Number(completionData.sievedKg ?? completionData.flourKg) || 0
     survivedUnits = Math.round(targetUnits * Math.min(1, sievedKg / qtyFlourKg))
+    startAtPacking = false
+  } else if (type === 'blender_blend_mix') {
+    // A blend's mix step IS its flour-production stage (it replaces milling+sieving). Output = this
+    // job's sub-lots × kgPerDrum — the same measure consumeBlend uses. A short blend has no shared
+    // intermediate pool to top up from (unlike in-house flour), so the makeup must RE-MIX the missing
+    // flour: full graph, not a packing-start.
+    if (qtyFlourKg <= 0) return
+    const subs = await SubLot.find({ orgId: task.orgId, jobId: task.jobId }).select('drumCount kg').lean()
+    // No sub-lots means the mix wasn't kg-tracked on this job — defer to the terminal (box_and_carton)
+    // catch rather than treat "no data" as "zero produced" and over-spawn.
+    if (subs.length === 0) return
+    const cfg = await ProductConfig.findOne({ orgId: task.orgId, productKey: job.get('grainVariety') }).select('kgPerDrum').lean()
+    const kgPerDrum = Number((cfg as any)?.kgPerDrum) || 0
+    const outputKg = subs.reduce((s, sl) => s + subLotKg((sl as any).kg, (sl as any).drumCount, kgPerDrum), 0)
+    survivedUnits = Math.round(targetUnits * Math.min(1, outputKg / qtyFlourKg))
     startAtPacking = false
   } else if (type === 'packer_code_all_pouches' || type === 'packer_apply_labels') {
     // Coding and labelling are the two parallel pouch-prep tracks; either one falling short caps the
