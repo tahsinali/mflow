@@ -634,7 +634,7 @@ async function maybeSpawnStageMakeup(
 ): Promise<void> {
   if (opts.merged) return
   const type = task.taskType
-  if (!['miller_milling', 'siever_sieve_run', 'packer_code_all_pouches', 'packer_box_and_carton'].includes(type)) return
+  if (!['miller_milling', 'siever_sieve_run', 'packer_code_all_pouches', 'packer_apply_labels', 'packer_box_and_carton'].includes(type)) return
 
   const job = await ProductionJob.findById(task.jobId)
   if (!job) return
@@ -665,9 +665,12 @@ async function maybeSpawnStageMakeup(
     const sievedKg = Number(completionData.sievedKg ?? completionData.flourKg) || 0
     survivedUnits = Math.round(targetUnits * Math.min(1, sievedKg / qtyFlourKg))
     startAtPacking = false
-  } else if (type === 'packer_code_all_pouches') {
+  } else if (type === 'packer_code_all_pouches' || type === 'packer_apply_labels') {
+    // Coding and labelling are the two parallel pouch-prep tracks; either one falling short caps the
+    // units that can be filled, so both trigger an eager packing-side makeup (cumulative accounting in
+    // spawnStageMakeup dedupes so the tighter of the two — and the later carton net — never double-spawn).
     const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: type }).select('count').lean()
-    // No coding tallies means coding wasn't unit-tracked on this job — defer to the terminal
+    // No tallies means this stage wasn't unit-tracked on this job — defer to the terminal
     // (box_and_carton) catch rather than treat "no data" as "zero produced" and over-spawn.
     if (tallies.length === 0) return
     survivedUnits = tallies.reduce((s, t) => s + (Number(t.count) || 0), 0)

@@ -5,6 +5,7 @@ import ProductionJob from './models/ProductionJob'
 import PoDraft from './models/PoDraft'
 import Task from './models/Task'
 import MillRun from './models/MillRun'
+import PackTally from './models/PackTally'
 import { spawnStageMakeup } from './services/makeup'
 import { createTasksForJob, completeTask } from './services/taskEngine'
 
@@ -151,5 +152,50 @@ describe('completeTask wiring — a partial milling run spawns a makeup immediat
     expect(await ProductionJob.countDocuments({ orgId: org, parentJobId: parent._id })).toBe(0)
     const p = await ProductionJob.findById(parent._id)
     expect(p!.get('makeupSpawnedUnits') || 0).toBe(0)
+  })
+})
+
+// Regression for SH-98: coding ran full (546/546) but labelling stopped at 100/546 and NO makeup child
+// was created — labelling was missing from the per-stage makeup trigger, and the terminal carton net
+// hadn't run yet. A short apply-labels stage must eagerly spawn the balance like coding does.
+describe('completeTask wiring — a short apply-labels stage spawns a makeup (SH-98 regression)', () => {
+  beforeAll(async () => { await connectDB() })
+
+  // Force `taskType` to in_progress (assigned) and complete it with `tallyCount` labelled/coded units.
+  async function tallyAndComplete(
+    org: string, jobId: mongoose.Types.ObjectId, taskType: string, tallyCount: number,
+  ) {
+    await PackTally.create({ orgId: org, jobId, taskType, count: tallyCount, addedBy: 'seed' })
+    const t = await Task.findOne({ orgId: org, jobId, taskType })
+    await Task.findByIdAndUpdate(t!._id, {
+      $set: { status: 'in_progress', assignedTo: 'packer-u', assignedToName: 'Packer', startedAt: new Date() },
+    })
+    await completeTask(String(t!._id), { total: tallyCount, method: `${taskType}_logger` }, 'packer-u', 'Packer')
+  }
+
+  it('labelling 60 of 100 (after coding all 100) spawns a 40-unit packing-start child', async () => {
+    const org = 'ms-labels'
+    const parent = await ProductionJob.create({
+      orgId: org, product: 'Atta', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-08-01'), createdBy: 'seed', poNumber: 'PO-L', clientGstin: 'G1',
+      clientName: 'Acme', clientSku: 'S1', status: 'in_progress', targetUnits: 100, packSizeGrams: 1000,
+      grainVariety: 'atta', shortId: 'SH-98', productionMode: 'in_house',
+    } as any)
+    await createTasksForJob(String(parent._id), org, 'flour')
+
+    // Coding runs FULL → no shortfall there.
+    await tallyAndComplete(org, parent._id as mongoose.Types.ObjectId, 'packer_code_all_pouches', 100)
+    expect(await ProductionJob.countDocuments({ orgId: org, parentJobId: parent._id })).toBe(0)
+
+    // Labelling stops at 60 → the 40-unit balance must spawn now, not wait for carton.
+    await tallyAndComplete(org, parent._id as mongoose.Types.ObjectId, 'packer_apply_labels', 60)
+    const child = await ProductionJob.findOne({ orgId: org, parentJobId: parent._id })
+    expect(child).not.toBeNull()
+    expect(child!.get('targetUnits')).toBe(40)
+    const p = await ProductionJob.findById(parent._id)
+    expect(p!.get('makeupSpawnedUnits')).toBe(40)
+    // Packing-side loss (flour + coded pouches already exist) → makeup starts at packing, not re-milling.
+    const millTask = await Task.findOne({ orgId: org, jobId: child!._id, taskType: 'miller_milling' })
+    expect(millTask!.status).not.toBe('ready')
   })
 })
