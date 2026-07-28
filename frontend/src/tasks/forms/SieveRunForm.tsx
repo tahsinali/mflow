@@ -53,8 +53,20 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
   // `flourMilledKg` (grain loaded × extraction yield), NOT raw grain: sieving works in flour, and ~8%
   // is lost in milling. Milling & sieving overlap, so it ticks up as the miller loads; polled every 15s.
   const [flourMilledKg, setFlourMilledKg] = useState(0)
+  // Flour sieved across EVERY active job of this variety (not just this job). The ceiling is a shared
+  // variety-wide pool, so the cap must subtract every job's draw from it — a sibling job sieving the
+  // same milled flour counts too. Sourced from the pool endpoint alongside flourMilledKg (same scope).
+  const [varietySievedKg, setVarietySievedKg] = useState(0)
 
   const loadLots = () => { if (jobId) apiGet<SubLot[]>(`/sublots?jobId=${jobId}`).then(setLots).catch(() => {}) }
+  // Live variety pool: milled ceiling (grain × yield) + variety-wide sieved total, both across the
+  // variety's current batch. Fail-open on error so a lagging pool never blocks the siever.
+  const loadPool = () => {
+    if (!productKey) return
+    apiGet<{ flourMilledKg: number; sievedKg: number }>(`/mill-runs/pool?variety=${encodeURIComponent(productKey)}`)
+      .then(p => { setFlourMilledKg(Number(p.flourMilledKg) || 0); setVarietySievedKg(Number(p.sievedKg) || 0) })
+      .catch(() => {})
+  }
   useEffect(() => {
     if (productKey) apiGet<{ kgPerDrum?: number }>(`/product-config/${productKey}`)
       .then(c => { setKgPerDrum(c.kgPerDrum ?? 0) }).catch(() => {})
@@ -62,15 +74,14 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey, jobId])
 
-  // Poll the live flour-milled ceiling (grain × yield) for this variety's current batch.
+  // Poll the variety pool every 15s (milling & sieving overlap, so it ticks live); also refreshed on
+  // each sub-lot mutation below so the cap reacts immediately to this job's own draws.
   useEffect(() => {
     if (!productKey) return
-    let on = true
-    const fetch = () => apiGet<{ flourMilledKg: number }>(`/mill-runs/pool?variety=${encodeURIComponent(productKey)}`)
-      .then(p => { if (on) setFlourMilledKg(Number(p.flourMilledKg) || 0) }).catch(() => {})
-    fetch()
-    const id = setInterval(fetch, 15000)
-    return () => { on = false; clearInterval(id) }
+    loadPool()
+    const id = setInterval(loadPool, 15000)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productKey])
 
   // Persist the once-per-card fields as a draft so a reload doesn't reset them. Debounced; fire-and-
@@ -95,10 +106,12 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
 
   const sievedKg = lots.reduce((s, l) => s + lotKg(l), 0)
   const totalChokerKg = lots.reduce((s, l) => s + (Number(l.chokerKg) || 0), 0)
-  // Ceiling: sieved flour can't exceed flour milled (only enforced once we have a milling figure;
-  // fail-open at 0 so a missing/lagging pool never blocks the siever). For an edit, discount the old kg.
+  // Ceiling: sieved flour can't exceed flour milled — measured VARIETY-WIDE on both sides (milled and
+  // sieved span every active job of the variety) so a sibling job drawing the same pool is counted.
+  // Only enforced once we have a milling figure; fail-open at 0 so a missing/lagging pool never blocks
+  // the siever. For an edit, discount the old kg — it's already inside varietySievedKg.
   const editingOldKg = editing && editing !== 'new' ? lotKg(lots.find(l => l._id === editing) ?? ({} as SubLot)) : 0
-  const availableKg = flourMilledKg > 0 ? Math.max(0, flourMilledKg - (sievedKg - editingOldKg)) : Infinity
+  const availableKg = flourMilledKg > 0 ? Math.max(0, flourMilledKg - (varietySievedKg - editingOldKg)) : Infinity
   // Compare at whole-kg resolution (the resolution we display), and only block when STRICTLY above —
   // entering exactly the milled amount is allowed. Avoids "only 2627 milled, reduce" when you typed 2627.
   const wouldExceed = valid && Math.round(Number(kg)) > Math.round(availableKg)
@@ -110,14 +123,14 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
       const body = { kg: Number(kg), quality, notes: notes.trim(), chokerKg: chokerInput === '' ? 0 : Number(chokerInput) }
       if (editing === 'new') await apiPost('/sublots', { jobId, ...body })
       else await apiPatch(`/sublots/${editing}`, body)
-      setEditing(null); loadLots()
+      setEditing(null); loadLots(); loadPool()
     } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(false) }
   }
 
   const del = async (id: string) => {
     if (!window.confirm('Delete this sub-lot?')) return
     setBusy(true); setErr('')
-    try { await apiDelete(`/sublots/${id}`); loadLots() } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(false) }
+    try { await apiDelete(`/sublots/${id}`); loadLots(); loadPool() } catch (e) { setErr(apiErrorMessage(e)) } finally { setBusy(false) }
   }
 
   // Sieved-vs-order target (the job's finished-flour goal). Consolidated run → pooled target.
@@ -171,7 +184,7 @@ export default function SieveRunForm({ task, onSubmit, loading, targetOverride }
         <div className="bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 text-xs text-amber-900">
           <div className="flex justify-between">
             <span>Flour milled <b>{Math.round(flourMilledKg)} kg</b></span>
-            <span><b>{Math.round(Math.max(0, flourMilledKg - sievedKg))} kg</b> left to sieve</span>
+            <span><b>{Math.round(Math.max(0, flourMilledKg - varietySievedKg))} kg</b> left to sieve</span>
           </div>
           <p className="text-[11px] text-amber-700 mt-0.5">Can’t sieve more flour than has been milled — updates live as the miller loads.</p>
         </div>
