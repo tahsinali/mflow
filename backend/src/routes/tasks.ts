@@ -278,10 +278,13 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
         if (val.length > SENSORY_FIELD_MAX) return res.status(400).json({ error: 'sensory_notes_too_long' })
       }
     }
-    // Grain inspection (and its outsourced twin): photo evidence is mandatory. Tagged per reading, so
-    // an auditor can see which picture backs which number. Re-checked here, not just in the form.
+    // Grain inspection (and its outsourced twin): photo evidence is mandatory WHEN the grain is tested
+    // (tagged per reading, so an auditor can see which picture backs which number). But a "Proceed w/o
+    // test" verdict (result:'not_tested') has no reading to evidence, so it isn't forced to carry a
+    // photo. Re-checked here, not just in the form.
     if (task.get('taskType') === 'qm_grain_inspection' || task.get('taskType') === 'qm_incoming_goods_check') {
-      if (!parseInspectionPhotos(req.body?.completionData?.inspectionPhotos).length) {
+      const result = String((req.body?.completionData ?? {}).result ?? '')
+      if (result !== 'not_tested' && !parseInspectionPhotos(req.body?.completionData?.inspectionPhotos).length) {
         return res.status(400).json({ error: 'inspection_photo_required' })
       }
     }

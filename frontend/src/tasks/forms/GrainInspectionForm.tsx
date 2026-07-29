@@ -150,7 +150,10 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   // Passing with a reading out of spec is allowed but never silent — the server rejects it without a
   // justification, so require the note here too.
   const needsOverrideNote = result === 'pass' && outOfSpec.length > 0
-  const ready = !!result && (isOutsourced || hasLot) && photos.length > 0
+  // Photo evidence is mandatory when the grain is actually tested (pass/reject), but NOT when the QM
+  // chooses "Proceed w/o test" (not_tested) — there's no reading to evidence, so don't force a photo.
+  const photosRequired = result !== 'not_tested'
+  const ready = !!result && (isOutsourced || hasLot) && (!photosRequired || photos.length > 0)
     && (!needsOverrideNote || overrideNote.trim().length > 0)
 
   // Scope the lots to THIS job's grain variety so a Sharbati inspection only offers Sharbati lots
@@ -251,7 +254,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
       </div>
       <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium text-gray-600">Photo evidence (required)</p>
+          <p className="text-xs font-medium text-gray-600">Photo evidence {photosRequired ? '(required)' : '(optional)'}</p>
           <ReadingPhotoButton tag="sample" photos={photos} onChange={setPhotos} disabled={loading}
             upload={f => uploadInspectionPhoto(f, orgId)} />
         </div>
@@ -261,7 +264,7 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
         <div className="mt-2">
           <InspectionPhotoGallery photos={photos} onChange={setPhotos} disabled={loading} />
         </div>
-        {!photos.length && (
+        {photosRequired && !photos.length && (
           <p className="mt-1 text-[11px] text-amber-700">At least one photo is required to submit this inspection.</p>
         )}
       </div>
