@@ -67,6 +67,7 @@ import GrainInspectionQueuePage from './quality/GrainInspectionQueuePage'
 import WatchTowerPage from './watchtower/WatchTowerPage'
 import DailyReviewPage from './dailyreview/DailyReviewPage'
 import WorkHistoryPage from './workhistory/WorkHistoryPage'
+import ProductivityTrendPage from './productivity/ProductivityTrendPage'
 import DurationConfigPage from './watchtower/DurationConfigPage'
 import RateReportPage from './watchtower/RateReportPage'
 import InventoryValuationPage from './inventory/InventoryValuationPage'
@@ -171,6 +172,7 @@ export default function App() {
             <Route path="/trace/:code" element={<TracePage />} />
             <Route path="/daily-review" element={<DailyReviewPage />} />
             <Route path="/work-history" element={<WorkHistoryPage />} />
+            <Route path="/productivity-trend" element={<ProductivityTrendPage />} />
             <Route path="/watchtower" element={<WatchTowerPage />} />
             <Route path="/watchtower/durations" element={<DurationConfigPage />} />
             <Route path="/watchtower/rates" element={<RateReportPage />} />

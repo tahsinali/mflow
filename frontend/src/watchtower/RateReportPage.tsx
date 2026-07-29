@@ -95,7 +95,7 @@ export default function RateReportPage() {
 
   return (
     <div className="p-4 md:p-6">
-      <h1 className="text-xl font-semibold mb-1">Observed Productivity</h1>
+      <h1 className="text-xl font-semibold mb-1">Observed Throughput</h1>
       <p className="text-sm text-gray-500 mb-4">
         Actual output logged per hour, from live production events — never task targets, never waiting for a task
         to be marked done. Updates every 30s as workers log, exactly like stock.

@@ -50,14 +50,22 @@ const TASK_LABELS: Record<string, string> = {
   dispatch_prepare: 'Prepare dispatch',
 }
 
-function taskLabel(taskType: string): string {
+export function taskLabel(taskType: string): string {
   return TASK_LABELS[taskType] ?? taskType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 }
+
+// The quantity-bearing production task types — the ones `producedFromTask` can turn into a number.
+// Only these feed the productivity trend (QC/inspection/dispatch-prep produce no countable output).
+export const QTY_TASK_TYPES = [
+  'miller_milling', 'siever_sieve_run',
+  'packer_code_all_pouches', 'packer_apply_labels', 'packer_fill_pouches',
+  'packer_seal_pouches', 'packer_box_and_carton',
+] as const
 
 // Produced quantity from completionData (mirrors the floor card's "done summary"), with job fallbacks.
 // Unit-based pack steps show progress against the job's ordered target ("241 / 540 units labelled")
 // so the reader sees how much of the order that step actually covered.
-function produced(task: any, job: any): { label: string | null; qty: number | null; unit: 'kg' | 'units' | null } {
+export function producedFromTask(task: any, job: any): { label: string | null; qty: number | null; unit: 'kg' | 'units' | null } {
   const cd = (task.completionData || {}) as Record<string, unknown>
   const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : null }
   const none = { label: null, qty: null, unit: null as 'kg' | 'units' | null }
@@ -129,7 +137,7 @@ export async function computeWorkHistory(orgId: string, f: WorkHistoryFilters): 
     if (from && when && when < from) continue
     if (to && when && when >= to) continue
 
-    const p = produced(t, job)
+    const p = producedFromTask(t, job)
     const status = (job?.status as string | undefined) ?? 'unknown'
     rows.push({
       taskId: String(t._id),

@@ -11,6 +11,7 @@ import {
   Boxes,
   PackagePlus,
   Cog,
+  TrendingUp,
   Package,
   Layers,
   Settings,
@@ -106,8 +107,11 @@ export const NAV: NavSectionDef[] = [
       { label: 'Upkeep', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
       // Incident triage + register — managers turn reports into assigned work and track them.
       { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
-      { label: 'Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
+      { label: 'Throughput', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
       { label: 'Materials Waste', path: '/materials-analytics', icon: TrendingDown, roles: [...MGRS, 'analyst', 'accountant'] },
+      // Per-worker output vs their own normal. Oversight sees the whole team (decliners first) and can
+      // drill into anyone; a floor worker sees only their own trend (self-view via /me).
+      { label: 'Worker Trends', path: '/productivity-trend', icon: TrendingUp, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager', 'miller', 'siever', 'packer'] },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
     ],
   },
@@ -223,7 +227,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Users & Roles', path: '/admin/users', icon: Users, roles: ['plant_manager'] },
       { label: 'Quality Specs', path: '/quality/specs', icon: SlidersHorizontal, roles: ['plant_manager', 'quality_manager'] },
       { label: 'Upkeep Schedules', path: '/compliance/setup', icon: CalendarClock, roles: COMPLIANCE_MGR },
-      { label: 'Productivity Setup', path: '/watchtower/durations', icon: Gauge, roles: MGRS },
+      { label: 'Throughput Setup', path: '/watchtower/durations', icon: Gauge, roles: MGRS },
       { label: 'Client Setup', path: '/clients', icon: Contact, roles: MGRS },
       { label: 'Vendor Setup', path: '/vendors', icon: Building2, roles: ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager'] },
     ],
