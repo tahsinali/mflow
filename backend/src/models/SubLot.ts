@@ -18,6 +18,10 @@ const SubLotSchema = new mongoose.Schema({
   // (qm_flour_moisture_test). New lots start false and flip true on QC pass; the draw/availability
   // filter treats MISSING (pre-W2 lots) as available (qcPassed !== false), so existing stock isn't stranded.
   qcPassed: { type: Boolean, default: false },
+  // Lot-expiry (best-before) for this intermediate-flour sub-lot: createdAt + ProductConfig.shelfLifeDays,
+  // stamped at creation. Unset ⇒ no expiry (variety has no shelf life configured, or a pre-feature lot).
+  // Expired sub-lots are excluded from the flour draw pool so the fill/pack gate 409s on them.
+  expiresAt: { type: Date },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 

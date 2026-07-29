@@ -49,6 +49,9 @@ const GrainLotSchema = new mongoose.Schema({
   labReports: { type: [{ url: { type: String, required: true }, name: { type: String } }], default: undefined },
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
   receivedAt: { type: Date, default: Date.now },
+  // Lot-expiry (best-before). Manually entered printed date wins; else receivedAt + RawMaterial.shelfLifeDays.
+  // Unset ⇒ no expiry (existing pre-feature lots; drawable). Expired lots are excluded from draw pools.
+  expiresAt: { type: Date },
   receivedBy: { type: String, required: true },
   closedReason: { type: String },
   closedBy: { type: String },

@@ -5,6 +5,7 @@ import ProductionJob from '../models/ProductionJob'
 import ProductConfig from '../models/ProductConfig'
 import Task from '../models/Task'
 import { requireAuth, hasRole } from '../middleware/auth'
+import { computeExpiry } from '../services/expiry'
 
 const router = Router()
 const QUALITIES = ['normal', 'coarse', 'fine']
@@ -58,10 +59,15 @@ router.post('/', requireAuth, async (req, res) => {
     const requiredRole = await requiredRoleForJob(res.locals.orgId, job._id, job.grainVariety ?? undefined)
     if (!hasRole(res, requiredRole)) return res.status(403).json({ error: 'forbidden' })
     const count = await SubLot.countDocuments({ orgId: res.locals.orgId, jobId: job._id })
+    // Best-before = now + the variety's configured intermediate-flour shelf life (createdAt == now at insert).
+    // Unset when the variety has no shelfLifeDays configured.
+    const cfg = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: job.grainVariety ?? undefined })
+      .select('shelfLifeDays').lean()
+    const expiresAt = computeExpiry({ from: new Date(), shelfLifeDays: (cfg as any)?.shelfLifeDays })
     const lot = await SubLot.create({
       orgId: res.locals.orgId, jobId: job._id, index: count + 1,
       kg: fields.kg, quality: fields.quality, notes: fields.notes, chokerKg: fields.chokerKg,
-      status: 'pending', createdBy: res.locals.uid,
+      status: 'pending', expiresAt, createdBy: res.locals.uid,
     })
     res.json(lot)
   } catch (err) {

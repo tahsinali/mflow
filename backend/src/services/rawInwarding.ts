@@ -8,10 +8,13 @@ import { applyReceipt } from './materials'
 import { lotStatusFromQc, computeRemainingByLot } from './rawStock'
 import { MAX_INSPECTION_PHOTOS, MAX_LAB_REPORTS, type InspectionPhoto, type LabReport } from './photos'
 import { loadSpecs, evaluateReadings } from './qualitySpec'
+import { computeExpiry } from './expiry'
 
 export interface InwardingInput {
   orgId: string; createdBy: string; rawMaterialId: string; qtyReceived: number
   vendorId?: string; supplierBatchRef?: string; unitCost?: number
+  // Lot-expiry: a printed best-before date entered at intake. Wins over the computed shelf-life fallback.
+  expiresAt?: Date
   qc?: { moisture?: number; foreignMatter?: number; result?: 'pass' | 'hold'; photoPath?: string }
   poId?: string; lineIndex?: number
 }
@@ -39,6 +42,10 @@ export async function recordInwarding(input: InwardingInput): Promise<InwardingR
     if (!po || !RECEIVABLE.includes(po.get('status'))) throw new Error('po_not_receivable')
   }
 
+  // Best-before: manual printed date wins; else receivedAt + material shelf life; else none.
+  const receivedAt = new Date()
+  const expiresAt = computeExpiry({ manual: input.expiresAt, from: receivedAt, shelfLifeDays: (material as any).shelfLifeDays })
+
   const lot = await GrainLot.create({
     orgId: input.orgId, rawMaterialId: input.rawMaterialId, lotId,
     supplierBatchRef: input.supplierBatchRef || undefined,
@@ -46,7 +53,7 @@ export async function recordInwarding(input: InwardingInput): Promise<InwardingR
     qtyReceived: qty, status, unitCost: input.unitCost,
     qc: { moisture: input.qc?.moisture, foreignMatter: input.qc?.foreignMatter,
       result, photoPath: input.qc?.photoPath || undefined },
-    poId: input.poId || undefined, receivedAt: new Date(), receivedBy: input.createdBy,
+    poId: input.poId || undefined, receivedAt, expiresAt, receivedBy: input.createdBy,
   })
 
   // Ledger row only for available (open) stock; quarantined writes nothing until released.

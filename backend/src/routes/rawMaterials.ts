@@ -12,6 +12,7 @@ import ProductConfig from '../models/ProductConfig'
 import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/materials'
 import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
+import { parseExpiryDate as parseExpiry } from '../services/expiry'
 import { varietyCode, assignLotId } from '../services/shortId'
 import { parseInspectionPhotos, parseLabReports } from '../services/photos'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
@@ -582,6 +583,9 @@ router.post('/inwarding', requireAuth, async (req, res) => {
       rawMaterialId: String(b.rawMaterialId || ''), qtyReceived: Number(b.qtyReceived),
       vendorId: b.vendorId || undefined, supplierBatchRef: b.supplierBatchRef || undefined,
       unitCost: b.unitCost != null && Number(b.unitCost) > 0 ? Number(b.unitCost) : undefined,
+      // Optional printed best-before date (yyyy-mm-dd or ISO); anchored at UTC noon to avoid tz drift.
+      // Invalid/blank ⇒ undefined → service falls back to the material's shelf life.
+      expiresAt: parseExpiry(b.expiresAt),
       qc: b.qc ? { moisture: b.qc.moisture != null ? Number(b.qc.moisture) : undefined,
         foreignMatter: b.qc.foreignMatter != null ? Number(b.qc.foreignMatter) : undefined,
         result: b.qc.result === 'hold' ? 'hold' : 'pass' } : undefined,
