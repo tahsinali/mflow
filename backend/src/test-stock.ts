@@ -13,6 +13,19 @@ test('stock pure-function assertions', () => {
   assert.equal(s.ragi.onHand, 40)       // 40 - 0 + 0
   assert.equal(s.sharbati.produced, 200)
 
+  // qcPassedOnHand clamps to [0, onHand]. The raw residual (producedQcPassed - consumed + adj)
+  // underflows negative when pending-QC flour has already been consumed (real prod Sharbati case:
+  // produced 51270, consumed 52295, adj 4996, only 38495.5 QC-passed → raw = -8803.5). Clamp to 0
+  // so the stock page's derived "pending QC" (onHand - qcPassedOnHand) can't exceed on-hand.
+  const clamp = combineStock(
+    { sharbati: 51270 }, { sharbati: 52295 }, { sharbati: 4996 }, { sharbati: 38495 },
+  )
+  assert.equal(clamp.sharbati.onHand, 3971) // 51270 - 52295 + 4996
+  assert.equal(clamp.sharbati.qcPassedOnHand, 0, 'negative residual (38495-52295+4996=-8804) clamps to 0')
+  // Upper clamp: QC-passed can't exceed on-hand either.
+  const over = combineStock({ x: 100 }, { x: 10 }, { x: 0 }, { x: 200 })
+  assert.equal(over.x.qcPassedOnHand, 90, 'qcPassedOnHand capped at onHand (90), not 190')
+
   // walkProjection: balance carries across days; shortfall = first day balance < 0.
   const p = walkProjection(60, [
     { day: '2026-06-18', supply: 0,  demand: 80 },  // 60 - 80 = -20  -> shortfall

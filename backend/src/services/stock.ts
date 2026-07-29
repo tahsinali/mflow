@@ -33,7 +33,14 @@ export function combineStock(
     const c = consumed[v] ?? 0
     const a = adjustments[v] ?? 0
     const pq = producedQcPassed ? (producedQcPassed[v] ?? 0) : p
-    out[v] = { produced: p, consumed: c, adjustments: a, onHand: p - c + a, qcPassedOnHand: pq - c + a }
+    const onHand = p - c + a
+    // qcPassedOnHand is a physical quantity: it can't be negative, nor exceed what's on hand. The raw
+    // residual (pq - c + a) subtracts ALL consumption from only the QC-passed slice of produce, so it
+    // underflows negative whenever pending-QC flour has already been consumed (soft-gate era, or legacy
+    // jobs whose qm_flour_moisture_test never ran to flip qcPassed). Clamp to [0, onHand] — a negative
+    // clamps to 0 (none of the on-hand stock is drawable), which also makes the "pending QC" figure the
+    // stock page derives (onHand − qcPassedOnHand) land at onHand instead of a nonsensical > onHand.
+    out[v] = { produced: p, consumed: c, adjustments: a, onHand, qcPassedOnHand: Math.max(0, Math.min(onHand, pq - c + a)) }
   }
   return out
 }
