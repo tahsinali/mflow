@@ -35,3 +35,11 @@ export function parseExpiryDate(raw: unknown): Date | undefined {
 export function notExpiredMatch(now: Date) {
   return { $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gt: now } }] }
 }
+
+// In-memory mirror of notExpiredMatch for lots already loaded (lean docs). Expired = has an expiry
+// date at/at-or-before now. No expiry set ⇒ never expired (drawable).
+export function isExpired(expiresAt: Date | null | undefined, now: Date): boolean {
+  if (expiresAt == null) return false
+  const t = new Date(expiresAt).getTime()
+  return !isNaN(t) && t <= now.getTime()
+}

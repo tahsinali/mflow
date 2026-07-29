@@ -147,6 +147,30 @@ test('consumeBlend deducts a REPACK component from its lots, like an additive', 
   await cleanup()
 })
 
+test('consumeBlend: an EXPIRED additive lot is excluded from the FEFO pool (hard block)', async () => {
+  await connectDB()
+  await cleanup()
+  // Oldest lot (FEFO-preferred) is EXPIRED → must be skipped; the in-date newer lot covers the draw.
+  const sugar = await seedAdditive('sugar', [
+    { lotId: 'SUG-EXP', qty: 100, receivedAt: new Date('2026-01-01') },
+    { lotId: 'SUG-OK', qty: 100, receivedAt: new Date('2026-02-01') },
+  ])
+  await GrainLot.findOneAndUpdate({ orgId: ORG, lotId: 'SUG-EXP' }, { $set: { expiresAt: new Date(Date.now() - 3 * 864e5) } })
+  await GrainLot.findOneAndUpdate({ orgId: ORG, lotId: 'SUG-OK' }, { $set: { expiresAt: new Date(Date.now() + 30 * 864e5) } })
+  await ProductConfig.create({
+    orgId: ORG, productKey: 'pancake', kgPerDrum: 50, updatedBy: 'qa', productType: 'blend',
+    blendRecipe: [{ kind: 'additive', ref: String(sugar._id), fraction: 0.3 }],
+  })
+  const job = await ProductionJob.create({ orgId: ORG, product: 'Pancake 1kg', productCategory: 'mix', qty: 100, unit: 'kg', grainVariety: 'pancake', productionMode: 'in_house', deliveryDeadline: new Date(), createdBy: 'qa' })
+  await SubLot.create({ orgId: ORG, jobId: job._id, index: 1, drumCount: 2, quality: 'normal', createdBy: 'qa' }) // 100 kg output → 30 kg sugar
+
+  await consumeBlend(ORG, String(job._id), 'qa')
+
+  assert.equal(await remaining('SUG-EXP'), 100, 'expired lot never drawn despite being FEFO-oldest')
+  assert.equal(await remaining('SUG-OK'), 70, 'in-date lot covers the 30 kg draw')
+  await cleanup()
+})
+
 test('consumeBlend FEFO spans lots and flags shortfall', async () => {
   await connectDB()
   await cleanup()

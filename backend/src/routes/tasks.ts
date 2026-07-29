@@ -10,6 +10,8 @@ import { evaluateTask, evaluateBlend } from '../services/availability'
 import { recordCompletionVariance } from '../services/completionVariance'
 import { parseInspectionPhotos } from '../services/photos'
 import { specSubjectForTask, loadSpecs, evaluateReadings, isOverride } from '../services/qualitySpec'
+import GrainLot from '../models/GrainLot'
+import { isExpired } from '../services/expiry'
 
 // Packing steps whose completion is gated on live material capacity (the "0 of N units" block) and
 // reconciled against target on completion (under/over variance alarm).
@@ -286,6 +288,16 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
       const result = String((req.body?.completionData ?? {}).result ?? '')
       if (result !== 'not_tested' && !parseInspectionPhotos(req.body?.completionData?.inspectionPhotos).length) {
         return res.status(400).json({ error: 'inspection_photo_required' })
+      }
+      // Lot-expiry hard block at declaration: reject up-front with a clear message if the operator
+      // declares an EXPIRED lot, rather than accepting it and surfacing a downstream shortfall flag.
+      const declared = Array.isArray(req.body?.completionData?.declaredLots) ? req.body.completionData.declaredLots as any[] : []
+      const declaredIds = [...new Set(declared.map(d => String(d?.lotId ?? '')).filter(Boolean))]
+      if (declaredIds.length) {
+        const now = new Date()
+        const lots = await GrainLot.find({ orgId: res.locals.orgId, lotId: { $in: declaredIds } }).select('lotId expiresAt').lean()
+        const expired = lots.filter(l => isExpired((l as any).expiresAt, now)).map(l => String(l.lotId))
+        if (expired.length) return res.status(409).json({ error: 'lot_expired', lots: expired })
       }
     }
     // Conformance gate: passing a check while a reading is out of spec is ALLOWED but never silent —

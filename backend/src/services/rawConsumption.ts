@@ -47,6 +47,7 @@ import Task from '../models/Task'
 import SubLot from '../models/SubLot'
 import { emitFlag } from './flags'
 import { drawIntermediateFefo } from './intermediateConsumption'
+import { notExpiredMatch, isExpired } from './expiry'
 
 export async function declaredLotsForJob(orgId: string, jobId: string): Promise<DeclaredLot[]> {
   // Milled jobs declare lots at inspection; assembly-blend jobs declare their ADDITIVE lots on the
@@ -74,8 +75,9 @@ export async function consumeDeclaredForRun(
   const expectedVariety = job?.grainVariety as string | null | undefined
 
   // Trust the GrainLot doc's material, not the client-sent completionData rawMaterialId.
-  const lotDocs = await GrainLot.find({ orgId, lotId: { $in: declared.map(d => d.lotId) } }).select('lotId rawMaterialId status').lean()
+  const lotDocs = await GrainLot.find({ orgId, lotId: { $in: declared.map(d => d.lotId) } }).select('lotId rawMaterialId status expiresAt').lean()
   const lotById = new Map(lotDocs.map(l => [l.lotId as string, l]))
+  const now = new Date()
 
   // Resolve each lot's material variety key so we can cross-check against the job's grainVariety string
   // directly — avoids needing a separate expectedId lookup that fails when no RawMaterial doc exists yet.
@@ -93,6 +95,11 @@ export async function consumeDeclaredForRun(
     const lot = lotById.get(lotId)
     if (!lot || lot.status !== 'open') {
       await flagDiscrepancy(orgId, jobId, userId, `Declared lot ${lotId} is unknown, not in this org, or not open — skipped (no deduction).`)
+      continue
+    }
+    // Hard block: an expired lot is never consumed, even if declared and open.
+    if (isExpired((lot as any).expiresAt, now)) {
+      await flagDiscrepancy(orgId, jobId, userId, `Declared lot ${lotId} is EXPIRED — skipped (no deduction). Replace with in-date stock.`)
       continue
     }
     const rawMaterialId = String(lot.rawMaterialId)
@@ -148,18 +155,25 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
   // bad grain-inspection payload can't debit the wrong material). Unknown/closed lots are flagged.
   const declaredLotIds = [...new Set(declared.map(d => d.lotId))]
   const lotDocs = declaredLotIds.length
-    ? await GrainLot.find({ orgId, lotId: { $in: declaredLotIds } }).select('lotId rawMaterialId status receivedAt createdAt').lean()
+    ? await GrainLot.find({ orgId, lotId: { $in: declaredLotIds } }).select('lotId rawMaterialId status receivedAt createdAt expiresAt').lean()
     : []
   const lotById = new Map(lotDocs.map(l => [l.lotId as string, l]))
   const validDeclared: DeclaredLot[] = []
   const badLots: string[] = []
+  const expiredLots: string[] = []
+  const now = new Date()
   for (const d of declared) {
     const lot = lotById.get(d.lotId)
     if (!lot || lot.status !== 'open') { badLots.push(d.lotId); continue }
+    // Hard block: an expired lot is never consumed, even if declared and open. Skip + flag separately.
+    if (isExpired((lot as any).expiresAt, now)) { expiredLots.push(d.lotId); continue }
     validDeclared.push({ lotId: d.lotId, rawMaterialId: String(lot.rawMaterialId) })
   }
   if (badLots.length > 0) {
     await flagDiscrepancy(orgId, jobId, userId, `Declared lot(s) ${badLots.join(', ')} are unknown, not in this org, or not open — they were skipped (no deduction).`)
+  }
+  if (expiredLots.length > 0) {
+    await flagDiscrepancy(orgId, jobId, userId, `Declared lot(s) ${expiredLots.join(', ')} are EXPIRED — skipped (no deduction). Replace with in-date stock.`)
   }
 
   let debits: Debit[] = []
@@ -246,7 +260,9 @@ export async function reconcileInHouseConsumption(orgId: string, jobId: string, 
 // (the caller flags them). Writes one consumption ledger row per lot touched, exhausts depleted lots, and
 // returns the unmet shortfall (0 if fully drawn).
 async function drawAdditiveFefo(orgId: string, rawMaterialId: string, required: number, jobId: string, userId: string, declaredLotIds: string[] = []): Promise<number> {
-  const lots = await GrainLot.find({ orgId, rawMaterialId, status: 'open' }).sort({ receivedAt: 1, createdAt: 1 }).select('lotId').lean()
+  // Expired lots are excluded from the draw pool (hard block) — a declared-but-expired lot won't be in
+  // fefoIds either, so it's simply not drawn (surfaced downstream as a shortfall flag).
+  const lots = await GrainLot.find({ orgId, rawMaterialId, status: 'open', ...notExpiredMatch(new Date()) }).sort({ receivedAt: 1, createdAt: 1 }).select('lotId').lean()
   const fefoIds = lots.map(l => String(l.lotId))
   const declaredValid = declaredLotIds.filter(id => fefoIds.includes(id))
   const ordered = [...declaredValid, ...fefoIds.filter(id => !declaredValid.includes(id))]

@@ -5,6 +5,7 @@ import ProductConfig from '../models/ProductConfig'
 import StockAdjustment from '../models/StockAdjustment'
 import Task from '../models/Task'
 import { subLotKg } from './subLotKg'
+import { isExpired } from './expiry'
 
 export interface VarietyStock {
   produced: number
@@ -70,7 +71,7 @@ export function walkProjection(onHand: number, days: DayPoint[], minKg = 0, toda
 export async function computeStock(orgId: string): Promise<Record<string, VarietyStock>> {
   const [jobs, subs, kgConfigs, adjustments, fills] = await Promise.all([
     ProductionJob.find({ orgId }).select('_id grainVariety packSizeGrams packedTotalKg qty'),
-    SubLot.find({ orgId }).select('jobId drumCount kg qcPassed'),
+    SubLot.find({ orgId }).select('jobId drumCount kg qcPassed expiresAt'),
     ProductConfig.find({ orgId }).select('productKey kgPerDrum productType blendRecipe'),
     StockAdjustment.find({ orgId }).select('grainVariety deltaKg'),
     // W4: in-progress packed-units come from the fill tally (in-flight jobs) or the merged Pack card
@@ -93,6 +94,10 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
   const adj: Record<string, number> = {}
 
   // Produced: each sub-lot's drums × kgPerDrum(variety), attributed to its job's variety.
+  // Physical `produced`/onHand always counts the lot (it's really there); the DRAWABLE qcPassed pool
+  // additionally excludes EXPIRED lots (hard block) so the fill/pack gate 409s when only expired flour
+  // remains. Expired stock then shows on the stock page as the (onHand − drawable) non-drawable remainder.
+  const now = new Date()
   const producedByJob = new Map<string, number>()
   for (const sl of subs) {
     const job = jobById.get(String(sl.get('jobId')))
@@ -101,7 +106,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     const perDrum = kgPerDrum.get(variety) ?? 0
     const kg = subLotKg(sl.get('kg'), sl.get('drumCount'), perDrum)
     produced[variety] = (produced[variety] ?? 0) + kg
-    if (sl.get('qcPassed') !== false) producedQcPassed[variety] = (producedQcPassed[variety] ?? 0) + kg
+    if (sl.get('qcPassed') !== false && !isExpired(sl.get('expiresAt'), now)) producedQcPassed[variety] = (producedQcPassed[variety] ?? 0) + kg
     producedByJob.set(String(job!._id), (producedByJob.get(String(job!._id)) ?? 0) + kg)
   }
 
