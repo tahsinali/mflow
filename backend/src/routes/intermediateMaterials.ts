@@ -126,9 +126,12 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
     if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
     for (const r of valid) {
+      // Land intermediate goods quarantined (HACCP incoming-goods hold), mirroring raw-grain and
+      // vendor-invoice intake: no ledger row until the QM inspects and releases it via /quality/inspection.
+      // Bought-in food ingredients (flour, additives) must clear an incoming inspection before use.
       await recordInwarding({ orgId, createdBy: res.locals.uid,
         rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty, unitCost: r.cost,
-        poId: String(po._id), lineIndex: r.index })
+        qc: { result: 'hold' }, poId: String(po._id), lineIndex: r.index })
     }
     const fresh = await MaterialPO.findOne({ _id: po._id, orgId })
     if (fresh) {
