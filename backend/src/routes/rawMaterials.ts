@@ -466,11 +466,13 @@ router.get('/lots', requireAuth, async (req, res) => {
     else if (statuses.length > 1) q.status = { $in: statuses }
     const onlyCat = String(req.query.category || '')
     const exclude = String(req.query.exclude || '')
-    const [lots, deltas, materials] = await Promise.all([
+    const [lots, deltas, materials, org] = await Promise.all([
       GrainLot.find(q).sort({ createdAt: -1 }).populate('vendorId', 'name').lean(),
       RawMaterialLedger.find({ orgId }).select('lotId delta').lean(),
       RawMaterial.find({ orgId }).select('name varietyKey category').lean(),
+      Organization.findOne({ slug: orgId }).select('settings.expiryWarnDays').lean(),
     ])
+    const expiryWarnDays = (org as any)?.settings?.expiryWarnDays ?? 14
     const remaining = computeRemainingByLot(deltas.map(d => ({ lotId: d.lotId, delta: d.delta })))
     const nameById = new Map(materials.map(m => [String(m._id), m.name as string]))
     const varietyById = new Map(materials.map(m => [String(m._id), (m as any).varietyKey as string]))
@@ -490,7 +492,7 @@ router.get('/lots', requireAuth, async (req, res) => {
     // Same raw/intermediate split as the material list: additive lots belong to Intermediate Goods.
     if (onlyCat) items = items.filter(l => catById.get(String(l.rawMaterialId)) === onlyCat)
     else if (exclude) items = items.filter(l => catById.get(String(l.rawMaterialId)) !== exclude)
-    res.json({ items })
+    res.json({ items, expiryWarnDays })
   } catch (err) {
     console.error('[raw lots list]', err)
     res.status(400).json({ error: 'raw_lots_failed' })

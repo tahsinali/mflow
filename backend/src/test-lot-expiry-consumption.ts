@@ -121,6 +121,7 @@ test('computeStock: expired flour stays in onHand but is NOT drawable (qcPassedO
   const stock = await computeStock(orgId)
   assert.equal(stock['jowar'].onHand, 80, 'physical stock is still counted')
   assert.equal(stock['jowar'].qcPassedOnHand, 0, 'no drawable flour → the fill/pack gate 409s')
+  assert.equal(stock['jowar'].expiredKg, 80, 'the non-drawable remainder is surfaced as expired, not pending-QC')
 })
 
 test('computeStock: in-date flour remains drawable (control)', async () => {

@@ -26,6 +26,7 @@ export interface GrainLot {
   labReports?: LabReport[]
   receivedAt?: string; closedReason?: string
   inspectedByName?: string; inspectedAt?: string
+  expiresAt?: string        // lot-expiry best-before; absent for pre-feature / no-shelf-life lots
 }
 export interface Vendor { _id: string; name: string }
 
@@ -33,7 +34,7 @@ export interface Vendor { _id: string; name: string }
 export const getRawStock = (filter?: string) => apiGet<{ items: RawMaterialStock[] }>(`/raw-materials${filter ? `?${filter}` : ''}`)
 export const getLots = (status?: string, filter?: string) => {
   const qs = [status ? `status=${status}` : '', filter ?? ''].filter(Boolean).join('&')
-  return apiGet<{ items: GrainLot[] }>(`/raw-materials/lots${qs ? `?${qs}` : ''}`)
+  return apiGet<{ items: GrainLot[]; expiryWarnDays?: number }>(`/raw-materials/lots${qs ? `?${qs}` : ''}`)
 }
 export const getVendors = () => apiGet<{ vendors: Vendor[] }>('/materials/vendors')
 

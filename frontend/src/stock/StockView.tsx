@@ -107,6 +107,7 @@ export default function StockView() {
       { header: 'Grain Variety', value: r => r.v },
       { header: 'On-hand (kg)', value: r => kg2(r.s.onHand) },
       { header: 'QC-passed on-hand (kg)', value: r => kg2(r.s.qcPassedOnHand) },
+      { header: 'Expired (kg)', value: r => kg2(r.s.expiredKg ?? 0) },
       { header: 'Shortfall Day', value: r => r.p?.shortfallDay ?? '' },
     ])
     downloadCsv(`intermediate-goods-stock-${csvStamp()}.csv`, csv)
@@ -162,13 +163,20 @@ export default function StockView() {
             <div className="mt-1 flex items-baseline gap-2">
               <span className={`text-2xl font-bold ${s.onHand < 0 ? 'text-red-600' : ''}`}>{kg1(s.onHand)}</span><span className="text-xs text-gray-400">kg on hand</span>
             </div>
-            {Math.round(s.onHand - s.qcPassedOnHand) > 0 && (
-              <p className="text-[11px] mt-0.5">
-                <span className="text-green-700 font-medium">{kg1(s.qcPassedOnHand)} kg QC-passed</span>
-                <span className="text-amber-600"> · {kg1(s.onHand - s.qcPassedOnHand)} kg pending QC</span>
-                <span className="text-gray-400"> (only QC-passed is drawable for fill)</span>
-              </p>
-            )}
+            {Math.round(s.onHand - s.qcPassedOnHand) > 0 && (() => {
+              // The not-drawable remainder splits into pending-QC and EXPIRED (lot-expiry). Show them
+              // distinctly so expired flour isn't silently read as "still awaiting QC".
+              const expired = s.expiredKg ?? 0
+              const pendingQc = Math.max(0, (s.onHand - s.qcPassedOnHand) - expired)
+              return (
+                <p className="text-[11px] mt-0.5">
+                  <span className="text-green-700 font-medium">{kg1(s.qcPassedOnHand)} kg QC-passed</span>
+                  {pendingQc > 0.05 && <span className="text-amber-600"> · {kg1(pendingQc)} kg pending QC</span>}
+                  {expired > 0.05 && <span className="text-red-600 font-medium"> · {kg1(expired)} kg expired</span>}
+                  <span className="text-gray-400"> (only QC-passed is drawable for fill)</span>
+                </p>
+              )
+            })()}
             <p className="text-[11px] text-gray-400 mt-0.5">produced {Math.round(s.produced)} · packed {Math.round(s.consumed)} · adj {Math.round(s.adjustments)}{proj && proj.minStockKg > 0 ? ` · min ${Math.round(proj.minStockKg)} kg` : ''}</p>
             {proj?.points?.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">

@@ -16,6 +16,10 @@ export interface VarietyStock {
   // moisture gate). The fill availability gate uses this; the stock page shows onHand − qcPassedOnHand
   // as "pending QC". producedQcPassed defaults to `produced` when a caller doesn't supply it.
   qcPassedOnHand: number
+  // Lot-expiry: gross kg of QC-passed produce that has EXPIRED (excluded from qcPassedOnHand / not
+  // drawable). Advisory display figure so the stock page can show expired stock distinctly from
+  // pending-QC stock rather than bundling both into (onHand − qcPassedOnHand). Defaults to 0.
+  expiredKg: number
 }
 
 // on-hand per variety = produced - consumed + adjustments. qcPassedOnHand uses only QC-passed produce.
@@ -24,6 +28,7 @@ export function combineStock(
   consumed: Record<string, number>,
   adjustments: Record<string, number>,
   producedQcPassed?: Record<string, number>,
+  producedExpired?: Record<string, number>,
 ): Record<string, VarietyStock> {
   const varieties = new Set<string>([
     ...Object.keys(produced), ...Object.keys(consumed), ...Object.keys(adjustments),
@@ -41,7 +46,11 @@ export function combineStock(
     // jobs whose qm_flour_moisture_test never ran to flip qcPassed). Clamp to [0, onHand] — a negative
     // clamps to 0 (none of the on-hand stock is drawable), which also makes the "pending QC" figure the
     // stock page derives (onHand − qcPassedOnHand) land at onHand instead of a nonsensical > onHand.
-    out[v] = { produced: p, consumed: c, adjustments: a, onHand, qcPassedOnHand: Math.max(0, Math.min(onHand, pq - c + a)) }
+    // Expired: gross QC-passed-but-expired kg, but never more than the not-drawable remainder
+    // (onHand − qcPassedOnHand) so the page's pending-QC = (remainder − expired) can't go negative.
+    const qcPassedOnHand = Math.max(0, Math.min(onHand, pq - c + a))
+    const expiredKg = Math.max(0, Math.min(producedExpired?.[v] ?? 0, onHand - qcPassedOnHand))
+    out[v] = { produced: p, consumed: c, adjustments: a, onHand, qcPassedOnHand, expiredKg }
   }
   return out
 }
@@ -90,6 +99,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
 
   const produced: Record<string, number> = {}
   const producedQcPassed: Record<string, number> = {}   // W2: only QC-passed (qcPassed !== false) lots
+  const producedExpired: Record<string, number> = {}    // lot-expiry: QC-passed but EXPIRED (not drawable)
   const consumed: Record<string, number> = {}
   const adj: Record<string, number> = {}
 
@@ -106,7 +116,10 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     const perDrum = kgPerDrum.get(variety) ?? 0
     const kg = subLotKg(sl.get('kg'), sl.get('drumCount'), perDrum)
     produced[variety] = (produced[variety] ?? 0) + kg
-    if (sl.get('qcPassed') !== false && !isExpired(sl.get('expiresAt'), now)) producedQcPassed[variety] = (producedQcPassed[variety] ?? 0) + kg
+    if (sl.get('qcPassed') !== false) {
+      if (isExpired(sl.get('expiresAt'), now)) producedExpired[variety] = (producedExpired[variety] ?? 0) + kg
+      else producedQcPassed[variety] = (producedQcPassed[variety] ?? 0) + kg
+    }
     producedByJob.set(String(job!._id), (producedByJob.get(String(job!._id)) ?? 0) + kg)
   }
 
@@ -161,7 +174,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     adj[v] = (adj[v] ?? 0) + (a.get('deltaKg') as number)
   }
 
-  return combineStock(produced, consumed, adj, producedQcPassed)
+  return combineStock(produced, consumed, adj, producedQcPassed, producedExpired)
 }
 
 export interface VarietyProjection {
