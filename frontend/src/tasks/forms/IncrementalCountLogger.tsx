@@ -49,6 +49,10 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const [boughtInPrompt, setBoughtInPrompt] = useState<
     { name: string; count: number; variety?: string; shortfallKg: number; boughtInOnHandKg: number } | null
   >(null)
+  // Soft over-target confirm: logging more than the ORDER needs isn't an impossible state (a few
+  // re-labels/re-codes are legitimate), so it's a warn-and-proceed, not a hard block — it exists to
+  // catch the accidental full re-entry (log 158 twice → 316) rather than to forbid genuine overage.
+  const [overPrompt, setOverPrompt] = useState<{ name: string; count: number; useBoughtIn: boolean } | null>(null)
 
   // Material tracking state (only used when productSku is provided)
   const [materialsUsed, setMaterialsUsed] = useState<MaterialUsed[]>([])
@@ -107,9 +111,17 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
 
   // explicitCount lets the one-tap "Log all remaining" path bypass the count input and log exactly
   // the to-target remainder in a single tap (the common "I packed the whole order" case).
-  const add = async (name: string, explicitCount?: number, useBoughtIn = false) => {
+  const add = async (name: string, explicitCount?: number, useBoughtIn = false, skipOverCheck = false) => {
     const n = explicitCount ?? (count === '' ? 0 : Number(count))
     if (!Number.isFinite(n) || n <= 0) return
+    // Soft confirm when this entry would push the cumulative past the ORDER quantity. Thresholds on the
+    // job target (not effTarget): upstream over-runs are hard-blocked server-side (exceeds_upstream) and
+    // shouldn't double up with this warning. The "log all remaining" fast path lands exactly on target,
+    // so it never trips this.
+    if (!skipOverCheck && target != null && total + n > target) {
+      setOverPrompt({ name, count: n, useBoughtIn })
+      return
+    }
     setBusy(true); setErr('')
     try {
       const body: Record<string, unknown> = { jobId, taskType, count: n, loggedByName: name }
@@ -118,6 +130,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
       await apiPost('/pack-tally', body)
       setCount('')
       setBoughtInPrompt(null)
+      setOverPrompt(null)
       await load()
     }
     catch (e) {
@@ -188,7 +201,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           </p>
           <div className="flex gap-2">
             <button
-              onClick={() => add(boughtInPrompt.name, boughtInPrompt.count, true)}
+              onClick={() => add(boughtInPrompt.name, boughtInPrompt.count, true, true)}
               disabled={busy}
               className="px-3 py-1.5 rounded-lg bg-amber-600 text-white disabled:opacity-40"
             >Use bought-in flour</button>
@@ -200,6 +213,33 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           </div>
         </div>
       )}
+
+      {overPrompt && (() => {
+        const noun = STEP_NOUN[taskType] ?? 'logged'
+        const projected = total + overPrompt.count
+        const overBy = projected - (target ?? 0)
+        return (
+          <div className="text-xs bg-amber-50 border border-amber-300 rounded-lg px-3 py-2.5 space-y-2">
+            <p className="text-amber-900">
+              This logs <b>{overPrompt.count.toLocaleString()}</b>, making <b>{projected.toLocaleString()}</b> {noun} for
+              an order of <b>{(target ?? 0).toLocaleString()}</b> — <b>{overBy.toLocaleString()} over target</b>.
+              Log it anyway?
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => add(overPrompt.name, overPrompt.count, overPrompt.useBoughtIn, true)}
+                disabled={busy}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white disabled:opacity-40"
+              >Log anyway</button>
+              <button
+                onClick={() => setOverPrompt(null)}
+                disabled={busy}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 disabled:opacity-40"
+              >Cancel</button>
+            </div>
+          </div>
+        )
+      })()}
 
       {tallies.length > 0 && (
         <div className="space-y-1">
