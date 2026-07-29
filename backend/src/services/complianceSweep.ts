@@ -97,7 +97,7 @@ export async function complianceOverdueSweep(orgId: string, now = new Date()): P
   const start = istStartOfToday(now)
   const day = new Date(start.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
 
-  const byType: Record<ComplianceType, number> = { maintenance: 0, hygiene: 0, pest: 0 }
+  const byType: Record<ComplianceType, number> = { maintenance: 0, hygiene: 0, pest: 0, general: 0 }
   const overdueItems: { scheduleId: string; uid: string; who: string; title: string; type: ComplianceType; dueLabel: string }[] = []
 
   // Whether a schedule fans out depends on array lengths, which Mongo can't filter on cheaply — and
@@ -159,7 +159,7 @@ export async function complianceOverdueSweep(orgId: string, now = new Date()): P
     }
   }
 
-  const overdue = byType.maintenance + byType.hygiene + byType.pest
+  const overdue = byType.maintenance + byType.hygiene + byType.pest + byType.general
 
   // ── 1. Skipped work: one NAMED alarm per person+schedule. This replaces the old consolidated
   // "N activities overdue" warning. A count is not actionable; "Sweep Packer skipped the sifter

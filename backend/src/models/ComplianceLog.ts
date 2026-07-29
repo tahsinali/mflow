@@ -28,7 +28,7 @@ const AnswerSchema = new mongoose.Schema({
 
 const ComplianceLogSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
-  type: { type: String, enum: ['maintenance', 'hygiene', 'pest'], required: true },
+  type: { type: String, enum: ['maintenance', 'hygiene', 'pest', 'general'], required: true },
   scheduleId: { type: mongoose.Schema.Types.ObjectId, ref: 'ComplianceSchedule' }, // null = ad-hoc
   target: { type: String, default: '' },                // zone / station / machine name (snapshot)
   equipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' },

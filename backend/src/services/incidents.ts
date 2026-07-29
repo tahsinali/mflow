@@ -15,7 +15,7 @@ export const INCIDENT_URGENCIES = ['note', 'attention', 'stop_work'] as const
 export const isIncidentType = (t: any): t is ComplianceType => COMPLIANCE_TYPES.includes(t)
 
 const TYPE_LABEL: Record<ComplianceType, string> = {
-  maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest control',
+  maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest control', general: 'General',
 }
 
 // ── input allowlists (never spread req.body) ──────────────────────────────────────

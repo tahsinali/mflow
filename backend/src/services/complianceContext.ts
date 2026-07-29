@@ -12,7 +12,7 @@ import Task from '../models/Task'
 //              section always informative: pest control runs weekly, so a Thursday batch reads
 //              "last treated 6 days before production started" instead of showing nothing.
 
-export const COMPLIANCE_TYPES = ['maintenance', 'hygiene', 'pest'] as const
+export const COMPLIANCE_TYPES = ['maintenance', 'hygiene', 'pest', 'general'] as const
 export type ComplianceType = typeof COMPLIANCE_TYPES[number]
 
 export interface ComplianceEntry {

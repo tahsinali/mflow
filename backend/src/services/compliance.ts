@@ -2,8 +2,8 @@ import { hasRole } from '../middleware/auth'
 import { isSafePhotoUrl, MAX_PHOTOS } from './photos'
 import type { Response } from 'express'
 
-export type ComplianceType = 'maintenance' | 'hygiene' | 'pest'
-export const COMPLIANCE_TYPES: ComplianceType[] = ['maintenance', 'hygiene', 'pest']
+export type ComplianceType = 'maintenance' | 'hygiene' | 'pest' | 'general'
+export const COMPLIANCE_TYPES: ComplianceType[] = ['maintenance', 'hygiene', 'pest', 'general']
 export type Frequency = 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly'
 export const FREQUENCIES: Frequency[] = ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly']
 

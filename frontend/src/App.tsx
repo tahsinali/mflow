@@ -141,6 +141,7 @@ export default function App() {
             <Route path="/compliance/maintenance" element={<ComplianceRegisterPage type="maintenance" />} />
             <Route path="/compliance/hygiene" element={<ComplianceRegisterPage type="hygiene" />} />
             <Route path="/compliance/pest" element={<ComplianceRegisterPage type="pest" />} />
+            <Route path="/compliance/general" element={<ComplianceRegisterPage type="general" />} />
             <Route path="/compliance/setup" element={<ComplianceSetupPage />} />
             <Route path="/compliance/verify" element={<VerifyQueuePage />} />
             <Route path="/compliance/dashboard" element={<ComplianceDashboardPage />} />

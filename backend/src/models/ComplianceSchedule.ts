@@ -2,11 +2,11 @@ import mongoose from 'mongoose'
 
 // A recurring facility-compliance activity: "what must happen, how often, who owns it". Feeds two
 // surfaces — the assignee's "My Compliance" due list, and the daily overdue sweep. One engine covers
-// all three log types (maintenance / hygiene / pest) discriminated by `type`; the handful of
+// the log types (maintenance / hygiene / pest / general) discriminated by `type`; the handful of
 // type-specific fields live on the log entry, not here. Master/config data → isTest defaults false.
 const ComplianceScheduleSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
-  type: { type: String, enum: ['maintenance', 'hygiene', 'pest'], required: true },
+  type: { type: String, enum: ['maintenance', 'hygiene', 'pest', 'general'], required: true },
   title: { type: String, required: true },              // "Daily sifter cleaning", "Monthly stone-mill service"
   target: { type: String, default: '' },                // free-text zone / station (hygiene, pest)
   equipmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipment' }, // maintenance: the machine

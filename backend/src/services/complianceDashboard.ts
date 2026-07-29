@@ -32,7 +32,7 @@ export interface PersonRow {
   uid: string; name: string; assigned: number; done: number; failed: number; awaiting: number
 }
 
-const emptyByType = (): Record<ComplianceType, number> => ({ maintenance: 0, hygiene: 0, pest: 0 })
+const emptyByType = (): Record<ComplianceType, number> => ({ maintenance: 0, hygiene: 0, pest: 0, general: 0 })
 
 // Everything recorded inside the window, bucketed by verification state. "Done" deliberately counts
 // both passed AND not_required — work on a schedule that needs no sign-off is genuinely finished,

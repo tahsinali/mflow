@@ -146,7 +146,7 @@ router.get('/badge', requireAuth, async (_req, res) => {
     const reworkItems = await myReworkItems(orgId, res.locals.uid)
     const rework = reworkItems.length
     // Per-type so each My Work queue (Maintenance / Hygiene / Pest) badges only its own rework.
-    const reworkByType = { maintenance: 0, hygiene: 0, pest: 0 }
+    const reworkByType = { maintenance: 0, hygiene: 0, pest: 0, general: 0 }
     for (const r of reworkItems as { type?: keyof typeof reworkByType }[]) {
       if (r.type && r.type in reworkByType) reworkByType[r.type]++
     }
@@ -163,6 +163,7 @@ router.get('/badge', requireAuth, async (_req, res) => {
       reworkMaintenance: reworkByType.maintenance,
       reworkHygiene: reworkByType.hygiene,
       reworkPest: reworkByType.pest,
+      reworkGeneral: reworkByType.general,
     })
   } catch (err) {
     console.error('[compliance badge]', err)

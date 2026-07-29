@@ -1,5 +1,5 @@
-// Shared shapes for the compliance logs feature (Maintenance / Hygiene / Pest).
-export type ComplianceType = 'maintenance' | 'hygiene' | 'pest'
+// Shared shapes for the compliance logs feature (Maintenance / Hygiene / Pest / General).
+export type ComplianceType = 'maintenance' | 'hygiene' | 'pest' | 'general'
 export type Frequency = 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly'
 
 export interface Photo { url: string; uploadedAt?: string; by?: string }
@@ -100,12 +100,13 @@ export const scheduleFansOut = (s: Schedule): boolean =>
 export interface EquipmentOpt { _id: string; name: string; type: string; machineNumber?: number }
 
 export const TYPE_LABEL: Record<ComplianceType, string> = {
-  maintenance: 'Maintenance & Repair', hygiene: 'Hygiene', pest: 'Pest Control',
+  maintenance: 'Maintenance & Repair', hygiene: 'Hygiene', pest: 'Pest Control', general: 'General',
 }
 export const TYPE_PILL: Record<ComplianceType, string> = {
   maintenance: 'bg-sky-100 text-sky-700',
   hygiene: 'bg-emerald-100 text-emerald-700',
   pest: 'bg-orange-100 text-orange-700',
+  general: 'bg-slate-100 text-slate-700',
 }
 export const FREQ_LABEL: Record<Frequency, string> = {
   daily: 'Daily', weekly: 'Weekly', biweekly: 'Bi-weekly', monthly: 'Monthly', quarterly: 'Quarterly',

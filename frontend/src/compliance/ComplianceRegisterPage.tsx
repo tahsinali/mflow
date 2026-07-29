@@ -10,6 +10,7 @@ const BLURB: Record<ComplianceType, string> = {
   maintenance: 'Preventive service on a schedule, plus reactive repairs logged as they happen.',
   hygiene: 'Cleaning & sanitation records by zone. Workers log assigned cleaning from “My Compliance”; verify it here.',
   pest: 'Contracted pest-control visits and any ad-hoc sightings your team reports.',
+  general: 'Recurring upkeep that isn’t maintenance, hygiene or pest — logged by zone and verified here.',
 }
 
 export default function ComplianceRegisterPage({ type }: { type: ComplianceType }) {
@@ -24,7 +25,7 @@ export default function ComplianceRegisterPage({ type }: { type: ComplianceType 
   }, [type])
   useEffect(() => { load() }, [load])
 
-  const adhocLabel = type === 'maintenance' ? 'Log a breakdown / repair' : type === 'pest' ? 'Log a sighting' : 'Log cleaning'
+  const adhocLabel = type === 'maintenance' ? 'Log a breakdown / repair' : type === 'pest' ? 'Log a sighting' : type === 'general' ? 'Log an activity' : 'Log cleaning'
   const AdhocIcon = type === 'maintenance' ? AlertOctagon : type === 'pest' ? Eye : Plus
 
   return (

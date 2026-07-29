@@ -9,7 +9,7 @@ import {
 
 const inp = 'border border-gray-200 rounded-lg px-2.5 py-2 text-sm bg-white'
 const lbl = 'text-xs font-medium text-gray-500 block'
-const TYPES: ComplianceType[] = ['maintenance', 'hygiene', 'pest']
+const TYPES: ComplianceType[] = ['maintenance', 'hygiene', 'pest', 'general']
 const FREQS: Frequency[] = ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly']
 
 interface Form {
