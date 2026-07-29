@@ -22,6 +22,10 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
   const [busy, setBusy] = useState(false)
   const [logMore, setLogMore] = useState(false) // reveal the add form again after the target is met
   const [err, setErr] = useState('')
+  // Confirm-before-switch: milled short, same-variety bought-in flour can cover — packer confirms first.
+  const [boughtInPrompt, setBoughtInPrompt] = useState<
+    { name: string; c: number; u: number; variety?: string; shortfallKg: number; boughtInOnHandKg: number } | null
+  >(null)
 
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=packer_box_and_carton`).then(setTallies).catch(() => {})
   useEffect(() => {
@@ -49,7 +53,7 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
 
   // c/u let the one-tap "Carton all remaining" path supply the figures directly. Units/carton stays
   // sticky across rounds (only `cartons` is cleared) so the packer types it once per job, not per round.
-  const add = async (name: string, c?: number, u?: number) => {
+  const add = async (name: string, c?: number, u?: number, useBoughtIn = false) => {
     const cn = c ?? (cartons === '' ? 0 : Number(cartons))
     const un = u ?? (upc === '' ? 0 : Number(upc))
     if (cn <= 0 || un <= 0) return
@@ -59,12 +63,18 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
       await apiPost('/pack-tally', {
         jobId, taskType: 'packer_box_and_carton',
         count: cn * un, cartons: cn, unitsPerCarton: un, loggedByName: name,
+        ...(useBoughtIn ? { useBoughtIn: true } : {}),
       })
-      setCartons(''); await load()
+      setCartons(''); setBoughtInPrompt(null); await load()
     } catch (e) {
       let msg = 'Could not log — try again.'
       try {
         const j = JSON.parse((e as Error).message)
+        // Confirm-before-switch: milled short but bought-in flour can cover — ask, don't just fail.
+        if (j.error === 'bought_in_confirm_required') {
+          setBoughtInPrompt({ name, c: cn, u: un, variety: j.variety, shortfallKg: j.shortfallKg ?? 0, boughtInOnHandKg: j.boughtInOnHandKg ?? 0 })
+          return
+        }
         if (j.error === 'exceeds_upstream') msg = `Can't carton ${cn * un} — only ${j.cap} ${({ packer_code_all_pouches: 'batch-coded', packer_apply_labels: 'labelled', packer_fill_pouches: 'filled', packer_seal_pouches: 'sealed' } as Record<string, string>)[j.upstreamTask] ?? 'available upstream'} and ${j.done} already cartoned (${Math.max(0, j.cap - j.done)} left).`
         else if (j.error === 'insufficient_flour') msg = `Not enough flour on hand — only ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'} (${(j.availableKg ?? 0).toFixed(1)} kg) available right now. Carton up to ${j.maxUnits}, or wait for more sieved flour.`
         else if (j.error === 'insufficient_material') msg = `Not enough ${j.name} — need ${j.requiredQty} but only ${j.availableQty} on hand (enough for ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'}). Carton up to ${j.maxUnits}, or restock first.`
@@ -136,6 +146,29 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
       )}
 
       {err && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
+
+      {boughtInPrompt && (
+        <div className="text-xs bg-amber-50 border border-amber-300 rounded-lg px-3 py-2.5 space-y-2">
+          <p className="text-amber-900">
+            Freshly-milled {boughtInPrompt.variety ?? 'flour'} is short by{' '}
+            <b>{boughtInPrompt.shortfallKg.toFixed(1)} kg</b> for this entry. Use{' '}
+            <b>bought-in {boughtInPrompt.variety ?? ''} flour</b> for the remainder?{' '}
+            ({boughtInPrompt.boughtInOnHandKg.toFixed(1)} kg on hand). This is recorded.
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => add(boughtInPrompt.name, boughtInPrompt.c, boughtInPrompt.u, true)}
+              disabled={busy}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white disabled:opacity-40"
+            >Use bought-in flour</button>
+            <button
+              onClick={() => setBoughtInPrompt(null)}
+              disabled={busy}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 disabled:opacity-40"
+            >Cancel</button>
+          </div>
+        </div>
+      )}
       <button onClick={() => { if (!confirmOnTargetMismatch(totalUnits, effTarget)) return; onSubmit({ packedUnits: totalUnits, cartonCount: totalCartons, packedTotalKg: totalKg, method: 'box_carton' }) }} disabled={loading}
         className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
         {loading ? 'Saving…' : 'Complete Cartoning'}

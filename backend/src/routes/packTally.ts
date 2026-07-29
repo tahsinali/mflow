@@ -8,7 +8,7 @@ import { consumptionDeltas, categoriesForTask, computeOnHand } from '../services
 import PackingMaterial from '../models/PackingMaterial'
 import Task from '../models/Task'
 import { reverseTallyMaterials } from '../services/reopenRelease'
-import { drawableFlourKg } from '../services/availability'
+import { drawableFlourKg, boughtInFlourOnHand } from '../services/availability'
 
 const router = Router()
 
@@ -108,18 +108,43 @@ router.post('/', requireAuth, async (req, res) => {
     const isFlourDrawStep = fields.taskType === 'packer_fill_pouches' ||
       (fields.taskType === 'packer_box_and_carton' &&
         !(await Task.exists({ orgId: res.locals.orgId, jobId: job._id, taskType: 'packer_fill_pouches' })))
+    // Set when this tally is explicitly confirmed to draw same-variety bought-in flour (milled short).
+    let usedBoughtIn = false
     if (isFlourDrawStep) {
+      const productionMode = job.get('productionMode')
+      const isInHouse = productionMode !== 'repack' && productionMode !== 'outsourced'
+      const variety = job.get('grainVariety') as string | undefined
+      // `available` is the primary pool: milled QC-passed flour for in-house, or the variety's raw
+      // material for repack/outsourced (that branch already draws bought-in material — no fallback there).
       const available = await drawableFlourKg(res.locals.orgId, {
-        grainVariety: job.get('grainVariety'), packSizeGrams: job.get('packSizeGrams'),
-        productionMode: job.get('productionMode'),
+        grainVariety: variety, packSizeGrams: job.get('packSizeGrams'), productionMode,
       })
       if (available != null) {
         const perUnitKg = Number(job.get('packSizeGrams')) / 1000
         const requiredKg = fields.count * perUnitKg
         // +1e-6 tolerance so an exact-fit tally (pool → exactly 0) is allowed, not tripped by float drift.
         if (requiredKg > available + 1e-6) {
-          const maxUnits = perUnitKg > 0 ? Math.floor((available + 1e-6) / perUnitKg) : 0
-          return res.status(409).json({ error: 'insufficient_flour', availableKg: available, requiredKg, maxUnits })
+          // In-house milled short: same-variety bought-in flour may cover the remainder, but the switch
+          // to bought-in provenance must be an explicit, logged operator decision (confirm-before-switch),
+          // not a silent draw. Repack/outsourced have no fallback — they already draw bought-in material.
+          const boughtIn = isInHouse && variety ? await boughtInFlourOnHand(res.locals.orgId, variety) : 0
+          const totalAvailable = available + boughtIn
+          if (isInHouse && requiredKg <= totalAvailable + 1e-6) {
+            // Bought-in covers the shortfall. Require confirmation unless already given.
+            if (req.body?.useBoughtIn !== true) {
+              return res.status(409).json({
+                error: 'bought_in_confirm_required', variety,
+                milledAvailableKg: available, boughtInOnHandKg: boughtIn,
+                shortfallKg: requiredKg - available, requiredKg,
+              })
+            }
+            // confirmed → fall through; `usedBoughtIn` is persisted on the tally below.
+            usedBoughtIn = true
+          } else {
+            // Neither milled (nor bought-in, for in-house) can cover → genuine shortage.
+            const maxUnits = perUnitKg > 0 ? Math.floor((totalAvailable + 1e-6) / perUnitKg) : 0
+            return res.status(409).json({ error: 'insufficient_flour', availableKg: totalAvailable, requiredKg, maxUnits })
+          }
         }
       }
     }
@@ -175,6 +200,8 @@ router.post('/', requireAuth, async (req, res) => {
       loggedByName: fields.loggedByName,
       addedBy: res.locals.uid,
       materialsUsed,
+      usedBoughtIn,
+      usedBoughtInBy: usedBoughtIn ? res.locals.uid : undefined,
     })
 
     if (used.length && allowedCats.length && tally.count > 0) {

@@ -44,6 +44,11 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const [logMore, setLogMore] = useState(false) // reveal the count form after the target is met (over-runs/corrections)
   const [upstreamTotal, setUpstreamTotal] = useState<number | null>(null)
   const [err, setErr] = useState('')
+  // Confirm-before-switch: set when the milled pool is short but same-variety bought-in flour can cover
+  // the remainder. The packer must explicitly confirm the provenance switch before we draw bought-in.
+  const [boughtInPrompt, setBoughtInPrompt] = useState<
+    { name: string; count: number; variety?: string; shortfallKg: number; boughtInOnHandKg: number } | null
+  >(null)
 
   // Material tracking state (only used when productSku is provided)
   const [materialsUsed, setMaterialsUsed] = useState<MaterialUsed[]>([])
@@ -102,15 +107,17 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
 
   // explicitCount lets the one-tap "Log all remaining" path bypass the count input and log exactly
   // the to-target remainder in a single tap (the common "I packed the whole order" case).
-  const add = async (name: string, explicitCount?: number) => {
+  const add = async (name: string, explicitCount?: number, useBoughtIn = false) => {
     const n = explicitCount ?? (count === '' ? 0 : Number(count))
     if (!Number.isFinite(n) || n <= 0) return
     setBusy(true); setErr('')
     try {
       const body: Record<string, unknown> = { jobId, taskType, count: n, loggedByName: name }
       if (productSku && materialsUsed.length > 0) body.materialsUsed = materialsUsed
+      if (useBoughtIn) body.useBoughtIn = true
       await apiPost('/pack-tally', body)
       setCount('')
+      setBoughtInPrompt(null)
       await load()
     }
     catch (e) {
@@ -118,6 +125,11 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
       let msg = 'Could not log — try again.'
       try {
         const j = JSON.parse((e as Error).message)
+        // Confirm-before-switch: milled short but bought-in flour can cover — ask, don't just fail.
+        if (j.error === 'bought_in_confirm_required') {
+          setBoughtInPrompt({ name, count: n, variety: j.variety, shortfallKg: j.shortfallKg ?? 0, boughtInOnHandKg: j.boughtInOnHandKg ?? 0 })
+          return
+        }
         if (j.error === 'exceeds_upstream') msg = `Can't log ${n} — only ${j.cap} ${STEP_NOUN[j.upstreamTask] ?? 'produced upstream'} and ${j.done} already logged here (${Math.max(0, j.cap - j.done)} left).`
         else if (j.error === 'insufficient_flour') msg = `Not enough flour on hand — only ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'} (${(j.availableKg ?? 0).toFixed(1)} kg) available right now. Log up to ${j.maxUnits}, or wait for more sieved flour.`
         else if (j.error === 'insufficient_material') msg = `Not enough ${j.name} — need ${j.requiredQty} but only ${j.availableQty} on hand (enough for ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'}). Log up to ${j.maxUnits}, or restock first.`
@@ -165,6 +177,29 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         <p className="text-xs text-gray-400">No unit target set for this job.</p>
       )}
       {err && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
+
+      {boughtInPrompt && (
+        <div className="text-xs bg-amber-50 border border-amber-300 rounded-lg px-3 py-2.5 space-y-2">
+          <p className="text-amber-900">
+            Freshly-milled {boughtInPrompt.variety ?? 'flour'} is short by{' '}
+            <b>{boughtInPrompt.shortfallKg.toFixed(1)} kg</b> for this entry. Use{' '}
+            <b>bought-in {boughtInPrompt.variety ?? ''} flour</b> for the remainder?{' '}
+            ({boughtInPrompt.boughtInOnHandKg.toFixed(1)} kg on hand). This is recorded.
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => add(boughtInPrompt.name, boughtInPrompt.count, true)}
+              disabled={busy}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white disabled:opacity-40"
+            >Use bought-in flour</button>
+            <button
+              onClick={() => setBoughtInPrompt(null)}
+              disabled={busy}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 disabled:opacity-40"
+            >Cancel</button>
+          </div>
+        </div>
+      )}
 
       {tallies.length > 0 && (
         <div className="space-y-1">

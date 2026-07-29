@@ -110,6 +110,22 @@ export async function drawableFlourKg(
   return Math.max(0, stock[job.grainVariety]?.qcPassedOnHand ?? 0)
 }
 
+// Bought-in "intermediate goods" flour on hand (kg) for a variety — the same-variety RawMaterial that
+// is NOT raw grain (category ≠ 'grain' is the codebase's definition of intermediate goods, see
+// intermediateMaterials.ts `findNonGrain`). On-hand is the RawMaterialLedger sum, which by
+// construction counts ONLY QC-released stock: recordInwarding writes the receipt row only for an
+// open/released lot, never for a quarantined one (rawInwarding.ts). So this is drawable, QC-safe stock.
+// Raw grain (category 'grain') is milled, never packed as-is, and is deliberately never returned here.
+// Returns 0 when no bought-in flour material exists for the variety.
+export async function boughtInFlourOnHand(orgId: string, variety: string): Promise<number> {
+  const raw = await RawMaterial.findOne({ orgId, varietyKey: variety, category: { $ne: 'grain' }, active: true })
+    .select('_id').lean()
+  if (!raw) return 0
+  const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: raw._id }).select('rawMaterialId delta').lean()
+  const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
+  return Math.max(0, onHand[String(raw._id)] ?? 0)
+}
+
 // Live availability for one gated packing task: how many units can be made now (maxUnits), how many
 // are still owed (remaining = targetUnits − already-tallied), and which inputs are short for the
 // remainder. Inputs = the BOM materials this step physically consumes (categoriesForTask), plus the

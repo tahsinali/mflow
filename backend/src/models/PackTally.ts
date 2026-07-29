@@ -12,6 +12,12 @@ const PackTallySchema = new mongoose.Schema({
   unitsPerCarton: Number,                      // carton step only
   loggedByName: String,                        // per-entry name pick (attribution)
   addedBy: { type: String, required: true },   // auth uid (tablet session)
+  // Bought-in fallback: set when this fill/pack tally was explicitly confirmed to draw same-variety
+  // bought-in (intermediate-goods) flour because milled flour was short. Persists the operator's
+  // confirmation from the tally gate through to the completion draw (taskEngine), which then draws
+  // milled-first and the remainder from bought-in lots. Also the audit trail for the provenance switch.
+  usedBoughtIn: { type: Boolean, default: false },
+  usedBoughtInBy: String,                       // uid who confirmed the switch (audit)
   materialsUsed: [{
     materialId: { type: mongoose.Schema.Types.ObjectId, ref: 'PackingMaterial', required: true },
     qtyPerUnit: { type: Number, required: true },

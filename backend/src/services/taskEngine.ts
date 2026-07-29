@@ -10,7 +10,7 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 import Organization from '../models/Organization'
 import { computeStageDueDates, SchedulingSettings } from './scheduling'
 import { expectedMinutesFor, loadDurationOverrides, unitBasisFor } from './durations'
-import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption, consumeBlend } from './rawConsumption'
+import { consumeInHouseMilling, consumeDeclaredForRun, reconcileInHouseConsumption, consumeBlend, drawBoughtInFlourFallback } from './rawConsumption'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import { emitFlag } from './flags'
@@ -449,7 +449,13 @@ async function applyCompletionEffects(
           { grainVariety?: string; packSizeGrams?: number; productionMode?: string } | null
         if (j?.grainVariety && j.packSizeGrams && j.productionMode !== 'repack' && j.productionMode !== 'outsourced') {
           const sealedKg = (packedUnits * Number(j.packSizeGrams)) / 1000
-          await drawIntermediateFefo(task.orgId, j.grainVariety, sealedKg, String(task.jobId), 'fill_consumption', userId, String(task._id))
+          const { drawn } = await drawIntermediateFefo(task.orgId, j.grainVariety, sealedKg, String(task.jobId), 'fill_consumption', userId, String(task._id))
+          // Confirm-before-switch bought-in fallback (merged-graph Pack card draw): milled short AND a
+          // Pack-card tally confirmed bought-in → draw the remainder from same-variety bought-in stock.
+          const shortfall = sealedKg - drawn
+          if (shortfall > 0.0001 && await PackTally.exists({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_box_and_carton', usedBoughtIn: true })) {
+            await drawBoughtInFlourFallback(task.orgId, j.grainVariety, shortfall, String(task.jobId), userId)
+          }
         }
       } catch (err) { console.error('[intermediate draw:pack] non-fatal:', err) }
     }
@@ -520,10 +526,17 @@ async function applyCompletionEffects(
       const j = await ProductionJob.findById(task.jobId).select('grainVariety packSizeGrams productionMode').lean() as
         { grainVariety?: string; packSizeGrams?: number; productionMode?: string } | null
       if (j?.grainVariety && j.packSizeGrams && j.productionMode !== 'repack' && j.productionMode !== 'outsourced') {
-        const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_fill_pouches' }).select('count').lean()
+        const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_fill_pouches' }).select('count usedBoughtIn').lean()
         const units = tallies.reduce((s, t) => s + (Number(t.count) || 0), 0)
         const filledKg = (units * Number(j.packSizeGrams)) / 1000
-        await drawIntermediateFefo(task.orgId, j.grainVariety, filledKg, String(task.jobId), 'fill_consumption', userId, String(task._id))
+        const { drawn } = await drawIntermediateFefo(task.orgId, j.grainVariety, filledKg, String(task.jobId), 'fill_consumption', userId, String(task._id))
+        // Confirm-before-switch bought-in fallback: milled couldn't cover the fill AND a tally was
+        // explicitly confirmed to draw bought-in flour → draw the remainder from same-variety bought-in
+        // stock. Gated on the operator confirmation persisted at the tally (usedBoughtIn); idempotent.
+        const shortfall = filledKg - drawn
+        if (shortfall > 0.0001 && tallies.some(t => t.usedBoughtIn === true)) {
+          await drawBoughtInFlourFallback(task.orgId, j.grainVariety, shortfall, String(task.jobId), userId)
+        }
       }
     } catch (err) { console.error('[intermediate draw] non-fatal:', err) }
   }

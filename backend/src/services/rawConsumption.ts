@@ -283,6 +283,41 @@ async function drawAdditiveFefo(orgId: string, rawMaterialId: string, required: 
   return Math.max(0, need)
 }
 
+// Bought-in flour fallback (confirm-before-switch). When an in-house milled fill/pack draw can't be
+// fully covered by the milled SubLot pool AND the operator explicitly confirmed the switch
+// (PackTally.usedBoughtIn — enforced at the tally gate), draw the `shortfallKg` remainder from the
+// variety's BOUGHT-IN (intermediate-goods) flour. Resolves the same-variety RawMaterial that is NOT
+// raw grain (`category ≠ 'grain'` — the codebase's definition of intermediate goods); raw grain is
+// milled, never packed, so it is never drawn here. Draws its open lots FEFO (RawMaterialLedger
+// consumption, expiry-excluded, same machinery as additives) and records an audit flag for the
+// provenance switch. Idempotent per (jobId, this bought-in material) — distinct from the grain
+// consumption rows an in-house job already writes (different rawMaterialId) — so re-running completion
+// effects never double-draws. Returns kg actually drawn from bought-in stock.
+export async function drawBoughtInFlourFallback(
+  orgId: string, variety: string, shortfallKg: number, jobId: string, userId: string,
+): Promise<number> {
+  if (!(shortfallKg > 0.0001) || !variety) return 0
+  const mat = await RawMaterial.findOne({ orgId, varietyKey: variety, category: { $ne: 'grain' }, active: true })
+    .select('_id').lean()
+  if (!mat) return 0
+  const materialId = String(mat._id)
+  if (await RawMaterialLedger.exists({ orgId, jobId, rawMaterialId: materialId, reason: 'consumption' })) return 0
+  const unmet = await drawAdditiveFefo(orgId, materialId, shortfallKg, jobId, userId)
+  const drawn = shortfallKg - unmet
+  if (drawn > 0.0001) {
+    await emitFlag({
+      orgId, type: 'bought_in_flour_used', source: 'packing', severity: 'info',
+      audience: ['inventory_manager', 'ops_manager', 'plant_manager'],
+      message: `Drew ${drawn.toFixed(1)} kg bought-in ${variety} flour (in-house milled flour was short) — provenance switch confirmed on the floor.`,
+      payload: { jobId, variety, materialId, shortfallKg, drawnKg: drawn, unmetKg: unmet }, createdBy: userId,
+    })
+  }
+  if (unmet > 0.0001) {
+    await flagDiscrepancy(orgId, jobId, userId, `Bought-in ${variety} flour also short by ${unmet.toFixed(1)} kg — open lots insufficient.`)
+  }
+  return drawn
+}
+
 // Assembly-blend consumption — fires when a blender_blend_mix task completes. The blend OUTPUT (this
 // job's sub-lots × kgPerDrum) drives how much of each component is drawn. ADDITIVE components are
 // debited from raw stock, FEFO (RawMaterialLedger, idempotent per job below). INTERMEDIATE components
