@@ -2,7 +2,7 @@ import { useState } from 'react'
 import CameraCapture from './CameraCapture'
 import { deletePhoto } from './deletePhoto'
 import { checkCaptureRecency } from './captureDate'
-import { tagLabel, MAX_INSPECTION_PHOTOS, type InspectionPhoto } from './inspectionTags'
+import { tagLabel, MAX_INSPECTION_PHOTOS_PER_READING, type InspectionPhoto } from './inspectionTags'
 
 // Tagged photo evidence for grain inspections. Each reading gets its own compact capture control
 // (ReadingPhotoButton) so the picture is bound to the number it backs; everything captured is then
@@ -25,7 +25,9 @@ export function ReadingPhotoButton({ tag, photos, onChange, upload, disabled }: 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const mine = photos.filter(p => p.tag === tag)
-  const full = photos.length >= MAX_INSPECTION_PHOTOS
+  // The cap is per reading, so this control only fills when THIS tag hits the limit — other readings
+  // keep their own quota (a whole inspection can hold far more than one reading's worth of photos).
+  const full = mine.length >= MAX_INSPECTION_PHOTOS_PER_READING
 
   // `checkDate` is set for file-picked photos (taken elsewhere, could be old) and skipped for live
   // camera shots (fresh by definition). A file older than the 24h window is rejected; one with no
@@ -39,7 +41,7 @@ export function ReadingPhotoButton({ tag, photos, onChange, upload, disabled }: 
       let rejected: string | null = null
       // Serial, not Promise.all: floor uploads run on flaky mobile data and one failure shouldn't
       // discard the photos that already landed.
-      for (const f of files.slice(0, MAX_INSPECTION_PHOTOS - photos.length)) {
+      for (const f of files.slice(0, MAX_INSPECTION_PHOTOS_PER_READING - mine.length)) {
         let dateUnverified = false
         if (checkDate) {
           const chk = await checkCaptureRecency(f)
@@ -57,7 +59,6 @@ export function ReadingPhotoButton({ tag, photos, onChange, upload, disabled }: 
     }
   }
 
-  if (full && !mine.length) return null
   return (
     <span className="inline-flex items-center gap-1">
       <CameraCapture onCapture={f => void add([f])} disabled={disabled || busy || full}

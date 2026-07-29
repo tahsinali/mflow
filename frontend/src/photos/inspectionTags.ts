@@ -10,11 +10,14 @@ export const INSPECTION_PHOTO_TAG_LABELS: Record<string, string> = {
   bulkDensity: 'Bulk density', gluten: 'Gluten/protein', odour: 'Odour', visual: 'Visual',
   fumigation: 'Fumigation/COA', sensory: 'Sensory', sample: 'Sample', other: 'Other',
 }
-// One cap for every photo/document upload surface in the app — grain inspection, raw-material QC,
+// One cap for every single-list photo/document upload surface in the app — raw-material QC,
 // compliance logs, incidents, PO goods receipts, lab reports. Kept in step with the backend's
 // MAX_PHOTOS in services/photos.ts.
 export const MAX_PHOTOS = 5
-export const MAX_INSPECTION_PHOTOS = MAX_PHOTOS
+// Grain inspection caps photos PER READING (per tag), not across the whole inspection — a reviewer
+// can back each number (moisture, foreign matter, size, …) with up to this many shots. Mirrors the
+// backend's MAX_INSPECTION_PHOTOS_PER_READING in services/photos.ts.
+export const MAX_INSPECTION_PHOTOS_PER_READING = 5
 
 // dateUnverified is set on a file-picked photo whose EXIF carried no readable capture date, so the
 // review gallery / trace can show that its "taken today" claim couldn't be confirmed. Absent on

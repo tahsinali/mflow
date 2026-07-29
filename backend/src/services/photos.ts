@@ -79,10 +79,14 @@ export const INSPECTION_PHOTO_TAG_LABELS: Record<string, string> = {
   fumigation: 'Fumigation/COA', sensory: 'Sensory', sample: 'Sample', other: 'Other',
 }
 
-// One cap for every photo/document upload surface (inspection, QC, compliance, incidents, PO
+// One cap for every single-list photo/document upload surface (QC, compliance, incidents, PO
 // receipts, lab reports). Kept in step with the frontend's MAX_PHOTOS in photos/inspectionTags.ts.
 export const MAX_PHOTOS = 5
-export const MAX_INSPECTION_PHOTOS = MAX_PHOTOS
+// Grain inspections cap photos PER READING (per tag), not across the whole inspection — the QM
+// documents moisture, foreign matter, size, etc. each with up to this many shots. MAX_INSPECTION_PHOTOS
+// is a total sanity ceiling only (all tags combined) so a runaway payload can't be unbounded.
+export const MAX_INSPECTION_PHOTOS_PER_READING = 5
+export const MAX_INSPECTION_PHOTOS = 100
 // dateUnverified: set by the client on a file-picked photo whose EXIF carried no readable capture
 // date (see frontend photos/captureDate.ts). Advisory only — persisted so the trace can surface that
 // the "taken today" claim couldn't be confirmed. The 24h recency check itself is client-side (the
@@ -94,17 +98,23 @@ const TAGS = new Set<string>(INSPECTION_PHOTO_TAGS)
 /**
  * Parse tagged inspection photos. Accepts the tagged shape `[{url, tag}]` and also a bare
  * `['https://…']` list (older clients / the generic uploader), which lands under 'other'.
+ * Capped PER TAG at MAX_INSPECTION_PHOTOS_PER_READING (so each reading keeps its own quota) with a
+ * total ceiling of MAX_INSPECTION_PHOTOS across all tags as a sanity bound.
  */
 export function parseInspectionPhotos(raw: unknown): InspectionPhoto[] {
   const arr = Array.isArray(raw) ? raw : raw != null ? [raw] : []
   const out: InspectionPhoto[] = []
+  const perTag: Record<string, number> = {}
   for (const item of arr) {
+    if (out.length >= MAX_INSPECTION_PHOTOS) break
     const url = String((typeof item === 'object' && item !== null ? (item as any).url : item) ?? '').trim()
     if (!isSafePhotoUrl(url)) continue
     const rawTag = typeof item === 'object' && item !== null ? String((item as any).tag ?? '') : ''
+    const tag = (TAGS.has(rawTag) ? rawTag : 'other') as InspectionPhotoTag
+    if ((perTag[tag] ?? 0) >= MAX_INSPECTION_PHOTOS_PER_READING) continue
+    perTag[tag] = (perTag[tag] ?? 0) + 1
     const dateUnverified = typeof item === 'object' && item !== null && (item as any).dateUnverified === true
-    out.push({ url, tag: (TAGS.has(rawTag) ? rawTag : 'other') as InspectionPhotoTag, ...(dateUnverified ? { dateUnverified: true } : {}) })
-    if (out.length >= MAX_INSPECTION_PHOTOS) break
+    out.push({ url, tag, ...(dateUnverified ? { dateUnverified: true } : {}) })
   }
   return out
 }
