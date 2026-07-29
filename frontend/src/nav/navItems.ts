@@ -26,6 +26,7 @@ import {
   LayoutDashboard,
   History,
   ShoppingCart,
+  TrendingDown,
   HardHat,
   ClipboardCheck,
   CalendarClock,
@@ -106,6 +107,7 @@ export const NAV: NavSectionDef[] = [
       // Incident triage + register — managers turn reports into assigned work and track them.
       { label: 'Incidents', path: '/incidents', icon: Hammer, roles: COMPLIANCE_MGR, badgeKey: 'toTriage' },
       { label: 'Productivity', path: '/watchtower/rates', icon: BarChart3, roles: MGRS },
+      { label: 'Materials Waste', path: '/materials-analytics', icon: TrendingDown, roles: [...MGRS, 'analyst', 'accountant'] },
       { label: 'Watch Tower', path: '/watchtower', icon: Gauge, roles: MGRS },
     ],
   },

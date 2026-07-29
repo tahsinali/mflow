@@ -39,6 +39,7 @@ import expensesRouter from './routes/expenses'
 import dailyReviewRouter from './routes/dailyReview'
 import workHistoryRouter from './routes/workHistory'
 import purchasingRouter from './routes/purchasing'
+import materialsAnalyticsRouter from './routes/materialsAnalytics'
 import consumablesRouter from './routes/consumables'
 import complianceRouter from './routes/compliance'
 import incidentsRouter from './routes/incidents'
@@ -108,6 +109,7 @@ export function createApp() {
   app.use('/api/daily-review', dailyReviewRouter)
   app.use('/api/work-history', workHistoryRouter)
   app.use('/api/purchasing', purchasingRouter)
+  app.use('/api/materials-analytics', materialsAnalyticsRouter)
   app.use('/api/consumables', consumablesRouter)
   app.use('/api/compliance', complianceRouter)
   app.use('/api/incidents', incidentsRouter)

@@ -14,8 +14,9 @@ import JobsPage from './jobs/JobsPage'
 import SkuCatalogPage from './catalog/SkuCatalogPage'
 import PoUploadPage from './po/PoUploadPage'
 import PoReviewPage from './po/PoReviewPage'
-// Code-split: the charts page pulls in Recharts (~250KB), kept out of the main bundle.
+// Code-split: the charts pages pull in Recharts (~250KB), kept out of the main bundle.
 const PoListPage = lazy(() => import('./po/PoListPage'))
+const MaterialsAnalyticsPage = lazy(() => import('./materials/MaterialsAnalyticsPage'))
 import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
 import MaterialPoPage from './materials/MaterialPoPage'
@@ -129,6 +130,7 @@ export default function App() {
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/materials/po" element={<MaterialPoPage />} />
             <Route path="/purchasing" element={<PurchaseOrdersPage />} />
+            <Route path="/materials-analytics" element={<Suspense fallback={<div className="p-4 text-sm text-gray-500">Loading…</div>}><MaterialsAnalyticsPage /></Suspense>} />
             <Route path="/consumables" element={<ConsumablesPage />} />
             <Route path="/consumables/po" element={<ConsumablePoPage />} />
             <Route path="/compliance" element={<MyCompliancePage />} />
