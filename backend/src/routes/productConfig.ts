@@ -64,17 +64,23 @@ router.post('/:productKey', requireAuth, async (req, res) => {
     yieldPct = Number(req.body.yieldPct)
     if (!Number.isFinite(yieldPct) || yieldPct <= 0 || yieldPct > 1) return res.status(400).json({ error: 'invalid_value' })
   }
+  // Optional intermediate-flour shelf life (days); only applied when supplied.
+  let shelfLifeDays: number | undefined
+  if (req.body?.shelfLifeDays !== undefined && req.body?.shelfLifeDays !== '') {
+    shelfLifeDays = Number(req.body.shelfLifeDays)
+    if (!Number.isFinite(shelfLifeDays) || shelfLifeDays <= 0) return res.status(400).json({ error: 'invalid_value' })
+  }
   try {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { needsReview: false, updatedBy: res.locals.uid, ...(kgPerDrum !== undefined ? { kgPerDrum } : {}), ...(minStockKg !== undefined ? { minStockKg } : {}), ...(yieldPct !== undefined ? { yieldPct } : {}) } },
+      { $set: { needsReview: false, updatedBy: res.locals.uid, ...(kgPerDrum !== undefined ? { kgPerDrum } : {}), ...(minStockKg !== undefined ? { minStockKg } : {}), ...(yieldPct !== undefined ? { yieldPct } : {}), ...(shelfLifeDays !== undefined ? { shelfLifeDays } : {}) } },
       { upsert: true }
     )
     await ConfigAuditLog.create({
       orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,
       param: 'config', oldValue: null,
-      newValue: { ...(kgPerDrum !== undefined ? { kgPerDrum } : {}), ...(minStockKg !== undefined ? { minStockKg } : {}), ...(yieldPct !== undefined ? { yieldPct } : {}) },
+      newValue: { ...(kgPerDrum !== undefined ? { kgPerDrum } : {}), ...(minStockKg !== undefined ? { minStockKg } : {}), ...(yieldPct !== undefined ? { yieldPct } : {}), ...(shelfLifeDays !== undefined ? { shelfLifeDays } : {}) },
       changedBy: (res.locals.displayName || res.locals.uid) as string,
     })
     res.json({ ok: true })

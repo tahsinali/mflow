@@ -19,6 +19,9 @@ const RawMaterialSchema = new mongoose.Schema({
   redThreshold: { type: Number, default: 0 },
   orderMultiple: { type: Number, default: 1 },
   leadTimeDays: { type: Number, default: 0 },        // supplier lead time (days); drives the future low-stock alert lookahead
+  // Lot-expiry shelf life (days). When set, an inwarded lot with no printed expiry gets
+  // expiresAt = receivedAt + shelfLifeDays. Covers grain + additives (same GrainLot model).
+  shelfLifeDays: { type: Number },
   active: { type: Boolean, default: true },
   createdBy: { type: String, required: true },
 }, { timestamps: true })

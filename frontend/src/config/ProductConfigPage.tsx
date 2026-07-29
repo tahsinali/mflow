@@ -11,6 +11,7 @@ interface Cfg {
   kgPerDrum: number
   minStockKg?: number
   yieldPct?: number
+  shelfLifeDays?: number
   updatedBy: string
   psdSpec?: PsdSpec
   lotSizeDrums?: number
@@ -94,9 +95,10 @@ export default function ProductConfigPage() {
   const [productKey, setProductKey] = useState('')
   const [min, setMin] = useState<number | ''>('')
   const [yieldP, setYieldP] = useState<number | ''>('')
-  const [pending, setPending] = useState<{ key: string; minStockKg: number; yieldPct: number } | null>(null)
-  // Inline min-stock / yield editor for an already-defined config (keyed by productKey).
-  const [cfgEdit, setCfgEdit] = useState<{ key: string; min: string; yieldP: string } | null>(null)
+  const [shelf, setShelf] = useState<number | ''>('')
+  const [pending, setPending] = useState<{ key: string; minStockKg: number; yieldPct: number; shelfLifeDays?: number } | null>(null)
+  // Inline min-stock / yield / shelf-life editor for an already-defined config (keyed by productKey).
+  const [cfgEdit, setCfgEdit] = useState<{ key: string; min: string; yieldP: string; shelf: string } | null>(null)
   const [expandedMapping, setExpandedMapping] = useState<string | null>(null)
   const [editors, setEditors] = useState<Record<string, MappingEditor>>({})
   const [expandedRecipe, setExpandedRecipe] = useState<string | null>(null)
@@ -116,14 +118,15 @@ export default function ProductConfigPage() {
 
   const save = async () => {
     if (!pending) return
-    await apiPost(`/product-config/${pending.key}`, { minStockKg: pending.minStockKg, yieldPct: pending.yieldPct })
-    setPending(null); setProductKey(''); setMin(''); setYieldP(''); load()
+    await apiPost(`/product-config/${pending.key}`, { minStockKg: pending.minStockKg, yieldPct: pending.yieldPct, shelfLifeDays: pending.shelfLifeDays })
+    setPending(null); setProductKey(''); setMin(''); setYieldP(''); setShelf(''); load()
   }
   const saveCfgEdit = async () => {
     if (!cfgEdit) return
     await apiPost(`/product-config/${cfgEdit.key}`, {
       minStockKg: cfgEdit.min === '' ? 0 : Number(cfgEdit.min),
       yieldPct: cfgEdit.yieldP === '' ? 0.92 : Number(cfgEdit.yieldP) / 100,
+      shelfLifeDays: cfgEdit.shelf === '' ? undefined : Number(cfgEdit.shelf),
     })
     setCfgEdit(null); load()
   }
@@ -239,11 +242,13 @@ export default function ProductConfigPage() {
           placeholder="min stock (kg) — safety floor for shortfall alerts" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
         <input type="number" min={1} max={100} value={yieldP} onChange={e => setYieldP(e.target.value === '' ? '' : Number(e.target.value))}
           placeholder="extraction yield % (default 92) — grain load = flour ÷ yield" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-        <button onClick={() => productKey && setPending({ key: productKey, minStockKg: min === '' ? 0 : Number(min), yieldPct: yieldP === '' ? 0.92 : Number(yieldP) / 100 })}
+        <input type="number" min={1} value={shelf} onChange={e => setShelf(e.target.value === '' ? '' : Number(e.target.value))}
+          placeholder="shelf life (days) — flour expiry = made date + shelf life (blank = none)" className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        <button onClick={() => productKey && setPending({ key: productKey, minStockKg: min === '' ? 0 : Number(min), yieldPct: yieldP === '' ? 0.92 : Number(yieldP) / 100, shelfLifeDays: shelf === '' ? undefined : Number(shelf) })}
           className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium">Save change</button>
         {pending && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm">
-            <p className="text-amber-800">Set {pending.key} → min {pending.minStockKg} kg, yield {Math.round(pending.yieldPct * 100)}%? Affects stock alerts and grain load targets.</p>
+            <p className="text-amber-800">Set {pending.key} → min {pending.minStockKg} kg, yield {Math.round(pending.yieldPct * 100)}%{pending.shelfLifeDays != null && `, shelf ${pending.shelfLifeDays}d`}? Affects stock alerts and grain load targets.</p>
             <div className="grid grid-cols-2 gap-2 mt-2">
               <button onClick={save} className="bg-amber-600 text-white rounded-lg py-2 text-sm">Yes, change it</button>
               <button onClick={() => setPending(null)} className="border rounded-lg py-2 text-sm">Cancel</button>
@@ -266,7 +271,7 @@ export default function ProductConfigPage() {
             <div key={c._id} className="py-2 text-sm border-t first:border-t-0">
               <div className="flex justify-between items-center">
                 <span>
-                  {c.productKey} · min {c.minStockKg ?? 0} kg · yield {Math.round((c.yieldPct ?? 0.92) * 100)}%
+                  {c.productKey} · min {c.minStockKg ?? 0} kg · yield {Math.round((c.yieldPct ?? 0.92) * 100)}%{c.shelfLifeDays != null && ` · shelf ${c.shelfLifeDays}d`}
                   {c.needsReview && (
                     <span className="ml-2 inline-block rounded bg-amber-100 text-amber-800 text-[10px] font-medium px-1.5 py-0.5 align-middle">
                       Needs review
@@ -274,7 +279,7 @@ export default function ProductConfigPage() {
                   )}
                 </span>
                 <span className="flex gap-2 shrink-0">
-                  <button onClick={() => setCfgEdit({ key: c.productKey, min: String(c.minStockKg ?? 0), yieldP: String(Math.round((c.yieldPct ?? 0.92) * 100)) })} className="text-xs text-blue-600">Edit</button>
+                  <button onClick={() => setCfgEdit({ key: c.productKey, min: String(c.minStockKg ?? 0), yieldP: String(Math.round((c.yieldPct ?? 0.92) * 100)), shelf: c.shelfLifeDays != null ? String(c.shelfLifeDays) : '' })} className="text-xs text-blue-600">Edit</button>
                   <button onClick={() => delConfig(c.productKey)} className="text-xs text-red-600">delete</button>
                 </span>
               </div>
@@ -291,6 +296,11 @@ export default function ProductConfigPage() {
                   <label className="block text-xs text-gray-600">Extraction yield % (grain load = flour ÷ yield)
                     <input type="number" min={1} max={100} value={cfgEdit.yieldP}
                       onChange={e => setCfgEdit({ ...cfgEdit, yieldP: e.target.value })}
+                      className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+                  </label>
+                  <label className="block text-xs text-gray-600">Shelf life (days) — flour expiry = made date + shelf life (blank = none)
+                    <input type="number" min={1} value={cfgEdit.shelf} placeholder="none"
+                      onChange={e => setCfgEdit({ ...cfgEdit, shelf: e.target.value })}
                       className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
                   </label>
                   <div className="grid grid-cols-2 gap-2">

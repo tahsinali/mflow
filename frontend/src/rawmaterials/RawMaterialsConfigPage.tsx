@@ -5,6 +5,7 @@ interface RawMaterial {
   _id: string; name: string; varietyKey: string; category: string; unit: string
   unitCost?: number; hsn?: string; gstRate?: number; countryOfOrigin?: string
   preferredVendorId?: string; parLevel: number; amberThreshold: number; redThreshold: number; orderMultiple: number; leadTimeDays: number
+  shelfLifeDays?: number
 }
 interface Vendor { _id: string; name: string }
 
@@ -17,6 +18,7 @@ const EMPTY = {
   name: '', varietyKey: '', category: 'grain' as typeof CATEGORIES[number], unit: 'kg',
   unitCost: '', hsn: '', gstRate: '', countryOfOrigin: 'India', preferredVendorId: '',
   parLevel: 0, amberThreshold: 0, redThreshold: 0, orderMultiple: 1, leadTimeDays: 0,
+  shelfLifeDays: '',
 }
 
 // The stable variety key is always lowercase + hyphenated (e.g. "soy", "roasted-soy"); enforce it so
@@ -83,6 +85,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
         parLevel: Number(form.parLevel), amberThreshold: Number(form.amberThreshold),
         redThreshold: Number(form.redThreshold), orderMultiple: Number(form.orderMultiple),
         leadTimeDays: Number(form.leadTimeDays),
+        shelfLifeDays: form.shelfLifeDays === '' ? undefined : Number(form.shelfLifeDays),
       })
       setForm({ ...EMPTY }); await load()
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to save.') } finally { setSaving(false) }
@@ -103,6 +106,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
         parLevel: editForm.parLevel, amberThreshold: editForm.amberThreshold,
         redThreshold: editForm.redThreshold, orderMultiple: editForm.orderMultiple,
         leadTimeDays: editForm.leadTimeDays,
+        shelfLifeDays: editForm.shelfLifeDays ?? '',   // '' clears it (backend $unset)
       })
       setEditing(null); setEditForm({}); await load()
     } catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to update.') }
@@ -175,6 +179,11 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
                 className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
           ))}
         </div>
+        <p className="text-xs font-medium text-gray-500 pt-1">Shelf life</p>
+        <label className="text-xs text-gray-500 block">Shelf life (days)
+          <input type="number" min={1} value={form.shelfLifeDays} onChange={e => setForm(f => ({ ...f, shelfLifeDays: e.target.value }))}
+            placeholder="leave blank if none" className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" />
+          <span className="block text-[11px] text-gray-400">a lot's expiry = received date + shelf life (unless a printed date is entered at intake)</span></label>
         {err && <p className="text-xs text-red-600">{err}</p>}
         <button onClick={add} disabled={saving}
           className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
@@ -226,9 +235,15 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
                     ))}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
+                    <label className="text-xs text-gray-500">Shelf life (days)
+                      <input type="number" min={1} value={editForm.shelfLifeDays ?? ''} placeholder="none"
+                        onChange={e => setEditForm(f => ({ ...f, shelfLifeDays: e.target.value === '' ? undefined : Number(e.target.value) }))}
+                        className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
                     <label className="text-xs text-gray-500">Country of origin
                       <input value={editForm.countryOfOrigin ?? ''} onChange={e => setEditForm(f => ({ ...f, countryOfOrigin: e.target.value }))}
                         className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm" /></label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
                     <label className="text-xs text-gray-500">Preferred vendor
                       <select value={editForm.preferredVendorId ?? ''} onChange={e => setEditForm(f => ({ ...f, preferredVendorId: e.target.value }))}
                         className="mt-0.5 w-full border border-gray-200 rounded-lg px-2 py-2 text-sm">
@@ -247,10 +262,10 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
                   <div>
                     <p className="text-sm font-medium text-gray-900">{m.name} <span className="text-xs text-gray-400">{m.varietyKey}</span></p>
                     <p className="text-xs text-gray-500">{m.category} · {m.unit}{m.unitCost != null && ` · ₹${m.unitCost}`}{m.gstRate != null && ` · ${m.gstRate}% GST`}{m.hsn && ` · HSN ${m.hsn}`}</p>
-                    <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
+                    <p className="text-xs text-gray-400">par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d{m.shelfLifeDays != null && ` · shelf ${m.shelfLifeDays}d`}{m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}</p>
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
-                    <button onClick={() => { setEditing(m._id); setErr(null); setEditForm({ name: m.name, varietyKey: m.varietyKey, category: m.category, unit: m.unit, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays }) }}
+                    <button onClick={() => { setEditing(m._id); setErr(null); setEditForm({ name: m.name, varietyKey: m.varietyKey, category: m.category, unit: m.unit, unitCost: m.unitCost, hsn: m.hsn, gstRate: m.gstRate, countryOfOrigin: m.countryOfOrigin, preferredVendorId: m.preferredVendorId, parLevel: m.parLevel, amberThreshold: m.amberThreshold, redThreshold: m.redThreshold, orderMultiple: m.orderMultiple, leadTimeDays: m.leadTimeDays, shelfLifeDays: m.shelfLifeDays }) }}
                       className="text-xs text-blue-600">Edit</button>
                     <button onClick={() => del(m)} className="text-xs text-red-600">Delete</button>
                   </div>

@@ -83,6 +83,7 @@ router.post('/', requireAuth, async (req, res) => {
       parLevel: Number(b.parLevel) || 0, amberThreshold: Number(b.amberThreshold) || 0,
       redThreshold: Number(b.redThreshold) || 0, orderMultiple: Number(b.orderMultiple) || 1,
       leadTimeDays: Number(b.leadTimeDays) || 0,
+      shelfLifeDays: b.shelfLifeDays != null && b.shelfLifeDays !== '' ? Number(b.shelfLifeDays) : undefined,
     })
     res.json({ id: m._id })
   } catch (err) {
@@ -173,8 +174,21 @@ router.patch('/:id', requireAuth, async (req, res) => {
     for (const k of ['unitCost', 'gstRate', 'parLevel', 'amberThreshold', 'redThreshold', 'orderMultiple', 'leadTimeDays'])
       if (b[k] != null) set[k] = Number(b[k])
     if (b.preferredVendorId !== undefined) set.preferredVendorId = b.preferredVendorId || undefined
+    // shelfLifeDays is optional (no default) — empty clears it (via $unset), else a positive number.
+    const unset: Record<string, unknown> = {}
+    if (b.shelfLifeDays !== undefined) {
+      if (b.shelfLifeDays === '' || b.shelfLifeDays === null) {
+        unset.shelfLifeDays = ''
+      } else {
+        const d = Number(b.shelfLifeDays)
+        if (!Number.isFinite(d) || d <= 0) return res.status(400).json({ error: 'invalid_value' })
+        set.shelfLifeDays = d
+      }
+    }
     if (b.active !== undefined) set.active = !!b.active
-    const r = await RawMaterial.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId }, { $set: set })
+    const update: Record<string, unknown> = { $set: set }
+    if (Object.keys(unset).length) update.$unset = unset
+    const r = await RawMaterial.findOneAndUpdate({ _id: req.params.id, orgId: res.locals.orgId }, update)
     if (!r) return res.status(404).json({ error: 'not_found' })
     res.json({ ok: true })
   } catch (err) {

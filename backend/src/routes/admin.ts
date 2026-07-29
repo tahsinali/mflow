@@ -35,6 +35,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     holidays: s?.holidays ?? [],
     stockHorizonDays: s?.stockHorizonDays ?? 3,
     runHorizonDays: s?.runHorizonDays ?? 3,
+    expiryWarnDays: s?.expiryWarnDays ?? 14,
     poNotifyEmails: s?.poNotifyEmails ?? [],
     financeNotifyEmails: s?.financeNotifyEmails ?? [],
     payableAlertEmails: s?.payableAlertEmails ?? [],
@@ -88,6 +89,11 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const h = Number(body.runHorizonDays)
     if (!Number.isInteger(h) || h < 1 || h > 30) return res.status(400).json({ error: 'invalid_run_horizon' })
     set['settings.runHorizonDays'] = h
+  }
+  if (body.expiryWarnDays !== undefined) {
+    const d = Number(body.expiryWarnDays)
+    if (!Number.isInteger(d) || d < 1 || d > 365) return res.status(400).json({ error: 'invalid_expiry_warn' })
+    set['settings.expiryWarnDays'] = d
   }
   if (body.poNotifyEmails !== undefined) {
     if (!Array.isArray(body.poNotifyEmails)) return res.status(400).json({ error: 'invalid_emails' })

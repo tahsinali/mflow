@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
-type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number }
+type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number; expiryWarnDays: number }
 type Carton = { packSizeGrams: number; packsPerCarton: number }
 
 const DEMO_ORG = 'millstory-demo'
@@ -245,6 +245,19 @@ export default function SystemAdminPage() {
             <div className="flex items-center gap-1 shrink-0">
               <input type="number" min={1} max={30} value={sched.runHorizonDays}
                 onChange={(e) => setSched({ ...sched, runHorizonDays: Number(e.target.value) })}
+                className="w-14 border border-gray-200 rounded text-center py-1" />
+              <span className="text-xs text-gray-500">days</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 border border-gray-200 rounded-lg p-2 mb-4">
+            <div className="flex-1">
+              <span className="block text-xs font-medium">Expiring-soon window</span>
+              <span className="text-[11px] text-gray-500">A lot within this many days of its expiry shows amber on stock pages. Expired lots are hard-blocked from consumption regardless.</span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <input type="number" min={1} max={365} value={sched.expiryWarnDays}
+                onChange={(e) => setSched({ ...sched, expiryWarnDays: Number(e.target.value) })}
                 className="w-14 border border-gray-200 rounded text-center py-1" />
               <span className="text-xs text-gray-500">days</span>
             </div>

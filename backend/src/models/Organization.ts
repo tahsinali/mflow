@@ -43,6 +43,9 @@ const OrgSchema = new mongoose.Schema({
     holidays: { type: [String], default: [] },       // ISO 'yyyy-mm-dd'
     stockHorizonDays: { type: Number, default: 3 },  // shortfall look-ahead; set >= outsource lead
     runHorizonDays: { type: Number, default: 3 },    // miller/siever consolidated-run "to do now" horizon
+    // Lot-expiry "expiring soon" window (days). One org-level default; a lot within this many
+    // days of its expiresAt shows amber on stock pages. Hard-block happens at expiry, not here.
+    expiryWarnDays: { type: Number, default: 14 },
     psdCheckIntervalHours: { type: Number, default: 2 },
     hygieneCheckIntervalMinutes: { type: Number, default: 90 },
     hygieneEscalationMinutes: { type: Number, default: 30 },
