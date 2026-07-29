@@ -66,6 +66,7 @@ export default function BoxCartonForm({ task, onSubmit, loading }: TaskFormProps
       try {
         const j = JSON.parse((e as Error).message)
         if (j.error === 'exceeds_upstream') msg = `Can't carton ${cn * un} — only ${j.cap} sealed and ${j.done} already cartoned (${Math.max(0, j.cap - j.done)} left).`
+        else if (j.error === 'insufficient_flour') msg = `Not enough flour on hand — only ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'} (${(j.availableKg ?? 0).toFixed(1)} kg) available right now. Carton up to ${j.maxUnits}, or wait for more sieved flour.`
       } catch { /* non-JSON */ }
       setErr(msg)
     } finally { setBusy(false) }

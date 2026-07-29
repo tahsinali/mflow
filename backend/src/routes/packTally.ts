@@ -8,6 +8,7 @@ import { consumptionDeltas, categoriesForTask } from '../services/materials'
 import PackingMaterial from '../models/PackingMaterial'
 import Task from '../models/Task'
 import { reverseTallyMaterials } from '../services/reopenRelease'
+import { drawableFlourKg } from '../services/availability'
 
 const router = Router()
 
@@ -88,6 +89,30 @@ router.post('/', requireAuth, async (req, res) => {
       const [doneSoFar, upstream] = await Promise.all([sumOf(fields.taskType), sumOf(predTask)])
       if (doneSoFar + fields.count > upstream) {
         return res.status(400).json({ error: 'exceeds_upstream', cap: upstream, done: doneSoFar, want: fields.count, upstreamTask: predTask })
+      }
+    }
+
+    // Intermediate-goods negativity gate: a flour-drawing tally (the fill step, or the terminal Pack
+    // card for merged-graph jobs that have no fill task) can't be logged if it would draw more flour
+    // than is currently on hand — i.e. drive the intermediate-goods pool negative. Checked LIVE per
+    // entry, NOT upfront: sieved flour keeps arriving through the day, so a blocked packer simply logs
+    // less now and retries the rest once more flour is on hand. Coding/label/seal steps draw no flour.
+    const isFlourDrawStep = fields.taskType === 'packer_fill_pouches' ||
+      (fields.taskType === 'packer_box_and_carton' &&
+        !(await Task.exists({ orgId: res.locals.orgId, jobId: job._id, taskType: 'packer_fill_pouches' })))
+    if (isFlourDrawStep) {
+      const available = await drawableFlourKg(res.locals.orgId, {
+        grainVariety: job.get('grainVariety'), packSizeGrams: job.get('packSizeGrams'),
+        productionMode: job.get('productionMode'),
+      })
+      if (available != null) {
+        const perUnitKg = Number(job.get('packSizeGrams')) / 1000
+        const requiredKg = fields.count * perUnitKg
+        // +1e-6 tolerance so an exact-fit tally (pool → exactly 0) is allowed, not tripped by float drift.
+        if (requiredKg > available + 1e-6) {
+          const maxUnits = perUnitKg > 0 ? Math.floor((available + 1e-6) / perUnitKg) : 0
+          return res.status(409).json({ error: 'insufficient_flour', availableKg: available, requiredKg, maxUnits })
+        }
       }
     }
 

@@ -88,6 +88,28 @@ export async function committedFlourKg(orgId: string, variety: string, exceptJob
   return committed
 }
 
+// Physical drawable flour (kg) for a job's fill/pack draw step, RIGHT NOW — the raw on-hand pool with
+// NO forward per-job commitment reservation. This is the pack-tally negativity gate's input: it blocks
+// a tally that would draw more flour than currently exists (driving intermediate goods negative), and
+// nothing more. Deliberately point-in-time and reservation-free — flour keeps arriving from sieving
+// through the day, so a blocked packer just retries once more is on hand, never blocked at the start.
+// In-house draws the QC-passed intermediate pool; repack/outsourced draw the variety's raw material.
+// Returns null when the job binds no flour (no variety / no pack size) → caller applies no gate.
+export async function drawableFlourKg(
+  orgId: string,
+  job: { grainVariety?: string | null; packSizeGrams?: number | null; productionMode?: string | null },
+): Promise<number | null> {
+  if (!job.grainVariety || !job.packSizeGrams) return null
+  if (job.productionMode === 'repack' || job.productionMode === 'outsourced') {
+    const raw = await RawMaterial.findOne({ orgId, varietyKey: job.grainVariety }).select('_id').lean()
+    if (!raw) return 0
+    const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: raw._id }).select('rawMaterialId delta').lean()
+    return computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))[String(raw._id)] ?? 0
+  }
+  const stock = await computeStock(orgId)
+  return Math.max(0, stock[job.grainVariety]?.qcPassedOnHand ?? 0)
+}
+
 // Live availability for one gated packing task: how many units can be made now (maxUnits), how many
 // are still owed (remaining = targetUnits − already-tallied), and which inputs are short for the
 // remainder. Inputs = the BOM materials this step physically consumes (categoriesForTask), plus the
