@@ -8,6 +8,8 @@ import RawMaterial from './models/RawMaterial'
 import RawMaterialLedger from './models/RawMaterialLedger'
 import GrainLot from './models/GrainLot'
 import MaterialPO from './models/MaterialPO'
+import Consumable from './models/Consumable'
+import ConsumableLedger from './models/ConsumableLedger'
 
 const ORG = 'MA-TEST'
 const base: MaterialAgg = {
@@ -88,7 +90,11 @@ async function seed() {
     PackingMaterial.deleteMany({ orgId: ORG }), MaterialLedger.deleteMany({ orgId: ORG }),
     RawMaterial.deleteMany({ orgId: ORG }), RawMaterialLedger.deleteMany({ orgId: ORG }),
     GrainLot.deleteMany({ orgId: ORG }), MaterialPO.deleteMany({ orgId: ORG }),
+    Consumable.deleteMany({ orgId: ORG }), ConsumableLedger.deleteMany({ orgId: ORG }),
   ])
+  // A consumable with purchases only — no auto-deduction, so it belongs in the purchases view, never 'all'.
+  const gloves = await Consumable.create({ orgId: ORG, name: 'Nitrile gloves', unit: 'pieces', unitCost: 5, createdBy: 's' })
+  await ConsumableLedger.create({ orgId: ORG, consumableId: gloves._id, delta: 400, reason: 'receipt', createdBy: 's' })
   // A packing pouch heavily overbought: +1000 received, −100 consumed → 900 on-hand, 270d cover.
   const pouch = await PackingMaterial.create({ orgId: ORG, category: 'printed_pouch', name: '1kg Ragi pouch', tracking: 'derived', unit: 'pieces', unitCost: 12, createdBy: 's' })
   await MaterialLedger.create({ orgId: ORG, materialId: pouch._id, delta: 1000, reason: 'receipt', createdBy: 's' })
@@ -99,6 +105,40 @@ async function seed() {
   await GrainLot.create({ orgId: ORG, rawMaterialId: grain._id, lotId: 'L1', qtyReceived: 1850, status: 'open', receivedBy: 's' })
   return { pouch, grain }
 }
+
+test("'all' view excludes consumables (they have no waste to flag)", async () => {
+  await connectDB(); await seed()
+  const res = await as({ roles: ['plant_manager'], orgId: ORG }).get('/api/materials-analytics?category=all')
+  expect(res.status).toBe(200)
+  expect(res.body.view).toBe('waste')
+  expect(res.body.rows.some((r: any) => r.category === 'consumable')).toBe(false)
+})
+
+test('consumable view is a purchases summary — spend + on order, no flags', async () => {
+  await connectDB(); await seed()
+  const res = await as({ roles: ['plant_manager'], orgId: ORG }).get('/api/materials-analytics?category=consumable')
+  expect(res.status).toBe(200)
+  expect(res.body.view).toBe('purchases')
+  const gloves = res.body.rows.find((r: any) => r.name === 'Nitrile gloves')
+  expect(gloves).toBeTruthy()
+  expect(gloves.flags).toEqual([])
+  expect(gloves.purchased).toBe(400)
+  expect(gloves.purchaseValue).toBe(400 * 5)
+  expect(res.body.kpis.totalPurchasedValue).toBe(400 * 5)
+  // The waste tiles are inert in this view.
+  expect(res.body.kpis.deadStockValue).toBeNull()
+  expect(res.body.kpis.staleCount).toBe(0)
+})
+
+test('consumable purchases view strips ₹ for money-blind roles', async () => {
+  await connectDB(); await seed()
+  const res = await as({ roles: ['ops_manager'], orgId: ORG }).get('/api/materials-analytics?category=consumable')
+  expect(res.status).toBe(200)
+  const gloves = res.body.rows.find((r: any) => r.name === 'Nitrile gloves')
+  expect(gloves.purchased).toBe(400)
+  expect(gloves.purchaseValue).toBeNull()
+  expect(res.body.kpis.totalPurchasedValue).toBeNull()
+})
 
 test('report requires an authorised role', async () => {
   await connectDB()

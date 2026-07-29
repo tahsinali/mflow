@@ -70,6 +70,7 @@ export interface MaterialWasteRow {
   flags: WasteFlag[]
   wasteValue: number | null    // Σ of flag values, for ranking; null when money-blind
   rankQty: number              // quantity proxy for ranking when money-blind
+  purchaseValue?: number | null // consumables only: ₹ purchased in window (their sole "impact")
 }
 
 // Round to whole units for display; keep a little precision for kg.
@@ -147,6 +148,9 @@ export interface WasteKpis {
   overConsumeCount: number
   onOrderValue: number | null
   onOrderQty: number
+  // Purchases view (consumables) only — total spend + item count in the window; null/0 in waste view.
+  totalPurchasedValue: number | null
+  purchasedCount: number
 }
 
 // PURE: roll the flagged rows (+ the full on-order figure) into the four headline tiles.
@@ -169,12 +173,19 @@ export function summarizeKpis(rows: MaterialWasteRow[], onOrderValueAll: number 
     overConsumeCount: ocC,
     onOrderValue: moneyVisible ? onOrderValueAll : null,
     onOrderQty: onOrderQtyAll,
+    totalPurchasedValue: null,
+    purchasedCount: 0,
   }
 }
+
+// 'waste' = grain/additive/packing/all (flag overbuy/over-consume/stale). 'purchases' = consumables,
+// which have no auto-deduction, so there's nothing to flag — just a purchase/spend summary.
+export type ReportView = 'waste' | 'purchases'
 
 export interface MaterialsWasteReport {
   windowDays: number
   category: WasteCategory | 'all'
+  view: ReportView
   moneyVisible: boolean
   generatedAt: string
   rows: MaterialWasteRow[]
@@ -218,9 +229,12 @@ export async function computeMaterialsWaste(
   const fromT = now.getTime() - windowDays * DAY
   const moneyVisible = opts.moneyVisible
 
+  // Consumables have no auto-deduction, so they carry no waste to flag — they only appear in their own
+  // purchases view, never in 'all'. Everything else is a waste view.
+  const view: ReportView = category === 'consumable' ? 'purchases' : 'waste'
   const wantPacking = category === 'all' || category === 'packing'
   const wantGrain = category === 'all' || category === 'grain' || category === 'additive'
-  const wantConsumable = category === 'all' || category === 'consumable'
+  const wantConsumable = category === 'consumable'
 
   // On-order across every open PO, grouped by material id (line.materialId matches our _id strings).
   // Untyped filter (like purchasingReport) so the enum `$in` isn't rejected by Mongoose strict typing.
@@ -309,6 +323,8 @@ export async function computeMaterialsWaste(
     }
   }
 
+  // Consumables — purchases view. No waste flags: just purchased + on-order + spend, one row per
+  // consumable that saw any purchase or has anything on order in the window.
   if (wantConsumable) {
     const [mats, ledger] = await Promise.all([
       Consumable.find({ orgId, active: true }).select('name unit unitCost').lean(),
@@ -318,20 +334,39 @@ export async function computeMaterialsWaste(
       (ledger as any[]).map(r => ({ key: String(r.consumableId), delta: Number(r.delta) || 0, reason: String(r.reason), createdAt: r.createdAt })),
       fromT,
     )
+    const purchaseRows: MaterialWasteRow[] = []
+    let onOrderQtyAll = 0, onOrderValueAll = 0
     for (const m of mats as any[]) {
       const id = String(m._id)
-      aggs.push({
+      const purchased = folded.purchasedW.get(id) ?? 0
+      const onOrder = onOrderByMat.get(id) ?? 0
+      const cost = m.unitCost != null && Number(m.unitCost) > 0 ? Number(m.unitCost) : null
+      onOrderQtyAll += onOrder
+      if (cost) onOrderValueAll += onOrder * cost
+      if (purchased <= 0 && onOrder <= 0) continue
+      const purchaseValue = moneyVisible && cost != null ? r0(purchased * cost) : null
+      purchaseRows.push({
         materialId: id, name: String(m.name), category: 'consumable', unit: String(m.unit || 'pieces'),
-        unitCost: m.unitCost != null ? Number(m.unitCost) : null,
-        onHand: folded.onHand.get(id) ?? 0, purchasedW: folded.purchasedW.get(id) ?? 0,
-        consumedW: folded.consumedW.get(id) ?? 0, scrapW: folded.scrapW.get(id) ?? 0,
-        onOrder: onOrderByMat.get(id) ?? 0,
-        usageTracked: false,   // no job-consumption → overbuy run-rate doesn't apply; stale still does
-        grainDiscrepancies: 0, oldestLotAgeDays: null,
+        purchased: r1(purchased), consumed: 0, onHand: 0, onOrder: r1(onOrder),
+        daysOfCover: null, flags: [], wasteValue: purchaseValue, rankQty: purchased, purchaseValue,
       })
+    }
+    purchaseRows.sort((x, y) => moneyVisible ? (y.purchaseValue ?? 0) - (x.purchaseValue ?? 0) : y.purchased - x.purchased)
+    const totalPurchasedValue = moneyVisible ? purchaseRows.reduce((s, r) => s + (r.purchaseValue ?? 0), 0) : null
+    return {
+      windowDays, category, view, moneyVisible, generatedAt: now.toISOString(),
+      rows: purchaseRows, scanned: purchaseRows.length,
+      kpis: {
+        excessPurchasingValue: null, excessPurchasingCount: 0,
+        deadStockValue: null, staleCount: 0,
+        overConsumeValue: null, overConsumeCount: 0,
+        onOrderValue: moneyVisible ? r0(onOrderValueAll) : null, onOrderQty: r0(onOrderQtyAll),
+        totalPurchasedValue, purchasedCount: purchaseRows.length,
+      },
     }
   }
 
+  // Waste view (grain / additive / packing / all).
   const rows: MaterialWasteRow[] = []
   for (const a of aggs) {
     const row = evaluateWaste(a, windowDays, moneyVisible)
@@ -350,6 +385,7 @@ export async function computeMaterialsWaste(
   return {
     windowDays,
     category,
+    view,
     moneyVisible,
     generatedAt: now.toISOString(),
     rows,

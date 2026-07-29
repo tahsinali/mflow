@@ -47,6 +47,8 @@ export default function MaterialsAnalyticsPage() {
 
   const money = report?.moneyVisible ?? false
   const k = report?.kpis
+  // Consumables have no auto-deduction → a purchases summary, not a waste report.
+  const purchases = report?.view === 'purchases'
 
   const toggle = (row: MaterialWasteRow) => {
     const next = openId === row.materialId ? null : row.materialId
@@ -61,6 +63,18 @@ export default function MaterialsAnalyticsPage() {
 
   const tiles = useMemo(() => {
     if (!k) return []
+    if (purchases) return [
+      {
+        label: 'Total purchased', dot: 'bg-sky-500',
+        value: money ? rupeesShort(k.totalPurchasedValue ?? 0) : `${k.purchasedCount}`,
+        sub: `${k.purchasedCount} item${k.purchasedCount !== 1 ? 's' : ''} purchased in window`,
+      },
+      {
+        label: 'On order (pipeline)', dot: 'bg-blue-500',
+        value: money ? rupeesShort(k.onOrderValue ?? 0) : `${num(k.onOrderQty)}`,
+        sub: 'arriving on top of on-hand',
+      },
+    ]
     return [
       {
         label: 'Excess purchasing', dot: 'bg-amber-500',
@@ -83,7 +97,7 @@ export default function MaterialsAnalyticsPage() {
         sub: 'arriving on top of on-hand',
       },
     ]
-  }, [k, money])
+  }, [k, money, purchases])
 
   const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
   const catTabs: Category[] = ['all', 'grain', 'additive', 'packing', 'consumable']
@@ -95,8 +109,10 @@ export default function MaterialsAnalyticsPage() {
         <a href="/stock-alerts" className="text-sm text-blue-600">← Back</a>
       </div>
       <p className="text-xs text-gray-500 -mt-2">
-        Purchase vs consumption over the selected window — flags overbuying, over-consumption &amp; dead stock.
-        Tap a row to see its purchase-vs-consumption trend.{money ? '' : ' ₹ figures are shown to the plant manager only.'}
+        {purchases
+          ? 'Consumables have no auto-deduction, so this is a purchase summary — spend & what’s on order over the window. Tap a row for the purchase trend.'
+          : 'Purchase vs consumption over the selected window — flags overbuying, over-consumption & dead stock. Tap a row to see its purchase-vs-consumption trend.'}
+        {money ? '' : ' ₹ figures are shown to the plant manager only.'}
       </p>
 
       {/* Filters */}
@@ -140,7 +156,9 @@ export default function MaterialsAnalyticsPage() {
         <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
       ) : !report || report.rows.length === 0 ? (
         <p className="text-sm text-gray-400 py-8 text-center">
-          No waste flagged in this window{category !== 'all' ? ` for ${CAT_LABEL[category].toLowerCase()}` : ''}. {report ? `${report.scanned} materials scanned.` : ''}
+          {purchases
+            ? 'No consumable purchases in this window.'
+            : `No waste flagged in this window${category !== 'all' ? ` for ${CAT_LABEL[category].toLowerCase()}` : ''}. ${report ? `${report.scanned} materials scanned.` : ''}`}
         </p>
       ) : (
         <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
@@ -149,18 +167,18 @@ export default function MaterialsAnalyticsPage() {
               <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500 border-b border-gray-100">
                 <th className="px-3 py-2 font-medium">Material</th>
                 <th className="px-3 py-2 font-medium text-right">Purchased</th>
-                <th className="px-3 py-2 font-medium text-right">Consumed</th>
-                <th className="px-3 py-2 font-medium text-right">On hand</th>
+                {!purchases && <th className="px-3 py-2 font-medium text-right">Consumed</th>}
+                {!purchases && <th className="px-3 py-2 font-medium text-right">On hand</th>}
                 <th className="px-3 py-2 font-medium text-right">On order</th>
-                <th className="px-3 py-2 font-medium text-right">Days cover</th>
-                <th className="px-3 py-2 font-medium">Flags</th>
-                {money && <th className="px-3 py-2 font-medium text-right">₹ impact ▾</th>}
+                {!purchases && <th className="px-3 py-2 font-medium text-right">Days cover</th>}
+                {!purchases && <th className="px-3 py-2 font-medium">Flags</th>}
+                {money && <th className="px-3 py-2 font-medium text-right">{purchases ? '₹ purchased ▾' : '₹ impact ▾'}</th>}
               </tr>
             </thead>
             <tbody>
               {report.rows.map(r => {
                 const open = openId === r.materialId
-                const colSpan = money ? 8 : 7
+                const colSpan = purchases ? (money ? 4 : 3) : (money ? 8 : 7)
                 return (
                   <Fragment key={r.materialId}>
                     <tr onClick={() => toggle(r)}
@@ -175,25 +193,27 @@ export default function MaterialsAnalyticsPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-gray-600">{num(r.purchased)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-gray-600">{num(r.consumed)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-gray-600">{num(r.onHand)}</td>
+                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-gray-600">{num(r.consumed)}</td>}
+                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-gray-600">{num(r.onHand)}</td>}
                       <td className="px-3 py-2 text-right tabular-nums text-gray-500">{r.onOrder ? num(r.onOrder) : '—'}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-gray-600">{r.daysOfCover != null ? `${r.daysOfCover}d` : '∞'}</td>
-                      <td className="px-3 py-2">
-                        <div className="flex flex-wrap gap-1">
-                          {r.flags.map(f => (
-                            <span key={f.type} title={f.detail} className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${FLAG_CHIP[f.type]}`}>
-                              <span className={`h-1.5 w-1.5 rounded-full ${FLAG_DOT[f.type]}`} />{FLAG_LABEL[f.type]}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      {money && <td className="px-3 py-2 text-right font-medium text-gray-900 tabular-nums">{r.wasteValue ? rupees(r.wasteValue) : '—'}</td>}
+                      {!purchases && <td className="px-3 py-2 text-right tabular-nums text-gray-600">{r.daysOfCover != null ? `${r.daysOfCover}d` : '∞'}</td>}
+                      {!purchases && (
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-1">
+                            {r.flags.map(f => (
+                              <span key={f.type} title={f.detail} className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full ${FLAG_CHIP[f.type]}`}>
+                                <span className={`h-1.5 w-1.5 rounded-full ${FLAG_DOT[f.type]}`} />{FLAG_LABEL[f.type]}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                      )}
+                      {money && <td className="px-3 py-2 text-right font-medium text-gray-900 tabular-nums">{(purchases ? r.purchaseValue : r.wasteValue) ? rupees((purchases ? r.purchaseValue : r.wasteValue) as number) : '—'}</td>}
                     </tr>
                     {open && (
                       <tr className="bg-gray-50/70">
                         <td colSpan={colSpan} className="px-4 py-4">
-                          <TrendPanel row={r} trend={trends[r.materialId]} />
+                          <TrendPanel row={r} trend={trends[r.materialId]} purchases={purchases} />
                         </td>
                       </tr>
                     )}
@@ -205,7 +225,7 @@ export default function MaterialsAnalyticsPage() {
         </div>
       )}
 
-      {report && (
+      {report && !purchases && (
         <p className="text-[11px] text-gray-400">
           <span className="inline-flex items-center gap-1 mr-3"><span className="h-2 w-2 rounded-full bg-amber-500" />Overbuy — bought past the run-rate</span>
           <span className="inline-flex items-center gap-1 mr-3"><span className="h-2 w-2 rounded-full bg-orange-500" />Over-consume — scrap/misprint (packing) or discrepancy flags (grain)</span>
@@ -216,7 +236,7 @@ export default function MaterialsAnalyticsPage() {
   )
 }
 
-function TrendPanel({ row, trend }: { row: MaterialWasteRow; trend: MaterialTrend | 'loading' | 'error' | undefined }) {
+function TrendPanel({ row, trend, purchases }: { row: MaterialWasteRow; trend: MaterialTrend | 'loading' | 'error' | undefined; purchases: boolean }) {
   const why = row.flags.map(f => {
     if (f.type === 'overbuy') return `Overbuy: bought ${num(row.purchased)} vs ${num(row.consumed)} used${row.onOrder ? `, ${num(row.onOrder)} more on order` : ''} — ${f.detail}.`
     if (f.type === 'stale') return `Stale: ${num(row.onHand)} ${row.unit} on hand with no consumption in the window (${f.detail}).`
@@ -233,33 +253,41 @@ function TrendPanel({ row, trend }: { row: MaterialWasteRow; trend: MaterialTren
       }))
     : []
 
+  const chartBlock = (
+    <div>
+      <div className="text-xs font-semibold text-gray-700">
+        {purchases ? `Cumulative purchases — ${row.name}` : `Cumulative purchased vs consumed — ${row.name}`}
+      </div>
+      <div className="text-[11px] text-gray-400 mb-1">last 12 weeks · {row.unit}</div>
+      {trend === 'loading' && <p className="text-xs text-gray-400 py-10 text-center">Loading trend…</p>}
+      {trend === 'error' && <p className="text-xs text-red-500 py-10 text-center">Couldn’t load the trend.</p>}
+      {chart.length > 0 && (
+        <>
+          <div className="flex gap-4 text-[11px] text-gray-500 mb-1">
+            <span className="inline-flex items-center gap-1.5"><span className="inline-block w-3.5 h-[3px] rounded bg-blue-600" />Purchased (cumulative)</span>
+            {!purchases && <span className="inline-flex items-center gap-1.5"><span className="inline-block w-3.5 h-[3px] rounded bg-orange-500" />Consumed (cumulative)</span>}
+          </div>
+          <ResponsiveContainer width="100%" height={200}>
+            <LineChart data={chart} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#eee" vertical={false} />
+              <XAxis dataKey="wk" tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} interval={2} />
+              <YAxis tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={false} width={44}
+                tickFormatter={(v) => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)} />
+              <Tooltip formatter={(v) => num(Number(v))} labelStyle={{ fontSize: 11 }} contentStyle={{ fontSize: 11, borderRadius: 8 }} />
+              <Line type="monotone" name="Purchased" dataKey="purchased" stroke="#2563eb" strokeWidth={2} dot={false} isAnimationActive={false} />
+              {!purchases && <Line type="monotone" name="Consumed" dataKey="consumed" stroke="#f97316" strokeWidth={2} dot={false} isAnimationActive={false} />}
+            </LineChart>
+          </ResponsiveContainer>
+        </>
+      )}
+    </div>
+  )
+
+  if (purchases) return chartBlock
+
   return (
     <div className="grid md:grid-cols-[1.5fr_1fr] gap-5">
-      <div>
-        <div className="text-xs font-semibold text-gray-700">Cumulative purchased vs consumed — {row.name}</div>
-        <div className="text-[11px] text-gray-400 mb-1">last 12 weeks · {row.unit}</div>
-        {trend === 'loading' && <p className="text-xs text-gray-400 py-10 text-center">Loading trend…</p>}
-        {trend === 'error' && <p className="text-xs text-red-500 py-10 text-center">Couldn’t load the trend.</p>}
-        {chart.length > 0 && (
-          <>
-            <div className="flex gap-4 text-[11px] text-gray-500 mb-1">
-              <span className="inline-flex items-center gap-1.5"><span className="inline-block w-3.5 h-[3px] rounded bg-blue-600" />Purchased (cumulative)</span>
-              <span className="inline-flex items-center gap-1.5"><span className="inline-block w-3.5 h-[3px] rounded bg-orange-500" />Consumed (cumulative)</span>
-            </div>
-            <ResponsiveContainer width="100%" height={200}>
-              <LineChart data={chart} margin={{ top: 6, right: 10, bottom: 0, left: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#eee" vertical={false} />
-                <XAxis dataKey="wk" tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} interval={2} />
-                <YAxis tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={false} width={44}
-                  tickFormatter={(v) => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)} />
-                <Tooltip formatter={(v) => num(Number(v))} labelStyle={{ fontSize: 11 }} contentStyle={{ fontSize: 11, borderRadius: 8 }} />
-                <Line type="monotone" name="Purchased" dataKey="purchased" stroke="#2563eb" strokeWidth={2} dot={false} isAnimationActive={false} />
-                <Line type="monotone" name="Consumed" dataKey="consumed" stroke="#f97316" strokeWidth={2} dot={false} isAnimationActive={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </>
-        )}
-      </div>
+      {chartBlock}
       <div className="text-[13px] text-gray-600 leading-relaxed">
         <div className="font-semibold text-gray-700 mb-1">Why it’s flagged</div>
         <ul className="list-disc pl-4 space-y-1.5">

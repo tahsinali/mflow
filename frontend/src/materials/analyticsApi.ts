@@ -22,6 +22,7 @@ export interface MaterialWasteRow {
   flags: WasteFlag[]
   wasteValue: number | null
   rankQty: number
+  purchaseValue?: number | null
 }
 export interface WasteKpis {
   excessPurchasingValue: number | null
@@ -32,10 +33,14 @@ export interface WasteKpis {
   overConsumeCount: number
   onOrderValue: number | null
   onOrderQty: number
+  totalPurchasedValue: number | null
+  purchasedCount: number
 }
+export type ReportView = 'waste' | 'purchases'
 export interface MaterialsWasteReport {
   windowDays: number
   category: WasteCategory | 'all'
+  view: ReportView
   moneyVisible: boolean
   generatedAt: string
   rows: MaterialWasteRow[]
