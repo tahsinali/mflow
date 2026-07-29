@@ -155,8 +155,14 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
 
   // Scope the lots to THIS job's grain variety so a Sharbati inspection only offers Sharbati lots
   // (not sugar/leaven/etc.). If the variety has no lots of its own, fall back to all so we never block.
-  const varietyLots = jobVariety ? openLots.filter(l => l.varietyKey === jobVariety) : []
-  const scopedLots = varietyLots.length ? varietyLots : openLots
+  // In-house MILLING (qm_grain_inspection) draws RAW GRAIN only — never an intermediate good that merely
+  // shares the variety (e.g. bought-in "Sharbati wheat IG" flour, category:'other'), which once leaked in
+  // here and got milled. The repack/incoming-goods check (qm_incoming_goods_check) is the opposite — it
+  // declares intermediate lots — so it stays unrestricted.
+  const grainOnly = task.taskType !== 'qm_incoming_goods_check'
+  const candidateLots = grainOnly ? openLots.filter(l => l.category === 'grain') : openLots
+  const varietyLots = jobVariety ? candidateLots.filter(l => l.varietyKey === jobVariety) : []
+  const scopedLots = varietyLots.length ? varietyLots : candidateLots
   // FIFO for freeform (single-grain) rows: open lots oldest-receipt-first, exhausted (remaining<=0) hidden.
   const fifoLots = [...scopedLots].filter(l => l.remaining > 0).sort(fifoSort)
   // Options for a given row: an ingredient-bound row lists only that grain's open lots; a freeform row
