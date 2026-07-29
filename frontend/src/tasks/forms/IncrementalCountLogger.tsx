@@ -112,6 +112,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         const j = JSON.parse((e as Error).message)
         if (j.error === 'exceeds_upstream') msg = `Can't log ${n} — only ${j.cap} produced upstream and ${j.done} already logged here (${Math.max(0, j.cap - j.done)} left).`
         else if (j.error === 'insufficient_flour') msg = `Not enough flour on hand — only ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'} (${(j.availableKg ?? 0).toFixed(1)} kg) available right now. Log up to ${j.maxUnits}, or wait for more sieved flour.`
+        else if (j.error === 'insufficient_material') msg = `Not enough ${j.name} — need ${j.requiredQty} but only ${j.availableQty} on hand (enough for ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'}). Log up to ${j.maxUnits}, or restock first.`
       } catch { /* non-JSON */ }
       setErr(msg)
     } finally { setBusy(false) }

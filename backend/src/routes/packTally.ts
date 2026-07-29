@@ -4,7 +4,7 @@ import PackTally from '../models/PackTally'
 import ProductionJob from '../models/ProductionJob'
 import MaterialLedger from '../models/MaterialLedger'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { consumptionDeltas, categoriesForTask } from '../services/materials'
+import { consumptionDeltas, categoriesForTask, computeOnHand } from '../services/materials'
 import PackingMaterial from '../models/PackingMaterial'
 import Task from '../models/Task'
 import { reverseTallyMaterials } from '../services/reopenRelease'
@@ -123,10 +123,34 @@ router.post('/', requireAuth, async (req, res) => {
       if (!allowedCats.length) return res.status(400).json({ error: 'invalid_value' })
       const ids = used.map((u: any) => String(u.materialId))
       const mats = await PackingMaterial.find({ _id: { $in: ids }, orgId: res.locals.orgId })
-        .select('category').lean()
+        .select('category name').lean()
       const catById = new Map(mats.map(m => [String(m._id), m.category as string]))
+      const nameById = new Map(mats.map(m => [String(m._id), m.name as string]))
       const allLegal = used.every((u: any) => allowedCats.includes(catById.get(String(u.materialId)) ?? ''))
       if (!allLegal) return res.status(400).json({ error: 'invalid_value' })
+
+      // Packing-material negativity gate: a tally can't consume more of a packing material (batch-coded
+      // pouches, labels, cartons…) than is on hand — that would drive its stock negative. Same live,
+      // point-in-time rule as the flour gate: block the tally rather than log a phantom consumption.
+      // Aggregate with the SAME per-entry rounding consumptionDeltas uses below, so the check matches
+      // exactly what would be deducted.
+      const ledger = await MaterialLedger.find({ orgId: res.locals.orgId, materialId: { $in: ids } })
+        .select('materialId delta').lean()
+      const onHand = computeOnHand(ledger.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
+      const wantByMat = new Map<string, number>()
+      for (const d of consumptionDeltas(used.map((u: any) => ({ materialId: String(u.materialId), qtyPerUnit: Number(u.qtyPerUnit) })), fields.count)) {
+        wantByMat.set(d.materialId, (wantByMat.get(d.materialId) ?? 0) + -d.delta)
+      }
+      for (const [materialId, required] of wantByMat) {
+        const have = onHand[materialId] ?? 0
+        if (required > have + 1e-6) {
+          const maxUnits = required > 0 ? Math.floor(fields.count * (have + 1e-6) / required) : 0
+          return res.status(409).json({
+            error: 'insufficient_material', materialId, name: nameById.get(materialId) ?? 'material',
+            availableQty: have, requiredQty: required, maxUnits,
+          })
+        }
+      }
     }
 
     // Persist what this tally consumed so the deduction can be reversed on delete/reopen.
