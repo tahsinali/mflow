@@ -101,7 +101,7 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
             <span>Machine fill — tick before you start filling</span>
             {!hasMachineSkill && <span className="text-[11px] text-amber-600 ml-auto">needs machine-fill skill</span>}
           </label>
-          <p className="text-xs font-medium text-gray-500">Fill &amp; seal — log filled pouches (capped to what was coded)</p>
+          <p className="text-xs font-medium text-gray-500">Fill &amp; seal — log filled pouches (can't exceed what's been coded &amp; labelled)</p>
           <IncrementalCountLogger jobId={jobId} taskType="packer_box_and_carton" target={target}
             upstreamTaskType="packer_code_all_pouches" onTotalChange={setFilled}
             productSku={productSku} categories={['blank_pouch', 'jar']} />

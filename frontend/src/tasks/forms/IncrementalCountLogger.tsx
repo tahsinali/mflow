@@ -23,6 +23,14 @@ interface Props {
 
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 
+// The upstream step an exceeds_upstream 409 blocked on, phrased for the floor.
+const STEP_NOUN: Record<string, string> = {
+  packer_code_all_pouches: 'batch-coded',
+  packer_apply_labels: 'labelled',
+  packer_fill_pouches: 'filled',
+  packer_seal_pouches: 'sealed',
+}
+
 // Poolable count logger: many workers add increments toward one shared target, each
 // entry self-stamped by tapping their name (per-entry attribution). Entries persist to
 // PackTally so progress survives reloads and the intermittent (hourly) logging cadence.
@@ -110,7 +118,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
       let msg = 'Could not log — try again.'
       try {
         const j = JSON.parse((e as Error).message)
-        if (j.error === 'exceeds_upstream') msg = `Can't log ${n} — only ${j.cap} produced upstream and ${j.done} already logged here (${Math.max(0, j.cap - j.done)} left).`
+        if (j.error === 'exceeds_upstream') msg = `Can't log ${n} — only ${j.cap} ${STEP_NOUN[j.upstreamTask] ?? 'produced upstream'} and ${j.done} already logged here (${Math.max(0, j.cap - j.done)} left).`
         else if (j.error === 'insufficient_flour') msg = `Not enough flour on hand — only ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'} (${(j.availableKg ?? 0).toFixed(1)} kg) available right now. Log up to ${j.maxUnits}, or wait for more sieved flour.`
         else if (j.error === 'insufficient_material') msg = `Not enough ${j.name} — need ${j.requiredQty} but only ${j.availableQty} on hand (enough for ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'}). Log up to ${j.maxUnits}, or restock first.`
       } catch { /* non-JSON */ }

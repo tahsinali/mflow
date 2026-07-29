@@ -21,12 +21,17 @@ const PACK_TASK_TYPES = [
   'packer_box_and_carton',
 ]
 
-// Physical-quantity flow: a step can't tally more units than the step it flows from produced.
-// (Only the unambiguous physical links — seal←fill, carton←seal. Code/label↔fill is article-type-
-// dependent and uses the leftover mechanism, so it's intentionally not capped here.)
-const QTY_PREDECESSOR: Record<string, string> = {
-  packer_seal_pouches: 'packer_fill_pouches',
-  packer_box_and_carton: 'packer_seal_pouches',
+// Physical-quantity flow: a packing step can't tally more units than the steps it flows FROM produced.
+// Each predecessor is an INDEPENDENT ceiling, enforced only when that task exists on the job — so
+// article-type variants that omit a step aren't false-blocked (printed-pouch jobs have no apply_labels
+// task; W4 merged-graph jobs have no fill/seal task). Net effect on the fill / terminal-carton step:
+//   filled ≤ min(coded, labelled)
+// — you can't fill or carton a pouch that wasn't batch-coded AND labelled. On a merged-graph job the
+// terminal Pack card has no fill/seal predecessor, so code+label are what bind it directly.
+const QTY_PREDECESSORS: Record<string, string[]> = {
+  packer_fill_pouches: ['packer_code_all_pouches', 'packer_apply_labels'],
+  packer_seal_pouches: ['packer_fill_pouches'],
+  packer_box_and_carton: ['packer_seal_pouches', 'packer_code_all_pouches', 'packer_apply_labels'],
 }
 
 interface Fields {
@@ -74,21 +79,24 @@ router.post('/', requireAuth, async (req, res) => {
     const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
 
-    // Integrity: a downstream packing count can't exceed the upstream physical quantity it flows from
-    // — you can't seal more than you filled, or carton more than you sealed. (The code/label↔fill
-    // links are article-type-dependent and use the leftover mechanism instead, so they're not capped.)
-    const predTask = QTY_PREDECESSOR[fields.taskType]
-    // W4: merged-graph jobs have no separate fill/seal task — the terminal Pack card IS the sealed-count
-    // entry point, so there's no upstream tally to cap against. Only enforce the physical-flow cap when
-    // the predecessor step actually exists for this job (i.e. in-flight jobs created before the merge).
-    if (predTask && await Task.exists({ orgId: res.locals.orgId, jobId: job._id, taskType: predTask })) {
+    // Integrity: a downstream packing count can't exceed any upstream quantity it flows from — you can't
+    // seal more than you filled, carton more than you sealed, or fill/carton more than you coded AND
+    // labelled. Each predecessor is checked independently, but only when that task exists on THIS job's
+    // graph (a merged-graph job has no fill/seal task; a printed-pouch job has no apply_labels task), so
+    // absent steps skip rather than false-block. The tightest applicable ceiling is what bites.
+    const preds = QTY_PREDECESSORS[fields.taskType] ?? []
+    if (preds.length) {
       const sumOf = async (tt: string) => {
         const rows = await PackTally.find({ orgId: res.locals.orgId, jobId: job._id, taskType: tt }).select('count').lean()
         return rows.reduce((s, r) => s + (r.count as number), 0)
       }
-      const [doneSoFar, upstream] = await Promise.all([sumOf(fields.taskType), sumOf(predTask)])
-      if (doneSoFar + fields.count > upstream) {
-        return res.status(400).json({ error: 'exceeds_upstream', cap: upstream, done: doneSoFar, want: fields.count, upstreamTask: predTask })
+      const doneSoFar = await sumOf(fields.taskType)
+      for (const predTask of preds) {
+        if (!(await Task.exists({ orgId: res.locals.orgId, jobId: job._id, taskType: predTask }))) continue
+        const upstream = await sumOf(predTask)
+        if (doneSoFar + fields.count > upstream) {
+          return res.status(400).json({ error: 'exceeds_upstream', cap: upstream, done: doneSoFar, want: fields.count, upstreamTask: predTask })
+        }
       }
     }
 
