@@ -6,7 +6,8 @@ export interface MisLine {
   cm1Pct: number; cm2Pct: number; ebitdaPct: number
 }
 export interface BlendFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number }
-export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[] }
+export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' }
+export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[]; costGapFlags?: CostGapFlag[] }
 export const fetchMis = (month: string) => apiGet<MisReport>(`/reports/mis?month=${month}`)
 export const fetchIncomeStatement = (month: string) => apiGet<{ company: MisLine; month: string }>(`/reports/income-statement?month=${month}`)
 

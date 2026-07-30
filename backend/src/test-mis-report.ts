@@ -139,3 +139,47 @@ test('multi-grain milled (grainRecipe) COGS sums fraction-weighted grain costs',
   //     = 400 × (19.8 + 24) = 400 × 43.8 = 17520
   expect(g1.rawMaterial).toBe(17520)
 })
+
+test('unpriced line (no confirmed SKU price, no unitSellPrice) is excluded and flagged', async () => {
+  const sku = 'NOPRICE-5KG'
+  const variety = 'sharbati2'
+  const rm = await RawMaterial.create({ orgId, varietyKey: variety, name: variety, unitCost: 40, createdBy: 'u' })
+  await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 1000, lotId: 'GL-2', receivedBy: 'u' })
+  await ProductConfig.create({ orgId, productKey: variety, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
+  const pm = await PackingMaterial.create({ orgId, productSku: sku, unitCost: 5, size: '5kg', category: 'blank_pouch', name: `${sku} pouch`, tracking: 'manual', createdBy: 'u' })
+  await MaterialBom.create({ orgId, productSku: sku, lines: [{ materialId: pm._id, qty: 1 }], updatedBy: 'u' })
+  // NOTE: no ClientSkuMapping for this SKU, and the challan line below carries no unitSellPrice —
+  // price resolves to ₹0 while units genuinely shipped.
+  const job = await ProductionJob.create({ orgId, grainVariety: variety, clientGstin: 'G3', clientName: 'NoPriceCo', clientSku: sku, product: 'Sharbati2 Flour', productCategory: 'flour', qty: 500, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
+  await Challan.create({
+    orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G3', clientName: 'NoPriceCo', createdBy: 'u',
+    lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 50, dispatchedWeightKg: 250 }],
+  })
+
+  const rep = await computeMisReport(orgId, '2026-08')
+  expect(rep.channels.find(c => c.channel === 'G3')).toBeUndefined()
+  const flag = rep.costGapFlags?.find(f => f.sku === sku)
+  expect(flag).toBeTruthy()
+  expect(flag!.reason).toBe('unpriced')
+  expect(flag!.units).toBe(50)
+  expect(flag!.netRevenue).toBe(0)
+})
+
+test('uncosted milled line (no RawMaterial/GrainLot/ProductConfig for its grain) is excluded and flagged', async () => {
+  const sku = 'NOCOST-5KG'
+  const variety = 'ghost_grain'
+  await ClientSkuMapping.create({ orgId, clientGstin: 'G4', clientSku: sku, productLabel: sku, nlc: 70, gstRate: 0.05, status: 'confirmed' })
+  const job = await ProductionJob.create({ orgId, grainVariety: variety, clientGstin: 'G4', clientName: 'GhostCo', clientSku: sku, product: 'Ghost Flour', productCategory: 'flour', qty: 300, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
+  await Challan.create({
+    orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G4', clientName: 'GhostCo', createdBy: 'u',
+    lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 30, dispatchedWeightKg: 150 }],
+  })
+
+  const rep = await computeMisReport(orgId, '2026-08')
+  expect(rep.channels.find(c => c.channel === 'G4')).toBeUndefined()
+  const flag = rep.costGapFlags?.find(f => f.sku === sku)
+  expect(flag).toBeTruthy()
+  expect(flag!.reason).toBe('uncosted')
+  expect(flag!.units).toBe(30)
+  expect(flag!.netRevenue).toBe(30 * 70)
+})

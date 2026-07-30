@@ -75,6 +75,38 @@ export default function MisPage() {
         </div>
       )}
 
+      {data && data.costGapFlags && data.costGapFlags.length > 0 && (
+        <div className="text-amber-900 bg-amber-50 border border-amber-300 rounded p-3 mb-4">
+          <p className="font-semibold">
+            ⚠ Some lines are excluded from CM1 — missing price or cost data (complete the SKU price / product config to include them).
+          </p>
+          <div className="overflow-x-auto mt-2">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-amber-800">
+                  <th className="p-1 pr-4">Client</th>
+                  <th className="p-1 pr-4">SKU</th>
+                  <th className="p-1 pr-4 text-right">Units</th>
+                  <th className="p-1 pr-4 text-right">Net Revenue</th>
+                  <th className="p-1">Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.costGapFlags.map((f, i) => (
+                  <tr key={`${f.channel}-${f.sku}-${i}`}>
+                    <td className="p-1 pr-4">{f.clientName}</td>
+                    <td className="p-1 pr-4">{f.sku}</td>
+                    <td className="p-1 pr-4 text-right">{f.units}</td>
+                    <td className="p-1 pr-4 text-right">{rupees(f.netRevenue)}</td>
+                    <td className="p-1">{f.reason === 'unpriced' ? 'Missing price' : 'Missing cost'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {data && (
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm border-collapse">
