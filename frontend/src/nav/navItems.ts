@@ -207,6 +207,9 @@ export const NAV: NavSectionDef[] = [
       { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
+      { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Income Statement', path: '/reports/income-statement', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Worker Wages', path: '/reports/wages', icon: Wallet, roles: ['plant_manager', 'accountant'] },
     ],
   },
   {

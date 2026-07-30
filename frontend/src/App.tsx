@@ -77,6 +77,7 @@ import WhiteLabelIntakePage from './intake/WhiteLabelIntakePage'
 import AllTodosPage from './todos/AllTodosPage'
 import MisPage from './reports/MisPage'
 import IncomeStatementPage from './reports/IncomeStatementPage'
+import WagesPage from './reports/WagesPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -181,6 +182,7 @@ export default function App() {
             <Route path="/flags" element={<FlagsPage />} />
             <Route path="/reports/mis" element={<MisPage />} />
             <Route path="/reports/income-statement" element={<IncomeStatementPage />} />
+            <Route path="/reports/wages" element={<WagesPage />} />
           </Route>
         </Routes>
       </BrowserRouter>
