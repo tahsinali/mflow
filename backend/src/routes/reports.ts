@@ -5,7 +5,7 @@ import { istMonth } from '../services/recurringExpenses'
 
 const router = Router()
 const money = (res: Response) => hasMoneyAccess(res)
-const monthOf = (q: unknown): string => (typeof q === 'string' && /^\d{4}-\d{2}$/.test(q) ? q : istMonth(new Date()))
+const monthOf = (q: unknown): string => (typeof q === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : istMonth(new Date()))
 
 router.get('/mis', requireAuth, async (req, res) => {
   if (!money(res)) return res.status(403).json({ error: 'forbidden' })
