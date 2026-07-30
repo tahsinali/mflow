@@ -9,7 +9,13 @@ export interface MisLine {
   cm1: number; channelDirect: number; cm2: number; overhead: number; ebitda: number
   cm1Pct: number; cm2Pct: number; ebitdaPct: number
 }
-export interface MisReport { channels: MisLine[]; company: MisLine }
+// A challan line held OUT of the margin waterfall entirely because its product is an assembly-blend
+// (ProductConfig.productType==='blend', e.g. pancake/chilla mixes) — ingredient COGS for these isn't
+// costed yet (P2), so rather than silently compute ₹0 raw cost and inflate margin, the line's
+// revenue+units are surfaced here instead of folded into any channel. Optional so Task 2's computeMis
+// (which never sets it) is unchanged.
+export interface BlendFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number }
+export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[] }
 
 const r0 = (n: number) => Math.round(n)
 const pct = (v: number, rev: number) => (rev > 0 ? (v / rev) * 100 : 0)
@@ -75,7 +81,9 @@ const grossUp = (yieldPct: number) => 1 + (1 - (yieldPct ?? 0.92))
 
 async function latestGrainCost(orgId: string, varietyKey: string, cache: Map<string, number>): Promise<number> {
   if (cache.has(varietyKey)) return cache.get(varietyKey)!
-  const rm = await RawMaterial.findOne({ orgId, varietyKey }).select('_id unitCost').lean() as any
+  // varietyKey isn't unique (RawMaterialSchema only indexes it, no unique constraint) — tiebreak
+  // deterministically so repeat calls can't pick a different doc than a prior/cached lookup.
+  const rm = await RawMaterial.findOne({ orgId, varietyKey }).sort({ _id: 1 }).select('_id unitCost').lean() as any
   let cost = 0
   if (rm) {
     const lot = await GrainLot.find({ orgId, rawMaterialId: rm._id, unitCost: { $ne: null } })
@@ -86,21 +94,42 @@ async function latestGrainCost(orgId: string, varietyKey: string, cache: Map<str
   return cost
 }
 
-// raw-material ₹ for `finishedKg` of a job's product (milled single-grain, or in-house blend via
+// Cached ProductConfig lookup by productKey. Uses Map.has() as the cache-hit sentinel (not `??`/
+// truthiness) so a legitimately-missing config (cfg === null) is cached as a miss and never re-queried.
+async function getConfigByVariety(orgId: string, variety: string | undefined, cfgCache: Map<string, any>): Promise<any> {
+  if (!variety) return undefined
+  if (cfgCache.has(variety)) return cfgCache.get(variety)
+  const cfg = await ProductConfig.findOne({ orgId, productKey: variety }).lean()
+  cfgCache.set(variety, cfg)
+  return cfg
+}
+
+// Cached RawMaterial lookup by _id (used for grainRecipe parts — keyed on the id, not varietyKey).
+async function getRawMaterialById(orgId: string, rawMaterialId: any, rmCache: Map<string, any>): Promise<any> {
+  const key = String(rawMaterialId)
+  if (rmCache.has(key)) return rmCache.get(key)
+  const rm = await RawMaterial.findOne({ orgId, _id: rawMaterialId }).select('varietyKey unitCost').lean()
+  rmCache.set(key, rm)
+  return rm
+}
+
+// raw-material ₹ for `finishedKg` of a job's product (milled single-grain, or multi-grain milled via
 // ProductConfig.grainRecipe fractions — ProductionJob itself carries no productType/grainRecipe,
-// only `grainVariety`, which is the FK into ProductConfig.productKey).
-async function rawCostForKg(orgId: string, job: any, cfgCache: Map<string, any>, costCache: Map<string, number>, finishedKg: number): Promise<number> {
+// only `grainVariety`, which is the FK into ProductConfig.productKey). Assembly-blend products
+// (productType:'blend') are filtered out by the caller before this is invoked — see BlendFlag.
+async function rawCostForKg(
+  orgId: string, job: any, cfg: any,
+  cfgCache: Map<string, any>, costCache: Map<string, number>, rmCache: Map<string, any>,
+  finishedKg: number,
+): Promise<number> {
   const variety = job?.grainVariety
-  let cfg = variety ? cfgCache.get(variety) : undefined
-  if (variety && cfg === undefined) { cfg = await ProductConfig.findOne({ orgId, productKey: variety }).lean(); cfgCache.set(variety, cfg) }
   const recipe = cfg?.grainRecipe as { rawMaterialId: any; fraction: number }[] | undefined
   if (recipe && recipe.length) {
     let total = 0
     for (const part of recipe) {
-      const rm = await RawMaterial.findOne({ orgId, _id: part.rawMaterialId }).select('varietyKey unitCost').lean() as any
+      const rm = await getRawMaterialById(orgId, part.rawMaterialId, rmCache)
       if (!rm) continue
-      const partCfg = cfgCache.get(rm.varietyKey) ?? await ProductConfig.findOne({ orgId, productKey: rm.varietyKey }).lean()
-      cfgCache.set(rm.varietyKey, partCfg)
+      const partCfg = await getConfigByVariety(orgId, rm.varietyKey, cfgCache)
       const cost = await latestGrainCost(orgId, rm.varietyKey, costCache)
       total += finishedKg * (part.fraction || 0) * grossUp(partCfg?.yieldPct) * cost
     }
@@ -136,19 +165,20 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
   // or challan-line reference. For now revenue/qty is dispatch-based (Challan line dispatchedUnits).
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, dispatchedAt: { $gte: start, $lt: end } })
     .select('clientGstin clientName lines').lean() as any[]
-  const skuKeys = new Set<string>()
-  challans.forEach(c => c.lines?.forEach((l: any) => l.clientSku && skuKeys.add(`${c.clientGstin}::${l.clientSku}`)))
-  const skuMaps = await ClientSkuMapping.find({ orgId }).select('clientGstin clientSku nlc gstRate').lean() as any[]
+  // Price master: exclude unconfirmed/`pending` (LLM-proposed) mappings — an unreviewed NLC guess
+  // must never silently feed revenue. `status` enum is ['pending','confirmed'] (no 'active' value).
+  const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' }).select('clientGstin clientSku nlc gstRate').lean() as any[]
   const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
   const jobIds = new Set<string>()
   challans.forEach(c => c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId))))
-  // ProductionJob carries only `grainVariety` — productType/grainRecipe live on ProductConfig
-  // (keyed by productKey === grainVariety), fetched below via rawCostForKg's ProductConfig lookup.
+  // ProductionJob carries only `grainVariety` — productType/grainRecipe/blendRecipe live on
+  // ProductConfig (keyed by productKey === grainVariety), fetched below via getConfigByVariety.
   const jobs = await ProductionJob.find({ orgId, _id: { $in: [...jobIds].map(id => new mongoose.Types.ObjectId(id)) } })
     .select('grainVariety').lean() as any[]
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
 
-  const cfgCache = new Map<string, any>(), costCache = new Map<string, number>(), bomCache = new Map<string, number>()
+  const cfgCache = new Map<string, any>(), costCache = new Map<string, number>()
+  const bomCache = new Map<string, number>(), rmCache = new Map<string, any>()
   type Agg = { channel: string; clientName: string; netRevenue: number; rawMaterialCost: number; packingCost: number; units: number; channelDirectCost: number }
   const byChannel = new Map<string, Agg>()
   const chan = (gstin: string, name: string): Agg => {
@@ -156,19 +186,32 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
     if (!byChannel.has(key)) byChannel.set(key, { channel: key, clientName: name || key, netRevenue: 0, rawMaterialCost: 0, packingCost: 0, units: 0, channelDirectCost: 0 })
     return byChannel.get(key)!
   }
+  // Assembly-blend lines (ProductConfig.productType==='blend') are held OUT of the waterfall — their
+  // ingredient COGS isn't costed yet (P2), so folding in ₹0 raw cost would silently inflate margin.
+  // TODO(P2): assembly-blend ingredient COGS (roll up blendRecipe intermediate flour + additive costs).
+  const blendFlagByKey = new Map<string, BlendFlag>()
 
   for (const c of challans) {
     for (const l of c.lines || []) {
-      const a = chan(c.clientGstin, c.clientName)
       const map = nlcBySku.get(`${c.clientGstin}::${l.clientSku}`)
       // NLC is stored ex-GST (net landing cost) — see ClientSkuMapping schema comment; no GST divide needed.
       const price = map?.nlc ?? l.unitSellPrice ?? 0
       const units = l.dispatchedUnits || 0
+      const job = jobById.get(String(l.jobId))
+      const cfg = await getConfigByVariety(orgId, job?.grainVariety, cfgCache)
+      const isAssemblyBlend = cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.grainRecipe?.length)
+      if (isAssemblyBlend) {
+        const key = `${c.clientGstin || '__untagged__'}::${l.clientSku}`
+        const existing = blendFlagByKey.get(key)
+        if (existing) { existing.units += units; existing.netRevenue += units * price }
+        else blendFlagByKey.set(key, { channel: c.clientGstin || '__untagged__', clientName: c.clientName || c.clientGstin || '__untagged__', sku: l.clientSku, units, netRevenue: units * price })
+        continue
+      }
+      const a = chan(c.clientGstin, c.clientName)
       a.netRevenue += units * price
       a.units += units
       a.packingCost += units * await packingCostPerUnit(orgId, l.clientSku, bomCache)
-      const job = jobById.get(String(l.jobId))
-      a.rawMaterialCost += await rawCostForKg(orgId, job, cfgCache, costCache, l.dispatchedWeightKg || 0)
+      a.rawMaterialCost += await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, l.dispatchedWeightKg || 0)
     }
   }
 
@@ -184,11 +227,16 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
       if (!(l.expenseDate >= start && l.expenseDate < end)) continue
       const ct = costTypeByKey.get(l.categoryKey) || 'overhead'
       if (ct === 'excluded' || ct === 'capex') continue
-      if (ct === 'direct') { if (e.clientGstin) chan(e.clientGstin, e.clientGstin).channelDirectCost += l.amount || 0 }
+      // A 'direct' line with no clientGstin can't be attributed to a channel — fall back to overhead
+      // (mirroring the "unknown category → overhead" default) rather than dropping the cost entirely.
+      if (ct === 'direct' && e.clientGstin) chan(e.clientGstin, e.clientGstin).channelDirectCost += l.amount || 0
       else overheadTotal += l.amount || 0
     }
   }
 
   const labourPool = await sumWagePool(orgId, month)
-  return computeMis({ channels: [...byChannel.values()], labourPool, overheadTotal })
+  const report = computeMis({ channels: [...byChannel.values()], labourPool, overheadTotal })
+  const blendFlags = [...blendFlagByKey.values()]
+  if (blendFlags.length) report.blendFlags = blendFlags
+  return report
 }
