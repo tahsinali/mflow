@@ -48,6 +48,7 @@ import remindersRouter from './routes/reminders'
 import bankStatementsRouter from './routes/bank-statements'
 import todosRouter from './routes/todos'
 import webhooksRouter from './routes/webhooks'
+import workerWagesRouter from './routes/workerWages'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -123,6 +124,7 @@ export function createApp() {
   app.use('/api/reminders', remindersRouter)
   app.use('/api/bank-statements', bankStatementsRouter)
   app.use('/api/todos', todosRouter)
+  app.use('/api/reports/wages', workerWagesRouter)
 
   return app
 }
