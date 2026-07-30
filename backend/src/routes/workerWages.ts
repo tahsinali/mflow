@@ -43,7 +43,7 @@ router.patch('/:id', requireAuth, async (req, res) => {
     if (req.body.monthlyWage != null) set.monthlyWage = Number(req.body.monthlyWage)
     if (req.body.active != null) set.active = !!req.body.active
     if (req.body.workerName != null) set.workerName = String(req.body.workerName)
-    const doc = await WorkerWage.findOneAndUpdate({ _id: req.params.id, orgId }, { $set: set }, { new: true })
+    const doc = await WorkerWage.findOneAndUpdate({ _id: req.params.id, orgId }, { $set: set }, { new: true, runValidators: true })
     if (!doc) return res.status(404).json({ error: 'not_found' })
     res.json(doc)
   } catch (err) { console.error('[wages.patch]', err); res.status(400).json({ error: 'wages_patch_failed' }) }

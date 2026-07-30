@@ -28,3 +28,12 @@ test('inactive wage excluded from pool; other org excluded', async () => {
   const res = await pm().get('/api/reports/wages?month=2026-08')
   expect(res.body.pool).toBe(0)
 })
+
+test('negative monthlyWage rejected on PATCH; pool unchanged', async () => {
+  const r = await pm().post('/api/reports/wages').send({ workerName: 'Ravi', monthlyWage: 18000, effectiveMonth: '2026-08' })
+  const patchRes = await pm().patch(`/api/reports/wages/${r.body._id}`).send({ monthlyWage: -18000 })
+  expect(patchRes.status).not.toBe(200)
+  const listRes = await pm().get('/api/reports/wages?month=2026-08')
+  expect(listRes.body.pool).toBe(18000)
+  expect(listRes.body.wages[0].monthlyWage).toBe(18000)
+})
