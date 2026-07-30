@@ -75,6 +75,8 @@ import FlagsPage from './flags/FlagsPage'
 import IntermediateIntakePage from './intake/IntermediateIntakePage'
 import WhiteLabelIntakePage from './intake/WhiteLabelIntakePage'
 import AllTodosPage from './todos/AllTodosPage'
+import MisPage from './reports/MisPage'
+import IncomeStatementPage from './reports/IncomeStatementPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -177,6 +179,8 @@ export default function App() {
             <Route path="/watchtower/durations" element={<DurationConfigPage />} />
             <Route path="/watchtower/rates" element={<RateReportPage />} />
             <Route path="/flags" element={<FlagsPage />} />
+            <Route path="/reports/mis" element={<MisPage />} />
+            <Route path="/reports/income-statement" element={<IncomeStatementPage />} />
           </Route>
         </Routes>
       </BrowserRouter>
