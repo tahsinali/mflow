@@ -112,6 +112,17 @@ const OrgSchema = new mongoose.Schema({
       }, { _id: false })],
       default: [],
     },
+    // Inbound-email GRN automation: forward a vendor challan to a dedicated address and MFlow parses
+    // the PDF and auto-files the GRN. `address` is the receiving mailbox that maps mail → THIS org
+    // (Resend routes any address at the receiving domain to one webhook, so the recipient is how we
+    // know which org). `allowedSenders` is the trust allowlist — a full email (jo@acme.com) or a
+    // whole domain (@acme.com); mail from anyone else is not auto-filed. Empty/disabled ⇒ inbound
+    // GRN is off for this org and the webhook ignores its mail.
+    inboundGrn: {
+      enabled: { type: Boolean, default: false },
+      address: { type: String, default: '' },
+      allowedSenders: { type: [String], default: [] },
+    },
   },
   isActive: { type: Boolean, default: true },
 }, { timestamps: true })

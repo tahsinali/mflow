@@ -51,12 +51,16 @@ export default function SystemAdminPage() {
   const [bankAccounts, setBankAccounts] = useState<{ label: string; active: boolean }[]>([])
   const [newBankAccount, setNewBankAccount] = useState('')
   const [savingBankAccounts, setSavingBankAccounts] = useState(false)
+  const [inboundGrn, setInboundGrn] = useState<{ enabled: boolean; address: string; allowedSenders: string[] }>({ enabled: false, address: '', allowedSenders: [] })
+  const [newInboundSender, setNewInboundSender] = useState('')
+  const [savingInbound, setSavingInbound] = useState(false)
+  const [inboundErr, setInboundErr] = useState<string | null>(null)
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[] } }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -65,6 +69,7 @@ export default function SystemAdminPage() {
     setExpenseCategories(sc.expenseCategories ?? [])
     setIncomeCategories(sc.incomeCategories ?? [])
     setBankAccounts(sc.bankAccounts ?? [])
+    setInboundGrn(sc.inboundGrn ?? { enabled: false, address: '', allowedSenders: [] })
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
@@ -146,6 +151,23 @@ export default function SystemAdminPage() {
     catch { setEmailErr("Couldn't save — check your permissions."); await load() }
     finally { setSavingEmails(false) }
   }
+
+  // Inbound GRN by email. An allowlist entry is a full address (jo@acme.com) or a whole domain (@acme.com).
+  const SENDER_RE = /^(@[^\s@]+\.[^\s@]+|[^\s@]+@[^\s@]+\.[^\s@]+)$/
+  const saveInboundGrn = async (next: { enabled: boolean; address: string; allowedSenders: string[] }) => {
+    setSavingInbound(true); setInboundErr(null)
+    try { await apiPatch('/admin/scheduling-config', { inboundGrn: next }); setInboundGrn(next) }
+    catch { setInboundErr("Couldn't save — check the address and senders."); await load() }
+    finally { setSavingInbound(false) }
+  }
+  const addInboundSender = () => {
+    const v = newInboundSender.trim().toLowerCase()
+    if (!SENDER_RE.test(v)) { setInboundErr('Enter a full email (jo@acme.com) or a domain (@acme.com).'); return }
+    if (inboundGrn.allowedSenders.includes(v)) { setNewInboundSender(''); return }
+    setNewInboundSender('')
+    saveInboundGrn({ ...inboundGrn, allowedSenders: [...inboundGrn.allowedSenders, v] })
+  }
+
   useEffect(() => { load() }, [])
 
   const saveCarton = async (packSizeGrams: number, packsPerCarton: number) => {
@@ -531,6 +553,45 @@ export default function SystemAdminPage() {
           <button onClick={addBankAccount} disabled={savingBankAccounts}
             className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Inbound GRN by email</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">Forward a vendor challan (PDF) to a dedicated address and MFlow parses it and auto-files the GRN against the matching PO. Anything it can't confidently match is emailed to your PO-notification recipients for manual upload. The receiving domain + webhook must be set up in Resend for this to receive mail.</p>
+
+        <label className="flex items-center gap-2 text-sm mb-3">
+          <input type="checkbox" checked={inboundGrn.enabled}
+            disabled={savingInbound || !EMAIL_RE.test(inboundGrn.address)}
+            onChange={e => saveInboundGrn({ ...inboundGrn, enabled: e.target.checked })} />
+          <span>Enabled{!EMAIL_RE.test(inboundGrn.address) && <span className="text-gray-400"> — set a receiving address first</span>}</span>
+        </label>
+
+        <label className="block text-xs text-gray-600 mb-1">Receiving address</label>
+        <input type="email" placeholder="grn@in.millstory.in" value={inboundGrn.address}
+          onChange={e => setInboundGrn({ ...inboundGrn, address: e.target.value })}
+          onBlur={() => { const a = inboundGrn.address.trim().toLowerCase(); if (a === '' || EMAIL_RE.test(a)) saveInboundGrn({ ...inboundGrn, address: a }) }}
+          className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm mb-3" />
+
+        <label className="block text-xs text-gray-600 mb-1">Allowed senders <span className="text-gray-400">— full address or @domain; mail from anyone else is not auto-filed</span></label>
+        <div className="space-y-1.5 mb-2">
+          {inboundGrn.allowedSenders.map((s, i) => (
+            <div key={s || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <span className="truncate">{s}</span>
+              <button onClick={() => saveInboundGrn({ ...inboundGrn, allowedSenders: inboundGrn.allowedSenders.filter((_, j) => j !== i) })}
+                disabled={savingInbound} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+            </div>
+          ))}
+          {inboundGrn.allowedSenders.length === 0 && <p className="text-sm text-gray-400">None — with an empty list, no email is auto-filed.</p>}
+        </div>
+        <div className="flex gap-2 items-center">
+          <input type="text" placeholder="ap@acme.com or @acme.com" value={newInboundSender}
+            onChange={e => setNewInboundSender(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') addInboundSender() }}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          <button onClick={addInboundSender} disabled={savingInbound}
+            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+        </div>
+        {inboundErr && <p className="text-xs text-red-600 mt-2">{inboundErr}</p>}
       </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">

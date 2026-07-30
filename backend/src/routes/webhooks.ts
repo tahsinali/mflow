@@ -1,0 +1,38 @@
+import { Router, raw } from 'express'
+import { verifyResendSignature } from '../services/resendInbound'
+import { processInboundGrn } from '../services/inboundGrn'
+
+// Unauthenticated ingress for provider webhooks — there is NO Firebase token here, so trust is
+// established by the provider's signature instead. This router is mounted BEFORE the global
+// express.json() so it can read the raw request bytes (signature is over the exact body).
+const router = Router()
+
+// Resend inbound email → GRN. Verifies the Svix signature, then hands the metadata to the inbound
+// pipeline (which fetches the attachment, parses, and auto-files or flags for review). Always acks
+// 2xx for handled outcomes so Resend doesn't retry; only an UNEXPECTED throw returns 500 (→ retry).
+router.post('/resend-inbound', raw({ type: '*/*', limit: '2mb' }), async (req, res) => {
+  const secret = process.env.RESEND_INBOUND_SECRET
+  if (!secret) return res.status(503).json({ error: 'inbound_disabled' })
+
+  const rawBody: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from('')
+  const ok = verifyResendSignature(secret, {
+    id: req.header('svix-id'), timestamp: req.header('svix-timestamp'), signature: req.header('svix-signature'),
+  }, rawBody)
+  if (!ok) return res.status(401).json({ error: 'bad_signature' })
+
+  let evt: any
+  try { evt = JSON.parse(rawBody.toString('utf8')) } catch { return res.status(400).json({ error: 'bad_json' }) }
+  if (evt?.type !== 'email.received') return res.json({ ok: true, ignored: true })
+
+  const d = evt.data ?? {}
+  const to = Array.isArray(d.to) ? d.to : [d.to].filter(Boolean)
+  try {
+    const outcome = await processInboundGrn({ emailId: String(d.email_id ?? ''), from: String(d.from ?? ''), to, subject: d.subject })
+    return res.json({ ok: true, ...outcome })
+  } catch (err) {
+    console.error('[webhook resend-inbound]', err)
+    return res.status(500).json({ error: 'inbound_failed' })   // transient — let Resend retry
+  }
+})
+
+export default router

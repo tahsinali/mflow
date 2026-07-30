@@ -12,6 +12,10 @@ export interface GrnCommitEntry {
   uploadedBy: string; uploadedByName?: string | null; fileHash: string; fileUrl?: string | null
   parsedPoNumber?: string | null
   parsedLines: { clientSku: string; batchCode?: string | null; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }[]
+  // Provenance — defaults to a human upload; the inbound-email pipeline sets 'inbound_email' + the trail.
+  source?: 'upload' | 'inbound_email'
+  sourceEmailFrom?: string | null
+  sourceEmailId?: string | null
 }
 
 // Every dispatched line of ONE PO, unioned across its single-PO challans. Legacy multi-PO challans (Phase C
@@ -92,6 +96,8 @@ export async function commitGrn(
     uploadedAt: new Date(), uploadedBy: entry.uploadedBy, uploadedByName: entry.uploadedByName ?? null,
     fileHash: entry.fileHash, fileUrl: entry.fileUrl ?? null,
     parsedPoNumber: entry.parsedPoNumber ?? null, parsedLines: entry.parsedLines,
+    source: entry.source ?? 'upload',
+    sourceEmailFrom: entry.sourceEmailFrom ?? null, sourceEmailId: entry.sourceEmailId ?? null,
   })
   await recomputeAndSave(doc, orgId, poNumber, clientGstin)
   return { ok: true }

@@ -45,8 +45,16 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     bankAccounts: (s?.bankAccounts ?? []),
     defaultReceivableTermsDays: s?.defaultReceivableTermsDays ?? 0,
     defaultPayableTermsDays: s?.defaultPayableTermsDays ?? 0,
+    inboundGrn: {
+      enabled: s?.inboundGrn?.enabled ?? false,
+      address: s?.inboundGrn?.address ?? '',
+      allowedSenders: s?.inboundGrn?.allowedSenders ?? [],
+    },
   })
 })
+
+// A sender allowlist entry is a full address (jo@acme.com) or a whole domain (@acme.com).
+const INBOUND_SENDER = /^(@[^\s@]+\.[^\s@]+|[^\s@]+@[^\s@]+\.[^\s@]+)$/
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -178,6 +186,17 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
       if (!Number.isInteger(d) || d < 0 || d > 365) return res.status(400).json({ error: 'invalid_terms' })
       set[field] = d
     }
+  }
+  if (body.inboundGrn !== undefined) {
+    const ig = body.inboundGrn ?? {}
+    const enabled = ig.enabled === true
+    const address = String(ig.address ?? '').trim().toLowerCase()
+    if (address && !EMAIL.test(address)) return res.status(400).json({ error: 'invalid_inbound_address' })
+    if (enabled && !address) return res.status(400).json({ error: 'inbound_address_required' })   // can't enable without a mailbox
+    if (!Array.isArray(ig.allowedSenders) || ig.allowedSenders.length > 50) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    const senders = ig.allowedSenders.map((s: unknown) => String(s ?? '').trim().toLowerCase()).filter(Boolean)
+    if (senders.some((s: string) => !INBOUND_SENDER.test(s))) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    set['settings.inboundGrn'] = { enabled, address, allowedSenders: Array.from(new Set(senders)) }
   }
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
 

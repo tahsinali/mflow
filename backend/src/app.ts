@@ -47,6 +47,7 @@ import incidentsRouter from './routes/incidents'
 import remindersRouter from './routes/reminders'
 import bankStatementsRouter from './routes/bank-statements'
 import todosRouter from './routes/todos'
+import webhooksRouter from './routes/webhooks'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
 // `index.ts` wires those for prod; tests import this directly via supertest (L2 route-contract).
@@ -68,6 +69,10 @@ export function createApp() {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Authorization', 'Content-Type'],
   }))
+  // Provider webhooks are mounted BEFORE express.json() — they parse their own raw body so the
+  // signature can be verified over the exact bytes received (json() would consume the stream first).
+  app.use('/api/webhooks', webhooksRouter)
+
   app.use(express.json({ limit: '20mb' })) // base64 PO PDFs can be ~1–2 MB
 
   app.get('/health', (_, res) => res.json({ ok: true }))
