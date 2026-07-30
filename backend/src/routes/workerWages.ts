@@ -27,6 +27,7 @@ router.post('/', requireAuth, async (req, res) => {
     const orgId = res.locals.orgId
     const { workerName, monthlyWage, effectiveMonth } = req.body
     if (!workerName || !effectiveMonth || monthlyWage == null) return res.status(400).json({ error: 'wages_invalid' })
+    if (typeof effectiveMonth !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(effectiveMonth)) return res.status(400).json({ error: 'wages_invalid' })
     const doc = await WorkerWage.create({
       orgId, workerName: String(workerName), monthlyWage: Number(monthlyWage),
       effectiveMonth: String(effectiveMonth), createdBy: res.locals.uid,
