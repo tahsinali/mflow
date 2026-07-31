@@ -11,6 +11,8 @@ import { recordWhiteLabelReceipt } from '../services/finishedGoods'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
+import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
+import { reverseReceipt } from '../services/receiptReversal'
 
 // Purchase-order flow for WHITE-LABEL goods — outsourced finished goods we buy in from a supplier
 // and receive directly into FG stock. PO lines reference ClientSkuMapping (outsourced SKUs). The PDF
@@ -114,7 +116,14 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'whitelabel' })
-    if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
+    if (!po) return res.status(409).json({ error: 'whitelabel_po_not_receivable' })
+
+    // Idempotency: a repeat receive with a token we've already applied is a no-op. Must run BEFORE
+    // the status gate — see raw/intermediate receive for the same reasoning.
+    const token = parseReceiptToken(req.body)
+    if (alreadyApplied(po, token)) return res.json({ status: po.get('status') })
+
+    if (!['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'whitelabel_po_not_receivable' })
     const photos = parseReceiptPhotos(req.body)
     if (photos.length === 0) return res.status(400).json({ error: 'receipt_photo_required' })
@@ -126,26 +135,43 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
     if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
     if (valid.some((r: { batchCode: string }) => !r.batchCode)) return res.status(400).json({ error: 'batch_code_required' })
+
+    // Soft over-receipt gate: 409 unless the caller confirmed the over-ship.
+    const received: Record<number, number> = {}
+    for (const r of valid) received[r.index] = (received[r.index] ?? 0) + r.qty
+    const overLines = overReceiptBlocked(
+      lines.map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived })),
+      received, req.body?.confirmOverReceipt === true)
+    if (overLines.length) return res.status(409).json({ error: 'over_receipt_confirm_required', overLines })
+
     const skus = await ClientSkuMapping.find({ _id: { $in: valid.map((r: { index: number }) => lines[r.index].materialId) }, orgId }).lean()
     const byId = new Map(skus.map(s => [String(s._id), s]))
     const vendorId = po.get('vendorId') ? String(po.get('vendorId')) : undefined
+    // Book each line into FG stock; collect the minted lot ids so the receipt is self-describing/reversible.
+    const receiptLines: { index: number; materialId: any; qty: number; unitCost?: number }[] = []
+    const lotIds: any[] = []
     for (const r of valid) {
       const sku = byId.get(String(lines[r.index].materialId)) as any
       if (!sku) return res.status(400).json({ error: 'invalid_value' })
-      await recordWhiteLabelReceipt(orgId, {
+      const lot = await recordWhiteLabelReceipt(orgId, {
         clientSku: sku.clientSku, productLabel: sku.productLabel,
         grainVariety: sku.grainVariety || undefined, packSizeGrams: sku.packSizeGrams || undefined, packForm: sku.packForm || undefined,
         qty: r.qty, batchCode: r.batchCode, vendorId, supplierBatchRef: r.supplierBatchRef || undefined, unitCost: r.cost,
       }, res.locals.uid)
+      lotIds.push(lot._id)
+      receiptLines.push({ index: r.index, materialId: lines[r.index].materialId, qty: r.qty, unitCost: r.cost })
     }
-    const applied = applyReceipt(lines.map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived })),
-      Object.fromEntries(valid.map((r: { index: number; qty: number }) => [r.index, r.qty])))
+    const applied = applyReceipt(lines.map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived })), received)
     lines.forEach((l, i) => {
       l.qtyReceived = applied.lines[i].qtyReceived
       const rc = valid.find((v: { index: number }) => v.index === i)
       if (rc?.cost != null) l.unitCost = rc.cost
     })
-    ;(po.get('receipts') as any[]).push(...receiptPhotoEntries(res, photos))
+    // One self-describing receipt entry per event: the first photo carries the token/lines/lotIds,
+    // extra photos are attached to the same event as additional photo rows.
+    const entries = receiptPhotoEntries(res, photos) as any[]
+    entries[0] = { ...entries[0], receiptToken: token, lines: receiptLines, lotIds }
+    ;(po.get('receipts') as any[]).push(...entries)
     po.set(receiptStamp(res))
     po.set('status', applied.status)
     await po.save()
@@ -155,6 +181,24 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[white-label po receive]', err)
     res.status(400).json({ error: 'whitelabel_po_receive_failed' })
+  }
+})
+
+const REVERSE_CODE: Record<string, number> = {
+  receipt_not_found: 404, po_not_found: 404, receipt_already_reversed: 409, receipt_not_reversible: 409,
+}
+
+router.post('/po/:id/receipts/:receiptId/reverse', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const out = await reverseReceipt({ orgId: res.locals.orgId, poId: String(req.params.id),
+      receiptId: String(req.params.receiptId), by: res.locals.uid })
+    res.json(out)
+  } catch (err: any) {
+    const code = REVERSE_CODE[err?.message]
+    if (code) return res.status(code).json({ error: err.message })
+    console.error('[white-label receipt reverse]', err)
+    res.status(400).json({ error: 'whitelabel_receipt_reverse_failed' })
   }
 })
 

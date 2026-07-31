@@ -2,7 +2,10 @@ import MaterialPO from '../models/MaterialPO'
 import GrainLot from '../models/GrainLot'
 import MaterialLedger from '../models/MaterialLedger'
 import ConsumableLedger from '../models/ConsumableLedger'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import { computeOnHand } from './materials'
+import { computeOnHandByLot } from './finishedGoods'
 
 // Statuses that mean a raw/intermediate lot is still safe to un-receive: only a quarantined lot has
 // written no ledger row and been drawn by nobody. Anything released/consumed is off-limits (pre-release
@@ -46,8 +49,19 @@ export async function reverseReceipt(opts: {
       poId: po._id, createdBy: opts.by,
     })))
   } else {
-    // whitelabel — filled in by Task 10.
-    throw new Error('receipt_not_reversible')
+    // whitelabel — finished-goods stock, not a quarantined grain lot. Every minted FG lot must still
+    // be fully on-hand (untouched by dispatch/consumption) or the whole reversal is refused; a lot
+    // that's been shipped can't be un-received without corrupting FG on-hand and traceability.
+    const lotIds = (receipt.lotIds as any[] | undefined) ?? []
+    const lots = await FinishedGoodsLot.find({ _id: { $in: lotIds }, orgId: opts.orgId })
+    if (lots.length !== lotIds.length) throw new Error('receipt_not_reversible')
+    const deltas = await FinishedGoodsLedger.find({ orgId: opts.orgId, lotId: { $in: lotIds } })
+      .select('lotId delta').lean()
+    const onHand = computeOnHandByLot(deltas.map((d: any) => ({ lotId: String(d.lotId), delta: d.delta })))
+    if (lots.some(l => (onHand[String(l._id)] ?? 0) !== l.get('producedQty')))
+      throw new Error('receipt_not_reversible')
+    await FinishedGoodsLot.deleteMany({ _id: { $in: lotIds }, orgId: opts.orgId })
+    await FinishedGoodsLedger.deleteMany({ orgId: opts.orgId, lotId: { $in: lotIds } })
   }
 
   // Decrement the lines this receipt advanced (floor at 0), recompute status, stamp the receipt.
