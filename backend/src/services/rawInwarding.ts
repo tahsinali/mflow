@@ -20,12 +20,7 @@ export interface InwardingInput {
 }
 export interface InwardingResult { _id: string; lotId: string; status: 'open' | 'quarantined' }
 
-// 'received' is included so a caller with its own soft over-receipt gate (see rawMaterials.ts
-// receive route + receiptGuard.ts) can still record a CONFIRMED over-ship against a PO whose lines
-// already sum to qtyOrdered. Callers without such a gate (e.g. intermediateMaterials.ts) keep their
-// own front-door status check excluding 'received', so this widening does not reopen double-logging
-// there — it only takes effect for callers that explicitly let a 'received' PO reach this function.
-const RECEIVABLE = ['approved', 'sent', 'partially_received', 'received']
+const RECEIVABLE = ['approved', 'sent', 'partially_received']
 
 // Record a delivery: create a lot + (for an open lot) a receipt ledger row, optionally advancing
 // a linked raw PO line. A QC hold parks the lot quarantined with no ledger row until released.

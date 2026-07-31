@@ -22,38 +22,39 @@ describe('raw receive guard', () => {
     await Promise.all([MaterialPO.deleteMany({}), GrainLot.deleteMany({}), RawMaterialLedger.deleteMany({})])
   })
 
-  it('no-ops a repeat receive with the same receiptToken', async () => {
-    const po = await seedRawPo(750)
+  it('no-ops a repeat receive with the same receiptToken (PO stays partially_received)', async () => {
+    const po = await seedRawPo(1500)
     const body = { receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-A', received: [{ index: 0, qty: 750 }] }
     await as(inv).post(URL(po.id)).send(body).expect(200)
     await as(inv).post(URL(po.id)).send(body).expect(200)
     const fresh = await MaterialPO.findById(po._id).lean() as any
     expect(fresh.lines[0].qtyReceived).toBe(750)           // NOT 1500
     expect(fresh.receipts.filter((r: any) => r.receiptToken === 'tok-A')).toHaveLength(1)
+    expect(fresh.status).toBe('partially_received')
   })
 
-  it('409s over_receipt_confirm_required when a re-receive would exceed the order', async () => {
+  it('409s over_receipt_confirm_required when a re-receive would exceed the order (still partially_received)', async () => {
     const po = await seedRawPo(750)
     await as(inv).post(URL(po.id))
-      .send({ receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-B', received: [{ index: 0, qty: 750 }] }).expect(200)
+      .send({ receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-B', received: [{ index: 0, qty: 500 }] }).expect(200)
     const res = await as(inv).post(URL(po.id))
-      .send({ receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-C', received: [{ index: 0, qty: 750 }] }).expect(409)
+      .send({ receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-C', received: [{ index: 0, qty: 300 }] }).expect(409)
     expect(res.body.error).toBe('over_receipt_confirm_required')
     expect(res.body.overLines).toEqual([0])
     const fresh = await MaterialPO.findById(po._id).lean() as any
-    expect(fresh.lines[0].qtyReceived).toBe(750)           // unchanged — the over-receive was blocked
+    expect(fresh.lines[0].qtyReceived).toBe(500)           // unchanged — the over-receive was blocked
   })
 
   it('allows the over-receive when confirmOverReceipt is set, and records self-describing receipt', async () => {
     const po = await seedRawPo(750)
     await as(inv).post(URL(po.id))
-      .send({ receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-D', received: [{ index: 0, qty: 750 }] }).expect(200)
+      .send({ receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-D', received: [{ index: 0, qty: 500 }] }).expect(200)
     await as(inv).post(URL(po.id))
-      .send({ receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-E', confirmOverReceipt: true, received: [{ index: 0, qty: 100 }] }).expect(200)
+      .send({ receiptPhoto: 'https://storage.googleapis.com/receipt.jpg', receiptToken: 'tok-E', confirmOverReceipt: true, received: [{ index: 0, qty: 300 }] }).expect(200)
     const fresh = await MaterialPO.findById(po._id).lean() as any
-    expect(fresh.lines[0].qtyReceived).toBe(850)
+    expect(fresh.lines[0].qtyReceived).toBe(800)
     const last = fresh.receipts.find((r: any) => r.receiptToken === 'tok-E')
-    expect(last.lines[0].qty).toBe(100)
+    expect(last.lines[0].qty).toBe(300)
     expect(last.lotIds).toHaveLength(1)
   })
 })

@@ -366,9 +366,7 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const token = parseReceiptToken(req.body)
     if (alreadyApplied(po, token)) return res.json({ status: po.get('status') })
 
-    // 'received' is allowed through here too: a fully-received PO can still take a CONFIRMED
-    // over-ship (the overReceiptBlocked gate below is the real safety check for that case).
-    if (!['approved', 'sent', 'partially_received', 'received'].includes(po.get('status')))
+    if (!['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'raw_po_not_receivable' })
 
     const photos = parseReceiptPhotos(req.body)
