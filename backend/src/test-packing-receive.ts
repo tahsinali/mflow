@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
 import { as, makeMaterialPo, makeOrg } from './test/http'
+import { reverseReceipt } from './services/receiptReversal'
 import PackingMaterial from './models/PackingMaterial'
 import MaterialLedger from './models/MaterialLedger'
 
@@ -126,5 +127,28 @@ describe('packing PO reverse — compensating ledger', () => {
     const { poId, receiptId } = await seedPackingPoWithReceipt(orgId, { qtyOrdered: 1000, qty: 1000 })
     const res = await as({ roles: ['packer'], orgId }).post(`/api/materials/po/${poId}/receipts/${receiptId}/reverse`)
     expect(res.status).toBe(403)
+  })
+
+  it('concurrent double-submit: exactly one reversal wins, on-hand decremented by receipt qty exactly once', async () => {
+    const orgId = await makeOrg()
+    const { poId, receiptId, materialId } = await seedPackingPoWithReceipt(orgId, { qtyOrdered: 1000, qty: 1000 })
+    expect(await onHandOf(orgId, materialId)).toBe(1000)
+
+    const results = await Promise.allSettled([
+      reverseReceipt({ orgId, poId, receiptId, by: 'u2' }),
+      reverseReceipt({ orgId, poId, receiptId, by: 'u3' }),
+    ])
+
+    const fulfilled = results.filter(r => r.status === 'fulfilled')
+    const rejected = results.filter(r => r.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect((rejected[0] as PromiseRejectedResult).reason.message).toBe('receipt_already_reversed')
+
+    // On-hand decremented exactly once: back to 0, not -1000.
+    expect(await onHandOf(orgId, materialId)).toBe(0)
+    const reversalRows = await MaterialLedger.find({ orgId, materialId, reason: 'receipt_reversal' }).lean()
+    expect(reversalRows).toHaveLength(1)
+    expect(reversalRows[0].delta).toBe(-1000)
   })
 })

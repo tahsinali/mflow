@@ -89,6 +89,20 @@ describe('reverseReceipt — raw/intermediate', () => {
     await expect(reverseReceipt({ orgId: ORG, poId: '000000000000000000000000', receiptId: '000000000000000000000000', by: 'u2' }))
       .rejects.toThrow('po_not_found')
   })
+
+  it('throws receipt_not_reversible for a pre-feature receipt with no lines (not self-describing)', async () => {
+    const mat = await makeRawMaterial(ORG)
+    const po = await makeMaterialPo(ORG, {
+      kind: 'raw', status: 'received',
+      lines: [{ materialId: mat._id, qtyOrdered: 750, qtyReceived: 750 }],
+      // Pre-feature receipt: only photoUrl, no lines/lotIds — predates this feature and cannot be
+      // unwound because it doesn't record what it added.
+      receipts: [{ photoUrl: 'https://storage.googleapis.com/legacy.jpg' }],
+    })
+    const receiptId = String((po.get('receipts') as any[])[0]._id)
+    await expect(reverseReceipt({ orgId: ORG, poId: String(po._id), receiptId, by: 'u2' }))
+      .rejects.toThrow('receipt_not_reversible')
+  })
 })
 
 describe('POST raw reverse endpoint', () => {
