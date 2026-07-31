@@ -18,6 +18,27 @@
 - Beta data is disposable (no migration/backfill needed): new `receipts[]` fields are absent on old rows — reversal simply refuses receipts with no recorded `lines` (`receipt_not_reversible`).
 - Over-receipt policy is **soft-confirm** (not a hard cap): the additive `applyReceipt` stays; the guard wraps it.
 - Edit = reverse + re-receive (no in-place PATCH edit endpoint).
+- **Receive status gate stays STRICT — do NOT widen it or `rawInwarding.ts`'s `RECEIVABLE` to include `'received'`** (decided 2026-07-31). A fully-`received` material PO is terminal for receiving (there is no re-open path); a new receive against it 409s `*_po_not_receivable`. Rationale: the real double-log (Sonu) was a **double-submit on a still-`partially_received` PO**, fixed by the token no-op with no gate change; widening the shared `RECEIVABLE` reopened the double-log via the unguarded `POST /raw-materials/inwarding` route. Over-receipt confirm covers the `partially_received → over` case. **The token no-op MUST run before the status gate** so a legit retry of the receive that just completed a PO no-ops instead of 409-ing.
+
+### Test harness (REAL — use this, not the illustrative stubs in early task snippets)
+
+Route-contract tests use the repo's existing L2 harness, **not** any invented `asRole`/`seedRawPo`/`test-helpers/` module:
+- `import { as, anon, makeMaterialPo, makeRawMaterial } from './test/http'` — `as({ roles:['inventory_manager'], orgId:'org-a', uid:'u1' }).post(url).send(body)` drives the real app through the `firebase-admin/auth` mock (in `setup.ts`); `anon()` for 401s.
+- `import { connectDB } from './db'` and `beforeAll(async () => { await connectDB() })`. Clean the collections you touch in `beforeEach` (e.g. `await MaterialPO.deleteMany({})`, `GrainLot.deleteMany({})`, ledgers) — tests hit a real dev Mongo.
+- Seed a PO with `makeMaterialPo(orgId, { kind, status, lines })` where a line is `{ materialId: (await makeRawMaterial(orgId))._id, qtyOrdered, qtyReceived }`. There is no `seedRawPo`/`asRole` — the early task snippets that use those names are pseudocode; translate them to `as(...)` + `makeMaterialPo(...)`.
+- Assert against reloaded docs via the models (`await MaterialPO.findById(id).lean()`), like `test-po-routes-contract.ts`.
+
+### Real router mount paths (the `kind` → URL map — the early snippets' `/api/raw`, `/api/intermediate`, `/api/whitelabel` are WRONG)
+
+| kind | mount | receive URL |
+|------|-------|-------------|
+| raw | `/api/raw-materials` | `POST /api/raw-materials/po/:id/receive` |
+| packing | `/api/materials` | `POST /api/materials/po/:id/receive` |
+| consumable | `/api/consumables` | `POST /api/consumables/po/:id/receive` |
+| intermediate | `/api/intermediate-materials` | `POST /api/intermediate-materials/po/:id/receive` |
+| whitelabel | `/api/white-label` | `POST /api/white-label/po/:id/receive` |
+
+Reverse endpoints hang off the same mounts: e.g. `POST /api/raw-materials/po/:id/receipts/:receiptId/reverse`. Frontend `api` calls must use these real prefixes (the FE `kind` label maps: raw→`raw-materials`, intermediate→`intermediate-materials`, whitelabel→`white-label`; packing→`materials`, consumable→`consumables`).
 
 ---
 
@@ -316,44 +337,60 @@ git commit -m "feat(receive): receiptGuard service — token no-op + soft over-r
 - [ ] **Step 1: Write the failing test**
 
 ```typescript
-// backend/src/test-receipt-guard.ts
-import { describe, it, expect, beforeEach } from 'vitest'
-import request from 'supertest'
-import { app } from './app'
-import { asRole, seedRawPo } from './test-helpers/receiptFactories' // see note below
+// backend/src/test-receipt-guard.ts — uses the REAL harness (src/test/http.ts), not invented helpers
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
+import { connectDB } from './db'
+import { as, makeMaterialPo, makeRawMaterial } from './test/http'
+import MaterialPO from './models/MaterialPO'
+import GrainLot from './models/GrainLot'
+import RawMaterialLedger from './models/RawMaterialLedger'
+
+const ORG = 'org-a'
+const inv = { roles: ['inventory_manager'], orgId: ORG, uid: 'u1' }
+const URL = (id: string) => `/api/raw-materials/po/${id}/receive`
+
+// Seed an approved raw PO with one line ordered `qtyOrdered`, referencing a real RawMaterial.
+async function seedRawPo(qtyOrdered = 750) {
+  const mat = await makeRawMaterial(ORG)
+  return makeMaterialPo(ORG, { kind: 'raw', status: 'approved',
+    lines: [{ materialId: mat._id, qtyOrdered, qtyReceived: 0 }] })
+}
 
 describe('raw receive guard', () => {
-  beforeEach(async () => { await seedRawPo() })
+  beforeAll(async () => { await connectDB() })
+  beforeEach(async () => {
+    await Promise.all([MaterialPO.deleteMany({}), GrainLot.deleteMany({}), RawMaterialLedger.deleteMany({})])
+  })
 
   it('no-ops a repeat receive with the same receiptToken', async () => {
-    const po = await seedRawPo({ qtyOrdered: 750 })
+    const po = await seedRawPo(750)
     const body = { receiptPhoto: 'https://x/p.jpg', receiptToken: 'tok-A', received: [{ index: 0, qty: 750 }] }
-    await asRole('inventory_manager').post(`/api/raw/po/${po.id}/receive`).send(body).expect(200)
-    await asRole('inventory_manager').post(`/api/raw/po/${po.id}/receive`).send(body).expect(200)
-    const fresh = await po.reload()
+    await as(inv).post(URL(po.id)).send(body).expect(200)
+    await as(inv).post(URL(po.id)).send(body).expect(200)
+    const fresh = await MaterialPO.findById(po._id).lean() as any
     expect(fresh.lines[0].qtyReceived).toBe(750)           // NOT 1500
     expect(fresh.receipts.filter((r: any) => r.receiptToken === 'tok-A')).toHaveLength(1)
   })
 
   it('409s over_receipt_confirm_required when a re-receive would exceed the order', async () => {
-    const po = await seedRawPo({ qtyOrdered: 750 })
-    await asRole('inventory_manager').post(`/api/raw/po/${po.id}/receive`)
+    const po = await seedRawPo(750)
+    await as(inv).post(URL(po.id))
       .send({ receiptPhoto: 'https://x/p.jpg', receiptToken: 'tok-B', received: [{ index: 0, qty: 750 }] }).expect(200)
-    const res = await asRole('inventory_manager').post(`/api/raw/po/${po.id}/receive`)
+    const res = await as(inv).post(URL(po.id))
       .send({ receiptPhoto: 'https://x/p.jpg', receiptToken: 'tok-C', received: [{ index: 0, qty: 750 }] }).expect(409)
     expect(res.body.error).toBe('over_receipt_confirm_required')
     expect(res.body.overLines).toEqual([0])
-    const fresh = await po.reload()
+    const fresh = await MaterialPO.findById(po._id).lean() as any
     expect(fresh.lines[0].qtyReceived).toBe(750)           // unchanged — the over-receive was blocked
   })
 
   it('allows the over-receive when confirmOverReceipt is set, and records self-describing receipt', async () => {
-    const po = await seedRawPo({ qtyOrdered: 750 })
-    await asRole('inventory_manager').post(`/api/raw/po/${po.id}/receive`)
+    const po = await seedRawPo(750)
+    await as(inv).post(URL(po.id))
       .send({ receiptPhoto: 'https://x/p.jpg', receiptToken: 'tok-D', received: [{ index: 0, qty: 750 }] }).expect(200)
-    await asRole('inventory_manager').post(`/api/raw/po/${po.id}/receive`)
+    await as(inv).post(URL(po.id))
       .send({ receiptPhoto: 'https://x/p.jpg', receiptToken: 'tok-E', confirmOverReceipt: true, received: [{ index: 0, qty: 100 }] }).expect(200)
-    const fresh = await po.reload()
+    const fresh = await MaterialPO.findById(po._id).lean() as any
     expect(fresh.lines[0].qtyReceived).toBe(850)
     const last = fresh.receipts.find((r: any) => r.receiptToken === 'tok-E')
     expect(last.lines[0].qty).toBe(100)
@@ -362,7 +399,7 @@ describe('raw receive guard', () => {
 })
 ```
 
-> **Note on test helpers:** this repo's L2 tests use factories + a firebase-auth mock (see existing `test-*.ts` and `mflow_testing_strategy` memory). Reuse the established helper module (e.g. `test-helpers/`); `asRole`/`seedRawPo`/`reload` above are the shapes you need — wire them to whatever the repo already provides (grep an existing `test-white-label-receipt.ts` for the exact factory imports and copy that setup verbatim rather than inventing new infra).
+> **Harness note:** `po.id` is the string id from `makeMaterialPo` (Mongoose virtual); use `po._id` for `findById`. `makeMaterialPo`/`makeRawMaterial`/`as` all come from `./test/http` — do not invent a `test-helpers/` module. `connectDB()` + `beforeEach` cleanup follow `test-po-routes-contract.ts`.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -594,7 +631,7 @@ git commit -m "feat(receive): reverseReceipt service — raw/intermediate pre-re
 
 **Interfaces:**
 - Consumes: `reverseReceipt` (Task 5).
-- Produces: `POST /api/raw/po/:id/receipts/:receiptId/reverse` — role-gated by `INV_ROLES` (same as receive = receiver + managers). Maps thrown messages: `receipt_not_found`/`po_not_found` → 404; `receipt_already_reversed`/`receipt_not_reversible` → 409; success → `{ status }`.
+- Produces: `POST /api/raw-materials/po/:id/receipts/:receiptId/reverse` — role-gated by `INV_ROLES` (same as receive = receiver + managers). Maps thrown messages: `receipt_not_found`/`po_not_found` → 404; `receipt_already_reversed`/`receipt_not_reversible` → 409; success → `{ status }`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -607,15 +644,15 @@ import { asRole, seedRawPoWithReceipt as seedHttp } from './test-helpers/receipt
 describe('POST raw reverse endpoint', () => {
   it('reverses via HTTP and 403s a non-inventory role', async () => {
     const { poId, receiptId } = await seedHttp({ qtyOrdered: 750, qty: 750 })
-    await asRole('packer').post(`/api/raw/po/${poId}/receipts/${receiptId}/reverse`).expect(403)
-    const res = await asRole('inventory_manager').post(`/api/raw/po/${poId}/receipts/${receiptId}/reverse`).expect(200)
+    await asRole('packer').post(`/api/raw-materials/po/${poId}/receipts/${receiptId}/reverse`).expect(403)
+    const res = await asRole('inventory_manager').post(`/api/raw-materials/po/${poId}/receipts/${receiptId}/reverse`).expect(200)
     expect(res.body.status).toBe('partially_received')
   })
   it('409s when the lot is already released', async () => {
     const { poId, receiptId, lotId } = await seedHttp({ qtyOrdered: 750, qty: 750 })
     const GrainLot = (await import('./models/GrainLot')).default
     await GrainLot.findByIdAndUpdate(lotId, { status: 'open' })
-    const res = await asRole('inventory_manager').post(`/api/raw/po/${poId}/receipts/${receiptId}/reverse`).expect(409)
+    const res = await asRole('inventory_manager').post(`/api/raw-materials/po/${poId}/receipts/${receiptId}/reverse`).expect(409)
     expect(res.body.error).toBe('receipt_not_reversible')
   })
 })
@@ -681,7 +718,7 @@ git commit -m "feat(receive): POST raw receipt reverse endpoint (receiver + mana
 describe('intermediate receive guard + reverse', () => {
   it('no-ops repeat token and reverses a quarantined intermediate receipt', async () => {
     const { poId, receiptId } = await seedIntermediatePoWithReceipt({ qtyOrdered: 500, qty: 500 })
-    const res = await asRole('inventory_manager').post(`/api/intermediate/po/${poId}/receipts/${receiptId}/reverse`).expect(200)
+    const res = await asRole('inventory_manager').post(`/api/intermediate-materials/po/${poId}/receipts/${receiptId}/reverse`).expect(200)
     expect(res.body.status).toBe('partially_received')
   })
 })
@@ -886,7 +923,7 @@ git commit -m "feat(receive): guard + reverse for consumable PO receive"
 describe('white-label receive guard + reverse', () => {
   it('reverses an undispatched FG receipt and refuses once dispatched', async () => {
     const { poId, receiptId, fgLotId } = await seedWhitelabelPoWithReceipt({ qtyOrdered: 100, qty: 100 })
-    const res1 = await asRole('inventory_manager').post(`/api/whitelabel/po/${poId}/receipts/${receiptId}/reverse`)
+    const res1 = await asRole('inventory_manager').post(`/api/white-label/po/${poId}/receipts/${receiptId}/reverse`)
     expect([200]).toContain(res1.status)
     // second scenario: mark the FG lot dispatched, expect 409 — see factory for the exact FG model
   })
