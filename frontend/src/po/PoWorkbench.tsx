@@ -143,9 +143,12 @@ const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2
 // Inline "record receipt" against an approved PO — closes the loop by booking goods into stock and
 // advancing the PO's qtyReceived/status. 'qty' = simple per-line quantity; 'whitelabel' also needs
 // the batch code printed on the incoming FG. Managers only (receiving is manager-gated server-side).
-function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone }: {
+function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone, prefill, prefillNonce }: {
   po: Po; apiBase: string; mode: 'qty' | 'whitelabel'; reload: () => void; nameMap: Map<string, string>; hint?: string
   orgId?: string; onDone?: (msg: string) => void
+  // Seeds the form from a receipt being edited (reverse-then-re-receive). `prefillNonce` bumps on
+  // every "Edit" click so the effect re-applies even if the same receipt is edited twice in a row.
+  prefill?: { index: number; qty: number; unitCost?: number }[]; prefillNonce?: number
 }) {
   const [qtys, setQtys] = useState<Record<number, string>>({})
   const [batches, setBatches] = useState<Record<number, string>>({})
@@ -153,6 +156,10 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
   const [photos, setPhotos] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // Idempotency token for this receive event — stable across a double-click/retry (including the
+  // over-receipt confirm re-post below), refreshed once the event resolves (success, or a fresh
+  // edit-prefill) so the *next* receipt is a distinct event.
+  const [receiptToken, setReceiptToken] = useState(() => crypto.randomUUID())
 
   // Prefill each line's ₹/unit from the actual cost (if a prior partial receipt set it) else the
   // estimate entered at raise — so the user only edits when the price actually changed, instead of
@@ -162,7 +169,48 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
     ;(po.lines ?? []).forEach((l, i) => { const c = l.unitCost ?? l.estUnitCost; if (c != null) seed[i] = String(c) })
     return seed
   }, [po])
-  useEffect(() => { setCosts(seedCosts()) }, [po._id])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setCosts(seedCosts()); setReceiptToken(crypto.randomUUID()) }, [po._id])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!prefill || !prefill.length) return
+    const q: Record<number, string> = {}; const c: Record<number, string> = {}
+    prefill.forEach(l => { q[l.index] = String(l.qty); if (l.unitCost != null) c[l.index] = String(l.unitCost) })
+    setQtys(q); setCosts(c); setReceiptToken(crypto.randomUUID())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillNonce])
+
+  // POSTs the receive, transparently handling the server's over-receipt confirmation round-trip:
+  // a 409 { error: 'over_receipt_confirm_required', overLines } asks the user to confirm before we
+  // re-post the SAME payload + receiptToken with confirmOverReceipt: true (so it lands as one event).
+  const postReceive = async (
+    payload: { index: number; qty: number; batchCode?: string; cost?: number }[],
+    receiptPhotos: string[],
+    received: { qty: number }[],
+    confirmOverReceipt: boolean,
+  ): Promise<void> => {
+    try {
+      const r = await apiPost<{ status?: string }>(`${apiBase}/${po._id}/receive`,
+        { received: payload, receiptPhotos, receiptToken, ...(confirmOverReceipt ? { confirmOverReceipt: true } : {}) })
+      setQtys({}); setBatches({}); setCosts(seedCosts()); setPhotos([]); setReceiptToken(crypto.randomUUID())
+      const units = received.reduce((s, x) => s + x.qty, 0)
+      onDone?.(`${po.poNumber}: recorded ${units} unit${units === 1 ? '' : 's'} into stock${r.status === 'received' ? ' — PO fully received' : ''}.`)
+      reload()
+    } catch (e: unknown) {
+      if (!confirmOverReceipt && e instanceof Error) {
+        let parsed: { error?: string; overLines?: number[] } | null = null
+        try { parsed = JSON.parse(e.message) } catch { /* not a JSON error body — fall through */ }
+        if (parsed?.error === 'over_receipt_confirm_required') {
+          const overLines = parsed.overLines ?? []
+          const lines = overLines.map(i => i + 1).join(', ')
+          if (window.confirm(`This receives more than ordered on line${overLines.length === 1 ? '' : 's'} ${lines}. Record the over-shipment anyway?`)) {
+            return postReceive(payload, receiptPhotos, received, true)
+          }
+          return
+        }
+      }
+      throw e
+    }
+  }
 
   const record = async () => {
     setErr(null)
@@ -184,11 +232,7 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone 
       // shouldn't discard the photos that already landed.
       const receiptPhotos: string[] = []
       for (const f of photos) receiptPhotos.push(await uploadReceiptPhoto(f, orgId ?? ''))
-      const r = await apiPost<{ status?: string }>(`${apiBase}/${po._id}/receive`, { received: payload, receiptPhotos })
-      setQtys({}); setBatches({}); setCosts(seedCosts()); setPhotos([])
-      const units = received.reduce((s, x) => s + x.qty, 0)
-      onDone?.(`${po.poNumber}: recorded ${units} unit${units === 1 ? '' : 's'} into stock${r.status === 'received' ? ' — PO fully received' : ''}.`)
-      reload()
+      await postReceive(payload, receiptPhotos, received, false)
     }
     catch (e: unknown) { setErr(e instanceof Error ? e.message : 'Failed to receive.') }
     finally { setBusy(false) }
