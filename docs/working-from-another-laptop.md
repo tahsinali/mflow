@@ -63,6 +63,51 @@ invisible to the other laptop — and one `rm` or disk failure from gone.
 
 ---
 
+## Shortcut commands (`wstart` / `wend`)
+
+To avoid retyping the rituals, add this block to `~/.zshrc` (then run
+`source ~/.zshrc` once):
+
+```bash
+# --- MFlow two-laptop sync -------------------------------------------------
+# Start of session: pull code + memories
+wstart() {
+  echo "▶ pulling code…"    && (cd ~/code/mflow && git checkout main && git pull) &&
+  echo "▶ pulling vault…"   && (cd ~/mill-story && git pull) &&
+  echo "✅ synced — up to date"
+}
+
+# End of session: push code + memories.  Usage: wend "what I did"
+wend() {
+  local msg="${1:-wip}"
+  echo "▶ pushing code…"    && (cd ~/code/mflow && git add -A && git commit -m "$msg" && git push)
+  echo "▶ pushing memory…"  && (cd ~/mill-story && git add memory/ && git commit -m "memory: $msg" && git push)
+  echo "✅ pushed"
+}
+# ---------------------------------------------------------------------------
+```
+
+Usage:
+
+```bash
+wstart                    # start of session — pulls both repos
+wend "grn xlsx fix"       # end of session — commits + pushes both
+wend                      # message defaults to "wip"
+```
+
+Baked in on purpose:
+- **`wend` stages `memory/` only** in the vault (never `git add -A` there) — keeps
+  the churny `.obsidian/` settings files out of your commits.
+- **Each `cd` runs in a `( … )` subshell**, so your terminal stays in the directory
+  you were in.
+
+Caveat: these are happy-path wrappers. If `wend` prints `! [rejected] … fetch
+first`, the other laptop pushed since your last pull — run `wstart` (or
+`git pull`), resolve any conflict, then `wend` again. "nothing to commit" is
+harmless.
+
+---
+
 ## Deploy ritual (the dangerous one — follow exactly)
 
 Deploy **only from the primary checkout `~/code/mflow` sitting on a clean `main`.**
