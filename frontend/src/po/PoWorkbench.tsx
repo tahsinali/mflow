@@ -147,12 +147,17 @@ const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2
 // Inline "record receipt" against an approved PO — closes the loop by booking goods into stock and
 // advancing the PO's qtyReceived/status. 'qty' = simple per-line quantity; 'whitelabel' also needs
 // the batch code printed on the incoming FG. Managers only (receiving is manager-gated server-side).
-function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone, prefill, prefillNonce }: {
+function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone, prefill, prefillNonce, onPrefillApplied }: {
   po: Po; apiBase: string; mode: 'qty' | 'whitelabel'; reload: () => void; nameMap: Map<string, string>; hint?: string
   orgId?: string; onDone?: (msg: string) => void
   // Seeds the form from a receipt being edited (reverse-then-re-receive). `prefillNonce` bumps on
   // every "Edit" click so the effect re-applies even if the same receipt is edited twice in a row.
+  // `onPrefillApplied` tells the parent to clear its prefill once consumed — this panel unmounts
+  // whenever the PO leaves approved/sent/partially_received (e.g. a later full receive) and can
+  // remount later (e.g. an unrelated plain Reverse drops the PO back to partially_received); without
+  // clearing, a stale prefill would silently reseed that later, unrelated form.
   prefill?: { index: number; qty: number; unitCost?: number }[]; prefillNonce?: number
+  onPrefillApplied?: () => void
 }) {
   const [qtys, setQtys] = useState<Record<number, string>>({})
   const [batches, setBatches] = useState<Record<number, string>>({})
@@ -180,6 +185,9 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone,
     const q: Record<number, string> = {}; const c: Record<number, string> = {}
     prefill.forEach(l => { q[l.index] = String(l.qty); if (l.unitCost != null) c[l.index] = String(l.unitCost) })
     setQtys(q); setCosts(c); setReceiptToken(crypto.randomUUID())
+    // Consume it immediately — one Edit click should seed the form exactly once, and never again on
+    // a later, unrelated mount of this panel (see onPrefillApplied doc above).
+    onPrefillApplied?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillNonce])
 
@@ -335,6 +343,10 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
   const [receiptBusy, setReceiptBusy] = useState<string | null>(null)
   const [receiptErr, setReceiptErr] = useState<Record<string, string>>({})
   const [editPrefill, setEditPrefill] = useState<Record<string, { lines: { index: number; qty: number; unitCost?: number }[]; nonce: number }>>({})
+  // Consumed by ReceivePanel's prefill effect right after it applies — see onPrefillApplied doc on
+  // ReceivePanel for why a stale, un-cleared prefill is a correctness bug (SDD review, Task 11/12 fix).
+  const clearEditPrefill = (poId: string) =>
+    setEditPrefill(p => { if (!(poId in p)) return p; const rest = { ...p }; delete rest[poId]; return rest })
 
   const load = useCallback(async () => {
     setErr(null)
@@ -726,7 +738,10 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
               <div className="space-y-1">
                 <span className="text-[11px] text-gray-400">Receipts:</span>
                 {po.receipts.map((r, i) => {
-                  const canAct = !!config.receiveMode && isStockManager && !!r._id
+                  // Pre-feature receipts carry an _id but no per-line detail — the backend refuses to
+                  // reverse those (`receipt_not_reversible`), so only show the actions for receipts
+                  // that are actually self-describing enough to reverse/edit.
+                  const canAct = !!config.receiveMode && isStockManager && !!r._id && !!r.lines?.length
                   return (
                     <div key={r._id ?? i} className="flex flex-wrap items-center gap-2 text-[11px]">
                       <a href={r.photoUrl} target="_blank" rel="noreferrer" className="text-blue-600 underline">📄 {i + 1}</a>
@@ -736,9 +751,8 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                         </span>
                       )}
                       {r.reversedAt ? (
-                        <span className="text-gray-400 italic line-through">
-                          Reversed{r.reversedBy ? ` by ${r.reversedBy}` : ''}
-                        </span>
+                        // reversedBy is a Firebase UID (no name is stored) — not worth surfacing raw.
+                        <span className="text-gray-400 italic line-through">Reversed</span>
                       ) : canAct ? (
                         <>
                           <button onClick={() => reverseReceipt(po._id, r._id!)}
@@ -810,6 +824,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                   <ReceivePanel po={po} apiBase={config.apiBase} mode={config.receiveMode}
                     reload={load} nameMap={nameMap} hint={config.receiveHint} orgId={user?.orgId}
                     prefill={editPrefill[po._id]?.lines} prefillNonce={editPrefill[po._id]?.nonce}
+                    onPrefillApplied={() => clearEditPrefill(po._id)}
                     onDone={m => { setFlash(m); window.setTimeout(() => setFlash(null), 6000) }} />
                 )}
               </div>
