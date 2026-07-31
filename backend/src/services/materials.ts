@@ -93,6 +93,21 @@ export function applyReceipt(
   return { lines: next, status }
 }
 
+// Indices whose incoming receipt would push qtyReceived above qtyOrdered. Empty ⇒ the receive stays
+// within the order. Used to raise a soft over-receipt confirmation (not a hard cap): a vendor may
+// legitimately over-ship, so the route allows it with an explicit confirm flag.
+export function receiptOverRuns(
+  lines: { qtyOrdered: number; qtyReceived: number }[],
+  received: Record<number, number>,
+): number[] {
+  const out: number[] = []
+  lines.forEach((l, i) => {
+    const add = received[i] ?? 0
+    if (add > 0 && l.qtyReceived + add > l.qtyOrdered) out.push(i)
+  })
+  return out
+}
+
 // Which packing-material categories are physically consumed at each packing task.
 // Labels (pouch front/back or jar) + printed pouch are coded at seq-22; blank containers (pouch or
 // jar) are filled at the fill step. Consumables are never auto-deducted (manual flag only).
