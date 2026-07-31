@@ -42,7 +42,11 @@ export interface Po {
   approvedAt?: string
   receivedByName?: string
   receivedAt?: string
-  receipts?: { photoUrl: string; receivedByName?: string; receivedAt?: string }[]
+  receipts?: {
+    _id?: string; photoUrl: string; receivedByName?: string; receivedAt?: string
+    lines?: { index: number; materialId: string; qty: number; unitCost?: number }[]
+    reversedAt?: string; reversedBy?: string
+  }[]
 }
 export interface PoItem {
   id: string; name: string
@@ -327,6 +331,11 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
   const [busy, setBusy] = useState<string | null>(null)   // `${action}:${poId}` while a row action runs
   const [rowErr, setRowErr] = useState<Record<string, string>>({})
 
+  // Receipt reverse/edit — keyed by receiptId (busy/err) and poId (edit prefill).
+  const [receiptBusy, setReceiptBusy] = useState<string | null>(null)
+  const [receiptErr, setReceiptErr] = useState<Record<string, string>>({})
+  const [editPrefill, setEditPrefill] = useState<Record<string, { lines: { index: number; qty: number; unitCost?: number }[]; nonce: number }>>({})
+
   const load = useCallback(async () => {
     setErr(null)
     try {
@@ -470,6 +479,33 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
 
   const download = (po: Po) =>
     runRow('download', po._id, () => downloadPdf(config.apiBase, po._id, po.poNumber)).catch(() => {})
+
+  // Reverses a goods receipt (undoes the qty/lot it booked). Pass `thenEditLines` to chain into
+  // "Edit": reverse first, then reopen the receive panel pre-filled from the reversed receipt's
+  // lines with a fresh idempotency token (this is the simplest correct implementation of Edit —
+  // there's no separate "amend a receipt" endpoint, so edit = reverse + re-receive).
+  const reverseReceipt = async (
+    poId: string, receiptId: string,
+    thenEditLines?: { index: number; qty: number; unitCost?: number }[],
+  ) => {
+    setReceiptErr(p => ({ ...p, [receiptId]: '' })); setReceiptBusy(`reverse:${receiptId}`)
+    try {
+      await apiPost(`${config.apiBase}/${poId}/receipts/${receiptId}/reverse`)
+      await load()
+      if (thenEditLines) {
+        setEditPrefill(p => ({ ...p, [poId]: { lines: thenEditLines, nonce: (p[poId]?.nonce ?? 0) + 1 } }))
+        setFlash('Receipt reversed — edit the lines below and record the corrected receipt.')
+      } else {
+        setFlash('Receipt reversed.')
+      }
+      window.setTimeout(() => setFlash(null), 6000)
+    } catch (e: unknown) {
+      const code = e instanceof Error ? (() => { try { return JSON.parse(e.message)?.error } catch { return undefined } })() : undefined
+      setReceiptErr(p => ({ ...p, [receiptId]: code === 'receipt_not_reversible'
+        ? "This receipt can't be reversed — the goods have already been released or consumed."
+        : (e instanceof Error ? e.message : 'Failed to reverse receipt.') }))
+    } finally { setReceiptBusy(null) }
+  }
 
   if (loading) return <div className="p-4 text-sm text-gray-500">Loading POs…</div>
 
@@ -683,14 +719,44 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
               {po.status === 'pending_approval' ? ' · Awaiting manager approval' : ''}
             </p>
 
-            {/* Receipt photos captured at each goods receipt */}
+            {/* Receipt history — photo + who/when, and (for open PO kinds, stock managers) Reverse/Edit
+                on any receipt that hasn't already been reversed. Reversed receipts are labelled and
+                carry no actions. */}
             {po.receipts && po.receipts.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] text-gray-400">Receipt photos:</span>
-                {po.receipts.map((r, i) => (
-                  <a key={i} href={r.photoUrl} target="_blank" rel="noreferrer"
-                    className="text-[11px] text-blue-600 underline">📄 {i + 1}</a>
-                ))}
+              <div className="space-y-1">
+                <span className="text-[11px] text-gray-400">Receipts:</span>
+                {po.receipts.map((r, i) => {
+                  const canAct = !!config.receiveMode && isStockManager && !!r._id
+                  return (
+                    <div key={r._id ?? i} className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <a href={r.photoUrl} target="_blank" rel="noreferrer" className="text-blue-600 underline">📄 {i + 1}</a>
+                      {(r.receivedByName || r.receivedAt) && (
+                        <span className="text-gray-400">
+                          {r.receivedByName ?? 'Received'}{r.receivedAt ? ` · ${fmtDate(r.receivedAt)}` : ''}
+                        </span>
+                      )}
+                      {r.reversedAt ? (
+                        <span className="text-gray-400 italic line-through">
+                          Reversed{r.reversedBy ? ` by ${r.reversedBy}` : ''}
+                        </span>
+                      ) : canAct ? (
+                        <>
+                          <button onClick={() => reverseReceipt(po._id, r._id!)}
+                            disabled={receiptBusy === `reverse:${r._id}`}
+                            className="text-red-600 underline disabled:opacity-40">
+                            {receiptBusy === `reverse:${r._id}` ? 'Reversing…' : 'Reverse'}</button>
+                          <button
+                            onClick={() => reverseReceipt(po._id, r._id!,
+                              (r.lines ?? []).map(l => ({ index: l.index, qty: l.qty, unitCost: l.unitCost })))}
+                            disabled={receiptBusy === `reverse:${r._id}`}
+                            className="text-blue-600 underline disabled:opacity-40">
+                            Edit</button>
+                        </>
+                      ) : null}
+                      {r._id && receiptErr[r._id] && <span className="w-full text-red-600">{receiptErr[r._id]}</span>}
+                    </div>
+                  )
+                })}
               </div>
             )}
 
@@ -743,6 +809,7 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                 {config.receiveMode && isStockManager && (
                   <ReceivePanel po={po} apiBase={config.apiBase} mode={config.receiveMode}
                     reload={load} nameMap={nameMap} hint={config.receiveHint} orgId={user?.orgId}
+                    prefill={editPrefill[po._id]?.lines} prefillNonce={editPrefill[po._id]?.nonce}
                     onDone={m => { setFlash(m); window.setTimeout(() => setFlash(null), 6000) }} />
                 )}
               </div>
