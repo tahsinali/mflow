@@ -22,6 +22,7 @@ import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 import { grainInspectionSweep, grainInspectionSweepAllOrgs } from '../services/grainInspectionSweep'
 import { parametersForStage } from '../constants/qualityParameters'
+import { reverseReceipt } from '../services/receiptReversal'
 
 const router = Router()
 
@@ -418,6 +419,24 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     if (err?.message === 'po_not_receivable') return res.status(409).json({ error: 'raw_po_not_receivable' })
     console.error('[raw po receive]', err)
     res.status(400).json({ error: 'raw_po_receive_failed' })
+  }
+})
+
+const REVERSE_CODE: Record<string, number> = {
+  receipt_not_found: 404, po_not_found: 404, receipt_already_reversed: 409, receipt_not_reversible: 409,
+}
+
+router.post('/po/:id/receipts/:receiptId/reverse', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const out = await reverseReceipt({ orgId: res.locals.orgId, poId: String(req.params.id),
+      receiptId: String(req.params.receiptId), by: res.locals.uid })
+    res.json(out)
+  } catch (err: any) {
+    const code = REVERSE_CODE[err?.message]
+    if (code) return res.status(code).json({ error: err.message })
+    console.error('[raw receipt reverse]', err)
+    res.status(400).json({ error: 'raw_receipt_reverse_failed' })
   }
 })
 

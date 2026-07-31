@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
 import { reverseReceipt } from './services/receiptReversal'
-import { makeRawMaterial, makeMaterialPo } from './test/http'
+import { as, makeRawMaterial, makeMaterialPo } from './test/http'
 import MaterialPO from './models/MaterialPO'
 import GrainLot from './models/GrainLot'
 
@@ -88,5 +88,44 @@ describe('reverseReceipt — raw/intermediate', () => {
   it('throws po_not_found for an unknown PO id', async () => {
     await expect(reverseReceipt({ orgId: ORG, poId: '000000000000000000000000', receiptId: '000000000000000000000000', by: 'u2' }))
       .rejects.toThrow('po_not_found')
+  })
+})
+
+describe('POST raw reverse endpoint', () => {
+  it('reverses via HTTP and 403s a non-inventory role', async () => {
+    // Two receipts on one line (order 1500) so reversing only the first leaves the PO
+    // 'partially_received' (750/1500) rather than fully un-received.
+    const mat = await makeRawMaterial(ORG)
+    const lot1 = await GrainLot.create({
+      orgId: ORG, rawMaterialId: mat._id, lotId: 'GRN-T-2',
+      qtyReceived: 750, status: 'quarantined', receivedBy: 'u1', qc: { result: 'hold' },
+    })
+    const po = await makeMaterialPo(ORG, {
+      kind: 'raw', status: 'received',
+      lines: [{ materialId: mat._id, qtyOrdered: 1500, qtyReceived: 1500 }],
+      receipts: [
+        { photoUrl: 'https://storage.googleapis.com/r1.jpg', receiptToken: 'tok-a',
+          lines: [{ index: 0, materialId: mat._id, qty: 750 }], lotIds: [lot1._id] },
+        { photoUrl: 'https://storage.googleapis.com/r2.jpg', receiptToken: 'tok-b',
+          lines: [{ index: 0, materialId: mat._id, qty: 750 }], lotIds: [] },
+      ],
+    })
+    const poId = String(po._id)
+    const receiptId = String((po.get('receipts') as any[])[0]._id)
+
+    await as({ roles: ['packer'], orgId: ORG })
+      .post(`/api/raw-materials/po/${poId}/receipts/${receiptId}/reverse`).expect(403)
+
+    const res = await as({ roles: ['inventory_manager'], orgId: ORG, uid: 'u2' })
+      .post(`/api/raw-materials/po/${poId}/receipts/${receiptId}/reverse`).expect(200)
+    expect(res.body.status).toBe('partially_received')
+  })
+
+  it('409s when the lot is already released', async () => {
+    const { poId, receiptId, lotId } = await seedRawPoWithReceipt({ qtyOrdered: 750, qty: 750 })
+    await GrainLot.findByIdAndUpdate(lotId, { status: 'open' })
+    const res = await as({ roles: ['inventory_manager'], orgId: ORG, uid: 'u2' })
+      .post(`/api/raw-materials/po/${poId}/receipts/${receiptId}/reverse`).expect(409)
+    expect(res.body.error).toBe('receipt_not_reversible')
   })
 })
