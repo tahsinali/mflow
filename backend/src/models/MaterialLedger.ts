@@ -6,7 +6,7 @@ const MaterialLedgerSchema = new mongoose.Schema({
   materialId: { type: mongoose.Schema.Types.ObjectId, ref: 'PackingMaterial', required: true, index: true },
   delta: { type: Number, required: true },   // +receipt/stock_in, -consumption/misprint/write_off
   reason: { type: String, required: true,
-    enum: ['receipt', 'consumption', 'misprint', 'stock_in', 'write_off', 'leftover_reuse', 'adjustment'] },
+    enum: ['receipt', 'consumption', 'misprint', 'stock_in', 'write_off', 'leftover_reuse', 'adjustment', 'receipt_reversal'] },
   jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
   note: { type: String },

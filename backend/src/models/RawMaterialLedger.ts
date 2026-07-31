@@ -8,7 +8,7 @@ const RawMaterialLedgerSchema = new mongoose.Schema({
   lotId: { type: String, required: true },
   delta: { type: Number, required: true },   // +receipt/stock_in, -consumption/write_off
   reason: { type: String, required: true,
-    enum: ['receipt', 'consumption', 'write_off', 'stock_in', 'adjustment'] },
+    enum: ['receipt', 'consumption', 'write_off', 'stock_in', 'adjustment', 'receipt_reversal'] },
   jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' },
   poId: { type: mongoose.Schema.Types.ObjectId, ref: 'MaterialPO' },
   note: { type: String },

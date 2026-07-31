@@ -45,6 +45,23 @@ const MaterialPOSchema = new mongoose.Schema({
     receivedBy: { type: String },
     receivedByName: { type: String },
     receivedAt: { type: Date },
+    // Idempotency + reversal key: a client-generated token per receive event. A repeat receive with an
+    // existing token is a no-op; the reverse route addresses a receipt by its subdoc _id.
+    receiptToken: { type: String },
+    // What this receive event added, so it can be reversed precisely. Absent on pre-feature receipts
+    // (which are therefore not reversible). qty/unitCost captured at receipt time.
+    lines: [{
+      index: { type: Number },
+      materialId: { type: mongoose.Schema.Types.ObjectId },
+      qty: { type: Number },
+      unitCost: { type: Number },
+    }],
+    // Lots minted by this event: GrainLot ids (raw/intermediate) or FinishedGoodsLot ids (whitelabel).
+    // Empty for packing/consumable (those book fungible ledger rows, reversed via compensating deltas).
+    lotIds: [{ type: mongoose.Schema.Types.ObjectId }],
+    // Reversal stamp (soft — the row is kept for audit; qtyReceived is decremented on the line).
+    reversedAt: { type: Date },
+    reversedBy: { type: String },
   }],
   pdfGeneratedAt: { type: Date },
 }, { timestamps: true })
