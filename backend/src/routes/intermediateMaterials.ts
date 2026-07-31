@@ -8,6 +8,8 @@ import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { recordInwarding } from '../services/rawInwarding'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
+import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
+import { reverseReceipt } from '../services/receiptReversal'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 
@@ -115,8 +117,17 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'intermediate' })
-    if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
+    if (!po) return res.status(409).json({ error: 'intermediate_po_not_receivable' })
+
+    // (a) Idempotency: a repeat receive with a token we've already applied is a no-op. Must run BEFORE
+    // the status gate — a fully-received PO flips to status 'received', which would otherwise 409 a
+    // legitimate retry (double-click / network retry) before we ever inspect the token.
+    const token = parseReceiptToken(req.body)
+    if (alreadyApplied(po, token)) return res.json({ status: po.get('status') })
+
+    if (!['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'intermediate_po_not_receivable' })
+
     const photos = parseReceiptPhotos(req.body)
     if (photos.length === 0) return res.status(400).json({ error: 'receipt_photo_required' })
     const lines = po.get('lines') as any[]
@@ -125,19 +136,38 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
         cost: r.cost != null && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0 ? Number(r.cost) : undefined }))
       .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
     if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
+
+    // (b) Soft over-receipt gate: 409 unless the caller confirmed the over-ship.
+    const received: Record<number, number> = {}
+    for (const r of valid) received[r.index] = (received[r.index] ?? 0) + r.qty
+    const overLines = overReceiptBlocked(
+      lines.map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived })),
+      received, req.body?.confirmOverReceipt === true)
+    if (overLines.length) return res.status(409).json({ error: 'over_receipt_confirm_required', overLines })
+
+    // Inward each line; collect the minted lot ids so the receipt is self-describing/reversible.
+    const receiptLines: { index: number; materialId: any; qty: number; unitCost?: number }[] = []
+    const lotIds: any[] = []
     for (const r of valid) {
       // Land intermediate goods quarantined (HACCP incoming-goods hold), mirroring raw-grain and
       // vendor-invoice intake: no ledger row until the QM inspects and releases it via /quality/inspection.
       // Bought-in food ingredients (flour, additives) must clear an incoming inspection before use.
-      await recordInwarding({ orgId, createdBy: res.locals.uid,
+      const inw = await recordInwarding({ orgId, createdBy: res.locals.uid,
         rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty, unitCost: r.cost,
         qc: { result: 'hold' }, poId: String(po._id), lineIndex: r.index })
+      lotIds.push(inw._id)
+      receiptLines.push({ index: r.index, materialId: lines[r.index].materialId, qty: r.qty, unitCost: r.cost })
     }
+    // Persist the actual cost onto the PO line (recordInwarding advanced qty/status but not line cost).
     const fresh = await MaterialPO.findOne({ _id: po._id, orgId })
     if (fresh) {
       const fl = fresh.get('lines') as any[]
       for (const r of valid) if (r.cost != null && fl[r.index]) fl[r.index].unitCost = r.cost
-      ;(fresh.get('receipts') as any[]).push(...receiptPhotoEntries(res, photos))
+      // One self-describing receipt entry per event: the first photo carries the token/lines/lotIds,
+      // extra photos are attached to the same event as additional photo rows.
+      const entries = receiptPhotoEntries(res, photos) as any[]
+      entries[0] = { ...entries[0], receiptToken: token, lines: receiptLines, lotIds }
+      ;(fresh.get('receipts') as any[]).push(...entries)
       fresh.set(receiptStamp(res))
       await fresh.save()
       void notifyPoEvent(orgId, String(fresh._id), 'received')
@@ -148,6 +178,24 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     if (err?.message === 'po_not_receivable') return res.status(409).json({ error: 'intermediate_po_not_receivable' })
     console.error('[intermediate po receive]', err)
     res.status(400).json({ error: 'intermediate_po_receive_failed' })
+  }
+})
+
+const REVERSE_CODE: Record<string, number> = {
+  receipt_not_found: 404, po_not_found: 404, receipt_already_reversed: 409, receipt_not_reversible: 409,
+}
+
+router.post('/po/:id/receipts/:receiptId/reverse', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const out = await reverseReceipt({ orgId: res.locals.orgId, poId: String(req.params.id),
+      receiptId: String(req.params.receiptId), by: res.locals.uid })
+    res.json(out)
+  } catch (err: any) {
+    const code = REVERSE_CODE[err?.message]
+    if (code) return res.status(code).json({ error: err.message })
+    console.error('[intermediate receipt reverse]', err)
+    res.status(400).json({ error: 'intermediate_receipt_reverse_failed' })
   }
 })
 
