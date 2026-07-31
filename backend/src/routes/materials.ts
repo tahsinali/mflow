@@ -15,6 +15,8 @@ import { computePoTotals } from '../services/poTotals'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
+import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
+import { reverseReceipt } from '../services/receiptReversal'
 
 const router = Router()
 const INV_ROLES = ['plant_manager', 'inventory_manager']
@@ -603,7 +605,15 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'packing' })
-    if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
+    if (!po) return res.status(409).json({ error: 'materials_po_not_receivable' })
+
+    // Idempotency: a repeat receive carrying a token we've already applied is a no-op. Must run
+    // BEFORE the status gate below — a fully-received PO flips to status 'received', which would
+    // otherwise 409 a legitimate retry (double-click / network retry) before we ever inspect the token.
+    const token = parseReceiptToken(req.body)
+    if (alreadyApplied(po, token)) return res.json({ status: po.get('status') })
+
+    if (!['approved', 'sent', 'partially_received'].includes(po.get('status')))
       return res.status(409).json({ error: 'materials_po_not_receivable' })
     const photos = parseReceiptPhotos(req.body)
     if (photos.length === 0) return res.status(400).json({ error: 'receipt_photo_required' })
@@ -614,6 +624,11 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       received[i] = Math.max(0, Number(r.qty) || 0)
       if (r.cost != null && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0) costByIdx[i] = Number(r.cost)
     }
+    // Soft over-receipt gate: 409 unless the caller confirmed the over-ship.
+    const overLines = overReceiptBlocked(
+      (po.get('lines') as any[]).map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived })),
+      received, req.body?.confirmOverReceipt === true)
+    if (overLines.length) return res.status(409).json({ error: 'over_receipt_confirm_required', overLines })
     const lines = (po.get('lines') as any[]).map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived }))
     const result = applyReceipt(lines, received)
     // Ledger: one receipt row per received line.
@@ -627,7 +642,14 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       l.qtyReceived = result.lines[i].qtyReceived
       if (costByIdx[i] != null) l.unitCost = costByIdx[i]
     })
-    ;(po.get('receipts') as any[]).push(...receiptPhotoEntries(res, photos))
+    // One self-describing receipt entry per event: the first photo carries the token/lines (packing
+    // has no lots, so no lotIds), extra photos are attached to the same event as additional photo rows.
+    const receiptLines = (po.get('lines') as any[])
+      .map((l, i) => ({ index: i, materialId: l.materialId, qty: received[i] ?? 0, unitCost: costByIdx[i] }))
+      .filter(rl => rl.qty > 0)
+    const entries = receiptPhotoEntries(res, photos) as any[]
+    entries[0] = { ...entries[0], receiptToken: token, lines: receiptLines }
+    ;(po.get('receipts') as any[]).push(...entries)
     po.set(receiptStamp(res))
     po.set('status', result.status)
     await po.save()
@@ -637,6 +659,24 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[material po receive]', err)
     res.status(400).json({ error: 'materials_po_receive_failed' })
+  }
+})
+
+const REVERSE_CODE: Record<string, number> = {
+  receipt_not_found: 404, po_not_found: 404, receipt_already_reversed: 409, receipt_not_reversible: 409,
+}
+
+router.post('/po/:id/receipts/:receiptId/reverse', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const out = await reverseReceipt({ orgId: res.locals.orgId, poId: String(req.params.id),
+      receiptId: String(req.params.receiptId), by: res.locals.uid })
+    res.json(out)
+  } catch (err: any) {
+    const code = REVERSE_CODE[err?.message]
+    if (code) return res.status(code).json({ error: err.message })
+    console.error('[materials receipt reverse]', err)
+    res.status(400).json({ error: 'materials_receipt_reverse_failed' })
   }
 })
 
