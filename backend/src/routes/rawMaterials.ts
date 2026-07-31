@@ -17,6 +17,7 @@ import { varietyCode, assignLotId } from '../services/shortId'
 import { parseInspectionPhotos, parseLabReports } from '../services/photos'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
+import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 import { grainInspectionSweep, grainInspectionSweepAllOrgs } from '../services/grainInspectionSweep'
@@ -357,8 +358,19 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const po = await MaterialPO.findOne({ _id: req.params.id, orgId, kind: 'raw' })
-    if (!po || !['approved', 'sent', 'partially_received'].includes(po.get('status')))
+    if (!po) return res.status(409).json({ error: 'raw_po_not_receivable' })
+
+    // (a) Idempotency: a repeat receive with a token we've already applied is a no-op. This must run
+    // BEFORE the status gate below — a fully-received PO flips to status 'received', which would
+    // otherwise 409 a legitimate retry (double-click / network retry) before we ever inspect the token.
+    const token = parseReceiptToken(req.body)
+    if (alreadyApplied(po, token)) return res.json({ status: po.get('status') })
+
+    // 'received' is allowed through here too: a fully-received PO can still take a CONFIRMED
+    // over-ship (the overReceiptBlocked gate below is the real safety check for that case).
+    if (!['approved', 'sent', 'partially_received', 'received'].includes(po.get('status')))
       return res.status(409).json({ error: 'raw_po_not_receivable' })
+
     const photos = parseReceiptPhotos(req.body)
     if (photos.length === 0) return res.status(400).json({ error: 'receipt_photo_required' })
     const lines = po.get('lines') as any[]
@@ -367,19 +379,37 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
         cost: r.cost != null && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0 ? Number(r.cost) : undefined }))
       .filter((r: { index: number; qty: number }) => r.qty > 0 && lines[r.index])
     if (valid.length === 0) return res.status(400).json({ error: 'invalid_value' })
+
+    // (b) Soft over-receipt gate: 409 unless the caller confirmed the over-ship.
+    const received: Record<number, number> = {}
+    for (const r of valid) received[r.index] = (received[r.index] ?? 0) + r.qty
+    const overLines = overReceiptBlocked(
+      lines.map(l => ({ qtyOrdered: l.qtyOrdered, qtyReceived: l.qtyReceived })),
+      received, req.body?.confirmOverReceipt === true)
+    if (overLines.length) return res.status(409).json({ error: 'over_receipt_confirm_required', overLines })
+
+    // Inward each line; collect the minted lot ids so the receipt is self-describing/reversible.
+    const receiptLines: { index: number; materialId: any; qty: number; unitCost?: number }[] = []
+    const lotIds: any[] = []
     for (const r of valid) {
       // HACCP: received grain lands QUARANTINED (no on-hand) until an incoming-goods inspection records
       // its moisture/foreign-matter reading and releases it. The PO line still advances (physical receipt).
-      await recordInwarding({ orgId, createdBy: res.locals.uid,
+      const inw = await recordInwarding({ orgId, createdBy: res.locals.uid,
         rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty, unitCost: r.cost,
         qc: { result: 'hold' }, poId: String(po._id), lineIndex: r.index })
+      lotIds.push(inw._id)
+      receiptLines.push({ index: r.index, materialId: lines[r.index].materialId, qty: r.qty, unitCost: r.cost })
     }
     // Persist the actual cost onto the PO line (recordInwarding advanced qty/status but not line cost).
     const fresh = await MaterialPO.findOne({ _id: po._id, orgId })
     if (fresh) {
       const fl = fresh.get('lines') as any[]
       for (const r of valid) if (r.cost != null && fl[r.index]) fl[r.index].unitCost = r.cost
-      ;(fresh.get('receipts') as any[]).push(...receiptPhotoEntries(res, photos))
+      // One self-describing receipt entry per event: the first photo carries the token/lines/lotIds,
+      // extra photos are attached to the same event as additional photo rows.
+      const entries = receiptPhotoEntries(res, photos) as any[]
+      entries[0] = { ...entries[0], receiptToken: token, lines: receiptLines, lotIds }
+      ;(fresh.get('receipts') as any[]).push(...entries)
       fresh.set(receiptStamp(res))
       await fresh.save()
       void notifyPoEvent(orgId, String(fresh._id), 'received')
