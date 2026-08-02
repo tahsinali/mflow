@@ -169,6 +169,7 @@ export default function MaterialsConfigPage() {
   }
 
   const vendorName = (id?: string) => vendors.find(v => v._id === id)?.name ?? '—'
+  const unpricedCount = materials.filter(m => !m.unitCost).length
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
@@ -323,7 +324,12 @@ export default function MaterialsConfigPage() {
       {/* ── Existing materials ── */}
       {materials.length > 0 && (
         <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-500">Configured materials</p>
+          <p className="text-xs font-medium text-gray-500">
+            Configured materials
+            {unpricedCount > 0 && (
+              <span className="text-amber-600"> · {unpricedCount} of {materials.length} missing a price</span>
+            )}
+          </p>
           {materials.map(m => (
             <div key={m._id} className="py-2 border-t first:border-t-0">
               {editing === m._id ? (
@@ -422,6 +428,12 @@ export default function MaterialsConfigPage() {
                     <p className="text-xs text-gray-400">
                       par {m.parLevel} · amber {m.amberThreshold} · red {m.redThreshold} · ×{m.orderMultiple} · lead {m.leadTimeDays}d
                       {m.preferredVendorId && ` · ${vendorName(m.preferredVendorId)}`}
+                    </p>
+                    {/* Price is stored as undefined when 0/blank, so "unset" and "₹0" are the same state. */}
+                    <p className="text-xs">
+                      {m.unitCost
+                        ? <span className="text-gray-600">₹{m.unitCost.toFixed(2)} / {m.unit}</span>
+                        : <span className="text-amber-600 font-medium">No price set</span>}
                     </p>
                   </div>
                   <div className="flex gap-3 shrink-0 ml-2">
