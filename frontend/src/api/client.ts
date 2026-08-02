@@ -126,6 +126,12 @@ const ERR_MESSAGES: Record<string, string> = {
   statement_parse_failed: "Couldn't read this statement — check it's a normal bank PDF or CSV and try again.",
   parse_expired: 'This upload has expired — please re-upload the file to save it.',
   request_timeout: 'This took too long and was cut off — try again; if it keeps happening the statement may be too large, so split it into shorter date ranges.',
+  // self-service password change
+  wrong_password: 'That is not your current password — check it and try again.',
+  weak_password: 'Your new password must be at least 6 characters.',
+  password_unchanged: 'Your new password must be different from your current one.',
+  password_check_unavailable: 'Password changes are temporarily unavailable — tell the office. Your password has not been changed.',
+  password_update_failed: 'Could not change your password — please try again. If it keeps failing, tell the office.',
 }
 
 // Shared by apiErrorMessage and callers that need to branch on the code itself (e.g. treating a

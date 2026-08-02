@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { X, LogOut, ChevronDown, ChevronRight } from 'lucide-react'
+import { X, LogOut, KeyRound, ChevronDown, ChevronRight } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { NAV, isGroup, type NavItem, type NavGroup } from '../nav/navItems'
 import { useComplianceBadge } from '../compliance/useComplianceBadge'
@@ -179,7 +179,16 @@ export default function NavDrawer({ open, onClose }: NavDrawerProps) {
           })}
         </nav>
 
+        {/* Account actions. Lives here rather than in NAV because every entry in navItems.ts is
+            role-gated by construction, and these two apply to everyone. */}
         <div className="border-t px-2 py-2">
+          <button
+            onClick={() => { onClose(); navigate('/change-password') }}
+            className="flex w-full items-center gap-3 rounded px-2 py-2.5 text-left text-sm text-gray-600 hover:bg-gray-50"
+          >
+            <KeyRound className="h-5 w-5 shrink-0" />
+            Change password
+          </button>
           <button
             onClick={() => { onClose(); logout() }}
             className="flex w-full items-center gap-3 rounded px-2 py-2.5 text-left text-sm text-gray-600 hover:bg-gray-50"

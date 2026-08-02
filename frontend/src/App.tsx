@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import LoginPage from './auth/LoginPage'
+import ChangePasswordPage from './auth/ChangePasswordPage'
 import ProtectedRoute from './auth/ProtectedRoute'
 import TaskQueue from './tasks/TaskQueue'
 import AllTasksPage from './tasks/AllTasksPage'
@@ -97,6 +98,8 @@ export default function App() {
           <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
             <Route path="/" element={<RoleRouter />} />
             <Route path="/tasks" element={<TaskQueue />} />
+            {/* Every role, no gating — reached from the drawer footer, not from navItems. */}
+            <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/tasks/all" element={<AllTasksPage />} />
             <Route path="/todos/all" element={<AllTodosPage />} />
             {/* Empty role landings → redirect to each role's best existing page. */}

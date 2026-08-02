@@ -2,8 +2,8 @@ import mongoose from 'mongoose'
 
 const ConfigAuditLogSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
-  scope: { type: String, required: true },        // 'product_config' | 'system_mode' | 'job'
-  key: String,                                     // e.g. productKey, or jobId
+  scope: { type: String, required: true },        // 'product_config' | 'system_mode' | 'job' | 'account_security'
+  key: String,                                     // e.g. productKey, jobId, or the target user's _id
   param: String,                                   // e.g. 'kgPerDrum', 'mode'
   oldValue: mongoose.Schema.Types.Mixed,
   newValue: mongoose.Schema.Types.Mixed,
