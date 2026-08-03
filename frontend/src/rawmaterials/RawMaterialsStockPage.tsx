@@ -36,6 +36,8 @@ export default function RawMaterialsStockPage() {
   const [adjTarget, setAdjTarget] = useState('')
   const [adjDelta, setAdjDelta] = useState('')
   const [adjReason, setAdjReason] = useState(ADJUST_REASONS[0].key as string)
+  // Optional ₹/unit for seeded opening stock. Blank ⇒ valuation falls back to the master price.
+  const [adjCost, setAdjCost] = useState('')
   const [okAdj, setOkAdj] = useState<string | null>(null)
 
   const load = async () => {
@@ -59,14 +61,15 @@ export default function RawMaterialsStockPage() {
       if (adjTarget.startsWith('mat:')) {
         const materialId = adjTarget.slice(4)
         const name = materials.find(m => m._id === materialId)?.name ?? 'grain'
-        await adjustMaterial(materialId, d, adjReason)
+        const c = Number(adjCost)
+        await adjustMaterial(materialId, d, adjReason, Number.isFinite(c) && c > 0 ? c : undefined)
         setOkAdj(`Recorded ${d > 0 ? '+' : ''}${kg2(d)} to ${name} (new lot 0).`)
       } else {
         const lotId = adjTarget.slice(4)
         await adjustLot(lotId, d, adjReason)
         setOkAdj(`Recorded ${d > 0 ? '+' : ''}${kg2(d)} to lot ${lotId}.`)
       }
-      setAdjTarget(''); setAdjDelta(''); setAdjReason(ADJUST_REASONS[0].key)
+      setAdjTarget(''); setAdjDelta(''); setAdjCost(''); setAdjReason(ADJUST_REASONS[0].key)
       await load()
     } catch { setErr("Couldn't adjust — check your permissions.") } finally { setSaving(false) }
   }
@@ -221,6 +224,12 @@ export default function RawMaterialsStockPage() {
         <div className="flex gap-2">
           <input type="number" value={adjDelta} onChange={e => { setAdjDelta(e.target.value); setOkAdj(null) }}
             placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+          {/* Cost applies only when seeding a grain's lot 0 — an existing lot already carries its own. */}
+          {adjTarget.startsWith('mat:') && (
+            <input type="number" min={0} step="0.01" value={adjCost} onChange={e => setAdjCost(e.target.value)}
+              placeholder="₹/unit" title="What this stock cost. Blank uses the material's set price."
+              className="w-28 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
+          )}
           <select value={adjReason} onChange={e => setAdjReason(e.target.value)}
             className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
             {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}

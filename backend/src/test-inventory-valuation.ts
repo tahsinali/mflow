@@ -2,6 +2,7 @@
 //   raw = Σ(open-lot remaining × that lot's unitCost);  packing = on-hand × standard unitCost.
 // Missing cost → 0 value + a missingCost entry; quarantined lots (no ledger rows) excluded.
 import { test } from 'vitest'
+import mongoose from 'mongoose'
 import assert from 'assert'
 import { connectDB } from './db'
 import RawMaterial from './models/RawMaterial'
@@ -9,6 +10,7 @@ import GrainLot from './models/GrainLot'
 import RawMaterialLedger from './models/RawMaterialLedger'
 import PackingMaterial from './models/PackingMaterial'
 import MaterialLedger from './models/MaterialLedger'
+import MaterialPO from './models/MaterialPO'
 import { computeInventoryValuation } from './services/inventoryValuation'
 import { as, anon, expectDenied } from './test/http'
 
@@ -85,6 +87,89 @@ test('missing cost → 0 value + a missingCost entry (raw + packing)', async () 
   assert.equal(v.categories.packing.total, 0)
   assert.ok(v.missingCost.some(m => m.category === 'raw' && m.name === 'Ragi' && m.onHand === 100))
   assert.ok(v.missingCost.some(m => m.category === 'packing' && m.name === 'Front label' && m.onHand === 500))
+})
+
+test('lot with no cost falls back to the material set price; basis reports where value came from', async () => {
+  await connectDB()
+  const orgId = 'val-standard'
+  const ragi = await RawMaterial.create({ orgId, name: 'Ragi', varietyKey: 'ragi', unitCost: 50, createdBy: 'qa' })
+  await seedRawLot(orgId, ragi._id, 'LR', 100, undefined, 0)   // no lot cost → 100 @ set 50 = 5000
+
+  const v = await computeInventoryValuation(orgId)
+  assert.equal(v.categories.raw.total, 5000, 'valued at the material set price')
+  assert.equal(v.missingCost.length, 0, 'a set price means it is no longer "missing cost"')
+  assert.equal(v.categories.raw.items.find(i => i.name === 'Ragi')?.basis, 'standard')
+})
+
+test('a lot that recorded its own cost is never overridden by the set price', async () => {
+  await connectDB()
+  const orgId = 'val-actual-wins'
+  // Mirrors prod Arrowroot: paid 222, catalog says 910. Using the catalog would overstate 4x.
+  const arrow = await RawMaterial.create({ orgId, name: 'Arrowroot', varietyKey: 'arrowroot', unitCost: 910, createdBy: 'qa' })
+  await seedRawLot(orgId, arrow._id, 'LA', 10, 222, 0)
+
+  const v = await computeInventoryValuation(orgId)
+  assert.equal(v.categories.raw.total, 2220, 'actual purchase cost wins over the set price')
+  assert.equal(v.categories.raw.items[0].basis, 'actual')
+})
+
+test('mixed basis: one lot priced, one falling back to the set price', async () => {
+  await connectDB()
+  const orgId = 'val-mixed'
+  const wheat = await RawMaterial.create({ orgId, name: 'Wheat', varietyKey: 'wheat', unitCost: 80, createdBy: 'qa' })
+  await seedRawLot(orgId, wheat._id, 'M1', 10, 100, 0)          // 10 @ actual 100 = 1000
+  await seedRawLot(orgId, wheat._id, 'M2', 10, undefined, 0)    // 10 @ set 80    =  800
+
+  const v = await computeInventoryValuation(orgId)
+  assert.equal(v.categories.raw.total, 1800)
+  assert.equal(v.categories.raw.items[0].basis, 'mixed')
+  assert.equal(v.missingCost.length, 0)
+})
+
+test('no lot cost and no set price → still missing, not silently zero-valued', async () => {
+  await connectDB()
+  const orgId = 'val-no-basis'
+  const moong = await RawMaterial.create({ orgId, name: 'Sprouted Green Moong', varietyKey: 'moong', createdBy: 'qa' })
+  await seedRawLot(orgId, moong._id, 'LM', 15, undefined, 0)
+
+  const v = await computeInventoryValuation(orgId)
+  assert.equal(v.categories.raw.total, 0)
+  assert.ok(v.missingCost.some(m => m.category === 'raw' && m.name === 'Sprouted Green Moong' && m.onHand === 15))
+  assert.equal(v.categories.raw.items[0].basis, undefined)
+})
+
+test('a cost-less lot picks up the price from the PO it was received against', async () => {
+  await connectDB()
+  const orgId = 'val-po-price'
+  // Mirrors prod Cane Sugar: paid ₹247.62 on the PO, no cost on the lot, no set price on the master.
+  const sugar = await RawMaterial.create({ orgId, name: 'Cane Sugar Powder', varietyKey: 'sugar', createdBy: 'qa' })
+  const po = await MaterialPO.create({ orgId, vendorId: new mongoose.Types.ObjectId(), kind: 'raw', poNumber: 'PO-VAL-1', status: 'received',
+    lines: [{ materialId: sugar._id, qtyOrdered: 10, unitCost: 247.62 }], createdBy: 'qa' })
+  await GrainLot.create({ orgId, rawMaterialId: sugar._id, lotId: 'LP', qtyReceived: 10, status: 'open', receivedBy: 'qa', poId: po._id })
+  await RawMaterialLedger.create({ orgId, rawMaterialId: sugar._id, lotId: 'LP', delta: 10, reason: 'receipt', createdBy: 'qa' })
+
+  const v = await computeInventoryValuation(orgId)
+  assert.equal(Math.round(v.categories.raw.total), 2476, 'valued at the PO line price')
+  assert.equal(v.missingCost.length, 0)
+  assert.equal(v.categories.raw.items[0].basis, 'actual', 'a PO price is a real paid price, not a catalog estimate')
+})
+
+test('PO price outranks the set price, and the lot cost outranks both', async () => {
+  await connectDB()
+  const orgId = 'val-po-vs-set'
+  // Mirrors prod Arrowroot: paid ₹222 on the PO, catalog says ₹910. Catalog would overstate 4x.
+  const arrow = await RawMaterial.create({ orgId, name: 'Arrowroot', varietyKey: 'arrowroot', unitCost: 910, createdBy: 'qa' })
+  const po = await MaterialPO.create({ orgId, vendorId: new mongoose.Types.ObjectId(), kind: 'raw', poNumber: 'PO-VAL-2', status: 'received',
+    lines: [{ materialId: arrow._id, qtyOrdered: 20, unitCost: 222 }], createdBy: 'qa' })
+  for (const [lotId, cost] of [['LX', undefined], ['LY', 200]] as const) {
+    await GrainLot.create({ orgId, rawMaterialId: arrow._id, lotId, qtyReceived: 10, unitCost: cost, status: 'open', receivedBy: 'qa', poId: po._id })
+    await RawMaterialLedger.create({ orgId, rawMaterialId: arrow._id, lotId, delta: 10, reason: 'receipt', createdBy: 'qa' })
+  }
+
+  const v = await computeInventoryValuation(orgId)
+  // LX has no cost → PO ₹222 (not catalog ₹910); LY keeps its own ₹200.
+  assert.equal(v.categories.raw.total, 10 * 222 + 10 * 200)
+  assert.equal(v.categories.raw.items[0].basis, 'actual', 'both slices rest on a real paid price')
 })
 
 test('quarantined lots (no ledger rows) are excluded', async () => {

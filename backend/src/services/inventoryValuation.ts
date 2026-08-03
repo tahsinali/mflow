@@ -1,5 +1,7 @@
 // Inventory Valuation v1 — on-demand "cash tied up in stock" by category (read-only; no snapshots).
-// Raw materials at ACTUAL lot cost (Σ remaining × lot.unitCost); packing at STANDARD catalog cost
+// Raw materials at ACTUAL lot cost (Σ remaining × lot.unitCost), falling back for lots that never
+// recorded one to the PO they came in on, then to the RawMaterial master price; packing at STANDARD
+// catalog cost
 // (on-hand × PackingMaterial.unitCost). Produced categories (intermediate/finished) are out of v1.
 import RawMaterialLedger from '../models/RawMaterialLedger'
 import GrainLot from '../models/GrainLot'
@@ -8,6 +10,7 @@ import MaterialLedger from '../models/MaterialLedger'
 import PackingMaterial from '../models/PackingMaterial'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
+import MaterialPO from '../models/MaterialPO'
 import { computeRemainingByLot } from './rawStock'
 import { computeOnHand } from './materials'
 import { computeOnHandByLot } from './finishedGoods'
@@ -21,8 +24,13 @@ export function istEndOfDay(asOf: Date): Date {
   return new Date(startOfIstDay(asOf).getTime() + DAY_MS)
 }
 
+// `basis` says WHERE a raw/intermediate item's cost came from. 'actual' = a real paid price, whether
+// recorded on the lot or read off its PO; 'standard' = the RawMaterial master price, a catalog
+// estimate rather than what was paid; 'mixed' = both. Standard-cost value moves when someone edits the
+// master price, so the UI flags it.
+export type CostBasis = 'actual' | 'standard' | 'mixed'
 export interface ValuationItem {
-  materialId: string; name: string; onHand: number; value: number; unitCost?: number
+  materialId: string; name: string; onHand: number; value: number; unitCost?: number; basis?: CostBasis
 }
 export interface MissingCost { category: 'raw' | 'intermediate' | 'packing' | 'finished'; name: string; onHand: number }
 export interface Valuation {
@@ -38,26 +46,52 @@ export interface Valuation {
 }
 
 // `asOf` (optional) reconstructs on-hand as of the END of that IST calendar day by bounding every
-// ledger query at createdAt < istEndOfDay(asOf). Quantities are exact point-in-time; costs use the
-// current master/lot cost (raw lot cost is frozen at receipt; packing standard cost is mutable).
+// ledger query at createdAt < istEndOfDay(asOf). Quantities are exact point-in-time; costs are NOT —
+// a lot's own purchase cost is frozen at receipt, but master/standard prices (raw fallback, packing,
+// FG sell price) are read live, so editing one changes past as-of valuations too.
 export async function computeInventoryValuation(orgId: string, asOf?: Date): Promise<Valuation> {
   const missingCost: MissingCost[] = []
   const cutoff = asOf ? istEndOfDay(asOf) : undefined
   const ledgerFilter = cutoff ? { createdAt: { $lt: cutoff } } : {}
 
-  // ── Raw materials: actual lot cost. Only open lots have ledger rows, so quarantined stock is
-  // naturally excluded. A lot with no unitCost contributes 0 to value and surfaces as missing. ──
+  // ── Raw materials, in cost-precedence order:
+  //     1. the lot's own recorded purchase cost
+  //     2. the price on the PO the lot was received against  ← what was actually paid, just stored
+  //        on the PO rather than the lot (lots received before the receive form prefilled cost)
+  //     3. the RawMaterial master/set price                  ← a catalog estimate, not what was paid
+  //     4. nothing → 0 value + a missingCost entry
+  // Only open lots have ledger rows, so quarantined stock is naturally excluded. Tiers 2 and 3 are
+  // read LIVE rather than frozen onto the lot, so editing either re-values the stock — including in
+  // past as-of reports. Deliberate: it keeps corrections a data edit, not a migration.
   const [rawDeltas, lots, rawMaterials] = await Promise.all([
     RawMaterialLedger.find({ orgId, ...ledgerFilter }).select('lotId delta').lean(),
-    GrainLot.find({ orgId }).select('lotId rawMaterialId unitCost').lean(),
-    RawMaterial.find({ orgId }).select('name category').lean(),
+    GrainLot.find({ orgId }).select('lotId rawMaterialId unitCost poId').lean(),
+    RawMaterial.find({ orgId }).select('name category unitCost').lean(),
   ])
   const remainingByLot = computeRemainingByLot(rawDeltas.map(d => ({ lotId: d.lotId as string, delta: d.delta as number })))
   const rmName = new Map(rawMaterials.map(m => [String(m._id), m.name as string]))
   const rmCategory = new Map(rawMaterials.map(m => [String(m._id), (m as any).category as string]))
+  const rmCost = new Map(rawMaterials.map(m => [String(m._id), Number((m as any).unitCost)]))
+
+  // Tier 2 lookup, keyed `poId|rawMaterialId`. GrainLot stores poId but NO lineIndex, so the line is
+  // matched by material — safe only while a PO never repeats a material across lines, which is the
+  // case today. If that ever changes, this silently picks the first match: persist lineIndex then.
+  const pricedPoIds = [...new Set(lots.filter(l => !(Number(l.unitCost) > 0) && (l as any).poId)
+    .map(l => String((l as any).poId)))]
+  const poLinePrice = new Map<string, number>()
+  if (pricedPoIds.length) {
+    const pos = await MaterialPO.find({ _id: { $in: pricedPoIds }, orgId }).select('lines').lean()
+    for (const po of pos as any[])
+      for (const line of po.lines ?? []) {
+        const p = Number(line.unitCost ?? line.estUnitCost)
+        const key = `${String(po._id)}|${String(line.materialId)}`
+        if (Number.isFinite(p) && p > 0 && !poLinePrice.has(key)) poLinePrice.set(key, p)
+      }
+  }
 
   // Accumulate per material. Additive lots belong to Intermediate Goods; grain/other stay raw.
-  type Acc = { onHand: number; value: number; missingOnHand: number }
+  // actualOnHand/standardOnHand track which basis valued each slice, so the item can report `basis`.
+  type Acc = { onHand: number; value: number; missingOnHand: number; actualOnHand: number; standardOnHand: number }
   const rawAcc = new Map<string, Acc>()
   const intAcc = new Map<string, Acc>()
   for (const lot of lots) {
@@ -65,11 +99,25 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
     if (remaining <= 0) continue
     const matId = String(lot.rawMaterialId)
     const bucket = rmCategory.get(matId) === 'additive' ? intAcc : rawAcc
-    const acc = bucket.get(matId) ?? { onHand: 0, value: 0, missingOnHand: 0 }
+    const acc = bucket.get(matId) ?? { onHand: 0, value: 0, missingOnHand: 0, actualOnHand: 0, standardOnHand: 0 }
     acc.onHand += remaining
     const cost = Number(lot.unitCost)
-    if (Number.isFinite(cost) && cost > 0) acc.value += remaining * cost
-    else acc.missingOnHand += remaining
+    // Tier 2: the PO price is a real paid price for this lot, so it counts as 'actual' — only the
+    // catalog fallback below is 'standard'.
+    const poPrice = (lot as any).poId ? poLinePrice.get(`${String((lot as any).poId)}|${matId}`) ?? NaN : NaN
+    const standard = rmCost.get(matId) ?? NaN
+    if (Number.isFinite(cost) && cost > 0) {
+      acc.value += remaining * cost
+      acc.actualOnHand += remaining
+    } else if (Number.isFinite(poPrice) && poPrice > 0) {
+      acc.value += remaining * poPrice
+      acc.actualOnHand += remaining
+    } else if (Number.isFinite(standard) && standard > 0) {
+      acc.value += remaining * standard
+      acc.standardOnHand += remaining
+    } else {
+      acc.missingOnHand += remaining
+    }
     bucket.set(matId, acc)
   }
   const buildLotItems = (accMap: Map<string, Acc>, cat: 'raw' | 'intermediate') => {
@@ -77,7 +125,10 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
     let total = 0
     for (const [matId, acc] of accMap) {
       const name = rmName.get(matId) ?? matId
-      items.push({ materialId: matId, name, onHand: acc.onHand, value: acc.value })
+      const basis: CostBasis | undefined = acc.standardOnHand > 0
+        ? (acc.actualOnHand > 0 ? 'mixed' : 'standard')
+        : acc.actualOnHand > 0 ? 'actual' : undefined
+      items.push({ materialId: matId, name, onHand: acc.onHand, value: acc.value, basis })
       total += acc.value
       if (acc.missingOnHand > 0) missingCost.push({ category: cat, name, onHand: acc.missingOnHand })
     }

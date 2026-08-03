@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { apiGet } from '../api/client'
 
 // Inventory Valuation report (manager-only) — "cash tied up in stock" by category. Raw materials at
-// actual lot cost, packing at standard catalog cost. Read-only; computed live each open.
+// actual lot cost, falling back to the material's set price where a lot never recorded one; packing at
+// standard catalog cost. Read-only; computed live each open.
 
-interface ValuationItem { materialId: string; name: string; onHand: number; value: number; unitCost?: number }
+type CostBasis = 'actual' | 'standard' | 'mixed'
+interface ValuationItem { materialId: string; name: string; onHand: number; value: number; unitCost?: number; basis?: CostBasis }
 interface MissingCost { category: 'raw' | 'intermediate' | 'packing' | 'finished'; name: string; onHand: number }
 interface Valuation {
   asOf: string
@@ -67,8 +69,9 @@ export default function InventoryValuationPage() {
 
       {asOf !== istToday() && (
         <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-xs text-blue-800">
-          Quantities are exact as of this date. Raw materials use each lot's actual purchase cost (frozen at receipt);
-          packing & finished goods use today's standard/sell price, not the price on that date.
+          Quantities are exact as of this date. Costs are not: a lot that recorded its own purchase cost keeps it,
+          but everything valued at a set price — lots with no recorded cost, packing, finished goods — uses today's
+          price, not the price on that date.
         </div>
       )}
 
@@ -83,13 +86,14 @@ export default function InventoryValuationPage() {
 
       {data.missingCost.length > 0 && (
         <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
-          <span className="font-medium">{data.missingCost.length} item(s) missing cost</span> — not counted in value:{' '}
-          {data.missingCost.map(m => `${m.name} (${qty(m.onHand)})`).join(', ')}.
+          <span className="font-medium">{data.missingCost.length} item(s) missing cost</span> — no purchase cost and no
+          set price, so not counted in value:{' '}
+          {data.missingCost.map(m => `${m.name} [${m.category}] (${qty(m.onHand)})`).join(', ')}.
         </div>
       )}
 
-      <CategoryTable title="Raw materials" note="Valued at each lot's actual purchase cost." items={data.categories.raw.items} showUnitCost={false} />
-      <CategoryTable title="Intermediate goods" note="Additives valued at each lot's actual purchase cost." items={data.categories.intermediate.items} showUnitCost={false} />
+      <CategoryTable title="Raw materials" note="Lot purchase cost where recorded, else the material's set price." items={data.categories.raw.items} showUnitCost={false} />
+      <CategoryTable title="Intermediate goods" note="Additives at lot purchase cost, else the material's set price." items={data.categories.intermediate.items} showUnitCost={false} />
       <CategoryTable title="Packing materials" note="Valued at standard catalog cost." items={data.categories.packing.items} showUnitCost />
       <CategoryTable title="Finished goods" note="On-hand units valued at unit sell price (by SKU)." items={data.categories.finished.items} showUnitCost={false} />
     </div>
@@ -128,7 +132,12 @@ function CategoryTable({ title, note, items, showUnitCost }: { title: string; no
           <tbody>
             {items.map(i => (
               <tr key={i.materialId} className="border-b border-gray-50">
-                <td className="py-1.5 text-gray-800">{i.name}</td>
+                <td className="py-1.5 text-gray-800">
+                  {i.name}
+                  {/* Flag value that rests on the mutable set price rather than a recorded purchase cost. */}
+                  {i.basis === 'standard' && <span className="ml-1.5 text-[10px] text-amber-600" title="No lot recorded a purchase cost — valued at the material's set price.">set price</span>}
+                  {i.basis === 'mixed' && <span className="ml-1.5 text-[10px] text-amber-600" title="Some lots recorded a purchase cost; the rest use the material's set price.">part set price</span>}
+                </td>
                 <td className="py-1.5 text-right text-gray-600">{qty(i.onHand)}</td>
                 {showUnitCost && <td className="py-1.5 text-right text-gray-600">{i.unitCost ? inr(i.unitCost) : '—'}</td>}
                 <td className="py-1.5 text-right text-gray-900">{i.value ? inr(i.value) : '—'}</td>
