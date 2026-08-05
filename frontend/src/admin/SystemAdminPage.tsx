@@ -8,12 +8,14 @@ type Carton = { packSizeGrams: number; packsPerCarton: number }
 type Attendance = {
   enabled: boolean; lat: number | null; lng: number | null; radiusM: number; minAccuracyM: number
   shiftStartMinutes: number; shiftEndMinutes: number; arrivalGraceMinutes: number
-  otThresholdMinutes: number; absenceDivisor: number; otMultiplier: number
+  otThresholdMinutes: number; enforceRadius: boolean; requireLocation: boolean
+  absenceDivisor: number; otMultiplier: number
 }
 const ATT_DEFAULTS: Attendance = {
   enabled: false, lat: null, lng: null, radiusM: 200, minAccuracyM: 500,
   shiftStartMinutes: 540, shiftEndMinutes: 1080, arrivalGraceMinutes: 15,
-  otThresholdMinutes: 30, absenceDivisor: 26, otMultiplier: 1.5,
+  otThresholdMinutes: 30, enforceRadius: true, requireLocation: false,
+  absenceDivisor: 26, otMultiplier: 1.5,
 }
 const minToHHMM = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const hhmmToMin = (s: string) => {
@@ -717,6 +719,32 @@ export default function SystemAdminPage() {
               onChange={e => setAtt({ ...att, otThresholdMinutes: Number(e.target.value) })}
               className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
           </div>
+        </div>
+
+        <div className="border-t border-gray-100 pt-3 mb-3">
+          <p className="text-xs font-medium text-gray-600 mb-1.5">Enforcement</p>
+          <label className="flex items-start gap-2 text-sm mb-2">
+            <input type="checkbox" className="mt-0.5" checked={att.enforceRadius}
+              onChange={e => setAtt({ ...att, enforceRadius: e.target.checked })} />
+            <span>
+              Refuse punches outside the fence
+              <span className="block text-xs text-gray-500">
+                On: a worker confirmed beyond the radius cannot punch at all. Off: the punch is recorded and
+                flagged for review instead. Turn this off if honest workers start getting locked out.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5" checked={att.requireLocation}
+              onChange={e => setAtt({ ...att, requireLocation: e.target.checked })} />
+            <span>
+              Also refuse punches with no location
+              <span className="block text-xs text-gray-500">
+                Closes the “switch location off and punch from home” loophole — but a worker whose GPS
+                genuinely fails indoors then cannot punch either, and needs a supervisor every time.
+              </span>
+            </span>
+          </label>
         </div>
 
         <div className="grid grid-cols-2 gap-2 mb-1">

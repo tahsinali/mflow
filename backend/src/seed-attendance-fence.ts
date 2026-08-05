@@ -27,6 +27,11 @@ const FENCE = {
   shiftEndMinutes: 18 * 60,
   arrivalGraceMinutes: 15,
   otThresholdMinutes: 30,
+  // Hard enforcement, on at Tahsin's request 2026-08-05: a punch confirmed outside the fence is
+  // refused. `requireLocation` stays off so a worker whose GPS fails indoors is not locked out —
+  // that costs a loophole (location off ⇒ punch allowed as 'unknown'), consciously accepted.
+  enforceRadius: true,
+  requireLocation: false,
   absenceDivisor: 26,    // Phase 2 pay inputs — nothing reads them yet
   otMultiplier: 1.5,
 }

@@ -3,7 +3,7 @@ import AttendancePunch from '../models/AttendancePunch'
 import AttendanceDay from '../models/AttendanceDay'
 import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { attendanceSettings, classifyLocation, localDateKey, recomputeAround, recomputeDay } from '../services/attendance'
+import { attendanceSettings, classifyLocation, punchDecision, localDateKey, recomputeAround, recomputeDay } from '../services/attendance'
 
 // Geo-fenced attendance. Punching is open to every authenticated user (everyone on the floor has
 // to be able to mark themselves in). Reviewing irregularities is ops work — supervisor and above —
@@ -65,8 +65,11 @@ router.post('/punch', requireAuth, async (req, res) => {
     return
   }
   try {
+    // `rejected: { $ne: true }` matters here — without it a refused attempt inside the window would
+    // be replayed as a successful punch, handing the worker exactly what enforcement just denied.
     const recent = await AttendancePunch.findOne({
-      orgId, userId: uid, type, at: { $gte: new Date(Date.now() - DEDUPE_WINDOW_MS) },
+      orgId, userId: uid, type, rejected: { $ne: true },
+      at: { $gte: new Date(Date.now() - DEDUPE_WINDOW_MS) },
     }).sort({ at: -1 }).lean() as any
     if (recent) { res.json({ punch: serializePunch(recent), deduped: true }); return }
 
@@ -75,6 +78,25 @@ router.post('/punch', requireAuth, async (req, res) => {
     const geo = { lat: num(req.body?.lat), lng: num(req.body?.lng), accuracyM: num(req.body?.accuracyM) }
     const { verdict, distanceM } = classifyLocation(s, geo)
     const at = new Date()
+
+    // Enforcement (settings.attendance.enforceRadius / requireLocation). The attempt is still
+    // written — flagged `rejected` and excluded from every read path — because the record of who
+    // tried to punch from where is the entire reason for switching enforcement on. `distanceM` goes
+    // back to the client so the worker is told how far off they are rather than just "denied".
+    const decision = punchDecision(s, { verdict, distanceM })
+    if (!decision.allowed) {
+      await AttendancePunch.create({
+        orgId, userId: uid, userName: res.locals.displayName || '',
+        type, at,
+        lat: geo.lat ?? undefined, lng: geo.lng ?? undefined,
+        accuracyM: geo.accuracyM ?? undefined, distanceM: distanceM ?? undefined,
+        verdict, source: 'self',
+        rejected: true, rejectReason: decision.reason,
+        isTest: false, createdBy: uid,
+      })
+      res.status(403).json({ error: decision.reason, distanceM: distanceM ?? null, radiusM: s.radiusM })
+      return
+    }
 
     const punch = await AttendancePunch.create({
       orgId,
@@ -105,11 +127,11 @@ router.get('/me/today', requireAuth, async (_req, res) => {
   try {
     const s = await attendanceSettings(orgId)
     const today = localDateKey(new Date(), s.timezone)
-    const last = await AttendancePunch.findOne({ orgId, userId: uid }).sort({ at: -1 }).lean() as any
+    const last = await AttendancePunch.findOne({ orgId, userId: uid, rejected: { $ne: true } }).sort({ at: -1 }).lean() as any
     // A stale open session (punched in yesterday, never out) still reads as 'in' — that is the
     // truth, and the review queue is what flags it. Guessing a punch-out would invent data.
     const from = new Date(Date.now() - 36 * 3600 * 1000)
-    const recent = await AttendancePunch.find({ orgId, userId: uid, at: { $gte: from } })
+    const recent = await AttendancePunch.find({ orgId, userId: uid, rejected: { $ne: true }, at: { $gte: from } })
       .sort({ at: 1 }).lean() as any[]
     const day = await AttendanceDay.findOne({ orgId, userId: uid, date: today }).lean() as any
     res.json({

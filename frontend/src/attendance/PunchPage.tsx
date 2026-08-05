@@ -3,7 +3,7 @@ import { Fingerprint, MapPin, MapPinOff, CheckCircle2, AlertCircle } from 'lucid
 import { useAuth } from '../auth/AuthContext'
 import { apiErrorMessage } from '../api/client'
 import {
-  fetchToday, punch, getPositionSafe, fmtTime, fmtDuration,
+  fetchToday, punch, getPositionSafe, punchRefusal, fmtTime, fmtDuration,
   type TodayState, type Punch, type PunchType,
 } from './api'
 
@@ -41,6 +41,7 @@ export default function PunchPage() {
   const [busy, setBusy] = useState<'' | 'locating' | 'saving'>('')
   const [result, setResult] = useState<Punch | null>(null)
   const [error, setError] = useState('')
+  const [refused, setRefused] = useState<{ reason: string; distanceM: number | null; radiusM: number | null } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -61,6 +62,7 @@ export default function PunchPage() {
     if (busy) return
     setError('')
     setResult(null)
+    setRefused(null)
     setBusy('locating')
     const pos = await getPositionSafe()
     setBusy('saving')
@@ -72,7 +74,11 @@ export default function PunchPage() {
       setResult(res.punch)
       await load()
     } catch (e) {
-      setError(apiErrorMessage(e))
+      // A refusal is not a failure — it's an answer, and it needs its own explanation with the
+      // distance and a way forward, not the generic "could not save" line.
+      const r = punchRefusal(e)
+      if (r) setRefused(r)
+      else setError(apiErrorMessage(e))
     } finally {
       setBusy('')
     }
@@ -139,6 +145,28 @@ export default function PunchPage() {
           </div>
         )
       })()}
+
+      {refused && (
+        <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <div className="flex items-start gap-2">
+            <AlertCircle size={18} className="mt-0.5 shrink-0" />
+            <div>
+              <div className="font-semibold">Punch not recorded</div>
+              {refused.reason === 'outside_fence'
+                ? (
+                  <p className="mt-0.5">
+                    You are {refused.distanceM} m from the mill and punching is only allowed within{' '}
+                    {refused.radiusM} m. Come to the gate and try again.
+                  </p>
+                )
+                : <p className="mt-0.5">Your location could not be read, and it is required to punch. Turn on location for this site and try again.</p>}
+              <p className="mt-1.5 text-red-700">
+                If you really are at work, ask your supervisor — they can mark you in.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>

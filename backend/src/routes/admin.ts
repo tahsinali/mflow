@@ -60,6 +60,8 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
       shiftEndMinutes: s?.attendance?.shiftEndMinutes ?? 1080,
       arrivalGraceMinutes: s?.attendance?.arrivalGraceMinutes ?? 15,
       otThresholdMinutes: s?.attendance?.otThresholdMinutes ?? 30,
+      enforceRadius: s?.attendance?.enforceRadius ?? true,
+      requireLocation: s?.attendance?.requireLocation ?? false,
       absenceDivisor: s?.attendance?.absenceDivisor ?? 26,
       otMultiplier: s?.attendance?.otMultiplier ?? 1.5,
     },
@@ -239,7 +241,10 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const nums = { radiusM, minAccuracyM, shiftStartMinutes, shiftEndMinutes, arrivalGraceMinutes, otThresholdMinutes, absenceDivisor, otMultiplier }
     if (Object.values(nums).some(n => Number.isNaN(n))) return res.status(400).json({ error: 'invalid_attendance_config' })
     if (shiftStartMinutes === shiftEndMinutes) return res.status(400).json({ error: 'invalid_shift' })
-    set['settings.attendance'] = { enabled, lat, lng, ...nums }
+    // Enforcement flags. Absent → keep the safer permissive value rather than silently hardening.
+    const enforceRadius = a.enforceRadius === true
+    const requireLocation = a.requireLocation === true
+    set['settings.attendance'] = { enabled, lat, lng, enforceRadius, requireLocation, ...nums }
   }
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
 

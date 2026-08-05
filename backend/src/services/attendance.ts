@@ -16,6 +16,8 @@ export interface AttendanceSettings {
   shiftEndMinutes: number
   arrivalGraceMinutes: number
   otThresholdMinutes: number
+  enforceRadius: boolean
+  requireLocation: boolean
   absenceDivisor: number
   otMultiplier: number
   timezone: string
@@ -31,6 +33,8 @@ const DEFAULTS: AttendanceSettings = {
   shiftEndMinutes: 18 * 60,
   arrivalGraceMinutes: 15,
   otThresholdMinutes: 30,
+  enforceRadius: true,    // refuse confirmed-outside punches
+  requireLocation: false, // but still allow a punch with no fix — see punchDecision
   absenceDivisor: 26,
   otMultiplier: 1.5,
   timezone: 'Asia/Kolkata',
@@ -77,6 +81,27 @@ export function classifyLocation(s: AttendanceSettings, geo: GeoInput): GeoVerdi
   }
   const distanceM = Math.round(haversineM(lat!, lng!, s.lat!, s.lng!))
   return { verdict: distanceM <= s.radiusM ? 'inside' : 'outside', distanceM }
+}
+
+// Whether a classified punch is allowed through. Separated from classifyLocation and kept pure so
+// the enforcement policy is testable on its own.
+//
+// History: Phase 1 shipped with no enforcement at all — location classified a punch but never
+// refused it, so a bad GPS fix could never lock an honest worker out at the gate. On 2026-08-05
+// Tahsin asked for confirmed-outside punches to be refused outright, accepting that risk. The
+// permissive behaviour is still one settings toggle away.
+//
+// `unknown` is treated separately from `outside` on purpose. "We could not read your location" and
+// "you are demonstrably 8 km away" are different claims, and only the second justifies a refusal by
+// default — refusing the first locks out anyone whose GPS fails under a metal roof. The cost is a
+// loophole: switch location off and the punch goes through as `unknown`. requireLocation closes it,
+// at the price of that lockout. Both stances are defensible; the org picks.
+export interface PunchDecision { allowed: boolean; reason?: 'outside_fence' | 'location_required' }
+
+export function punchDecision(s: AttendanceSettings, v: GeoVerdict): PunchDecision {
+  if (s.enforceRadius && v.verdict === 'outside') return { allowed: false, reason: 'outside_fence' }
+  if (s.requireLocation && v.verdict === 'unknown') return { allowed: false, reason: 'location_required' }
+  return { allowed: true }
 }
 
 // ── local time ───────────────────────────────────────────────────────────────
@@ -144,7 +169,9 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   const from = new Date(base.getTime() - 36 * 3600 * 1000)
   const to = new Date(base.getTime() + 60 * 3600 * 1000)
 
-  const punches = await AttendancePunch.find({ orgId, userId, at: { $gte: from, $lte: to } })
+  // `rejected: { $ne: true }` is load-bearing: a refused attempt must never pair into a session and
+  // become worked time. $ne rather than false so rows written before the field existed still count.
+  const punches = await AttendancePunch.find({ orgId, userId, rejected: { $ne: true }, at: { $gte: from, $lte: to } })
     .sort({ at: 1 }).lean() as any[]
 
   const { sessions, orphanOuts } = pairSessions(punches, s.timezone)
