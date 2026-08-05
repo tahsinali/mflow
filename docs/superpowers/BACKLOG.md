@@ -2,6 +2,41 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
+## SHIPPED — 2026-08-05 geo-fenced attendance, Phase 1 (live: mflow-api-00253-677 + hosting)
+
+Workers punch in/out from **My Warehouse → Punch In/Out**; irregularities go to an ops review queue.
+This is the *capture* half of attendance → payout. **No pay is computed yet** — Phase 2.
+Spec: `docs/superpowers/specs/2026-08-05-geo-attendance-design.md`. Merge `d15605a`.
+
+- **Supersedes the 2026-08-01 punch-machine plan.** No weekly export upload, no parse pipeline.
+  Identity is the Firebase UID, so the CSV name-matching problem never arises.
+- **A punch is never blocked.** Location classifies it — `inside` / `outside` / `unknown` — and
+  anything not `inside` queues for review. A vague GPS fix is `unknown`, **never** `outside`:
+  "we don't know" must not become "they weren't here". Fence default is a deliberately generous
+  200 m because a metal-roofed mill gives 50–200 m of error.
+- **Server owns `at` and `verdict`.** Phone clocks are wrong and a client-side "I'm inside" is
+  forgeable. The client sends coordinates + accuracy, nothing else.
+- `AttendancePunch` is append-only; `AttendanceDay` is derived and recomputed on every write, but a
+  recompute never touches `resolution`/`history` — it cannot erase a supervisor's decision. A shift
+  is keyed to its **punch-in** date so a night shift stays one day.
+- **Review gated to supervisor/ops_manager/plant_manager. No `hr` role was added** — irregularities
+  are ops work; HR only matters at payout. Revisit if a real HR person joins.
+- **Prod fence is SET**: `12.879658, 77.739229` @ 200 m — the mill *entry gate*, not the Maps place
+  pin (~85 m off) and emphatically not a Maps URL's `@lat,lng` camera centre (~279 m off in the URL
+  it came from). Re-run with `MONGODB_DB=mflow npx ts-node src/seed-attendance-fence.ts`.
+- **Attendance is not job-tied** → `isTest` defaults false and it stays OUT of the test-data purge.
+  Purging a pilot job must never destroy a payroll month.
+- `backend/src/test-attendance.ts` — 21 pure-logic checks (fence geometry, IST date boundaries,
+  session pairing across midnight). All green.
+- **OPEN — blocks full payroll coverage:** workers with no MFlow login cannot be paid from this.
+  `User` requires a unique `firebaseUid`, so supervisor-marking only works *on behalf of an existing
+  user* (covers dead phones / forgotten punches, not account-less people). Decision: create logins
+  for everyone being paid. Confirmed acceptable by Shobhit 2026-08-05 — to be solved on the floor as
+  logins roll out.
+- **NOT yet verified in the field.** No punch has been made from a real phone inside the mill. First
+  task: stand at the gate, punch, read the recorded `distanceM`. If honest punches approach 200 m,
+  widen the radius in **System Admin → Attendance & geo-fence** (config, not a deploy).
+
 ## SHIPPED — 2026-08-03 self-service password change (live: mflow-api-00251-vtj + hosting)
 
 Every role can now change their own password from the drawer footer (`/change-password`), instead of
