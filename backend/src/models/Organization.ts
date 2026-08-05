@@ -146,13 +146,14 @@ const OrgSchema = new mongoose.Schema({
       // Hard enforcement, added 2026-08-05 at Tahsin's request — this REVERSES the original
       // "a punch is never blocked" rule, deliberately and with the tradeoff understood.
       //   enforceRadius   — refuse a punch whose location is confirmed outside the fence.
-      //   requireLocation — additionally refuse a punch with no usable location. Closes the
-      //                     "switch location off and punch from home" loophole, at the cost of
-      //                     locking out a worker whose GPS genuinely fails indoors.
+      //   requireLocation — additionally refuse a punch with no usable location, closing the
+      //                     "switch location off and punch from anywhere" bypass. On since
+      //                     2026-08-05: MillStory confirmed a good fix under the mill's metal
+      //                     roof, so the indoor-GPS argument for allowing it doesn't apply.
       // Both live here rather than in code so backing out is a settings change, not a redeploy.
       // A refused worker is not stranded: a supervisor can still mark them in from Attendance Review.
       enforceRadius: { type: Boolean, default: true },
-      requireLocation: { type: Boolean, default: false },
+      requireLocation: { type: Boolean, default: true },
       // Phase 2 payout inputs, configurable so the pay rules never need a deploy to tune.
       absenceDivisor: { type: Number, default: 26 },
       otMultiplier: { type: Number, default: 1.5 },

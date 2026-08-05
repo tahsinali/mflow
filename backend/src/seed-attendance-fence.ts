@@ -27,11 +27,13 @@ const FENCE = {
   shiftEndMinutes: 18 * 60,
   arrivalGraceMinutes: 15,
   otThresholdMinutes: 30,
-  // Hard enforcement, on at Tahsin's request 2026-08-05: a punch confirmed outside the fence is
-  // refused. `requireLocation` stays off so a worker whose GPS fails indoors is not locked out —
-  // that costs a loophole (location off ⇒ punch allowed as 'unknown'), consciously accepted.
+  // Hard enforcement, both on at Tahsin's request 2026-08-05. A punch confirmed outside the fence
+  // is refused, and so is a punch with no usable location — otherwise switching location off is a
+  // one-tap bypass that defeats the fence entirely. Enabled after Shobhit tested the flow *under
+  // the mill's metal roof* and got a good fix; every worker is on a smartphone, so the
+  // "GPS dies indoors" objection doesn't apply here.
   enforceRadius: true,
-  requireLocation: false,
+  requireLocation: true,
   absenceDivisor: 26,    // Phase 2 pay inputs — nothing reads them yet
   otMultiplier: 1.5,
 }

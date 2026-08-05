@@ -34,7 +34,7 @@ const DEFAULTS: AttendanceSettings = {
   arrivalGraceMinutes: 15,
   otThresholdMinutes: 30,
   enforceRadius: true,    // refuse confirmed-outside punches
-  requireLocation: false, // but still allow a punch with no fix — see punchDecision
+  requireLocation: true,  // and refuse punches with no usable fix — see punchDecision
   absenceDivisor: 26,
   otMultiplier: 1.5,
   timezone: 'Asia/Kolkata',
@@ -91,11 +91,16 @@ export function classifyLocation(s: AttendanceSettings, geo: GeoInput): GeoVerdi
 // Tahsin asked for confirmed-outside punches to be refused outright, accepting that risk. The
 // permissive behaviour is still one settings toggle away.
 //
-// `unknown` is treated separately from `outside` on purpose. "We could not read your location" and
-// "you are demonstrably 8 km away" are different claims, and only the second justifies a refusal by
-// default — refusing the first locks out anyone whose GPS fails under a metal roof. The cost is a
-// loophole: switch location off and the punch goes through as `unknown`. requireLocation closes it,
-// at the price of that lockout. Both stances are defensible; the org picks.
+// `unknown` is kept as a separate reason from `outside` — "we could not read your location" and
+// "you are demonstrably 8 km away" are different things to tell a worker — but as of 2026-08-05
+// both are refused by default. Allowing `unknown` through left a one-tap bypass (switch location
+// off, punch from anywhere), which defeats the fence; MillStory verified a good fix under the
+// mill's metal roof, so the "GPS dies indoors" argument for permitting it doesn't hold there.
+//
+// The residual cost is real and worth remembering when reading the review queue: a worker WITH
+// location enabled but a fix vaguer than `minAccuracyM` also classifies `unknown` and is refused.
+// If that starts happening to honest workers, RAISE `minAccuracyM` — that makes more real fixes
+// count as usable and judged by distance, instead of being discarded as no-location.
 export interface PunchDecision { allowed: boolean; reason?: 'outside_fence' | 'location_required' }
 
 export function punchDecision(s: AttendanceSettings, v: GeoVerdict): PunchDecision {

@@ -75,12 +75,16 @@ Agreed during brainstorming on 2026-08-05:
    Added 2026-08-05 after Tahsin asked whether workers could inflate wages by punching from
    far away "as a game". Supersedes Decision 1, with the tradeoff understood and accepted:
    he'd rather risk strictness and watch for complaints than run a system people can play.
-   - **`unknown` is still allowed through** (`requireLocation`, off). "We couldn't read your
-     location" and "you are demonstrably 1 km away" are different claims, and only the second
-     justifies refusal by default — refusing the first locks out anyone whose GPS dies under a
-     metal roof. **The cost is a real loophole:** switch location off and the punch succeeds as
-     `unknown`. `requireLocation` closes it and locks those workers out instead. Both stances
-     are defensible; the org picks, from Setup.
+   - **Punches with no location are refused too** (`requireLocation`, also on). Initially left
+     off to protect workers whose GPS might fail indoors — reversed within the hour once Shobhit
+     tested the flow **under the mill's metal roof** and got a good fix. Every worker is on a
+     smartphone, and allowing `unknown` through left a one-tap bypass (switch location off, punch
+     from anywhere) that defeats the fence entirely.
+     - **Residual cost, worth remembering when reading the queue:** a worker *with* location on
+       but a fix vaguer than `minAccuracyM` (500 m) also classifies `unknown` and is refused. If
+       that hits honest workers, **raise `minAccuracyM`** — that makes more real fixes count and
+       be judged by distance, rather than discarded as no-location. Don't reach for
+       `requireLocation` first.
    - **Both are toggles, not code**, precisely because Decision 1's reasoning is still sound.
      If honest workers start getting locked out, un-tick the box — no deploy.
    - **A refused attempt is still written**, flagged `rejected: true` and excluded from every
