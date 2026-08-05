@@ -14,7 +14,7 @@ type Attendance = {
 const ATT_DEFAULTS: Attendance = {
   enabled: false, lat: null, lng: null, radiusM: 200, minAccuracyM: 500,
   shiftStartMinutes: 540, shiftEndMinutes: 1080, arrivalGraceMinutes: 15,
-  otThresholdMinutes: 30, enforceRadius: true, requireLocation: false,
+  otThresholdMinutes: 30, enforceRadius: true, requireLocation: true,
   absenceDivisor: 26, otMultiplier: 1.5,
 }
 const minToHHMM = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`

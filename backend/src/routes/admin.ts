@@ -61,7 +61,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
       arrivalGraceMinutes: s?.attendance?.arrivalGraceMinutes ?? 15,
       otThresholdMinutes: s?.attendance?.otThresholdMinutes ?? 30,
       enforceRadius: s?.attendance?.enforceRadius ?? true,
-      requireLocation: s?.attendance?.requireLocation ?? false,
+      requireLocation: s?.attendance?.requireLocation ?? true,
       absenceDivisor: s?.attendance?.absenceDivisor ?? 26,
       otMultiplier: s?.attendance?.otMultiplier ?? 1.5,
     },
