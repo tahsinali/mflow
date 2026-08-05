@@ -1,0 +1,226 @@
+import AttendancePunch from '../models/AttendancePunch'
+import AttendanceDay from '../models/AttendanceDay'
+import Organization from '../models/Organization'
+
+// Geo-fenced attendance: the geometry, the local-time arithmetic, and the derivation of a day
+// from its raw punches. Everything here is server-side on purpose — see AttendancePunch for why
+// neither the timestamp nor the verdict may come from the client.
+
+export interface AttendanceSettings {
+  enabled: boolean
+  lat?: number
+  lng?: number
+  radiusM: number
+  minAccuracyM: number
+  shiftStartMinutes: number
+  shiftEndMinutes: number
+  arrivalGraceMinutes: number
+  otThresholdMinutes: number
+  absenceDivisor: number
+  otMultiplier: number
+  timezone: string
+}
+
+// Defaults are the ones a small Indian mill can run on unchanged; every one is overridable from
+// Setup so the payroll rules never require a deploy to tune (design decision 7).
+const DEFAULTS: AttendanceSettings = {
+  enabled: false,
+  radiusM: 200,          // generous: a metal-roofed mill gives 50–200m of GPS error
+  minAccuracyM: 500,     // a fix worse than this is 'unknown', never 'outside'
+  shiftStartMinutes: 9 * 60,
+  shiftEndMinutes: 18 * 60,
+  arrivalGraceMinutes: 15,
+  otThresholdMinutes: 30,
+  absenceDivisor: 26,
+  otMultiplier: 1.5,
+  timezone: 'Asia/Kolkata',
+}
+
+export async function attendanceSettings(orgId: string): Promise<AttendanceSettings> {
+  const org = await Organization.findOne({ slug: orgId }).select('settings.attendance settings.timezone').lean() as any
+  const a = org?.settings?.attendance ?? {}
+  return {
+    ...DEFAULTS,
+    ...Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined && v !== null)),
+    timezone: org?.settings?.timezone || DEFAULTS.timezone,
+  } as AttendanceSettings
+}
+
+// ── geometry ─────────────────────────────────────────────────────────────────
+
+const R_EARTH_M = 6371008.8
+
+export function haversineM(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180
+  const dLat = toRad(lat2 - lat1)
+  const dLng = toRad(lng2 - lng1)
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2
+  return 2 * R_EARTH_M * Math.asin(Math.min(1, Math.sqrt(a)))
+}
+
+export interface GeoInput { lat?: number | null; lng?: number | null; accuracyM?: number | null }
+export interface GeoVerdict { verdict: 'inside' | 'outside' | 'unknown'; distanceM?: number }
+
+// Classify a punch's location. Never throws and never rejects — the worst outcome is 'unknown',
+// which queues a review rather than blocking the worker (design decision 1).
+export function classifyLocation(s: AttendanceSettings, geo: GeoInput): GeoVerdict {
+  const { lat, lng, accuracyM } = geo
+  const hasFix = typeof lat === 'number' && typeof lng === 'number' &&
+    Number.isFinite(lat) && Number.isFinite(lng)
+  const fenceSet = typeof s.lat === 'number' && typeof s.lng === 'number'
+  // No fix, no fence configured yet, or a fix too vague to mean anything → we genuinely do not
+  // know where this person was. Do not guess, and above all do not call it 'outside'.
+  if (!hasFix || !fenceSet) return { verdict: 'unknown' }
+  if (typeof accuracyM === 'number' && Number.isFinite(accuracyM) && accuracyM > s.minAccuracyM) {
+    return { verdict: 'unknown', distanceM: Math.round(haversineM(lat!, lng!, s.lat!, s.lng!)) }
+  }
+  const distanceM = Math.round(haversineM(lat!, lng!, s.lat!, s.lng!))
+  return { verdict: distanceM <= s.radiusM ? 'inside' : 'outside', distanceM }
+}
+
+// ── local time ───────────────────────────────────────────────────────────────
+
+// Local calendar date as 'YYYY-MM-DD'. en-CA formats exactly that way.
+export function localDateKey(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(at)
+}
+
+// Minutes since local midnight. hourCycle h23 avoids the '24:00' some ICU builds emit for midnight.
+export function localMinutes(at: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(at)
+  const h = Number(parts.find(p => p.type === 'hour')?.value ?? 0)
+  const m = Number(parts.find(p => p.type === 'minute')?.value ?? 0)
+  return h * 60 + m
+}
+
+// ── day derivation ───────────────────────────────────────────────────────────
+
+interface Session { dateKey: string; inAt: Date; outAt?: Date; punches: any[] }
+
+// Pair a time-ordered punch stream into sessions. A session is attributed to the local date of
+// its punch-IN, so a shift crossing midnight stays one day (see AttendanceDay).
+export function pairSessions(punches: any[], timeZone: string): { sessions: Session[]; orphanOuts: any[] } {
+  const sessions: Session[] = []
+  const orphanOuts: any[] = []
+  let open: Session | null = null
+  for (const p of punches) {
+    if (p.type === 'in') {
+      // An 'in' while one is already open means the previous session was never closed. Keep it
+      // (unclosed) so the day is flagged, and start the new one.
+      if (open) sessions.push(open)
+      open = { dateKey: localDateKey(p.at, timeZone), inAt: p.at, punches: [p] }
+    } else {
+      if (!open) { orphanOuts.push(p); continue }
+      open.outAt = p.at
+      open.punches.push(p)
+      sessions.push(open)
+      open = null
+    }
+  }
+  if (open) sessions.push(open)
+  return { sessions, orphanOuts }
+}
+
+function scheduledMinutes(s: AttendanceSettings): number {
+  const span = s.shiftEndMinutes - s.shiftStartMinutes
+  return span > 0 ? span : span + 1440   // shift wrapping past midnight
+}
+
+// Recompute one worker-day from its punches and upsert the AttendanceDay. Overwrites every
+// derived field; never touches `resolution` or `history`.
+//
+// A ±36h window around the date is queried rather than an exact local-midnight range: it is
+// timezone-arithmetic-free and still catches a session that opened late the previous evening or
+// closed in the small hours. Sessions are then filtered to those whose punch-in falls on `date`.
+export async function recomputeDay(orgId: string, userId: string, date: string, actorUid: string) {
+  const s = await attendanceSettings(orgId)
+  const base = new Date(`${date}T00:00:00Z`)
+  if (isNaN(base.getTime())) return null
+  const from = new Date(base.getTime() - 36 * 3600 * 1000)
+  const to = new Date(base.getTime() + 60 * 3600 * 1000)
+
+  const punches = await AttendancePunch.find({ orgId, userId, at: { $gte: from, $lte: to } })
+    .sort({ at: 1 }).lean() as any[]
+
+  const { sessions, orphanOuts } = pairSessions(punches, s.timezone)
+  const mine = sessions.filter(x => x.dateKey === date)
+  const myOrphans = orphanOuts.filter(p => localDateKey(p.at, s.timezone) === date)
+
+  // No punches at all on this date → nothing to record. "Absent" is a payroll-time judgement
+  // (Phase 2), not something a missing row should assert on its own.
+  if (mine.length === 0 && myOrphans.length === 0) return null
+
+  const exceptions: { code: string; detail: string }[] = []
+  let workedMinutes = 0
+  for (const sess of mine) {
+    if (!sess.outAt) {
+      exceptions.push({ code: 'missing_out', detail: 'Punched in but never punched out.' })
+      continue
+    }
+    workedMinutes += Math.max(0, Math.round((sess.outAt.getTime() - sess.inAt.getTime()) / 60000))
+  }
+  for (const _ of myOrphans) {
+    exceptions.push({ code: 'out_without_in', detail: 'Punched out with no matching punch in.' })
+  }
+
+  const dayPunches = [...mine.flatMap(x => x.punches), ...myOrphans]
+  const outside = dayPunches.filter(p => p.verdict === 'outside')
+  if (outside.length) {
+    const worst = Math.max(...outside.map(p => p.distanceM ?? 0))
+    exceptions.push({ code: 'geo_outside', detail: `Marked ${worst} m from the mill.` })
+  }
+  if (dayPunches.some(p => p.verdict === 'unknown')) {
+    exceptions.push({ code: 'geo_unknown', detail: 'Location was unavailable for at least one punch.' })
+  }
+
+  const firstInAt = mine.length ? mine[0].inAt : undefined
+  const closed = mine.filter(x => x.outAt)
+  const lastOutAt = closed.length ? closed[closed.length - 1].outAt : undefined
+
+  if (firstInAt && localMinutes(firstInAt, s.timezone) > s.shiftStartMinutes + s.arrivalGraceMinutes) {
+    exceptions.push({ code: 'late_in', detail: 'Arrived after the grace period.' })
+  }
+
+  // Overtime only counts past the threshold, so punching out seven minutes late does not create
+  // an approval task for two people.
+  const overBy = workedMinutes - scheduledMinutes(s)
+  const otMinutes = overBy > s.otThresholdMinutes ? overBy : 0
+
+  const existing = await AttendanceDay.findOne({ orgId, userId, date }).lean() as any
+  // A recompute must never overwrite a decision that has already been made. Once resolved, a day
+  // stays resolved until a reviewer acts again — and a day a supervisor deliberately marked absent
+  // stays absent, however the raw punches happen to pair up.
+  const reviewState = existing?.resolution?.at ? 'resolved' : (exceptions.length ? 'open' : 'clean')
+  const status = existing?.resolution?.action === 'marked_absent'
+    ? 'absent'
+    : (exceptions.length ? 'irregular' : 'present')
+
+  return AttendanceDay.findOneAndUpdate(
+    { orgId, userId, date },
+    {
+      $set: {
+        userName: dayPunches[0]?.userName ?? existing?.userName ?? '',
+        firstInAt, lastOutAt, workedMinutes, otMinutes,
+        status, exceptions, reviewState,
+      },
+      $setOnInsert: { orgId, userId, date, isTest: false, createdBy: actorUid },
+    },
+    { upsert: true, new: true },
+  )
+}
+
+// Recompute every date a punch could have landed on. A punch just after midnight belongs to the
+// previous day's session, so both neighbours are refreshed.
+export async function recomputeAround(orgId: string, userId: string, at: Date, actorUid: string) {
+  const s = await attendanceSettings(orgId)
+  const keys = new Set([
+    localDateKey(new Date(at.getTime() - 24 * 3600 * 1000), s.timezone),
+    localDateKey(at, s.timezone),
+  ])
+  for (const k of keys) await recomputeDay(orgId, userId, k, actorUid)
+}

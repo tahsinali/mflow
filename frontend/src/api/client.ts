@@ -132,6 +132,17 @@ const ERR_MESSAGES: Record<string, string> = {
   password_unchanged: 'Your new password must be different from your current one.',
   password_check_unavailable: 'Password changes are temporarily unavailable — tell the office. Your password has not been changed.',
   password_update_failed: 'Could not change your password — please try again. If it keeps failing, tell the office.',
+  // attendance — a punch is never refused for *where* someone is, so these cover only genuine
+  // failures (bad request, server down). The message must never imply the worker did something wrong.
+  invalid_type: 'Could not record that punch — reload the page and try again.',
+  punch_failed: 'Could not save your punch — try again. If it keeps failing, tell your supervisor and they can mark you in.',
+  attendance_load_failed: 'Could not load attendance — reload the page.',
+  invalid_action: 'That action is not valid — reload and try again.',
+  correction_required: 'Enter the actual punch in or punch out time before saving the correction.',
+  out_before_in: 'The punch-out time must be after the punch-in time.',
+  unknown_worker: 'That worker could not be found — they may not have an MFlow account yet.',
+  mark_failed: 'Could not save that attendance entry — please try again.',
+  resolve_failed: 'Could not save your decision — please try again.',
 }
 
 // Shared by apiErrorMessage and callers that need to branch on the code itself (e.g. treating a

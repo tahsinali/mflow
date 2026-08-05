@@ -37,6 +37,8 @@ import {
   Receipt,
   Contact,
   CheckSquare,
+  Fingerprint,
+  UserCheck,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -92,6 +94,9 @@ const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager'
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 // Roles that can appear as a verifier in the ladder (services/complianceVerify.ts LADDER values).
 const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
+// Attendance irregularities are resolved by ops, not HR — no `hr` role exists and none is needed
+// until payroll (Phase 2). Mirrors REVIEW_ROLES in backend/src/routes/attendance.ts.
+const ATTENDANCE_REVIEW: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -130,6 +135,9 @@ export const NAV: NavSectionDef[] = [
     entries: [
       // One personal upkeep queue (recurring maintenance / hygiene / pest + incidents assigned to me),
       // sectioned by type inside. A worker sees only the items assigned to them.
+      // First in the section: the one thing every worker does twice a day, every day.
+      { label: 'Punch In/Out', path: '/attendance', icon: Fingerprint, roles: ALL_ROLES },
+      { label: 'Attendance Review', path: '/attendance/review', icon: UserCheck, roles: ATTENDANCE_REVIEW },
       { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
       { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
       { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },

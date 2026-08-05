@@ -2,7 +2,18 @@
 
 **Date:** 2026-08-05
 **Branch/worktree:** `feat/attendance` → `~/code/mflow-attendance`
-**Status:** design agreed, not built
+**Status:** Phase 1 built (punch + geofence + review + supervisor-marking + Setup config). Phase 2
+(payout) not started.
+
+> **Scope gap found during the build — needs a decision.** Decision 6 says v1 covers workers with
+> no MFlow login via a supervisor-marked path. It does not, and cannot as written: `User` requires a
+> unique `firebaseUid`, so a person with no login has no identity to attach a punch to. What is
+> built marks attendance **on behalf of an existing user** — which covers the dead phone, the
+> forgotten punch, and the worker who left their phone at home, but not someone with no account.
+> The options are (a) create MFlow accounts for everyone being paid — cheap, and the stated
+> direction anyway; or (b) add a lightweight login-less `Worker` record, which becomes dead code as
+> soon as (a) happens. Recommend (a). Until it's resolved, payroll coverage is limited to
+> account-holders.
 
 ## Problem
 
