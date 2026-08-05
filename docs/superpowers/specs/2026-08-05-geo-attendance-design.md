@@ -41,10 +41,11 @@ The whole upload/export path is dropped. It is not built as a fallback.
 
 Agreed during brainstorming on 2026-08-05:
 
-1. **A punch is never blocked.** Location does not gate the punch — it classifies it.
-   Every punch attempt records. A worker standing at the gate whose GPS won't fix must
-   still be able to mark themselves in; anything else generates a phone call to a
-   supervisor and kills adoption on the floor in week one.
+1. ~~**A punch is never blocked.**~~ **SUPERSEDED later the same day — see Decision 9.**
+   The original rule: location classifies a punch but never gates it, because a worker at
+   the gate whose GPS won't fix must still be able to mark themselves in, and refusing
+   them generates a phone call to a supervisor and kills adoption in week one. That
+   reasoning still stands and is why the refusal is a *toggle*, not a hardcoded rule.
 2. **Three verdicts, decided server-side:** `inside` (clean, silent, nobody reviews it),
    `outside` (recorded with distance, queued for review), `unknown` (no fix, denied
    permission, or accuracy worse than the configured floor — queued for review).
@@ -70,6 +71,25 @@ Agreed during brainstorming on 2026-08-05:
    computes the distance. A phone's clock can be wrong and a client-computed "I'm inside"
    is trivially forged. The client sends coordinates and accuracy; it never sends a verdict
    and never sends a time.
+9. **Punches outside the fence are REFUSED** (`settings.attendance.enforceRadius`, on).
+   Added 2026-08-05 after Tahsin asked whether workers could inflate wages by punching from
+   far away "as a game". Supersedes Decision 1, with the tradeoff understood and accepted:
+   he'd rather risk strictness and watch for complaints than run a system people can play.
+   - **`unknown` is still allowed through** (`requireLocation`, off). "We couldn't read your
+     location" and "you are demonstrably 1 km away" are different claims, and only the second
+     justifies refusal by default — refusing the first locks out anyone whose GPS dies under a
+     metal roof. **The cost is a real loophole:** switch location off and the punch succeeds as
+     `unknown`. `requireLocation` closes it and locks those workers out instead. Both stances
+     are defensible; the org picks, from Setup.
+   - **Both are toggles, not code**, precisely because Decision 1's reasoning is still sound.
+     If honest workers start getting locked out, un-tick the box — no deploy.
+   - **A refused attempt is still written**, flagged `rejected: true` and excluded from every
+     read path (pairing, day derivation, current in/out state). It can never become worked
+     time, but it *is* the record of who tried to punch from where — which is the entire
+     reason for switching enforcement on. The dedupe window skips rejected rows too;
+     otherwise a retry inside 60 s would replay the refusal as a success.
+   - **A refused worker is not stranded.** Supervisor marking from Attendance Review is the
+     safety valve, and the refusal message says so.
 
 ## Data model
 

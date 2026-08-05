@@ -7,7 +7,7 @@
  * across midnight (a mill running past 00:00 must not have its shift split across two days).
  */
 import {
-  haversineM, classifyLocation, pairSessions, localDateKey, localMinutes,
+  haversineM, classifyLocation, punchDecision, pairSessions, localDateKey, localMinutes,
   type AttendanceSettings,
 } from './services/attendance'
 
@@ -25,6 +25,7 @@ const S: AttendanceSettings = {
   radiusM: 200, minAccuracyM: 500,
   shiftStartMinutes: 9 * 60, shiftEndMinutes: 18 * 60,
   arrivalGraceMinutes: 15, otThresholdMinutes: 30,
+  enforceRadius: true, requireLocation: false,
   absenceDivisor: 26, otMultiplier: 1.5,
   timezone: 'Asia/Kolkata',
 }
@@ -57,6 +58,35 @@ console.log('\n── geometry ────────────────�
 
   const noFence = classifyLocation({ ...S, lat: undefined, lng: undefined }, { lat: 12.87, lng: 77.73, accuracyM: 10 })
   check('an unconfigured fence yields unknown (punch still records)', noFence.verdict === 'unknown')
+}
+
+console.log('\n── enforcement (who gets refused) ───────────────────')
+{
+  const at = (lat: number, lng: number, acc: number) => classifyLocation(S, { lat, lng, accuracyM: acc })
+  const gate = at(12.879658, 77.739229, 20)
+  const away = at(12.8705, 77.7392, 20)                       // ~1 km south
+  const noFix = classifyLocation(S, { lat: null, lng: null })
+
+  // enforceRadius ON (the shipped stance from 2026-08-05).
+  check('at the gate → allowed', punchDecision(S, gate).allowed)
+  check('1 km away → REFUSED', !punchDecision(S, away).allowed)
+  check('  …with reason outside_fence', punchDecision(S, away).reason === 'outside_fence')
+
+  // The deliberate loophole: no fix is NOT a refusal by default, because refusing it would lock out
+  // a worker whose GPS dies under the mill roof.
+  check('no location → still allowed while requireLocation is off', punchDecision(S, noFix).allowed)
+  const strict = { ...S, requireLocation: true }
+  check('no location → REFUSED once requireLocation is on', !punchDecision(strict, noFix).allowed)
+  check('  …with reason location_required', punchDecision(strict, noFix).reason === 'location_required')
+
+  // A vague fix classifies 'unknown', so an honest worker with bad GPS is never refused as "away".
+  const vague = at(12.8705, 77.7392, 900)
+  check('a vague fix 1 km away is unknown, so NOT refused as outside', punchDecision(S, vague).allowed)
+
+  // The off switch has to actually work — it is the rollback if the floor revolts.
+  const permissive = { ...S, enforceRadius: false }
+  check('enforceRadius off → 1 km away is allowed again', punchDecision(permissive, away).allowed)
+  check('enforceRadius off → the gate is still allowed', punchDecision(permissive, gate).allowed)
 }
 
 console.log('\n── local time (Asia/Kolkata, UTC+5:30) ──────────────')

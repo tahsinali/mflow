@@ -143,6 +143,16 @@ const OrgSchema = new mongoose.Schema({
       // Below this, extra minutes are not overtime — otherwise punching out 7 min late spawns an
       // approval for two people.
       otThresholdMinutes: { type: Number, default: 30 },
+      // Hard enforcement, added 2026-08-05 at Tahsin's request — this REVERSES the original
+      // "a punch is never blocked" rule, deliberately and with the tradeoff understood.
+      //   enforceRadius   — refuse a punch whose location is confirmed outside the fence.
+      //   requireLocation — additionally refuse a punch with no usable location. Closes the
+      //                     "switch location off and punch from home" loophole, at the cost of
+      //                     locking out a worker whose GPS genuinely fails indoors.
+      // Both live here rather than in code so backing out is a settings change, not a redeploy.
+      // A refused worker is not stranded: a supervisor can still mark them in from Attendance Review.
+      enforceRadius: { type: Boolean, default: true },
+      requireLocation: { type: Boolean, default: false },
       // Phase 2 payout inputs, configurable so the pay rules never need a deploy to tune.
       absenceDivisor: { type: Number, default: 26 },
       otMultiplier: { type: Number, default: 1.5 },

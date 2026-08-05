@@ -137,6 +137,10 @@ const ERR_MESSAGES: Record<string, string> = {
   invalid_type: 'Could not record that punch — reload the page and try again.',
   punch_failed: 'Could not save your punch — try again. If it keeps failing, tell your supervisor and they can mark you in.',
   attendance_load_failed: 'Could not load attendance — reload the page.',
+  // Fallbacks only — PunchPage renders these two itself with the actual distance, which is far
+  // more use to a worker than a generic sentence.
+  outside_fence: 'You are too far from the mill to punch. Come to the gate, or ask your supervisor to mark you in.',
+  location_required: 'Your location is needed to punch. Turn on location for this site, or ask your supervisor to mark you in.',
   invalid_action: 'That action is not valid — reload and try again.',
   correction_required: 'Enter the actual punch in or punch out time before saving the correction.',
   out_before_in: 'The punch-out time must be after the punch-in time.',

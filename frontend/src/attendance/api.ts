@@ -81,6 +81,19 @@ export function getPositionSafe(timeoutMs = 8000): Promise<GeolocationPosition |
   })
 }
 
+// A refused punch comes back 403 with the distance attached, so the worker can be told "you are
+// 412 m away" rather than a bare denial. apiErrorMessage only surfaces the code, so parse the body.
+export function punchRefusal(e: unknown): { reason: 'outside_fence' | 'location_required'; distanceM: number | null; radiusM: number | null } | null {
+  const raw = e instanceof Error ? e.message : String(e)
+  try {
+    const p = JSON.parse(raw)
+    if (p?.error === 'outside_fence' || p?.error === 'location_required') {
+      return { reason: p.error, distanceM: p.distanceM ?? null, radiusM: p.radiusM ?? null }
+    }
+  } catch { /* not a JSON error body — fall through */ }
+  return null
+}
+
 export const fmtTime = (iso: string) =>
   new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })
 

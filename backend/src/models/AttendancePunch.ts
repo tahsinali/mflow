@@ -39,6 +39,12 @@ const AttendancePunchSchema = new mongoose.Schema({
   onBehalfOf: { type: String },                           // uid of the supervisor, when source='supervisor'
   onBehalfOfName: { type: String, default: '' },
   note: { type: String, default: '' },                    // supervisor's reason for a manual entry
+  // A REFUSED attempt (settings.attendance.enforceRadius / requireLocation). Kept deliberately —
+  // it is the only record of who tried to punch from where, which is the whole point of turning
+  // enforcement on. Excluded from every read path (pairing, day derivation, current in/out state)
+  // so a refused attempt can never become worked time.
+  rejected: { type: Boolean, default: false, index: true },
+  rejectReason: { type: String, default: '' },
   isTest: { type: Boolean, default: false },
   createdBy: { type: String, required: true },            // res.locals.uid
 }, { timestamps: true })
