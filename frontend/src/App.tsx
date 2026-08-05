@@ -79,6 +79,8 @@ import AllTodosPage from './todos/AllTodosPage'
 import MisPage from './reports/MisPage'
 import IncomeStatementPage from './reports/IncomeStatementPage'
 import WagesPage from './reports/WagesPage'
+import PunchPage from './attendance/PunchPage'
+import AttendanceReviewPage from './attendance/AttendanceReviewPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -142,6 +144,8 @@ export default function App() {
             <Route path="/consumables/po" element={<ConsumablePoPage />} />
             <Route path="/compliance" element={<MyCompliancePage />} />
             <Route path="/compliance/mine" element={<MyCompliancePage />} />
+            <Route path="/attendance" element={<PunchPage />} />
+            <Route path="/attendance/review" element={<AttendanceReviewPage />} />
             <Route path="/incidents" element={<IncidentsPage />} />
             <Route path="/incidents/report" element={<IncidentReportPage />} />
             <Route path="/reimbursements" element={<ReimbursementsPage />} />

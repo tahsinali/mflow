@@ -49,6 +49,7 @@ import bankStatementsRouter from './routes/bank-statements'
 import todosRouter from './routes/todos'
 import webhooksRouter from './routes/webhooks'
 import workerWagesRouter from './routes/workerWages'
+import attendanceRouter from './routes/attendance'
 import reportsRouter from './routes/reports'
 
 // Build the Express app WITHOUT side effects (no DB connect, no listen, no timers).
@@ -125,6 +126,7 @@ export function createApp() {
   app.use('/api/reminders', remindersRouter)
   app.use('/api/bank-statements', bankStatementsRouter)
   app.use('/api/todos', todosRouter)
+  app.use('/api/attendance', attendanceRouter)
   app.use('/api/reports', reportsRouter)
   app.use('/api/reports/wages', workerWagesRouter)
 
