@@ -19,6 +19,25 @@ import User from './models/User'
 
 const norm = (s: string) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 
+// Wage rows were typed by hand into a free-text field; MFlow accounts were created separately. The
+// same person is spelled differently in the two places. Each mapping below was confirmed by Shobhit
+// on 2026-08-06 against the org's user list — none is inferred by the script, because a wrong match
+// pays one person another's salary permanently and invisibly.
+//
+// Keyed left = the string on the WorkerWage row, right = User.displayName.
+const NAME_ALIASES: Record<string, string> = {
+  'devi b': 'Devi',                    // ops_manager / inventory_manager / accountant
+  'raja mani': 'Raja',                 // supervisor
+  'anita': 'Anita Barik',              // packer
+  'shoba': 'Shobha',                   // packer
+  'basamma': 'Basama',                 // housekeeping
+  'navrathan': 'Navratan',             // siever / packer
+  'mallika arjuna': 'Malikarjun',      // housekeeping
+}
+
+/** The display name to match on: the alias if one is registered, otherwise the row's own name. */
+const resolveName = (workerName: string): string => NAME_ALIASES[norm(workerName)] ?? workerName
+
 async function run() {
   const orgId = process.argv[2] || 'millstory-bangalore'
   const apply = process.argv.includes('--apply')
@@ -44,16 +63,19 @@ async function run() {
   for (const r of rows as any[]) {
     if (r.userId) { alreadyDone++; continue }
     const name = r.workerName ?? ''
-    const hits = byName.get(norm(name)) ?? []
+    const hits = byName.get(norm(resolveName(name))) ?? []
     if (hits.length === 1) {
-      matched.push(`${name} → ${hits[0].displayName} (${hits[0].firebaseUid})`)
+      const via = norm(resolveName(name)) === norm(name) ? '' : ' [alias]'
+      matched.push(`${name} → ${hits[0].displayName} (${hits[0].firebaseUid})${via}`)
       if (apply) {
+        // `workerName` is deliberately KEPT, not unset. Two reasons: it is the only record of what
+        // the row originally said, which matters if a mapping is ever disputed; and leaving it means
+        // the currently-deployed Worker Wages page (which renders workerName) keeps showing names
+        // during the window between this migration and the code deploy. The rekeyed schema ignores
+        // it. That also makes this migration reversible — $unset userId to undo.
         await col.updateOne(
           { _id: r._id },
-          {
-            $set: { userId: hits[0].firebaseUid, userName: hits[0].displayName, dailyHours: r.dailyHours ?? 8 },
-            $unset: { workerName: '' },
-          },
+          { $set: { userId: hits[0].firebaseUid, userName: hits[0].displayName, dailyHours: r.dailyHours ?? 8 } },
         )
       }
     } else if (hits.length > 1) {

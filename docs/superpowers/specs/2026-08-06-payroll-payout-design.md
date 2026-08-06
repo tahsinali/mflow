@@ -404,6 +404,37 @@ August would have reported ₹0 labour and understated cost by ₹5.17 lakh.
 August switches to the attendance-derived actual only when its payroll is closed. Nothing else in the
 report moves.
 
+### Cost vs payability — why the pool and the payroll map differ
+
+`sumWagePool` (the MIS labour pool) counts **every** active wage row, including ones not yet keyed to
+a user. `wageForMonth` (the payroll map) counts only rows with a `userId`.
+
+That asymmetry is deliberate. A worker whose MFlow account hasn't been created yet still costs the
+mill their wage every month, so excluding them from the labour pool would understate cost — and worse,
+would make the MIS labour line silently depend on how far account creation happens to have got.
+Payroll is the opposite: it pays a *person*, and a row with no account has nobody to pay.
+
+Caught during the 2026-08-06 migration, when 5 of 21 rows had no matching account. Without the split,
+August's MIS labour would have read ₹4,17,416 instead of ₹5,16,616 — ₹99,200 of real cost vanishing
+because five logins didn't exist yet.
+
+### Migration: the name alias map
+
+Wage rows were typed by hand; MFlow accounts were created separately; the same person is spelled
+differently in each. `migrate-worker-wages-to-users.ts` carries an explicit `NAME_ALIASES` map —
+confirmed by Shobhit on 2026-08-06, never inferred, because a wrong match pays one person another's
+salary permanently and invisibly. It lives in the repo rather than being applied as untracked prod
+edits, so the mapping is reviewable and the migration stays re-runnable.
+
+The migration **keeps** `workerName` rather than unsetting it: it is the only record of what the row
+originally said, it lets the pre-deploy Worker Wages page keep rendering names during the window
+between migration and deploy, and it makes the whole migration reversible (`$unset userId` to undo).
+
+**Applied to prod 2026-08-06:** 16 of 21 rows rekeyed (7 via alias). The remaining 5 — Bharath, Imran,
+Jamal, Akash, Sunny — have no MFlow account yet; accounts are being created separately, and re-running
+the migration picks them up. They count toward the MIS labour pool today but cannot be paid until
+their logins exist.
+
 ### Run the migration before anything else
 
 ```

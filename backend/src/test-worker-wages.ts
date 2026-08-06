@@ -1,6 +1,7 @@
 import { test, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
 import { as, expectDenied, makeOrg, makeUser } from './test/http'
+import mongoose from 'mongoose'
 import { wageForMonth, sumWagePool } from './services/wages'
 
 let orgId: string
@@ -119,6 +120,33 @@ test('wageForMonth carries dailyHours forward with the rate', async () => {
   const w = (await wageForMonth(orgId, '2026-09')).get(ravi.firebaseUid)
   expect(w?.monthlyWage).toBe(18000)
   expect(w?.dailyHours).toBe(10)
+})
+
+// The pool is a COST figure; the payroll map is a PAYABILITY figure. A wage row that hasn't been
+// linked to an MFlow account yet still costs the mill money every month — dropping it from the pool
+// would understate labour cost and make the MIS line depend on how far account creation has got.
+test('an unmigrated wage row counts toward the pool but not toward payroll', async () => {
+  await setWage(ravi.firebaseUid, 18000, '2026-08')
+  // A legacy row as it exists before migrate-worker-wages-to-users.ts runs: name, no userId.
+  await mongoose.connection.collection('workerwages').insertOne({
+    orgId, workerName: 'Bharath', monthlyWage: 5000, effectiveMonth: '2026-08',
+    active: true, isTest: false, createdBy: 'legacy',
+  })
+
+  expect(await sumWagePool(orgId, '2026-08')).toBe(23000)          // cost includes Bharath
+  const payroll = await wageForMonth(orgId, '2026-08')
+  expect(payroll.size).toBe(1)                                      // payroll cannot pay him yet
+  expect(payroll.has(ravi.firebaseUid)).toBe(true)
+})
+
+test('an unmigrated row is counted once, not once per month it carries forward', async () => {
+  await mongoose.connection.collection('workerwages').insertMany([
+    { orgId, workerName: 'Bharath', monthlyWage: 5000, effectiveMonth: '2026-06', active: true, isTest: false, createdBy: 'l' },
+    { orgId, workerName: 'Bharath', monthlyWage: 6000, effectiveMonth: '2026-07', active: true, isTest: false, createdBy: 'l' },
+  ])
+  // Latest row at or before the month wins — the same rule as for user-keyed rows.
+  expect(await sumWagePool(orgId, '2026-06')).toBe(5000)
+  expect(await sumWagePool(orgId, '2026-08')).toBe(6000)
 })
 
 test('workers pick-list flags who has no wage on file', async () => {
