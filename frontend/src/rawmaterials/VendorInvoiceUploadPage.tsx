@@ -52,7 +52,7 @@ export default function VendorInvoiceUploadPage() {
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-4">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">Ingest Vendor Invoice</h1>
-        <button onClick={() => nav('/raw-materials/po')} className="text-sm text-gray-500">← Raw Material POs</button>
+        <button onClick={() => nav('/purchasing?type=raw')} className="text-sm text-gray-500">← Raw Material POs</button>
       </div>
       <div className="bg-white rounded-lg p-6 shadow-sm text-center">
         <p className="text-sm text-gray-600 mb-3">Upload a vendor invoice PDF. Claude parses it and proposes a mapping for each line — you review before stock is updated.</p>

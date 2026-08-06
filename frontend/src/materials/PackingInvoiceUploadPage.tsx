@@ -40,7 +40,7 @@ export default function PackingInvoiceUploadPage() {
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-4">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">Ingest Packing Invoice</h1>
-        <button onClick={() => nav('/materials/po')} className="text-sm text-gray-500">← Packing Material POs</button>
+        <button onClick={() => nav('/purchasing?type=packing')} className="text-sm text-gray-500">← Packing Material POs</button>
       </div>
       <div className="bg-white rounded-lg p-6 shadow-sm text-center">
         <p className="text-sm text-gray-600 mb-3">Upload a packing-material vendor invoice PDF. Claude parses it and proposes a material match per line — you review before stock is updated.</p>
