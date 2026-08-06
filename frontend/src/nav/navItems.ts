@@ -9,7 +9,6 @@ import {
   PackageCheck,
   Wallet,
   Boxes,
-  PackagePlus,
   Cog,
   TrendingUp,
   Package,
@@ -89,6 +88,9 @@ const INV: Role[] = ['inventory_manager', 'supervisor', 'plant_manager']
 const INV_CONFIG: Role[] = ['inventory_manager', 'plant_manager']
 // Consumables are open to supervisors + all managers (per the standalone-inventory brief).
 const CONSUMABLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
+// Consolidated Raise/Approve PO page: union of the per-kind raise gates (ops_manager only reaches it
+// for consumables, but the page itself hides types a given role can't raise).
+const PO_RAISE: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor']
 // Compliance registers + schedule setup: managers + supervisor + quality manager (workers use the
 // personal per-type queues only, which are open to ALL_ROLES).
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
@@ -146,12 +148,14 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Inventory',
     entries: [
+      // One page to raise, approve, receive and review purchase orders across every material type —
+      // replaces the per-type "Add/Update Stock" links that used to live inside each group below.
+      { label: 'Raise/Approve PO', path: '/purchasing', icon: ShoppingCart, roles: PO_RAISE },
       {
         label: 'Raw Materials',
         icon: Boxes,
         children: [
           { label: 'Stock Levels', path: '/raw-materials', icon: Boxes, roles: INV },
-          { label: 'Add/Update Stock', path: '/raw-materials/po', icon: PackagePlus, roles: INV },
           { label: 'Config', path: '/raw-materials/config', icon: Cog, roles: INV_CONFIG },
         ],
       },
@@ -160,7 +164,6 @@ export const NAV: NavSectionDef[] = [
         icon: Layers,
         children: [
           { label: 'Stock Levels', path: '/stock', icon: Layers, roles: INV },
-          { label: 'Add/Update Stock', path: '/intake/intermediate', icon: PackagePlus, roles: INV_CONFIG },
           { label: 'Config', path: '/intermediate-goods/config', icon: Settings, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager'] },
           { label: 'Intermediate Materials', path: '/intermediate-materials/config', icon: Cog, roles: INV_CONFIG },
         ],
@@ -170,7 +173,6 @@ export const NAV: NavSectionDef[] = [
         icon: Package,
         children: [
           { label: 'Stock Levels', path: '/materials', icon: Package, roles: INV },
-          { label: 'Add/Update Stock', path: '/materials/po', icon: PackagePlus, roles: INV },
           { label: 'Config', path: '/materials/config', icon: Cog, roles: INV_CONFIG },
         ],
       },
@@ -179,7 +181,6 @@ export const NAV: NavSectionDef[] = [
         icon: PackageCheck,
         children: [
           { label: 'Stock Levels', path: '/finished-goods', icon: PackageCheck, roles: ['inventory_manager', 'supervisor', 'plant_manager', 'ops_manager'] },
-          { label: 'Add/Update White-Labels', path: '/intake/white-label', icon: PackagePlus, roles: ['inventory_manager', 'plant_manager', 'ops_manager'] },
           { label: 'Config', path: '/finished-goods/config', icon: Cog, roles: ['ops_manager', 'plant_manager'] },
         ],
       },
@@ -188,7 +189,6 @@ export const NAV: NavSectionDef[] = [
         icon: HardHat,
         children: [
           { label: 'Stock & Items', path: '/consumables', icon: HardHat, roles: CONSUMABLES },
-          { label: 'Add/Update Stock', path: '/consumables/po', icon: PackagePlus, roles: CONSUMABLES },
         ],
       },
     ],
@@ -226,7 +226,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
-      { label: 'Purchase History', path: '/purchasing', icon: ShoppingCart, roles: INV },
       { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: MGRS },
     ],
   },

@@ -124,7 +124,7 @@ export default function RawMaterialsStockPage() {
         </div>
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
-      <p className="text-xs text-gray-500">Stock comes in by receiving a purchase order on the <a href="/raw-materials/po" className="text-blue-600">Add/Update Stock</a> page — each receipt creates a lot here. Use the forms below to correct counts.</p>
+      <p className="text-xs text-gray-500">Stock comes in by receiving a purchase order on the <a href="/purchasing?type=raw" className="text-blue-600">Add/Update Stock</a> page — each receipt creates a lot here. Use the forms below to correct counts.</p>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <p className="text-xs font-medium text-gray-500">On hand</p>

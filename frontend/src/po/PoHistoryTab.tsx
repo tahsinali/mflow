@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
 import { apiGet } from '../api/client'
 
+// Cross-kind PO history — folded in from the old standalone /purchasing page as the second tab of the
+// consolidated Raise/Approve PO page. Adds a free-text search (PO no. / vendor) and a click-through
+// detail drawer over what was there before, and honours the server's ₹-gating (`money`): when the
+// viewer isn't the plant manager the amounts arrive zeroed and every ₹ surface below is hidden.
+
 type Kind = 'packing' | 'raw' | 'intermediate' | 'whitelabel' | 'consumable'
 interface ReceiptLite { photoUrl: string; receivedByName: string; receivedAt: string | null }
+interface LineDetail { name: string; qtyOrdered: number; qtyReceived: number; unitCost: number; gstRate: number }
 interface PoRow {
   id: string; kind: Kind; poNumber: string; vendorName: string; status: string; open: boolean
   createdAt: string; createdByName: string; lineCount: number; qtyOrdered: number; qtyReceived: number
-  subtotal: number; tax: number; total: number; receivedSubtotal: number; receipts?: ReceiptLite[]
+  subtotal: number; tax: number; total: number; receivedSubtotal: number; receipts?: ReceiptLite[]; lines?: LineDetail[]
 }
 interface KindSummary { kind: Kind; count: number; total: number }
 interface Summary { count: number; openCount: number; subtotal: number; tax: number; total: number; receivedSubtotal: number; byKind: KindSummary[] }
 interface VendorOption { id: string; name: string }
-interface Report { from: string | null; to: string | null; kind: Kind | 'all'; vendorId: string | null; vendors: VendorOption[]; rows: PoRow[]; summary: Summary }
+interface Report { from: string | null; to: string | null; kind: Kind | 'all'; vendorId: string | null; money: boolean; vendors: VendorOption[]; rows: PoRow[]; summary: Summary }
 
 type Preset = '7d' | '30d' | '90d' | 'all' | 'range'
 
@@ -51,31 +57,31 @@ function rangeFor(preset: Preset, fromInput: string, toInput: string): { from?: 
   if (preset === '7d') return { from: new Date(mid.getTime() - 6 * DAY).toISOString(), to: end }
   if (preset === '30d') return { from: new Date(mid.getTime() - 29 * DAY).toISOString(), to: end }
   if (preset === '90d') return { from: new Date(mid.getTime() - 89 * DAY).toISOString(), to: end }
-  // custom range: inclusive of both endpoint days
   const from = fromInput ? istMidnight(new Date(fromInput + 'T00:00:00Z')) : undefined
   const to = toInput ? new Date(istMidnight(new Date(toInput + 'T00:00:00Z')).getTime() + DAY) : undefined
   return { from: from?.toISOString(), to: to?.toISOString() }
 }
 
-export default function PurchaseOrdersPage() {
+export default function PoHistoryTab() {
   const [kind, setKind] = useState<Kind | 'all'>('all')
   const [preset, setPreset] = useState<Preset>('30d')
   const [fromInput, setFromInput] = useState('')
   const [toInput, setToInput] = useState('')
   const [vendorId, setVendorId] = useState('')
   const [onlyWithReceipts, setOnlyWithReceipts] = useState(false)
+  const [search, setSearch] = useState('')
+  const [selected, setSelected] = useState<PoRow | null>(null)
 
   const [report, setReport] = useState<Report | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // A vendor selection only makes sense within the current type+date window; changing either resets it
-  // so we never send a vendorId that isn't in the refreshed dropdown options.
+  // A vendor selection only makes sense within the current type+date window; changing either resets it.
   useEffect(() => { setVendorId('') }, [kind, preset, fromInput, toInput])
 
   useEffect(() => {
     const { from, to } = rangeFor(preset, fromInput, toInput)
-    if (preset === 'range' && (!from || !to)) return // wait for both dates
+    if (preset === 'range' && (!from || !to)) return
     const params = new URLSearchParams()
     if (kind !== 'all') params.set('kind', kind)
     if (from) params.set('from', from)
@@ -88,43 +94,49 @@ export default function PurchaseOrdersPage() {
       .finally(() => setLoading(false))
   }, [kind, preset, fromInput, toInput, vendorId])
 
+  const money = report?.money !== false
   const allRows = report?.rows ?? []
-  const rows = onlyWithReceipts ? allRows.filter(r => (r.receipts?.length ?? 0) > 0) : allRows
+  const q = search.trim().toLowerCase()
+  const rows = useMemo(() => allRows.filter(r => {
+    if (onlyWithReceipts && (r.receipts?.length ?? 0) === 0) return false
+    if (!q) return true
+    return `${r.poNumber} ${r.vendorName} ${KIND_LABEL[r.kind]} ${r.status.replace(/_/g, ' ')}`.toLowerCase().includes(q)
+  }), [allRows, onlyWithReceipts, q])
   const receiptedCount = useMemo(() => allRows.filter(r => (r.receipts?.length ?? 0) > 0).length, [allRows])
   const s = report?.summary
 
   const inp = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white'
   const kindTabs: (Kind | 'all')[] = ['all', 'raw', 'intermediate', 'packing', 'whitelabel', 'consumable']
 
-  const tiles = useMemo(() => s ? [
-    { label: 'Purchase orders', value: s.count.toLocaleString('en-IN'), sub: s.openCount > 0 ? `${s.openCount} still open` : 'all received/closed' },
-    { label: 'Order value (incl. tax)', value: rupees(s.total), sub: `${rupees(s.subtotal)} + ${rupees(s.tax)} GST` },
-    { label: 'Received value', value: rupees(s.receivedSubtotal), sub: 'ex-tax, goods in so far' },
-  ] : [], [s])
+  const tiles = useMemo(() => {
+    if (!s) return []
+    const t = [{ label: 'Purchase orders', value: s.count.toLocaleString('en-IN'), sub: s.openCount > 0 ? `${s.openCount} still open` : 'all received/closed' }]
+    if (money) {
+      t.push({ label: 'Order value (incl. tax)', value: rupees(s.total), sub: `${rupees(s.subtotal)} + ${rupees(s.tax)} GST` })
+      t.push({ label: 'Received value', value: rupees(s.receivedSubtotal), sub: 'ex-tax, goods in so far' })
+    }
+    return t
+  }, [s, money])
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 max-w-6xl mx-auto space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-gray-900">Purchase Orders</h1>
-        <a href="/stock-alerts" className="text-sm text-blue-600">← Back</a>
-      </div>
-      <p className="text-xs text-gray-500 -mt-2">Every stock purchase order — raw materials, additives, packing &amp; white-labels — raised in the selected window. Tap a receipt photo to view it full-size.</p>
+    <div className="space-y-4">
+      <p className="text-xs text-gray-500">Every stock purchase order — raw, intermediate, packing, white-label &amp; consumables — raised in the selected window. Tap a row for the full order.</p>
 
       {/* Type tabs */}
       <div className="flex flex-wrap gap-1">
         {kindTabs.map(k => (
-          <button
-            key={k}
-            onClick={() => setKind(k)}
-            className={`text-xs px-3 py-1.5 rounded-full border ${kind === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
-          >
+          <button key={k} onClick={() => setKind(k)}
+            className={`text-xs px-3 py-1.5 rounded-full border ${kind === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
             {k === 'all' ? 'All types' : KIND_LABEL[k]}
           </button>
         ))}
       </div>
 
-      {/* Date range */}
+      {/* Search + filters */}
       <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs font-medium text-gray-500 flex-1 min-w-[12rem]">Search
+          <input className={`${inp} block mt-0.5 w-full`} placeholder="PO no. or vendor…" value={search} onChange={e => setSearch(e.target.value)} />
+        </label>
         <label className="text-xs font-medium text-gray-500">Range
           <select className={`${inp} block mt-0.5`} value={preset} onChange={e => setPreset(e.target.value as Preset)}>
             <option value="7d">Last 7 days</option>
@@ -152,7 +164,7 @@ export default function PurchaseOrdersPage() {
         </label>
         <label className="text-xs font-medium text-gray-600 flex items-center gap-1.5 pb-1.5 cursor-pointer select-none">
           <input type="checkbox" className="rounded border-gray-300" checked={onlyWithReceipts} onChange={e => setOnlyWithReceipts(e.target.checked)} />
-          Only with receipt photos{receiptedCount > 0 ? ` (${receiptedCount})` : ''}
+          Only with receipts{receiptedCount > 0 ? ` (${receiptedCount})` : ''}
         </label>
       </div>
 
@@ -160,25 +172,25 @@ export default function PurchaseOrdersPage() {
 
       {/* Summary tiles */}
       {s && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className={`grid grid-cols-1 gap-3 ${money ? 'sm:grid-cols-3' : 'sm:grid-cols-1'}`}>
           {tiles.map(t => (
             <div key={t.label} className="bg-white rounded-xl border border-gray-200 p-3">
               <div className="text-[11px] uppercase tracking-wide text-gray-500">{t.label}</div>
-              <div className="text-xl font-semibold text-gray-900 mt-0.5">{t.value}</div>
+              <div className="text-xl font-semibold text-gray-900 mt-0.5 tabular-nums">{t.value}</div>
               <div className="text-[11px] text-gray-400 mt-0.5">{t.sub}</div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Per-type breakdown (only when viewing all types) */}
-      {s && kind === 'all' && s.byKind.length > 0 && (
+      {/* Per-type breakdown (all types + money only) */}
+      {s && money && kind === 'all' && s.byKind.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {s.byKind.map(k => (
             <div key={k.kind} className="bg-white rounded-lg border border-gray-200 px-3 py-1.5 text-xs flex items-center gap-2">
               <span className={`px-2 py-0.5 rounded-full ${KIND_CHIP[k.kind]}`}>{KIND_LABEL[k.kind]}</span>
               <span className="text-gray-500">{k.count} PO{k.count !== 1 ? 's' : ''}</span>
-              <span className="font-semibold text-gray-800">{rupees(k.total)}</span>
+              <span className="font-semibold text-gray-800 tabular-nums">{rupees(k.total)}</span>
             </div>
           ))}
         </div>
@@ -188,9 +200,7 @@ export default function PurchaseOrdersPage() {
       {loading ? (
         <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-gray-400 py-8 text-center">{onlyWithReceipts
-          ? 'No purchase orders with receipt photos in the selected type and date range.'
-          : 'No purchase orders in the selected type and date range.'}</p>
+        <p className="text-sm text-gray-400 py-8 text-center">No purchase orders match these filters.</p>
       ) : (
         <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
           <table className="w-full text-sm">
@@ -203,13 +213,13 @@ export default function PurchaseOrdersPage() {
                 <th className="px-3 py-2 font-medium">Status</th>
                 <th className="px-3 py-2 font-medium text-right">Lines</th>
                 <th className="px-3 py-2 font-medium text-right">Qty ordered</th>
-                <th className="px-3 py-2 font-medium text-right">Value (incl. tax)</th>
+                {money && <th className="px-3 py-2 font-medium text-right">Value (incl. tax)</th>}
                 <th className="px-3 py-2 font-medium">Receipts</th>
               </tr>
             </thead>
             <tbody>
               {rows.map(r => (
-                <tr key={r.id} className="border-b border-gray-50 last:border-0">
+                <tr key={r.id} onClick={() => setSelected(r)} className="border-b border-gray-50 last:border-0 cursor-pointer hover:bg-gray-50">
                   <td className="px-3 py-2 whitespace-nowrap text-gray-600">{fmtDate(r.createdAt)}</td>
                   <td className="px-3 py-2 whitespace-nowrap font-mono text-gray-800">{r.poNumber || '—'}</td>
                   <td className="px-3 py-2 whitespace-nowrap">
@@ -221,14 +231,14 @@ export default function PurchaseOrdersPage() {
                       {r.status.replace(/_/g, ' ')}
                     </span>
                   </td>
-                  <td className="px-3 py-2 text-right text-gray-600">{r.lineCount}</td>
-                  <td className="px-3 py-2 text-right text-gray-600">{r.qtyOrdered.toLocaleString('en-IN')}</td>
-                  <td className="px-3 py-2 text-right font-medium text-gray-900">{rupees(r.total)}</td>
+                  <td className="px-3 py-2 text-right text-gray-600 tabular-nums">{r.lineCount}</td>
+                  <td className="px-3 py-2 text-right text-gray-600 tabular-nums">{r.qtyOrdered.toLocaleString('en-IN')}</td>
+                  {money && <td className="px-3 py-2 text-right font-medium text-gray-900 tabular-nums">{rupees(r.total)}</td>}
                   <td className="px-3 py-2">
                     {r.receipts && r.receipts.length > 0 ? (
                       <div className="flex flex-wrap items-center gap-1.5">
                         {r.receipts.map((rc, i) => (
-                          <a key={i} href={rc.photoUrl} target="_blank" rel="noreferrer"
+                          <a key={i} href={rc.photoUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}
                             title={`Receipt ${i + 1}${rc.receivedByName ? ` · ${rc.receivedByName}` : ''}${rc.receivedAt ? ` · ${fmtDate(rc.receivedAt)}` : ''}`}
                             className="block h-9 w-9 rounded border border-gray-200 overflow-hidden hover:ring-2 hover:ring-blue-300">
                             <img src={rc.photoUrl} alt={`Receipt ${i + 1}`} className="h-full w-full object-cover" loading="lazy" />
@@ -245,6 +255,83 @@ export default function PurchaseOrdersPage() {
           </table>
         </div>
       )}
+
+      {selected && <PoDetailDrawer row={selected} money={money} onClose={() => setSelected(null)} />}
     </div>
+  )
+}
+
+function PoDetailDrawer({ row, money, onClose }: { row: PoRow; money: boolean; onClose: () => void }) {
+  const total = money ? row.total : 0
+  return (
+    <>
+      <div className="fixed inset-0 bg-black/40 z-40" onClick={onClose} />
+      <div className="fixed top-0 right-0 bottom-0 w-[min(460px,92vw)] bg-white border-l border-gray-200 z-50 overflow-y-auto p-5 space-y-4">
+        <div className="flex justify-between items-start">
+          <div>
+            <p className="font-mono text-sm font-semibold text-gray-900">{row.poNumber || '—'}</p>
+            <p className="text-xs text-gray-500 mt-1 flex items-center gap-2">
+              <span className={`px-2 py-0.5 rounded-full ${KIND_CHIP[row.kind]}`}>{KIND_LABEL[row.kind]}</span>
+              {row.vendorName} · {fmtDate(row.createdAt)}
+            </p>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-700 text-xl leading-none" aria-label="Close">✕</button>
+        </div>
+
+        <span className={`inline-block text-[11px] px-2 py-0.5 rounded-full capitalize ${STATUS_CHIP[row.status] ?? 'bg-gray-100 text-gray-500'}`}>
+          {row.status.replace(/_/g, ' ')}
+        </span>
+
+        <div className="border border-gray-100 rounded-lg overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-gray-50 border-b border-gray-100 text-[11px] text-gray-500">
+                <th className="text-left px-3 py-2 font-medium">Item</th>
+                <th className="text-right px-2 py-2 font-medium">Ordered</th>
+                <th className="text-right px-2 py-2 font-medium">Recv</th>
+                {money && <th className="text-right px-2 py-2 font-medium">₹/unit</th>}
+                <th className="text-right px-2 py-2 font-medium">GST%</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(row.lines ?? []).map((l, i) => (
+                <tr key={i} className="border-t border-gray-50">
+                  <td className="px-3 py-2 text-gray-700 text-xs">{l.name}</td>
+                  <td className="px-2 py-2 text-right tabular-nums text-gray-900">{l.qtyOrdered.toLocaleString('en-IN')}</td>
+                  <td className="px-2 py-2 text-right tabular-nums text-gray-500">{l.qtyReceived.toLocaleString('en-IN')}</td>
+                  {money && <td className="px-2 py-2 text-right tabular-nums text-gray-900">{l.unitCost || '—'}</td>}
+                  <td className="px-2 py-2 text-right tabular-nums text-gray-500">{l.gstRate || 0}</td>
+                </tr>
+              ))}
+              {(row.lines?.length ?? 0) === 0 && (
+                <tr><td colSpan={money ? 5 : 4} className="px-3 py-3 text-xs text-gray-400">No line detail on this PO.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {money && <p className="text-xs text-gray-600 text-right font-medium tabular-nums">Total (incl. GST): {rupees(total)}</p>}
+
+        <p className="text-[11px] text-gray-400 leading-relaxed">
+          {row.createdByName ? `Raised by ${row.createdByName}` : 'Raised'} on {fmtDate(row.createdAt)}
+          {row.qtyReceived > 0 ? ` · ${row.qtyReceived.toLocaleString('en-IN')} of ${row.qtyOrdered.toLocaleString('en-IN')} received` : ''}
+        </p>
+
+        {row.receipts && row.receipts.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">Receipt photos</p>
+            <div className="flex flex-wrap gap-2">
+              {row.receipts.map((rc, i) => (
+                <a key={i} href={rc.photoUrl} target="_blank" rel="noreferrer"
+                  title={`${rc.receivedByName || ''}${rc.receivedAt ? ` · ${fmtDate(rc.receivedAt)}` : ''}`}
+                  className="block h-16 w-16 rounded border border-gray-200 overflow-hidden hover:ring-2 hover:ring-blue-300">
+                  <img src={rc.photoUrl} alt={`Receipt ${i + 1}`} className="h-full w-full object-cover" loading="lazy" />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </>
   )
 }

@@ -20,10 +20,8 @@ const PoListPage = lazy(() => import('./po/PoListPage'))
 const MaterialsAnalyticsPage = lazy(() => import('./materials/MaterialsAnalyticsPage'))
 import MaterialsView from './materials/MaterialsView'
 import MaterialsConfigPage from './materials/MaterialsConfigPage'
-import MaterialPoPage from './materials/MaterialPoPage'
-import PurchaseOrdersPage from './materials/PurchaseOrdersPage'
+import RaiseApprovePoPage from './po/RaiseApprovePoPage'
 import ConsumablesPage from './consumables/ConsumablesPage'
-import ConsumablePoPage from './consumables/ConsumablePoPage'
 import MyCompliancePage from './compliance/MyCompliancePage'
 import ComplianceRegisterPage from './compliance/ComplianceRegisterPage'
 import ComplianceSetupPage from './compliance/ComplianceSetupPage'
@@ -40,7 +38,6 @@ import VendorInvoiceUploadPage from './rawmaterials/VendorInvoiceUploadPage'
 import VendorInvoiceReviewPage from './rawmaterials/VendorInvoiceReviewPage'
 import PackingInvoiceUploadPage from './materials/PackingInvoiceUploadPage'
 import PackingInvoiceReviewPage from './materials/PackingInvoiceReviewPage'
-import RawPoPage from './rawmaterials/RawPoPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import PoProgressPage from './po/PoProgressPage'
@@ -73,8 +70,6 @@ import DurationConfigPage from './watchtower/DurationConfigPage'
 import RateReportPage from './watchtower/RateReportPage'
 import InventoryValuationPage from './inventory/InventoryValuationPage'
 import FlagsPage from './flags/FlagsPage'
-import IntermediateIntakePage from './intake/IntermediateIntakePage'
-import WhiteLabelIntakePage from './intake/WhiteLabelIntakePage'
 import AllTodosPage from './todos/AllTodosPage'
 import MisPage from './reports/MisPage'
 import IncomeStatementPage from './reports/IncomeStatementPage'
@@ -137,11 +132,9 @@ export default function App() {
             <Route path="/po/progress" element={<PoProgressPage />} />
             <Route path="/materials" element={<MaterialsView />} />
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
-            <Route path="/materials/po" element={<MaterialPoPage />} />
-            <Route path="/purchasing" element={<PurchaseOrdersPage />} />
+            <Route path="/purchasing" element={<RaiseApprovePoPage />} />
             <Route path="/materials-analytics" element={<Suspense fallback={<div className="p-4 text-sm text-gray-500">Loading…</div>}><MaterialsAnalyticsPage /></Suspense>} />
             <Route path="/consumables" element={<ConsumablesPage />} />
-            <Route path="/consumables/po" element={<ConsumablePoPage />} />
             <Route path="/compliance" element={<MyCompliancePage />} />
             <Route path="/compliance/mine" element={<MyCompliancePage />} />
             <Route path="/attendance" element={<PunchPage />} />
@@ -158,10 +151,7 @@ export default function App() {
             <Route path="/compliance/setup" element={<ComplianceSetupPage />} />
             <Route path="/compliance/verify" element={<VerifyQueuePage />} />
             <Route path="/compliance/dashboard" element={<ComplianceDashboardPage />} />
-            <Route path="/raw-materials/po" element={<RawPoPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
-            <Route path="/intake/intermediate" element={<IntermediateIntakePage />} />
-            <Route path="/intake/white-label" element={<WhiteLabelIntakePage />} />
             <Route path="/finished-goods" element={<FinishedGoodsStockPage />} />
             <Route path="/finished-goods/value" element={<FinishedGoodsValuePage />} />
             <Route path="/raw-materials/config" element={<RawMaterialsConfigPage />} />

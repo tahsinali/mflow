@@ -149,7 +149,7 @@ export default function ConsumablesPage() {
     <div className="min-h-screen bg-gray-50 p-4 max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold text-gray-900">Consumables</h1>
-        <a href="/consumables/po" className="text-sm text-blue-600">Purchase Orders →</a>
+        <a href="/purchasing?type=consumable" className="text-sm text-blue-600">Purchase Orders →</a>
       </div>
       <p className="text-xs text-gray-500 -mt-2">Factory supplies (face masks, hairnets, gloves…). Standalone stock — replenished by purchase orders, drawn down only by manual adjustment. Not tied to production jobs.</p>
 

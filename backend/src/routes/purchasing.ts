@@ -1,13 +1,13 @@
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { computePurchasingReport } from '../services/purchasingReport'
+import { computePurchasingReport, computePendingActions } from '../services/purchasingReport'
 
 const router = Router()
 
-// Purchasing overview shows PO cost figures, so it is gated to the same roles that raise/approve POs
-// and already see those costs (plant + inventory managers + supervisors). Money stays out of view for
-// everyone else, consistent with the rest of the PO surfaces.
-const PO_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
+// The consolidated Raise/Approve PO page (history + pending badges) is open to the roles that raise
+// or receive POs (plant + inventory managers + supervisors + ops for consumables). ₹ cost figures on
+// top of that are plant-manager-only, matching money gating everywhere else — enforced via `money`.
+const PO_ROLES = ['plant_manager', 'inventory_manager', 'supervisor', 'ops_manager']
 
 // GET /purchasing/pos?kind=&from=&to=&vendorId=
 // kind: packing | raw | intermediate | whitelabel | all (default all)
@@ -21,11 +21,34 @@ router.get('/pos', requireAuth, async (req, res) => {
       from: req.query.from as string | undefined,
       to: req.query.to as string | undefined,
       vendorId: req.query.vendorId as string | undefined,
+      money: hasRole(res, 'plant_manager'), // ₹ figures are plant-manager-only
     })
     res.json(report)
   } catch (err) {
     console.error('[purchasing pos]', err)
     res.status(400).json({ error: 'purchasing_report_failed' })
+  }
+})
+
+// GET /purchasing/pending — outstanding-action badges for the Raise/Approve PO page.
+// Returns what the CALLER can act on: approvals only for the plant manager, receipts only for stock
+// managers (plant + inventory). Counts are org-wide and window-independent so nothing is missed.
+router.get('/pending', requireAuth, async (_req, res) => {
+  if (!PO_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const canApprove = hasRole(res, 'plant_manager')
+    const canReceive = ['plant_manager', 'inventory_manager'].some(r => hasRole(res, r))
+    const empty = { total: 0, byKind: {} }
+    const actions = await computePendingActions(res.locals.orgId)
+    res.json({
+      canApprove,
+      canReceive,
+      pendingApproval: canApprove ? actions.pendingApproval : empty,
+      awaitingReceipt: canReceive ? actions.awaitingReceipt : empty,
+    })
+  } catch (err) {
+    console.error('[purchasing pending]', err)
+    res.status(400).json({ error: 'purchasing_pending_failed' })
   }
 })
 
