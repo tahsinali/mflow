@@ -160,6 +160,23 @@ const OrgSchema = new mongoose.Schema({
       // Phase 2 payout inputs, configurable so the pay rules never need a deploy to tune.
       absenceDivisor: { type: Number, default: 26 },
       otMultiplier: { type: Number, default: 1.5 },
+      // The first date payroll accounts for. Days before this are NEVER materialized, so the
+      // supervisor's queue only ever contains days the feature was actually live for.
+      //
+      // Added 2026-08-06 after the first deploy manufactured 597 undecided days going back to
+      // 22 June — 45 days of lookback applied to a period nobody was ever asked to confirm. That
+      // both flooded the queue and produced a "550 days unconfirmed" alarm email that meant nothing.
+      // Null means "no floor", which is only correct for an org that has always had this feature.
+      dispositionsFrom: { type: String },        // 'YYYY-MM-DD'
+      // Extra addresses for the daily nudge, beyond whoever holds a NUDGE_ROLE. Exists because the
+      // useful audience isn't cleanly a role: the daily queue is supervisor work, but one manager
+      // wants visibility without copying in every holder of a secondary ops_manager role.
+      nudgeEmails: { type: [String], default: [] },
+      // Send-once-per-day watermarks ('YYYY-MM-DD'), claimed atomically before sending. The sweep
+      // runs on every boot and Cloud Run recycles instances constantly, so without these the same
+      // nudge goes out on every cold start. See services/payrollNudge.ts.
+      lastBacklogNudgeOn: { type: String },
+      lastOtNudgeOn: { type: String },
     },
   },
   isActive: { type: Boolean, default: true },

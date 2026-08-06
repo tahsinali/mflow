@@ -45,17 +45,21 @@ export interface CalendarSettings {
   timezone: string
   weeklyOffDays: number[]
   holidays: Set<string>
+  /** No day before this date is ever materialized. See Organization.settings.attendance. */
+  dispositionsFrom?: string
 }
 
 export async function calendarSettings(orgId: string): Promise<CalendarSettings> {
   const [org, s] = await Promise.all([
-    Organization.findOne({ slug: orgId }).select('settings.weeklyOffDays settings.holidays').lean() as any,
+    Organization.findOne({ slug: orgId })
+      .select('settings.weeklyOffDays settings.holidays settings.attendance.dispositionsFrom').lean() as any,
     attendanceSettings(orgId),
   ])
   return {
     timezone: s.timezone,
     weeklyOffDays: org?.settings?.weeklyOffDays ?? [0],
     holidays: new Set<string>(org?.settings?.holidays ?? []),
+    dispositionsFrom: org?.settings?.attendance?.dispositionsFrom || undefined,
   }
 }
 
@@ -128,11 +132,18 @@ export async function materializeRange(
   const [cal, workers] = await Promise.all([calendarSettings(orgId), enrolledWorkers(orgId)])
   if (!workers.length) return empty
 
-  const dates = eachDate(from, to)
+  // The floor: payroll does not account for days before the feature was live for this org. Without
+  // it, the first run of a 45-day lookback manufactures a queue of days nobody was ever asked to
+  // confirm — which is exactly what happened on the 2026-08-06 deploy.
+  const floor = cal.dispositionsFrom
+  const effectiveFrom = floor && floor > from ? floor : from
+  if (effectiveFrom > to) return empty
+
+  const dates = eachDate(effectiveFrom, to)
   if (!dates.length) return empty
 
   const existing = await AttendanceDay.find({
-    orgId, userId: { $in: workers.map(w => w.userId) }, date: { $gte: from, $lte: to },
+    orgId, userId: { $in: workers.map(w => w.userId) }, date: { $gte: effectiveFrom, $lte: to },
   }).select('userId date firstInAt workedMinutes disposition dispositionSource').lean() as any[]
   const byKey = new Map(existing.map(d => [`${d.userId}|${d.date}`, d]))
 

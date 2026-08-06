@@ -4,6 +4,7 @@ import { as, expectDenied, makeOrg, makeUser } from './test/http'
 import AttendanceDay from './models/AttendanceDay'
 import AttendancePunch from './models/AttendancePunch'
 import WorkerWage from './models/WorkerWage'
+import Organization from './models/Organization'
 import { materializeRange, eachDate, weekdayOf, shiftDate } from './services/attendanceCalendar'
 import { recomputeDay } from './services/attendance'
 
@@ -114,6 +115,32 @@ test('punches beat the calendar — a Sunday that was worked is present, not wee
 
   const after = await AttendanceDay.findOne({ orgId, userId: ravi.firebaseUid, date: sunday }).lean() as any
   expect(after.disposition).toBe('present')
+})
+
+// The floor. Without it, the first materialization run walks its full lookback into a period the
+// feature was never live for and manufactures a queue nobody was asked to clear — which is exactly
+// what the 2026-08-06 deploy did: 597 undecided days back to 22 June, and an alarm email to match.
+test('no day before dispositionsFrom is ever materialized', async () => {
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.attendance.dispositionsFrom': '2026-08-13' } })
+  await enrol(ravi)
+  await materializeRange(orgId, '2026-08-10', '2026-08-16', 'actor')
+
+  const dates = (await daysFor(ravi.firebaseUid)).map((d: any) => d.date)
+  expect(dates).toEqual(['2026-08-13', '2026-08-14', '2026-08-15', '2026-08-16'])
+})
+
+test('a range entirely before the floor produces nothing', async () => {
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.attendance.dispositionsFrom': '2026-08-13' } })
+  await enrol(ravi)
+  const r = await materializeRange(orgId, '2026-07-01', '2026-07-31', 'actor')
+  expect(r.created).toBe(0)
+  expect(await daysFor(ravi.firebaseUid)).toHaveLength(0)
+})
+
+test('no floor configured keeps the previous behaviour', async () => {
+  await enrol(ravi)
+  await materializeRange(orgId, '2026-08-10', '2026-08-12', 'actor')
+  expect(await daysFor(ravi.firebaseUid)).toHaveLength(3)
 })
 
 // ── the disposition route ────────────────────────────────────────────────────

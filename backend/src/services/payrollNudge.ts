@@ -1,6 +1,6 @@
 import AttendanceDay from '../models/AttendanceDay'
 import Organization from '../models/Organization'
-import { esc, resolveRoleRecipients, sendResendEmail } from './email'
+import { esc, dedupeEmails, resolveRoleRecipients, sendResendEmail } from './email'
 import { attendanceSettings } from './attendance'
 import { materializeQueueWindow, orgToday, shiftDate } from './attendanceCalendar'
 import { monthBounds } from './payroll'
@@ -27,7 +27,42 @@ const BACKLOG_NUDGE_DAYS = 3
 const OT_NUDGE_FROM_DAY_OF_MONTH = 26
 const OT_NUDGE_UNTIL_DAY_OF_NEXT = 7
 
-const NUDGE_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
+// The daily queue is SUPERVISOR work, so that is the audience. It was originally
+// [supervisor, ops_manager, plant_manager], which resolved to 8 people — sweeping in the quality
+// manager and the inventory manager, both of whom hold ops_manager as a secondary role and neither
+// of whom confirms attendance. Anyone else who wants visibility is added by address via
+// settings.attendance.nudgeEmails rather than by widening this.
+const NUDGE_ROLES = ['supervisor']
+
+/** Recipients: whoever holds a nudge role, plus any explicitly configured addresses. */
+async function nudgeRecipients(orgId: string): Promise<string[]> {
+  const org = await Organization.findOne({ slug: orgId }).select('settings.attendance.nudgeEmails').lean() as any
+  return dedupeEmails([
+    ...(await resolveRoleRecipients(orgId, NUDGE_ROLES)),
+    ...(org?.settings?.attendance?.nudgeEmails ?? []),
+  ])
+}
+
+/**
+ * Claim the right to send `kind` today, atomically. Returns false if it has already gone out.
+ *
+ * This is load-bearing, not a nicety. runSweep() fires on every boot (index.ts) and Cloud Run
+ * recycles instances constantly, so without this the same nudge is re-sent on every cold start —
+ * which is exactly what happened on 2026-08-06. The conditional update is a single-document
+ * operation, so two instances racing cannot both win it.
+ *
+ * The watermark is set BEFORE the send, so a send that then fails is not retried until tomorrow.
+ * That is the deliberate trade: under-sending a reminder is a nuisance, spamming eight people every
+ * time the container restarts is a reason to mute the sender.
+ */
+async function claimDailySend(orgId: string, kind: 'lastBacklogNudgeOn' | 'lastOtNudgeOn', today: string): Promise<boolean> {
+  const field = `settings.attendance.${kind}`
+  const claimed = await Organization.findOneAndUpdate(
+    { slug: orgId, [field]: { $ne: today } },
+    { $set: { [field]: today } },
+  ).lean()
+  return Boolean(claimed)
+}
 
 export interface NudgeResult { backlogSent: boolean; otSent: boolean }
 
@@ -49,9 +84,11 @@ export async function runPayrollNudge(orgId: string): Promise<NudgeResult> {
   const staleBefore = shiftDate(today, -BACKLOG_NUDGE_DAYS)
   const stale = await AttendanceDay.countDocuments({ orgId, disposition: null, date: { $lt: staleBefore } })
   if (stale > 0) {
-    const oldest = await AttendanceDay.findOne({ orgId, disposition: null }).sort({ date: 1 }).select('date').lean() as any
-    const to = await resolveRoleRecipients(orgId, NUDGE_ROLES)
-    if (to.length) {
+    // Recipients are resolved BEFORE the claim: claiming first would burn today's slot on an org
+    // with nobody to notify, and the nudge would then be skipped again tomorrow for no reason.
+    const to = await nudgeRecipients(orgId)
+    if (to.length && await claimDailySend(orgId, 'lastBacklogNudgeOn', today)) {
+      const oldest = await AttendanceDay.findOne({ orgId, disposition: null }).sort({ date: 1 }).select('date').lean() as any
       const subject = `${stale} attendance day${stale > 1 ? 's' : ''} still unconfirmed`
       const body = `${stale} day${stale > 1 ? 's' : ''} of attendance ${stale > 1 ? 'have' : 'has'} not been confirmed yet` +
         (oldest ? `, going back to ${oldest.date}` : '') +
@@ -73,8 +110,8 @@ export async function runPayrollNudge(orgId: string): Promise<NudgeResult> {
       otMinutes: { $gt: 0 }, 'otDecision.at': { $exists: false },
     })
     if (pending > 0) {
-      const to = await resolveRoleRecipients(orgId, NUDGE_ROLES)
-      if (to.length) {
+      const to = await nudgeRecipients(orgId)
+      if (to.length && await claimDailySend(orgId, 'lastOtNudgeOn', today)) {
         const subject = `Final reminder: ${pending} overtime day${pending > 1 ? 's' : ''} undecided for ${month}`
         const body = `${pending} day${pending > 1 ? 's' : ''} of recorded overtime in ${month} ${pending > 1 ? 'have' : 'has'} not been approved or rejected. ` +
           'Payroll for the month cannot be closed until every one is decided — undecided overtime is never silently paid or silently dropped.'
