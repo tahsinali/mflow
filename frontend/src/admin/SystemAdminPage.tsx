@@ -69,7 +69,7 @@ export default function SystemAdminPage() {
   const [bankAccounts, setBankAccounts] = useState<{ label: string; active: boolean }[]>([])
   const [newBankAccount, setNewBankAccount] = useState('')
   const [savingBankAccounts, setSavingBankAccounts] = useState(false)
-  const [inboundGrn, setInboundGrn] = useState<{ enabled: boolean; address: string; allowedSenders: string[] }>({ enabled: false, address: '', allowedSenders: [] })
+  const [inboundGrn, setInboundGrn] = useState<{ enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders: string[] }>({ enabled: false, address: '', allowedSenders: [], xlsxSenders: [] })
   const [newInboundSender, setNewInboundSender] = useState('')
   const [savingInbound, setSavingInbound] = useState(false)
   const [inboundErr, setInboundErr] = useState<string | null>(null)
@@ -82,7 +82,7 @@ export default function SystemAdminPage() {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[] }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -91,7 +91,7 @@ export default function SystemAdminPage() {
     setExpenseCategories(sc.expenseCategories ?? [])
     setIncomeCategories(sc.incomeCategories ?? [])
     setBankAccounts(sc.bankAccounts ?? [])
-    setInboundGrn(sc.inboundGrn ?? { enabled: false, address: '', allowedSenders: [] })
+    setInboundGrn({ enabled: sc.inboundGrn?.enabled ?? false, address: sc.inboundGrn?.address ?? '', allowedSenders: sc.inboundGrn?.allowedSenders ?? [], xlsxSenders: sc.inboundGrn?.xlsxSenders ?? [] })
     setAtt({ ...ATT_DEFAULTS, ...(sc.attendance ?? {}) })
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
@@ -177,7 +177,7 @@ export default function SystemAdminPage() {
 
   // Inbound GRN by email. An allowlist entry is a full address (jo@acme.com) or a whole domain (@acme.com).
   const SENDER_RE = /^(@[^\s@]+\.[^\s@]+|[^\s@]+@[^\s@]+\.[^\s@]+)$/
-  const saveInboundGrn = async (next: { enabled: boolean; address: string; allowedSenders: string[] }) => {
+  const saveInboundGrn = async (next: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders: string[] }) => {
     setSavingInbound(true); setInboundErr(null)
     try { await apiPatch('/admin/scheduling-config', { inboundGrn: next }); setInboundGrn(next) }
     catch { setInboundErr("Couldn't save — check the address and senders."); await load() }
@@ -610,13 +610,18 @@ export default function SystemAdminPage() {
           onBlur={() => { const a = inboundGrn.address.trim().toLowerCase(); if (a === '' || EMAIL_RE.test(a)) saveInboundGrn({ ...inboundGrn, address: a }) }}
           className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm mb-3" />
 
-        <label className="block text-xs text-gray-600 mb-1">Allowed senders <span className="text-gray-400">— full address or @domain; mail from anyone else is not auto-filed</span></label>
+        <label className="block text-xs text-gray-600 mb-1">Allowed senders <span className="text-gray-400">— full address or @domain; mail from anyone else is not auto-filed. Tick <b>Excel</b> for a sender whose GRN arrives as a spreadsheet instead of a PDF.</span></label>
         <div className="space-y-1.5 mb-2">
           {inboundGrn.allowedSenders.map((s, i) => (
             <div key={s || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
               <span className="truncate">{s}</span>
-              <button onClick={() => saveInboundGrn({ ...inboundGrn, allowedSenders: inboundGrn.allowedSenders.filter((_, j) => j !== i) })}
-                disabled={savingInbound} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+              <label className="ml-auto flex items-center gap-1 text-xs text-gray-500 shrink-0" title="This sender emails GRNs as an Excel sheet (parsed by column), not a PDF.">
+                <input type="checkbox" checked={inboundGrn.xlsxSenders.includes(s)} disabled={savingInbound}
+                  onChange={e => saveInboundGrn({ ...inboundGrn, xlsxSenders: e.target.checked ? [...inboundGrn.xlsxSenders, s] : inboundGrn.xlsxSenders.filter(x => x !== s) })} />
+                Excel
+              </label>
+              <button onClick={() => saveInboundGrn({ ...inboundGrn, allowedSenders: inboundGrn.allowedSenders.filter((_, j) => j !== i), xlsxSenders: inboundGrn.xlsxSenders.filter(x => x !== s) })}
+                disabled={savingInbound} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
             </div>
           ))}
           {inboundGrn.allowedSenders.length === 0 && <p className="text-sm text-gray-400">None — with an empty list, no email is auto-filed.</p>}

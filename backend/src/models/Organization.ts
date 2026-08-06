@@ -122,6 +122,9 @@ const OrgSchema = new mongoose.Schema({
       enabled: { type: Boolean, default: false },
       address: { type: String, default: '' },
       allowedSenders: { type: [String], default: [] },
+      // Subset of allowedSenders whose GRN arrives as an Excel sheet (mapped-column parse), not a PDF.
+      // Same match form as allowedSenders (full email or @domain). Everyone else stays PDF + Claude.
+      xlsxSenders: { type: [String], default: [] },
     },
     // Geo-fenced attendance. `lat`/`lng` is the mill ENTRY GATE — where people physically stand
     // when they punch — not the building centroid: centring on the gate is what minimises
