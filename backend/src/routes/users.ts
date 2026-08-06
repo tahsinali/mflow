@@ -21,6 +21,18 @@ export const canEditOwnRoles = (isSelf: boolean, nextRoles: string[]): boolean =
   !isSelf || nextRoles.includes('plant_manager')
 export const canDeactivate = (isSelf: boolean): boolean => !isSelf
 
+// Employment dates. `joinedOn` is load-bearing for pay, not decoration: payroll materializes one
+// attendance day per calendar date within [joinedOn, leftOn], and prorates a partial month against
+// it. Left unset it falls back to the account's createdAt — so a worker who has been on the floor
+// for months but whose LOGIN is created today reads as a mid-month joiner and is silently underpaid.
+// Always set it to when they actually started, not when you got round to making the account.
+const parseDate = (v: unknown): Date | null | undefined => {
+  if (v === undefined) return undefined            // not supplied — leave as is
+  if (v === null || v === '') return null          // explicitly cleared
+  const d = new Date(String(v))
+  return isNaN(d.getTime()) ? undefined : d
+}
+
 const claimsFor = (roles: string[], orgId: string, displayName: string) =>
   ({ roles, role: primaryRole(roles), orgId, displayName })
 
@@ -52,6 +64,7 @@ router.get('/', requireAuth, async (_req, res) => {
     id: String(u._id), email: u.get('email'), notifyEmail: u.get('notifyEmail') ?? '',
     displayName: u.get('displayName'),
     roles: u.get('roles') ?? [], skills: u.get('skills') ?? [], isActive: u.get('isActive') !== false,
+    joinedOn: u.get('joinedOn') ?? null, leftOn: u.get('leftOn') ?? null,
   })))
 })
 
@@ -64,11 +77,18 @@ router.post('/', requireAuth, async (req, res) => {
   if (!validRoles(roles)) return res.status(400).json({ error: 'invalid_roles' })
   const skills = req.body?.skills
   if (skills !== undefined && !validSkills(skills)) return res.status(400).json({ error: 'invalid_skills' })
+  // Reject a malformed date rather than silently falling back to createdAt and underpaying them.
+  const joinedOn = parseDate(req.body?.joinedOn)
+  if (req.body?.joinedOn !== undefined && joinedOn === undefined) return res.status(400).json({ error: 'invalid_joined_on' })
   try {
     const fb = await getAuth().createUser({ email, password, displayName })
     await getAuth().setCustomUserClaims(fb.uid, claimsFor(roles, orgId, displayName))
-    const user = await User.create({ orgId, firebaseUid: fb.uid, email, displayName, roles: roles as any, skills: (skills ?? []) as any })
-    res.json({ id: String(user._id), email, displayName, roles, skills: skills ?? [], isActive: true })
+    const user = await User.create({
+      orgId, firebaseUid: fb.uid, email, displayName,
+      roles: roles as any, skills: (skills ?? []) as any,
+      ...(joinedOn ? { joinedOn } : {}),
+    })
+    res.json({ id: String(user._id), email, displayName, roles, skills: skills ?? [], isActive: true, joinedOn: joinedOn ?? null })
   } catch (err: any) {
     console.error('[users POST]', err)
     res.status(400).json({ error: 'user_create_failed' })
@@ -107,6 +127,38 @@ router.patch('/:id/roles', requireAuth, async (req, res) => {
 
 // WS-6 21a: set a user's skills (within-role affinity). Stored in Mongo only — skills never gate
 // access, so they don't belong in the auth token (unlike roles). Plant-manager only.
+// PATCH /api/users/:id/employment  { joinedOn?, leftOn? }  (null clears)
+// Correcting these AFTER a month has been closed does not change that month — a closed PayrollMonth
+// is frozen. It only affects months still open.
+router.patch('/:id/employment', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const joinedOn = parseDate(req.body?.joinedOn)
+  const leftOn = parseDate(req.body?.leftOn)
+  if (req.body?.joinedOn !== undefined && joinedOn === undefined) return res.status(400).json({ error: 'invalid_joined_on' })
+  if (req.body?.leftOn !== undefined && leftOn === undefined) return res.status(400).json({ error: 'invalid_left_on' })
+
+  const set: Record<string, unknown> = {}
+  if (joinedOn !== undefined) set.joinedOn = joinedOn
+  if (leftOn !== undefined) set.leftOn = leftOn
+  if (!Object.keys(set).length) return res.status(400).json({ error: 'nothing_to_update' })
+
+  try {
+    const u = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!u) return res.status(404).json({ error: 'not_found' })
+    const nextJoined = joinedOn !== undefined ? joinedOn : u.get('joinedOn')
+    const nextLeft = leftOn !== undefined ? leftOn : u.get('leftOn')
+    // An inverted window would materialize no days at all and pay them nothing, silently.
+    if (nextJoined && nextLeft && new Date(nextLeft) < new Date(nextJoined)) {
+      return res.status(400).json({ error: 'left_before_joined' })
+    }
+    await User.updateOne({ _id: u._id }, { $set: set })
+    res.json({ ok: true, joinedOn: nextJoined ?? null, leftOn: nextLeft ?? null })
+  } catch (err) {
+    console.error('[users employment]', err)
+    res.status(400).json({ error: 'employment_update_failed' })
+  }
+})
+
 router.patch('/:id/skills', requireAuth, async (req, res) => {
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const { skills } = req.body ?? {}

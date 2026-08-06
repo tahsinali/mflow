@@ -7,7 +7,7 @@ import { ROLE_PRIORITY } from '../auth/roles'
 const ROLES = ROLE_PRIORITY as readonly string[]
 // WS-6 21a/21b: packer specializations (mirrors services/skills.ts SKILLS). sealing/cartoning gate.
 const SKILLS = ['batch_coding','stickering','manual_fill','machine_fill'] as const
-type U = { id: string; email: string; notifyEmail: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean }
+type U = { id: string; email: string; notifyEmail: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean; joinedOn: string | null; leftOn: string | null }
 type Msg = { ok: boolean; text: string }
 
 export default function UsersAdminPage() {
@@ -23,7 +23,9 @@ export default function UsersAdminPage() {
   const [pwDraft, setPwDraft] = useState('')
   const [emailFor, setEmailFor] = useState<string | null>(null)
   const [emailDraft, setEmailDraft] = useState('')
-  const [form, setForm] = useState({ email: '', displayName: '', password: '', roles: [] as string[] })
+  const [form, setForm] = useState({ email: '', displayName: '', password: '', roles: [] as string[], joinedOn: '' })
+  const [empFor, setEmpFor] = useState<string | null>(null)
+  const [empDraft, setEmpDraft] = useState({ joinedOn: '', leftOn: '' })
 
   const load = async () => {
     try { setUsers(await apiGet<U[]>('/users')) }
@@ -46,7 +48,15 @@ export default function UsersAdminPage() {
     if (!form.roles.length) return setMsg({ ok: false, text: 'Pick at least one role' })
     const ok = await run(() => apiPost('/users', form), `Created ${form.email}`,
       'Create failed — email may be taken, or Firebase Auth is unavailable (works in production).')
-    if (ok) setForm({ email: '', displayName: '', password: '', roles: [] })
+    if (ok) setForm({ email: '', displayName: '', password: '', roles: [], joinedOn: '' })
+  }
+
+  const saveEmployment = async (u: U) => {
+    const ok = await run(() => apiPatch(`/users/${u.id}/employment`, {
+      joinedOn: empDraft.joinedOn || null,
+      leftOn: empDraft.leftOn || null,
+    }), `Employment dates updated for ${u.displayName}`, 'Employment update failed')
+    if (ok) setEmpFor(null)
   }
 
   const saveRoles = async (u: U) => {
@@ -100,6 +110,15 @@ export default function UsersAdminPage() {
           value={form.displayName} onChange={e => setForm({ ...form, displayName: e.target.value })} />
         <input className="w-full border rounded p-2 text-sm" type="text" placeholder="initial password (≥6)"
           value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
+        {/* Payroll prorates a partial month against this date, and falls back to the account's
+            creation date when it's blank. A worker who has been on the floor for months but whose
+            login is made today would then read as a mid-month joiner and be underpaid, with no
+            error anywhere. Set it to when they actually started. */}
+        <label className="block text-xs text-gray-500">
+          Joining date — when they actually started, not today
+          <input className="mt-1 w-full border rounded p-2 text-sm" type="date"
+            value={form.joinedOn} onChange={e => setForm({ ...form, joinedOn: e.target.value })} />
+        </label>
         <div className="flex flex-wrap gap-1">
           {ROLES.map(r => (
             <button key={r} type="button" onClick={() => setForm({ ...form, roles: toggle(form.roles, r) })}
@@ -147,6 +166,37 @@ export default function UsersAdminPage() {
                   <span className="text-gray-400">notify:</span>
                   <span>{u.notifyEmail || <span className="italic text-gray-400">login email ({u.email})</span>}</span>
                   <button onClick={() => { setEmailFor(u.id); setEmailDraft(u.notifyEmail || ''); setMsg(null) }} className="text-blue-600 ml-1">edit</button>
+                </div>
+              )}
+
+              {/* Employment window. joinedOn drives payroll proration and leftOn stops a departed
+                  worker generating attendance days forever; blank joinedOn silently falls back to
+                  the account's creation date, which underpays anyone whose login was made late. */}
+              {empFor === u.id ? (
+                <div className="mt-2 flex flex-wrap items-end gap-2">
+                  <label className="text-xs text-gray-500">joined
+                    <input className="block border rounded p-1.5 text-sm" type="date"
+                      value={empDraft.joinedOn} onChange={e => setEmpDraft({ ...empDraft, joinedOn: e.target.value })} />
+                  </label>
+                  <label className="text-xs text-gray-500">left (blank = still employed)
+                    <input className="block border rounded p-1.5 text-sm" type="date"
+                      value={empDraft.leftOn} onChange={e => setEmpDraft({ ...empDraft, leftOn: e.target.value })} />
+                  </label>
+                  <button onClick={() => saveEmployment(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1.5 disabled:opacity-40">Save</button>
+                  <button onClick={() => setEmpFor(null)} className="text-xs border rounded px-3 py-1.5">Cancel</button>
+                </div>
+              ) : (
+                <div className="mt-1 flex items-center gap-1 text-xs text-gray-500">
+                  <span className="text-gray-400">joined:</span>
+                  <span className={u.joinedOn ? '' : 'italic text-amber-700'}>
+                    {u.joinedOn ? String(u.joinedOn).slice(0, 10) : 'not set — payroll will assume the account creation date'}
+                  </span>
+                  {u.leftOn && <span className="text-gray-400">· left {String(u.leftOn).slice(0, 10)}</span>}
+                  <button onClick={() => {
+                    setEmpFor(u.id)
+                    setEmpDraft({ joinedOn: u.joinedOn ? String(u.joinedOn).slice(0, 10) : '', leftOn: u.leftOn ? String(u.leftOn).slice(0, 10) : '' })
+                    setMsg(null)
+                  }} className="text-blue-600 ml-1">edit</button>
                 </div>
               )}
 

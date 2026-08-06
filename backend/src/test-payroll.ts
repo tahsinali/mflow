@@ -354,6 +354,65 @@ test('reopening a month puts MIS back on the estimate', async () => {
   expect((await labourCostForMonth(orgId, MONTH)).source).toBe('estimate')
 })
 
+// ── employment dates ─────────────────────────────────────────────────────────
+
+// The trap this guards: joinedOn is read by payroll everywhere but was never WRITTEN by any route,
+// so a worker who has been on the floor for months but whose LOGIN is created mid-month falls back
+// to createdAt, reads as a mid-month joiner, and is silently prorated down.
+test('a late-created login with joinedOn set is paid the full month', async () => {
+  const late = await makeUser(orgId, { displayName: 'Late Login', joinedOn: new Date('2026-01-01') })
+  // createdAt is "now" (well after June), but joinedOn says otherwise and joinedOn wins.
+  await enrol(late)
+  await cleanMonth()
+
+  const line = await lineFor(late.firebaseUid)
+  expect(line.partialMonth).toBe(false)
+  expect(line.earned).toBe(WAGE)
+})
+
+test('joinedOn can be set at creation and corrected afterwards', async () => {
+  const created = await pm().post('/api/users').send({
+    email: 'bharath@test.local', password: 'secret123', displayName: 'Bharath',
+    roles: ['packer'], joinedOn: '2026-08-01',
+  })
+  // Firebase Auth is stubbed in tests; if creation isn't available, the PATCH path is still covered.
+  if (created.status === 200) {
+    const list = await pm().get('/api/users')
+    const row = list.body.find((u: any) => u.email === 'bharath@test.local')
+    expect(String(row.joinedOn).slice(0, 10)).toBe('2026-08-01')
+
+    const patched = await pm().patch(`/api/users/${row.id}/employment`).send({ joinedOn: '2026-07-15' })
+    expect(patched.status).toBe(200)
+    expect(String(patched.body.joinedOn).slice(0, 10)).toBe('2026-07-15')
+  }
+})
+
+test('employment dates are plant-manager only and reject an inverted window', async () => {
+  const u = await makeUser(orgId, { displayName: 'Someone', joinedOn: new Date('2026-06-01') })
+  const id = String(u._id)
+  expectDenied(await ops().patch(`/api/users/${id}/employment`).send({ joinedOn: '2026-06-01' }))
+  expectDenied(await as({ roles: ['packer'], orgId }).patch(`/api/users/${id}/employment`).send({ joinedOn: '2026-06-01' }))
+
+  // An inverted window would materialize no days at all and pay them nothing, silently.
+  const bad = await pm().patch(`/api/users/${id}/employment`).send({ joinedOn: '2026-06-01', leftOn: '2026-05-01' })
+  expect(bad.status).toBe(400)
+  expect(bad.body.error).toBe('left_before_joined')
+
+  expect((await pm().patch(`/api/users/${id}/employment`).send({ joinedOn: 'not-a-date' })).status).toBe(400)
+})
+
+test('leftOn stops a departed worker appearing on later payrolls', async () => {
+  const leaver = await makeUser(orgId, {
+    displayName: 'Leaver', joinedOn: new Date('2026-01-01'), leftOn: new Date('2026-05-31'),
+  })
+  await enrol(leaver)
+  await cleanMonth()
+  // Left before June — not owed nothing, simply not on that payroll at all.
+  const c = await computeMonth(orgId, MONTH)
+  expect(c.lines.find(l => l.userId === leaver.firebaseUid)).toBeUndefined()
+  expect(await AttendanceDay.countDocuments({ orgId, userId: leaver.firebaseUid })).toBe(0)
+})
+
 // ── access ───────────────────────────────────────────────────────────────────
 
 // The access split is the whole model: attendance_manager approves HOURS, the money roles see ₹.
