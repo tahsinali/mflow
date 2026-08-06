@@ -26,12 +26,36 @@ const ExceptionSchema = new mongoose.Schema({
 }, { _id: false })
 
 const HistorySchema = new mongoose.Schema({
-  event: { type: String, enum: ['resolved', 'corrected', 'marked_absent', 'reopened'], required: true },
+  event: {
+    type: String,
+    enum: ['resolved', 'corrected', 'marked_absent', 'reopened', 'dispositioned', 'disposition_changed',
+           'ot_approved', 'ot_rejected'],
+    required: true,
+  },
   by: { type: String },
   byName: { type: String, default: '' },
   at: { type: Date, default: Date.now },
   note: { type: String, default: '' },
 }, { _id: false })
+
+// The PAY classification of a day. Distinct from `status` on purpose:
+//   status      — what the punches say. Derived, and overwritten by every recompute.
+//   disposition — what the day is worth. Human-owned, and the only thing payroll reads.
+// Most payable-day questions have no punches behind them at all (the worker simply didn't come),
+// so payroll cannot read a derived field. See services/attendanceCalendar.ts.
+//
+// There is deliberately NO half-day (dropped 2026-08-06). A day is worked or it isn't; someone who
+// needs part of a day off takes approved leave. Every extra option here is another choice the
+// supervisor has to make each morning, and the daily queue only stays a habit while it stays fast.
+// Note `status: 'half_day'` still exists on the DERIVED enum above — that is Phase 1's field and is
+// unused; it is not a pay classification.
+const DISPOSITIONS = ['present', 'weekly_off', 'holiday', 'approved_leave', 'unauthorised_leave']
+
+// Why a worker was absent without clearance. Recorded so patterns are visible (who is absent often,
+// and why) and so a future paid-sick-leave policy has history to build on. It is deliberately NOT
+// an input to the math: every reason deducts identically. "Unauthorised" means "not cleared in
+// advance", not "no good cause".
+const UNAUTHORISED_REASONS = ['unwell', 'family_emergency', 'personal_leave', 'no_intimation']
 
 const AttendanceDaySchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
@@ -61,11 +85,46 @@ const AttendanceDaySchema = new mongoose.Schema({
   },
   history: { type: [HistorySchema], default: [] },
 
+  // ── pay disposition (survives recomputes; the only field payroll reads) ───
+  // Unset means "nobody has decided what this day is worth" — that is exactly the daily supervisor
+  // queue, and it blocks month close.
+  disposition: { type: String, enum: DISPOSITIONS, default: null, index: true },
+  unauthorisedReason: { type: String, enum: UNAUTHORISED_REASONS, default: null },
+  // 'auto'  — set by materialization from the calendar or the punches. Re-derived on every run, so
+  //           adding a holiday after the fact corrects days nobody has touched.
+  // 'human' — a person decided. NEVER overwritten by materialization or by a recompute.
+  dispositionSource: { type: String, enum: ['auto', 'human'], default: 'auto' },
+  dispositionNote: { type: String, default: '' },
+  dispositionBy: { type: String },
+  dispositionByName: { type: String, default: '' },
+  dispositionAt: { type: Date },
+
+  // ── overtime decision ────────────────────────────────────────────────────
+  // `otMinutes` above is derived — what the punches say was worked beyond the shift. It is NOT what
+  // gets paid: only approved overtime reaches a payout. A day with otMinutes > 0 and no decision
+  // here is PENDING, and pending overtime blocks month close, so it can never be silently forfeited
+  // (the worker loses money) or silently paid (the mill does).
+  //
+  // `minutes` is stored separately from `otMinutes` because approval is partial-able: a supervisor
+  // can approve 60 of 90 recorded minutes. It is never allowed to exceed otMinutes.
+  otDecision: {
+    action: { type: String, enum: ['approved', 'rejected'] },
+    minutes: { type: Number, default: 0, min: 0 },
+    note: { type: String, default: '' },
+    by: { type: String },
+    byName: { type: String, default: '' },
+    at: { type: Date },
+  },
+
   isTest: { type: Boolean, default: false },     // not job-tied — stays out of the test-data purge
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 
 AttendanceDaySchema.index({ orgId: 1, userId: 1, date: 1 }, { unique: true })
 AttendanceDaySchema.index({ orgId: 1, reviewState: 1, date: -1 })
+// The daily queue: unresolved days across the org, oldest first.
+AttendanceDaySchema.index({ orgId: 1, disposition: 1, date: 1 })
+
+export { DISPOSITIONS, UNAUTHORISED_REASONS }
 
 export default mongoose.model('AttendanceDay', AttendanceDaySchema)

@@ -25,6 +25,16 @@ const UserSchema = new mongoose.Schema({
   },
   wageType: { type: String, enum: ['daily','hourly','monthly'] },
   wageRate: Number,
+  // Employment window. Payroll materializes one attendance day per calendar date per worker, so
+  // both ends are load-bearing:
+  //   joinedOn — a mid-month joiner earns (monthlyWage / absenceDivisor) × payable days worked,
+  //              and no date before they joined may ever be counted as an absence.
+  //   leftOn   — without it a resigned worker keeps generating unresolved days in the supervisor's
+  //              queue forever. Null means still employed.
+  // Both are dates, not months: people join and leave mid-month. `isActive` is a login/visibility
+  // flag and is NOT a substitute — it has no date, so it cannot tell payroll which days to count.
+  joinedOn: { type: Date },
+  leftOn: { type: Date },
   isActive: { type: Boolean, default: true },
 }, { timestamps: true })
 

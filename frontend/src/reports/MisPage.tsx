@@ -9,7 +9,7 @@ const ROWS: { key: keyof MisLine; label: string; strong?: boolean }[] = [
   { key: 'netRevenue', label: 'Net Revenue', strong: true },
   { key: 'rawMaterial', label: '− Raw material' },
   { key: 'packing', label: '− Packing' },
-  { key: 'labour', label: '− Direct labour' },
+  { key: 'labour', label: '− Direct labour' },   // actual once payroll closes — see labourSource
   { key: 'cm1', label: 'CM1', strong: true },
   { key: 'channelDirect', label: '− Channel costs' },
   { key: 'cm2', label: 'CM2', strong: true },
@@ -44,6 +44,21 @@ export default function MisPage() {
         <button onClick={csv} className="ml-auto text-sm border rounded px-3 py-1">Export CSV</button>
       </div>
       {err && <div className="text-amber-700 bg-amber-50 border border-amber-200 rounded p-3">{err}</div>}
+
+      {/* Direct labour is the only line here that can be a projection. Say which it is — an estimate
+          and an actual differ by every absence and every approved overtime hour in the month, and a
+          reader comparing two months has no other way to tell them apart. */}
+      {data?.labourSource === 'estimate' && (
+        <div className="mb-4 rounded border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600">
+          Direct labour is an <strong>estimate</strong> — the full wage register for {month}. It becomes the
+          actual payable, net of absences and including approved overtime, once payroll for the month is closed.
+        </div>
+      )}
+      {data?.labourSource === 'actual' && (
+        <div className="mb-4 rounded border border-teal-200 bg-teal-50 p-3 text-sm text-teal-800">
+          Direct labour is the <strong>actual payable</strong> from closed payroll for {month}.
+        </div>
+      )}
 
       {data && data.blendFlags && data.blendFlags.length > 0 && (
         <div className="text-amber-900 bg-amber-50 border border-amber-300 rounded p-3 mb-4">

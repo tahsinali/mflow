@@ -22,7 +22,10 @@ export interface BlendFlag { channel: string; clientName: string; sku: string; u
 // was found for its grain variety (raw cost would silently resolve to ₹0, overstating margin). Same
 // "flag loudly instead of guessing" treatment as BlendFlag. Optional so Task 2's computeMis is unchanged.
 export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' }
-export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[]; costGapFlags?: CostGapFlag[] }
+export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[]; costGapFlags?: CostGapFlag[]
+  /** Whether `labour` is the actual payable from a closed payroll month, or the wage-register
+   *  estimate because the month is still open. */
+  labourSource?: 'actual' | 'estimate' }
 
 const r0 = (n: number) => Math.round(n)
 const pct = (v: number, rev: number) => (rev > 0 ? (v / rev) * 100 : 0)
@@ -78,7 +81,7 @@ import ProductionJob from '../models/ProductionJob'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import Expense from '../models/Expense'
 import Organization from '../models/Organization'
-import { sumWagePool } from '../routes/workerWages'
+import { labourCostForMonth } from './payroll'
 import { istMonthRange } from './misMonth'
 
 const DISPATCHED = [...DISPATCHED_STATUSES]
@@ -272,8 +275,13 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
     }
   }
 
-  const labourPool = await sumWagePool(orgId, month)
-  const report = computeMis({ channels: [...byChannel.values()], labourPool, overheadTotal })
+  // Labour is the ACTUAL payable once payroll for the month has been closed, and the wage-register
+  // estimate until then (services/payroll.ts labourCostForMonth). `labourSource` is carried into the
+  // report so a reader can tell a real wage bill from a projection — the difference between the two
+  // is every absence and every hour of overtime in the month.
+  const labour = await labourCostForMonth(orgId, month)
+  const report = computeMis({ channels: [...byChannel.values()], labourPool: labour.amount, overheadTotal })
+  report.labourSource = labour.source
   const blendFlags = [...blendFlagByKey.values()]
   if (blendFlags.length) report.blendFlags = blendFlags
   const costGapFlags = [...costGapByKey.values()]
