@@ -79,11 +79,13 @@ export function isGroup(entry: NavEntry): entry is NavGroup {
 const ALL_ROLES: Role[] = [
   'plant_manager', 'ops_manager', 'analyst', 'quality_manager', 'supervisor',
   'inventory_manager', 'accountant', 'miller', 'siever', 'packer', 'housekeeping',
+  'attendance_manager',
 ]
 
 // Roles that participate in the production task workflow. Housekeeping deliberately excluded —
 // it has no production tasks and no stock duties, so those nav items would only ever be empty.
-const WORKFLOW_ROLES: Role[] = ALL_ROLES.filter(r => r !== 'housekeeping')
+// attendance_manager likewise: it is a permission to confirm attendance, not a job on the floor.
+const WORKFLOW_ROLES: Role[] = ALL_ROLES.filter(r => r !== 'housekeeping' && r !== 'attendance_manager')
 
 const MGRS: Role[] = ['plant_manager', 'ops_manager']
 const TODO_ROLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'analyst', 'quality_manager', 'accountant']
@@ -101,13 +103,13 @@ const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'q
 const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 // Attendance irregularities are resolved by ops, not HR — no `hr` role exists and none is needed
 // until payroll (Phase 2). Mirrors REVIEW_ROLES in backend/src/routes/attendance.ts.
-const ATTENDANCE_REVIEW: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
+const ATTENDANCE_REVIEW: Role[] = ['attendance_manager']
 // Payroll splits in two (mirrors HOURS_ROLES / canMoney in backend/src/routes/payroll.ts):
 //   HOURS — the month grid. Days and hours, no ₹. The ops manager approves the hours worked.
 //   MONEY — payout, close, advances. Every one shows or produces a wage, so this is the org's
 //           standard money surface, matching Worker Wages above. (Reopen is plant_manager-only
 //           server-side — it destroys a closed month — but has no nav entry of its own.)
-const PAYROLL_HOURS: Role[] = ['ops_manager', 'plant_manager']
+const PAYROLL_HOURS: Role[] = ['attendance_manager']
 const PAYROLL_MONEY: Role[] = ['plant_manager', 'accountant']
 
 // Single source of truth for the drawer. Sections render in this order; within a

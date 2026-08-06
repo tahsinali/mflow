@@ -18,7 +18,7 @@ const DIVISOR = 26
 
 let orgId: string
 let ravi: any
-const ops = () => as({ roles: ['ops_manager'], orgId })
+const ops = () => as({ roles: ['attendance_manager'], orgId })
 const pm = () => as({ roles: ['plant_manager'], orgId })
 const acct = () => as({ roles: ['accountant'], orgId })
 
@@ -93,7 +93,7 @@ test('deductions are whole days — there is no half-day disposition', async () 
   await enrol(ravi)
   await cleanMonth()
   const day = await AttendanceDay.findOne({ orgId, userId: ravi.firebaseUid, date: '2026-06-02' })
-  const res = await as({ roles: ['supervisor'], orgId })
+  const res = await as({ roles: ['attendance_manager'], orgId })
     .post(`/api/attendance/day/${day!._id}/disposition`).send({ disposition: 'half_day' })
   expect(res.status).toBe(400)
   expect(res.body.error).toBe('invalid_disposition')
@@ -356,8 +356,8 @@ test('reopening a month puts MIS back on the estimate', async () => {
 
 // ── access ───────────────────────────────────────────────────────────────────
 
-// The access split is the whole model: ops approves HOURS, only the plant manager sees ₹.
-test('the ops manager can review hours but sees no rupee', async () => {
+// The access split is the whole model: attendance_manager approves HOURS, the money roles see ₹.
+test('the attendance manager can review hours but sees no rupee', async () => {
   await enrol(ravi)
   await cleanMonth()
 
@@ -415,12 +415,16 @@ test('reopen stays with the plant manager alone', async () => {
   expect((await pm().post(`/api/payroll/${MONTH}/reopen`).send({})).status).toBe(200)
 })
 
-test('supervisors and workers reach neither surface', async () => {
+// Attendance is granted explicitly now, so neither seniority nor a supervisor title implies it.
+// ops_manager is the case that motivated the role: six people held it, most for unrelated reasons.
+test('attendance access is not inherited from any other role', async () => {
   await enrol(ravi)
   await cleanMonth()
-  expectDenied(await as({ roles: ['supervisor'], orgId }).get(`/api/payroll/${MONTH}`))
-  expectDenied(await as({ roles: ['supervisor'], orgId }).get(`/api/payroll/${MONTH}/grid`))
-  expectDenied(await as({ roles: ['packer'], orgId }).get(`/api/payroll/${MONTH}/grid`))
+  for (const roles of [['supervisor'], ['ops_manager'], ['plant_manager'], ['quality_manager'], ['inventory_manager'], ['packer']]) {
+    expectDenied(await as({ roles, orgId }).get(`/api/payroll/${MONTH}/grid`))
+    expectDenied(await as({ roles, orgId }).get('/api/attendance/queue'))
+  }
+  expect((await as({ roles: ['attendance_manager'], orgId }).get(`/api/payroll/${MONTH}/grid`)).status).toBe(200)
 })
 
 test('another org cannot read or close this org`s payroll', async () => {

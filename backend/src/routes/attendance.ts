@@ -17,7 +17,11 @@ import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
 
 const router = Router()
 
-const REVIEW_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
+// Attendance is granted explicitly, not inherited from seniority. This was
+// [supervisor, ops_manager, plant_manager], which resolved to eight people — including the quality
+// manager and the inventory manager, who hold ops_manager for unrelated reasons. Note plant_manager
+// is NOT here either: holding the top role does not by itself mean you confirm attendance.
+const REVIEW_ROLES = ['attendance_manager']
 const canReview = (res: Response) => REVIEW_ROLES.some(r => hasRole(res, r))
 
 // A big touch target on a phone gets double-tapped. Two punches of the same type seconds apart are

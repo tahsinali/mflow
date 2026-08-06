@@ -18,8 +18,9 @@ const router = Router()
 
 // Two distinct surfaces here, and the split is the whole access model (revised 2026-08-06):
 //
-//   HOURS  — the month grid: who worked which days. Carries no ₹ at all. The ops manager reviews and
-//            corrects attendance, which is their job; they approve or disapprove the hours worked.
+//   HOURS  — the month grid: who worked which days. Carries no ₹ at all. Gated on the explicit
+//            `attendance_manager` role: gating on ops_manager handed this to six people, most of
+//            whom hold that role for unrelated reasons and never look at attendance.
 //   MONEY  — the payout sheet, month close, advances. Every one of these either shows or produces a
 //            wage figure, so it is the org's standard money surface (`hasMoneyAccess` =
 //            plant_manager | accountant) and NOT ops. Closing IS producing the payout, which is why
@@ -27,7 +28,7 @@ const router = Router()
 //
 // Keep anything that renders a rupee behind `canMoney`. If a new route on the hours side ever needs
 // to show an amount, it belongs on the money side instead — do not widen `canHours`.
-const HOURS_ROLES = ['ops_manager', 'plant_manager']
+const HOURS_ROLES = ['attendance_manager']
 const canHours = (res: Response) => HOURS_ROLES.some(r => hasRole(res, r))
 
 // Deliberately the shared helper rather than a payroll-specific list: payroll is ₹ like every other
@@ -39,9 +40,9 @@ const canMoney = (res: Response) => hasMoneyAccess(res)
 // has been paid against is not.
 const canReopen = (res: Response) => hasRole(res, 'plant_manager')
 
-// Overtime is approved by whoever supervised the shift, so this matches attendance REVIEW_ROLES
-// rather than the narrower payroll set.
-const OT_ROLES = ['supervisor', 'ops_manager', 'plant_manager']
+// Overtime is approved by whoever confirms the attendance it came from, so this matches
+// REVIEW_ROLES in routes/attendance.ts rather than the money set.
+const OT_ROLES = ['attendance_manager']
 const canOt = (res: Response) => OT_ROLES.some(r => hasRole(res, r))
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/

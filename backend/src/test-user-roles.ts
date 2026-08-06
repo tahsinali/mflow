@@ -14,7 +14,7 @@ test('user roles: primaryRole, hasRole, makeLocals, gate, canDoTask, guardrails'
   assert.equal(primaryRole(['miller', 'plant_manager', 'packer']), 'plant_manager', 'plant_manager wins')
   assert.equal(primaryRole(['siever', 'miller']), 'miller', 'miller outranks siever')
   assert.equal(primaryRole([]), '', 'empty → empty string')
-  assert.equal(ROLES.length, 11, 'eleven roles (accountant added)')
+  assert.equal(ROLES.length, 12, 'twelve roles (attendance_manager added 2026-08-06)')
 
   // hasRole + makeLocals
   const single = makeLocals({ roles: undefined, role: 'miller' } as any)
