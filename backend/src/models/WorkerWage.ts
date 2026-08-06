@@ -1,15 +1,40 @@
 import mongoose from 'mongoose'
 
+// The per-worker wage register — one row per worker per effective month. This is the BASE that
+// payroll works from: attendance never computes pay from scratch, it produces deltas against
+// `monthlyWage` (deductions for unauthorised absence, additions for approved overtime).
+//
+// Keyed on `userId` (a Firebase uid), NOT on a name. It was originally keyed on free-text
+// `workerName` with no link to a user, which made it impossible to join a wage to the person whose
+// punches earn it — see migrate-worker-wages-to-users.ts. `userName` is a snapshot for display and
+// for surviving a rename, exactly as every other model here does it; it is never matched on.
+//
+// `effectiveMonth` means "this rate applies FROM this month onward", not "this rate applies only
+// to this month". Resolution is therefore "the latest row at or before the month being asked
+// about" (services/wages.ts wageForMonth) — a raise in June carries into July and every month
+// after until a newer row supersedes it. Rows are never edited to change history: a rate change is
+// a new row for the month it takes effect.
+
 const WorkerWageSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
-  workerName: { type: String, required: true },
+  userId: { type: String, required: true, index: true },   // Firebase uid — see User.firebaseUid
+  userName: { type: String, default: '' },                  // display snapshot; never matched on
   monthlyWage: { type: Number, required: true, min: 0 },
-  effectiveMonth: { type: String, required: true }, // 'YYYY-MM'
+  // The worker's standard shift length. This is the denominator that turns a daily rate into an
+  // hourly one for overtime (monthlyWage / absenceDivisor / dailyHours), so it is per-worker and
+  // not read off the org shift window: shift lengths vary between people, and an org-wide constant
+  // would misprice anyone off the standard shift. The org window still decides WHEN overtime
+  // starts accruing — this only decides what an overtime hour is worth.
+  dailyHours: { type: Number, default: 8, min: 1, max: 24 },
+  effectiveMonth: { type: String, required: true },         // 'YYYY-MM' — applies from here onward
   active: { type: Boolean, default: true, index: true },
   isTest: { type: Boolean, default: false },
   createdBy: { type: String, required: true },
 }, { timestamps: true })
 
+// One rate per worker per effective month. Without this a double-submit silently creates two rows
+// for the same month and `wageForMonth`'s tie-break decides someone's pay.
+WorkerWageSchema.index({ orgId: 1, userId: 1, effectiveMonth: 1 }, { unique: true })
 WorkerWageSchema.index({ orgId: 1, effectiveMonth: 1, active: 1 })
 
 export default mongoose.model('WorkerWage', WorkerWageSchema)

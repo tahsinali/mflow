@@ -41,7 +41,7 @@ test('single milled channel builds a correct waterfall', async () => {
     orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'FirstClub', createdBy: 'u',
     lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 500, gstRate: 0.05, unitSellPrice: 60 }],
   })
-  await WorkerWage.create({ orgId, workerName: 'Ravi', monthlyWage: 1000, effectiveMonth: '2026-08', createdBy: 'u' })
+  await WorkerWage.create({ orgId, userId: 'uid-ravi', userName: 'Ravi', monthlyWage: 1000, effectiveMonth: '2026-08', createdBy: 'u' })
   await Expense.create({ orgId, loggedBy: 'u', createdBy: 'u', status: 'verified', clientGstin: 'G1', clientName: 'FirstClub',
     lines: [{ categoryKey: 'freight', categoryLabel: 'Freight', amount: 200, expenseDate: new Date('2026-08-12') }] })
 

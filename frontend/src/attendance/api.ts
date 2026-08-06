@@ -25,6 +25,33 @@ export interface TodayState {
 
 export interface DayException { code: string; detail: string }
 
+// What a day is WORTH for pay — distinct from `status`, which is only what the punches say. Most
+// days needing a decision have no punches behind them at all. `null` means nobody has decided yet,
+// which is exactly the daily supervisor queue.
+// No half-day: a day is worked or it isn't. Part of a day off is approved leave. Each extra option
+// is another decision the supervisor makes every morning, and the daily queue works because it's fast.
+export type Disposition =
+  | 'present' | 'weekly_off' | 'holiday' | 'approved_leave' | 'unauthorised_leave'
+
+export type UnauthorisedReason = 'unwell' | 'family_emergency' | 'personal_leave' | 'no_intimation'
+
+export const DISPOSITION_LABELS: Record<Disposition, string> = {
+  present: 'Present',
+  weekly_off: 'Weekly off',
+  holiday: 'Holiday',
+  approved_leave: 'Approved leave',
+  unauthorised_leave: 'Unauthorised leave',
+}
+
+// Recorded for pattern-spotting only. Every reason deducts identically — "unauthorised" means the
+// absence wasn't cleared in advance, not that there was no good cause.
+export const REASON_LABELS: Record<UnauthorisedReason, string> = {
+  unwell: 'Unwell',
+  family_emergency: 'Family emergency',
+  personal_leave: 'Personal leave',
+  no_intimation: 'Absent without intimation',
+}
+
 export interface AttendanceDay {
   _id: string
   userId: string
@@ -39,6 +66,12 @@ export interface AttendanceDay {
   reviewState: 'clean' | 'open' | 'resolved'
   resolution: { action: string; note: string; byName: string; at: string } | null
   history: { event: string; byName: string; at: string; note: string }[]
+  disposition: Disposition | null
+  unauthorisedReason: UnauthorisedReason | null
+  dispositionSource: 'auto' | 'human'
+  dispositionNote: string
+  dispositionByName: string
+  dispositionAt: string | null
 }
 
 export interface Worker { userId: string; name: string; roles: string[] }
@@ -57,6 +90,16 @@ export const resolveDay = (
 ) => apiPost<{ day: AttendanceDay }>(`/attendance/review/${id}/resolve`, body)
 
 export const fetchWorkers = () => apiGet<{ workers: Worker[] }>('/attendance/workers')
+
+// The daily queue. The GET materializes missing days server-side before answering, so simply
+// opening this page reconstructs any day a restart would otherwise have skipped.
+export const fetchQueue = () =>
+  apiGet<{ days: AttendanceDay[]; today: string; oldest: string | null }>('/attendance/queue')
+
+export const setDisposition = (
+  id: string,
+  body: { disposition: Disposition; unauthorisedReason?: UnauthorisedReason; note?: string },
+) => apiPost<{ day: AttendanceDay }>(`/attendance/day/${id}/disposition`, body)
 
 export const markAttendance = (body: { userId: string; inAt: string; outAt?: string; note?: string }) =>
   apiPost<{ ok: true }>('/attendance/mark', body)

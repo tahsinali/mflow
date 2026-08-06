@@ -1,0 +1,291 @@
+import mongoose from 'mongoose'
+import AttendanceDay from '../models/AttendanceDay'
+import WorkerAdvance from '../models/WorkerAdvance'
+import PayrollMonth from '../models/PayrollMonth'
+import { attendanceSettings } from './attendance'
+import { enrolledWorkers } from './attendanceCalendar'
+import { wageForMonth, sumWagePool } from './wages'
+
+// Payroll computation. Turns a month of dispositioned attendance days into what each worker is owed.
+//
+// The governing rule: attendance never computes pay from scratch. Pay is a known per-worker number
+// (WorkerWage.monthlyWage) and this produces DELTAS against it — a deduction for every unauthorised
+// absence, an addition for every approved overtime hour.
+//
+// Every policy number is org config, never a constant here: absenceDivisor, otMultiplier and each
+// worker's dailyHours. A closed month freezes the ones it used, so tuning a rate in October cannot
+// silently rewrite what was paid in August.
+
+const DAY_MS = 86_400_000
+
+export function monthBounds(month: string): { first: string; last: string } {
+  const first = `${month}-01`
+  const d = new Date(Date.parse(`${first}T00:00:00Z`))
+  d.setUTCMonth(d.getUTCMonth() + 1)
+  return { first, last: new Date(d.getTime() - DAY_MS).toISOString().slice(0, 10) }
+}
+
+// Money is rounded to paise per component, and the net to the rupee — Indian payrolls pay whole
+// rupees. Components are rounded BEFORE the net is summed so a payslip's lines always add up to its
+// total; deriving the net from unrounded values would leave slips that look like arithmetic errors.
+const paise = (n: number) => Math.round(n * 100) / 100
+const rupee = (n: number) => Math.round(n)
+
+export interface PayrollLine {
+  userId: string
+  userName: string
+  monthlyWage: number
+  dailyHours: number
+  payableDays: number
+  unauthorisedDays: number
+  approvedOtMinutes: number
+  earned: number
+  deduction: number
+  otPay: number
+  netPayable: number
+  partialMonth: boolean
+  missingWage: boolean
+}
+
+export interface PolicySnapshot {
+  absenceDivisor: number
+  otMultiplier: number
+  otThresholdMinutes: number
+}
+
+export interface PayrollComputation {
+  month: string
+  lines: PayrollLine[]
+  policy: PolicySnapshot
+  totals: { earned: number; deduction: number; otPay: number; netPayable: number }
+}
+
+/** What is still unfinished in a month. Every one of these blocks close — see closeMonth. */
+export interface OpenItems {
+  unresolvedDays: number
+  pendingOt: number
+  openIrregularities: number
+  workersWithoutWage: string[]
+}
+
+/** Was this worker employed at any point in [first, last]? Someone who left in March has no
+ *  business appearing on June's payout as a ₹0 line — they are not owed nothing, they are not on
+ *  the payroll at all. */
+export const employedInRange = (
+  w: { joinedOn?: string; leftOn?: string },
+  first: string,
+  last: string,
+): boolean => !(w.joinedOn && w.joinedOn > last) && !(w.leftOn && w.leftOn < first)
+
+export async function openItems(orgId: string, month: string): Promise<OpenItems> {
+  const { first, last } = monthBounds(month)
+  const range = { orgId, date: { $gte: first, $lte: last } }
+
+  const [unresolvedDays, pendingOt, openIrregularities, workers, wages] = await Promise.all([
+    AttendanceDay.countDocuments({ ...range, disposition: null }),
+    // Recorded overtime nobody has decided on. Left alone it is either silently forfeited (the
+    // worker loses money) or silently paid (the mill does) — so it blocks.
+    AttendanceDay.countDocuments({ ...range, otMinutes: { $gt: 0 }, 'otDecision.at': { $exists: false } }),
+    AttendanceDay.countDocuments({ ...range, reviewState: 'open' }),
+    enrolledWorkers(orgId),
+    wageForMonth(orgId, month),
+  ])
+
+  return {
+    unresolvedDays,
+    pendingOt,
+    openIrregularities,
+    // A worker materialized into the month with no effective wage would silently compute to ₹0.
+    workersWithoutWage: workers
+      .filter(w => employedInRange(w, first, last))
+      .filter(w => !wages.get(w.userId)?.monthlyWage)
+      .map(w => w.userName || w.userId),
+  }
+}
+
+export const hasBlockers = (o: OpenItems): boolean =>
+  o.unresolvedDays > 0 || o.pendingOt > 0 || o.openIrregularities > 0 || o.workersWithoutWage.length > 0
+
+/**
+ * Compute the month for every enrolled worker. Pure read — writes nothing, so it can back both the
+ * live payout preview and the frozen close.
+ */
+export async function computeMonth(orgId: string, month: string): Promise<PayrollComputation> {
+  const { first, last } = monthBounds(month)
+  const [s, workers, wages, days] = await Promise.all([
+    attendanceSettings(orgId),
+    enrolledWorkers(orgId),
+    wageForMonth(orgId, month),
+    AttendanceDay.find({ orgId, date: { $gte: first, $lte: last } })
+      .select('userId date disposition otMinutes otDecision').lean() as any,
+  ])
+
+  const policy: PolicySnapshot = {
+    absenceDivisor: s.absenceDivisor,
+    otMultiplier: s.otMultiplier,
+    otThresholdMinutes: s.otThresholdMinutes,
+  }
+
+  const byUser = new Map<string, any[]>()
+  for (const d of days) byUser.set(d.userId, [...(byUser.get(d.userId) ?? []), d])
+
+  const lines: PayrollLine[] = []
+  for (const w of workers) {
+    // Someone who joined after this month, or left before it, is simply not on this payroll.
+    if (!employedInRange(w, first, last)) continue
+    const wage = wages.get(w.userId)
+    const monthlyWage = wage?.monthlyWage ?? 0
+    const dailyHours = wage?.dailyHours ?? 8
+    const rows = byUser.get(w.userId) ?? []
+
+    // A day off is not a payable day — the divisor already assumes a month of ~26 working days.
+    const payableDays = rows.filter(r => r.disposition && r.disposition !== 'weekly_off' && r.disposition !== 'holiday').length
+
+    // Whole days only — there is no half-day disposition (see AttendanceDay). Part of a day off is
+    // recorded as approved leave, which costs nothing, or as a full unauthorised absence.
+    const unauthorisedDays = rows.filter(r => r.disposition === 'unauthorised_leave').length
+
+    const approvedOtMinutes = rows.reduce(
+      (sum, r) => sum + (r.otDecision?.action === 'approved' ? (r.otDecision.minutes ?? 0) : 0), 0)
+
+    // A worker employed for only part of the month earns per payable day at the same divisor that
+    // governs absence, so one rate explains the whole payslip and no pre-joining day is an absence.
+    const partialMonth = Boolean((w.joinedOn && w.joinedOn > first) || (w.leftOn && w.leftOn < last))
+    const dailyRate = policy.absenceDivisor > 0 ? monthlyWage / policy.absenceDivisor : 0
+    const earned = paise(partialMonth ? dailyRate * payableDays : monthlyWage)
+    const deduction = paise(unauthorisedDays * dailyRate)
+    const otHourlyRate = dailyHours > 0 ? dailyRate / dailyHours : 0
+    const otPay = paise((approvedOtMinutes / 60) * otHourlyRate * policy.otMultiplier)
+
+    lines.push({
+      userId: w.userId,
+      userName: w.userName,
+      monthlyWage, dailyHours,
+      payableDays, unauthorisedDays, approvedOtMinutes,
+      earned, deduction, otPay,
+      netPayable: rupee(earned - deduction + otPay),
+      partialMonth,
+      missingWage: !wage?.monthlyWage,
+    })
+  }
+
+  lines.sort((a, b) => (a.userName || '').localeCompare(b.userName || ''))
+  const sum = (f: (l: PayrollLine) => number) => paise(lines.reduce((s2, l) => s2 + f(l), 0))
+
+  return {
+    month, lines, policy,
+    totals: {
+      earned: sum(l => l.earned),
+      deduction: sum(l => l.deduction),
+      otPay: sum(l => l.otPay),
+      netPayable: rupee(lines.reduce((s2, l) => s2 + l.netPayable, 0)),
+    },
+  }
+}
+
+// ── labour cost for MIS ──────────────────────────────────────────────────────
+
+export interface LabourCost {
+  amount: number
+  /** 'actual' — from a closed month's frozen lines. 'estimate' — the wage register, month still open. */
+  source: 'actual' | 'estimate'
+}
+
+/**
+ * The month's labour cost for the MIS report.
+ *
+ * Once a month is CLOSED this is what was actually payable, computed from attendance; while it is
+ * still open it falls back to the wage register (Σ every active worker's monthly wage), which is
+ * the best estimate available before anyone knows who turned up.
+ *
+ * TWO THINGS THAT ARE DELIBERATELY NOT IN THIS NUMBER:
+ *
+ *   - Advance recovery. An advance is the same wage money paid early, so recovering it is a cash
+ *     settlement, not a reduction in what the labour cost. Using `netPayable` here would understate
+ *     the wage bill by exactly the amount recovered.
+ *   - Any Expense posting. MIS reads this function, so payroll must NOT also write the wage bill as
+ *     an Expense — that is the double-count this design has been guarding against throughout. If
+ *     payroll ever posts to the books, it posts a payable (AccountEntry) for settlement only.
+ */
+export async function labourCostForMonth(orgId: string, month: string): Promise<LabourCost> {
+  const closed = await PayrollMonth.findOne({ orgId, month }).select('totals').lean() as any
+  if (closed?.totals) {
+    const t = closed.totals
+    return {
+      amount: paise((t.earned ?? 0) - (t.deduction ?? 0) + (t.otPay ?? 0)),
+      source: 'actual',
+    }
+  }
+  return { amount: await sumWagePool(orgId, month), source: 'estimate' }
+}
+
+// ── advances ─────────────────────────────────────────────────────────────────
+
+/** What each worker still owes, keyed by userId. */
+export async function outstandingByWorker(orgId: string): Promise<Map<string, number>> {
+  const rows = await WorkerAdvance.find({ orgId, status: 'outstanding' })
+    .select('userId outstanding').lean() as any[]
+  const m = new Map<string, number>()
+  for (const r of rows) m.set(r.userId, paise((m.get(r.userId) ?? 0) + (Number(r.outstanding) || 0)))
+  return m
+}
+
+export interface RecoveryRequest { userId: string; amount: number }
+
+/**
+ * Draw recoveries down against a worker's outstanding advances, oldest advance first.
+ *
+ * Two caps, both load-bearing and both enforced by the CALLER before this runs:
+ *   - never more than the worker still owes (checked here too — this is the last line of defence);
+ *   - never more than their net pay, so a recovery can't produce a negative payslip.
+ * Returns what was actually recovered per worker.
+ */
+export async function applyRecoveries(
+  orgId: string,
+  month: string,
+  payrollMonthId: mongoose.Types.ObjectId,
+  requests: RecoveryRequest[],
+  actor: { uid: string; name: string },
+): Promise<Map<string, number>> {
+  const applied = new Map<string, number>()
+  for (const req of requests) {
+    let remaining = paise(req.amount)
+    if (!(remaining > 0)) continue
+    // FIFO: the oldest advance clears first, so "what is still outstanding" always refers to the
+    // most recent money lent rather than an arbitrary slice of several.
+    const advances = await WorkerAdvance.find({ orgId, userId: req.userId, status: 'outstanding' })
+      .sort({ paidOn: 1, _id: 1 }) as any[]
+
+    for (const adv of advances) {
+      if (remaining <= 0) break
+      const take = Math.min(remaining, Number(adv.outstanding) || 0)
+      if (take <= 0) continue
+      adv.outstanding = paise(adv.outstanding - take)
+      adv.recoveries.push({ month, amount: take, payrollMonthId, by: actor.uid, byName: actor.name, at: new Date() })
+      if (adv.outstanding <= 0) adv.status = 'cleared'
+      await adv.save()
+      remaining = paise(remaining - take)
+      applied.set(req.userId, paise((applied.get(req.userId) ?? 0) + take))
+    }
+  }
+  return applied
+}
+
+/** Undo every recovery a payroll month applied. Without this a reopen would leave the money
+ *  permanently recovered while the payslip that recovered it no longer exists. */
+export async function reverseRecoveries(orgId: string, payrollMonthId: mongoose.Types.ObjectId): Promise<number> {
+  const advances = await WorkerAdvance.find({ orgId, 'recoveries.payrollMonthId': payrollMonthId }) as any[]
+  let reversed = 0
+  for (const adv of advances) {
+    const keep = adv.recoveries.filter((r: any) => String(r.payrollMonthId) !== String(payrollMonthId))
+    const undo = adv.recoveries.filter((r: any) => String(r.payrollMonthId) === String(payrollMonthId))
+    if (!undo.length) continue
+    const amount = undo.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0)
+    adv.recoveries = keep
+    adv.outstanding = paise(adv.outstanding + amount)
+    if (adv.outstanding > 0 && adv.status === 'cleared') adv.status = 'outstanding'
+    await adv.save()
+    reversed = paise(reversed + amount)
+  }
+  return reversed
+}

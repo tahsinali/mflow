@@ -1,0 +1,432 @@
+import { test, expect, beforeEach } from 'vitest'
+import { connectDB } from './db'
+import { as, expectDenied, makeOrg, makeUser } from './test/http'
+import AttendanceDay from './models/AttendanceDay'
+import PayrollMonth from './models/PayrollMonth'
+import WorkerAdvance from './models/WorkerAdvance'
+import WorkerWage from './models/WorkerWage'
+import Organization from './models/Organization'
+import { computeMonth, openItems, monthBounds, labourCostForMonth } from './services/payroll'
+import { materializeMonth } from './services/attendanceCalendar'
+
+// Payroll math and the freeze. The month used throughout is 2026-06 — safely in the past, so
+// materialization covers it fully and close is allowed.
+
+const MONTH = '2026-06'
+const WAGE = 26000          // ÷ 26 = ₹1000/day, which keeps the arithmetic readable
+const DIVISOR = 26
+
+let orgId: string
+let ravi: any
+const ops = () => as({ roles: ['ops_manager'], orgId })
+const pm = () => as({ roles: ['plant_manager'], orgId })
+const acct = () => as({ roles: ['accountant'], orgId })
+
+beforeEach(async () => {
+  await connectDB()
+  orgId = await makeOrg(undefined, {
+    settings: {
+      weeklyOffDays: [0],
+      attendance: { enabled: true, absenceDivisor: DIVISOR, otMultiplier: 1.5, otThresholdMinutes: 30 },
+    },
+  })
+  ravi = await makeUser(orgId, { displayName: 'Ravi', joinedOn: new Date('2026-01-01') })
+})
+
+async function enrol(user: any, monthlyWage = WAGE, dailyHours = 8, effectiveMonth = '2026-01') {
+  await WorkerWage.create({
+    orgId, userId: user.firebaseUid, userName: user.displayName,
+    monthlyWage, dailyHours, effectiveMonth, createdBy: 'seed',
+  })
+}
+
+/** Materialize the month and mark every undecided day present — a clean, closeable month. */
+async function cleanMonth() {
+  await materializeMonth(orgId, MONTH, 'seed')
+  await AttendanceDay.updateMany(
+    { orgId, disposition: null },
+    { $set: { disposition: 'present', dispositionSource: 'human', dispositionAt: new Date() } },
+  )
+}
+
+const setDays = (dates: string[], set: Record<string, unknown>) =>
+  AttendanceDay.updateMany({ orgId, userId: ravi.firebaseUid, date: { $in: dates } }, { $set: set })
+
+const lineFor = async (userId: string) =>
+  (await computeMonth(orgId, MONTH)).lines.find(l => l.userId === userId)!
+
+// ── the math ─────────────────────────────────────────────────────────────────
+
+test('a clean full month pays exactly the monthly wage', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  const line = await lineFor(ravi.firebaseUid)
+  expect(line.earned).toBe(WAGE)
+  expect(line.deduction).toBe(0)
+  expect(line.netPayable).toBe(WAGE)
+  expect(line.partialMonth).toBe(false)
+})
+
+test('unauthorised leave deducts one day at the divisor; approved leave deducts nothing', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await setDays(['2026-06-02', '2026-06-03'], { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
+  await setDays(['2026-06-04'], { disposition: 'approved_leave', unauthorisedReason: null })
+
+  const line = await lineFor(ravi.firebaseUid)
+  expect(line.unauthorisedDays).toBe(2)
+  expect(line.deduction).toBe(2 * (WAGE / DIVISOR))     // ₹2000
+  expect(line.netPayable).toBe(WAGE - 2000)
+})
+
+test('every unauthorised reason deducts identically — the reason is a record, not a rate', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await setDays(['2026-06-02'], { disposition: 'unauthorised_leave', unauthorisedReason: 'unwell' })
+  const unwell = (await lineFor(ravi.firebaseUid)).deduction
+
+  await setDays(['2026-06-02'], { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
+  expect((await lineFor(ravi.firebaseUid)).deduction).toBe(unwell)
+})
+
+test('deductions are whole days — there is no half-day disposition', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  const day = await AttendanceDay.findOne({ orgId, userId: ravi.firebaseUid, date: '2026-06-02' })
+  const res = await as({ roles: ['supervisor'], orgId })
+    .post(`/api/attendance/day/${day!._id}/disposition`).send({ disposition: 'half_day' })
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('invalid_disposition')
+})
+
+test('weekly offs and holidays are not payable days and never deduct', async () => {
+  await enrol(ravi)
+  await materializeMonth(orgId, MONTH, 'seed')
+  const offs = await AttendanceDay.find({ orgId, userId: ravi.firebaseUid, disposition: 'weekly_off' }).lean()
+  expect(offs.length).toBeGreaterThan(0)
+
+  await AttendanceDay.updateMany({ orgId, disposition: null }, { $set: { disposition: 'present', dispositionSource: 'human' } })
+  const line = await lineFor(ravi.firebaseUid)
+  expect(line.deduction).toBe(0)
+  const { first, last } = monthBounds(MONTH)
+  expect(line.payableDays).toBe(
+    (Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86_400_000 + 1 - offs.length,
+  )
+})
+
+test('only approved overtime is paid, at the worker`s own daily hours', async () => {
+  await enrol(ravi, WAGE, 10)      // 10h day → hourly = 26000/26/10 = ₹100
+  await cleanMonth()
+
+  // 120 min recorded on two days; only one is approved, and only 60 of its 120 minutes.
+  await setDays(['2026-06-02'], { otMinutes: 120, otDecision: { action: 'approved', minutes: 60, at: new Date() } })
+  await setDays(['2026-06-03'], { otMinutes: 120 })   // undecided — must not be paid
+
+  const line = await lineFor(ravi.firebaseUid)
+  expect(line.approvedOtMinutes).toBe(60)
+  expect(line.otPay).toBe(1 * 100 * 1.5)               // 1h × ₹100 × 1.5 = ₹150
+  expect(line.netPayable).toBe(WAGE + 150)
+})
+
+test('dailyHours changes the overtime rate but nothing else', async () => {
+  const short = await makeUser(orgId, { displayName: 'Short Shift', joinedOn: new Date('2026-01-01') })
+  await enrol(ravi, WAGE, 10)
+  await enrol(short, WAGE, 5)      // same wage, half the shift → double the hourly rate
+  await cleanMonth()
+  await AttendanceDay.updateMany(
+    { orgId, date: '2026-06-02' },
+    { $set: { otMinutes: 60, otDecision: { action: 'approved', minutes: 60, at: new Date() } } },
+  )
+
+  const c = await computeMonth(orgId, MONTH)
+  const a = c.lines.find(l => l.userId === ravi.firebaseUid)!
+  const b = c.lines.find(l => l.userId === short.firebaseUid)!
+  expect(a.earned).toBe(b.earned)
+  expect(b.otPay).toBe(a.otPay * 2)
+})
+
+test('a mid-month joiner earns per payable day, and no earlier day is an absence', async () => {
+  const joiner = await makeUser(orgId, { displayName: 'Joiner', joinedOn: new Date('2026-06-16') })
+  await enrol(joiner)
+  await cleanMonth()
+
+  const line = await lineFor(joiner.firebaseUid)
+  expect(line.partialMonth).toBe(true)
+  expect(line.deduction).toBe(0)                        // pre-joining days are not absences
+  expect(line.earned).toBe(line.payableDays * (WAGE / DIVISOR))
+  expect(line.earned).toBeLessThan(WAGE)
+  // No day before the join date exists at all.
+  const early = await AttendanceDay.countDocuments({ orgId, userId: joiner.firebaseUid, date: { $lt: '2026-06-16' } })
+  expect(early).toBe(0)
+})
+
+// ── blockers ─────────────────────────────────────────────────────────────────
+
+test('unresolved days, pending overtime and open irregularities all block close', async () => {
+  await enrol(ravi)
+  await materializeMonth(orgId, MONTH, 'seed')
+
+  let b = await openItems(orgId, MONTH)
+  expect(b.unresolvedDays).toBeGreaterThan(0)
+
+  await AttendanceDay.updateMany({ orgId, disposition: null }, { $set: { disposition: 'present', dispositionSource: 'human' } })
+  await setDays(['2026-06-02'], { otMinutes: 90 })
+  b = await openItems(orgId, MONTH)
+  expect(b.unresolvedDays).toBe(0)
+  expect(b.pendingOt).toBe(1)
+
+  await setDays(['2026-06-02'], { otDecision: { action: 'rejected', minutes: 0, at: new Date() } })
+  await setDays(['2026-06-03'], { reviewState: 'open' })
+  b = await openItems(orgId, MONTH)
+  expect(b.pendingOt).toBe(0)
+  expect(b.openIrregularities).toBe(1)
+})
+
+test('a worker with no effective wage for the month is flagged, not silently paid zero', async () => {
+  await enrol(ravi, WAGE, 8, '2026-09')   // wage starts AFTER the month being closed
+  await cleanMonth()
+  const b = await openItems(orgId, MONTH)
+  expect(b.workersWithoutWage).toContain('Ravi')
+})
+
+// ── close ────────────────────────────────────────────────────────────────────
+
+test('close is refused while blockers remain, and while the month is not over', async () => {
+  await enrol(ravi)
+  await materializeMonth(orgId, MONTH, 'seed')
+
+  const blocked = await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  expect(blocked.status).toBe(409)
+  expect(blocked.body.error).toBe('month_has_blockers')
+
+  await cleanMonth()
+  const thisMonth = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
+  const future = await pm().post(`/api/payroll/${thisMonth}/close`).send({})
+  expect(future.body.error).toBe('month_not_over')
+})
+
+test('close freezes the policy — changing the divisor afterwards cannot rewrite a paid month', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await setDays(['2026-06-02'], { disposition: 'unauthorised_leave', unauthorisedReason: 'unwell' })
+
+  const res = await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  expect(res.status).toBe(201)
+  const paid = res.body.lines[0].netPayable
+  expect(paid).toBe(WAGE - 1000)
+  expect(res.body.policy.absenceDivisor).toBe(26)
+
+  // Tune the rule afterwards, as Setup allows.
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.attendance.absenceDivisor': 20 } })
+
+  const after = await pm().get(`/api/payroll/${MONTH}`)
+  expect(after.body.status).toBe('closed')
+  expect(after.body.lines[0].netPayable).toBe(paid)
+  expect(after.body.policy.absenceDivisor).toBe(26)
+})
+
+test('a month cannot be closed twice', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  expect((await pm().post(`/api/payroll/${MONTH}/close`).send({})).status).toBe(201)
+  expect((await pm().post(`/api/payroll/${MONTH}/close`).send({})).status).toBe(409)
+  expect(await PayrollMonth.countDocuments({ orgId, month: MONTH })).toBe(1)
+})
+
+// ── advances ─────────────────────────────────────────────────────────────────
+
+async function advance(amount: number, paidOn = '2026-05-01') {
+  return pm().post('/api/payroll/advances').send({ userId: ravi.firebaseUid, amount, paidOn })
+}
+
+test('a recovery draws down the outstanding balance and reduces net pay', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await advance(5000)
+
+  const res = await pm().post(`/api/payroll/${MONTH}/close`)
+    .send({ recoveries: [{ userId: ravi.firebaseUid, amount: 2000 }] })
+  expect(res.status).toBe(201)
+  expect(res.body.lines[0].advanceRecovered).toBe(2000)
+  expect(res.body.lines[0].netPayable).toBe(WAGE - 2000)
+
+  const adv = await WorkerAdvance.findOne({ orgId, userId: ravi.firebaseUid }).lean() as any
+  expect(adv.outstanding).toBe(3000)
+  expect(adv.status).toBe('outstanding')
+})
+
+test('a recovery cannot exceed what is owed, nor take net pay below zero', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await advance(5000)
+
+  const tooMuch = await pm().post(`/api/payroll/${MONTH}/close`)
+    .send({ recoveries: [{ userId: ravi.firebaseUid, amount: 9000 }] })
+  expect(tooMuch.body.error).toBe('recovery_exceeds_outstanding')
+
+  await advance(90000, '2026-05-02')   // now owes 95000, far more than a month's pay
+  const overPay = await pm().post(`/api/payroll/${MONTH}/close`)
+    .send({ recoveries: [{ userId: ravi.firebaseUid, amount: 40000 }] })
+  expect(overPay.body.error).toBe('recovery_exceeds_net_pay')
+
+  // Nothing was written by either rejected attempt.
+  expect(await PayrollMonth.countDocuments({ orgId, month: MONTH })).toBe(0)
+})
+
+test('recovery clears the oldest advance first', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await advance(1000, '2026-04-01')
+  await advance(4000, '2026-05-01')
+
+  await pm().post(`/api/payroll/${MONTH}/close`).send({ recoveries: [{ userId: ravi.firebaseUid, amount: 2000 }] })
+
+  const advances = await WorkerAdvance.find({ orgId }).sort({ paidOn: 1 }).lean() as any[]
+  expect(advances[0].outstanding).toBe(0)
+  expect(advances[0].status).toBe('cleared')
+  expect(advances[1].outstanding).toBe(3000)
+})
+
+test('reopening reverses the advance recovery it applied', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await advance(5000)
+  await pm().post(`/api/payroll/${MONTH}/close`).send({ recoveries: [{ userId: ravi.firebaseUid, amount: 2000 }] })
+
+  const res = await pm().post(`/api/payroll/${MONTH}/reopen`).send({ note: 'wrong wage' })
+  expect(res.status).toBe(200)
+  expect(res.body.advanceRecoveryReversed).toBe(2000)
+
+  const adv = await WorkerAdvance.findOne({ orgId }).lean() as any
+  expect(adv.outstanding).toBe(5000)
+  expect(adv.recoveries).toHaveLength(0)
+  expect(await PayrollMonth.countDocuments({ orgId, month: MONTH })).toBe(0)
+})
+
+// ── labour cost feeding MIS ──────────────────────────────────────────────────
+
+test('MIS labour is the register estimate while the month is open, and the actual once closed', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await setDays(['2026-06-02', '2026-06-03'], { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
+
+  // Before close nobody knows who turned up, so the best available number is the wage register.
+  const before = await labourCostForMonth(orgId, MONTH)
+  expect(before).toEqual({ amount: WAGE, source: 'estimate' })
+
+  await pm().post(`/api/payroll/${MONTH}/close`).send({})
+
+  // After close it is what was actually payable — two days lighter.
+  const after = await labourCostForMonth(orgId, MONTH)
+  expect(after).toEqual({ amount: WAGE - 2000, source: 'actual' })
+})
+
+test('recovering an advance does not reduce the labour cost', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await advance(5000)
+  await pm().post(`/api/payroll/${MONTH}/close`).send({ recoveries: [{ userId: ravi.firebaseUid, amount: 2000 }] })
+
+  const closed = await PayrollMonth.findOne({ orgId, month: MONTH }).lean() as any
+  expect(closed.totals.netPayable).toBe(WAGE - 2000)      // less cash goes out...
+  // ...but the mill's labour COST is unchanged: an advance is the same wage money paid early, so
+  // recovering it is a settlement, not a saving. Netting it out here would understate the wage bill.
+  expect((await labourCostForMonth(orgId, MONTH)).amount).toBe(WAGE)
+})
+
+test('approved overtime raises the actual labour cost above the register estimate', async () => {
+  await enrol(ravi, WAGE, 8)                                // hourly = 26000/26/8 = ₹125
+  await cleanMonth()
+  await setDays(['2026-06-02'], { otMinutes: 120, otDecision: { action: 'approved', minutes: 120, at: new Date() } })
+
+  await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  const otPay = 2 * 125 * 1.5                               // ₹375
+  expect((await labourCostForMonth(orgId, MONTH)).amount).toBe(WAGE + otPay)
+})
+
+test('reopening a month puts MIS back on the estimate', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  expect((await labourCostForMonth(orgId, MONTH)).source).toBe('actual')
+
+  await pm().post(`/api/payroll/${MONTH}/reopen`).send({ note: 'correction' })
+  expect((await labourCostForMonth(orgId, MONTH)).source).toBe('estimate')
+})
+
+// ── access ───────────────────────────────────────────────────────────────────
+
+// The access split is the whole model: ops approves HOURS, only the plant manager sees ₹.
+test('the ops manager can review hours but sees no rupee', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+
+  // Hours: the month grid, and correcting days on it.
+  expect((await ops().get(`/api/payroll/${MONTH}/grid`)).status).toBe(200)
+  expect((await ops().post(`/api/payroll/${MONTH}/bulk-disposition`)
+    .send({ dates: ['2026-06-02'], disposition: 'present' })).status).toBe(200)
+
+  // Money: every one of these either shows or produces a wage figure.
+  expectDenied(await ops().get(`/api/payroll/${MONTH}`))
+  expectDenied(await ops().post(`/api/payroll/${MONTH}/close`).send({}))
+  expectDenied(await ops().get('/api/payroll/advances/list'))
+  expectDenied(await ops().post('/api/payroll/advances').send({ userId: ravi.firebaseUid, amount: 100, paidOn: '2026-05-01' }))
+  expectDenied(await ops().post(`/api/payroll/${MONTH}/reopen`).send({}))
+})
+
+test('the grid carries no wage data at all', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  const res = await ops().get(`/api/payroll/${MONTH}/grid`)
+  // A leak here would hand every wage to whoever can review attendance.
+  expect(JSON.stringify(res.body)).not.toContain(String(WAGE))
+  expect(JSON.stringify(res.body)).not.toMatch(/monthlyWage|netPayable|earned|deduction|otPay/)
+})
+
+test('the plant manager owns everything with a rupee on it', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  expect((await pm().get(`/api/payroll/${MONTH}`)).status).toBe(200)
+  expect((await pm().post(`/api/payroll/${MONTH}/close`).send({})).status).toBe(201)
+  expect((await pm().post(`/api/payroll/${MONTH}/reopen`).send({})).status).toBe(200)
+})
+
+// The accountant is the books role, so payroll uses the org's shared money surface rather than a
+// list of its own — a payroll-specific rule is how one screen ends up diverging from the rest.
+test('the accountant reaches the money surface, but not the hours grid', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  expect((await acct().get(`/api/payroll/${MONTH}`)).status).toBe(200)
+  expect((await acct().get('/api/payroll/advances/list')).status).toBe(200)
+  expect((await acct().post('/api/payroll/advances')
+    .send({ userId: ravi.firebaseUid, amount: 500, paidOn: '2026-05-01' })).status).toBe(201)
+  expect((await acct().post(`/api/payroll/${MONTH}/close`).send({})).status).toBe(201)
+
+  expectDenied(await acct().get(`/api/payroll/${MONTH}/grid`))
+})
+
+// Reopening deletes a closed month and reverses its advance recoveries. Reading and producing a
+// payout is bookkeeping; destroying one that has been paid against is not.
+test('reopen stays with the plant manager alone', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  expectDenied(await acct().post(`/api/payroll/${MONTH}/reopen`).send({}))
+  expect((await pm().post(`/api/payroll/${MONTH}/reopen`).send({})).status).toBe(200)
+})
+
+test('supervisors and workers reach neither surface', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  expectDenied(await as({ roles: ['supervisor'], orgId }).get(`/api/payroll/${MONTH}`))
+  expectDenied(await as({ roles: ['supervisor'], orgId }).get(`/api/payroll/${MONTH}/grid`))
+  expectDenied(await as({ roles: ['packer'], orgId }).get(`/api/payroll/${MONTH}/grid`))
+})
+
+test('another org cannot read or close this org`s payroll', async () => {
+  await enrol(ravi)
+  await cleanMonth()
+  const other = await makeOrg()
+  const res = await as({ roles: ['plant_manager'], orgId: other }).get(`/api/payroll/${MONTH}`)
+  expect(res.body.lines ?? []).toHaveLength(0)
+})

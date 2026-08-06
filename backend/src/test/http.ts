@@ -9,6 +9,7 @@ import Task from '../models/Task'
 import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import Challan from '../models/Challan'
+import User from '../models/User'
 
 // L2 route-contract harness. Drives the real Express app via supertest; identity is injected through
 // the global `firebase-admin/auth` mock in setup.ts, so the genuine `requireAuth` + `makeLocals`
@@ -83,6 +84,21 @@ export function makePoDraft(orgId: string, overrides: Record<string, unknown> = 
 export function makeOrg(slug?: string, overrides: Record<string, unknown> = {}) {
   const s = slug ?? `org-${new mongoose.Types.ObjectId().toString()}`
   return Organization.create({ name: s, slug: s, ...overrides }).then(doc => doc.slug as string)
+}
+
+let userSeq = 0
+/** A worker in the org. `firebaseUid` is what WorkerWage and AttendanceDay key on, and it is what
+ *  the routes return as `userId` — callers almost always want that, not the Mongo _id. */
+export function makeUser(orgId: string, overrides: Record<string, unknown> = {}) {
+  const n = userSeq++
+  return User.create({
+    orgId,
+    firebaseUid: `uid-${new mongoose.Types.ObjectId().toString()}`,
+    email: `worker${n}@test.local`,
+    displayName: `Worker ${n}`,
+    roles: ['packer'],
+    ...overrides,
+  })
 }
 
 export function makeChallan(orgId: string, overrides: Record<string, unknown> = {}) {

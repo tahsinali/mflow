@@ -30,6 +30,9 @@ import {
   HardHat,
   ClipboardCheck,
   CalendarClock,
+  Grid3x3,
+  Timer,
+  HandCoins,
   BadgeCheck,
   AlertOctagon,
   Hammer,
@@ -99,6 +102,13 @@ const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 // Attendance irregularities are resolved by ops, not HR — no `hr` role exists and none is needed
 // until payroll (Phase 2). Mirrors REVIEW_ROLES in backend/src/routes/attendance.ts.
 const ATTENDANCE_REVIEW: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
+// Payroll splits in two (mirrors HOURS_ROLES / canMoney in backend/src/routes/payroll.ts):
+//   HOURS — the month grid. Days and hours, no ₹. The ops manager approves the hours worked.
+//   MONEY — payout, close, advances. Every one shows or produces a wage, so this is the org's
+//           standard money surface, matching Worker Wages above. (Reopen is plant_manager-only
+//           server-side — it destroys a closed month — but has no nav entry of its own.)
+const PAYROLL_HOURS: Role[] = ['ops_manager', 'plant_manager']
+const PAYROLL_MONEY: Role[] = ['plant_manager', 'accountant']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -139,6 +149,9 @@ export const NAV: NavSectionDef[] = [
       // sectioned by type inside. A worker sees only the items assigned to them.
       // First in the section: the one thing every worker does twice a day, every day.
       { label: 'Punch In/Out', path: '/attendance', icon: Fingerprint, roles: ALL_ROLES },
+      // The daily pay-disposition queue: every day a worker didn't punch, answered the next day
+      // while it's still fresh. Sits above Attendance Review because it's the one that runs daily.
+      { label: 'Attendance to Confirm', path: '/attendance/queue', icon: CalendarClock, roles: ATTENDANCE_REVIEW },
       { label: 'Attendance Review', path: '/attendance/review', icon: UserCheck, roles: ATTENDANCE_REVIEW },
       { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
       { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
@@ -218,6 +231,10 @@ export const NAV: NavSectionDef[] = [
       { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Income Statement', path: '/reports/income-statement', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Worker Wages', path: '/reports/wages', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Attendance Month', path: '/payroll/month', icon: Grid3x3, roles: PAYROLL_HOURS },
+      { label: 'Overtime', path: '/payroll/overtime', icon: Timer, roles: ATTENDANCE_REVIEW },
+      { label: 'Payout', path: '/payroll/payout', icon: Wallet, roles: PAYROLL_MONEY },
+      { label: 'Worker Advances', path: '/payroll/advances', icon: HandCoins, roles: PAYROLL_MONEY },
     ],
   },
   {

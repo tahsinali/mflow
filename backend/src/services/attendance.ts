@@ -232,6 +232,15 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
     ? 'absent'
     : (exceptions.length ? 'irregular' : 'present')
 
+  // Punches on a date prove presence, so an AUTO disposition is corrected here rather than waiting
+  // for the next materialization pass — otherwise a worker who did punch sits in the supervisor's
+  // queue until someone happens to open the month grid. A HUMAN disposition is never touched: the
+  // same guarantee that protects `resolution` above. A day the supervisor deliberately marked
+  // absent stays absent even if punches later appear; that is their call to revisit, not ours.
+  const autoDisposition = existing?.dispositionSource === 'human'
+    ? {}
+    : { disposition: 'present', dispositionSource: 'auto' }
+
   return AttendanceDay.findOneAndUpdate(
     { orgId, userId, date },
     {
@@ -239,6 +248,7 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
         userName: dayPunches[0]?.userName ?? existing?.userName ?? '',
         firstInAt, lastOutAt, workedMinutes, otMinutes,
         status, exceptions, reviewState,
+        ...autoDisposition,
       },
       $setOnInsert: { orgId, userId, date, isTest: false, createdBy: actorUid },
     },

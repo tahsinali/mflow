@@ -4,6 +4,8 @@ import AttendanceDay from '../models/AttendanceDay'
 import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { attendanceSettings, classifyLocation, punchDecision, localDateKey, recomputeAround, recomputeDay } from '../services/attendance'
+import { materializeQueueWindow, orgToday, shiftDate, QUEUE_LOOKBACK_DAYS } from '../services/attendanceCalendar'
+import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
 
 // Geo-fenced attendance. Punching is open to every authenticated user (everyone on the floor has
 // to be able to mark themselves in). Reviewing irregularities is ops work — supervisor and above —
@@ -43,6 +45,13 @@ const serializeDay = (d: any) => ({
   workedMinutes: d.workedMinutes ?? 0,
   otMinutes: d.otMinutes ?? 0,
   status: d.status,
+  // The pay classification — null means nobody has decided yet, which is what the daily queue is.
+  disposition: d.disposition ?? null,
+  unauthorisedReason: d.unauthorisedReason ?? null,
+  dispositionSource: d.dispositionSource ?? 'auto',
+  dispositionNote: d.dispositionNote ?? '',
+  dispositionByName: d.dispositionByName ?? '',
+  dispositionAt: d.dispositionAt ?? null,
   exceptions: (d.exceptions ?? []).map((e: any) => ({ code: e.code, detail: e.detail })),
   reviewState: d.reviewState,
   resolution: d.resolution?.at ? {
@@ -222,6 +231,90 @@ router.post('/review/:id/resolve', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[attendance] resolve failed', err)
     res.status(500).json({ error: 'resolve_failed' })
+  }
+})
+
+// ── daily pay-disposition queue ──────────────────────────────────────────────
+
+// GET /api/attendance/queue
+// The supervisor's daily work: every day nobody has explained yet, oldest first.
+//
+// Materializing on read is deliberate. The alternative — hanging it off the daily setInterval sweep
+// in index.ts — silently loses a day whenever Cloud Run recycles the instance across the tick, and
+// a payroll month is missing an absence with nothing to indicate it. Opening the queue reconstructs
+// whatever is missing; the sweep only sends the nudge.
+router.get('/queue', requireAuth, async (_req, res) => {
+  if (!canReview(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  try {
+    await materializeQueueWindow(orgId, res.locals.uid as string)
+    const today = await orgToday(orgId)
+    const from = shiftDate(today, -QUEUE_LOOKBACK_DAYS)
+
+    // Today is excluded by materialization (a worker who hasn't punched by 11am isn't absent), so
+    // the queue only ever shows days that are actually over.
+    const days = await AttendanceDay.find({
+      orgId, disposition: null, date: { $gte: from, $lt: today },
+    }).sort({ date: 1, userName: 1 }).limit(500).lean() as any[]
+
+    res.json({ days: days.map(serializeDay), today, oldest: days[0]?.date ?? null })
+  } catch (err) {
+    console.error('[attendance] queue failed', err)
+    res.status(500).json({ error: 'attendance_load_failed' })
+  }
+})
+
+// POST /api/attendance/day/:id/disposition
+//   { disposition, unauthorisedReason?, note? }
+// Records what a day is WORTH. Distinct from /review/:id/resolve, which settles what the punches
+// mean; a day can need both (an irregular day still has to be classified for pay).
+router.post('/day/:id/disposition', requireAuth, async (req, res) => {
+  if (!canReview(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  const uid = res.locals.uid as string
+  const byName = (res.locals.displayName as string) || ''
+  const disposition = req.body?.disposition
+  const reason = req.body?.unauthorisedReason ?? null
+
+  if (!DISPOSITIONS.includes(disposition)) { res.status(400).json({ error: 'invalid_disposition' }); return }
+  // The reason is required for an unauthorised absence and refused otherwise — a reason left over
+  // from a mis-click, sitting on a day later reclassified as approved leave, would corrupt exactly
+  // the absence-pattern reporting the field exists to support.
+  if (disposition === 'unauthorised_leave') {
+    if (!UNAUTHORISED_REASONS.includes(reason)) { res.status(400).json({ error: 'reason_required' }); return }
+  } else if (reason) {
+    res.status(400).json({ error: 'reason_not_allowed' }); return
+  }
+
+  try {
+    const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
+    if (!day) { res.status(404).json({ error: 'not_found' }); return }
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : ''
+    const changing = day.dispositionSource === 'human' && day.disposition !== disposition
+    const at = new Date()
+
+    await AttendanceDay.updateOne(
+      { _id: day._id, orgId },
+      {
+        $set: {
+          disposition, unauthorisedReason: disposition === 'unauthorised_leave' ? reason : null,
+          dispositionSource: 'human', dispositionNote: note,
+          dispositionBy: uid, dispositionByName: byName, dispositionAt: at,
+        },
+        $push: {
+          history: {
+            event: changing ? 'disposition_changed' : 'dispositioned',
+            by: uid, byName, at,
+            note: [disposition, reason, note].filter(Boolean).join(' · '),
+          },
+        },
+      },
+    )
+    const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
+    res.json({ day: serializeDay(fresh) })
+  } catch (err) {
+    console.error('[attendance] disposition failed', err)
+    res.status(500).json({ error: 'disposition_failed' })
   }
 })
 

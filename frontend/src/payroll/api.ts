@@ -1,0 +1,151 @@
+import { apiGet, apiPost } from '../api/client'
+import type { Disposition, UnauthorisedReason } from '../attendance/api'
+
+// Payroll — the ops-manager surface. The supervisor's daily queue lives in ../attendance; this is
+// the monthly review, overtime approval, and the payout that freezes it all.
+
+export interface GridCell {
+  _id: string
+  date: string
+  disposition: Disposition | null
+  unauthorisedReason: UnauthorisedReason | null
+  dispositionSource: 'auto' | 'human'
+  dispositionByName: string
+  status: 'present' | 'absent' | 'half_day' | 'irregular'
+  workedMinutes: number
+  otMinutes: number
+  otStatus: 'none' | 'pending' | 'approved' | 'rejected'
+  otApprovedMinutes: number
+  reviewState: 'clean' | 'open' | 'resolved'
+}
+
+export interface GridRow {
+  userId: string
+  userName: string
+  joinedOn: string | null
+  leftOn: string | null
+  cells: GridCell[]
+  unresolved: number
+  pendingOt: number
+}
+
+// Everything that stops a month being closed. Each is a real hole in the payout, not a warning.
+export interface Blockers {
+  unresolvedDays: number
+  pendingOt: number
+  openIrregularities: number
+  workersWithoutWage: string[]
+}
+
+export interface MonthGrid {
+  month: string
+  first: string
+  last: string
+  today: string
+  dates: string[]
+  rows: GridRow[]
+  blockers: Blockers
+}
+
+export interface PayrollLine {
+  userId: string
+  userName: string
+  monthlyWage: number
+  dailyHours: number
+  payableDays: number
+  unauthorisedDays: number
+  approvedOtMinutes: number
+  earned: number
+  deduction: number
+  otPay: number
+  advanceRecovered: number
+  netPayable: number
+  partialMonth: boolean
+  missingWage?: boolean
+}
+
+export interface Payout {
+  month: string
+  status: 'open' | 'closed'
+  lines: PayrollLine[]
+  policy: { absenceDivisor: number; otMultiplier: number; otThresholdMinutes: number }
+  totals: { earned: number; deduction: number; otPay: number; advanceRecovered: number; netPayable: number }
+  blockers: Blockers | null
+  canClose?: boolean
+  outstanding: Record<string, number>
+  closedByName?: string
+  closedAt?: string
+}
+
+export interface OtDay {
+  _id: string
+  userId: string
+  userName: string
+  date: string
+  otMinutes: number
+  workedMinutes: number
+  otStatus: 'none' | 'pending' | 'approved' | 'rejected'
+  decision: { action: string; minutes: number; note: string; byName: string; at: string } | null
+}
+
+export interface Advance {
+  _id: string
+  userId: string
+  userName: string
+  amount: number
+  outstanding: number
+  status: 'outstanding' | 'cleared' | 'written_off'
+  paidOn: string
+  paidVia: string
+  note: string
+  recoveries: { month: string; amount: number; at: string }[]
+}
+
+export const fetchGrid = (month: string) => apiGet<MonthGrid>(`/payroll/${month}/grid`)
+
+export const bulkDisposition = (
+  month: string,
+  body: { dates: string[]; userIds?: string[]; disposition: Disposition; unauthorisedReason?: UnauthorisedReason; note?: string },
+) => apiPost<{ updated: number }>(`/payroll/${month}/bulk-disposition`, body)
+
+export const fetchOt = (month: string) => apiGet<{ month: string; days: OtDay[] }>(`/payroll/${month}/ot`)
+
+export const decideOt = (id: string, body: { action: 'approved' | 'rejected'; minutes?: number; note?: string }) =>
+  apiPost<{ ok: true }>(`/payroll/ot/${id}`, body)
+
+export const fetchPayout = (month: string) => apiGet<Payout>(`/payroll/${month}`)
+
+export const closeMonth = (month: string, recoveries: { userId: string; amount: number }[]) =>
+  apiPost<Payout>(`/payroll/${month}/close`, { recoveries })
+
+export const reopenMonth = (month: string, note: string) =>
+  apiPost<{ ok: true; advanceRecoveryReversed: number }>(`/payroll/${month}/reopen`, { note })
+
+export const fetchAdvances = () => apiGet<{ advances: Advance[] }>('/payroll/advances/list')
+
+export const addAdvance = (body: { userId: string; amount: number; paidOn: string; paidVia?: string; note?: string }) =>
+  apiPost<{ _id: string; outstanding: number }>('/payroll/advances', body)
+
+export const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
+
+export const fmtHours = (mins: number) => `${Math.floor(mins / 60)}h ${String(Math.round(mins) % 60).padStart(2, '0')}m`
+
+// Grid cell colours. Deliberately loud for the unresolved state: an undecided day is the one thing
+// on this screen that has to be acted on.
+export const CELL_STYLE: Record<string, string> = {
+  present: 'bg-teal-100 text-teal-800',
+  weekly_off: 'bg-gray-100 text-gray-400',
+  holiday: 'bg-blue-50 text-blue-500',
+  approved_leave: 'bg-blue-100 text-blue-800',
+  unauthorised_leave: 'bg-amber-200 text-amber-900',
+  unset: 'bg-red-100 text-red-700 ring-1 ring-red-300',
+}
+
+export const CELL_ABBR: Record<string, string> = {
+  present: 'P',
+  weekly_off: '·',
+  holiday: 'H',
+  approved_leave: 'AL',
+  unauthorised_leave: 'UL',
+  unset: '?',
+}

@@ -1,0 +1,82 @@
+import mongoose from 'mongoose'
+
+// A closed payroll month — the FREEZE.
+//
+// Why this exists rather than recomputing on demand: every input to the payout is mutable after the
+// fact. `absenceDivisor` and `otMultiplier` are tunable from Setup, a worker's wage can be corrected,
+// and a punch can be fixed months later. Without a snapshot, changing the divisor in October would
+// silently rewrite what was actually paid in August — and nobody would be able to reconstruct why
+// the payslip said what it said.
+//
+// So a closed month stores the computed lines AND the policy they were computed under. Once closed
+// it is immutable; reopening is a deliberate, audited, plant-manager action that reverses its
+// advance recoveries rather than a status flip.
+
+const LineSchema = new mongoose.Schema({
+  userId: { type: String, required: true },
+  userName: { type: String, default: '' },
+  // Frozen at close — the wage and shift length actually used, not whatever WorkerWage says today.
+  monthlyWage: { type: Number, default: 0 },
+  dailyHours: { type: Number, default: 8 },
+
+  payableDays: { type: Number, default: 0 },
+  unauthorisedDays: { type: Number, default: 0 },
+  approvedOtMinutes: { type: Number, default: 0 },
+
+  earned: { type: Number, default: 0 },        // full wage, or pro-rated for a partial month
+  deduction: { type: Number, default: 0 },     // unauthorisedDays × monthlyWage / absenceDivisor
+  otPay: { type: Number, default: 0 },
+  advanceRecovered: { type: Number, default: 0 },
+  netPayable: { type: Number, default: 0 },    // earned − deduction + otPay − advanceRecovered
+
+  partialMonth: { type: Boolean, default: false },
+}, { _id: false })
+
+const HistorySchema = new mongoose.Schema({
+  event: { type: String, enum: ['closed', 'reopened'], required: true },
+  by: { type: String },
+  byName: { type: String, default: '' },
+  at: { type: Date, default: Date.now },
+  note: { type: String, default: '' },
+}, { _id: false })
+
+const PayrollMonthSchema = new mongoose.Schema({
+  orgId: { type: String, required: true, index: true },
+  month: { type: String, required: true },     // 'YYYY-MM'
+  status: { type: String, enum: ['closed'], default: 'closed' },
+
+  lines: { type: [LineSchema], default: [] },
+
+  // The rules this month was computed under. Reading a payslip without these is guesswork.
+  policySnapshot: {
+    absenceDivisor: { type: Number, default: 26 },
+    otMultiplier: { type: Number, default: 1.5 },
+    otThresholdMinutes: { type: Number, default: 30 },
+  },
+
+  totals: {
+    earned: { type: Number, default: 0 },
+    deduction: { type: Number, default: 0 },
+    otPay: { type: Number, default: 0 },
+    advanceRecovered: { type: Number, default: 0 },
+    netPayable: { type: Number, default: 0 },
+  },
+
+  closedBy: { type: String },
+  closedByName: { type: String, default: '' },
+  closedAt: { type: Date },
+  history: { type: [HistorySchema], default: [] },
+
+  // What close wrote to the books, so a reopen can reverse exactly those entries. Empty until
+  // posting is switched on — see the design doc's double-count hazard.
+  postedEntryIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+
+  isTest: { type: Boolean, default: false },   // not job-tied — stays out of the test-data purge
+  createdBy: { type: String, required: true },
+}, { timestamps: true })
+
+// One closed row per org-month. The unique index is what makes close idempotent under a
+// double-click: the second attempt collides rather than paying the month twice.
+PayrollMonthSchema.index({ orgId: 1, month: 1 }, { unique: true })
+
+export default mongoose.model('PayrollMonth', PayrollMonthSchema)
