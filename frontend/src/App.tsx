@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import LoginPage from './auth/LoginPage'
+import ChangePasswordPage from './auth/ChangePasswordPage'
 import ProtectedRoute from './auth/ProtectedRoute'
 import TaskQueue from './tasks/TaskQueue'
 import AllTasksPage from './tasks/AllTasksPage'
@@ -78,6 +79,8 @@ import AllTodosPage from './todos/AllTodosPage'
 import MisPage from './reports/MisPage'
 import IncomeStatementPage from './reports/IncomeStatementPage'
 import WagesPage from './reports/WagesPage'
+import PunchPage from './attendance/PunchPage'
+import AttendanceReviewPage from './attendance/AttendanceReviewPage'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -97,6 +100,8 @@ export default function App() {
           <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
             <Route path="/" element={<RoleRouter />} />
             <Route path="/tasks" element={<TaskQueue />} />
+            {/* Every role, no gating — reached from the drawer footer, not from navItems. */}
+            <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/tasks/all" element={<AllTasksPage />} />
             <Route path="/todos/all" element={<AllTodosPage />} />
             {/* Empty role landings → redirect to each role's best existing page. */}
@@ -139,6 +144,8 @@ export default function App() {
             <Route path="/consumables/po" element={<ConsumablePoPage />} />
             <Route path="/compliance" element={<MyCompliancePage />} />
             <Route path="/compliance/mine" element={<MyCompliancePage />} />
+            <Route path="/attendance" element={<PunchPage />} />
+            <Route path="/attendance/review" element={<AttendanceReviewPage />} />
             <Route path="/incidents" element={<IncidentsPage />} />
             <Route path="/incidents/report" element={<IncidentReportPage />} />
             <Route path="/reimbursements" element={<ReimbursementsPage />} />

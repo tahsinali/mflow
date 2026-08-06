@@ -391,10 +391,17 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     const receiptLines: { index: number; materialId: any; qty: number; unitCost?: number }[] = []
     const lotIds: any[] = []
     for (const r of valid) {
+      // Lot cost = what THIS lot actually cost. The receiver's entered price wins (prices vary between
+      // purchases); absent that, fall back to the PO's own approved line price — approval hard-gates on
+      // allLinesPriced, so an approved PO always has one. Never the RawMaterial master price here: that
+      // is a catalog estimate, not what was paid, and silently baking it into a lot hides real drift.
+      const line = lines[r.index]
+      const poPrice = Number(line.unitCost ?? line.estUnitCost)
+      const lotCost = r.cost ?? (Number.isFinite(poPrice) && poPrice > 0 ? poPrice : undefined)
       // HACCP: received grain lands QUARANTINED (no on-hand) until an incoming-goods inspection records
       // its moisture/foreign-matter reading and releases it. The PO line still advances (physical receipt).
       const inw = await recordInwarding({ orgId, createdBy: res.locals.uid,
-        rawMaterialId: String(lines[r.index].materialId), qtyReceived: r.qty, unitCost: r.cost,
+        rawMaterialId: String(line.materialId), qtyReceived: r.qty, unitCost: lotCost,
         qc: { result: 'hold' }, poId: String(po._id), lineIndex: r.index })
       lotIds.push(inw._id)
       receiptLines.push({ index: r.index, materialId: lines[r.index].materialId, qty: r.qty, unitCost: r.cost })
@@ -593,6 +600,9 @@ router.post('/:id/adjust', requireAuth, async (req, res) => {
     if (!mat) return res.status(404).json({ error: 'not_found' })
     // The material's manual/seed lot: qtyReceived 0 is what distinguishes it from a real receipt, so we
     // find it by (material, qtyReceived 0) regardless of its id. When minting one, give it a readable
+    // Optional cost for seeded opening stock. Left blank, the lot carries no cost and valuation falls
+    // back to the material's master price; entered, it pins what this stock was actually worth.
+    const seedCost = req.body?.unitCost != null && Number(req.body.unitCost) > 0 ? Number(req.body.unitCost) : undefined
     // "lot 0" — GRN-<code>-000 — not the old ADJ-<objectId>. Grain codes are shared per code (BA covers
     // barley/baking-soda/…), so if a same-code sibling already took -000, fall back to the next number
     // from the shared lot counter — still human-readable, and guaranteed unique.
@@ -603,8 +613,11 @@ router.post('/:id/adjust', requireAuth, async (req, res) => {
       const newLotId = clash ? await assignLotId(orgId, (mat as any).varietyKey) : seedId
       lot = await GrainLot.create({
         orgId, rawMaterialId: mat._id, lotId: newLotId, qtyReceived: 0, status: 'open',
-        receivedBy: res.locals.uid, receivedAt: new Date(),
+        receivedBy: res.locals.uid, receivedAt: new Date(), unitCost: seedCost,
       })
+    } else if (seedCost != null) {
+      // Re-seeding with a price corrects the existing seed lot rather than minting a second one.
+      await GrainLot.updateOne({ _id: lot._id }, { $set: { unitCost: seedCost } })
     }
     const lotId = lot.get('lotId') as string
     await RawMaterialLedger.create({

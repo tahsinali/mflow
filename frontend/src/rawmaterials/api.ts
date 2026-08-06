@@ -51,8 +51,10 @@ export const closeLot = (id: string, closedReason?: string) =>
 export const adjustLot = (lotId: string, delta: number, reason: string) =>
   apiPost(`/raw-materials/lots/${lotId}/adjust`, { delta, reason })
 // Material-level adjustment — works even when the material has no lot yet (seeds/corrects on-hand).
-export const adjustMaterial = (materialId: string, delta: number, reason: string) =>
-  apiPost(`/raw-materials/${materialId}/adjust`, { delta, reason })
+// Optional unitCost pins what the seeded stock was actually worth; omitted, valuation falls back to
+// the material's master price.
+export const adjustMaterial = (materialId: string, delta: number, reason: string, unitCost?: number) =>
+  apiPost(`/raw-materials/${materialId}/adjust`, { delta, reason, ...(unitCost != null ? { unitCost } : {}) })
 export interface InwardInspectionQc {
   moisture?: number; foreignMatter?: number; notes?: string
   photos?: { url: string; tag: string }[]

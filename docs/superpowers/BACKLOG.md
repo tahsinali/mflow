@@ -2,6 +2,61 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
+## SHIPPED — 2026-08-05 geo-fenced attendance, Phase 1 (live: mflow-api-00253-677 + hosting)
+
+Workers punch in/out from **My Warehouse → Punch In/Out**; irregularities go to an ops review queue.
+This is the *capture* half of attendance → payout. **No pay is computed yet** — Phase 2.
+Spec: `docs/superpowers/specs/2026-08-05-geo-attendance-design.md`. Merge `d15605a`.
+
+- **Supersedes the 2026-08-01 punch-machine plan.** No weekly export upload, no parse pipeline.
+  Identity is the Firebase UID, so the CSV name-matching problem never arises.
+- **A punch is never blocked.** Location classifies it — `inside` / `outside` / `unknown` — and
+  anything not `inside` queues for review. A vague GPS fix is `unknown`, **never** `outside`:
+  "we don't know" must not become "they weren't here". Fence default is a deliberately generous
+  200 m because a metal-roofed mill gives 50–200 m of error.
+- **Server owns `at` and `verdict`.** Phone clocks are wrong and a client-side "I'm inside" is
+  forgeable. The client sends coordinates + accuracy, nothing else.
+- `AttendancePunch` is append-only; `AttendanceDay` is derived and recomputed on every write, but a
+  recompute never touches `resolution`/`history` — it cannot erase a supervisor's decision. A shift
+  is keyed to its **punch-in** date so a night shift stays one day.
+- **Review gated to supervisor/ops_manager/plant_manager. No `hr` role was added** — irregularities
+  are ops work; HR only matters at payout. Revisit if a real HR person joins.
+- **Prod fence is SET**: `12.879658, 77.739229` @ 200 m — the mill *entry gate*, not the Maps place
+  pin (~85 m off) and emphatically not a Maps URL's `@lat,lng` camera centre (~279 m off in the URL
+  it came from). Re-run with `MONGODB_DB=mflow npx ts-node src/seed-attendance-fence.ts`.
+- **Attendance is not job-tied** → `isTest` defaults false and it stays OUT of the test-data purge.
+  Purging a pilot job must never destroy a payroll month.
+- `backend/src/test-attendance.ts` — 21 pure-logic checks (fence geometry, IST date boundaries,
+  session pairing across midnight). All green.
+- **OPEN — blocks full payroll coverage:** workers with no MFlow login cannot be paid from this.
+  `User` requires a unique `firebaseUid`, so supervisor-marking only works *on behalf of an existing
+  user* (covers dead phones / forgotten punches, not account-less people). Decision: create logins
+  for everyone being paid. Confirmed acceptable by Shobhit 2026-08-05 — to be solved on the floor as
+  logins roll out.
+- **NOT yet verified in the field.** No punch has been made from a real phone inside the mill. First
+  task: stand at the gate, punch, read the recorded `distanceM`. If honest punches approach 200 m,
+  widen the radius in **System Admin → Attendance & geo-fence** (config, not a deploy).
+
+## SHIPPED — 2026-08-03 self-service password change (live: mflow-api-00251-vtj + hosting)
+
+Every role can now change their own password from the drawer footer (`/change-password`), instead of
+the plant-manager-gated admin reset being the only path. Verified end-to-end on a real account in prod.
+Spec: `docs/superpowers/specs/2026-08-03-self-service-password-change.md`. Merge `d625d2f`.
+
+- `PATCH /users/me/password` — no role gate, always targets `res.locals.uid`. Requires the current
+  password (verified via Identity Toolkit REST — the Admin SDK can set a password but never check one)
+  and revokes refresh tokens on success. Admin reset kept as the recovery path; **both now audit** to
+  `ConfigAuditLog` under `scope: 'account_security'`, storing only `'self'`/`'admin_reset'`.
+- **Cloud Run now needs `FIREBASE_WEB_API_KEY`** (same value as the frontend's `VITE_FIREBASE_API_KEY`;
+  not a secret — it already ships in the bundle). Missing → `503 password_check_unavailable`, fails
+  closed. Set it with `--update-env-vars`; `--set-env-vars` replaces the whole set and would wipe
+  `MONGODB_URI` / `CORS_ORIGINS` / `RESEND_API_KEY`.
+- **Accepted limit:** `requireAuth` verifies tokens offline, so an ID token issued *before* a change
+  stays valid until it expires (≤1h). Deliberate — closing it costs a Firebase lookup on every
+  authenticated request. Do NOT "fix" this by adding `checkRevoked: true`; see the spec.
+- **No forgot-password flow, by design** — floor logins have no reachable inbox. Recovery is a
+  plant-manager reset, so supervisors need to know that.
+
 ## SHIPPED — 2026-07-10 ops-polish batch (live: mflow-api-00097-c58 + frontend 0dbf9f0)
 
 Ad-hoc live-usage fixes/features raised interactively with Tahsin, all committed to `main` + deployed
@@ -598,6 +653,19 @@ cycle. Cross-references below point at the older line-items they absorb — don'
 - [ ] **Backend RTDB needs valid gcloud ADC** — if expired, backend RTDB ops fail (the purge no
   longer hangs on it, and `npm run check:adc` / `dev.sh` now warn). RTDB security re-architecture for
   the mill-check timer still pending.
+- [ ] **4 backend tests failing on `main`** (found 2026-08-03; 1201/1205 pass). Confirmed pre-existing
+  and unrelated to the password work — a `main` baseline run and a feature-branch run produced
+  *identical* failure sets. Nobody has triaged them, so they are noise that hides real regressions.
+  - `test-throughput.ts` ×2 — "sums production since start of yesterday IST" and the
+    yesterday-evening regression test. Both assert over IST date windows, so these look
+    **time-of-run dependent** (likely flaky rather than broken); check by running them at a
+    different hour before digging in.
+  - `test-ws2-workflow-restructure.ts:143` — "completing Box & Carton marks the job completed and
+    challan-eligible". The job is created without `isTest`, which **defaults to `true`** on
+    `ProductionJob`, so challan eligibility filters it out. This is the exact footgun CLAUDE.md
+    warns about; likely fixed by setting `isTest: false` in the fixture, but confirm the route's
+    filter first rather than assuming.
+  - `test-production-helpers.ts` — `computeJobFillKg` units→kg / sieved passthrough. Not triaged.
 
 ## 6. Previously deferred (~Week 8)
 - [ ] Photo upload — pouch + cleaning photos (clean steps show a placeholder note).

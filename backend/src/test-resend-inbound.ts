@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest'
 import crypto from 'crypto'
-import { verifyResendSignature, senderAllowed, extractEmail } from './services/resendInbound'
+import { verifyResendSignature, senderAllowed, extractEmail, pickGrnAttachment, type InboundAttachment } from './services/resendInbound'
 import { decideInboundGrn, parseConfident } from './services/inboundGrn'
 import type { GrnResolution } from './services/grnMatch'
 import type { ParsedGrn } from './services/grnParse'
@@ -84,6 +84,48 @@ test('senderAllowed denies by default (empty list) and rejects non-matches', () 
   expect(senderAllowed('evil@phish.com', ['@acme.com', 'jo@other.com'])).toBe(false)
   // A domain allowlist must NOT match a look-alike subdomain string.
   expect(senderAllowed('ap@acme.com.evil.com', ['@acme.com'])).toBe(false)
+})
+
+// ---- attachment selection --------------------------------------------------------------------
+
+const att = (filename: string, contentType = '', downloadUrl = 'https://dl/x'): InboundAttachment =>
+  ({ id: filename, filename, contentType, downloadUrl })
+const isPdf = (a: InboundAttachment) =>
+  a.contentType.toLowerCase().includes('pdf') || a.filename.toLowerCase().endsWith('.pdf')
+const isXlsx = (a: InboundAttachment) => {
+  const ct = a.contentType.toLowerCase(), fn = a.filename.toLowerCase()
+  return ct.includes('spreadsheetml') || ct.includes('ms-excel') || fn.endsWith('.xlsx') || fn.endsWith('.xls')
+}
+
+test('pickGrnAttachment prefers the "grn"-named file among several PDFs', () => {
+  const atts = [att('tax-invoice.pdf'), att('GRN-Report.pdf'), att('cover-note.pdf')]
+  expect(pickGrnAttachment(atts, isPdf)?.filename).toBe('GRN-Report.pdf')
+})
+
+test('pickGrnAttachment "grn" match is case-insensitive and substring', () => {
+  expect(pickGrnAttachment([att('invoice.pdf'), att('Consolidated_grn_2026.pdf')], isPdf)?.filename)
+    .toBe('Consolidated_grn_2026.pdf')
+})
+
+test('pickGrnAttachment applies the same rule to the xlsx path', () => {
+  const atts = [att('summary.xlsx'), att('Consolidated-GRN-Report.xlsx')]
+  expect(pickGrnAttachment(atts, isXlsx)?.filename).toBe('Consolidated-GRN-Report.xlsx')
+})
+
+test('pickGrnAttachment falls back to the first type match when none is "grn"-named', () => {
+  // Preserves the prior behaviour for existing senders whose GRN PDF is not named "grn".
+  const atts = [att('logo.png', 'image/png'), att('delivery-note.pdf'), att('second.pdf')]
+  expect(pickGrnAttachment(atts, isPdf)?.filename).toBe('delivery-note.pdf')
+})
+
+test('pickGrnAttachment ignores non-matching types and rows without a download url', () => {
+  const atts = [att('grn.zip', 'application/zip'), att('grn-real.pdf', '', '')]
+  // The zip is the wrong type; the PDF that has "grn" but no downloadUrl is unusable → null.
+  expect(pickGrnAttachment(atts, isPdf)).toBeNull()
+})
+
+test('pickGrnAttachment returns null when nothing matches the type', () => {
+  expect(pickGrnAttachment([att('grn.zip', 'application/zip')], isPdf)).toBeNull()
 })
 
 // ---- decision logic --------------------------------------------------------------------------

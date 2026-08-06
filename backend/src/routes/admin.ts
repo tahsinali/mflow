@@ -49,6 +49,22 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
       enabled: s?.inboundGrn?.enabled ?? false,
       address: s?.inboundGrn?.address ?? '',
       allowedSenders: s?.inboundGrn?.allowedSenders ?? [],
+      xlsxSenders: s?.inboundGrn?.xlsxSenders ?? [],
+    },
+    attendance: {
+      enabled: s?.attendance?.enabled ?? false,
+      lat: s?.attendance?.lat ?? null,
+      lng: s?.attendance?.lng ?? null,
+      radiusM: s?.attendance?.radiusM ?? 200,
+      minAccuracyM: s?.attendance?.minAccuracyM ?? 500,
+      shiftStartMinutes: s?.attendance?.shiftStartMinutes ?? 540,
+      shiftEndMinutes: s?.attendance?.shiftEndMinutes ?? 1080,
+      arrivalGraceMinutes: s?.attendance?.arrivalGraceMinutes ?? 15,
+      otThresholdMinutes: s?.attendance?.otThresholdMinutes ?? 30,
+      enforceRadius: s?.attendance?.enforceRadius ?? true,
+      requireLocation: s?.attendance?.requireLocation ?? true,
+      absenceDivisor: s?.attendance?.absenceDivisor ?? 26,
+      otMultiplier: s?.attendance?.otMultiplier ?? 1.5,
     },
   })
 })
@@ -196,7 +212,48 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     if (!Array.isArray(ig.allowedSenders) || ig.allowedSenders.length > 50) return res.status(400).json({ error: 'invalid_inbound_senders' })
     const senders = ig.allowedSenders.map((s: unknown) => String(s ?? '').trim().toLowerCase()).filter(Boolean)
     if (senders.some((s: string) => !INBOUND_SENDER.test(s))) return res.status(400).json({ error: 'invalid_inbound_senders' })
-    set['settings.inboundGrn'] = { enabled, address, allowedSenders: Array.from(new Set(senders)) }
+    // xlsxSenders: the subset whose GRN comes as an Excel sheet. Must each be a valid sender AND already
+    // on the allowlist (an untrusted sender can't be xlsx-parsed) — reject otherwise.
+    const rawXlsx = ig.xlsxSenders ?? []
+    if (!Array.isArray(rawXlsx) || rawXlsx.length > 50) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    const xlsxSenders = rawXlsx.map((s: unknown) => String(s ?? '').trim().toLowerCase()).filter(Boolean)
+    if (xlsxSenders.some((s: string) => !INBOUND_SENDER.test(s))) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    const allow = new Set(senders)
+    if (xlsxSenders.some((s: string) => !allow.has(s))) return res.status(400).json({ error: 'xlsx_sender_not_allowlisted' })
+    set['settings.inboundGrn'] = { enabled, address, allowedSenders: Array.from(new Set(senders)), xlsxSenders: Array.from(new Set(xlsxSenders)) }
+  }
+  // Geo-fenced attendance. The fence centre should be the mill ENTRY GATE (where people actually
+  // stand to punch), not the building centroid — and never a Maps URL's `@lat,lng`, which is the
+  // camera centre and can sit hundreds of metres off the place itself.
+  if (body.attendance !== undefined) {
+    const a = body.attendance ?? {}
+    const enabled = a.enabled === true
+    const numOrNull = (v: unknown) => (v === null || v === '' || v === undefined ? null : Number(v))
+    const lat = numOrNull(a.lat)
+    const lng = numOrNull(a.lng)
+    if (lat !== null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) return res.status(400).json({ error: 'invalid_fence' })
+    if (lng !== null && (!Number.isFinite(lng) || lng < -180 || lng > 180)) return res.status(400).json({ error: 'invalid_fence' })
+    // Enabling without a centre would classify every punch 'unknown' and flood the review queue.
+    if (enabled && (lat === null || lng === null)) return res.status(400).json({ error: 'fence_required' })
+    const bounded = (v: unknown, lo: number, hi: number, dflt: number) => {
+      const n = v === undefined || v === null || v === '' ? dflt : Number(v)
+      return Number.isFinite(n) && n >= lo && n <= hi ? n : NaN
+    }
+    const radiusM = bounded(a.radiusM, 20, 5000, 200)
+    const minAccuracyM = bounded(a.minAccuracyM, 50, 5000, 500)
+    const shiftStartMinutes = bounded(a.shiftStartMinutes, 0, 1439, 540)
+    const shiftEndMinutes = bounded(a.shiftEndMinutes, 0, 1439, 1080)
+    const arrivalGraceMinutes = bounded(a.arrivalGraceMinutes, 0, 240, 15)
+    const otThresholdMinutes = bounded(a.otThresholdMinutes, 0, 240, 30)
+    const absenceDivisor = bounded(a.absenceDivisor, 1, 31, 26)
+    const otMultiplier = bounded(a.otMultiplier, 0, 5, 1.5)
+    const nums = { radiusM, minAccuracyM, shiftStartMinutes, shiftEndMinutes, arrivalGraceMinutes, otThresholdMinutes, absenceDivisor, otMultiplier }
+    if (Object.values(nums).some(n => Number.isNaN(n))) return res.status(400).json({ error: 'invalid_attendance_config' })
+    if (shiftStartMinutes === shiftEndMinutes) return res.status(400).json({ error: 'invalid_shift' })
+    // Enforcement flags. Absent → keep the safer permissive value rather than silently hardening.
+    const enforceRadius = a.enforceRadius === true
+    const requireLocation = a.requireLocation === true
+    set['settings.attendance'] = { enabled, lat, lng, enforceRadius, requireLocation, ...nums }
   }
   if (Object.keys(set).length === 0) return res.status(400).json({ error: 'nothing_to_update' })
 

@@ -1,9 +1,10 @@
 import Organization from '../models/Organization'
 import { pdfHash } from './poDedup'
 import { parseGrnPdf, type ParsedGrn } from './grnParse'
+import { parseGrnXlsx } from './grnParseXlsx'
 import { resolveGrnToPo, type GrnResolution } from './grnMatch'
 import { commitGrn } from './grnReceipt'
-import { fetchInboundPdfBase64, senderAllowed, extractEmail } from './resendInbound'
+import { fetchInboundPdfBase64, fetchInboundXlsxBase64, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolveRecipients, esc } from './email'
 
 // Orchestrates one inbound `email.received` event into a GRN. The webhook route has already verified
@@ -31,14 +32,21 @@ function normalizeRecipient(addr: string): string {
 // org slug (== orgId) + its inboundGrn settings, or null when no org claims the address.
 export async function resolveInboundOrg(
   recipients: string[],
-): Promise<{ orgId: string; inbound: { allowedSenders: string[] }; settings: any } | null> {
+): Promise<{ orgId: string; inbound: { allowedSenders: string[]; xlsxSenders: string[] }; settings: any } | null> {
   const wanted = new Set(recipients.map(normalizeRecipient).filter(Boolean))
   if (!wanted.size) return null
   const orgs = await Organization.find({ 'settings.inboundGrn.enabled': true }).select('slug settings').lean() as any[]
   for (const o of orgs) {
     const addr = normalizeRecipient(String(o?.settings?.inboundGrn?.address ?? ''))
     if (addr && wanted.has(addr)) {
-      return { orgId: o.slug, inbound: { allowedSenders: o.settings.inboundGrn.allowedSenders ?? [] }, settings: o.settings }
+      return {
+        orgId: o.slug,
+        inbound: {
+          allowedSenders: o.settings.inboundGrn.allowedSenders ?? [],
+          xlsxSenders: o.settings.inboundGrn.xlsxSenders ?? [],
+        },
+        settings: o.settings,
+      }
     }
   }
   return null
@@ -47,9 +55,15 @@ export async function resolveInboundOrg(
 // Is the parse trustworthy enough to auto-commit without a human? Requires a PO number, a client
 // identifier, at least one line, and every line a positive integer-ish quantity. Anything weaker
 // routes to human review even when the PO matched.
-export function parseConfident(parsed: ParsedGrn): boolean {
+//
+// `requireClient` (default true) is the LLM-PDF safety net: a client name/GSTIN cross-checks that
+// Claude read the right document. The mapped-column xlsx feed has no client fields (they aren't in
+// the sheet) but is structurally exact and comes from an allowlisted sender, so it opts out — the
+// exact PO match already scopes the GRN to a real dispatch, and any SKU mismatch surfaces loudly as a
+// `not_received` reconciliation discrepancy rather than filing silently wrong.
+export function parseConfident(parsed: ParsedGrn, requireClient = true): boolean {
   if (!parsed?.poNumber) return false
-  if (!parsed.client?.gstin && !parsed.client?.name) return false
+  if (requireClient && !parsed.client?.gstin && !parsed.client?.name) return false
   if (!parsed.lines?.length) return false
   return parsed.lines.every(l => Number.isFinite(l.receivedQty) && l.receivedQty > 0)
 }
@@ -58,10 +72,10 @@ export function parseConfident(parsed: ParsedGrn): boolean {
 // parse matched to exactly one PO ⇒ auto-commit; everything else (no PO, ambiguous, or a shaky
 // parse) ⇒ send to a human. No IO — unit-tested directly.
 export function decideInboundGrn(
-  resolution: GrnResolution, parsed: ParsedGrn,
+  resolution: GrnResolution, parsed: ParsedGrn, requireClient = true,
 ): { action: 'commit' | 'review' | 'skip'; reason: string } {
   if (resolution.resolution === 'duplicate') return { action: 'skip', reason: 'duplicate' }
-  if (!parseConfident(parsed)) return { action: 'review', reason: 'low_confidence' }
+  if (!parseConfident(parsed, requireClient)) return { action: 'review', reason: 'low_confidence' }
   if (resolution.resolution === 'matched') return { action: 'commit', reason: 'matched' }
   return { action: 'review', reason: resolution.resolution }   // no_po | ambiguous
 }
@@ -83,6 +97,8 @@ async function notify(orgId: string, settings: any, subject: string, lines: stri
 export interface InboundGrnDeps {
   fetchPdf?: (emailId: string, apiKey: string) => Promise<{ filename: string; base64: string } | null>
   parsePdf?: (base64: string) => Promise<ParsedGrn>
+  fetchXlsx?: (emailId: string, apiKey: string) => Promise<{ filename: string; base64: string } | null>
+  parseXlsx?: (base64: string) => Promise<ParsedGrn>
 }
 
 export async function processInboundGrn(
@@ -90,6 +106,8 @@ export async function processInboundGrn(
 ): Promise<InboundGrnOutcome> {
   const fetchPdf = deps.fetchPdf ?? fetchInboundPdfBase64
   const parsePdf = deps.parsePdf ?? parseGrnPdf
+  const fetchXlsx = deps.fetchXlsx ?? fetchInboundXlsxBase64
+  const parseXlsx = deps.parseXlsx ?? parseGrnXlsx
 
   const org = await resolveInboundOrg(evt.to ?? [])
   if (!org) return { status: 'ignored', reason: 'no_matching_org' }
@@ -104,55 +122,81 @@ export async function processInboundGrn(
   }
 
   const apiKey = process.env.RESEND_API_KEY ?? ''
-  const pdf = await fetchPdf(evt.emailId, apiKey)
-  if (!pdf) {
-    await notify(org.orgId, org.settings, 'GRN email had no PDF to file', [
-      `An email from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") had no PDF attachment, so nothing was filed.`,
-    ])
-    return { status: 'error', reason: 'no_pdf' }
-  }
 
-  const parsed = await parsePdf(pdf.base64)
-  const fileHash = pdfHash(pdf.base64)
-  const resolution = await resolveGrnToPo(org.orgId, parsed, fileHash)
-  const decision = decideInboundGrn(resolution, parsed)
-
-  if (decision.action === 'skip') {
-    return { status: 'skipped', reason: decision.reason }   // duplicate — already filed, stay quiet
-  }
-
-  if (decision.action === 'commit') {
-    const po = resolution.matchedPo!
-    const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
-      uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
-      fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedLines: parsed.lines,
-      source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
-    })
-    if (!r.ok) {
-      // Lost a race (committed between resolve and commit) or another guard fired → hand to a human.
-      await notify(org.orgId, org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
-        `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber} but could not be filed automatically (${r.error}).`,
-        'Please review and upload it on the GRN page.',
-      ])
-      return { status: 'review', reason: r.error ?? 'commit_failed', poNumber: po.poNumber }
+  // Everything past here can throw on bad input or a flaky dependency (unreadable/corrupt attachment,
+  // Claude/Resend/DB error). Catch it so a GRN is NEVER silently dropped: email ops once, then ack
+  // gracefully (status 'error') so Resend doesn't retry-storm the same failing message. This mirrors
+  // the other "needs a human" handoffs — someone files it manually from the GRN page.
+  try {
+    // One client sends its GRN as an Excel sheet, parsed by mapped columns; everyone else stays PDF +
+    // Claude. Gate strictly on that client's sender (deny-by-default, same matching as the allowlist).
+    // Prefer the xlsx attachment for that sender but fall back to a PDF if no xlsx is present.
+    const wantXlsx = senderAllowed(evt.from, org.inbound.xlsxSenders)
+    let file = wantXlsx ? await fetchXlsx(evt.emailId, apiKey) : null
+    let parse = parseXlsx
+    const usedXlsx = !!file
+    if (!file) {
+      file = await fetchPdf(evt.emailId, apiKey)
+      parse = parsePdf
     }
-    await notify(org.orgId, org.settings, `GRN auto-filed against ${po.poNumber}`, [
-      `A GRN emailed by ${extractEmail(evt.from)} was parsed and filed automatically against PO ${po.poNumber} (${po.clientName ?? 'client'}).`,
-      `Lines received: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.`,
-      'Open MFlow to review the reconciliation.',
-    ])
-    return { status: 'committed', reason: 'matched', poNumber: po.poNumber }
-  }
+    if (!file) {
+      await notify(org.orgId, org.settings, 'GRN email had no attachment to file', [
+        `An email from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") had no PDF${wantXlsx ? ' or Excel' : ''} attachment, so nothing was filed.`,
+      ])
+      return { status: 'error', reason: 'no_pdf' }
+    }
 
-  // review — no PO / ambiguous / low-confidence parse.
-  const detail = decision.reason === 'no_po' ? 'no matching PO was found'
-    : decision.reason === 'ambiguous' ? 'it matched more than one PO'
-    : 'the parse was not confident enough to file automatically'
-  await notify(org.orgId, org.settings, 'GRN email needs manual filing', [
-    `A GRN from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") could not be auto-filed because ${detail}.`,
-    parsed.poNumber ? `Parsed PO: ${parsed.poNumber}.` : 'No PO number was read from the document.',
-    parsed.lines?.length ? `Parsed lines: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.` : 'No lines were read.',
-    'Please upload it on the GRN page.',
-  ])
-  return { status: 'review', reason: decision.reason }
+    const parsed = await parse(file.base64)
+    const fileHash = pdfHash(file.base64)
+    const resolution = await resolveGrnToPo(org.orgId, parsed, fileHash)
+    const decision = decideInboundGrn(resolution, parsed, !usedXlsx)
+
+    if (decision.action === 'skip') {
+      return { status: 'skipped', reason: decision.reason }   // duplicate — already filed, stay quiet
+    }
+
+    if (decision.action === 'commit') {
+      const po = resolution.matchedPo!
+      const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
+        uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
+        fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedLines: parsed.lines,
+        source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
+      })
+      if (!r.ok) {
+        // Lost a race (committed between resolve and commit) or another guard fired → hand to a human.
+        await notify(org.orgId, org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
+          `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber} but could not be filed automatically (${r.error}).`,
+          'Please review and upload it on the GRN page.',
+        ])
+        return { status: 'review', reason: r.error ?? 'commit_failed', poNumber: po.poNumber }
+      }
+      await notify(org.orgId, org.settings, `GRN auto-filed against ${po.poNumber}`, [
+        `A GRN emailed by ${extractEmail(evt.from)} was parsed and filed automatically against PO ${po.poNumber} (${po.clientName ?? 'client'}).`,
+        `Lines received: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.`,
+        'Open MFlow to review the reconciliation.',
+      ])
+      return { status: 'committed', reason: 'matched', poNumber: po.poNumber }
+    }
+
+    // review — no PO / ambiguous / low-confidence parse.
+    const detail = decision.reason === 'no_po' ? 'no matching PO was found'
+      : decision.reason === 'ambiguous' ? 'it matched more than one PO'
+      : 'the parse was not confident enough to file automatically'
+    await notify(org.orgId, org.settings, 'GRN email needs manual filing', [
+      `A GRN from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") could not be auto-filed because ${detail}.`,
+      parsed.poNumber ? `Parsed PO: ${parsed.poNumber}.` : 'No PO number was read from the document.',
+      parsed.lines?.length ? `Parsed lines: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.` : 'No lines were read.',
+      'Please upload it on the GRN page.',
+    ])
+    return { status: 'review', reason: decision.reason }
+  } catch (err) {
+    // Details stay server-side; the operator email is deliberately non-technical + actionable. The
+    // failure-notify is itself best-effort so a mail hiccup can't mask the original error in the log.
+    console.error('[inbound-grn] pipeline failed', { orgId: org.orgId, from: extractEmail(evt.from), emailId: evt.emailId }, err)
+    await notify(org.orgId, org.settings, 'GRN email could not be processed — please file it manually', [
+      `A GRN from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") could not be processed because of an unexpected error, so it was NOT filed automatically.`,
+      'The attachment likely could not be read or parsed. Please open the original email and upload the GRN on the GRN page.',
+    ]).catch(e => console.error('[inbound-grn] failure-notify failed', e))
+    return { status: 'error', reason: 'exception' }
+  }
 }

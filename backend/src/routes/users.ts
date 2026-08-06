@@ -1,6 +1,8 @@
 import { Router } from 'express'
 import { getAuth } from 'firebase-admin/auth'
 import User from '../models/User'
+import ConfigAuditLog from '../models/ConfigAuditLog'
+import { verifyPassword } from '../services/passwordCheck'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { ROLES, primaryRole } from '../services/roles'
 import { validSkills } from '../services/skills'
@@ -21,6 +23,21 @@ export const canDeactivate = (isSelf: boolean): boolean => !isSelf
 
 const claimsFor = (roles: string[], orgId: string, displayName: string) =>
   ({ roles, role: primaryRole(roles), orgId, displayName })
+
+// Audit every password change, self-service or admin reset. `newValue` is the literal string 'self'
+// or 'admin_reset' — NEVER a password or any part of one. Who did it is `changedBy`, to whom is `key`.
+// Best-effort: a failed audit write must not undo a password the user has already been told changed.
+const logPasswordChange = async (orgId: string, targetUserId: string, changedBy: string,
+                                 how: 'self' | 'admin_reset') => {
+  try {
+    await ConfigAuditLog.create({
+      orgId, scope: 'account_security', key: targetUserId,
+      param: 'password', oldValue: null, newValue: how, changedBy,
+    })
+  } catch (err) {
+    console.error('[users password audit]', err)
+  }
+}
 
 // The caller's own skills — any authed user, used e.g. to gate the Machine option on the Pack card.
 router.get('/me/skills', requireAuth, async (_req, res) => {
@@ -146,6 +163,49 @@ router.patch('/:id/active', requireAuth, async (req, res) => {
   }
 })
 
+// Self-service password change. Deliberately has NO role gate — every authenticated user may change
+// their own password, and only their own: the target is always res.locals.uid, never an id from the
+// body or params. Requires the current password, which is the whole point (a hijacked open session
+// still can't lock the real owner out), and is the one asymmetry with the admin reset below — that
+// route is the recovery path for someone who has forgotten theirs.
+//
+// MUST stay registered before '/:id/password', or Express matches this path with id === 'me'.
+router.patch('/me/password', requireAuth, async (req, res) => {
+  const { currentPassword, newPassword } = req.body ?? {}
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+    return res.status(400).json({ error: 'invalid_input' })
+  }
+  if (newPassword.length < 6) return res.status(400).json({ error: 'weak_password' })
+  if (newPassword === currentPassword) return res.status(400).json({ error: 'password_unchanged' })
+
+  const user = await User.findOne({ firebaseUid: res.locals.uid })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+
+  try {
+    if (!await verifyPassword(user.get('email'), currentPassword)) {
+      return res.status(400).json({ error: 'wrong_password' })
+    }
+  } catch (err) {
+    // Fail closed and loudly: a missing FIREBASE_WEB_API_KEY on Cloud Run would otherwise look
+    // exactly like everyone suddenly typing their password wrong.
+    console.error('[users PATCH me/password] current-password check unavailable', err)
+    return res.status(503).json({ error: 'password_check_unavailable' })
+  }
+
+  try {
+    await getAuth().updateUser(user.get('firebaseUid'), { password: newPassword })
+    // Kills every refresh token, so no other device can mint a new ID token for this account. An
+    // ID token already issued stays valid until it expires (up to 1h) — requireAuth verifies
+    // offline by design; see docs/superpowers/specs/2026-08-03-self-service-password-change.md.
+    await getAuth().revokeRefreshTokens(user.get('firebaseUid'))
+    await logPasswordChange(res.locals.orgId, String(user._id), res.locals.uid, 'self')
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[users PATCH me/password]', err)
+    res.status(400).json({ error: 'password_update_failed' })
+  }
+})
+
 router.patch('/:id/password', requireAuth, async (req, res) => {
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const { password } = req.body ?? {}
@@ -154,6 +214,7 @@ router.patch('/:id/password', requireAuth, async (req, res) => {
   if (!user) return res.status(404).json({ error: 'not_found' })
   try {
     await getAuth().updateUser(user.get('firebaseUid'), { password })
+    await logPasswordChange(res.locals.orgId, String(user._id), res.locals.uid, 'admin_reset')
     res.json({ id: String(user._id), ok: true })
   } catch (err) {
     console.error('[users PATCH password]', err)

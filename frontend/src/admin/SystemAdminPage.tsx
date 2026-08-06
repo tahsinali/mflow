@@ -1,9 +1,27 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import { getPositionSafe } from '../attendance/api'
 
 type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number; expiryWarnDays: number }
 type Carton = { packSizeGrams: number; packsPerCarton: number }
+type Attendance = {
+  enabled: boolean; lat: number | null; lng: number | null; radiusM: number; minAccuracyM: number
+  shiftStartMinutes: number; shiftEndMinutes: number; arrivalGraceMinutes: number
+  otThresholdMinutes: number; enforceRadius: boolean; requireLocation: boolean
+  absenceDivisor: number; otMultiplier: number
+}
+const ATT_DEFAULTS: Attendance = {
+  enabled: false, lat: null, lng: null, radiusM: 200, minAccuracyM: 500,
+  shiftStartMinutes: 540, shiftEndMinutes: 1080, arrivalGraceMinutes: 15,
+  otThresholdMinutes: 30, enforceRadius: true, requireLocation: true,
+  absenceDivisor: 26, otMultiplier: 1.5,
+}
+const minToHHMM = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+const hhmmToMin = (s: string) => {
+  const [h, m] = s.split(':').map(Number)
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : 0
+}
 
 const DEMO_ORG = 'millstory-demo'
 
@@ -51,16 +69,20 @@ export default function SystemAdminPage() {
   const [bankAccounts, setBankAccounts] = useState<{ label: string; active: boolean }[]>([])
   const [newBankAccount, setNewBankAccount] = useState('')
   const [savingBankAccounts, setSavingBankAccounts] = useState(false)
-  const [inboundGrn, setInboundGrn] = useState<{ enabled: boolean; address: string; allowedSenders: string[] }>({ enabled: false, address: '', allowedSenders: [] })
+  const [inboundGrn, setInboundGrn] = useState<{ enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders: string[] }>({ enabled: false, address: '', allowedSenders: [], xlsxSenders: [] })
   const [newInboundSender, setNewInboundSender] = useState('')
   const [savingInbound, setSavingInbound] = useState(false)
   const [inboundErr, setInboundErr] = useState<string | null>(null)
+  const [att, setAtt] = useState<Attendance>(ATT_DEFAULTS)
+  const [savingAtt, setSavingAtt] = useState(false)
+  const [attErr, setAttErr] = useState<string | null>(null)
+  const [attSaved, setAttSaved] = useState(false)
 
   const load = async () => {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[] } }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -69,7 +91,8 @@ export default function SystemAdminPage() {
     setExpenseCategories(sc.expenseCategories ?? [])
     setIncomeCategories(sc.incomeCategories ?? [])
     setBankAccounts(sc.bankAccounts ?? [])
-    setInboundGrn(sc.inboundGrn ?? { enabled: false, address: '', allowedSenders: [] })
+    setInboundGrn({ enabled: sc.inboundGrn?.enabled ?? false, address: sc.inboundGrn?.address ?? '', allowedSenders: sc.inboundGrn?.allowedSenders ?? [], xlsxSenders: sc.inboundGrn?.xlsxSenders ?? [] })
+    setAtt({ ...ATT_DEFAULTS, ...(sc.attendance ?? {}) })
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
   }
@@ -154,7 +177,7 @@ export default function SystemAdminPage() {
 
   // Inbound GRN by email. An allowlist entry is a full address (jo@acme.com) or a whole domain (@acme.com).
   const SENDER_RE = /^(@[^\s@]+\.[^\s@]+|[^\s@]+@[^\s@]+\.[^\s@]+)$/
-  const saveInboundGrn = async (next: { enabled: boolean; address: string; allowedSenders: string[] }) => {
+  const saveInboundGrn = async (next: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders: string[] }) => {
     setSavingInbound(true); setInboundErr(null)
     try { await apiPatch('/admin/scheduling-config', { inboundGrn: next }); setInboundGrn(next) }
     catch { setInboundErr("Couldn't save — check the address and senders."); await load() }
@@ -166,6 +189,21 @@ export default function SystemAdminPage() {
     if (inboundGrn.allowedSenders.includes(v)) { setNewInboundSender(''); return }
     setNewInboundSender('')
     saveInboundGrn({ ...inboundGrn, allowedSenders: [...inboundGrn.allowedSenders, v] })
+  }
+
+  // Geo-fenced attendance. Saved as one block behind an explicit button rather than per-field
+  // autosave: the fence centre and radius only make sense together, and a half-applied fence would
+  // silently start classifying real punches.
+  const saveAttendance = async () => {
+    setSavingAtt(true); setAttErr(null); setAttSaved(false)
+    try {
+      await apiPatch('/admin/scheduling-config', { attendance: att })
+      setAttSaved(true)
+      setTimeout(() => setAttSaved(false), 3000)
+    } catch {
+      setAttErr('Could not save — check the latitude, longitude and radius.')
+      await load()
+    } finally { setSavingAtt(false) }
   }
 
   useEffect(() => { load() }, [])
@@ -572,13 +610,18 @@ export default function SystemAdminPage() {
           onBlur={() => { const a = inboundGrn.address.trim().toLowerCase(); if (a === '' || EMAIL_RE.test(a)) saveInboundGrn({ ...inboundGrn, address: a }) }}
           className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm mb-3" />
 
-        <label className="block text-xs text-gray-600 mb-1">Allowed senders <span className="text-gray-400">— full address or @domain; mail from anyone else is not auto-filed</span></label>
+        <label className="block text-xs text-gray-600 mb-1">Allowed senders <span className="text-gray-400">— full address or @domain; mail from anyone else is not auto-filed. Tick <b>Excel</b> for a sender whose GRN arrives as a spreadsheet instead of a PDF.</span></label>
         <div className="space-y-1.5 mb-2">
           {inboundGrn.allowedSenders.map((s, i) => (
             <div key={s || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
               <span className="truncate">{s}</span>
-              <button onClick={() => saveInboundGrn({ ...inboundGrn, allowedSenders: inboundGrn.allowedSenders.filter((_, j) => j !== i) })}
-                disabled={savingInbound} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+              <label className="ml-auto flex items-center gap-1 text-xs text-gray-500 shrink-0" title="This sender emails GRNs as an Excel sheet (parsed by column), not a PDF.">
+                <input type="checkbox" checked={inboundGrn.xlsxSenders.includes(s)} disabled={savingInbound}
+                  onChange={e => saveInboundGrn({ ...inboundGrn, xlsxSenders: e.target.checked ? [...inboundGrn.xlsxSenders, s] : inboundGrn.xlsxSenders.filter(x => x !== s) })} />
+                Excel
+              </label>
+              <button onClick={() => saveInboundGrn({ ...inboundGrn, allowedSenders: inboundGrn.allowedSenders.filter((_, j) => j !== i), xlsxSenders: inboundGrn.xlsxSenders.filter(x => x !== s) })}
+                disabled={savingInbound} className="text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
             </div>
           ))}
           {inboundGrn.allowedSenders.length === 0 && <p className="text-sm text-gray-400">None — with an empty list, no email is auto-filed.</p>}
@@ -592,6 +635,147 @@ export default function SystemAdminPage() {
             className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
         {inboundErr && <p className="text-xs text-red-600 mt-2">{inboundErr}</p>}
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Attendance &amp; geo-fence</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">
+          Workers punch in and out from <strong>My Warehouse → Punch In/Out</strong>. Location never blocks a punch — it
+          only classifies it, and anything outside the fence or without a location goes to Attendance Review.
+          Set the centre to the <strong>mill entry gate</strong>, where people actually stand to punch.
+        </p>
+
+        <label className="flex items-center gap-2 text-sm mb-3">
+          <input type="checkbox" checked={att.enabled}
+            disabled={savingAtt || att.lat === null || att.lng === null}
+            onChange={e => setAtt({ ...att, enabled: e.target.checked })} />
+          <span>Enabled{(att.lat === null || att.lng === null) && <span className="text-gray-400"> — set the gate location first</span>}</span>
+        </label>
+
+        <div className="grid grid-cols-2 gap-2 mb-2">
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Gate latitude</label>
+            <input type="number" step="any" placeholder="12.879658" value={att.lat ?? ''}
+              onChange={e => setAtt({ ...att, lat: e.target.value === '' ? null : Number(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Gate longitude</label>
+            <input type="number" step="any" placeholder="77.739229" value={att.lng ?? ''}
+              onChange={e => setAtt({ ...att, lng: e.target.value === '' ? null : Number(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+        </div>
+        {/* Standing at the gate and pressing this is the only way to set the centre that can't be
+            got wrong — a Google Maps URL carries both a place pin and a camera centre, and they can
+            sit hundreds of metres apart. */}
+        <button
+          onClick={async () => {
+            const pos = await getPositionSafe()
+            if (!pos) { setAttErr('Could not read your location — allow location access, or type the coordinates.'); return }
+            setAttErr(null)
+            setAtt(a => ({ ...a, lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) }))
+          }}
+          className="mb-3 bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm">
+          Use my current location
+        </button>
+
+        <div className="grid grid-cols-2 gap-2 mb-2">
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Fence radius (m)</label>
+            <input type="number" value={att.radiusM}
+              onChange={e => setAtt({ ...att, radiusM: Number(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Ignore fixes vaguer than (m)</label>
+            <input type="number" value={att.minAccuracyM}
+              onChange={e => setAtt({ ...att, minAccuracyM: Number(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+        </div>
+        <p className="text-xs text-gray-500 mb-3">
+          Keep the radius generous — a metal-roofed mill gives 50–200 m of GPS error, so a tight fence turns honest
+          punches into review items. A fix vaguer than the second number counts as “no location”, never as “away”.
+        </p>
+
+        <div className="grid grid-cols-2 gap-2 mb-2">
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Shift start</label>
+            <input type="time" value={minToHHMM(att.shiftStartMinutes)}
+              onChange={e => setAtt({ ...att, shiftStartMinutes: hhmmToMin(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Shift end</label>
+            <input type="time" value={minToHHMM(att.shiftEndMinutes)}
+              onChange={e => setAtt({ ...att, shiftEndMinutes: hhmmToMin(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Arrival grace (min)</label>
+            <input type="number" value={att.arrivalGraceMinutes}
+              onChange={e => setAtt({ ...att, arrivalGraceMinutes: Number(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Overtime starts after (min)</label>
+            <input type="number" value={att.otThresholdMinutes}
+              onChange={e => setAtt({ ...att, otThresholdMinutes: Number(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+        </div>
+
+        <div className="border-t border-gray-100 pt-3 mb-3">
+          <p className="text-xs font-medium text-gray-600 mb-1.5">Enforcement</p>
+          <label className="flex items-start gap-2 text-sm mb-2">
+            <input type="checkbox" className="mt-0.5" checked={att.enforceRadius}
+              onChange={e => setAtt({ ...att, enforceRadius: e.target.checked })} />
+            <span>
+              Refuse punches outside the fence
+              <span className="block text-xs text-gray-500">
+                On: a worker confirmed beyond the radius cannot punch at all. Off: the punch is recorded and
+                flagged for review instead. Turn this off if honest workers start getting locked out.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-0.5" checked={att.requireLocation}
+              onChange={e => setAtt({ ...att, requireLocation: e.target.checked })} />
+            <span>
+              Also refuse punches with no location
+              <span className="block text-xs text-gray-500">
+                Closes the “switch location off and punch from home” loophole — but a worker whose GPS
+                genuinely fails indoors then cannot punch either, and needs a supervisor every time.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 mb-1">
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Absence divisor (days/month)</label>
+            <input type="number" value={att.absenceDivisor}
+              onChange={e => setAtt({ ...att, absenceDivisor: Number(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-600 mb-1">Overtime rate multiplier</label>
+            <input type="number" step="0.1" value={att.otMultiplier}
+              onChange={e => setAtt({ ...att, otMultiplier: Number(e.target.value) })}
+              className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          </div>
+        </div>
+        <p className="text-xs text-gray-500 mb-3">These last two are the pay rules. Nothing uses them yet — payouts arrive in the next phase.</p>
+
+        <div className="flex items-center gap-3">
+          <button onClick={saveAttendance} disabled={savingAtt}
+            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">
+            {savingAtt ? 'Saving…' : 'Save attendance settings'}
+          </button>
+          {attSaved && <span className="text-xs text-green-600">Saved.</span>}
+          {attErr && <span className="text-xs text-red-600">{attErr}</span>}
+        </div>
       </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">

@@ -648,14 +648,14 @@ async function maybeSpawnStageMakeup(
 ): Promise<void> {
   if (opts.merged) return
   const type = task.taskType
-  // NOTE: packer_apply_labels is deliberately NOT a trigger. Labelling is a bulk/generic prep track
-  // whose tally isn't a reliable "units that survived" proxy (front labels are generic and often
-  // under-logged), so an eager spawn off it fabricates phantom makeups — SH-98 spawned a 446-unit
-  // child off a 100-of-546 label log while the job went on to fill and ship all 546. Coding is a
-  // per-target count and stays a trigger; a genuine labelling shortfall now caps the fill (packTally's
-  // filled ≤ min(coded,labelled) gate) so the terminal box_and_carton count is trustworthy and catches
-  // any real remainder.
-  if (!['miller_milling', 'siever_sieve_run', 'blender_blend_mix', 'packer_code_all_pouches', 'packer_box_and_carton'].includes(type)) return
+  // packer_apply_labels is a trigger (re-enabled per Tahsin 2026-07-31): labelling and coding are the
+  // two parallel pouch-prep tracks and either falling short caps the fill, so a short label stage
+  // eagerly spawns a packing-side makeup. Cumulative accounting in spawnStageMakeup dedupes against the
+  // tighter of coding/labelling and the later carton net so they never double-spawn. Caveat this
+  // reintroduces: front labels are generic and often under-logged, so a partial label tally can
+  // fabricate a phantom makeup (SH-98: a 446-unit child off a 100-of-546 log that still shipped 546).
+  // The filled ≤ min(coded,labelled) fill cap stays in place as the backstop. Under review.
+  if (!['miller_milling', 'siever_sieve_run', 'blender_blend_mix', 'packer_code_all_pouches', 'packer_apply_labels', 'packer_box_and_carton'].includes(type)) return
 
   const job = await ProductionJob.findById(task.jobId)
   if (!job) return
@@ -701,10 +701,10 @@ async function maybeSpawnStageMakeup(
     const outputKg = subs.reduce((s, sl) => s + subLotKg((sl as any).kg, (sl as any).drumCount, kgPerDrum), 0)
     survivedUnits = Math.round(targetUnits * Math.min(1, outputKg / qtyFlourKg))
     startAtPacking = false
-  } else if (type === 'packer_code_all_pouches') {
-    // Coding is a per-target pouch count, so a short coding stage eagerly spawns a packing-side makeup
-    // for the balance (cumulative accounting in spawnStageMakeup dedupes against the later carton net so
-    // they never double-spawn). Labelling is intentionally NOT a trigger — see the guard note above.
+  } else if (type === 'packer_code_all_pouches' || type === 'packer_apply_labels') {
+    // Coding and labelling are the two parallel pouch-prep tracks; either one falling short caps the
+    // units that can be filled, so both trigger an eager packing-side makeup (cumulative accounting in
+    // spawnStageMakeup dedupes so the tighter of the two — and the later carton net — never double-spawn).
     const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: type }).select('count').lean()
     // No tallies means this stage wasn't unit-tracked on this job — defer to the terminal
     // (box_and_carton) catch rather than treat "no data" as "zero produced" and over-spawn.

@@ -126,6 +126,27 @@ const ERR_MESSAGES: Record<string, string> = {
   statement_parse_failed: "Couldn't read this statement — check it's a normal bank PDF or CSV and try again.",
   parse_expired: 'This upload has expired — please re-upload the file to save it.',
   request_timeout: 'This took too long and was cut off — try again; if it keeps happening the statement may be too large, so split it into shorter date ranges.',
+  // self-service password change
+  wrong_password: 'That is not your current password — check it and try again.',
+  weak_password: 'Your new password must be at least 6 characters.',
+  password_unchanged: 'Your new password must be different from your current one.',
+  password_check_unavailable: 'Password changes are temporarily unavailable — tell the office. Your password has not been changed.',
+  password_update_failed: 'Could not change your password — please try again. If it keeps failing, tell the office.',
+  // attendance — a punch is never refused for *where* someone is, so these cover only genuine
+  // failures (bad request, server down). The message must never imply the worker did something wrong.
+  invalid_type: 'Could not record that punch — reload the page and try again.',
+  punch_failed: 'Could not save your punch — try again. If it keeps failing, tell your supervisor and they can mark you in.',
+  attendance_load_failed: 'Could not load attendance — reload the page.',
+  // Fallbacks only — PunchPage renders these two itself with the actual distance, which is far
+  // more use to a worker than a generic sentence.
+  outside_fence: 'You are too far from the mill to punch. Come to the gate, or ask your supervisor to mark you in.',
+  location_required: 'Your location is needed to punch. Turn on location for this site, or ask your supervisor to mark you in.',
+  invalid_action: 'That action is not valid — reload and try again.',
+  correction_required: 'Enter the actual punch in or punch out time before saving the correction.',
+  out_before_in: 'The punch-out time must be after the punch-in time.',
+  unknown_worker: 'That worker could not be found — they may not have an MFlow account yet.',
+  mark_failed: 'Could not save that attendance entry — please try again.',
+  resolve_failed: 'Could not save your decision — please try again.',
 }
 
 // Shared by apiErrorMessage and callers that need to branch on the code itself (e.g. treating a
