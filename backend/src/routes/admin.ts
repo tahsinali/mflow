@@ -49,6 +49,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
       enabled: s?.inboundGrn?.enabled ?? false,
       address: s?.inboundGrn?.address ?? '',
       allowedSenders: s?.inboundGrn?.allowedSenders ?? [],
+      xlsxSenders: s?.inboundGrn?.xlsxSenders ?? [],
     },
     attendance: {
       enabled: s?.attendance?.enabled ?? false,
@@ -211,7 +212,15 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     if (!Array.isArray(ig.allowedSenders) || ig.allowedSenders.length > 50) return res.status(400).json({ error: 'invalid_inbound_senders' })
     const senders = ig.allowedSenders.map((s: unknown) => String(s ?? '').trim().toLowerCase()).filter(Boolean)
     if (senders.some((s: string) => !INBOUND_SENDER.test(s))) return res.status(400).json({ error: 'invalid_inbound_senders' })
-    set['settings.inboundGrn'] = { enabled, address, allowedSenders: Array.from(new Set(senders)) }
+    // xlsxSenders: the subset whose GRN comes as an Excel sheet. Must each be a valid sender AND already
+    // on the allowlist (an untrusted sender can't be xlsx-parsed) — reject otherwise.
+    const rawXlsx = ig.xlsxSenders ?? []
+    if (!Array.isArray(rawXlsx) || rawXlsx.length > 50) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    const xlsxSenders = rawXlsx.map((s: unknown) => String(s ?? '').trim().toLowerCase()).filter(Boolean)
+    if (xlsxSenders.some((s: string) => !INBOUND_SENDER.test(s))) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    const allow = new Set(senders)
+    if (xlsxSenders.some((s: string) => !allow.has(s))) return res.status(400).json({ error: 'xlsx_sender_not_allowlisted' })
+    set['settings.inboundGrn'] = { enabled, address, allowedSenders: Array.from(new Set(senders)), xlsxSenders: Array.from(new Set(xlsxSenders)) }
   }
   // Geo-fenced attendance. The fence centre should be the mill ENTRY GATE (where people actually
   // stand to punch), not the building centroid — and never a Maps URL's `@lat,lng`, which is the

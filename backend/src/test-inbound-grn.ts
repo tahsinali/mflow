@@ -10,6 +10,7 @@ import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
 import { pdfHash } from './services/poDedup'
 import { resolveInboundOrg, processInboundGrn } from './services/inboundGrn'
+import * as emailModule from './services/email'
 import type { ParsedGrn } from './services/grnParse'
 
 const app = createApp()
@@ -18,11 +19,12 @@ const parsed: ParsedGrn = { poNumber: 'PO1', client: { name: 'Acme', gstin: 'G1'
 const deps = { fetchPdf: async () => ({ filename: 'g.pdf', base64: B64 }), parsePdf: async () => parsed }
 
 // One inbound-enabled org (slug 'A') whose GRN mailbox is grn@in.millstory.in, trusting @acme.com.
+// @retailer.com is also allowlisted AND flagged as an xlsx sender (that client emails Excel GRNs).
 async function seedOrgA() {
   await Organization.deleteMany({})
   await Organization.create({
     name: 'A', slug: 'A',
-    settings: { inboundGrn: { enabled: true, address: 'grn@in.millstory.in', allowedSenders: ['@acme.com', 'jo@direct.com'] }, poNotifyEmails: [] },
+    settings: { inboundGrn: { enabled: true, address: 'grn@in.millstory.in', allowedSenders: ['@acme.com', 'jo@direct.com', '@retailer.com'], xlsxSenders: ['@retailer.com'] }, poNotifyEmails: [] },
   })
 }
 
@@ -57,6 +59,40 @@ test('processInboundGrn auto-files a clean, matched GRN with inbound-email prove
   expect(gr.grns[0]).toMatchObject({ source: 'inbound_email', sourceEmailFrom: 'ap@acme.com', sourceEmailId: 'em_1', fileHash: pdfHash(B64) })
 })
 
+test('processInboundGrn auto-files an xlsx GRN from the xlsx sender (no client fields) via the xlsx path', async () => {
+  await connectDB(); await seedOrgA(); await seedPoA()
+  // xlsx feed carries no client name/gstin — must still auto-commit on an exact PO match.
+  const xlsxParsed: ParsedGrn = { poNumber: 'PO1', client: { name: null, gstin: null }, lines: [{ clientSku: 'S1', batchCode: null, receivedQty: 20, damagedQty: null, rejectedQty: null }] }
+  const fetchPdf = vi.fn(deps.fetchPdf)
+  const fetchXlsx = vi.fn(async () => ({ filename: 'grn.xlsx', base64: 'UEsDBBQ-fake-xlsx' }))
+  const parseXlsx = vi.fn(async () => xlsxParsed)
+  const out = await processInboundGrn({ emailId: 'em_x1', from: 'GRN Bot <bot@retailer.com>', to: ['grn@in.millstory.in'], subject: 'GRN' }, { ...deps, fetchPdf, fetchXlsx, parseXlsx })
+  expect(out).toMatchObject({ status: 'committed', poNumber: 'PO1' })
+  expect(fetchXlsx).toHaveBeenCalledOnce()
+  expect(parseXlsx).toHaveBeenCalledOnce()
+  expect(fetchPdf).not.toHaveBeenCalled()   // xlsx sender never touches the PDF/Claude path
+  const gr = await GrnReceipt.findOne({ orgId: 'A', poNumber: 'PO1' }).lean() as any
+  expect(gr.grns[0].fileHash).toBe(pdfHash('UEsDBBQ-fake-xlsx'))   // dedup hashes the xlsx bytes
+})
+
+test('processInboundGrn falls back to the PDF path when an xlsx sender attaches no xlsx', async () => {
+  await connectDB(); await seedOrgA(); await seedPoA()
+  const fetchXlsx = vi.fn(async () => null)                  // no xlsx on this email
+  const fetchPdf = vi.fn(deps.fetchPdf)                      // a PDF is present
+  const out = await processInboundGrn({ emailId: 'em_x2', from: 'bot@retailer.com', to: ['grn@in.millstory.in'] }, { ...deps, fetchXlsx, fetchPdf })
+  expect(out).toMatchObject({ status: 'committed', poNumber: 'PO1' })
+  expect(fetchXlsx).toHaveBeenCalledOnce()
+  expect(fetchPdf).toHaveBeenCalledOnce()
+})
+
+test('processInboundGrn does NOT use the xlsx path for a non-xlsx sender', async () => {
+  await connectDB(); await seedOrgA(); await seedPoA()
+  const fetchXlsx = vi.fn(async () => ({ filename: 'x.xlsx', base64: 'zzz' }))
+  const out = await processInboundGrn({ emailId: 'em_x3', from: 'ap@acme.com', to: ['grn@in.millstory.in'] }, { ...deps, fetchXlsx })
+  expect(out).toMatchObject({ status: 'committed', poNumber: 'PO1' })
+  expect(fetchXlsx).not.toHaveBeenCalled()   // acme is not an xlsx sender → PDF path only
+})
+
 test('processInboundGrn rejects an un-allowlisted sender WITHOUT fetching the attachment', async () => {
   await connectDB(); await seedOrgA(); await seedPoA()
   const fetchPdf = vi.fn(deps.fetchPdf)
@@ -87,6 +123,23 @@ test('processInboundGrn reports no_pdf when the email has no PDF attachment', as
   await connectDB(); await seedOrgA(); await seedPoA()
   const out = await processInboundGrn({ emailId: 'em_5', from: 'ap@acme.com', to: ['grn@in.millstory.in'] }, { ...deps, fetchPdf: async () => null })
   expect(out).toEqual({ status: 'error', reason: 'no_pdf' })
+})
+
+test('processInboundGrn emails ops and returns error (not a silent throw) when parsing blows up', async () => {
+  await connectDB(); await seedOrgA(); await seedPoA()
+  await Organization.updateOne({ slug: 'A' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const boom = { ...deps, parsePdf: async () => { throw new Error('corrupt attachment') } }
+  const out = await processInboundGrn({ emailId: 'em_boom', from: 'ap@acme.com', to: ['grn@in.millstory.in'], subject: 'GRN PO1' }, boom)
+  // Caught, not propagated: graceful error outcome so the webhook acks 200 (no Resend retry-storm).
+  expect(out).toEqual({ status: 'error', reason: 'exception' })
+  // And a human is told, so the GRN is not silently dropped.
+  expect(spy).toHaveBeenCalledTimes(1)
+  const [to, subject] = spy.mock.calls[0]
+  expect(to).toContain('ops@millstory.in')
+  expect(subject).toMatch(/could not be processed/i)
+  expect(await GrnReceipt.findOne({ orgId: 'A', poNumber: 'PO1' })).toBeNull()
+  spy.mockRestore()
 })
 
 test('processInboundGrn ignores mail to an address no org claims', async () => {

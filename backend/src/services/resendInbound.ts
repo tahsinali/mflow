@@ -83,17 +83,51 @@ export async function listInboundAttachments(emailId: string, apiKey: string): P
   }))
 }
 
-// Fetch the FIRST PDF attachment of an inbound email as base64. Returns null when there's no PDF
-// (nothing to auto-file). Detection is content-type first, `.pdf` filename as a fallback.
-export async function fetchInboundPdfBase64(
-  emailId: string, apiKey: string,
+// Choose which attachment to file from a list, given a type predicate `match`. Disambiguation when
+// several attachments share the target type (e.g. GRN + a tax invoice, both PDFs): the actual GRN
+// file is always named with "grn" and the siblings never are, so prefer a filename containing
+// "grn"; fall back to the first type match when none does. Returns null when nothing matches. Pure
+// (no I/O) so the selection rule is unit-testable.
+export function pickGrnAttachment(
+  atts: InboundAttachment[], match: (a: InboundAttachment) => boolean,
+): InboundAttachment | null {
+  const candidates = atts.filter(a => a.downloadUrl && match(a))
+  return candidates.find(a => a.filename.toLowerCase().includes('grn')) ?? candidates[0] ?? null
+}
+
+// Download the attachment matching `match` as base64. Returns null when none matches (nothing to
+// auto-file). Shared by the PDF and xlsx selectors so both use identical list/download plumbing.
+async function fetchInboundAttachmentBase64(
+  emailId: string, apiKey: string, match: (a: InboundAttachment) => boolean, fallbackName: string,
 ): Promise<{ filename: string; base64: string } | null> {
   const atts = await listInboundAttachments(emailId, apiKey)
-  const pdf = atts.find(a =>
-    a.downloadUrl && (a.contentType.toLowerCase().includes('pdf') || a.filename.toLowerCase().endsWith('.pdf')))
-  if (!pdf) return null
-  const resp = await fetch(pdf.downloadUrl)
+  const hit = pickGrnAttachment(atts, match)
+  if (!hit) return null
+  const resp = await fetch(hit.downloadUrl)
   if (!resp.ok) throw new Error(`resend attachment download ${resp.status}`)
   const buf = Buffer.from(await resp.arrayBuffer())
-  return { filename: pdf.filename || 'grn.pdf', base64: buf.toString('base64') }
+  return { filename: hit.filename || fallbackName, base64: buf.toString('base64') }
+}
+
+// Fetch the GRN PDF attachment of an inbound email as base64 (prefers a "grn"-named PDF, else the
+// first PDF). Detection is content-type first, `.pdf` filename as a fallback.
+export function fetchInboundPdfBase64(
+  emailId: string, apiKey: string,
+): Promise<{ filename: string; base64: string } | null> {
+  return fetchInboundAttachmentBase64(emailId, apiKey,
+    a => a.contentType.toLowerCase().includes('pdf') || a.filename.toLowerCase().endsWith('.pdf'),
+    'grn.pdf')
+}
+
+// Fetch the GRN Excel attachment of an inbound email as base64 (one client sends xlsx GRNs; prefers
+// a "grn"-named sheet, else the first one). The zip they also attach is ignored — the xlsx is a
+// separate top-level attachment. Detection is content-type (spreadsheet MIME) first, `.xlsx`/`.xls`
+// filename as a fallback.
+export function fetchInboundXlsxBase64(
+  emailId: string, apiKey: string,
+): Promise<{ filename: string; base64: string } | null> {
+  return fetchInboundAttachmentBase64(emailId, apiKey, a => {
+    const ct = a.contentType.toLowerCase(), fn = a.filename.toLowerCase()
+    return ct.includes('spreadsheetml') || ct.includes('ms-excel') || fn.endsWith('.xlsx') || fn.endsWith('.xls')
+  }, 'grn.xlsx')
 }
