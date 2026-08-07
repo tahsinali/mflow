@@ -1,25 +1,23 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   fetchCashflow, fetchReceivables, fetchPayables, settleEntry, unsettleEntry, setOpeningBalance,
   type Cashflow, type AccountEntryRow,
 } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
-const fmtDate = (s?: string) => s ? new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'
+const fmtDate = (s?: string | null) => s ? new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'
 const num = (n: number) => (Number(n) || 0).toLocaleString('en-IN')
 
-// The reference line under a ledger entry. Receivables show real dispatch context (date + quantity)
-// and the customer PO numbers the shipment fulfilled, instead of the bare challan number. Payables
-// keep their PO number (source.ref). Falls back to source.ref if a challan join produced nothing.
-function entryRef(e: AccountEntryRow): string {
+// The dispatch reference line under an invoice's child entry: real dispatch context (date + quantity)
+// and the customer PO numbers the shipment fulfilled. Falls back to source.ref (the challan number).
+function dispatchRef(e: AccountEntryRow): string {
   const d = e.dispatch
-  if (e.type === 'receivable' && d) {
+  if (d) {
     const qty: string[] = []
     if (d.units) qty.push(`${num(d.units)} units`)
     if (d.weightKg) qty.push(`${num(d.weightKg)} kg`)
     else if (d.cartons) qty.push(`${num(d.cartons)} cartons`)
     const parts = [
-      d.invoiceNo ? `Invoice ${d.invoiceNo}` : null,
       d.dispatchedAt ? `Dispatched ${fmtDate(d.dispatchedAt)}` : null,
       qty.length ? qty.join(', ') : null,
       d.poNumbers.length ? `PO ${d.poNumbers.join(', ')}` : null,
@@ -27,6 +25,10 @@ function entryRef(e: AccountEntryRow): string {
     if (parts.length) return parts.join(' · ')
   }
   return e.source?.ref ?? '—'
+}
+// The reference line for a single (non-invoice) row — payables, GRN credits, or unbilled dispatches.
+function entryRef(e: AccountEntryRow): string {
+  return e.type === 'receivable' && e.dispatch ? dispatchRef(e) : (e.source?.ref ?? '—')
 }
 const weekLabel = (iso: string) => {
   const d = new Date(iso)
@@ -36,8 +38,93 @@ const weekLabel = (iso: string) => {
   return `Week of ${d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}`
 }
 
+// ── Date-window boundaries for the receivables/payables filters (local time). ─────────────────────
+function windows() {
+  const now = new Date()
+  const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0)
+  const startOfWeek = new Date(startOfToday); startOfWeek.setDate(startOfToday.getDate() - ((startOfToday.getDay() + 6) % 7))
+  const startOfNextWeek = new Date(startOfWeek); startOfNextWeek.setDate(startOfWeek.getDate() + 7)
+  const eightWeeksEnd = new Date(startOfToday); eightWeeksEnd.setDate(startOfToday.getDate() + 56); eightWeeksEnd.setHours(23, 59, 59, 999)
+  return { startOfToday, startOfNextWeek, eightWeeksEnd }
+}
+
+type DateFilter = 'all' | 'overdue' | 'week' | 'eightweeks' | 'custom'
+
+// A rendered list row: either one ledger entry, or several dispatch receivables consolidated under one
+// external invoice number. `children` holds the underlying entries (one for a single row).
+interface DisplayRow {
+  key: string
+  isGroup: boolean
+  invoiceNo?: string
+  party: string
+  amount: number
+  dueDate: string | null   // invoice due = LATEST dispatch + terms (order fully dispatched)
+  overdue: boolean         // outstanding and that latest-dispatch due date has passed
+  fullySettled: boolean
+  hasCommitted: boolean
+  grnCredit: boolean
+  children: AccountEntryRow[]
+}
+
+const isOverdue = (e: AccountEntryRow, startOfToday: Date) =>
+  e.status === 'open' && !!e.dueDate && new Date(e.dueDate) < startOfToday
+
+// Build display rows: receivables consolidate by external invoice no (dispatches sharing an invoice
+// collapse into one row, summed); everything without an invoice no — payables, GRN credits, unbilled
+// dispatches — stays one row per entry.
+function buildRows(entries: AccountEntryRow[], tab: 'receivable' | 'payable', startOfToday: Date): DisplayRow[] {
+  const rows: DisplayRow[] = []
+  const groups = new Map<string, AccountEntryRow[]>()
+
+  for (const e of entries) {
+    const inv = tab === 'receivable' ? (e.dispatch?.invoiceNo || '') : ''
+    if (inv) {
+      const arr = groups.get(inv) ?? []
+      arr.push(e); groups.set(inv, arr)
+    } else {
+      rows.push(singleRow(e, startOfToday))
+    }
+  }
+
+  for (const [invoiceNo, children] of groups) {
+    if (children.length === 1) { rows.push(singleRow(children[0], startOfToday, invoiceNo)); continue }
+    // The invoice is collectible once the order is fully dispatched, so its due date is the LATEST
+    // dispatch + client terms (all children share the client → same terms). Overdue = still owed and
+    // that final due date has passed.
+    const dues = children.map(c => c.dueDate ? new Date(c.dueDate).getTime() : null).filter((t): t is number => t != null)
+    const latest = dues.length ? new Date(Math.max(...dues)).toISOString() : null
+    const fullySettled = children.every(c => c.status === 'settled')
+    rows.push({
+      key: `inv:${invoiceNo}`, isGroup: true, invoiceNo,
+      party: children.find(c => c.party?.name)?.party?.name || '—',
+      amount: children.reduce((s, c) => s + (c.amount || 0), 0),
+      dueDate: latest,
+      overdue: !fullySettled && !!latest && new Date(latest) < startOfToday,
+      fullySettled,
+      hasCommitted: false,
+      grnCredit: false,
+      children,
+    })
+  }
+  return rows
+}
+
+function singleRow(e: AccountEntryRow, startOfToday: Date, invoiceNo?: string): DisplayRow {
+  return {
+    key: e._id, isGroup: false, invoiceNo,
+    party: e.party?.name || e.party?.gstin || '—',
+    amount: e.amount || 0,
+    dueDate: e.dueDate ?? null,
+    overdue: isOverdue(e, startOfToday),
+    fullySettled: e.status === 'settled',
+    hasCommitted: e.status === 'committed',
+    grnCredit: e.source?.kind === 'grn_credit',
+    children: [e],
+  }
+}
+
 // Plant-manager cash-flow view: weekly money-in/out timeline with a projected running balance, plus
-// outstanding receivables/payables with mark-paid. Pure ₹ — the API 403s for non-plant-managers.
+// filterable receivables/payables (by due window + party) with mark-paid. Pure ₹ — API 403s otherwise.
 export default function CashFlowPage() {
   const [cf, setCf] = useState<Cashflow | null>(null)
   const [receivables, setReceivables] = useState<AccountEntryRow[]>([])
@@ -48,6 +135,12 @@ export default function CashFlowPage() {
   const [balInput, setBalInput] = useState('')
   const [savingBal, setSavingBal] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  // Filters
+  const [dateFilter, setDateFilter] = useState<DateFilter>('all')
+  const [customFrom, setCustomFrom] = useState('')
+  const [customTo, setCustomTo] = useState('')
+  const [party, setParty] = useState('')
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const load = useCallback(async () => {
     setErr(null)
@@ -64,16 +157,11 @@ export default function CashFlowPage() {
     setSavingBal(true)
     try { await setOpeningBalance(Number(balInput) || 0); await load() } catch { /* keep */ } finally { setSavingBal(false) }
   }
-  const toggle = async (e: AccountEntryRow) => {
-    setBusy(e._id)
-    try { await (e.status === 'settled' ? unsettleEntry(e._id) : settleEntry(e._id)); await load() }
-    catch { /* keep */ } finally { setBusy(null) }
-  }
+
+  const switchTab = (t: 'receivable' | 'payable') => { setTab(t); setParty('') }
 
   if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
   if (err) return <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto"><h1 className="font-semibold text-gray-900">Cash Flow</h1><p className="mt-3 text-sm text-red-600">{err}</p></div>
-
-  const rows = tab === 'receivable' ? receivables : payables
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-4">
@@ -151,40 +239,16 @@ export default function CashFlowPage() {
         </div>
       )}
 
-      {/* Lists */}
-      <div className="bg-white rounded-lg shadow-sm overflow-hidden">
-        <div className="flex border-b border-gray-100">
-          {(['receivable', 'payable'] as const).map(t => (
-            <button key={t} onClick={() => setTab(t)}
-              className={`flex-1 px-4 py-2.5 text-sm font-medium ${tab === t ? 'text-gray-900 border-b-2 border-gray-900' : 'text-gray-400'}`}>
-              {t === 'receivable' ? 'Receivables (money in)' : 'Payables (money out)'}</button>
-          ))}
-        </div>
-        <div className="divide-y divide-gray-100">
-          {rows.length === 0 && <p className="px-4 py-6 text-sm text-gray-400 text-center">Nothing here yet.</p>}
-          {rows.map(e => (
-            <div key={e._id} className="px-4 py-2.5 flex items-center gap-3">
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-gray-800 truncate">
-                  {e.party?.name || e.party?.gstin || '—'}
-                  {e.source?.kind === 'grn_credit' && <span className="ml-1.5 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded px-1 py-0.5">GRN credit</span>}
-                </p>
-                <p className="text-[11px] text-gray-400">
-                  {entryRef(e)} · {rupees(e.amount)}
-                  {e.status === 'committed' ? ' · committed (awaiting receipt)' : e.dueDate ? ` · due ${fmtDate(e.dueDate)}` : ''}
-                  {e.status === 'settled' ? ' · settled' : ''}
-                  {e.status === 'open' && e.dueDate && new Date(e.dueDate) < new Date() ? ' · OVERDUE' : ''}
-                </p>
-              </div>
-              {e.status !== 'committed' && (
-                <button onClick={() => toggle(e)} disabled={busy === e._id}
-                  className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-40 ${e.status === 'settled' ? 'border border-gray-200 text-gray-600' : 'bg-teal-600 text-white'}`}>
-                  {busy === e._id ? '…' : e.status === 'settled' ? 'Undo' : (e.source?.kind === 'grn_credit' ? 'Mark applied' : e.type === 'receivable' ? 'Mark received' : 'Mark paid')}</button>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
+      <Lists
+        tab={tab} switchTab={switchTab}
+        receivables={receivables} payables={payables}
+        dateFilter={dateFilter} setDateFilter={setDateFilter}
+        customFrom={customFrom} setCustomFrom={setCustomFrom}
+        customTo={customTo} setCustomTo={setCustomTo}
+        party={party} setParty={setParty}
+        expanded={expanded} setExpanded={setExpanded}
+        busy={busy} setBusy={setBusy} reload={load}
+      />
     </div>
   )
 }
@@ -195,6 +259,196 @@ function Stat({ label, value, tone }: { label: string; value: string; tone: 'gre
     <div className="bg-white rounded-lg p-3 shadow-sm">
       <p className="text-[11px] text-gray-400 leading-tight">{label}</p>
       <p className={`text-base font-semibold tabular-nums ${c}`}>{value}</p>
+    </div>
+  )
+}
+
+// ── Filterable receivables/payables lists ─────────────────────────────────────────────────────────
+interface ListsProps {
+  tab: 'receivable' | 'payable'; switchTab: (t: 'receivable' | 'payable') => void
+  receivables: AccountEntryRow[]; payables: AccountEntryRow[]
+  dateFilter: DateFilter; setDateFilter: (d: DateFilter) => void
+  customFrom: string; setCustomFrom: (s: string) => void
+  customTo: string; setCustomTo: (s: string) => void
+  party: string; setParty: (s: string) => void
+  expanded: Set<string>; setExpanded: (s: Set<string>) => void
+  busy: string | null; setBusy: (s: string | null) => void
+  reload: () => Promise<void>
+}
+
+const DATE_CHIPS: { key: DateFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'week', label: 'This week' },
+  { key: 'eightweeks', label: 'Up to 8 weeks' },
+  { key: 'custom', label: 'Custom range' },
+]
+
+function Lists(p: ListsProps) {
+  const { tab, receivables, payables, dateFilter, party } = p
+  const { startOfToday, startOfNextWeek, eightWeeksEnd } = windows()
+
+  const allRows = useMemo(
+    () => buildRows(tab === 'receivable' ? receivables : payables, tab, startOfToday),
+    [tab, receivables, payables, startOfToday],
+  )
+
+  // Party options come from the full (unfiltered) row set so every client/vendor stays selectable.
+  const parties = useMemo(
+    () => [...new Set(allRows.map(r => r.party).filter(x => x && x !== '—'))].sort((a, b) => a.localeCompare(b)),
+    [allRows],
+  )
+
+  const inDateWindow = (r: DisplayRow): boolean => {
+    if (dateFilter === 'all') return true
+    if (dateFilter === 'overdue') return r.overdue
+    if (!r.dueDate) return false
+    const t = new Date(r.dueDate).getTime()
+    if (dateFilter === 'week') return t >= startOfToday.getTime() && t < startOfNextWeek.getTime()
+    if (dateFilter === 'eightweeks') return t >= startOfToday.getTime() && t <= eightWeeksEnd.getTime()
+    // custom — inclusive of both ends (whole days)
+    const from = p.customFrom ? new Date(p.customFrom + 'T00:00:00').getTime() : -Infinity
+    const to = p.customTo ? new Date(p.customTo + 'T23:59:59').getTime() : Infinity
+    return t >= from && t <= to
+  }
+
+  const rows = useMemo(() => {
+    return allRows
+      .filter(r => (party ? r.party === party : true))
+      .filter(inDateWindow)
+      .sort((a, b) => {
+        if (a.fullySettled !== b.fullySettled) return a.fullySettled ? 1 : -1
+        const ad = a.dueDate ? new Date(a.dueDate).getTime() : Infinity
+        const bd = b.dueDate ? new Date(b.dueDate).getTime() : Infinity
+        return ad - bd
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allRows, party, dateFilter, p.customFrom, p.customTo])
+
+  const toggleExpand = (key: string) => {
+    const next = new Set(p.expanded)
+    next.has(key) ? next.delete(key) : next.add(key)
+    p.setExpanded(next)
+  }
+
+  // Settle/unsettle a row: for an invoice group this settles (or undoes) every underlying dispatch entry.
+  const toggleRow = async (r: DisplayRow) => {
+    p.setBusy(r.key)
+    try {
+      if (r.fullySettled) {
+        for (const e of r.children) if (e.status === 'settled') await unsettleEntry(e._id)
+      } else {
+        for (const e of r.children) if (e.status === 'open') await settleEntry(e._id)
+      }
+      await p.reload()
+    } catch { /* keep */ } finally { p.setBusy(null) }
+  }
+
+  const filtersActive = dateFilter !== 'all' || !!party
+  const partyLabel = tab === 'receivable' ? 'client' : 'vendor'
+
+  return (
+    <div className="bg-white rounded-lg shadow-sm overflow-hidden">
+      <div className="flex border-b border-gray-100">
+        {(['receivable', 'payable'] as const).map(t => (
+          <button key={t} onClick={() => p.switchTab(t)}
+            className={`flex-1 px-4 py-2.5 text-sm font-medium ${tab === t ? 'text-gray-900 border-b-2 border-gray-900' : 'text-gray-400'}`}>
+            {t === 'receivable' ? 'Receivables (money in)' : 'Payables (money out)'}</button>
+        ))}
+      </div>
+
+      {/* Filters */}
+      <div className="px-4 py-3 border-b border-gray-100 space-y-2">
+        <div className="flex flex-wrap gap-1.5">
+          {DATE_CHIPS.map(c => (
+            <button key={c.key} onClick={() => p.setDateFilter(c.key)}
+              className={`px-3 py-1 rounded-full text-xs font-medium border ${dateFilter === c.key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'}`}>
+              {c.label}</button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {dateFilter === 'custom' && (
+            <div className="flex items-center gap-1.5 text-xs text-gray-500">
+              <input type="date" value={p.customFrom} onChange={e => p.setCustomFrom(e.target.value)}
+                className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
+              <span>to</span>
+              <input type="date" value={p.customTo} onChange={e => p.setCustomTo(e.target.value)}
+                className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
+            </div>
+          )}
+          <select value={party} onChange={e => p.setParty(e.target.value)}
+            className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700 max-w-[60%]">
+            <option value="">All {partyLabel}s</option>
+            {parties.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </div>
+      </div>
+
+      <div className="divide-y divide-gray-100">
+        {rows.length === 0 && (
+          <p className="px-4 py-6 text-sm text-gray-400 text-center">
+            {filtersActive ? `No ${tab}s match these filters.` : 'Nothing here yet.'}</p>
+        )}
+        {rows.map(r => (
+          <Row key={r.key} r={r} tab={tab} busy={p.busy}
+            expanded={p.expanded.has(r.key)} onExpand={() => toggleExpand(r.key)} onToggle={() => toggleRow(r)} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function Row({ r, tab, busy, expanded, onExpand, onToggle }: {
+  r: DisplayRow; tab: 'receivable' | 'payable'; busy: string | null
+  expanded: boolean; onExpand: () => void; onToggle: () => void
+}) {
+  const dueText = r.hasCommitted ? 'committed (awaiting receipt)'
+    : r.dueDate ? `due ${fmtDate(r.dueDate)}` : ''
+  const settleLabel = r.fullySettled ? 'Undo'
+    : r.grnCredit ? 'Mark applied'
+    : tab === 'receivable' ? 'Mark received' : 'Mark paid'
+
+  return (
+    <div className="px-4 py-2.5">
+      <div className="flex items-center gap-3">
+        {r.isGroup ? (
+          <button onClick={onExpand} className="shrink-0 w-4 text-gray-400 text-xs" aria-label="Toggle dispatches">
+            {expanded ? '▾' : '▸'}</button>
+        ) : <span className="shrink-0 w-4" />}
+        <div className="flex-1 min-w-0">
+          <p className={`text-sm truncate ${r.overdue ? 'text-red-700 font-semibold' : 'text-gray-800'}`}>
+            {r.party}
+            {r.grnCredit && <span className="ml-1.5 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded px-1 py-0.5">GRN credit</span>}
+            {r.overdue && <span className="ml-1.5 text-[10px] font-semibold text-red-700 bg-red-50 border border-red-100 rounded px-1 py-0.5">OVERDUE</span>}
+          </p>
+          <p className="text-[11px] text-gray-400">
+            {r.isGroup ? `Invoice ${r.invoiceNo} · ${r.children.length} dispatches`
+              : r.invoiceNo ? `Invoice ${r.invoiceNo} · ${entryRef(r.children[0])}`
+              : entryRef(r.children[0])}
+            {' · '}{rupees(r.amount)}
+            {dueText && <span className={r.overdue ? 'text-red-600 font-medium' : ''}> · {dueText}</span>}
+            {r.fullySettled ? ' · settled' : ''}
+          </p>
+        </div>
+        {!r.hasCommitted && (
+          <button onClick={onToggle} disabled={busy === r.key}
+            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-40 ${r.fullySettled ? 'border border-gray-200 text-gray-600' : 'bg-teal-600 text-white'}`}>
+            {busy === r.key ? '…' : settleLabel}</button>
+        )}
+      </div>
+
+      {r.isGroup && expanded && (
+        <div className="mt-2 ml-7 space-y-1 border-l border-gray-100 pl-3">
+          {r.children.map(c => (
+            <div key={c._id} className="flex justify-between text-[11px] text-gray-500">
+              <span className="truncate pr-2">{dispatchRef(c)}</span>
+              <span className="tabular-nums shrink-0">
+                {rupees(c.amount)}{c.status === 'settled' ? ' · settled' : ''}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
