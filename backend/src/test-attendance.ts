@@ -1,21 +1,21 @@
 /**
  * Pure-logic checks for geo-fenced attendance — no DB, no network.
- *   npx ts-node src/test-attendance.ts
  *
  * Covers the two things most likely to be silently wrong in production: the fence geometry
  * (a wrong centre or radius turns every honest punch into a review item) and session pairing
  * across midnight (a mill running past 00:00 must not have its shift split across two days).
  */
+import { test } from 'vitest'
+import assert from 'assert'
 import {
   haversineM, classifyLocation, punchDecision, pairSessions, localDateKey, localMinutes,
   type AttendanceSettings,
 } from './services/attendance'
 
-let pass = 0
-let fail = 0
+// Each check asserts (throws under vitest on failure) instead of tallying — same call sites as the
+// original hand-rolled runner, so the coverage below is unchanged.
 function check(name: string, cond: boolean, detail = '') {
-  if (cond) { pass++; console.log(`  ✓ ${name}`) }
-  else { fail++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`) }
+  assert.ok(cond, `${name}${detail ? ` — ${detail}` : ''}`)
 }
 
 // The real MillStory fence: the mill ENTRY GATE, 200 m.
@@ -30,8 +30,7 @@ const S: AttendanceSettings = {
   timezone: 'Asia/Kolkata',
 }
 
-console.log('\n── geometry ─────────────────────────────────────────')
-{
+test('fence geometry — inside/outside/unknown classification', () => {
   const atGate = classifyLocation(S, { lat: 12.879658, lng: 77.739229, accuracyM: 20 })
   check('standing on the gate is inside', atGate.verdict === 'inside' && atGate.distanceM === 0)
 
@@ -58,10 +57,9 @@ console.log('\n── geometry ────────────────�
 
   const noFence = classifyLocation({ ...S, lat: undefined, lng: undefined }, { lat: 12.87, lng: 77.73, accuracyM: 10 })
   check('an unconfigured fence yields unknown (punch still records)', noFence.verdict === 'unknown')
-}
+})
 
-console.log('\n── enforcement (who gets refused) ───────────────────')
-{
+test('enforcement — who gets refused', () => {
   const at = (lat: number, lng: number, acc: number) => classifyLocation(S, { lat, lng, accuracyM: acc })
   const gate = at(12.879658, 77.739229, 20)
   const away = at(12.8705, 77.7392, 20)                       // ~1 km south
@@ -87,10 +85,9 @@ console.log('\n── enforcement (who gets refused) ─────────
   const permissive = { ...S, enforceRadius: false }
   check('enforceRadius off → 1 km away is allowed again', punchDecision(permissive, away).allowed)
   check('enforceRadius off → the gate is still allowed', punchDecision(permissive, gate).allowed)
-}
+})
 
-console.log('\n── local time (Asia/Kolkata, UTC+5:30) ──────────────')
-{
+test('local time (Asia/Kolkata, UTC+5:30)', () => {
   // 19:00 UTC is 00:30 the NEXT day in IST — the classic off-by-one-day bug.
   check('19:00Z maps to the next IST date',
     localDateKey(new Date('2026-08-05T19:00:00Z'), 'Asia/Kolkata') === '2026-08-06',
@@ -102,10 +99,9 @@ console.log('\n── local time (Asia/Kolkata, UTC+5:30) ───────�
     String(localMinutes(new Date('2026-08-05T18:30:00Z'), 'Asia/Kolkata')))
   check('09:04 IST is minute 544',
     localMinutes(new Date('2026-08-05T03:34:00Z'), 'Asia/Kolkata') === 544)
-}
+})
 
-console.log('\n── session pairing ──────────────────────────────────')
-{
+test('session pairing across breaks and midnight', () => {
   const p = (type: 'in' | 'out', iso: string) => ({ type, at: new Date(iso), verdict: 'inside' })
 
   const normal = pairSessions([
@@ -147,7 +143,4 @@ console.log('\n── session pairing ──────────────
   ], 'Asia/Kolkata')
   const mins = split.sessions.reduce((s, x) => s + (x.outAt!.getTime() - x.inAt.getTime()) / 60000, 0)
   check('a split shift sums to worked time only (8h, break excluded)', mins === 480, `${mins} min`)
-}
-
-console.log(`\n${fail === 0 ? '✅' : '❌'}  ${pass} passed, ${fail} failed\n`)
-process.exit(fail === 0 ? 0 : 1)
+})
