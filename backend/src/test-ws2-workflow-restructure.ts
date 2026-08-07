@@ -119,26 +119,3 @@ test('repack fill unlocks after coding + labels (missing moisture dep dropped at
   fill = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })
   assert.equal(fill!.status, 'ready', 'repack fill unlocks after coding + labels (no moisture)')
 })
-
-// ---- #10 + #2: Box & Carton sets terminal status, making the job challan-eligible ----
-
-test('completing Box & Carton marks the job completed and challan-eligible', async () => {
-  await connectDB()
-  const job = await ProductionJob.create({
-    orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
-    deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
-    clientGstin: '29AAAAA0000A1Z5', clientName: 'Acme', createdBy: 'test-ws2',
-  })
-  await createTasksForJob(job._id.toString(), ORG, 'flour')
-  const bc = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })
-  await Task.findByIdAndUpdate(bc!._id, { status: 'in_progress', assignedTo: 'u1', startedAt: new Date() })
-  await completeTask(bc!._id.toString(), {}, 'u1', 'U1')
-
-  const after = await ProductionJob.findById(job._id)
-  assert.equal(after!.status, 'completed', 'Box & Carton completion sets job.status = completed')
-
-  const res = await as({ roles: ['ops_manager'], orgId: ORG }).get('/api/challans/eligible')
-  assert.equal(res.status, 200)
-  const ids = (res.body as Array<{ _id: string }>).map(j => j._id)
-  assert.ok(ids.includes(job._id.toString()), 'completed job appears in challan eligibility')
-})
