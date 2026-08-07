@@ -42,6 +42,9 @@ export interface Po {
   approvedAt?: string
   receivedByName?: string
   receivedAt?: string
+  closeReason?: 'fully_received' | 'short_closed'
+  closedByName?: string
+  closedAt?: string
   receipts?: {
     _id?: string; photoUrl: string; receivedByName?: string; receivedAt?: string
     lines?: { index: number; materialId: string; qty: number; unitCost?: number }[]
@@ -147,9 +150,12 @@ const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2
 // Inline "record receipt" against an approved PO — closes the loop by booking goods into stock and
 // advancing the PO's qtyReceived/status. 'qty' = simple per-line quantity; 'whitelabel' also needs
 // the batch code printed on the incoming FG. Managers only (receiving is manager-gated server-side).
-function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone, prefill, prefillNonce, onPrefillApplied }: {
+function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone, onPartial, prefill, prefillNonce, onPrefillApplied }: {
   po: Po; apiBase: string; mode: 'qty' | 'whitelabel'; reload: () => void; nameMap: Map<string, string>; hint?: string
   orgId?: string; onDone?: (msg: string) => void
+  // Fired after a receipt that left the PO short (status still partially_received), with the qty still
+  // outstanding — the parent uses it to ask "close now, or keep open for a later delivery?".
+  onPartial?: (outstanding: number) => void
   // Seeds the form from a receipt being edited (reverse-then-re-receive). `prefillNonce` bumps on
   // every "Edit" click so the effect re-applies even if the same receipt is edited twice in a row.
   // `onPrefillApplied` tells the parent to clear its prefill once consumed — this panel unmounts
@@ -205,8 +211,17 @@ function ReceivePanel({ po, apiBase, mode, reload, nameMap, hint, orgId, onDone,
         { received: payload, receiptPhotos, receiptToken, ...(confirmOverReceipt ? { confirmOverReceipt: true } : {}) })
       setQtys({}); setBatches({}); setCosts(seedCosts()); setPhotos([]); setReceiptToken(crypto.randomUUID())
       const units = received.reduce((s, x) => s + x.qty, 0)
-      onDone?.(`${po.poNumber}: recorded ${units} unit${units === 1 ? '' : 's'} into stock${r.status === 'received' ? ' — PO fully received' : ''}.`)
+      const closed = r.status === 'closed'
+      onDone?.(`${po.poNumber}: recorded ${units} unit${units === 1 ? '' : 's'} into stock${closed ? ' — PO fully received & closed' : ''}.`)
       reload()
+      // Short receipt → ask the parent whether to close now or keep the PO open for the balance.
+      if (!closed && r.status === 'partially_received' && onPartial) {
+        const addByIdx: Record<number, number> = {}
+        payload.forEach(p => { addByIdx[p.index] = (addByIdx[p.index] ?? 0) + p.qty })
+        const outstanding = (po.lines ?? []).reduce(
+          (s, l, i) => s + Math.max(0, (l.qtyOrdered || 0) - ((l.qtyReceived || 0) + (addByIdx[i] ?? 0))), 0)
+        onPartial(outstanding)
+      }
     } catch (e: unknown) {
       if (!confirmOverReceipt && e instanceof Error) {
         let parsed: { error?: string; overLines?: number[] } | null = null
@@ -492,6 +507,26 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
   const download = (po: Po) =>
     runRow('download', po._id, () => downloadPdf(config.apiBase, po._id, po.poNumber)).catch(() => {})
 
+  // Short-close: move a receivable PO to the terminal 'closed' state (server writes closeReason
+  // 'short_closed' and finalises the payable at what was received).
+  const closePo = (poId: string) =>
+    runRow('close', poId, async () => { await apiPost(`${config.apiBase}/${poId}/close`); await load() }).catch(() => {})
+
+  // Confirm before short-closing. `justReceived` frames it as the follow-up to a partial receipt
+  // ("close now or keep open for the balance?"); otherwise it's a standing "close this PO out" action.
+  const closeWithConfirm = (po: Po, outstanding: number, justReceived: boolean) => {
+    const u = `${outstanding} unit${outstanding === 1 ? '' : 's'}`
+    const msg = justReceived
+      ? `Receipt recorded — ${u} still outstanding on ${po.poNumber}.\n\nOK: close the PO now (no more expected).\nCancel: keep it open for a later delivery.`
+      : outstanding > 0
+        ? `Close ${po.poNumber}? ${u} ordered but not yet received will be written off — the PO moves to Closed and won't accept more receipts.`
+        : `Close ${po.poNumber}? Nothing has been received — it will be closed with no goods booked.`
+    if (window.confirm(msg)) closePo(po._id)
+  }
+
+  const outstandingOf = (po: Po) =>
+    (po.lines ?? []).reduce((s, l) => s + Math.max(0, (l.qtyOrdered || 0) - (l.qtyReceived || 0)), 0)
+
   // Reverses a goods receipt (undoes the qty/lot it booked). Pass `thenEditLines` to chain into
   // "Edit": reverse first, then reopen the receive panel pre-filled from the reversed receipt's
   // lines with a fresh idempotency token (this is the simplest correct implementation of Edit —
@@ -728,6 +763,9 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
               {po.createdByName ? `Raised by ${po.createdByName}` : 'Raised'}
               {po.approvedByName && po.approvedAt ? ` · Approved by ${po.approvedByName} on ${fmtDate(po.approvedAt)}` : ''}
               {po.receivedByName && po.receivedAt ? ` · Received by ${po.receivedByName} on ${fmtDate(po.receivedAt)}` : ''}
+              {po.status === 'closed' && po.closeReason === 'short_closed'
+                ? ` · Short-closed${po.closedByName ? ` by ${po.closedByName}` : ''}${po.closedAt ? ` on ${fmtDate(po.closedAt)}` : ''}`
+                : ''}
               {po.status === 'pending_approval' ? ' · Awaiting manager approval' : ''}
             </p>
 
@@ -825,7 +863,15 @@ export default function PoWorkbench({ config, embedded }: { config: PoWorkbenchC
                     reload={load} nameMap={nameMap} hint={config.receiveHint} orgId={user?.orgId}
                     prefill={editPrefill[po._id]?.lines} prefillNonce={editPrefill[po._id]?.nonce}
                     onPrefillApplied={() => clearEditPrefill(po._id)}
+                    onPartial={n => closeWithConfirm(po, n, true)}
                     onDone={m => { setFlash(m); window.setTimeout(() => setFlash(null), 6000) }} />
+                )}
+                {/* Standing short-close: stop expecting the balance and close the PO out. */}
+                {isStockManager && (
+                  <button onClick={() => closeWithConfirm(po, outstandingOf(po), false)}
+                    disabled={busy === `close:${po._id}`}
+                    className="w-full border border-gray-300 text-gray-600 rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+                    {busy === `close:${po._id}` ? 'Closing…' : 'Close PO'}</button>
                 )}
               </div>
             )}

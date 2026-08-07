@@ -97,7 +97,16 @@ export async function reverseReceipt(opts: {
   }
   const anyReceived = lines.some(l => (l.qtyReceived ?? 0) > 0)
   const allDone = lines.every(l => (l.qtyReceived ?? 0) >= l.qtyOrdered)
-  claimed.set('status', allDone ? 'received' : anyReceived ? 'partially_received' : 'approved')
+  if (allDone) {
+    // Over-receipt edge: still fully covered after unwinding this receipt → remains auto-closed.
+    claimed.set({ status: 'closed', closeReason: 'fully_received', closedBy: opts.by, closedAt: new Date() })
+  } else {
+    // Reopened into live work — drop any close-out stamp so it re-enters receivable/history views.
+    claimed.set({
+      status: anyReceived ? 'partially_received' : 'approved',
+      closeReason: undefined, closedBy: undefined, closedByName: undefined, closedAt: undefined,
+    })
+  }
   await claimed.save()
   return { status: claimed.get('status') }
 }

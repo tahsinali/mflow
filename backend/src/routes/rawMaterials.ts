@@ -16,7 +16,7 @@ import { parseExpiryDate as parseExpiry } from '../services/expiry'
 import { varietyCode, assignLotId } from '../services/shortId'
 import { parseInspectionPhotos, parseLabReports } from '../services/photos'
 import { ADJUST_REASON_SET, ADJUST_REASON_LABELS, AdjustReason } from '../config/adjustReasons'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo, autoCloseStamp, closePoShort } from '../services/materialPoLifecycle'
 import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
@@ -417,15 +417,30 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
       entries[0] = { ...entries[0], receiptToken: token, lines: receiptLines, lotIds }
       ;(fresh.get('receipts') as any[]).push(...entries)
       fresh.set(receiptStamp(res))
+      if (fresh.get('status') === 'closed') fresh.set(autoCloseStamp(res))   // last line completed the PO
       await fresh.save()
       void notifyPoEvent(orgId, String(fresh._id), 'received')
-      if (fresh.get('status') === 'received') void markPayableDueForPo(orgId, fresh).catch(() => {})
+      if (fresh.get('status') === 'closed') void markPayableDueForPo(orgId, fresh).catch(() => {})
     }
     res.json({ status: fresh ? fresh.get('status') : undefined })
   } catch (err: any) {
     if (err?.message === 'po_not_receivable') return res.status(409).json({ error: 'raw_po_not_receivable' })
     console.error('[raw po receive]', err)
     res.status(400).json({ error: 'raw_po_receive_failed' })
+  }
+})
+
+// Short-close a receivable raw PO: stop expecting the balance and move it to the terminal 'closed'
+// state (closeReason 'short_closed'). Payable finalises at what was received. Stock managers only.
+router.post('/po/:id/close', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await closePoShort(res, 'raw', req.params.id)
+    if ('error' in r) return res.status(409).json({ error: 'raw_po_not_closable' })
+    res.json(r)
+  } catch (err) {
+    console.error('[raw po close]', err)
+    res.status(400).json({ error: 'raw_po_close_failed' })
   }
 })
 

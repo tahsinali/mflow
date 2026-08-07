@@ -2,7 +2,7 @@ import { Response } from 'express'
 import MaterialPO from '../models/MaterialPO'
 import { hasRole } from '../middleware/auth'
 import { notifyPoEvent } from './email'
-import { upsertPayableCommittedForPo, cancelEntryForSource } from './accountEntries'
+import { upsertPayableCommittedForPo, markPayableDueForPo, cancelEntryForSource } from './accountEntries'
 import { parsePhotoUrls, MAX_PHOTOS } from './photos'
 
 // Kind-agnostic PO lifecycle shared by all four goods types (packing, raw, intermediate, whitelabel)
@@ -127,6 +127,34 @@ function approvalStamp(res: Response) {
 // PO-kind receive routes.
 export function receiptStamp(res: Response) {
   return { receivedBy: res.locals.uid, receivedByName: res.locals.displayName || '', receivedAt: new Date() }
+}
+
+// The close-out stamp written by a receive route when applyReceipt has just taken the PO to 'closed'
+// (every line fully received). closeReason 'fully_received' distinguishes it from a manual short-close.
+export function autoCloseStamp(res: Response) {
+  return { closeReason: 'fully_received', closedBy: res.locals.uid, closedByName: res.locals.displayName || '', closedAt: new Date() }
+}
+
+// Short-close: a stock manager decides the balance of a receivable PO will not arrive (vendor won't
+// ship the rest, or nothing arrived at all) and closes it out. Atomic conditional update so it can
+// never race a concurrent receive: only an approved/sent/partially_received PO is claimed. Finalises
+// the payable at the value ACTUALLY received (0 received ⇒ cancel the committed payable — nothing owed).
+export async function closePoShort(res: Response, kind: string, id: string | string[]) {
+  const orgId = res.locals.orgId
+  const filter: Record<string, unknown> = {
+    _id: id, orgId, kind, status: { $in: ['approved', 'sent', 'partially_received'] },
+  }
+  const po = await MaterialPO.findOneAndUpdate(filter, {
+    $set: {
+      status: 'closed', closeReason: 'short_closed',
+      closedBy: res.locals.uid, closedByName: res.locals.displayName || '', closedAt: new Date(),
+    },
+  }, { new: true })
+  if (!po) return { error: 'not_closable' as const }
+  const anyReceived = (po.get('lines') as { qtyReceived?: number }[]).some(l => (l.qtyReceived ?? 0) > 0)
+  if (anyReceived) void markPayableDueForPo(orgId, po).catch(e => console.error('[ap due short-close]', e))
+  else void cancelEntryForSource(orgId, 'material_po', po._id).catch(() => {})
+  return { ok: true as const, received: anyReceived }
 }
 
 // Submit a draft. Approver ⇒ straight to approved (stamps the approval trail). Non-approver ⇒

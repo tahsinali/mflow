@@ -22,7 +22,8 @@ beforeEach(async () => {
 
 const po = (overrides: Record<string, unknown> = {}) => ({
   _id: new mongoose.Types.ObjectId(), vendorId, poNumber: 'RM-1',
-  lines: [{ materialId: new mongoose.Types.ObjectId(), qtyOrdered: 100, estUnitCost: 20, unitCost: 22, gstRate: 5 }],
+  // qtyReceived == qtyOrdered: a fully-received PO. markPayableDueForPo bills the RECEIVED qty.
+  lines: [{ materialId: new mongoose.Types.ObjectId(), qtyOrdered: 100, qtyReceived: 100, estUnitCost: 20, unitCost: 22, gstRate: 5 }],
   ...overrides,
 })
 
@@ -45,6 +46,16 @@ test('PO fully received → payable flips to open, actual cost, due = receipt + 
   expect(e!.get('status')).toBe('open')
   expect(e!.get('amount')).toBeCloseTo(2310, 1) // actual unitCost 22 → 100 × 22 × 1.05
   expect(new Date(e!.get('dueDate') as Date).toISOString()).toBe('2026-07-31T00:00:00.000Z') // +30d
+})
+
+test('short-closed PO → payable billed at what was RECEIVED, not ordered', async () => {
+  // Ordered 100 but only 40 received (a short-close). Payable must reflect the 40 that arrived.
+  const p = po({ lines: [{ materialId: new mongoose.Types.ObjectId(), qtyOrdered: 100, qtyReceived: 40, estUnitCost: 20, unitCost: 22, gstRate: 5 }] })
+  await upsertPayableCommittedForPo(orgId, p)
+  await markPayableDueForPo(orgId, { ...p, receivedAt: new Date('2026-07-01T00:00:00Z') })
+  const e = await AccountEntry.findOne({ orgId, 'source.id': p._id })
+  expect(e!.get('status')).toBe('open')
+  expect(e!.get('amount')).toBeCloseTo(924, 1) // 40 × 22 × 1.05, NOT the full 100 ordered
 })
 
 test('cancel + settle/unsettle lifecycle', async () => {

@@ -81,15 +81,19 @@ export function groupLowByVendor(
   return out
 }
 
+// Apply a goods receipt to the lines and derive the PO's new status. Full fulfilment (every line's
+// cumulative qtyReceived >= qtyOrdered) AUTO-CLOSES the PO → 'closed' (the terminal state); anything
+// short stays 'partially_received' (still receivable, and short-closable by a stock manager). Callers
+// stamp the close-out audit fields (closeReason 'fully_received', closedBy/At) when they see 'closed'.
 export function applyReceipt(
   lines: { qtyOrdered: number; qtyReceived: number }[],
   received: Record<number, number>,
-): { lines: { qtyOrdered: number; qtyReceived: number }[]; status: 'partially_received' | 'received' } {
+): { lines: { qtyOrdered: number; qtyReceived: number }[]; status: 'partially_received' | 'closed' } {
   const next = lines.map((l, i) => ({
     qtyOrdered: l.qtyOrdered,
     qtyReceived: l.qtyReceived + (received[i] ?? 0),
   }))
-  const status = next.every(l => l.qtyReceived >= l.qtyOrdered) ? 'received' : 'partially_received'
+  const status = next.every(l => l.qtyReceived >= l.qtyOrdered) ? 'closed' : 'partially_received'
   return { lines: next, status }
 }
 

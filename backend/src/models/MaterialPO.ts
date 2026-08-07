@@ -24,6 +24,10 @@ const MaterialPOSchema = new mongoose.Schema({
   }],
   // 'pending_approval' = a non-approver (e.g. supervisor) submitted a draft and it awaits a
   // plant/inventory manager. Managers submit straight to 'approved'.
+  // 'closed' is the single terminal state: a PO reaches it either automatically the moment every line
+  // is fully received (closeReason 'fully_received'), or when a stock manager short-closes a partially/
+  // never-received PO to stop expecting the balance (closeReason 'short_closed'). 'received' is legacy
+  // (rows closed before this change) — new full receipts go straight to 'closed'.
   status: { type: String, required: true,
     enum: ['draft', 'pending_approval', 'approved', 'sent', 'partially_received', 'received', 'closed'],
     default: 'draft' },
@@ -36,6 +40,13 @@ const MaterialPOSchema = new mongoose.Schema({
   receivedBy: { type: String },
   receivedByName: { type: String },
   receivedAt: { type: Date },
+  // Close-out (terminal). Stamped when status becomes 'closed'. 'fully_received' = auto-closed on the
+  // receipt that satisfied every line; 'short_closed' = a stock manager closed it with a shortfall.
+  // These are cleared if a receipt reversal reopens the PO back into live/receivable work.
+  closeReason: { type: String, enum: ['fully_received', 'short_closed'] },
+  closedBy: { type: String },
+  closedByName: { type: String },
+  closedAt: { type: Date },
   // Goods-receipt evidence: one entry per receive event (partials included). The receipt photo is
   // captured at the point of receiving (camera on the floor) and stored in Firebase Storage under
   // receipts/{orgId}/… — we keep only the download URL here. At least one photo is REQUIRED on every

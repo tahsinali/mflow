@@ -54,10 +54,10 @@ describe('white-label PO receive guard', () => {
       received: [{ index: 0, qty: 100, batchCode: 'B1' }] }
     const res1 = await as({ roles: ['inventory_manager'], orgId: ORG })
       .post(`/api/white-label/po/${po._id}/receive`).send(body).expect(200)
-    expect(res1.body.status).toBe('received')
+    expect(res1.body.status).toBe('closed')
     const res2 = await as({ roles: ['inventory_manager'], orgId: ORG })
       .post(`/api/white-label/po/${po._id}/receive`).send(body).expect(200)
-    expect(res2.body.status).toBe('received')
+    expect(res2.body.status).toBe('closed')
     const lots = await FinishedGoodsLot.find({ orgId: ORG, clientSku: 'MK-201' }).lean()
     expect(lots).toHaveLength(1)
   })
@@ -81,7 +81,7 @@ describe('white-label PO receive guard', () => {
       .send({ receiptToken: 'tok-b', receiptPhoto: 'https://storage.googleapis.com/x.jpg',
         received: [{ index: 0, qty: 60, batchCode: 'B2' }], confirmOverReceipt: true })
       .expect(200)
-    expect(res2.body.status).toBe('received')
+    expect(res2.body.status).toBe('closed')
     const lot = await FinishedGoodsLot.findOne({ orgId: ORG, clientSku: 'MK-202' }).lean()
     expect(lot!.producedQty).toBe(60)
   })

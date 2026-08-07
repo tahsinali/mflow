@@ -8,7 +8,7 @@ import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { applyReceipt } from '../services/materials'
 import { recordWhiteLabelReceipt } from '../services/finishedGoods'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo, autoCloseStamp, closePoShort } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
@@ -174,13 +174,27 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     ;(po.get('receipts') as any[]).push(...entries)
     po.set(receiptStamp(res))
     po.set('status', applied.status)
+    if (applied.status === 'closed') po.set(autoCloseStamp(res))   // every line now fully received
     await po.save()
     void notifyPoEvent(orgId, String(po._id), 'received')
-    if (applied.status === 'received') void markPayableDueForPo(orgId, po).catch(() => {})
+    if (applied.status === 'closed') void markPayableDueForPo(orgId, po).catch(() => {})
     res.json({ status: applied.status })
   } catch (err) {
     console.error('[white-label po receive]', err)
     res.status(400).json({ error: 'whitelabel_po_receive_failed' })
+  }
+})
+
+// Short-close a receivable white-label PO → terminal 'closed' (closeReason 'short_closed').
+router.post('/po/:id/close', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await closePoShort(res, 'whitelabel', req.params.id)
+    if ('error' in r) return res.status(409).json({ error: 'whitelabel_po_not_closable' })
+    res.json(r)
+  } catch (err) {
+    console.error('[white-label po close]', err)
+    res.status(400).json({ error: 'whitelabel_po_close_failed' })
   }
 })
 

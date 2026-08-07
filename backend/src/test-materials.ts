@@ -82,7 +82,7 @@ test('materials pure-function assertions', () => {
   assert.equal(g.v1.length, 2)
   assert.equal(g.v2.length, 1)
 
-  // applyReceipt: add received qty per line index; status = all lines fully received ? 'received' : 'partially_received'.
+  // applyReceipt: add received qty per line index; status = all lines fully received ? 'closed' (auto-close) : 'partially_received'.
   const partial = applyReceipt(
     [{ qtyOrdered: 1000, qtyReceived: 0 }, { qtyOrdered: 500, qtyReceived: 0 }],
     { 0: 1000, 1: 200 })
@@ -92,7 +92,7 @@ test('materials pure-function assertions', () => {
 
   const full = applyReceipt(
     [{ qtyOrdered: 1000, qtyReceived: 800 }], { 0: 200 })
-  assert.equal(full.status, 'received')
+  assert.equal(full.status, 'closed')
   assert.equal(full.lines[0].qtyReceived, 1000)
 
   // categoriesForTask: coding consumes labels + printed pouch; fill consumes blank containers

@@ -90,7 +90,7 @@ describe('packing PO receive — guard', () => {
     const res = await mgr(orgId).post(`/api/materials/po/${po._id}/receive`)
       .send({ received: [{ index: 0, qty: 200 }], receiptPhoto: 'https://storage.googleapis.com/r.jpg', confirmOverReceipt: true })
     expect(res.status).toBe(200)
-    expect(res.body.status).toBe('received')
+    expect(res.body.status).toBe('closed')
   })
 })
 

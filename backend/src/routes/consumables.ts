@@ -9,7 +9,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
 import { computeOnHand, evaluateStatus, suggestOrderQty, applyReceipt } from '../services/materials'
-import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo } from '../services/materialPoLifecycle'
+import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo, autoCloseStamp, closePoShort } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
 import { alreadyApplied, overReceiptBlocked, parseReceiptToken } from '../services/receiptGuard'
@@ -311,13 +311,27 @@ router.post('/po/:id/receive', requireAuth, async (req, res) => {
     ;(po.get('receipts') as any[]).push(...entries)
     po.set(receiptStamp(res))
     po.set('status', result.status)
+    if (result.status === 'closed') po.set(autoCloseStamp(res))   // every line now fully received
     await po.save()
     void notifyPoEvent(orgId, String(po._id), 'received')
-    if (result.status === 'received') void markPayableDueForPo(orgId, po).catch(() => {})
+    if (result.status === 'closed') void markPayableDueForPo(orgId, po).catch(() => {})
     res.json({ status: result.status })
   } catch (err) {
     console.error('[consumable po receive]', err)
     res.status(400).json({ error: 'consumable_po_receive_failed' })
+  }
+})
+
+// Short-close a receivable consumable PO → terminal 'closed' (closeReason 'short_closed').
+router.post('/po/:id/close', requireAuth, async (req, res) => {
+  if (!INV_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const r = await closePoShort(res, 'consumable', req.params.id)
+    if ('error' in r) return res.status(409).json({ error: 'consumable_po_not_closable' })
+    res.json(r)
+  } catch (err) {
+    console.error('[consumable po close]', err)
+    res.status(400).json({ error: 'consumable_po_close_failed' })
   }
 })
 

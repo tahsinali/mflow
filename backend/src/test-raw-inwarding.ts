@@ -63,7 +63,7 @@ test('PO-linked inwarding advances the PO line + status', async () => {
     qtyReceived: 400, qc: { result: 'pass' }, poId: String(po._id), lineIndex: 0 })
   fresh = await MaterialPO.findById(po._id).lean()
   assert.equal(fresh!.lines[0].qtyReceived, 1000)
-  assert.equal(fresh!.status, 'received')
+  assert.equal(fresh!.status, 'closed')
 })
 
 test('invalid qty and unknown material throw', async () => {

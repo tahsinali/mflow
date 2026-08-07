@@ -31,8 +31,14 @@ async function orgConfig(orgId: string): Promise<{ defaults: OrgTermDefaults; or
   return { defaults: { receivable: s.defaultReceivableTermsDays ?? 0, payable: s.defaultPayableTermsDays ?? 0 }, orgGstin: org?.company?.gstin }
 }
 
-function poGrandTotal(po: any, orgGstin?: string, vendorGstin?: string): number {
-  const lines = (po.lines ?? []).map((l: any) => ({ name: '', qty: l.qtyOrdered, unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate }))
+// Grand total of a material PO. `useReceived` bills the qty ACTUALLY received rather than ordered —
+// used when a PO is finalised (fully received, or short-closed with a shortfall) so the payable owed
+// matches the goods that came in, never the full order. For a fully-received PO the two are equal.
+function poGrandTotal(po: any, orgGstin?: string, vendorGstin?: string, useReceived = false): number {
+  const lines = (po.lines ?? []).map((l: any) => ({
+    name: '', qty: useReceived ? Math.max(0, l.qtyReceived ?? 0) : l.qtyOrdered,
+    unitCost: l.unitCost ?? l.estUnitCost, gstRate: l.gstRate,
+  }))
   return computePoTotals(lines, orgGstin, vendorGstin).grandTotal
 }
 
@@ -98,11 +104,12 @@ export async function upsertPayableCommittedForPo(orgId: string, po: any): Promi
     { upsert: true, setDefaultsOnInsert: true })
 }
 
-// AP due: a fully-received PO → payable flips to open, amount = actual cost, due receivedAt + terms.
+// AP due: a closed PO (fully received, or short-closed) → payable flips to open, amount = actual cost
+// of what was RECEIVED, due receivedAt + terms. Receipt-based so a short-close never over-bills.
 export async function markPayableDueForPo(orgId: string, po: any): Promise<void> {
   const { defaults, orgGstin } = await orgConfig(orgId)
   const vendor = await Vendor.findOne({ _id: po.vendorId, orgId }).lean() as any
-  const amount = poGrandTotal(po, orgGstin, vendor?.gstin)
+  const amount = poGrandTotal(po, orgGstin, vendor?.gstin, true)
   const termsDays = resolveTermsDays('payable', vendor?.paymentTermsDays, defaults)
   const issuedAt: Date = po.receivedAt ?? new Date()
   await AccountEntry.findOneAndUpdate(
