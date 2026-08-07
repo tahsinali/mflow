@@ -230,6 +230,17 @@ export default function ProductConfigPage() {
     }
   }
 
+  // A blend "Grain" component is MILLED TO ORDER, so its ref must be a millable flour PRODUCT
+  // (productKey) — that's what provisionMilling spawns a milling job for and what the flour pool is
+  // keyed by. So the picker offers milled, config-backed products (single-grain via a grain-category
+  // rawMaterialId, or multi-grain via grainRecipe), NOT raw grains by varietyKey — the latter saved a
+  // key the milling engine can't resolve for products whose key differs from the grain's varietyKey.
+  const grainMatIds = new Set(rawMaterials.filter(m => m.category === 'grain').map(m => m._id))
+  const milledFlourOptions = configs.filter(cfg =>
+    cfg.productType !== 'blend' &&
+    ((cfg.grainRecipe && cfg.grainRecipe.length > 0) || (!!cfg.rawMaterialId && grainMatIds.has(cfg.rawMaterialId))),
+  )
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-gray-900">Intermediate Goods Config</h1>
@@ -384,11 +395,9 @@ export default function ProductConfigPage() {
                         >
                           <option value="">Select…</option>
                           {row.kind === 'grain'
-                            ? rawMaterials
-                                .filter(m => m.category === 'grain')
-                                .map(m => (
-                                  <option key={m._id} value={m.varietyKey}>{m.name}</option>
-                                ))
+                            ? milledFlourOptions.map(cfg => (
+                                <option key={cfg._id} value={cfg.productKey}>{cfg.productKey}</option>
+                              ))
                             : row.kind === 'repack'
                               ? rawMaterials
                                   .filter(m => m.category === 'other')
