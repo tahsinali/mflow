@@ -102,6 +102,12 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   const [lotsStatus, setLotsStatus] = useState<'loading' | 'ok' | 'error'>('loading')
   const [lotRows, setLotRows] = useState<LotRow[]>(() => restoreLotRows(prior))
   const jobVariety = (task.jobId as any)?.grainVariety as string | undefined
+  // The RawMaterial this product actually draws from — authoritative variety scoping for the lot picker.
+  // From the enriched job (resolved server-side via ProductConfig) or the config we fetch below; a
+  // product's grainVariety is NOT its material's varietyKey for e.g. besan→chana-dal, so filtering lots
+  // by varietyKey === grainVariety would wrongly empty the list and fall back to ALL grain lots.
+  const [configRawId, setConfigRawId] = useState<string | undefined>()
+  const resolvedRawId = ((task.jobId as any)?.resolvedRawMaterialId as string | undefined) ?? configRawId
   const fetchedRef = useRef(false)
   useEffect(() => {
     if (fetchedRef.current) return
@@ -109,12 +115,13 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
     // Load open lots (always), plus — so a blend can seed its ingredient rows — the product's grain
     // recipe and raw-material names. Config 404s / stock 403s are non-fatal (fall back to freeform).
     const cfgP = jobVariety
-      ? apiGet<{ grainRecipe?: RecipeItem[] }>(`/product-config/${encodeURIComponent(jobVariety)}`).catch(() => null)
+      ? apiGet<{ grainRecipe?: RecipeItem[]; rawMaterialId?: string }>(`/product-config/${encodeURIComponent(jobVariety)}`).catch(() => null)
       : Promise.resolve(null)
     const rawP = getRawStock().then(r => r.items).catch(() => [] as { _id: string; name: string }[])
     Promise.all([getLots('open'), cfgP, rawP])
       .then(([lotsRes, cfg, rawItems]) => {
         setOpenLots(lotsRes.items); setLotsStatus('ok')
+        if (cfg?.rawMaterialId) setConfigRawId(String(cfg.rawMaterialId))
         const recipe = (cfg?.grainRecipe ?? []).filter(r => r?.rawMaterialId)
         if (recipe.length > 0) {
           const names = new Map(rawItems.map(i => [String(i._id), i.name]))
@@ -164,7 +171,11 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   // declares intermediate lots — so it stays unrestricted.
   const grainOnly = task.taskType !== 'qm_incoming_goods_check'
   const candidateLots = grainOnly ? openLots.filter(l => l.category === 'grain') : openLots
-  const varietyLots = jobVariety ? candidateLots.filter(l => l.varietyKey === jobVariety) : []
+  // Scope by the product's actual RawMaterial id when we know it (authoritative); else the legacy
+  // varietyKey === grainVariety match. Empty → fall back to all candidates so we never hard-block.
+  const varietyLots = resolvedRawId
+    ? candidateLots.filter(l => String(l.rawMaterialId) === resolvedRawId)
+    : jobVariety ? candidateLots.filter(l => l.varietyKey === jobVariety) : []
   const scopedLots = varietyLots.length ? varietyLots : candidateLots
   // FIFO for freeform (single-grain) rows: open lots oldest-receipt-first, exhausted (remaining<=0) hidden.
   const fifoLots = [...scopedLots].filter(l => l.remaining > 0).sort(fifoSort)

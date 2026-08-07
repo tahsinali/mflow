@@ -41,6 +41,7 @@ import Organization from '../models/Organization'
 import { computeOnHand, categoriesForTask, evaluateStatus, expandBomDemand } from './materials'
 import { computeOnHandByMaterial } from './rawStock'
 import { computeStock } from './stock'
+import { resolveRawMaterialId, rawMaterialIdByVariety } from './rawIdentity'
 
 export type Shortage = {
   kind: 'packing' | 'flour' | 'grain'
@@ -101,10 +102,10 @@ export async function drawableFlourKg(
 ): Promise<number | null> {
   if (!job.grainVariety || !job.packSizeGrams) return null
   if (job.productionMode === 'repack' || job.productionMode === 'outsourced') {
-    const raw = await RawMaterial.findOne({ orgId, varietyKey: job.grainVariety }).select('_id').lean()
-    if (!raw) return 0
-    const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: raw._id }).select('rawMaterialId delta').lean()
-    return computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))[String(raw._id)] ?? 0
+    const rawId = await resolveRawMaterialId(orgId, job.grainVariety)
+    if (!rawId) return 0
+    const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: rawId }).select('rawMaterialId delta').lean()
+    return computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))[rawId] ?? 0
   }
   const stock = await computeStock(orgId)
   return Math.max(0, stock[job.grainVariety]?.qcPassedOnHand ?? 0)
@@ -165,10 +166,10 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
     const perUnit = Number(job.packSizeGrams) / 1000
     let onHand = 0
     if (job.productionMode === 'repack' || job.productionMode === 'outsourced') {
-      const raw = await RawMaterial.findOne({ orgId, varietyKey: job.grainVariety }).select('_id').lean()
-      if (raw) {
-        const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: raw._id }).select('rawMaterialId delta').lean()
-        onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))[String(raw._id)] ?? 0
+      const rawId = await resolveRawMaterialId(orgId, job.grainVariety)
+      if (rawId) {
+        const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: rawId }).select('rawMaterialId delta').lean()
+        onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))[rawId] ?? 0
       }
     } else {
       // W2: in-house fill can only draw QC-passed intermediate flour, so the availability gate uses
@@ -254,19 +255,25 @@ export async function scanInventory(orgId: string): Promise<ItemStatus[]> {
   // Grain (kg) demanded per variety = Σ requiredGrainKg(job flour target, yield) over upcoming jobs.
   const cfgs = await ProductConfig.find({ orgId }).select('productKey yieldPct minStockKg').lean()
   const yieldByVariety = new Map(cfgs.map(c => [String(c.productKey), (c.yieldPct as number) ?? 0.92]))
-  const grainDemandByVariety: Record<string, number> = {}
+  // Attribute each upcoming job's grain demand to the RawMaterial its product actually draws from —
+  // resolved via ProductConfig.rawMaterialId, NOT by assuming varietyKey === grainVariety (which fails
+  // for products whose product key differs from their material's varietyKey, e.g. besan→chana-dal).
+  const rawIdByVariety = await rawMaterialIdByVariety(orgId, upcoming.map(j => j.grainVariety as string | undefined))
+  const grainDemandByRawId: Record<string, number> = {}
   for (const j of upcoming) {
     const v = j.grainVariety as string | undefined
     if (!v) continue
+    const rawId = rawIdByVariety.get(v)
+    if (!rawId) continue   // blend / unconfigured product — no single raw material to charge demand to
     const flourKg = requiredFlourKg(Number(j.targetUnits) || 0, Number(j.packSizeGrams) || 0)
-    grainDemandByVariety[v] = (grainDemandByVariety[v] ?? 0) + requiredGrainKg(flourKg, yieldByVariety.get(v) ?? 0.92)
+    grainDemandByRawId[rawId] = (grainDemandByRawId[rawId] ?? 0) + requiredGrainKg(flourKg, yieldByVariety.get(v) ?? 0.92)
   }
   for (const m of rawMats) {
     const onHand = rawOnHand[String(m._id)] ?? 0
     out.push({
       kind: 'raw', refId: String(m._id), name: m.name as string, onHand,
       reactiveShort: evaluateStatus(onHand, m.amberThreshold as number, m.redThreshold as number) !== 'ok',
-      projectedShort: (grainDemandByVariety[String(m.varietyKey)] ?? 0) > onHand,
+      projectedShort: (grainDemandByRawId[String(m._id)] ?? 0) > onHand,
     })
   }
 

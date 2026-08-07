@@ -7,6 +7,7 @@ import { startTask, completeTask, reopenTask, completeMergedRun, reopenMergedRun
 import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask, evaluateBlend } from '../services/availability'
+import { rawMaterialIdByVariety } from '../services/rawIdentity'
 import { recordCompletionVariance } from '../services/completionVariance'
 import { parseInspectionPhotos } from '../services/photos'
 import { specSubjectForTask, loadSpecs, evaluateReadings, isOverride } from '../services/qualitySpec'
@@ -44,18 +45,27 @@ const isMgr = (res: { locals: { roles?: string[] } }) => (res.locals.roles ?? []
 // Read-time join (not denormalized) so admin edits to a short label reflect immediately.
 export async function withSkuShortLabel(orgId: string, tasks: any[]): Promise<any[]> {
   const skus = [...new Set(tasks.map(t => t.jobId?.clientSku).filter(Boolean))]
-  if (!skus.length) return tasks.map(t => t.toObject())
-  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp')
+  const maps = skus.length
+    ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp')
+    : []
   const bySku = new Map<string, string>()
   const mrpBySku = new Map<string, number>()
   for (const m of maps) {
     const s = m.get('shortLabel'); if (s) bySku.set(m.get('clientSku'), s)
     const mr = m.get('mrp'); if (mr != null) mrpBySku.set(m.get('clientSku'), Number(mr)) // #13: pre-fill release MRP
   }
+  // Derived (not stored): the RawMaterial each job's product draws from, resolved via ProductConfig —
+  // so grain-lot pickers (GrainInspectionForm, IncomingRibbon) scope by the material's identity, not by
+  // the fragile varietyKey === grainVariety guess that breaks for products like besan→chana-dal.
+  const rawIdByVariety = await rawMaterialIdByVariety(orgId, tasks.map(t => t.jobId?.grainVariety))
   return tasks.map(t => {
     const o = t.toObject()
     if (o.jobId?.clientSku && bySku.has(o.jobId.clientSku)) o.jobId.skuShortLabel = bySku.get(o.jobId.clientSku)
     if (o.jobId?.clientSku && mrpBySku.has(o.jobId.clientSku)) o.jobId.skuMrp = mrpBySku.get(o.jobId.clientSku)
+    if (o.jobId?.grainVariety) {
+      const rid = rawIdByVariety.get(o.jobId.grainVariety)
+      if (rid) o.jobId.resolvedRawMaterialId = rid
+    }
     return o
   })
 }

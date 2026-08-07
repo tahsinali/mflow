@@ -8,6 +8,7 @@ import MaterialPO from '../models/MaterialPO'
 import GrainLot from '../models/GrainLot'
 import ProductionJob from '../models/ProductionJob'
 import SystemFlag from '../models/SystemFlag'
+import { rawMaterialIdByVariety } from './rawIdentity'
 
 // Materials Waste analytics: purchase-vs-consumption over a window, flagging three kinds of waste —
 // OVERBUY (bought far past the run-rate), OVER-CONSUME (used more than output implies), and STALE
@@ -296,17 +297,21 @@ export async function computeMaterialsWaste(
       const t = lot.receivedAt ? new Date(lot.receivedAt).getTime() : now.getTime()
       oldestLot.set(k, Math.min(oldestLot.get(k) ?? Infinity, t))
     }
-    // Map discrepancy flags → grain variety via their job, then → rawMaterial by varietyKey.
+    // Map discrepancy flags → grain variety via their job, then → the RawMaterial the product actually
+    // draws from (ProductConfig.rawMaterialId). Attributing by varietyKey === grainVariety mis-files the
+    // count onto no material for products whose key differs from their material's (e.g. besan→chana-dal).
     const jobIds = [...new Set((discFlags as any[]).map(f => f?.payload?.jobId).filter(Boolean).map(String))]
     const jobs = jobIds.length
       ? await ProductionJob.find({ _id: { $in: jobIds }, orgId }).select('grainVariety').lean()
       : []
     const varietyByJob = new Map<string, string>((jobs as any[]).map(j => [String(j._id), String(j.grainVariety ?? '')]))
-    const discByVariety = new Map<string, number>()
+    const rawIdByVariety = await rawMaterialIdByVariety(orgId, [...varietyByJob.values()])
+    const discByRawId = new Map<string, number>()
     for (const f of discFlags as any[]) {
       const jid = f?.payload?.jobId ? String(f.payload.jobId) : ''
       const v = varietyByJob.get(jid)
-      if (v) discByVariety.set(v, (discByVariety.get(v) ?? 0) + 1)
+      const rawId = v ? rawIdByVariety.get(v) : undefined
+      if (rawId) discByRawId.set(rawId, (discByRawId.get(rawId) ?? 0) + 1)
     }
     for (const m of mats as any[]) {
       const id = String(m._id)
@@ -317,7 +322,7 @@ export async function computeMaterialsWaste(
         onHand: folded.onHand.get(id) ?? 0, purchasedW: folded.purchasedW.get(id) ?? 0,
         consumedW: folded.consumedW.get(id) ?? 0, scrapW: folded.scrapW.get(id) ?? 0,
         onOrder: onOrderByMat.get(id) ?? 0, usageTracked: true,
-        grainDiscrepancies: discByVariety.get(String(m.varietyKey)) ?? 0,
+        grainDiscrepancies: discByRawId.get(id) ?? 0,
         oldestLotAgeDays: oldestT != null && isFinite(oldestT) ? Math.floor((now.getTime() - oldestT) / DAY) : null,
       })
     }

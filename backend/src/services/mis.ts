@@ -92,11 +92,22 @@ const grossUp = (yieldPct: number) => 1 + (1 - (yieldPct ?? 0.92))
 // `found` signals whether a RawMaterial doc exists for this variety at all — the caller uses it to
 // tell "legitimately ₹0-cost grain" (found:true) apart from "no cost master exists" (found:false),
 // so a missing RawMaterial doesn't silently masquerade as a real ₹0 raw cost. See CostGapFlag.
-async function latestGrainCost(orgId: string, varietyKey: string, cache: Map<string, { cost: number; found: boolean }>): Promise<{ cost: number; found: boolean }> {
-  if (cache.has(varietyKey)) return cache.get(varietyKey)!
+// Resolve the RawMaterial a product draws from — by its explicit `rawMaterialId` FK when known (the
+// authoritative link), else by a varietyKey match (legacy single-grain). A product's grainVariety is
+// NOT reliably its material's varietyKey (e.g. besan→chana-dal), so resolving cost by varietyKey alone
+// booked ₹0 raw cost + a spurious CostGapFlag for those products — understating COGS. `ref` carries
+// whichever key the caller has; rawMaterialId wins.
+async function latestGrainCost(
+  orgId: string, ref: { rawMaterialId?: string | null; varietyKey?: string | null },
+  cache: Map<string, { cost: number; found: boolean }>,
+): Promise<{ cost: number; found: boolean }> {
+  const cacheKey = ref.rawMaterialId ? `id:${ref.rawMaterialId}` : `vk:${ref.varietyKey ?? ''}`
+  if (cache.has(cacheKey)) return cache.get(cacheKey)!
   // varietyKey isn't unique (RawMaterialSchema only indexes it, no unique constraint) — tiebreak
   // deterministically so repeat calls can't pick a different doc than a prior/cached lookup.
-  const rm = await RawMaterial.findOne({ orgId, varietyKey }).sort({ _id: 1 }).select('_id unitCost').lean() as any
+  const rm = ref.rawMaterialId
+    ? await RawMaterial.findOne({ orgId, _id: ref.rawMaterialId }).select('_id unitCost').lean() as any
+    : await RawMaterial.findOne({ orgId, varietyKey: ref.varietyKey }).sort({ _id: 1 }).select('_id unitCost').lean() as any
   let cost = 0
   const found = !!rm
   if (rm) {
@@ -105,7 +116,7 @@ async function latestGrainCost(orgId: string, varietyKey: string, cache: Map<str
     cost = lot[0]?.unitCost ?? rm.unitCost ?? 0
   }
   const result = { cost, found }
-  cache.set(varietyKey, result)
+  cache.set(cacheKey, result)
   return result
 }
 
@@ -148,14 +159,17 @@ async function rawCostForKg(
       const rm = await getRawMaterialById(orgId, part.rawMaterialId, rmCache)
       if (!rm) { allFound = false; continue }
       const partCfg = await getConfigByVariety(orgId, rm.varietyKey, cfgCache)
-      const { cost, found } = await latestGrainCost(orgId, rm.varietyKey, costCache)
+      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: String(part.rawMaterialId) }, costCache)
       if (!found) allFound = false
       total += finishedKg * (part.fraction || 0) * grossUp(partCfg?.yieldPct) * cost
     }
     return { cost: total, found: allFound }
   }
   if (!variety) return { cost: 0, found: false }
-  const { cost, found } = await latestGrainCost(orgId, variety, costCache)
+  // Resolve the raw material via the config's explicit FK first (authoritative); varietyKey === variety
+  // is only a legacy fallback and is wrong for products whose key differs from their material's.
+  const { cost, found } = await latestGrainCost(
+    orgId, { rawMaterialId: cfg?.rawMaterialId ? String(cfg.rawMaterialId) : null, varietyKey: variety }, costCache)
   return { cost: finishedKg * grossUp(cfg?.yieldPct) * cost, found }
 }
 

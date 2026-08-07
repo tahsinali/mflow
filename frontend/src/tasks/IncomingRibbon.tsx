@@ -61,10 +61,16 @@ export default function IncomingRibbon({ task, onOpen, onQuickDone }: { task: Ta
     if (!isGrain) return
     let alive = true
     const variety = job?.grainVariety
+    // Scope by the product's actual RawMaterial (resolved server-side via ProductConfig) when known;
+    // else the legacy varietyKey === grainVariety match. A product's grainVariety is NOT its material's
+    // varietyKey for e.g. besan→chana-dal, so the varietyKey match alone would exclude the correct lot
+    // and the one-tap Quick-Pass would silently never appear.
+    const rawId = (job as any)?.resolvedRawMaterialId as string | undefined
     getLots('open')
       .then(r => {
-        // Only auto-fill from a lot of THIS job's grain variety (never a sugar/leaven lot).
-        const nonEmpty = (r.items ?? []).filter(l => l.status === 'open' && l.remaining > 0 && (!variety || l.varietyKey === variety))
+        // Only auto-fill from a lot of THIS job's grain (never a sugar/leaven lot).
+        const nonEmpty = (r.items ?? []).filter(l => l.status === 'open' && l.remaining > 0 &&
+          (rawId ? String(l.rawMaterialId) === rawId : (!variety || l.varietyKey === variety)))
         if (alive) setAutoLot(nonEmpty.length === 1 ? { lotId: nonEmpty[0].lotId, rawMaterialId: String(nonEmpty[0].rawMaterialId) } : null)
       })
       .catch(() => { if (alive) setAutoLot(null) })
