@@ -42,6 +42,8 @@ import { computeOnHand, categoriesForTask, evaluateStatus, expandBomDemand } fro
 import { computeOnHandByMaterial } from './rawStock'
 import { computeStock } from './stock'
 import { resolveRawMaterialId, rawMaterialIdByVariety } from './rawIdentity'
+import FinishedGoodsLot from '../models/FinishedGoodsLot'
+import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 
 export type Shortage = {
   kind: 'packing' | 'flour' | 'grain'
@@ -100,8 +102,12 @@ export async function drawableFlourKg(
   orgId: string,
   job: { grainVariety?: string | null; packSizeGrams?: number | null; productionMode?: string | null },
 ): Promise<number | null> {
-  if (!job.grainVariety || !job.packSizeGrams) return null
-  if (job.productionMode === 'repack' || job.productionMode === 'outsourced') {
+  if (!job.packSizeGrams) return null
+  // Outsourced stock is received finished goods (units), gated separately via whiteLabelFgOnHand — not
+  // a raw material or the flour pool. Returning null here means "no kg gate"; the FG gate handles it.
+  if (job.productionMode === 'outsourced') return null
+  if (!job.grainVariety) return null
+  if (job.productionMode === 'repack') {
     const rawId = await resolveRawMaterialId(orgId, job.grainVariety)
     if (!rawId) return 0
     const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: rawId }).select('rawMaterialId delta').lean()
@@ -125,6 +131,18 @@ export async function boughtInFlourOnHand(orgId: string, variety: string): Promi
   const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: raw._id }).select('rawMaterialId delta').lean()
   const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
   return Math.max(0, onHand[String(raw._id)] ?? 0)
+}
+
+// Received white-label finished-goods on hand (UNITS) for a SKU — an OUTSOURCED product is bought
+// already packed and its stock lives in FinishedGoodsLot (source 'white_label'), keyed by clientSku,
+// NOT as a raw material or the flour pool (see services/finishedGoods.ts). On-hand = Σ ledger delta
+// (received − dispatched), floored at 0. This is the pack/carton gate's input for outsourced jobs.
+export async function whiteLabelFgOnHand(orgId: string, clientSku: string): Promise<number> {
+  const lots = await FinishedGoodsLot.find({ orgId, source: 'white_label', clientSku }).select('_id').lean()
+  if (!lots.length) return 0
+  const ids = lots.map(l => l._id)
+  const rows = await FinishedGoodsLedger.find({ orgId, lotId: { $in: ids } }).select('delta').lean()
+  return Math.max(0, rows.reduce((s, r) => s + (Number(r.delta) || 0), 0))
 }
 
 // Live availability for one gated packing task: how many units can be made now (maxUnits), how many
@@ -162,10 +180,14 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
   // already drew, and re-adding the flour input would spuriously block the Pack card.
   const isFlourDrawStep = taskType === 'packer_fill_pouches' ||
     (taskType === 'packer_box_and_carton' && !(await Task.exists({ orgId, jobId: job._id as any, taskType: 'packer_fill_pouches' })))
-  if (isFlourDrawStep && job.grainVariety && job.packSizeGrams) {
+  if (isFlourDrawStep && job.productionMode === 'outsourced' && sku) {
+    // Outsourced = bought already packed; its stock is received white-label finished goods (units),
+    // keyed by clientSku — gate the carton step on that on-hand, not a raw material / the flour pool.
+    inputs.push({ kind: 'flour', refId: sku, name: 'received stock', perUnit: 1, onHand: await whiteLabelFgOnHand(orgId, sku) })
+  } else if (isFlourDrawStep && job.grainVariety && job.packSizeGrams) {
     const perUnit = Number(job.packSizeGrams) / 1000
     let onHand = 0
-    if (job.productionMode === 'repack' || job.productionMode === 'outsourced') {
+    if (job.productionMode === 'repack') {
       const rawId = await resolveRawMaterialId(orgId, job.grainVariety)
       if (rawId) {
         const deltas = await RawMaterialLedger.find({ orgId, rawMaterialId: rawId }).select('rawMaterialId delta').lean()

@@ -5,7 +5,11 @@
 // availability.drawableFlourKg + skuDetermination.ts note). Scoped to millstory-bangalore.
 //
 //   1. 6 Zomato-channel spice SKUs → their EXISTING shared variety (same physical bulk stock).
-//   2. Makhana (outsourced FG) + Ghee (repack) → NEW received-stock RawMaterial + ProductConfig, wired.
+//   2. Ghee (repack-from-bulk) → NEW received-stock RawMaterial + ProductConfig, wired.
+//
+// NOT makhana: makhana is `outsourced` (bought already packed), so its stock is received white-label
+// FINISHED GOODS (units, keyed by clientSku), not a raw material — its Box & Carton step is gated by
+// the whiteLabelFgOnHand path in availability.ts / packTally.ts, no variety wiring needed.
 //
 // Only affects FUTURE jobs (the mapping's grainVariety flows into jobs at creation). Reversible.
 // Run against prod:  MONGODB_DB=mflow npx ts-node src/migrate-repack-stock-wiring.ts
@@ -33,7 +37,6 @@ const ZOMATO_SPICES: { clientSku: string; grainVariety: string }[] = [
 // New received-stock products (no material today). Stock is a kg bucket; the per-unit draw comes from
 // each job's packSizeGrams, so no fixed pack size lives on the material.
 const NEW_PRODUCTS: { productKey: string; name: string; varietyKey: string; clientSku: string }[] = [
-  { productKey: 'makhana', name: 'Makhana', varietyKey: 'makhana', clientSku: 'SKU253824705' },
   { productKey: 'ghee', name: 'Ghee', varietyKey: 'ghee', clientSku: 'Ghee' },
 ]
 

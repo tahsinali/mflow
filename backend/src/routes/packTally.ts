@@ -8,7 +8,7 @@ import { consumptionDeltas, categoriesForTask, computeOnHand } from '../services
 import PackingMaterial from '../models/PackingMaterial'
 import Task from '../models/Task'
 import { reverseTallyMaterials } from '../services/reopenRelease'
-import { drawableFlourKg, boughtInFlourOnHand } from '../services/availability'
+import { drawableFlourKg, boughtInFlourOnHand, whiteLabelFgOnHand } from '../services/availability'
 
 const router = Router()
 
@@ -112,6 +112,23 @@ router.post('/', requireAuth, async (req, res) => {
     let usedBoughtIn = false
     if (isFlourDrawStep) {
       const productionMode = job.get('productionMode')
+      // Outsourced = bought already packed; stock is received white-label finished goods (units), keyed
+      // by clientSku. Cap cartoning at what's been received (received − dispatched), NOT a raw material
+      // or the flour pool. drawableFlourKg returns null for outsourced, so the kg gate below is skipped.
+      if (productionMode === 'outsourced') {
+        const sku = job.get('clientSku') as string | undefined
+        if (sku) {
+          const fgUnits = await whiteLabelFgOnHand(res.locals.orgId, sku)
+          const priorRows = await PackTally.find({ orgId: res.locals.orgId, jobId: job._id, taskType: fields.taskType }).select('count').lean()
+          const doneSoFar = priorRows.reduce((s, r) => s + (Number(r.count) || 0), 0)
+          if (doneSoFar + fields.count > fgUnits + 1e-6) {
+            return res.status(409).json({
+              error: 'insufficient_finished_goods', availableUnits: fgUnits,
+              done: doneSoFar, want: fields.count, maxUnits: Math.max(0, Math.floor(fgUnits - doneSoFar)),
+            })
+          }
+        }
+      }
       const isInHouse = productionMode !== 'repack' && productionMode !== 'outsourced'
       const variety = job.get('grainVariety') as string | undefined
       // `available` is the primary pool: milled QC-passed flour for in-house, or the variety's raw
