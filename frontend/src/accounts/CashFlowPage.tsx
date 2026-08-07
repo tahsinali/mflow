@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   fetchCashflow, fetchReceivables, fetchPayables, settleEntry, unsettleEntry, setOpeningBalance,
-  type Cashflow, type AccountEntryRow,
+  type Cashflow, type CashflowWeek, type AccountEntryRow,
 } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
@@ -38,17 +38,12 @@ const weekLabel = (iso: string) => {
   return `Week of ${d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}`
 }
 
-// ── Date-window boundaries for the receivables/payables filters (local time). ─────────────────────
-function windows() {
-  const now = new Date()
-  const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0)
-  const startOfWeek = new Date(startOfToday); startOfWeek.setDate(startOfToday.getDate() - ((startOfToday.getDay() + 6) % 7))
-  const startOfNextWeek = new Date(startOfWeek); startOfNextWeek.setDate(startOfWeek.getDate() + 7)
-  const eightWeeksEnd = new Date(startOfToday); eightWeeksEnd.setDate(startOfToday.getDate() + 56); eightWeeksEnd.setHours(23, 59, 59, 999)
-  return { startOfToday, startOfNextWeek, eightWeeksEnd }
-}
+const startOfTodayLocal = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d }
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
-type DateFilter = 'all' | 'overdue' | 'week' | 'eightweeks' | 'custom'
+// Date filter value: 'all' | 'overdue' | 'custom', or a specific week bucket's start (the ISO
+// weekStart from the summary timeline — so the dropdown options mirror that table row-for-row).
+type DateFilter = string
 
 // A rendered list row: either one ledger entry, or several dispatch receivables consolidated under one
 // external invoice number. `children` holds the underlying entries (one for a single row).
@@ -241,7 +236,7 @@ export default function CashFlowPage() {
 
       <Lists
         tab={tab} switchTab={switchTab}
-        receivables={receivables} payables={payables}
+        receivables={receivables} payables={payables} weeks={cf?.weeks ?? []}
         dateFilter={dateFilter} setDateFilter={setDateFilter}
         customFrom={customFrom} setCustomFrom={setCustomFrom}
         customTo={customTo} setCustomTo={setCustomTo}
@@ -266,7 +261,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone: 'gre
 // ── Filterable receivables/payables lists ─────────────────────────────────────────────────────────
 interface ListsProps {
   tab: 'receivable' | 'payable'; switchTab: (t: 'receivable' | 'payable') => void
-  receivables: AccountEntryRow[]; payables: AccountEntryRow[]
+  receivables: AccountEntryRow[]; payables: AccountEntryRow[]; weeks: CashflowWeek[]
   dateFilter: DateFilter; setDateFilter: (d: DateFilter) => void
   customFrom: string; setCustomFrom: (s: string) => void
   customTo: string; setCustomTo: (s: string) => void
@@ -276,17 +271,11 @@ interface ListsProps {
   reload: () => Promise<void>
 }
 
-const DATE_CHIPS: { key: DateFilter; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'overdue', label: 'Overdue' },
-  { key: 'week', label: 'This week' },
-  { key: 'eightweeks', label: 'Up to 8 weeks' },
-  { key: 'custom', label: 'Custom range' },
-]
-
 function Lists(p: ListsProps) {
-  const { tab, receivables, payables, dateFilter, party } = p
-  const { startOfToday, startOfNextWeek, eightWeeksEnd } = windows()
+  const { tab, receivables, payables, weeks, dateFilter, party } = p
+  const startOfToday = startOfTodayLocal()
+  // Week options mirror the summary timeline row-for-row (weekLabel gives 'This week' / 'Week of …').
+  const weekOptions = weeks.map(w => ({ value: w.weekStart, label: weekLabel(w.weekStart) }))
 
   const allRows = useMemo(
     () => buildRows(tab === 'receivable' ? receivables : payables, tab, startOfToday),
@@ -302,14 +291,19 @@ function Lists(p: ListsProps) {
   const inDateWindow = (r: DisplayRow): boolean => {
     if (dateFilter === 'all') return true
     if (dateFilter === 'overdue') return r.overdue
-    if (!r.dueDate) return false
+    if (dateFilter === 'custom') {
+      if (!r.dueDate) return false
+      const t = new Date(r.dueDate).getTime()
+      const from = p.customFrom ? new Date(p.customFrom + 'T00:00:00').getTime() : -Infinity
+      const to = p.customTo ? new Date(p.customTo + 'T23:59:59').getTime() : Infinity
+      return t >= from && t <= to
+    }
+    // A specific week bucket: dateFilter is that week's start ISO. Already-overdue rows belong to the
+    // Overdue option only (keeps 'This week' = upcoming-this-week, disjoint from Overdue).
+    if (!r.dueDate || r.overdue) return false
     const t = new Date(r.dueDate).getTime()
-    if (dateFilter === 'week') return t >= startOfToday.getTime() && t < startOfNextWeek.getTime()
-    if (dateFilter === 'eightweeks') return t >= startOfToday.getTime() && t <= eightWeeksEnd.getTime()
-    // custom — inclusive of both ends (whole days)
-    const from = p.customFrom ? new Date(p.customFrom + 'T00:00:00').getTime() : -Infinity
-    const to = p.customTo ? new Date(p.customTo + 'T23:59:59').getTime() : Infinity
-    return t >= from && t <= to
+    const ws = new Date(dateFilter).getTime()
+    return t >= ws && t < ws + WEEK_MS
   }
 
   const rows = useMemo(() => {
@@ -359,29 +353,29 @@ function Lists(p: ListsProps) {
 
       {/* Filters */}
       <div className="px-4 py-3 border-b border-gray-100 space-y-2">
-        <div className="flex flex-wrap gap-1.5">
-          {DATE_CHIPS.map(c => (
-            <button key={c.key} onClick={() => p.setDateFilter(c.key)}
-              className={`px-3 py-1 rounded-full text-xs font-medium border ${dateFilter === c.key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'}`}>
-              {c.label}</button>
-          ))}
-        </div>
         <div className="flex flex-wrap items-center gap-2">
-          {dateFilter === 'custom' && (
-            <div className="flex items-center gap-1.5 text-xs text-gray-500">
-              <input type="date" value={p.customFrom} onChange={e => p.setCustomFrom(e.target.value)}
-                className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
-              <span>to</span>
-              <input type="date" value={p.customTo} onChange={e => p.setCustomTo(e.target.value)}
-                className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
-            </div>
-          )}
+          <select value={dateFilter} onChange={e => p.setDateFilter(e.target.value)}
+            className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700">
+            <option value="all">All dates</option>
+            <option value="overdue">Overdue</option>
+            {weekOptions.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
+            <option value="custom">Custom range…</option>
+          </select>
           <select value={party} onChange={e => p.setParty(e.target.value)}
-            className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700 max-w-[60%]">
+            className="border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700 max-w-[50%]">
             <option value="">All {partyLabel}s</option>
             {parties.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
         </div>
+        {dateFilter === 'custom' && (
+          <div className="flex items-center gap-1.5 text-xs text-gray-500">
+            <input type="date" value={p.customFrom} onChange={e => p.setCustomFrom(e.target.value)}
+              className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
+            <span>to</span>
+            <input type="date" value={p.customTo} onChange={e => p.setCustomTo(e.target.value)}
+              className="border border-gray-200 rounded-lg px-2 py-1 text-xs" />
+          </div>
+        )}
       </div>
 
       <div className="divide-y divide-gray-100">
