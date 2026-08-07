@@ -10,10 +10,13 @@ import { makeRawMaterial, makeJob } from './test/http'
 const ORG = 'org-repack-gate'
 beforeAll(async () => { await connectDB() })
 
+// A repack product resolves its material EXCLUSIVELY via ProductConfig.rawMaterialId (no varietyKey
+// fallback), so every fixture wires the config the same way real data does — productKey → raw._id.
 async function rawWithStock(varietyKey: string, qty: number) {
   const raw = await makeRawMaterial(ORG, { varietyKey, category: 'other' })
   await GrainLot.create({ orgId: ORG, rawMaterialId: raw._id, lotId: `L-${varietyKey}`, qtyReceived: qty, receivedBy: 'seed' })
   await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: raw._id, lotId: `L-${varietyKey}`, delta: qty, reason: 'receipt', createdBy: 'seed' })
+  await ProductConfig.create({ orgId: ORG, productKey: varietyKey, rawMaterialId: raw._id, updatedBy: 'seed' })
   return raw
 }
 
@@ -27,7 +30,8 @@ describe('evaluateTask — repack fill gates on raw stock, not intermediate flou
   })
 
   it('is short when the raw material has no stock', async () => {
-    await makeRawMaterial(ORG, { varietyKey: 'jeera', category: 'other' })
+    const raw = await makeRawMaterial(ORG, { varietyKey: 'jeera', category: 'other' })
+    await ProductConfig.create({ orgId: ORG, productKey: 'jeera', rawMaterialId: raw._id, updatedBy: 'seed' })
     const job = await makeJob(ORG, { productionMode: 'repack', grainVariety: 'jeera', targetUnits: 100, packSizeGrams: 500 })
     const a = await evaluateTask(ORG, { _id: job._id, clientSku: null, targetUnits: 100, grainVariety: 'jeera', packSizeGrams: 500, productionMode: 'repack' }, 'packer_fill_pouches')
     expect(a.shortages.length).toBeGreaterThan(0)

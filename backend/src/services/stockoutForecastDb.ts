@@ -89,7 +89,7 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
           productType: cfg.productType as RecipeConfig['productType'],
           yieldPct: cfg.yieldPct ?? 0.92,
           rawMaterialId: cfg.rawMaterialId ? String(cfg.rawMaterialId) : null,
-          grainRecipe: (cfg.grainRecipe ?? []).map((g: { rawMaterialId: unknown; fraction: number }) => ({
+          milledRecipe: (cfg.milledRecipe ?? []).map((g: { rawMaterialId: unknown; fraction: number }) => ({
             rawMaterialId: String(g.rawMaterialId), fraction: g.fraction,
           })),
           blendRecipe: (cfg.blendRecipe ?? []).map((b: { kind: string; ref: string; fraction: number }) => ({

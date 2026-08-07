@@ -3,14 +3,14 @@ import assert from 'assert'
 import { resolveRecipe, type RecipeConfig } from './services/stockoutForecast'
 
 test('milled single-grain via rawMaterialId → one grain component, yield applied', () => {
-  const cfg: RecipeConfig = { productType: 'milled', yieldPct: 0.9, rawMaterialId: 'rawWheat', grainRecipe: [], blendRecipe: [] }
+  const cfg: RecipeConfig = { productType: 'milled', yieldPct: 0.9, rawMaterialId: 'rawWheat', milledRecipe: [], blendRecipe: [] }
   const out = resolveRecipe(cfg, {})
   assert.deepEqual(out, [{ inputId: 'rawWheat', category: 'grain', fraction: 1, appliesYield: true, yieldPct: 0.9 }])
 })
 
 test('blend splits grain (by variety), repack, additive; grain applies yield, others do not', () => {
   const cfg: RecipeConfig = {
-    productType: 'blend', yieldPct: 0.85, rawMaterialId: null, grainRecipe: [],
+    productType: 'blend', yieldPct: 0.85, rawMaterialId: null, milledRecipe: [],
     blendRecipe: [
       { kind: 'grain', ref: 'ragi', fraction: 0.6 },
       { kind: 'repack', ref: 'rawSpice', fraction: 0.3 },
@@ -26,7 +26,7 @@ test('blend splits grain (by variety), repack, additive; grain applies yield, ot
 })
 
 test('unmapped grain variety is omitted', () => {
-  const cfg: RecipeConfig = { productType: 'blend', yieldPct: 0.9, rawMaterialId: null, grainRecipe: [],
+  const cfg: RecipeConfig = { productType: 'blend', yieldPct: 0.9, rawMaterialId: null, milledRecipe: [],
     blendRecipe: [{ kind: 'grain', ref: 'unknownVariety', fraction: 1 }] }
   assert.deepEqual(resolveRecipe(cfg, {}), [])
 })

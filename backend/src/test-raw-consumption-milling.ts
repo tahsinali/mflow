@@ -157,7 +157,7 @@ test('blend: splits milled total across declared lots by recipe fraction', async
   const job = await seedJob(orgId, 'multigrain', 100, [
     { lotId: 'GRN-W-1', rawMaterialId: String(a) }, { lotId: 'GRN-R-1', rawMaterialId: String(b) }])
   await ProductConfig.create({ orgId, productKey: 'multigrain', kgPerDrum: 70, updatedBy: 'qa',
-    grainRecipe: [{ rawMaterialId: a, fraction: 0.6 }, { rawMaterialId: b, fraction: 0.4 }] })
+    milledRecipe: [{ rawMaterialId: a, fraction: 0.6 }, { rawMaterialId: b, fraction: 0.4 }] })
 
   await consumeInHouseMilling(orgId, String(job._id), 'qa')
 
@@ -318,7 +318,7 @@ test('blend: a declared lot whose material is not in the recipe is flagged and n
     { lotId: 'GRN-O', rawMaterialId: String(c) },   // off-recipe
   ])
   await ProductConfig.create({ orgId, productKey: 'multigrain', kgPerDrum: 70, updatedBy: 'qa',
-    grainRecipe: [{ rawMaterialId: a, fraction: 0.6 }, { rawMaterialId: b, fraction: 0.4 }] })
+    milledRecipe: [{ rawMaterialId: a, fraction: 0.6 }, { rawMaterialId: b, fraction: 0.4 }] })
 
   await consumeInHouseMilling(orgId, String(job._id), 'qa')
 

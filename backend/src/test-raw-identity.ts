@@ -20,11 +20,15 @@ describe('rawMaterialIdByVariety — authoritative product→raw resolution', ()
     expect(await resolveRawMaterialId(ORG, 'besan')).toBe(String(raw._id))
   })
 
-  it('falls back to a varietyKey match for a legacy config with no rawMaterialId', async () => {
+  it('resolves to null (no varietyKey fallback) for a config missing rawMaterialId', async () => {
+    // A single-grain config that never had rawMaterialId set must NOT silently guess a material by
+    // varietyKey === productKey — that guess is what mis-scoped besan. Unresolved = null = loud failure
+    // at the caller (gate blocks / picker offers nothing), signalling a config to fix.
     const ORG = 'org-rawid-2'
-    const raw = await makeRawMaterial(ORG, { name: 'Ragi', varietyKey: 'ragi', category: 'grain' })
+    await makeRawMaterial(ORG, { name: 'Ragi', varietyKey: 'ragi', category: 'grain' })
     await ProductConfig.create({ orgId: ORG, productKey: 'ragi', updatedBy: 'seed' })   // no rawMaterialId
-    expect(await resolveRawMaterialId(ORG, 'ragi')).toBe(String(raw._id))
+    expect(await resolveRawMaterialId(ORG, 'ragi')).toBeNull()
+    expect((await rawMaterialIdByVariety(ORG, ['ragi'])).has('ragi')).toBe(false)
   })
 })
 

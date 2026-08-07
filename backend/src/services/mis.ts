@@ -130,7 +130,7 @@ async function getConfigByVariety(orgId: string, variety: string | undefined, cf
   return cfg
 }
 
-// Cached RawMaterial lookup by _id (used for grainRecipe parts — keyed on the id, not varietyKey).
+// Cached RawMaterial lookup by _id (used for milledRecipe parts — keyed on the id, not varietyKey).
 async function getRawMaterialById(orgId: string, rawMaterialId: any, rmCache: Map<string, any>): Promise<any> {
   const key = String(rawMaterialId)
   if (rmCache.has(key)) return rmCache.get(key)
@@ -140,10 +140,10 @@ async function getRawMaterialById(orgId: string, rawMaterialId: any, rmCache: Ma
 }
 
 // raw-material ₹ for `finishedKg` of a job's product (milled single-grain, or multi-grain milled via
-// ProductConfig.grainRecipe fractions — ProductionJob itself carries no productType/grainRecipe,
+// ProductConfig.milledRecipe fractions — ProductionJob itself carries no productType/milledRecipe,
 // only `grainVariety`, which is the FK into ProductConfig.productKey). Assembly-blend products
 // (productType:'blend') are filtered out by the caller before this is invoked — see BlendFlag.
-// Returns both the ₹ cost and whether a real cost master (RawMaterial, and for grainRecipe products
+// Returns both the ₹ cost and whether a real cost master (RawMaterial, and for milledRecipe products
 // every recipe part's RawMaterial) was actually found — see CostGapFlag / latestGrainCost.
 async function rawCostForKg(
   orgId: string, job: any, cfg: any,
@@ -151,7 +151,7 @@ async function rawCostForKg(
   finishedKg: number,
 ): Promise<{ cost: number; found: boolean }> {
   const variety = job?.grainVariety
-  const recipe = cfg?.grainRecipe as { rawMaterialId: any; fraction: number }[] | undefined
+  const recipe = cfg?.milledRecipe as { rawMaterialId: any; fraction: number }[] | undefined
   if (recipe && recipe.length) {
     let total = 0
     let allFound = true
@@ -204,7 +204,7 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
   const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
   const jobIds = new Set<string>()
   challans.forEach(c => c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId))))
-  // ProductionJob carries only `grainVariety` — productType/grainRecipe/blendRecipe live on
+  // ProductionJob carries only `grainVariety` — productType/milledRecipe/blendRecipe live on
   // ProductConfig (keyed by productKey === grainVariety), fetched below via getConfigByVariety.
   const jobs = await ProductionJob.find({ orgId, _id: { $in: [...jobIds].map(id => new mongoose.Types.ObjectId(id)) } })
     .select('grainVariety').lean() as any[]
@@ -237,7 +237,7 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
       const units = l.dispatchedUnits || 0
       const job = jobById.get(String(l.jobId))
       const cfg = await getConfigByVariety(orgId, job?.grainVariety, cfgCache)
-      const isAssemblyBlend = cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.grainRecipe?.length)
+      const isAssemblyBlend = cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length)
       if (isAssemblyBlend) {
         const key = `${c.clientGstin || '__untagged__'}::${l.clientSku}`
         const existing = blendFlagByKey.get(key)

@@ -41,7 +41,7 @@ function restoreLotRows(prior: Record<string, unknown>): LotRow[] {
   return rows.length > 0 ? rows : [{ id: uuid(), lotId: '' }]
 }
 
-// Blend (grainRecipe) → one row per ingredient, in recipe order. Restore a prior declaration if there is
+// Blend (milledRecipe) → one row per ingredient, in recipe order. Restore a prior declaration if there is
 // one (keyed by rawMaterialId, keeping every prior lot of that grain); otherwise pre-select the FIFO lot
 // for that grain, or leave the row OPEN (empty) when no lot is in stock — so the QM still sees the grain.
 function buildBlendRows(
@@ -115,14 +115,14 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
     // Load open lots (always), plus — so a blend can seed its ingredient rows — the product's grain
     // recipe and raw-material names. Config 404s / stock 403s are non-fatal (fall back to freeform).
     const cfgP = jobVariety
-      ? apiGet<{ grainRecipe?: RecipeItem[]; rawMaterialId?: string }>(`/product-config/${encodeURIComponent(jobVariety)}`).catch(() => null)
+      ? apiGet<{ milledRecipe?: RecipeItem[]; rawMaterialId?: string }>(`/product-config/${encodeURIComponent(jobVariety)}`).catch(() => null)
       : Promise.resolve(null)
     const rawP = getRawStock().then(r => r.items).catch(() => [] as { _id: string; name: string }[])
     Promise.all([getLots('open'), cfgP, rawP])
       .then(([lotsRes, cfg, rawItems]) => {
         setOpenLots(lotsRes.items); setLotsStatus('ok')
         if (cfg?.rawMaterialId) setConfigRawId(String(cfg.rawMaterialId))
-        const recipe = (cfg?.grainRecipe ?? []).filter(r => r?.rawMaterialId)
+        const recipe = (cfg?.milledRecipe ?? []).filter(r => r?.rawMaterialId)
         if (recipe.length > 0) {
           const names = new Map(rawItems.map(i => [String(i._id), i.name]))
           setLotRows(buildBlendRows(recipe, lotsRes.items, names, prior))
@@ -171,12 +171,15 @@ export default function GrainInspectionForm({ task, onSubmit, loading }: TaskFor
   // declares intermediate lots — so it stays unrestricted.
   const grainOnly = task.taskType !== 'qm_incoming_goods_check'
   const candidateLots = grainOnly ? openLots.filter(l => l.category === 'grain') : openLots
-  // Scope by the product's actual RawMaterial id when we know it (authoritative); else the legacy
-  // varietyKey === grainVariety match. Empty → fall back to all candidates so we never hard-block.
-  const varietyLots = resolvedRawId
+  // Scope strictly by the product's actual RawMaterial id (resolved via ProductConfig). NO varietyKey
+  // fallback — a product's grainVariety is NOT its material's varietyKey (besan→chana-dal), so guessing
+  // by varietyKey silently mis-scopes. When the material IS resolved we scope to it exactly, even if that
+  // leaves the list empty (the worker declares/adds the correct lot; we never widen to let a wrong grain
+  // through). Only when unresolved — blends carry per-ingredient materials, and qm_incoming_goods_check is
+  // deliberately unrestricted — do we show all candidate lots.
+  const scopedLots = resolvedRawId
     ? candidateLots.filter(l => String(l.rawMaterialId) === resolvedRawId)
-    : jobVariety ? candidateLots.filter(l => l.varietyKey === jobVariety) : []
-  const scopedLots = varietyLots.length ? varietyLots : candidateLots
+    : candidateLots
   // FIFO for freeform (single-grain) rows: open lots oldest-receipt-first, exhausted (remaining<=0) hidden.
   const fifoLots = [...scopedLots].filter(l => l.remaining > 0).sort(fifoSort)
   // Options for a given row: an ingredient-bound row lists only that grain's open lots; a freeform row

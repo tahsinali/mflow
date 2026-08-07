@@ -85,7 +85,7 @@ test('assembly-blend lines are excluded from the waterfall and surfaced as flags
     lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 500, gstRate: 0.05, unitSellPrice: 60 }],
   })
 
-  // Assembly-blend product (pancake mix) on a separate channel — no grainRecipe, has blendRecipe.
+  // Assembly-blend product (pancake mix) on a separate channel — no milledRecipe, has blendRecipe.
   const blendSku = 'PANCAKE-MIX-1KG'
   await ProductConfig.create({ orgId, productKey: 'pancake_mix', productType: 'blend',
     blendRecipe: [{ kind: 'intermediate', ref: 'sharbati', fraction: 0.8 }, { kind: 'additive', ref: 'sugar', fraction: 0.2 }],
@@ -110,7 +110,7 @@ test('assembly-blend lines are excluded from the waterfall and surfaced as flags
   expect(rep.company.cm1).toBe(g1.cm1)
 })
 
-test('multi-grain milled (grainRecipe) COGS sums fraction-weighted grain costs', async () => {
+test('multi-grain milled (milledRecipe) COGS sums fraction-weighted grain costs', async () => {
   const wheat = await RawMaterial.create({ orgId, varietyKey: 'wheat', name: 'wheat', unitCost: 30, createdBy: 'u' })
   await GrainLot.create({ orgId, rawMaterialId: wheat._id, unitCost: 30, receivedAt: new Date('2026-08-01'), qtyReceived: 1000, lotId: 'GL-W', receivedBy: 'u' })
   await ProductConfig.create({ orgId, productKey: 'wheat', yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
@@ -121,7 +121,7 @@ test('multi-grain milled (grainRecipe) COGS sums fraction-weighted grain costs',
 
   const sku = 'MULTIGRAIN-1KG'
   await ProductConfig.create({ orgId, productKey: 'multigrain', productType: 'milled',
-    grainRecipe: [{ rawMaterialId: wheat._id, fraction: 0.6 }, { rawMaterialId: ragi._id, fraction: 0.4 }],
+    milledRecipe: [{ rawMaterialId: wheat._id, fraction: 0.6 }, { rawMaterialId: ragi._id, fraction: 0.4 }],
     updatedBy: 'u' })
   const pm = await PackingMaterial.create({ orgId, productSku: sku, unitCost: 3, size: '1kg', category: 'blank_pouch', name: `${sku} pouch`, tracking: 'manual', createdBy: 'u' })
   await MaterialBom.create({ orgId, productSku: sku, lines: [{ materialId: pm._id, qty: 1 }], updatedBy: 'u' })

@@ -18,7 +18,7 @@ interface Cfg {
   machineFilled?: boolean
   needsReview?: boolean
   rawMaterialId?: string
-  grainRecipe?: { rawMaterialId: string; fraction: number }[]
+  milledRecipe?: { rawMaterialId: string; fraction: number }[]
   productType?: 'milled' | 'blend'
   blendRecipe?: BlendRecipeRow[]
 }
@@ -44,9 +44,9 @@ function initEditor(cfg: Cfg): MappingEditor {
   let singleId = ''
   let blendRows: BlendRow[] = [{ id: nextRowId(), rawMaterialId: '', fraction: '' }]
 
-  if (cfg.grainRecipe && cfg.grainRecipe.length > 0) {
+  if (cfg.milledRecipe && cfg.milledRecipe.length > 0) {
     mode = 'blend'
-    blendRows = cfg.grainRecipe.map(r => ({ id: nextRowId(), rawMaterialId: r.rawMaterialId, fraction: r.fraction }))
+    blendRows = cfg.milledRecipe.map(r => ({ id: nextRowId(), rawMaterialId: r.rawMaterialId, fraction: r.fraction }))
   } else if (cfg.rawMaterialId) {
     mode = 'single'
     singleId = cfg.rawMaterialId
@@ -176,7 +176,7 @@ export default function ProductConfigPage() {
         }
         const hasEmpty = ed.blendRows.some(r => !r.rawMaterialId || r.fraction === '' || Number(r.fraction) <= 0)
         if (hasEmpty) { updateEditor(ed.productKey, { saving: false, error: 'All blend rows need a material and fraction > 0.' }); return }
-        body = { grainRecipe: ed.blendRows.map(r => ({ rawMaterialId: r.rawMaterialId, fraction: Number(r.fraction) })) }
+        body = { milledRecipe: ed.blendRows.map(r => ({ rawMaterialId: r.rawMaterialId, fraction: Number(r.fraction) })) }
       }
       // mode === 'none' → empty body clears both
       await apiPost(`/product-config/${ed.productKey}/raw-mapping`, body)
@@ -233,12 +233,12 @@ export default function ProductConfigPage() {
   // A blend "Grain" component is MILLED TO ORDER, so its ref must be a millable flour PRODUCT
   // (productKey) — that's what provisionMilling spawns a milling job for and what the flour pool is
   // keyed by. So the picker offers milled, config-backed products (single-grain via a grain-category
-  // rawMaterialId, or multi-grain via grainRecipe), NOT raw grains by varietyKey — the latter saved a
+  // rawMaterialId, or multi-grain via milledRecipe), NOT raw grains by varietyKey — the latter saved a
   // key the milling engine can't resolve for products whose key differs from the grain's varietyKey.
   const grainMatIds = new Set(rawMaterials.filter(m => m.category === 'grain').map(m => m._id))
   const milledFlourOptions = configs.filter(cfg =>
     cfg.productType !== 'blend' &&
-    ((cfg.grainRecipe && cfg.grainRecipe.length > 0) || (!!cfg.rawMaterialId && grainMatIds.has(cfg.rawMaterialId))),
+    ((cfg.milledRecipe && cfg.milledRecipe.length > 0) || (!!cfg.rawMaterialId && grainMatIds.has(cfg.rawMaterialId))),
   )
 
   return (
@@ -462,14 +462,14 @@ export default function ProductConfigPage() {
               {/* Raw material mapping summary + unmatched warning (milled only; hidden while converting to Assembled) */}
               {!isBlend && !isRecipeExpanded && (
               <div className="mt-1 flex items-center gap-2 flex-wrap">
-                {c.rawMaterialId && !c.grainRecipe?.length && (
+                {c.rawMaterialId && !c.milledRecipe?.length && (
                   <span className="text-xs text-gray-500">
                     Raw: {rawMaterials.find(m => m._id === c.rawMaterialId)?.name ?? c.rawMaterialId}
                   </span>
                 )}
-                {c.grainRecipe && c.grainRecipe.length > 0 && (
+                {c.milledRecipe && c.milledRecipe.length > 0 && (
                   <span className="text-xs text-gray-500">
-                    Blend: {c.grainRecipe.map(r => {
+                    Blend: {c.milledRecipe.map(r => {
                       const mat = rawMaterials.find(m => m._id === r.rawMaterialId)
                       return `${mat?.name ?? r.rawMaterialId} (${(r.fraction * 100).toFixed(0)}%)`
                     }).join(', ')}

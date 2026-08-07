@@ -287,7 +287,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
     const [ledger, lots, cfgs, pos] = await Promise.all([
       RawMaterialLedger.countDocuments({ orgId, rawMaterialId: id }),
       GrainLot.countDocuments({ orgId, rawMaterialId: id }),
-      ProductConfig.countDocuments({ orgId, $or: [{ rawMaterialId: id }, { 'grainRecipe.rawMaterialId': id }] }),
+      ProductConfig.countDocuments({ orgId, $or: [{ rawMaterialId: id }, { 'milledRecipe.rawMaterialId': id }, { 'blendRecipe.ref': String(id) }] }),
       MaterialPO.countDocuments({ orgId, 'lines.materialId': id }),
     ])
     if (ledger + lots + cfgs + pos === 0) {

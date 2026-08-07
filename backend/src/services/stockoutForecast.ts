@@ -104,15 +104,15 @@ export interface RecipeConfig {
   productType: 'milled' | 'blend'
   yieldPct: number
   rawMaterialId?: string | null
-  grainRecipe: { rawMaterialId: string; fraction: number }[]
+  milledRecipe: { rawMaterialId: string; fraction: number }[]
   blendRecipe: { kind: 'intermediate' | 'grain' | 'repack' | 'additive'; ref: string; fraction: number }[]
 }
 
 export function resolveRecipe(cfg: RecipeConfig, rawIdByVariety: Record<string, string>): ResolvedComponent[] {
   const y = cfg.yieldPct
   if (cfg.productType === 'milled') {
-    if (cfg.grainRecipe.length > 0) {
-      return cfg.grainRecipe.map((g) => ({
+    if (cfg.milledRecipe.length > 0) {
+      return cfg.milledRecipe.map((g) => ({
         inputId: g.rawMaterialId, category: 'grain' as const, fraction: g.fraction, appliesYield: true, yieldPct: y,
       }))
     }

@@ -21,14 +21,14 @@ router.get('/', requireAuth, async (_req, res) => {
 // ⚠️ Literal single-segment routes like GET /unmatched MUST be declared BEFORE '/:productKey' to
 // avoid being matched as productKey="unmatched". Same pattern as the shadowing bug in millRuns.ts.
 
-// Compute unmatchedVarieties: productKeys with no grainRecipe, no rawMaterialId, and no RawMaterial
+// Compute unmatchedVarieties: productKeys with no milledRecipe, no rawMaterialId, and no RawMaterial
 // whose varietyKey === productKey. Separate endpoint to avoid breaking bare-array list callers.
 router.get('/unmatched', requireAuth, async (_req, res) => {
   const configs = await ProductConfig.find({ orgId: res.locals.orgId }).sort({ productKey: 1 })
   const materials = await RawMaterial.find({ orgId: res.locals.orgId, active: true }).select('varietyKey').lean()
   const varietyKeys = new Set(materials.map(m => m.varietyKey))
   const unmatchedVarieties = configs
-    .filter(c => !c.grainRecipe?.length && !c.rawMaterialId && !varietyKeys.has(c.productKey))
+    .filter(c => !c.milledRecipe?.length && !c.rawMaterialId && !varietyKeys.has(c.productKey))
     .map(c => c.productKey)
   res.json({ unmatchedVarieties })
 })
@@ -91,7 +91,7 @@ router.post('/:productKey', requireAuth, async (req, res) => {
 })
 
 // Save raw-material mapping for a product (plant/ops manager only).
-// Body is exactly one of: { rawMaterialId } (1:1), { grainRecipe: [{rawMaterialId, fraction}] } (blend),
+// Body is exactly one of: { rawMaterialId } (1:1), { milledRecipe: [{rawMaterialId, fraction}] } (blend),
 // or {} / { clear: true } to unset both. Setting one clears the other.
 router.post('/:productKey/raw-mapping', requireAuth, async (req, res) => {
   if (!KG_DRUM_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
@@ -100,9 +100,9 @@ router.post('/:productKey/raw-mapping', requireAuth, async (req, res) => {
   try {
     let update: Record<string, unknown>
 
-    if (body.grainRecipe !== undefined) {
+    if (body.milledRecipe !== undefined) {
       // Blend mode: validate each entry then check sum
-      const raw: unknown = body.grainRecipe
+      const raw: unknown = body.milledRecipe
       if (!Array.isArray(raw) || raw.length === 0) return res.status(400).json({ error: 'invalid_value' })
       const recipe: { rawMaterialId: mongoose.Types.ObjectId; fraction: number }[] = []
       for (const entry of raw) {
@@ -114,15 +114,17 @@ router.post('/:productKey/raw-mapping', requireAuth, async (req, res) => {
       }
       const sum = recipe.reduce((acc, r) => acc + r.fraction, 0)
       if (Math.abs(sum - 1) > 0.01) return res.status(400).json({ error: 'invalid_value' })
-      update = { $set: { grainRecipe: recipe, updatedBy: res.locals.uid }, $unset: { rawMaterialId: '' } }
+      // A milled mapping (multi-grain grist) is the MILLED side — cross-clear the blend side to hold the
+      // {rawMaterialId ⊕ milledRecipe ⊕ blendRecipe} invariant, and pin productType to 'milled'.
+      update = { $set: { milledRecipe: recipe, productType: 'milled', updatedBy: res.locals.uid }, $unset: { rawMaterialId: '', blendRecipe: '' } }
     } else if (body.rawMaterialId !== undefined) {
-      // 1:1 direct mode
+      // 1:1 direct mode — the MILLED/repack side; cross-clear the milled-multigrain + blend sides.
       if (!mongoose.Types.ObjectId.isValid(body.rawMaterialId)) return res.status(400).json({ error: 'invalid_value' })
       const rawMaterialId = new mongoose.Types.ObjectId(String(body.rawMaterialId))
-      update = { $set: { rawMaterialId, updatedBy: res.locals.uid }, $unset: { grainRecipe: '' } }
+      update = { $set: { rawMaterialId, productType: 'milled', updatedBy: res.locals.uid }, $unset: { milledRecipe: '', blendRecipe: '' } }
     } else {
-      // Clear both (empty body or { clear: true })
-      update = { $set: { updatedBy: res.locals.uid }, $unset: { rawMaterialId: '', grainRecipe: '' } }
+      // Clear the milled mapping (empty body or { clear: true }) — leaves the product a stub.
+      update = { $set: { updatedBy: res.locals.uid }, $unset: { rawMaterialId: '', milledRecipe: '' } }
     }
 
     // Pre-fetch to capture oldValue for audit and to guard against ghost-config writes (Fix 1 + Fix 2)
@@ -139,8 +141,8 @@ router.post('/:productKey/raw-mapping', requireAuth, async (req, res) => {
       param: 'raw_mapping',
       oldValue: existing.rawMaterialId !== undefined
         ? { rawMaterialId: existing.rawMaterialId }
-        : (existing.grainRecipe?.length ? { grainRecipe: existing.grainRecipe } : null),
-      newValue: body.grainRecipe !== undefined ? 'blend' : (body.rawMaterialId !== undefined ? String(body.rawMaterialId) : null),
+        : (existing.milledRecipe?.length ? { milledRecipe: existing.milledRecipe } : null),
+      newValue: body.milledRecipe !== undefined ? 'blend' : (body.rawMaterialId !== undefined ? String(body.rawMaterialId) : null),
       changedBy: (res.locals.displayName || res.locals.uid) as string,
     })
     res.json({ ok: true })
@@ -283,9 +285,11 @@ router.post('/:productKey/blend-recipe', requireAuth, async (req, res) => {
   try {
     const existing = await ProductConfig.findOne({ orgId: res.locals.orgId, productKey: req.params.productKey })
     if (!existing) return res.status(404).json({ error: 'not_found' })
+    // Setting a blendRecipe makes this the ASSEMBLED side — cross-clear the milled mapping
+    // (rawMaterialId / milledRecipe) to hold the {rawMaterialId ⊕ milledRecipe ⊕ blendRecipe} invariant.
     await ProductConfig.findOneAndUpdate(
       { orgId: res.locals.orgId, productKey: req.params.productKey },
-      { $set: { productType: 'blend', blendRecipe: recipe, updatedBy: res.locals.uid } },
+      { $set: { productType: 'blend', blendRecipe: recipe, updatedBy: res.locals.uid }, $unset: { rawMaterialId: '', milledRecipe: '' } },
     )
     await ConfigAuditLog.create({
       orgId: res.locals.orgId as string, scope: 'product_config', key: req.params.productKey as string,

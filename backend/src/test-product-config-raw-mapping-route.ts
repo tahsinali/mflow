@@ -26,16 +26,16 @@ describe('POST /api/product-config/:productKey/raw-mapping — blend recipe', ()
     const b = String(new mongoose.Types.ObjectId())
     const res = await as(pmA)
       .post('/api/product-config/multigrain/raw-mapping')
-      .send({ grainRecipe: [{ rawMaterialId: a, fraction: 0.6 }, { rawMaterialId: b, fraction: 0.4 }] })
+      .send({ milledRecipe: [{ rawMaterialId: a, fraction: 0.6 }, { rawMaterialId: b, fraction: 0.4 }] })
     expect(res.status).toBe(200)
     const cfg = await ProductConfig.findOne({ orgId: 'qa-c6-blend', productKey: 'multigrain' }).lean()
-    expect(cfg!.grainRecipe!.length).toBe(2)
+    expect(cfg!.milledRecipe!.length).toBe(2)
     expect(cfg!.rawMaterialId).toBeUndefined()
   })
 
-  it('saves a 1:1 rawMaterialId and clears grainRecipe (200)', async () => {
+  it('saves a 1:1 rawMaterialId and clears milledRecipe (200)', async () => {
     await ProductConfig.create({ orgId: 'qa-c6-blend', productKey: 'wheat-direct', kgPerDrum: 50, updatedBy: 'qa',
-      grainRecipe: [{ rawMaterialId: new mongoose.Types.ObjectId(), fraction: 1 }] })
+      milledRecipe: [{ rawMaterialId: new mongoose.Types.ObjectId(), fraction: 1 }] })
     const rmId = String(new mongoose.Types.ObjectId())
     const res = await as(pmA)
       .post('/api/product-config/wheat-direct/raw-mapping')
@@ -43,7 +43,7 @@ describe('POST /api/product-config/:productKey/raw-mapping — blend recipe', ()
     expect(res.status).toBe(200)
     const cfg = await ProductConfig.findOne({ orgId: 'qa-c6-blend', productKey: 'wheat-direct' }).lean()
     expect(String(cfg!.rawMaterialId)).toBe(rmId)
-    expect(cfg!.grainRecipe ?? []).toHaveLength(0)
+    expect(cfg!.milledRecipe ?? []).toHaveLength(0)
   })
 
   it('clears both fields when body is {} (200)', async () => {
@@ -56,7 +56,7 @@ describe('POST /api/product-config/:productKey/raw-mapping — blend recipe', ()
     expect(res.status).toBe(200)
     const cfg = await ProductConfig.findOne({ orgId: 'qa-c6-blend', productKey: 'barley-clear' }).lean()
     expect(cfg!.rawMaterialId).toBeUndefined()
-    expect(cfg!.grainRecipe ?? []).toHaveLength(0)
+    expect(cfg!.milledRecipe ?? []).toHaveLength(0)
   })
 
   it('blend fractions not summing to 1 → 400', async () => {
@@ -64,7 +64,7 @@ describe('POST /api/product-config/:productKey/raw-mapping — blend recipe', ()
     const a = String(new mongoose.Types.ObjectId())
     const res = await as(pmA)
       .post('/api/product-config/bad-sum/raw-mapping')
-      .send({ grainRecipe: [{ rawMaterialId: a, fraction: 0.5 }] })
+      .send({ milledRecipe: [{ rawMaterialId: a, fraction: 0.5 }] })
     expect(res.status).toBe(400)
   })
 
@@ -74,7 +74,7 @@ describe('POST /api/product-config/:productKey/raw-mapping — blend recipe', ()
     const b = String(new mongoose.Types.ObjectId())
     const res = await as(pmA)
       .post('/api/product-config/bad-fraction/raw-mapping')
-      .send({ grainRecipe: [{ rawMaterialId: a, fraction: 0 }, { rawMaterialId: b, fraction: 1 }] })
+      .send({ milledRecipe: [{ rawMaterialId: a, fraction: 0 }, { rawMaterialId: b, fraction: 1 }] })
     expect(res.status).toBe(400)
   })
 
@@ -124,7 +124,7 @@ describe('POST /api/product-config/:productKey/raw-mapping — role gating', () 
 })
 
 describe('POST /api/product-config/:productKey/raw-mapping — clear: true', () => {
-  it('{ clear: true } on a config with a mapping unsets rawMaterialId and grainRecipe (200)', async () => {
+  it('{ clear: true } on a config with a mapping unsets rawMaterialId and milledRecipe (200)', async () => {
     const rmId = new mongoose.Types.ObjectId()
     await ProductConfig.create({
       orgId: 'qa-c6-blend', productKey: 'barley-clear-explicit', kgPerDrum: 60, updatedBy: 'qa',
@@ -136,7 +136,47 @@ describe('POST /api/product-config/:productKey/raw-mapping — clear: true', () 
     expect(res.status).toBe(200)
     const cfg = await ProductConfig.findOne({ orgId: 'qa-c6-blend', productKey: 'barley-clear-explicit' }).lean()
     expect(cfg!.rawMaterialId).toBeUndefined()
-    expect(cfg!.grainRecipe ?? []).toHaveLength(0)
+    expect(cfg!.milledRecipe ?? []).toHaveLength(0)
+  })
+})
+
+describe('milled ⊕ blend mutual-exclusivity invariant', () => {
+  it('POST /blend-recipe cross-clears a pre-existing milled mapping (rawMaterialId → gone, productType → blend)', async () => {
+    const add = await RawMaterial.create({ orgId: 'qa-c6-blend', name: 'Cocoa', varietyKey: 'cocoa', category: 'additive', createdBy: 'qa' })
+    await ProductConfig.create({ orgId: 'qa-c6-blend', productKey: 'was-milled-now-blend', kgPerDrum: 70, updatedBy: 'qa',
+      rawMaterialId: new mongoose.Types.ObjectId() })   // starts as a 1:1 milled product
+    const res = await as(pmA)
+      .post('/api/product-config/was-milled-now-blend/blend-recipe')
+      .send({ blendRecipe: [{ kind: 'additive', ref: String(add._id), fraction: 1 }] })
+    expect(res.status).toBe(200)
+    const cfg = await ProductConfig.findOne({ orgId: 'qa-c6-blend', productKey: 'was-milled-now-blend' }).lean()
+    expect(cfg!.rawMaterialId).toBeUndefined()          // milled side cleared
+    expect(cfg!.milledRecipe ?? []).toHaveLength(0)
+    expect(cfg!.productType).toBe('blend')
+    expect(cfg!.blendRecipe).toHaveLength(1)
+  })
+
+  it('POST /raw-mapping cross-clears a pre-existing blendRecipe (blend → gone, productType → milled)', async () => {
+    const add = await RawMaterial.create({ orgId: 'qa-c6-blend', name: 'Vanilla', varietyKey: 'vanilla', category: 'additive', createdBy: 'qa' })
+    await ProductConfig.create({ orgId: 'qa-c6-blend', productKey: 'was-blend-now-milled', kgPerDrum: 70, updatedBy: 'qa',
+      productType: 'blend', blendRecipe: [{ kind: 'additive', ref: String(add._id), fraction: 1 }] })
+    const rmId = String(new mongoose.Types.ObjectId())
+    const res = await as(pmA)
+      .post('/api/product-config/was-blend-now-milled/raw-mapping')
+      .send({ rawMaterialId: rmId })
+    expect(res.status).toBe(200)
+    const cfg = await ProductConfig.findOne({ orgId: 'qa-c6-blend', productKey: 'was-blend-now-milled' }).lean()
+    expect(String(cfg!.rawMaterialId)).toBe(rmId)
+    expect(cfg!.blendRecipe ?? []).toHaveLength(0)      // blend side cleared
+    expect(cfg!.productType).toBe('milled')
+  })
+
+  it('model pre-validate hook rejects a direct create carrying both a milled mapping and a blendRecipe', async () => {
+    await expect(ProductConfig.create({
+      orgId: 'qa-c6-blend', productKey: 'illegal-both', kgPerDrum: 70, updatedBy: 'qa',
+      rawMaterialId: new mongoose.Types.ObjectId(),
+      blendRecipe: [{ kind: 'additive', ref: String(new mongoose.Types.ObjectId()), fraction: 1 }],
+    })).rejects.toThrow(/at most one of/)
   })
 })
 
@@ -159,10 +199,10 @@ describe('GET /api/product-config/unmatched — unmatchedVarieties', () => {
     expect(res.body.unmatchedVarieties).not.toContain('corn')
   })
 
-  it('does not flag a product with a grainRecipe set', async () => {
+  it('does not flag a product with a milledRecipe set', async () => {
     const rmId = new mongoose.Types.ObjectId()
     await ProductConfig.create({ orgId: 'qa-c6-unmatched', productKey: 'mixed', kgPerDrum: 65, updatedBy: 'qa',
-      grainRecipe: [{ rawMaterialId: rmId, fraction: 1 }] })
+      milledRecipe: [{ rawMaterialId: rmId, fraction: 1 }] })
     const res = await as(pmUnmatched).get('/api/product-config/unmatched')
     expect(res.status).toBe(200)
     expect(res.body.unmatchedVarieties).not.toContain('mixed')

@@ -4,12 +4,12 @@ export type Mapping =
   | { kind: 'direct'; rawMaterialId: string }
   | { kind: 'unconfigured' }
 
-// Precedence: grainRecipe (blend) → rawMaterialId (direct) → in_house single-grain → unconfigured.
+// Precedence: milledRecipe (blend) → rawMaterialId (direct) → in_house single-grain → unconfigured.
 export function resolveMapping(
-  cfg: { rawMaterialId?: unknown; grainRecipe?: { rawMaterialId: unknown; fraction: number }[] } | null,
+  cfg: { rawMaterialId?: unknown; milledRecipe?: { rawMaterialId: unknown; fraction: number }[] } | null,
   mode: 'in_house' | 'outsourced' | 'repack',
 ): Mapping {
-  const recipe = cfg?.grainRecipe
+  const recipe = cfg?.milledRecipe
   if (recipe && recipe.length > 0) {
     return { kind: 'blend', components: recipe.map(c => ({ rawMaterialId: String(c.rawMaterialId), fraction: Number(c.fraction) })) }
   }
@@ -142,8 +142,8 @@ export async function consumeInHouseMilling(orgId: string, jobId: string, userId
   const milledTotalKg = Number(job.milledTotalKg)
   if (!Number.isFinite(milledTotalKg) || milledTotalKg <= 0) return
 
-  const cfg = await ProductConfig.findOne({ orgId, productKey: job.grainVariety }).select('rawMaterialId grainRecipe').lean()
-  const mapping = resolveMapping(cfg as { rawMaterialId?: unknown; grainRecipe?: { rawMaterialId: unknown; fraction: number }[] } | null, 'in_house')
+  const cfg = await ProductConfig.findOne({ orgId, productKey: job.grainVariety }).select('rawMaterialId milledRecipe').lean()
+  const mapping = resolveMapping(cfg as { rawMaterialId?: unknown; milledRecipe?: { rawMaterialId: unknown; fraction: number }[] } | null, 'in_house')
   const declared = await declaredLotsForJob(orgId, jobId)
 
   // Hardening (4b): validate each declared lot against the DB — it must exist, be in this org, and be
