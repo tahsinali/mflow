@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { connectDB } from './db'
 import User from './models/User'
+import PackTally from './models/PackTally'
 import { as, makeJob, makeTask } from './test/http'
 
 // Pack cluster: the Pack card (packer_box_and_carton) is open to ALL packers — sealing/cartoning skills
@@ -47,6 +48,8 @@ describe('Pack card open to all; machine fill gated at completion', () => {
   it('allows a machine_fill packer to complete a machine-filled Pack card', async () => {
     await mkUser('uid-machine', ['machine_fill'])
     const t = await readyTask('packer_box_and_carton')
+    // Recorded output (sealed pouches) so the zero-output gate passes — this test is about the skill gate.
+    await PackTally.create({ orgId: ORG, jobId: t.jobId, taskType: 'packer_box_and_carton', count: 10, addedBy: 'uid-machine' })
     await packer('uid-machine').post(`/api/tasks/${t._id}/start`)
     const res = await packer('uid-machine').post(`/api/tasks/${t._id}/complete`)
       .send({ completionData: { fillMethod: 'machine', cartonCount: 1 } })

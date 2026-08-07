@@ -5,6 +5,7 @@ import PackingMaterial from './models/PackingMaterial'
 import MaterialBom from './models/MaterialBom'
 import MaterialLedger from './models/MaterialLedger'
 import User from './models/User'
+import MillRun from './models/MillRun'
 import { as, makeJob, makeTask } from './test/http'
 
 // A gated fill task (in_progress, owned by the caller) for a SKU needing 1 pouch/unit, target 300,
@@ -39,11 +40,13 @@ test('the material gate lets a sufficiently-stocked gated task through (not 409)
   assert.notEqual(res.status, 409)
 })
 
-test('the gate ignores non-packing task types (a miller task is never 409 by this gate)', async () => {
+test('the gate ignores non-packing task types (a miller task is never 409 by the MATERIAL gate)', async () => {
   await connectDB()
   const orgId = 'gate-miller'
   const job = await makeJob(orgId)
   const task = await makeTask(orgId, { jobId: job._id, taskType: 'miller_milling', roleRequired: 'miller', status: 'in_progress', assignedTo: 'miller-x' })
+  // Give it recorded output so the (separate) zero-output gate passes — this test is about the MATERIAL gate.
+  await MillRun.create({ orgId, jobId: job._id, equipmentId: job._id, millNumber: 1, createdBy: 'qa', status: 'running', hopperLoads: [{ kg: 500, at: new Date() }] })
   const res = await as({ roles: ['miller'], orgId, uid: 'miller-x' }).post(`/api/tasks/${task._id}/complete`)
   assert.notEqual(res.status, 409)
 })

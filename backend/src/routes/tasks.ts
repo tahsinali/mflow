@@ -8,6 +8,7 @@ import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask, evaluateBlend } from '../services/availability'
 import { rawMaterialIdByVariety } from '../services/rawIdentity'
+import { OUTPUT_PRODUCING_TASKS, recordedTaskOutput } from '../services/taskOutput'
 import { recordCompletionVariance } from '../services/completionVariance'
 import { parseInspectionPhotos } from '../services/photos'
 import { specSubjectForTask, loadSpecs, evaluateReadings, isOverride } from '../services/qualitySpec'
@@ -355,6 +356,16 @@ router.post('/:id/complete', requireAuth, async (req, res) => {
         }
       }
     }
+    // Zero-output gate: an output-producing step (milling/sieving/blending + the pouch-prep stages)
+    // cannot be completed with NOTHING recorded — a done task unlocks its dependents, and unlocking on
+    // zero output advances the job while the station is actually stalled. DB-derived (mill runs / sub-
+    // lots / pack tallies), so an empty completionData can't slip a phantom "done" through. Runs AFTER
+    // the material gate so "no flour to make any units" wins over the vaguer "nothing recorded". QC
+    // gates, inspections, batch-code, cleaning and dispatch produce no unit and are excluded.
+    if (OUTPUT_PRODUCING_TASKS.has(taskType)) {
+      const produced = await recordedTaskOutput(res.locals.orgId, String(task.get('jobId')), taskType)
+      if (produced <= 0) return res.status(409).json({ error: 'task_blocked_zero_output', taskType })
+    }
     const { completedRole, nextRoles } = await completeTask(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '')
     // Partial/over completions advance the job but raise a variance alarm for management.
     if (varianceCtx) {
@@ -420,6 +431,13 @@ router.post('/:id/merged-complete', requireAuth, async (req, res) => {
     const snap = req.body.snapshotJobIds
     const snapshotJobIds = Array.isArray(snap) && snap.every((id: unknown) => typeof id === 'string')
       ? (snap as string[]) : undefined
+    // Zero-output gate (same rule as /complete): a merged miller/siever run whose lead recorded no
+    // output has produced nothing to pass forward, so it can't be marked done.
+    const mtype = task.get('taskType') as string
+    if (OUTPUT_PRODUCING_TASKS.has(mtype)) {
+      const produced = await recordedTaskOutput(res.locals.orgId, String(task.get('jobId')), mtype)
+      if (produced <= 0) return res.status(409).json({ error: 'task_blocked_zero_output', taskType: mtype })
+    }
     await completeMergedRun(req.params.id as string, req.body.completionData || {}, res.locals.uid, res.locals.displayName || '', snapshotJobIds)
     res.json({ ok: true })
   } catch (err: any) {
