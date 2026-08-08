@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
+import ClientSkuMapping from './models/ClientSkuMapping'
 import { as, makePoDraft } from './test/http'
 
 // WS-5 #11a — the two PO dates are now USER-ENTERED in review (parser no longer extracts them):
@@ -15,6 +16,14 @@ const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'uid-pm' }
 
 const atMidnight = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
 const daysFromNow = (n: number) => atMidnight(new Date(Date.now() + n * 86_400_000))
+
+// The create gate blocks lines whose SKU mapping isn't confirmed. These tests fabricate drafts directly
+// (no upload), so seed a confirmed mapping for the line SKU to reach the create path under test.
+const seedConfirmedSku = (sku: string) => ClientSkuMapping.create({
+  orgId: ORG, clientGstin: 'G', clientName: 'Acme', clientSku: sku, productLabel: 'Ragi Flour',
+  grainVariety: 'ragi', packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house',
+  status: 'confirmed', confirmedBy: 'uid-pm', confirmedAt: new Date(),
+})
 
 beforeAll(async () => {
   await connectDB()
@@ -47,6 +56,7 @@ describe('PO dates — job scheduling flows from dispatchTargetDate (#11a)', () 
       poNumber: 'DT-3', dispatchTargetDate: dispatch, poExpiryDate: expiry,
       lines: [{ clientSku: 'SKU-DT', description: 'Ragi 1kg', qty: 5, grainVariety: 'ragi', productLabel: 'Ragi Flour', packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house' }],
     })
+    await seedConfirmedSku('SKU-DT')
     const res = await as(pm).post(`/api/po/${draft._id}/create`)
     expect(res.status).toBe(200)
     const job = await ProductionJob.findOne({ orgId: ORG, poNumber: 'DT-3' }).lean()
@@ -62,6 +72,7 @@ describe('PO dates — editable after creation, propagates to jobs (fix data-ent
       poNumber: 'DT-4', dispatchTargetDate: dispatch, poExpiryDate: daysFromNow(20),
       lines: [{ clientSku: 'SKU-DT4', description: 'Ragi 1kg', qty: 5, grainVariety: 'ragi', productLabel: 'Ragi Flour', packSizeGrams: 1000, packForm: 'pouch', productionMode: 'in_house' }],
     })
+    await seedConfirmedSku('SKU-DT4')
     expect((await as(pm).post(`/api/po/${draft._id}/create`)).status).toBe(200)
     const before = await ProductionJob.findOne({ orgId: ORG, poNumber: 'DT-4' }).lean()
     expect(atMidnight(before!.deliveryDeadline as Date).getTime()).toBe(dispatch.getTime())

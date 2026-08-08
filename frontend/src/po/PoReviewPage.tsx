@@ -57,8 +57,13 @@ interface Line {
   grainVariety: string | null; productLabel?: string; packSizeGrams?: number
   packForm: 'pouch' | 'jar' | 'carton'; productionMode: 'in_house' | 'outsourced' | 'repack'
   isNewSku?: boolean
+  mappingStatus?: 'pending' | 'confirmed' | null   // LIVE mapping status; pending = LLM guess, unconfirmed
   skuMrp?: number | null   // joined from the per-SKU price master at read time; null = never set
 }
+
+// A line still riding an unconfirmed (LLM-proposed) SKU classification. Prefer the live mapping status;
+// fall back to the draft's stale isNewSku snapshot if the join is missing.
+const isPending = (l: Line) => (l.mappingStatus ? l.mappingStatus !== 'confirmed' : !!l.isNewSku)
 interface Draft {
   _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; poExpiryDate?: string
   rush?: boolean; status: string; lines: Line[]
@@ -117,7 +122,15 @@ export default function PoReviewPage() {
     if (!confirm(`Create ${d.lines.length} production job(s) for Sales Order ${d.poNumber}?\nScheduling runs backward from the dispatch target date.`)) return
     setBusy(true); setErr(null)
     try { const r = await apiPost<{ created: number }>(`/po/${id}/create`); alert(`Created ${r.created} jobs.`); nav('/po') }
-    catch { setErr("Couldn't create jobs — check the dispatch date is set and the backend is reachable.") }
+    catch (e) {
+      // Surface the server-side gate: unconfirmed (LLM-guessed) SKUs must be reviewed before jobs build.
+      let parsed: { error?: string; skus?: { clientSku: string; productLabel?: string }[] } = {}
+      try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
+      if (parsed.error === 'unconfirmed_skus') {
+        setErr(`${parsed.skus?.length ?? 0} new SKU(s) need confirming first: ${(parsed.skus ?? []).map(s => s.productLabel || s.clientSku).join(', ')}. Review each and tap "Save line + confirm SKU".`)
+        await load()
+      } else setErr("Couldn't create jobs — check the dispatch date is set and the backend is reachable.")
+    }
     finally { setBusy(false) }
   }
 
@@ -145,7 +158,8 @@ export default function PoReviewPage() {
   if (!d) return <div className="p-4 text-sm text-gray-500">Loading Sales Order…</div>
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
   const created = d.status === 'created'
-  const canCreate = !!d.dispatchTargetDate && !!d.poExpiryDate
+  const unconfirmed = d.lines.filter(isPending)
+  const canCreate = !!d.dispatchTargetDate && !!d.poExpiryDate && unconfirmed.length === 0
   const missingMrp = d.lines.filter(l => l.skuMrp == null).length
 
   return (
@@ -196,13 +210,22 @@ export default function PoReviewPage() {
         </div>
       )}
 
-      {d.lines.map((l, i) => (
-        <div key={i} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${l.isNewSku ? 'border-l-amber-400' : 'border-l-gray-200'}`}>
+      {d.lines.map((l, i) => { const pending = isPending(l); return (
+        <div key={i} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${pending ? 'border-l-amber-400' : 'border-l-gray-200'}`}>
           <div className="flex justify-between items-baseline">
             <p className="text-[11px] text-gray-400 font-mono">{l.clientSku} · {l.qty} units{typeof l.unitPrice === 'number' ? ` · ₹${l.unitPrice}/unit` : ''}</p>
-            {l.isNewSku && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW</span>}
+            {pending && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW · CONFIRM</span>}
           </div>
           <p className="text-[10px] text-gray-400 truncate">{l.description}</p>
+          {pending && !created && (
+            <div className="mt-1.5 bg-amber-50 border border-amber-300 rounded px-2 py-1.5">
+              <p className="text-[10px] font-semibold text-amber-800">⚠ New SKU — Claude guessed this classification</p>
+              <p className="text-[10px] text-amber-700 mt-0.5">
+                Proposed <b>{l.productionMode}</b>{l.grainVariety ? <> · <b>{l.grainVariety}</b></> : ''} from the PO text.
+                Check the fields below, then tap <b>Save line + confirm SKU</b>. Jobs can't be created until every new SKU is confirmed.
+              </p>
+            </div>
+          )}
           {l.skuMrp == null && (
             <p className="text-[10px] text-amber-700 bg-amber-50 rounded px-1.5 py-1 mt-1">
               No MRP in the price master — the batch-coding card will open blank for this SKU. Set it in Finished Goods Config.
@@ -255,7 +278,7 @@ export default function PoReviewPage() {
             </div>
           )}
         </div>
-      ))}
+      ) })}
 
       {err && <p className="text-xs text-red-600">{err}</p>}
       <div className="space-y-2">
@@ -264,7 +287,9 @@ export default function PoReviewPage() {
             <button onClick={create} disabled={busy || !canCreate}
               className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
               {busy ? 'Working…' : `Create Sales Order + ${d.lines.length} jobs`}</button>
-            {!canCreate && <p className="text-[10px] text-amber-600 text-center">Enter both dates above before creating jobs.</p>}
+            {unconfirmed.length > 0
+              ? <p className="text-[10px] text-amber-600 text-center">{unconfirmed.length} new SKU(s) need confirming before jobs can be created — review the amber lines above.</p>
+              : !canCreate && <p className="text-[10px] text-amber-600 text-center">Enter both dates above before creating jobs.</p>}
           </>
         )}
         <button onClick={del} disabled={busy}
