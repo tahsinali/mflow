@@ -2,16 +2,21 @@ import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeInventoryValuation } from '../services/inventoryValuation'
 import { runInventorySweep, runInventorySweepAllOrgs } from '../services/inventorySweep'
+import { coverageDigestSweepAllOrgs } from '../services/coverageDigest'
 
 const router = Router()
 
 // Procurement shortage sweep — raises/resolves low_stock alarms. Two auth paths (mirrors watchtower):
 //   1. Cron: Cloud Scheduler sends `x-cron-secret: <CRON_SECRET>` → sweep all orgs.
 //   2. Manager: valid Firebase token + plant/ops manager → sweep this org.
+// The cron path also fires the daily po_uncoverable coverage digest (one email per org listing firm POs
+// that can't be filled from stock). Cron-only — never on the manager path or boot interval — so a
+// cold-start or a manual click never re-sends it; the daily Scheduler run is the single trigger.
 router.post('/shortage-sweep', async (req, res) => {
   const cronSecret = process.env.CRON_SECRET
   if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
-    res.json(await runInventorySweepAllOrgs())
+    const [shortage, coverage] = await Promise.all([runInventorySweepAllOrgs(), coverageDigestSweepAllOrgs()])
+    res.json({ ...shortage, coverage })
     return
   }
   requireAuth(req, res, async () => {

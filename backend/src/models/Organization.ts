@@ -67,6 +67,9 @@ const OrgSchema = new mongoose.Schema({
     // Manual "cash on hand" for the cash-flow projected running balance (we can't read the bank).
     cashOnHand: { type: Number },
     cashOnHandAsOf: { type: Date },
+    // Per-day watermark (IST yyyy-mm-dd) for the po_uncoverable coverage digest — the shortage sweep
+    // that hosts it fires every 10 min, so this claim caps the digest at one email per org per day.
+    lastCoverageDigestOn: { type: String },
     // Single mailbox that receives reimbursement workflow notifications (submitted / approved / paid).
     // Plant-manager-editable on the System Admin page. Empty ⇒ accounting copies are not sent.
     accountingEmail: { type: String, default: '' },
