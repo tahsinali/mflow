@@ -52,4 +52,41 @@ describe('scanInventory — projected grain shortage attributes to the right mat
     expect(chana, 'chana-dal raw row present').toBeTruthy()
     expect(chana!.projectedShort).toBe(true)   // besan demand must land on chana-dal, not vanish
   })
+
+  it('forecasts an ASSEMBLY blend\'s additive-component demand onto that material', async () => {
+    // A blend (productType:'blend') has no single rawMaterialId. Its grain components are milled to
+    // order (sub-jobs, counted separately), but its ADDITIVE/repack components are drawn straight from
+    // raw lots and were previously never charged to any material's projectedShort.
+    const ORG = 'org-scan-blend'
+    const cocoa = await makeRawMaterial(ORG, { name: 'Cocoa', varietyKey: 'cocoa', category: 'additive', amberThreshold: 0, redThreshold: 0 })
+    await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: cocoa._id, lotId: 'C1', delta: 1, reason: 'receipt', createdBy: 'seed' })   // 1 kg
+    await makeRawMaterial(ORG, { name: 'Wheat', varietyKey: 'wheat', category: 'grain', amberThreshold: 0, redThreshold: 0 })
+    await ProductConfig.create({ orgId: ORG, productKey: 'choco-blend', productType: 'blend', kgPerDrum: 70, updatedBy: 'seed',
+      blendRecipe: [{ kind: 'grain', ref: 'wheat', fraction: 0.9 }, { kind: 'additive', ref: String(cocoa._id), fraction: 0.1 }] })
+    // 1000 units × 1000 g = 1000 kg output → cocoa demand 100 kg ≫ 1 kg on hand.
+    await makeJob(ORG, { grainVariety: 'choco-blend', productionMode: 'in_house', targetUnits: 1000, packSizeGrams: 1000,
+      deliveryDeadline: new Date(Date.now() + 864e5), status: 'pending' })
+    const rows = await scanInventory(ORG)
+    const cocoaRow = rows.find(r => r.kind === 'raw' && r.refId === String(cocoa._id))
+    expect(cocoaRow, 'cocoa raw row present').toBeTruthy()
+    expect(cocoaRow!.projectedShort).toBe(true)
+  })
+
+  it('forecasts a MULTI-GRAIN milled product\'s component demand onto each grain material', async () => {
+    // A multi-grain milled product (milledRecipe, e.g. multigrain) also resolves to no single
+    // rawMaterialId and is NOT sub-jobbed — its component grain demand must be split by fraction.
+    const ORG = 'org-scan-multigrain'
+    const wheat = await makeRawMaterial(ORG, { name: 'Wheat', varietyKey: 'wheat', category: 'grain', amberThreshold: 0, redThreshold: 0 })
+    await RawMaterialLedger.create({ orgId: ORG, rawMaterialId: wheat._id, lotId: 'W1', delta: 10, reason: 'receipt', createdBy: 'seed' })   // 10 kg
+    const ragi = await makeRawMaterial(ORG, { name: 'Ragi', varietyKey: 'ragi', category: 'grain', amberThreshold: 0, redThreshold: 0 })
+    await ProductConfig.create({ orgId: ORG, productKey: 'multigrain', yieldPct: 0.92, kgPerDrum: 70, updatedBy: 'seed',
+      milledRecipe: [{ rawMaterialId: wheat._id, fraction: 0.6 }, { rawMaterialId: ragi._id, fraction: 0.4 }] })
+    // 1000 kg flour ÷ 0.92 ≈ 1087 kg grist; wheat 0.6 → ~652 kg ≫ 10 kg on hand.
+    await makeJob(ORG, { grainVariety: 'multigrain', productionMode: 'in_house', targetUnits: 1000, packSizeGrams: 1000,
+      deliveryDeadline: new Date(Date.now() + 864e5), status: 'pending' })
+    const rows = await scanInventory(ORG)
+    const wheatRow = rows.find(r => r.kind === 'raw' && r.refId === String(wheat._id))
+    expect(wheatRow, 'wheat raw row present').toBeTruthy()
+    expect(wheatRow!.projectedShort).toBe(true)
+  })
 })
