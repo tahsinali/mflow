@@ -11,6 +11,7 @@
 //
 // Uses the raw driver (not the Mongoose model) so the $rename/$unset apply structurally without the
 // model's own hooks interfering. Field renames are structural, so this runs across ALL orgs.
+import 'dotenv/config'
 import mongoose from 'mongoose'
 import { connectDB } from './db'
 
