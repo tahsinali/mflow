@@ -100,12 +100,25 @@ export default function TracerPage() {
   const [soId, setSoId] = useState('')
   const [po, setPo] = useState('')       // '' = all POs
   const [jobId, setJobId] = useState('') // '' = all jobs
+  const [q, setQ] = useState('')         // keyword filter for the SO card list
 
   useEffect(() => {
     apiGet<TracerSO[]>('/po/tracer').then(r => { setSos(r); setLoaded(true) })
   }, [])
 
   const so = useMemo(() => sos.find(s => s._id === soId) ?? null, [sos, soId])
+  // Keyword filter over the SO card list — matches SO code, client, PO#s, and any job's
+  // SKU / variety / product / short id. Space-separated terms must all match (AND).
+  const filteredSos = useMemo(() => {
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
+    if (!terms.length) return sos
+    const haystack = (s: TracerSO) =>
+      [
+        s.soCode, s.clientName, s.status, ...s.poNumbers,
+        ...s.jobs.flatMap(j => [j.shortId, j.skuLabel, j.variety, j.product, ...j.poNumbers]),
+      ].filter(Boolean).join(' ').toLowerCase()
+    return sos.filter(s => { const h = haystack(s); return terms.every(t => h.includes(t)) })
+  }, [sos, q])
   // Jobs scoped to the chosen PO (a job serves the PO if its poNumbers include it).
   const scopedJobs = useMemo(() => {
     if (!so) return []
@@ -149,6 +162,21 @@ export default function TracerPage() {
       </div>
       <p className="text-xs text-gray-400">Drill down Sales Order → PO → Job → Task to see progress at every stage.</p>
 
+      {/* Keyword search over the SO card list (SO code, client, PO#, product / variety / SKU). */}
+      {!so && (
+        <div className="relative">
+          <input
+            type="search" value={q} onChange={e => setQ(e.target.value)}
+            placeholder="Search by SO#, client, PO#, product…"
+            className="w-full rounded-lg border border-gray-300 bg-white pl-3 pr-8 py-2 text-sm text-gray-800 placeholder:text-gray-400"
+          />
+          {q && (
+            <button onClick={() => setQ('')} aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
+          )}
+        </div>
+      )}
+
       {/* Cascading dropdowns — each scopes to the one above it. */}
       <div className="flex gap-2 items-end">
         <Dropdown label="Sales Order" value={soId} onChange={pickSo}>
@@ -173,9 +201,12 @@ export default function TracerPage() {
 
       {!loaded && <p className="text-sm text-gray-400">Loading…</p>}
       {loaded && !sos.length && <p className="text-sm text-gray-400">No Sales Orders to trace.</p>}
+      {loaded && !so && !!sos.length && !filteredSos.length && (
+        <p className="text-sm text-gray-400">No Sales Orders match “{q}”.</p>
+      )}
 
       {/* Level 0 — no SO chosen: list every SO as a card (click to drill in). */}
-      {loaded && !so && sos.map(s => {
+      {loaded && !so && filteredSos.map(s => {
         const risk = RISK[s.riskLevel] ?? RISK.on_track
         const all = s.jobs.flatMap(j => j.tasks)
         return (
