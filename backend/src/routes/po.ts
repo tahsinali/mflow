@@ -364,17 +364,23 @@ router.get('/:id', requireAuth, async (req, res) => {
   // stored line field) so it always reflects the current master.
   const lines = (draft.lines as any[]) ?? []
   const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
-  const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp')
+  const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp status')
   const shortBySku = new Map<string, string>()
   const mrpBySku = new Map<string, number>()
+  // LIVE mapping status per SKU (pending = LLM-proposed, unconfirmed). The stored line.isNewSku is a
+  // stale snapshot from draft creation; this reflects the current state so the UI clears the "confirm
+  // me" banner the moment a manager confirms, and matches the create-time gate below.
+  const statusBySku = new Map<string, string>()
   for (const m of maps) {
     const s = m.get('shortLabel'); if (s) shortBySku.set(m.get('clientSku'), s)
     const mr = m.get('mrp'); if (mr != null) mrpBySku.set(m.get('clientSku'), Number(mr))
+    statusBySku.set(m.get('clientSku'), m.get('status'))
   }
   res.json({ ...draft, lines: lines.map(l => ({
     ...l,
     shortLabel: shortBySku.get(l.clientSku) ?? null,
     skuMrp: mrpBySku.get(l.clientSku) ?? null,
+    mappingStatus: statusBySku.get(l.clientSku) ?? null,
   })) })
 })
 
@@ -475,6 +481,18 @@ router.post('/:id/create', requireAuth, async (req, res) => {
     if (!draft.get('dispatchTargetDate')) return res.status(400).json({ error: 'dispatch_date_required' })
 
     const lines = draft.get('lines') as any[]
+
+    // GATE: never build a job on an unconfirmed (LLM-proposed) SKU classification. An unknown SKU is
+    // auto-classified by Claude at ingestion and parked `status: pending` for human review; without
+    // this block the guessed productionMode/grainVariety would flow straight into a live job (this is
+    // how the mis-classified Sharbati SH-32 got built). Require every line's mapping confirmed first.
+    const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
+    const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku status')
+    const statusBySku = new Map(maps.map(m => [m.get('clientSku') as string, m.get('status') as string]))
+    const unconfirmed = lines
+      .filter(l => statusBySku.get(l.clientSku) !== 'confirmed')
+      .map(l => ({ clientSku: l.clientSku, productLabel: l.productLabel ?? l.description ?? l.clientSku }))
+    if (unconfirmed.length) return res.status(409).json({ error: 'unconfirmed_skus', skus: unconfirmed })
     // The run's member POs (plain objects) — used to stamp each job's per-PO sourceAllocations. Legacy
     // single-PO drafts predate sourcePos, so fall back to the draft itself as the one source.
     const sourcePos = (draft.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))

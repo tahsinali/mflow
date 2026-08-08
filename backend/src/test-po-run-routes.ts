@@ -8,6 +8,7 @@ vi.mock('./services/poParse', () => ({ parsePoPdf: parseMock }))
 import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
+import ClientSkuMapping from './models/ClientSkuMapping'
 import { as, makeJob } from './test/http'
 
 // "Add another PO to this run": at upload time a manager can attach a second PO to an existing run
@@ -109,6 +110,9 @@ describe('PO run — add another PO at upload (#run)', () => {
     }))
     await as(pm(org)).post('/api/po/upload').send({ dataBase64: 'Y3JlYXRlLWI=', runId })
     await as(pm(org)).patch(`/api/po/${runId}`).send({ dispatchTargetDate: '2026-07-30', poExpiryDate: '2026-08-05' })
+    // New-SKU gate: uploaded lines create PENDING (LLM-proposed) mappings — a manager must confirm them
+    // before jobs can be created. Confirm here to reach the create path under test.
+    await ClientSkuMapping.updateMany({ orgId: org }, { $set: { status: 'confirmed' } })
 
     const rc = await as(pm(org)).post(`/api/po/${runId}/create`)
     expect(rc.status).toBe(200)
