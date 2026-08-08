@@ -18,10 +18,6 @@ const AccountEntrySchema = new mongoose.Schema({
   status: { type: String, enum: ['committed', 'open', 'settled', 'cancelled'], default: 'open' },
   settledAt: Date, settledBy: String, note: String,
   lastReminderAt: Date, reminderCount: { type: Number, default: 0 }, // client dunning (outward, AR)
-  // Internal "update the ledger" nudge (dueReminders.ts): once an entry is open past its dueDate we
-  // email the finance recipients ONE reminder per item per day until it's settled. lastDueNudgeAt is
-  // the last IST day we nudged (so we send at most once a day); dueNudgeCount is how many have gone out.
-  lastDueNudgeAt: Date, dueNudgeCount: { type: Number, default: 0 },
   createdBy: String,
 }, { timestamps: true })
 

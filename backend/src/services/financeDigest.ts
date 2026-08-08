@@ -4,8 +4,8 @@ import { rupees, esc, dedupeEmails, sendResendEmail } from './email'
 
 // The daily internal cash digest: reads open/committed entries and emails a "don't miss anything" cash
 // snapshot (outstanding / due-next-7-days / overdue, both sides) to the org's financeNotifyEmails. This
-// is the situational-awareness email; the per-item accountability nudges live in dueReminders.ts.
-// Outward client dunning was removed. Best-effort; no-op without RESEND_API_KEY. The scalar snapshot
+// is the single consolidated finance email — it lists every overdue AR/AP entry, so no per-item nudge
+// is sent. Outward client dunning was removed. Best-effort; no-op without RESEND_API_KEY. The scalar snapshot
 // also powers the Daily Review "Cash" tile.
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
