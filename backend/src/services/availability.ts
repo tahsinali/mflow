@@ -57,40 +57,6 @@ export interface GatedJob {
   productionMode?: string | null
 }
 
-// Checkout: flour (kg) already committed to OTHER in-progress draws of this variety, so a new draw's
-// available pool is on-hand minus this. Still-owed = (targetUnits − tallied) × packSize, per job.
-// W4: the flour draw happens at the fill step for in-flight jobs, or — post-merge — at the terminal
-// Pack card (packer_box_and_carton) for new-graph jobs (no fill task). A job that HAS a fill task
-// draws at fill; its Pack card must NOT be double-counted (its flour is/was drawn at fill).
-export async function committedFlourKg(orgId: string, variety: string, exceptJobId: string): Promise<number> {
-  const [fills, packs] = await Promise.all([
-    Task.find({ orgId, taskType: 'packer_fill_pouches', status: 'in_progress' }).select('jobId').lean(),
-    Task.find({ orgId, taskType: 'packer_box_and_carton', status: 'in_progress' }).select('jobId').lean(),
-  ])
-  const fillJobIds = new Set(fills.map(f => String(f.jobId)))
-  // Per job, the tally step where flour is drawn: fill if the job has a fill task, else the Pack card.
-  const drawStep = new Map<string, 'packer_fill_pouches' | 'packer_box_and_carton'>()
-  for (const f of fills) drawStep.set(String(f.jobId), 'packer_fill_pouches')
-  for (const p of packs) { const id = String(p.jobId); if (!fillJobIds.has(id)) drawStep.set(id, 'packer_box_and_carton') }
-  const jobIds = [...drawStep.keys()].filter(id => id !== exceptJobId)
-  if (!jobIds.length) return 0
-  // Only in-house jobs draw from the intermediate flour pool; repack/outsourced draws pull from raw
-  // material (see evaluateTask's branch), so their commitments must NOT deflate flour availability.
-  const jobs = await ProductionJob.find({
-    _id: { $in: jobIds }, orgId, grainVariety: variety,
-    productionMode: { $nin: ['repack', 'outsourced'] },
-  }).select('_id targetUnits packSizeGrams').lean()
-  let committed = 0
-  for (const j of jobs) {
-    const step = drawStep.get(String(j._id))!
-    const tallies = await PackTally.find({ orgId, jobId: j._id, taskType: step }).select('count').lean()
-    const tallied = tallies.reduce((s, t) => s + (Number(t.count) || 0), 0)
-    const owed = Math.max(0, (Number(j.targetUnits) || 0) - tallied)
-    committed += (owed * (Number(j.packSizeGrams) || 0)) / 1000
-  }
-  return committed
-}
-
 // Physical drawable flour (kg) for a job's fill/pack draw step, RIGHT NOW — the raw on-hand pool with
 // NO forward per-job commitment reservation. This is the pack-tally negativity gate's input: it blocks
 // a tally that would draw more flour than currently exists (driving intermediate goods negative), and
@@ -197,10 +163,16 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
       // W2: in-house fill can only draw QC-passed intermediate flour, so the availability gate uses
       // qcPassedOnHand. When a variety has produce that hasn't cleared the moisture gate yet, this is
       // below onHand → the card soft-blocks ("waiting on QC-passed flour") until QC clears it.
+      //
+      // This is the PHYSICAL drawable pool, with no reservation for flour "committed" to other
+      // in-progress jobs of the same variety. That forward reservation was only ever a planning hint,
+      // and as a hard gate it deadlocked concurrent jobs sharing one variety pool: with several jobs at
+      // the pack stage each reserved the pool away from the others, so none could complete even though
+      // the flour physically existed. Overdraw is already prevented at draw time — every pack tally
+      // re-checks this same physical pool live (packTally.ts / drawableFlourKg) and in-progress tallies
+      // debit it immediately — so capacity/blocked here must reflect physical reality, nothing more.
       const stock = await computeStock(orgId)
-      const gross = stock[job.grainVariety]?.qcPassedOnHand ?? 0
-      const committed = await committedFlourKg(orgId, job.grainVariety, String(job._id))
-      onHand = gross - committed
+      onHand = stock[job.grainVariety]?.qcPassedOnHand ?? 0
     }
     inputs.push({ kind: 'flour', refId: job.grainVariety, name: job.grainVariety, perUnit, onHand })
   }

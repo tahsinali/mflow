@@ -46,30 +46,30 @@ test('no flag when capacity is sufficient', async () => {
   assert.equal((await openBlocked(orgId)).length, 0)
 })
 
-// An over-committed intermediate-flour pool: another job's in-progress fill has already committed
-// (owed × packSize) far more flour than the variety's gross on-hand, so this job's checkout-aware
-// onHand = gross − committed goes NEGATIVE, and maxUnits (floor(onHand/perUnit)) goes negative with
-// it. The old `=== 0` check missed this (worse-than-zero) case; `<= 0` must still catch it.
-// Sized so only ONE side of the pair goes negative: this job owes just 5 kg (≤ the 10 kg gross), so
-// it doesn't itself push the other job's pool underwater; the other job owes 1000 kg (≫ gross), which
-// pushes THIS job's pool to 10 − 1000 = −990.
-test('syncBlockedTaskFlags raises a task_blocked flag when capacity is negative (over-committed pool)', async () => {
+// Regression (reservation removed): the block flag fires on PHYSICAL shortage only, never because the
+// shared pool is "over-committed" by other in-progress jobs. Previously onHand = gross − committed
+// went negative when another job's in-progress fill reserved more flour than the variety's gross,
+// raising a spurious task_blocked flag (and hard-blocking completion) even though the flour physically
+// existed — a soft deadlock across jobs sharing the pool. Now capacity reflects the physical pool, so
+// a job whose own draw fits the physical flour is NOT flagged, whatever else is in progress.
+test('syncBlockedTaskFlags does NOT flag an over-committed pool that is physically sufficient', async () => {
   await connectDB()
   const orgId = 'blk-negative'
   const variety = 'RAGI'
   await ProductConfig.create({ orgId, productKey: variety, kgPerDrum: 10, updatedBy: 'qa' })
 
-  // This job: 10 kg gross on hand (1 drum), only 5 units (5 kg) still owed at 1 kg/unit.
+  // This job: 10 kg gross QC-passed flour on hand (1 drum), only 5 units (5 kg) still owed at 1 kg/unit
+  // → physically covered, must not be flagged.
   const job = await ProductionJob.create({
     orgId, product: 'P', productCategory: 'flour', qty: 5, targetUnits: 5, packSizeGrams: 1000,
     grainVariety: variety, deliveryDeadline: new Date(Date.now() + 864e5), createdBy: 'qa',
   })
   await SubLot.create({ orgId, jobId: job._id, index: 1, drumCount: 1, quality: 'normal', qcPassed: true, createdBy: 'qa' })
-  const task = await Task.create({ orgId, jobId: job._id, taskType: 'packer_fill_pouches', status: 'in_progress', sequence: 23, roleRequired: 'packer' })
+  await Task.create({ orgId, jobId: job._id, taskType: 'packer_fill_pouches', status: 'in_progress', sequence: 23, roleRequired: 'packer' })
 
-  // Another job, same variety, whose in-progress fill commits 1000 kg (1000 owed units × 1 kg) — far
-  // more than the 10 kg gross — pushing this job's onHand to 10 − 1000 = −990 (maxUnits < 0), while
-  // its own view of the pool (10 − 5 = 5) stays non-negative so it does NOT itself raise a flag.
+  // Another job, same variety, whose in-progress fill "owes" 1000 kg — under the OLD reservation model
+  // it pushed this job's onHand to 10 − 1000 = −990 and raised a spurious flag. Now it's irrelevant:
+  // the physical pool still holds 10 kg, so neither job is flagged.
   const otherJob = await ProductionJob.create({
     orgId, product: 'P', productCategory: 'flour', qty: 1000, targetUnits: 1000, packSizeGrams: 1000,
     grainVariety: variety, deliveryDeadline: new Date(Date.now() + 864e5), createdBy: 'qa',
@@ -77,10 +77,8 @@ test('syncBlockedTaskFlags raises a task_blocked flag when capacity is negative 
   await Task.create({ orgId, jobId: otherJob._id, taskType: 'packer_fill_pouches', status: 'in_progress', sequence: 23, roleRequired: 'packer' })
 
   const r = await syncBlockedTaskFlags(orgId)
-  assert.equal(r.raised, 1)
-  const flags = await openBlocked(orgId)
-  assert.equal(flags.length, 1)
-  assert.equal((flags[0].payload as any).taskId, String(task._id))
+  assert.equal(r.raised, 0)
+  assert.equal((await openBlocked(orgId)).length, 0)
 })
 
 test('flag auto-resolves once material arrives', async () => {

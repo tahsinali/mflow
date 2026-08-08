@@ -3,12 +3,13 @@ import ProductionJob from '../models/ProductionJob'
 import SystemFlag from '../models/SystemFlag'
 import { evaluateTask, STOCK_ALARM_AUDIENCE } from './availability'
 
-// Raises/resolves `task_blocked` SystemFlags for gated packing tasks that currently have zero or
-// negative material capacity (maxUnits <= 0, zero or over-committed, with units still owed). Checkout
-// (see availability.ts) lets maxUnits go negative when started fills over-commit the shared pool, so
-// this must not be a strict === 0 check or a worse-than-zero shortage stays silent. Deduped by
-// payload.taskId; auto-resolves when a task regains capacity. The UI block state is derived live
-// per-read; this is the supervisor alarm.
+// Raises/resolves `task_blocked` SystemFlags for gated packing tasks that currently have zero material
+// capacity (maxUnits <= 0 with units still owed) — i.e. the PHYSICAL pool can't make a single unit.
+// evaluateTask reflects physical drawable stock only (no forward reservation for flour "committed" to
+// other in-progress jobs — that reservation used to deadlock jobs sharing a variety pool), so this
+// alarm fires on real shortage, not on concurrency. The `<= 0` (not `=== 0`) guard also catches any
+// residual negative capacity. Deduped by payload.taskId; auto-resolves when a task regains capacity.
+// The UI block state is derived live per-read; this is the supervisor alarm.
 
 // W4: packer_box_and_carton is the merged fill/seal/carton card — the flour-draw step for new-graph
 // jobs — so a flour-starved Pack card raises the supervisor alarm just as fill used to.
