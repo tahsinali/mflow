@@ -593,6 +593,33 @@ async function applyCompletionEffects(
         createdBy: userId,
       })
     } catch (err) { console.error('[qc_hold flag] non-fatal:', err) }
+    // IG QC pooling: a failed moisture reading condemns the whole SHARED pool, so quarantine the pooled
+    // sibling jobs too (they draw from the same flour) — else they'd sit `locked` with no alarm while
+    // their pool is held. Pool membership = sibling sieve-runs tagged with this job as their merge lead.
+    if (task.taskType === 'qm_flour_moisture_test') {
+      try {
+        const siblingSieves = await Task.find({
+          orgId: task.orgId, taskType: 'siever_sieve_run', 'completionData.leadJobId': String(task.jobId),
+        }).select('jobId')
+        for (const s of siblingSieves) {
+          const sibHeld = await ProductionJob.findOneAndUpdate(
+            { _id: s.get('jobId'), orgId: task.orgId, status: { $ne: 'qc_hold' } },
+            { status: 'qc_hold', holdReason: `${task.taskType} failed (pooled)`, heldByTask: task._id, heldAt: now },
+            { new: true },
+          )
+          if (!sibHeld) continue
+          try {
+            await emitFlag({
+              orgId: task.orgId, type: 'qc_hold', severity: 'critical', source: 'quality_gate',
+              audience: ['quality_manager', 'supervisor', 'ops_manager', 'plant_manager'],
+              message: `${sibHeld.get('shortId') ?? 'A job'} quarantined — ${gateLabel} failed (pooled)`,
+              payload: { jobId: String(s.get('jobId')), shortId: sibHeld.get('shortId') ?? null, taskType: task.taskType },
+              createdBy: userId,
+            })
+          } catch (err) { console.error('[qc_hold pool flag] non-fatal:', err) }
+        }
+      } catch (err) { console.error('[IG QC pool quarantine] non-fatal:', err) }
+    }
     return []
   }
 
@@ -603,6 +630,21 @@ async function applyCompletionEffects(
   if (task.taskType === 'qm_flour_moisture_test') {
     try { await SubLot.updateMany({ orgId: task.orgId, jobId: task.jobId }, { $set: { qcPassed: true } }) }
     catch (err) { console.error('[qcPassed flag] non-fatal:', err) }
+    // IG QC pooling: this lead reading covers the SHARED pool (all sub-lots live under it, now flagged
+    // QC-passed above). Resolve the pooled siblings' held moisture test — pass → done (merged). Sibling
+    // jobs then pack from the lead's QC-passed pool (drawIntermediateFefo draws across the variety).
+    try {
+      const siblingSieves = await Task.find({
+        orgId: task.orgId, taskType: 'siever_sieve_run', 'completionData.leadJobId': String(task.jobId),
+      }).select('jobId')
+      for (const s of siblingSieves) {
+        await Task.findOneAndUpdate(
+          { orgId: task.orgId, jobId: s.get('jobId'), taskType: 'qm_flour_moisture_test', status: { $ne: 'done' } } as any,
+          { $set: { status: 'done', completedAt: now, durationMinutes: 0, assignedTo: userId,
+                    completionData: { merged: true, leadJobId: String(task.jobId) } } },
+        )
+      }
+    } catch (err) { console.error('[IG QC pool resolve] non-fatal:', err) }
   }
 
   // Eager makeup: if this stage recorded a partial quantity, spawn a backorder child for the balance
@@ -810,6 +852,38 @@ export async function completeMergedRun(
       await ProductionJob.findByIdAndUpdate(j._id, { milledTotalKg: share })
       try { await consumeInHouseMilling(lead.orgId, String(j._id), userId) }
       catch (err) { console.error('[consumeInHouseMilling:merged] non-fatal:', err) }
+    }
+  }
+
+  // Pooled single-reading QM checks. A consolidated run mills/sieves the WHOLE pool under the lead, so
+  // the trial PSD (off milling) and the IG QC moisture test (off sieving) are single readings on the
+  // SHARED pooled flour — the QM does ONE on the lead, never a redundant per-sibling card.
+  const siblingIds = pooledJobIds.filter(jid => String(jid) !== String(lead.jobId))
+  if (siblingIds.length) {
+    if (isMilling) {
+      // Trial PSD is advisory (never gates). A sibling's stayed `locked` for the whole milling run
+      // (startMergedRun skips siblings' start-gate) and would only surface as a redundant card at
+      // completion — auto-complete it here instead, inheriting the lead's reading when the QM did it.
+      const leadPsd = await Task.findOne({ orgId: lead.orgId, jobId: lead.jobId, taskType: 'qm_trial_psd_check' })
+      const inherited = leadPsd?.get('status') === 'done' ? (leadPsd.get('completionData') as Record<string, unknown>) : null
+      for (const jid of siblingIds) {
+        await Task.findOneAndUpdate(
+          { orgId: lead.orgId, jobId: jid, taskType: 'qm_trial_psd_check', status: { $ne: 'done' } } as any,
+          { $set: { status: 'done', completedAt: now, durationMinutes: 0, assignedTo: userId, assignedToName: userName,
+                    completionData: { ...(inherited ?? {}), merged: true, leadJobId: String(lead.jobId) } } },
+        )
+      }
+    } else if (lead.taskType === 'siever_sieve_run') {
+      // IG QC is a HACCP CCP. Keep the pooled siblings' moisture test OUT of the QM queue — they hold no
+      // sub-lots (all live under the lead), so their reading would flag nothing. The sibling fan-out above
+      // unlocked it to `ready`; re-lock it. The lead's real reading resolves the pool (pass → siblings
+      // done / fail → siblings quarantined) in applyCompletionEffects when the QM completes it.
+      for (const jid of siblingIds) {
+        await Task.findOneAndUpdate(
+          { orgId: lead.orgId, jobId: jid, taskType: 'qm_flour_moisture_test', status: { $nin: ['done', 'in_progress'] } } as any,
+          { $set: { status: 'locked' }, $unset: { readyAt: '' } },
+        )
+      }
     }
   }
 }
