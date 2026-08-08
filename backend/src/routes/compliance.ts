@@ -14,9 +14,10 @@ import {
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
+import { complianceDigestSweepAllOrgs } from '../services/complianceDigest'
 import { verifierRoleFor, resolveVerifyTarget, myReworkItems, myIncidents } from '../services/complianceVerify'
 import { pickMaterials } from '../services/incidents'
-import { complianceSummary, attentionRows, byPerson } from '../services/complianceDashboard'
+import { complianceSummary, attentionRows, byPerson, overdueDetail } from '../services/complianceDashboard'
 
 // Facility-compliance logs (Maintenance, Hygiene, Pest Control). One engine, three log types.
 // Personal "My Compliance" is open to every authenticated user (they only ever see items assigned to
@@ -235,12 +236,15 @@ router.get('/dashboard', requireAuth, async (req, res) => {
     const days = Math.min(90, Math.max(1, Number(req.query.days) || 7))
     const to = new Date(now.getTime() + 24 * 3600 * 1000)
     const from = new Date(now.getTime() - days * 24 * 3600 * 1000)
-    const [summary, attention, people] = await Promise.all([
+    const [summary, attention, people, overdue] = await Promise.all([
       complianceSummary(orgId, from, to),
       attentionRows(orgId, now),
       byPerson(orgId, from, to),
+      overdueDetail(orgId, now),
     ])
-    res.json({ days, summary, attention, people })
+    // `overdue` is the per-person list behind the "Not done" tile; its length is the honest count
+    // (summary.notDone is the cheaper schedule-level number kept for Daily Review's tile).
+    res.json({ days, summary, attention, people, overdue })
   } catch (err) {
     console.error('[compliance dashboard]', err)
     res.status(400).json({ error: 'compliance_dashboard_failed' })
@@ -418,6 +422,23 @@ router.get('/logs', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[compliance logs list]', err)
     res.status(400).json({ error: 'compliance_logs_failed' })
+  }
+})
+
+// Single log detail — the drill-down behind a "Needs your attention" row, so a manager can see WHY
+// something failed or what a worker actually recorded (notes, checklist, answers, photos) instead of
+// only a state pill. Managerial + ₹-gated exactly like the register list. Registered before POST
+// /logs and after GET /logs so the `:id` param can't shadow the collection routes.
+router.get('/logs/:id', requireAuth, async (req, res) => {
+  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+    const log = await ComplianceLog.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean()
+    if (!log) return res.status(404).json({ error: 'not_found' })
+    res.json({ log: serializeLog(log, isPlantManager(res)) })
+  } catch (err) {
+    console.error('[compliance log detail]', err)
+    res.status(400).json({ error: 'compliance_log_failed' })
   }
 })
 
@@ -643,7 +664,14 @@ router.post('/logs/:id/verify', requireAuth, async (req, res) => {
 router.post('/sweep', async (req, res) => {
   const cronSecret = process.env.CRON_SECRET
   if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
-    res.json({ results: await complianceOverdueSweepAllOrgs() })
+    // The board sweep (raises flags) first, then the digest email (reads the same overdue/failed
+    // state and mails managers). The digest is best-effort — its failure must not fail the sweep.
+    const results = await complianceOverdueSweepAllOrgs()
+    const digest = await complianceDigestSweepAllOrgs().catch(err => {
+      console.error('[compliance digest sweep]', err)
+      return { orgs: 0, emailsSent: 0 }
+    })
+    res.json({ results, digest })
     return
   }
   requireAuth(req, res, async () => {

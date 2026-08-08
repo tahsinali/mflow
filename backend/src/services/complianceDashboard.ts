@@ -1,6 +1,10 @@
 import ComplianceLog from '../models/ComplianceLog'
 import ComplianceSchedule from '../models/ComplianceSchedule'
-import { COMPLIANCE_TYPES, type ComplianceType } from './compliance'
+import User from '../models/User'
+import {
+  COMPLIANCE_TYPES, type ComplianceType,
+  assignedUidsOf, assignedRolesOf, fansOut, personalNextDue, istStartOfToday,
+} from './compliance'
 
 export interface ComplianceSummary {
   // `doneCount` (work recorded-and-complete in the window) and `notDone` (schedules overdue right
@@ -23,6 +27,10 @@ export interface AttentionRow {
   who: string
   state: 'repeat_fail' | 'failed' | 'awaiting'
   ageHours: number
+  // A one-line "why" surfaced inline so the count/table stops being a dead-end: the fail reason for a
+  // failed item, blank for an awaiting one (whose problem is simply that it is unsigned). Full detail
+  // — notes, checklist, photos — is fetched on expand via GET /compliance/logs/:id.
+  reason?: string
 }
 
 // `awaiting` here means logs recorded but not yet signed off — NOT the "Not done / overdue
@@ -102,7 +110,7 @@ export async function attentionRows(orgId: string, now: Date): Promise<Attention
     { $match: { orgId, verifyState: 'failed' } },
     { $lookup: { from: 'compliancelogs', localField: '_id', foreignField: 'reworkOfLogId', as: 'successor' } },
     { $match: { successor: { $size: 0 } } },
-    { $project: { target: 1, type: 1, performedByName: 1, attempt: 1, verifiedAt: 1, performedAt: 1 } },
+    { $project: { target: 1, type: 1, performedByName: 1, attempt: 1, verifiedAt: 1, performedAt: 1, failReason: 1 } },
     { $sort: { verifiedAt: 1 } },
     { $limit: 50 },
   ])
@@ -112,6 +120,7 @@ export async function attentionRows(orgId: string, now: Date): Promise<Attention
       // verifiedAt is when the fail was recorded; fall back to performedAt for a log that predates
       // that field ever being set (or bypassed the verify route) — never let age come out as NaN.
       state: (Number(l.attempt) || 1) >= 2 ? 'repeat_fail' : 'failed', ageHours: hours(l.verifiedAt || l.performedAt),
+      reason: l.failReason || '',
     })
   }
 
@@ -154,6 +163,99 @@ export async function byPerson(orgId: string, from: Date, to: Date): Promise<Per
     assigned: g.assigned, done: g.done, failed: g.failed,
     awaiting: Math.max(0, g.assigned - g.done - g.failed),
   }))
+}
+
+// One overdue *obligation* — a person who owes a specific scheduled check that is past due. The
+// dashboard's "Not done" count is only a number; this is the list behind it, which never existed
+// before: a manager could see "23 overdue" but not what they were or who owned them.
+//
+// Resolution mirrors the worker's own "/mine" view so the two can never disagree:
+//   - A single-assignee schedule contributes ONE row when its shared nextDueAt is past.
+//   - A fan-out schedule (any role, or >1 named person) contributes one row PER assignee whose OWN
+//     next-due (derived from their own last completion, not the shared anchor) is past. This is why a
+//     bare countDocuments over nextDueAt is wrong for fan-out schedules — the shared anchor stays in
+//     the past forever even after everyone has done their cycle, so it both over- and mis-counts.
+export interface OverdueRow {
+  scheduleId: string
+  label: string           // schedule title (+ target when it adds location)
+  type: ComplianceType
+  who: string             // the person who owes it (name), or '—' when unresolved
+  frequency: string
+  overdueDays: number     // whole IST days past due, ≥1
+}
+
+// Cap so a misconfigured org (hundreds of daily schedules × many roles) can never return an unbounded
+// list. If we ever hit it the summary's numeric count still tells the true scale.
+const OVERDUE_ROW_CAP = 300
+
+export async function overdueDetail(orgId: string, now = new Date()): Promise<OverdueRow[]> {
+  const start = istStartOfToday(now)
+  const dayMs = 24 * 3600 * 1000
+  const daysPast = (due: Date) => Math.max(1, Math.round((start.getTime() - due.getTime()) / dayMs))
+
+  const schedules = await ComplianceSchedule.find({ orgId, active: true })
+    .select('title target type frequency intervalDays nextDueAt assignedUids assignedNames assignedRoles assignedTo assignedToName assignedRole')
+    .lean()
+
+  const labelOf = (s: any) => (s.target && s.target !== s.title ? `${s.title} · ${s.target}` : s.title)
+  const rows: OverdueRow[] = []
+
+  const single = (schedules as any[]).filter(s => !fansOut(s))
+  const fan = (schedules as any[]).filter(s => fansOut(s))
+
+  // Single-assignee: the shared nextDueAt IS that person's due date.
+  for (const s of single) {
+    const due = new Date(s.nextDueAt)
+    if (due >= start) continue
+    const who = (s.assignedNames?.[0] as string) || s.assignedToName || s.assignedTo || '—'
+    rows.push({ scheduleId: String(s._id), label: labelOf(s), type: s.type, who, frequency: s.frequency, overdueDays: daysPast(due) })
+  }
+
+  if (fan.length) {
+    const fanIds = fan.map(s => s._id)
+    // Each fan-out assignee's own last completion per schedule (one grouped read for all of them).
+    const grouped = await ComplianceLog.aggregate([
+      { $match: { orgId, scheduleId: { $in: fanIds }, performedBy: { $nin: [null, ''] } } },
+      { $group: { _id: { s: '$scheduleId', u: '$performedBy' }, last: { $max: '$performedAt' } } },
+    ])
+    const lastByPair = new Map<string, Date>()
+    for (const g of grouped) lastByPair.set(`${String(g._id.s)}|${g._id.u}`, g.last)
+
+    // Resolve role membership once: which active users hold each role this org uses.
+    const wantedRoles = new Set<string>(fan.flatMap(s => assignedRolesOf(s)))
+    const usersByRole = new Map<string, { uid: string; name: string }[]>()
+    if (wantedRoles.size) {
+      const users = await User.find({ orgId, isActive: true, roles: { $in: [...wantedRoles] as any } })
+        .select('firebaseUid displayName roles').lean()
+      for (const u of users as any[]) {
+        for (const r of u.roles || []) {
+          if (!wantedRoles.has(r)) continue
+          if (!usersByRole.has(r)) usersByRole.set(r, [])
+          usersByRole.get(r)!.push({ uid: u.firebaseUid, name: u.displayName || u.firebaseUid })
+        }
+      }
+    }
+
+    for (const s of fan) {
+      // The person set this schedule fans out to: named uids (name aligned) ∪ every member of each
+      // assigned role. De-duped by uid so someone both named and role-covered owes it only once.
+      const people = new Map<string, string>()  // uid → name
+      const uids = assignedUidsOf(s), names = (s.assignedNames as string[]) || []
+      uids.forEach((u, i) => { if (u) people.set(u, names[i] || s.assignedToName || u) })
+      for (const r of assignedRolesOf(s)) for (const m of usersByRole.get(r) || []) {
+        if (!people.has(m.uid)) people.set(m.uid, m.name)
+      }
+      for (const [uid, name] of people) {
+        const due = personalNextDue(s, lastByPair.get(`${String(s._id)}|${uid}`))
+        if (due >= start) continue
+        rows.push({ scheduleId: String(s._id), label: labelOf(s), type: s.type, who: name, frequency: s.frequency, overdueDays: daysPast(due) })
+      }
+    }
+  }
+
+  // Most overdue first — that is what a manager triages down from.
+  rows.sort((a, b) => b.overdueDays - a.overdueDays)
+  return rows.slice(0, OVERDUE_ROW_CAP)
 }
 
 export { COMPLIANCE_TYPES }
