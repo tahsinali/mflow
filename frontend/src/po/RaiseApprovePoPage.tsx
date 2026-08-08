@@ -75,7 +75,7 @@ export default function RaiseApprovePoPage() {
             <span className="ml-1.5 text-[11px] bg-blue-100 text-blue-700 rounded-full px-1.5 py-0.5 tabular-nums">{actionTotal}</span>
           )}
         </TabButton>
-        <TabButton on={tab === 'history'} onClick={() => setTab('history')}>PO History</TabButton>
+        <TabButton on={tab === 'history'} onClick={() => setTab('history')}>Search PO</TabButton>
       </div>
 
       {tab === 'raise' ? (
