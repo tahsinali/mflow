@@ -1,0 +1,74 @@
+import Organization from '../models/Organization'
+import { sendResendEmail, resolveRoleRecipients, esc } from './email'
+
+// Immediate email for the handful of CRITICAL flags that can't wait for someone to open the Live
+// Alarms board. Every other flag stays board-only. This is the flag→email bridge: emitFlag() calls
+// emailCriticalFlag() after writing the row, so any critical emit site is covered without touching
+// the site. Best-effort — never throws, never blocks the flag from being created.
+//
+// Routing is by ROLE (resolveRoleRecipients), not a hand-kept address list, so a new manager/QM/
+// supervisor starts receiving alerts the moment they hold the role. Gated on severity === 'critical'
+// so production_shortfall only pages on a zero-output job (its partial variant is a 'warning').
+//
+// NOT here on purpose: compliance_repeat_fail (→ a future digest, not a page) and
+// grain_inspection_pending (already emails via its own hourly sweep).
+export const CRITICAL_ALERT_ROLES: Record<string, string[]> = {
+  help_request:         ['supervisor', 'plant_manager', 'ops_manager'],
+  compliance_incident:  ['quality_manager', 'plant_manager', 'ops_manager'],
+  qc_hold:              ['quality_manager', 'plant_manager', 'ops_manager'],
+  fg_dispatch_no_stock: ['plant_manager', 'ops_manager', 'supervisor'],
+  rush_po:              ['plant_manager', 'ops_manager', 'supervisor'],
+  production_shortfall: ['plant_manager', 'ops_manager', 'supervisor'],
+}
+
+// Subject-line label per alert (the flag `message` carries the specifics).
+const ALERT_LABEL: Record<string, string> = {
+  help_request:         'Floor help request',
+  compliance_incident:  'Stop-work incident',
+  qc_hold:              'QC hold — job quarantined',
+  fg_dispatch_no_stock: 'Dispatch beyond stock',
+  rush_po:              'Rush PO',
+  production_shortfall: 'Production shortfall',
+}
+
+// Pure: which roles (if any) this flag should page right now. Returns null when the type isn't a
+// paging alert or the severity isn't critical — the single source of truth for "does this email?".
+export function rolesForCriticalAlert(type: string, severity?: string): string[] | null {
+  if (severity !== 'critical') return null
+  return CRITICAL_ALERT_ROLES[type] ?? null
+}
+
+const APP_URL = () => `${(process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')}/flags`
+
+// Pure content builder. The flag's own message is the body; the label frames the subject.
+export function criticalAlertContent(type: string, message: string, orgName: string): { subject: string; html: string; text: string } {
+  const label = ALERT_LABEL[type] ?? type
+  const subject = `⚠ ${label} · ${orgName}`
+  const html = `
+    <div style="font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:520px;color:#111">
+      <p style="font-size:15px"><b>${esc(label)}</b> — needs attention now.</p>
+      <p style="font-size:14px;color:#333">${esc(message)}</p>
+      <p style="font-size:13px;margin-top:16px"><a href="${esc(APP_URL())}" style="color:#2563eb">Open Live Alarms in MFlow →</a></p>
+    </div>`
+  const text = `${label} — needs attention now.\n\n${message}\n\n${APP_URL()}`
+  return { subject, html, text }
+}
+
+// Best-effort side-effect for emitFlag: if this flag pages, mail the routed roles. Swallows all
+// errors (a failed alert email must never break the action that raised the flag).
+export async function emailCriticalFlag(input: { orgId: string; type: string; severity?: string; message: string }): Promise<boolean> {
+  try {
+    const roles = rolesForCriticalAlert(input.type, input.severity)
+    if (!roles) return false
+    const [org, recipients] = await Promise.all([
+      Organization.findOne({ slug: input.orgId }).select('name').lean() as any,
+      resolveRoleRecipients(input.orgId, roles),
+    ])
+    if (!recipients.length) return false
+    const { subject, html, text } = criticalAlertContent(input.type, input.message, org?.name ?? input.orgId)
+    return await sendResendEmail(recipients, subject, html, text)
+  } catch (err) {
+    console.error('[flagEmail]', err)
+    return false
+  }
+}

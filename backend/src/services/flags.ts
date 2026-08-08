@@ -1,4 +1,5 @@
 import SystemFlag from '../models/SystemFlag'
+import { emailCriticalFlag } from './flagEmail'
 
 // Roles that see every flag (the spec: "managers see all").
 export const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -43,13 +44,16 @@ export async function resolveAgedFlags(orgId: string, now: Date = new Date(), re
 }
 
 // Write a SystemFlag (the uniform event every signal emits). orgId is required; status defaults
-// to 'open'. This is the single producer entry point a future notification bus subscribes behind.
+// to 'open'. This is the single producer entry point the notification bridge sits behind: after the
+// row is written, a handful of CRITICAL types also email the routed roles immediately (emailCriticalFlag
+// is a no-op for everything else). The email is best-effort and awaited so it reliably completes within
+// the request on scale-to-zero Cloud Run — it never throws, so it can't break the flag or the caller.
 export async function emitFlag(partial: EmitFlagInput) {
   if (!partial.orgId) throw new Error('emitFlag: orgId required')
   if (!partial.type) throw new Error('emitFlag: type required')
   if (!partial.message) throw new Error('emitFlag: message required')
   if (!partial.source) throw new Error('emitFlag: source required')
-  return SystemFlag.create({
+  const flag = await SystemFlag.create({
     orgId: partial.orgId,
     type: partial.type,
     message: partial.message,
@@ -60,4 +64,6 @@ export async function emitFlag(partial: EmitFlagInput) {
     createdBy: partial.createdBy,
     status: 'open',
   })
+  await emailCriticalFlag({ orgId: partial.orgId, type: partial.type, severity: partial.severity ?? 'info', message: partial.message })
+  return flag
 }

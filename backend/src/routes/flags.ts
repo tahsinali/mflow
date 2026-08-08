@@ -1,14 +1,15 @@
 import { Router } from 'express'
 import SystemFlag from '../models/SystemFlag'
 import { requireAuth } from '../middleware/auth'
-import { flagVisibleToRole } from '../services/flags'
+import { flagVisibleToRole, emitFlag } from '../services/flags'
 import { computeCoverageFlags } from '../services/coverageFlags'
 
 const router = Router()
 
 // Floor help request: any worker can raise a free-text "need help" message that lands on the Live
-// Alarms board for managers + supervisors. Routed as a SystemFlag so the future notification bus
-// (PA/WhatsApp/push) can subscribe without changing this. Identity comes from the token, never the body.
+// Alarms board for managers + supervisors. Routed through emitFlag (not a raw SystemFlag.create) so
+// the critical-alert email bridge fires — a help request emails supervisors + managers immediately.
+// Identity comes from the token, never the body.
 router.post('/help', requireAuth, async (req, res) => {
   try {
     const text = String(req.body?.message ?? '').trim()
@@ -19,7 +20,7 @@ router.post('/help', requireAuth, async (req, res) => {
     if (typeof req.body?.jobId === 'string') payload.jobId = req.body.jobId
     if (typeof req.body?.category === 'string') payload.category = req.body.category
     if (context) payload.context = context
-    await SystemFlag.create({
+    await emitFlag({
       orgId: res.locals.orgId,
       type: 'help_request',
       // Critical for now (re-evaluate in a few weeks) — every floor help request should command attention.
