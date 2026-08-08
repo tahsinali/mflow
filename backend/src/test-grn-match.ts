@@ -5,7 +5,7 @@ import PoCloseout from './models/PoCloseout'
 import Challan from './models/Challan'
 import ProductionJob from './models/ProductionJob'
 import GrnReceipt from './models/GrnReceipt'
-import { resolveGrnToPo } from './services/grnMatch'
+import { resolveGrnToPo, poNumbersMatch, poCandidates, parenPoRef } from './services/grnMatch'
 
 const ORG = 'grn-match-test'
 
@@ -45,6 +45,74 @@ test('same PO number, two clients → ambiguous unless client narrows it', async
   const narrowed = await resolveGrnToPo(ORG, { poNumber: 'DUP', client: { name: null, gstin: 'G2' }, lines: [] }, 'h', undefined)
   expect(narrowed.resolution).toBe('matched')
   expect(narrowed.matchedPo?.clientGstin).toBe('G2')
+})
+
+// ---- poNumbersMatch (pure) -------------------------------------------------------------------
+
+test('poNumbersMatch: exact match is case-insensitive', () => {
+  expect(poNumbersMatch('PO1', 'po1')).toBe(true)
+  expect(poNumbersMatch('41693910005559', '41693910005559')).toBe(true)
+})
+
+test('poNumbersMatch: a bare significant number matches a delimited token of a wrapped PO', () => {
+  // firstclub stores PO-<millstoryNo>-<warehouse>; the GRN reports the bare millstory number.
+  expect(poNumbersMatch('PO-139015-FRHBLRKKH01', '139015')).toBe(true)
+  expect(poNumbersMatch('139015', 'PO-139015-FRHBLRKKH01')).toBe(true)
+})
+
+test('poNumbersMatch: does NOT loose-substring match and ignores insignificant tokens', () => {
+  expect(poNumbersMatch('PO-139015-FRHBLRKKH01', '141088')).toBe(false)   // different number
+  expect(poNumbersMatch('PO-139015-FRHBLRKKH01', 'PO')).toBe(false)       // generic token, no digit
+  expect(poNumbersMatch('BLRPO131711', '131711')).toBe(false)            // no delimiter → not a token
+  expect(poNumbersMatch('PO-139015-FRHBLRKKH01', '1390')).toBe(false)    // partial, not whole token
+})
+
+// ---- parenPoRef (pure) -----------------------------------------------------------------------
+
+test('parenPoRef: extracts a parenthesised 5+-digit PO reference from email text', () => {
+  expect(parenPoRef('...PO Number: 141088 ... PO Name: Mill Story Revised Po(139015)-07.08.2026')).toBe('139015')
+  expect(parenPoRef('Mill Story Revised Po(134688)-04/08/2026')).toBe('134688')
+})
+
+test('parenPoRef: null when there is no parenthesised group (loose numbers are NOT trusted)', () => {
+  expect(parenPoRef('PO Number: 141088  Invoice: MS0716  GRN-126088')).toBeNull()   // no parens → no ref
+  expect(parenPoRef('order (123) tiny')).toBeNull()                                 // <5 digits
+  expect(parenPoRef(null)).toBeNull()
+  expect(parenPoRef('')).toBeNull()
+})
+
+// ---- poCandidates (pure) ---------------------------------------------------------------------
+
+test('poCandidates: the email-mined priority ref is tried BEFORE the document PO number', () => {
+  expect(poCandidates({ poNumber: '141088', priorityPoRef: '139015', client: { name: null, gstin: null }, lines: [] }))
+    .toEqual(['139015', '141088'])
+})
+
+test('poCandidates: falls back to the primary PO number when there is no priority ref; dedups; drops blanks', () => {
+  expect(poCandidates({ poNumber: '141088', client: { name: null, gstin: null }, lines: [] })).toEqual(['141088'])
+  // priority ref is tried first, so the case-insensitive dedup keeps its casing ('po1'); either matches anyway.
+  expect(poCandidates({ poNumber: 'PO1', priorityPoRef: 'po1', client: { name: null, gstin: null }, lines: [] })).toEqual(['po1'])
+  expect(poCandidates({ poNumber: null, priorityPoRef: null, client: { name: null, gstin: null }, lines: [] })).toEqual([])
+})
+
+// ---- resolveGrnToPo: PO-name extraction + wrapped-format match -------------------------------
+
+test('resolveGrnToPo: matches the millstory PO from the email-mined priority ref, not the client PO number', async () => {
+  await connectDB(); await reset(); await seedPo('PO-139015-FRHBLRKKH01', 'G1', 'Firstclub')
+  const r = await resolveGrnToPo(ORG,
+    { poNumber: '141088', priorityPoRef: '139015', client: { name: null, gstin: null }, lines: [] }, 'h', undefined)
+  expect(r.resolution).toBe('matched')
+  expect(r.matchedPo?.poNumber).toBe('PO-139015-FRHBLRKKH01')
+})
+
+test('resolveGrnToPo: the priority ref wins even when the client PO number also matches a PO', async () => {
+  await connectDB(); await reset()
+  await seedPo('PO-139015-FRHBLRKKH01', 'G1', 'Firstclub')   // the real millstory PO
+  await seedPo('141088', 'G9', 'Someone Else')               // a decoy that equals the client PO number
+  const r = await resolveGrnToPo(ORG,
+    { poNumber: '141088', priorityPoRef: '139015', client: { name: null, gstin: null }, lines: [] }, 'h', undefined)
+  expect(r.resolution).toBe('matched')
+  expect(r.matchedPo?.poNumber).toBe('PO-139015-FRHBLRKKH01')
 })
 
 test('already-uploaded file hash → duplicate', async () => {

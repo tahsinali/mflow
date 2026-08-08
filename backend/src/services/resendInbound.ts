@@ -64,6 +64,21 @@ export function senderAllowed(from: string, allowed: string[] | undefined): bool
   return false
 }
 
+// Fetch an inbound email's plain-text body (falls back to HTML with tags stripped). Used to recover a PO
+// reference that a client names only in the covering email, not in the GRN attachment. Best-effort: the
+// caller treats a throw / empty as "no body" and proceeds on the attachment alone.
+export async function fetchInboundEmailText(emailId: string, apiKey: string): Promise<string> {
+  const resp = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  })
+  if (!resp.ok) throw new Error(`resend email fetch ${resp.status}`)
+  const body = await resp.json() as any
+  const text = typeof body?.text === 'string' ? body.text : ''
+  if (text.trim()) return text
+  const html = typeof body?.html === 'string' ? body.html : ''
+  return html.replace(/<[^>]+>/g, ' ')   // crude tag-strip so parenthesised refs survive
+}
+
 export interface InboundAttachment { id: string; filename: string; contentType: string; downloadUrl: string }
 
 // List an inbound email's attachments (metadata + a short-lived signed download_url). Resend:

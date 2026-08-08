@@ -2,9 +2,9 @@ import Organization from '../models/Organization'
 import { pdfHash } from './poDedup'
 import { parseGrnPdf, type ParsedGrn } from './grnParse'
 import { parseGrnXlsx } from './grnParseXlsx'
-import { resolveGrnToPo, type GrnResolution } from './grnMatch'
+import { resolveGrnToPo, parenPoRef, type GrnResolution } from './grnMatch'
 import { commitGrn } from './grnReceipt'
-import { fetchInboundPdfBase64, fetchInboundXlsxBase64, senderAllowed, extractEmail } from './resendInbound'
+import { fetchInboundPdfBase64, fetchInboundXlsxBase64, fetchInboundEmailText, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 
 // Orchestrates one inbound `email.received` event into a GRN. The webhook route has already verified
@@ -99,6 +99,7 @@ export interface InboundGrnDeps {
   parsePdf?: (base64: string) => Promise<ParsedGrn>
   fetchXlsx?: (emailId: string, apiKey: string) => Promise<{ filename: string; base64: string } | null>
   parseXlsx?: (base64: string) => Promise<ParsedGrn>
+  fetchBody?: (emailId: string, apiKey: string) => Promise<string>
 }
 
 export async function processInboundGrn(
@@ -108,6 +109,7 @@ export async function processInboundGrn(
   const parsePdf = deps.parsePdf ?? parseGrnPdf
   const fetchXlsx = deps.fetchXlsx ?? fetchInboundXlsxBase64
   const parseXlsx = deps.parseXlsx ?? parseGrnXlsx
+  const fetchBody = deps.fetchBody ?? fetchInboundEmailText
 
   const org = await resolveInboundOrg(evt.to ?? [])
   if (!org) return { status: 'ignored', reason: 'no_matching_org' }
@@ -147,6 +149,12 @@ export async function processInboundGrn(
     }
 
     const parsed = await parse(file.base64)
+    // Some clients name OUR PO only in the covering email (their GRN cites their own PO number). Best-effort:
+    // mine a parenthesised PO ref from the email subject + body and let the matcher try it before the
+    // document's PO number. A body-fetch hiccup must not sink the GRN — fall back to the attachment alone.
+    const body = await fetchBody(evt.emailId, apiKey).catch(() => '')
+    const priorityPoRef = parenPoRef(`${evt.subject ?? ''}\n${body}`)
+    if (priorityPoRef) parsed.priorityPoRef = priorityPoRef
     const fileHash = pdfHash(file.base64)
     const resolution = await resolveGrnToPo(org.orgId, parsed, fileHash)
     const decision = decideInboundGrn(resolution, parsed, !usedXlsx)

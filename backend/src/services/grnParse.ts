@@ -1,7 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk'
 
 export interface ParsedGrnLine { clientSku: string; batchCode?: string | null; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }
-export interface ParsedGrn { poNumber?: string | null; client: { name: string | null; gstin: string | null }; lines: ParsedGrnLine[] }
+// priorityPoRef: an optional higher-priority PO reference the matcher should try BEFORE `poNumber`. The
+// document's own `poNumber` can be the CLIENT's internal PO (not one we key on) while OUR PO number is
+// cited elsewhere — e.g. in the covering email's order name "…Po(139015)". The inbound pipeline mines that
+// from the email text and sets it here; the PDF/xlsx parsers never populate it. See `poCandidates`.
+export interface ParsedGrn { poNumber?: string | null; priorityPoRef?: string | null; client: { name: string | null; gstin: string | null }; lines: ParsedGrnLine[] }
 
 // Pure: shape + clean whatever Claude returned. Extracted so it's testable without a network call.
 export function normalizeParsedGrn(raw: any): ParsedGrn {

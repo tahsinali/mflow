@@ -102,6 +102,24 @@ test('processInboundGrn rejects an un-allowlisted sender WITHOUT fetching the at
   expect(await GrnReceipt.findOne({ orgId: 'A' })).toBeNull()
 })
 
+test('processInboundGrn recovers OUR PO from the email body when the PDF cites the client’s own PO number', async () => {
+  await connectDB(); await seedOrgA()
+  // Our PO is stored wrapped (PO-<n>-<warehouse>); the GRN PDF parses the CLIENT's own PO number (141088),
+  // which is NOT in our system. Our PO number (139015) is only named in the covering email body.
+  await Promise.all([PoDraft.deleteMany({ orgId: 'A' }), ProductionJob.deleteMany({ orgId: 'A' }), Challan.deleteMany({ orgId: 'A' }), GrnReceipt.deleteMany({ orgId: 'A' })])
+  const job = await ProductionJob.create({ orgId: 'A', product: 'X', productCategory: 'flour', qty: 10, deliveryDeadline: new Date('2026-07-04'), createdBy: 's', poNumber: 'PO-139015-FRHBLRKKH01', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-139015-FRHBLRKKH01', clientGstin: 'G1', units: 10 }] })
+  await PoDraft.create({ orgId: 'A', poNumber: 'PO-139015-FRHBLRKKH01', clientName: 'Acme', clientGstin: 'G1', createdBy: 's', status: 'created', dispatchTargetDate: new Date('2026-07-04'), sourcePos: [{ poNumber: 'PO-139015-FRHBLRKKH01', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 10, unitPrice: 100, gstRate: 5 }] }] })
+  await Challan.create({ orgId: 'A', clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-139015-FRHBLRKKH01'], status: 'dispatched', gstMode: 'inter', createdBy: 's', dispatchedAt: new Date('2026-07-04'), lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5 }] })
+
+  const clientPoParsed: ParsedGrn = { poNumber: '141088', client: { name: 'Acme', gstin: 'G1' }, lines: [{ clientSku: 'S1', batchCode: null, receivedQty: 10, damagedQty: null, rejectedQty: null }] }
+  const fetchBody = vi.fn(async () => 'PO Number: 141088\nPO Name: Mill Story Revised Po(139015)-07.08.2026\nInvoice Number: MS0716\nGRN ID: GRN-126088')
+  const out = await processInboundGrn(
+    { emailId: 'em_fc', from: 'ap@acme.com', to: ['grn@in.millstory.in'], subject: 'GRN Completed — PO: 141088 | INV: MS0716' },
+    { ...deps, parsePdf: async () => clientPoParsed, fetchBody })
+  expect(out).toMatchObject({ status: 'committed', poNumber: 'PO-139015-FRHBLRKKH01' })
+  expect(fetchBody).toHaveBeenCalled()
+})
+
 test('processInboundGrn sends an unmatched PO to review (no commit)', async () => {
   await connectDB(); await seedOrgA(); await seedPoA()
   const noMatch: ParsedGrn = { poNumber: 'PO-DOES-NOT-EXIST', client: { name: 'Acme', gstin: 'G1' }, lines: [{ clientSku: 'S1', receivedQty: 5 }] }
