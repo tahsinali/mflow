@@ -173,6 +173,51 @@ async function rawCostForKg(
   return { cost: finishedKg * grossUp(cfg?.yieldPct) * cost, found }
 }
 
+// raw-material ₹ for `finishedKg` of an ASSEMBLY blend's output (productType:'blend'), rolling up its
+// blendRecipe components. Cost basis matches rawCostForKg — raw ingredients only, no milling/labour
+// overhead (that lives in the expense/overhead pool):
+//  - grain: milled to order → resolve the component product's rawMaterialId (authoritative via its
+//    ProductConfig, no varietyKey fallback) and gross up by ITS yield, exactly like a milled part.
+//  - additive/repack: drawn from raw lots as-is → material cost by RawMaterial _id, no yield gross-up.
+//  - intermediate (legacy): a pre-made flour → recurse into that product's cost per kg (cycle-guarded).
+// `found` is false if ANY component's cost master is missing → the caller flags the line 'uncosted'
+// rather than booking a silently-understated COGS. `seen` guards intermediate → intermediate cycles.
+async function blendCostForKg(
+  orgId: string, cfg: any,
+  cfgCache: Map<string, any>, costCache: Map<string, { cost: number; found: boolean }>, rmCache: Map<string, any>,
+  finishedKg: number, seen: Set<string> = new Set(),
+): Promise<{ cost: number; found: boolean }> {
+  const recipe = cfg?.blendRecipe as { kind: string; ref: string; fraction: number }[] | undefined
+  if (!recipe?.length) return { cost: 0, found: false }
+  let total = 0
+  let allFound = true
+  for (const c of recipe) {
+    const frac = Number(c.fraction) || 0
+    if (frac <= 0) continue
+    if (c.kind === 'additive' || c.kind === 'repack') {
+      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: c.ref }, costCache)
+      if (!found) allFound = false
+      total += finishedKg * frac * cost   // drawn as-is — no yield gross-up
+    } else if (c.kind === 'grain') {
+      const partCfg = await getConfigByVariety(orgId, c.ref, cfgCache)
+      const rawId = partCfg?.rawMaterialId ? String(partCfg.rawMaterialId) : null
+      if (!rawId) { allFound = false; continue }
+      const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: rawId }, costCache)
+      if (!found) allFound = false
+      total += finishedKg * frac * grossUp(partCfg?.yieldPct) * cost
+    } else if (c.kind === 'intermediate') {
+      if (seen.has(c.ref)) { allFound = false; continue }
+      const partCfg = await getConfigByVariety(orgId, c.ref, cfgCache)
+      const sub = partCfg?.productType === 'blend'
+        ? await blendCostForKg(orgId, partCfg, cfgCache, costCache, rmCache, 1, new Set([...seen, c.ref]))
+        : await rawCostForKg(orgId, { grainVariety: c.ref }, partCfg, cfgCache, costCache, rmCache, 1)
+      if (!sub.found) allFound = false
+      total += finishedKg * frac * sub.cost
+    }
+  }
+  return { cost: total, found: allFound }
+}
+
 async function packingCostPerUnit(orgId: string, sku: string, cache: Map<string, number>): Promise<number> {
   if (cache.has(sku)) return cache.get(sku)!
   const bom = await MaterialBom.findOne({ orgId, productSku: sku }).lean() as any
@@ -219,9 +264,10 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
     if (!byChannel.has(key)) byChannel.set(key, { channel: key, clientName: name || key, netRevenue: 0, rawMaterialCost: 0, packingCost: 0, units: 0, channelDirectCost: 0 })
     return byChannel.get(key)!
   }
-  // Assembly-blend lines (ProductConfig.productType==='blend') are held OUT of the waterfall — their
-  // ingredient COGS isn't costed yet (P2), so folding in ₹0 raw cost would silently inflate margin.
-  // TODO(P2): assembly-blend ingredient COGS (roll up blendRecipe intermediate flour + additive costs).
+  // Assembly-blend lines are now costed via blendCostForKg (blendRecipe roll-up) and folded into the
+  // waterfall like any other line; a blend whose component cost master is missing lands in costGapByKey
+  // ('uncosted') instead. blendFlagByKey is retained (always empty now) so the report's back-compat
+  // `blendFlags` field still exists for any existing consumer — safe to retire once nothing reads it.
   const blendFlagByKey = new Map<string, BlendFlag>()
   // Non-blend lines missing price or cost master data — held OUT of the waterfall for the same
   // "flag loudly, don't guess ₹0" reason as blends. See CostGapFlag.
@@ -238,16 +284,13 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
       const job = jobById.get(String(l.jobId))
       const cfg = await getConfigByVariety(orgId, job?.grainVariety, cfgCache)
       const isAssemblyBlend = cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length)
-      if (isAssemblyBlend) {
-        const key = `${c.clientGstin || '__untagged__'}::${l.clientSku}`
-        const existing = blendFlagByKey.get(key)
-        if (existing) { existing.units += units; existing.netRevenue += units * price }
-        else blendFlagByKey.set(key, { channel: c.clientGstin || '__untagged__', clientName: c.clientName || c.clientGstin || '__untagged__', sku: l.clientSku, units, netRevenue: units * price })
-        continue
-      }
-
       const finishedKg = l.dispatchedWeightKg || 0
-      const rawResult = await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg)
+      // Assembly blends now cost via their blendRecipe (grain grossed-up by yield + additive/repack at
+      // material cost); everything else via rawCostForKg. A blend whose component cost master is missing
+      // returns found:false and lands in the same 'uncosted' CostGapFlag path below — never a silent ₹0.
+      const rawResult = isAssemblyBlend
+        ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg)
+        : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg)
       // unpriced: price resolved to ₹0 while units actually shipped — revenue would be silently
       // understated. uncosted: weight shipped but no RawMaterial/GrainLot cost source was found —
       // COGS would be silently ₹0, overstating margin. Either way, exclude + flag rather than guess.

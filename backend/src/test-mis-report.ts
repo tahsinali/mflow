@@ -76,7 +76,7 @@ test('untagged direct expense falls back to overhead instead of vanishing', asyn
   expect(rep.company.overhead).toBe(150)
 })
 
-test('assembly-blend lines are excluded from the waterfall and surfaced as flags', async () => {
+test('assembly-blend lines are costed via blendRecipe and folded into the waterfall', async () => {
   const sku = 'SHARBATI-5KG'
   await seedMilledSku(sku, 'sharbati', 0.9, 40, 5)
   const job = await ProductionJob.create({ orgId, grainVariety: 'sharbati', clientGstin: 'G1', clientName: 'FirstClub', clientSku: sku, product: 'Sharbati Flour', productCategory: 'flour', qty: 500, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
@@ -85,10 +85,16 @@ test('assembly-blend lines are excluded from the waterfall and surfaced as flags
     lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 500, gstRate: 0.05, unitSellPrice: 60 }],
   })
 
-  // Assembly-blend product (pancake mix) on a separate channel — no milledRecipe, has blendRecipe.
+  // Assembly-blend product (pancake mix) on a separate channel — costed by rolling up its blendRecipe:
+  // a milled-to-order grain component (grossed up by ITS yield) + an additive drawn from raw lots.
+  const jowar = await RawMaterial.create({ orgId, varietyKey: 'jowar', name: 'jowar', unitCost: 40, createdBy: 'u' })
+  await GrainLot.create({ orgId, rawMaterialId: jowar._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 1000, lotId: 'GL-J', receivedBy: 'u' })
+  await ProductConfig.create({ orgId, productKey: 'jowar', yieldPct: 0.9, productType: 'milled', rawMaterialId: jowar._id, updatedBy: 'u' })
+  const sugar = await RawMaterial.create({ orgId, varietyKey: 'sugar', name: 'sugar', unitCost: 20, createdBy: 'u' })
+
   const blendSku = 'PANCAKE-MIX-1KG'
   await ProductConfig.create({ orgId, productKey: 'pancake_mix', productType: 'blend',
-    blendRecipe: [{ kind: 'intermediate', ref: 'sharbati', fraction: 0.8 }, { kind: 'additive', ref: 'sugar', fraction: 0.2 }],
+    blendRecipe: [{ kind: 'grain', ref: 'jowar', fraction: 0.8 }, { kind: 'additive', ref: String(sugar._id), fraction: 0.2 }],
     updatedBy: 'u' })
   await ClientSkuMapping.create({ orgId, clientGstin: 'G2', clientSku: blendSku, productLabel: blendSku, grainVariety: 'pancake_mix', nlc: 90, gstRate: 0.05, status: 'confirmed' })
   const blendJob = await ProductionJob.create({ orgId, grainVariety: 'pancake_mix', clientGstin: 'G2', clientName: 'Zomato', clientSku: blendSku, product: 'Pancake Mix', productCategory: 'mix', qty: 200, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
@@ -98,16 +104,14 @@ test('assembly-blend lines are excluded from the waterfall and surfaced as flags
   })
 
   const rep = await computeMisReport(orgId, '2026-08')
-  // Blend channel never appears in the margin waterfall at all.
-  expect(rep.channels.find(c => c.channel === 'G2')).toBeUndefined()
-  const flag = rep.blendFlags?.find(f => f.sku === blendSku)
-  expect(flag).toBeTruthy()
-  expect(flag!.channel).toBe('G2')
-  expect(flag!.units).toBe(40)
-  expect(flag!.netRevenue).toBe(40 * 90)
-  // Company CM1 reflects only the non-blend channel (G1) — the blend line contributes nothing.
-  const g1 = rep.channels.find(c => c.channel === 'G1')!
-  expect(rep.company.cm1).toBe(g1.cm1)
+  // Blend now appears in the waterfall, costed. raw = 40kg × (0.8 × grossUp(0.9)=1.1 × 40  +  0.2 × 20)
+  //     = 40 × (35.2 + 4) = 40 × 39.2 = 1568.
+  const g2 = rep.channels.find(c => c.channel === 'G2')
+  expect(g2, 'blend channel present in waterfall').toBeTruthy()
+  expect(g2!.rawMaterial).toBeCloseTo(1568, 2)
+  expect(g2!.netRevenue).toBe(40 * 90)
+  // No blend held out as an uncosted flag any more.
+  expect(rep.blendFlags ?? []).toHaveLength(0)
 })
 
 test('multi-grain milled (milledRecipe) COGS sums fraction-weighted grain costs', async () => {

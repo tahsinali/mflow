@@ -275,20 +275,41 @@ export async function scanInventory(orgId: string): Promise<ItemStatus[]> {
   ])
   const rawOnHand = computeOnHandByMaterial(rawDeltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
   // Grain (kg) demanded per variety = Σ requiredGrainKg(job flour target, yield) over upcoming jobs.
-  const cfgs = await ProductConfig.find({ orgId }).select('productKey yieldPct minStockKg').lean()
+  const cfgs = await ProductConfig.find({ orgId }).select('productKey yieldPct minStockKg milledRecipe blendRecipe').lean()
   const yieldByVariety = new Map(cfgs.map(c => [String(c.productKey), (c.yieldPct as number) ?? 0.92]))
+  const cfgByKey = new Map(cfgs.map(c => [String(c.productKey), c as {
+    milledRecipe?: { rawMaterialId: unknown; fraction: number }[]
+    blendRecipe?: { kind: string; ref: string; fraction: number }[]
+  }]))
   // Attribute each upcoming job's grain demand to the RawMaterial its product actually draws from —
   // resolved via ProductConfig.rawMaterialId, NOT by assuming varietyKey === grainVariety (which fails
   // for products whose product key differs from their material's varietyKey, e.g. besan→chana-dal).
   const rawIdByVariety = await rawMaterialIdByVariety(orgId, upcoming.map(j => j.grainVariety as string | undefined))
   const grainDemandByRawId: Record<string, number> = {}
+  const addDemand = (rawId: string, kg: number) => { grainDemandByRawId[rawId] = (grainDemandByRawId[rawId] ?? 0) + kg }
   for (const j of upcoming) {
     const v = j.grainVariety as string | undefined
     if (!v) continue
-    const rawId = rawIdByVariety.get(v)
-    if (!rawId) continue   // blend / unconfigured product — no single raw material to charge demand to
     const flourKg = requiredFlourKg(Number(j.targetUnits) || 0, Number(j.packSizeGrams) || 0)
-    grainDemandByRawId[rawId] = (grainDemandByRawId[rawId] ?? 0) + requiredGrainKg(flourKg, yieldByVariety.get(v) ?? 0.92)
+    const yieldPct = yieldByVariety.get(v) ?? 0.92
+    const rawId = rawIdByVariety.get(v)
+    if (rawId) { addDemand(rawId, requiredGrainKg(flourKg, yieldPct)); continue }   // single-material milled/repack
+    // Multi-component product: no single FK. Charge component demand from the recipe.
+    const cfg = cfgByKey.get(v)
+    if (!cfg) continue   // unconfigured — nothing to charge
+    if (cfg.milledRecipe?.length) {
+      // Multi-grain milled grist: split the grossed-up grain demand across components by fraction.
+      const grist = requiredGrainKg(flourKg, yieldPct)
+      for (const c of cfg.milledRecipe) addDemand(String(c.rawMaterialId), grist * Number(c.fraction))
+    } else if (cfg.blendRecipe?.length) {
+      // Assembly blend: grain/intermediate components are milled to order (their raw demand is charged
+      // via the milling sub-jobs provisionBlendComponents spawns, sized to the pool shortfall — counting
+      // them here too would double-count). ADDITIVE/repack are drawn straight from raw lots, so their
+      // demand (= output kg × fraction, no yield gross-up) must be charged here or it is invisible.
+      for (const c of cfg.blendRecipe) {
+        if (c.kind === 'additive' || c.kind === 'repack') addDemand(String(c.ref), flourKg * Number(c.fraction))
+      }
+    }
   }
   for (const m of rawMats) {
     const onHand = rawOnHand[String(m._id)] ?? 0
