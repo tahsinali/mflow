@@ -1,8 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { connectDB } from './db'
 import ComplianceLog from './models/ComplianceLog'
-import { complianceSummary, attentionRows, byPerson } from './services/complianceDashboard'
-import { makeOrg } from './test/http'
+import ComplianceSchedule from './models/ComplianceSchedule'
+import { complianceSummary, attentionRows, byPerson, overdueDetail } from './services/complianceDashboard'
+import { makeOrg, makeUser } from './test/http'
 
 const dayMs = 24 * 3600 * 1000
 let ORG = ''
@@ -105,6 +106,52 @@ describe('compliance dashboard aggregation', () => {
     expect(legacy).toBeTruthy()
     expect(legacy!.done).toBe(1)
     expect(legacy!.awaiting).toBe(0)   // must NOT read as "assigned but not done"
+  })
+})
+
+// The list behind the "Not done" tile. Before this existed a manager saw a count with nothing to
+// drill into. It must (a) list single-assignee overdue schedules once, (b) expand a fan-out schedule
+// to one row per person who is actually overdue, and (c) NOT list a fan-out person who has completed
+// their current cycle — the exact case the old countDocuments over the shared anchor got wrong.
+describe('overdueDetail — the per-person list behind "Not done"', () => {
+  const dayMs = 24 * 3600 * 1000
+  const base = (orgId: string) => ({ orgId, type: 'hygiene' as const, frequency: 'daily' as const, createdBy: 'mgr' })
+
+  it('lists a single-assignee schedule whose shared due date is past, and skips a future one', async () => {
+    const ORG2 = await makeOrg()
+    await ComplianceSchedule.create([
+      { ...base(ORG2), title: 'Overdue clean', assignedTo: 'u1', assignedToName: 'Ann', nextDueAt: new Date(Date.now() - 2 * dayMs) },
+      { ...base(ORG2), title: 'Future clean', assignedTo: 'u1', assignedToName: 'Ann', nextDueAt: new Date(Date.now() + 2 * dayMs) },
+    ])
+    const rows = await overdueDetail(ORG2)
+    expect(rows.length).toBe(1)
+    expect(rows[0].label).toBe('Overdue clean')
+    expect(rows[0].who).toBe('Ann')
+    expect(rows[0].overdueDays).toBeGreaterThanOrEqual(1)
+  })
+
+  it('expands a role fan-out to only the people who are actually overdue', async () => {
+    const ORG2 = await makeOrg()
+    const behind = await makeUser(ORG2, { roles: ['packer'], displayName: 'Behind Bob' })
+    const caughtUp = await makeUser(ORG2, { roles: ['packer'], displayName: 'Caughtup Cara' })
+    const sched = await ComplianceSchedule.create({
+      ...base(ORG2), title: 'Daily surface wipe', assignedRoles: ['packer'],
+      nextDueAt: new Date(Date.now() - 3 * dayMs),   // shared anchor is in the past for everyone
+    })
+    // Cara did it today → her personal next-due is tomorrow, so she is NOT overdue. Bob never did.
+    await ComplianceLog.create({
+      orgId: ORG2, type: 'hygiene', createdBy: caughtUp.firebaseUid, performedBy: caughtUp.firebaseUid,
+      performedByName: 'Caughtup Cara', scheduleId: sched._id, performedAt: new Date(),
+    })
+    const rows = await overdueDetail(ORG2)
+    expect(rows.length).toBe(1)                      // NOT 2 — Cara is caught up
+    expect(rows[0].who).toBe('Behind Bob')
+  })
+
+  it('returns nothing when no schedule is overdue', async () => {
+    const ORG2 = await makeOrg()
+    await ComplianceSchedule.create({ ...base(ORG2), title: 'Future', assignedTo: 'u1', nextDueAt: new Date(Date.now() + dayMs) })
+    expect(await overdueDetail(ORG2)).toEqual([])
   })
 })
 

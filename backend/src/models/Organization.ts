@@ -70,6 +70,9 @@ const OrgSchema = new mongoose.Schema({
     // Per-day watermark (IST yyyy-mm-dd) for the po_uncoverable coverage digest — the shortage sweep
     // that hosts it fires every 10 min, so this claim caps the digest at one email per org per day.
     lastCoverageDigestOn: { type: String },
+    // Per-day watermark (IST yyyy-mm-dd) for the compliance/upkeep digest — the daily overdue sweep
+    // that hosts it can be triggered more than once, so this claim caps the digest at one per org/day.
+    lastComplianceDigestOn: { type: String },
     // Single mailbox that receives reimbursement workflow notifications (submitted / approved / paid).
     // Plant-manager-editable on the System Admin page. Empty ⇒ accounting copies are not sent.
     accountingEmail: { type: String, default: '' },
