@@ -162,20 +162,21 @@ export default function TracerPage() {
       </div>
       <p className="text-xs text-gray-400">Drill down Sales Order → PO → Job → Task to see progress at every stage.</p>
 
-      {/* Keyword search over the SO card list (SO code, client, PO#, product / variety / SKU). */}
-      {!so && (
-        <div className="relative">
-          <input
-            type="search" value={q} onChange={e => setQ(e.target.value)}
-            placeholder="Search by SO#, client, PO#, product…"
-            className="w-full rounded-lg border border-gray-300 bg-white pl-3 pr-8 py-2 text-sm text-gray-800 placeholder:text-gray-400"
-          />
-          {q && (
-            <button onClick={() => setQ('')} aria-label="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
-          )}
-        </div>
-      )}
+      {/* Keyword search over the SO card list (SO code, client, PO#, product / variety / SKU).
+          Stays mounted at every level; typing while drilled into an SO/job drops back to the
+          filtered card list so the search is never lost behind a selection. */}
+      <div className="relative">
+        <input
+          type="search" value={q}
+          onChange={e => { setQ(e.target.value); if (soId) pickSo('') }}
+          placeholder="Search by SO#, client, PO#, product…"
+          className="w-full rounded-lg border border-gray-300 bg-white pl-3 pr-8 py-2 text-sm text-gray-800 placeholder:text-gray-400"
+        />
+        {q && (
+          <button onClick={() => setQ('')} aria-label="Clear search"
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
+        )}
+      </div>
 
       {/* Cascading dropdowns — each scopes to the one above it. */}
       <div className="flex gap-2 items-end">
