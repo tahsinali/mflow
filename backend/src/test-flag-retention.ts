@@ -21,11 +21,11 @@ async function flag(orgId: string, type: string, createdAt: Date, status: 'open'
 test('ages out old non-critical open flags; keeps recent, critical, and already-resolved', async () => {
   await connectDB()
   const orgId = 'flag-retention'
-  const oldNonCritical = await flag(orgId, 'idle_job', daysAgo(100))
-  const recentNonCritical = await flag(orgId, 'idle_job', daysAgo(10))
+  const oldNonCritical = await flag(orgId, 'low_stock', daysAgo(100))
+  const recentNonCritical = await flag(orgId, 'low_stock', daysAgo(10))
   const oldCritical = await flag(orgId, 'qc_hold', daysAgo(100))       // exempt
   const oldCompliance = await flag(orgId, 'compliance_fail', daysAgo(200)) // exempt
-  const alreadyResolved = await flag(orgId, 'idle_job', daysAgo(100), 'resolved')
+  const alreadyResolved = await flag(orgId, 'low_stock', daysAgo(100), 'resolved')
 
   const n = await resolveAgedFlags(orgId, NOW)
   assert.equal(n, 1, 'only the one old non-critical open flag ages out')
@@ -42,7 +42,7 @@ test('ages out old non-critical open flags; keeps recent, critical, and already-
 test('respects a custom retention window', async () => {
   await connectDB()
   const orgId = 'flag-retention-window'
-  await flag(orgId, 'idle_job', daysAgo(40))
+  await flag(orgId, 'low_stock', daysAgo(40))
   assert.equal(await resolveAgedFlags(orgId, NOW, 90), 0, '40d < 90d window: stays open')
   assert.equal(await resolveAgedFlags(orgId, NOW, 30), 1, '40d > 30d window: ages out')
 })

@@ -78,95 +78,13 @@ export async function buildWatchTower(orgId: string, now: Date = new Date()): Pr
   }
 }
 
-// Persist staleness onto Task.fidelity and emit one proactive flag per newly-stale task.
-// Idempotent: a task already flagged wentStale is not re-emitted; a task that resumed
-// (no longer stale) has fidelity.clearedAt stamped.
-// Risk-escalation (per-PO behind/at_risk flags) is deferred to a future sweep iteration.
-export async function sweepWatchTower(orgId: string, now: Date = new Date()): Promise<{ newlyStale: number; cleared: number; escalated: number; idleFlagged: number; dispatchFlagged: number }> {
-  const payload = await buildWatchTower(orgId, now)
-  const staleKeys = new Set(payload.stale.map(s => `${s.jobId}:${s.taskType}`))
-
-  let newlyStale = 0, cleared = 0, escalated = 0
-
-  // 1. Mark newly-stale tasks (fidelity, for the board) + emit one OPEN flag per still-stale task.
-  //    The flag is guarded by an existing-open check (not the wentStale fidelity flag) so it can
-  //    re-raise if the task goes stale again after a prior recovery auto-resolved it.
-  for (const s of payload.stale) {
-    const task = await Task.findOne({ orgId, jobId: s.jobId, taskType: s.taskType, status: 'in_progress' })
-    if (!task) continue
-    const fid = (task.get('fidelity') ?? {}) as { wentStale?: boolean; firstStaleAt?: Date; clearedAt?: Date }
-    if (!fid.wentStale) {
-      await Task.findByIdAndUpdate(task._id, {
-        $set: { 'fidelity.wentStale': true, 'fidelity.firstStaleAt': now },
-        $unset: { 'fidelity.clearedAt': '' },
-      })
-      newlyStale++
-    }
-    const existingStale = await SystemFlag.findOne({ orgId, type: 'watchtower_stale', status: 'open', 'payload.jobId': s.jobId, 'payload.taskType': s.taskType })
-    if (!existingStale) {
-      await emitFlag({
-        orgId,
-        type: 'watchtower_stale',
-        severity: 'warning',
-        audience: ['plant_manager', 'ops_manager'],
-        source: 'watchtower',
-        message: `${s.poNumber ?? 'Job'} — ${s.taskType} quiet ${s.quietMinutes}m (${s.owner ?? 'unassigned'})`,
-        payload: { jobId: s.jobId, taskType: s.taskType, quietMinutes: s.quietMinutes },
-        createdBy: 'system',
-      })
-      escalated++
-    }
-  }
-
-  // 2. Clear tasks that were stale but have since resumed or completed (fidelity, for the board).
-  const previouslyStale = await Task.find({ orgId, 'fidelity.wentStale': true })
-    .select('jobId taskType fidelity')
-  for (const t of previouslyStale) {
-    const key = `${String(t.get('jobId'))}:${t.get('taskType')}`
-    const fid = (t.get('fidelity') ?? {}) as { wentStale?: boolean; clearedAt?: Date }
-    if (!staleKeys.has(key) && !fid.clearedAt) {
-      await Task.findByIdAndUpdate(t._id, { $set: { 'fidelity.clearedAt': now } })
-      cleared++
-    }
-  }
-
-  // 2b. Auto-resolve open stale-task flags whose task is no longer stale (resumed or completed) —
-  //     so a recovered task stops nagging the Andon board without a manual click.
-  const openStale = await SystemFlag.find({ orgId, type: 'watchtower_stale', status: 'open' }).select('payload')
-  for (const f of openStale) {
-    const p = (f.get('payload') ?? {}) as { jobId?: string; taskType?: string }
-    if (p.jobId && !staleKeys.has(`${p.jobId}:${p.taskType}`)) {
-      await SystemFlag.findByIdAndUpdate(f._id, { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } })
-    }
-  }
-
-  // 3. Idle "noise": a job whose frontier is sitting unpicked. One open flag per job; resolve on recovery.
-  let idleFlagged = 0
-  const idleJobs = payload.threats.filter(t => t.attentionState === 'idle')
-  const idleJobIds = new Set(idleJobs.map(t => t.jobId))
-  for (const t of idleJobs) {
-    const existing = await SystemFlag.findOne({ orgId, type: 'idle_job', status: 'open', 'payload.jobId': t.jobId })
-    if (existing) continue
-    await emitFlag({
-      orgId, type: 'idle_job', severity: 'warning', source: 'watchtower',
-      audience: ['plant_manager', 'ops_manager'],
-      message: `${t.poNumber ?? 'Job'} — ${t.sitting?.taskType ?? 'next step'} unpicked ${t.sitting?.minutes ?? 0}m (no one started it)`,
-      payload: { jobId: t.jobId, taskType: t.sitting?.taskType ?? null, minutes: t.sitting?.minutes ?? 0 },
-      createdBy: 'system',
-    })
-    idleFlagged++
-  }
-  // Resolve open idle flags for jobs that are no longer idle.
-  const openIdle = await SystemFlag.find({ orgId, type: 'idle_job', status: 'open' }).select('payload')
-  for (const f of openIdle) {
-    const jid = (f.get('payload') as { jobId?: string })?.jobId
-    if (jid && !idleJobIds.has(jid)) {
-      await SystemFlag.findByIdAndUpdate(f._id, { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: now } })
-    }
-  }
-
+// Proactive sweep. Currently the only board flag it raises is dispatch_overdue (a job due today
+// that's past the 1 PM IST cutoff without a challan). The old watchtower_stale / idle_job flags were
+// removed — they were board noise; the Watch Tower dashboard still surfaces stale tasks and idle jobs
+// live (buildWatchTower's `stale` + `threats`) for a manager who chooses to look.
+export async function sweepWatchTower(orgId: string, now: Date = new Date()): Promise<{ dispatchFlagged: number }> {
   const dispatchFlagged = await sweepDispatchOverdue(orgId, now)
-  return { newlyStale, cleared, escalated, idleFlagged, dispatchFlagged }
+  return { dispatchFlagged }
 }
 
 // Nice-to-have: a job whose dispatch day is TODAY (IST), it's past 1:00 PM IST, and the challan isn't
@@ -217,16 +135,12 @@ export async function sweepDispatchOverdue(orgId: string, now: Date): Promise<nu
 
 // Sweep every organisation — used by Cloud Scheduler via the cron path on POST /sweep.
 // Mirrors the sweepExpiredPos(orgId?) "sweep all when none given" pattern.
-export async function sweepAllOrgs(now: Date = new Date()): Promise<{ orgs: number; newlyStale: number; cleared: number; escalated: number; idleFlagged: number; dispatchFlagged: number }> {
+export async function sweepAllOrgs(now: Date = new Date()): Promise<{ orgs: number; dispatchFlagged: number }> {
   const orgs = await Organization.find().select('slug').lean()
-  let totalNewlyStale = 0, totalCleared = 0, totalEscalated = 0, totalIdle = 0, totalDispatch = 0
+  let totalDispatch = 0
   for (const org of orgs) {
     const result = await sweepWatchTower(org.slug as string, now)
-    totalNewlyStale += result.newlyStale
-    totalCleared += result.cleared
-    totalEscalated += result.escalated
-    totalIdle += result.idleFlagged
     totalDispatch += result.dispatchFlagged
   }
-  return { orgs: orgs.length, newlyStale: totalNewlyStale, cleared: totalCleared, escalated: totalEscalated, idleFlagged: totalIdle, dispatchFlagged: totalDispatch }
+  return { orgs: orgs.length, dispatchFlagged: totalDispatch }
 }
