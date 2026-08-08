@@ -5,7 +5,7 @@ import { parseGrnXlsx } from './grnParseXlsx'
 import { resolveGrnToPo, type GrnResolution } from './grnMatch'
 import { commitGrn } from './grnReceipt'
 import { fetchInboundPdfBase64, fetchInboundXlsxBase64, senderAllowed, extractEmail } from './resendInbound'
-import { sendResendEmail, resolveRecipients, esc } from './email'
+import { sendResendEmail, resolvePoRecipients, esc } from './email'
 
 // Orchestrates one inbound `email.received` event into a GRN. The webhook route has already verified
 // the Svix signature (proving the request is really from Resend); everything here is trust + parse +
@@ -85,7 +85,7 @@ const appBase = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').repl
 // Best-effort operator notification (auto-filed confirmations + "needs a human" handoffs). Reuses the
 // org's PO notify recipients; silent when none / no API key (sendResendEmail hard-returns).
 async function notify(orgId: string, settings: any, subject: string, lines: string[]): Promise<void> {
-  const to = resolveRecipients(settings)
+  const to = await resolvePoRecipients(orgId, settings)
   if (!to.length) return
   const html = `<div style="font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;max-width:560px;color:#111">`
     + lines.map(l => `<p style="font-size:14px;margin:6px 0">${esc(l)}</p>`).join('')

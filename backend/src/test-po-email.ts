@@ -1,16 +1,32 @@
-import { test, expect } from 'vitest'
-import { resolveRecipients, poEmailContent } from './services/email'
+import { test, expect, beforeEach } from 'vitest'
+import { connectDB } from './db'
+import User from './models/User'
+import { resolvePoRecipients, poEmailContent } from './services/email'
+import { makeOrg } from './test/http'
 
-// Pure-function coverage for the PO email service — no network, no DB. notifyPoEvent itself hard-
-// returns without RESEND_API_KEY (verified by the fact the whole suite runs with email off).
+// poEmailContent is pure (no network/DB). resolvePoRecipients hits the DB to resolve purchasing roles,
+// so those cases seed users. notifyPoEvent itself hard-returns without RESEND_API_KEY.
 
-test('resolveRecipients uses only poNotifyEmails, validates, lowercases + de-dupes', () => {
-  expect(resolveRecipients({ poNotifyEmails: ['A@x.com', 'a@x.com', 'bad', 'c@x.com'] }))
-    .toEqual(['a@x.com', 'c@x.com'])
-  // legacy seeded poEmailAddress is deliberately ignored (no hidden recipients)
-  expect(resolveRecipients({ poNotifyEmails: [] } as any)).toEqual([])
-  expect(resolveRecipients({ poNotifyEmails: ['x@y.com'], poEmailAddress: 'legacy@z.com' } as any)).toEqual(['x@y.com'])
-  expect(resolveRecipients(undefined)).toEqual([])
+let orgId: string
+beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
+
+test('resolvePoRecipients = purchasing roles (live) ∪ poNotifyEmails — active-only, notifyEmail-preferred, deduped', async () => {
+  await User.create({ orgId, firebaseUid: 'p1', email: 'tahsin@millstory.in', displayName: 'T', roles: ['plant_manager'] })
+  await User.create({ orgId, firebaseUid: 'i1', email: 'inv-login@millstory.in', notifyEmail: 'inventory@millstory.in', displayName: 'I', roles: ['inventory_manager'] })
+  await User.create({ orgId, firebaseUid: 'x1', email: 'packer@millstory.in', displayName: 'Pk', roles: ['packer'] })          // not a purchasing role
+  await User.create({ orgId, firebaseUid: 'g1', email: 'gone@millstory.in', displayName: 'G', roles: ['ops_manager'], isActive: false }) // departed
+
+  const to = await resolvePoRecipients(orgId, { poNotifyEmails: ['Owner@ext.com', 'tahsin@millstory.in'] })
+  // plant_manager + inventory_manager(notifyEmail) roles + the external owner list; packer & inactive
+  // ops_manager excluded; tahsin (role AND list) not doubled; all lowercased.
+  expect([...to].sort()).toEqual(['inventory@millstory.in', 'owner@ext.com', 'tahsin@millstory.in'])
+})
+
+test('resolvePoRecipients falls back to roles-only (empty list) and empty when neither exists', async () => {
+  await User.create({ orgId, firebaseUid: 'p1', email: 'pm@millstory.in', displayName: 'T', roles: ['plant_manager'] })
+  expect(await resolvePoRecipients(orgId, { poNotifyEmails: [] })).toEqual(['pm@millstory.in'])
+  const empty = await makeOrg()
+  expect(await resolvePoRecipients(empty, undefined)).toEqual([])
 })
 
 test('poEmailContent frames a rejected PO + names raiser and rejecter', () => {

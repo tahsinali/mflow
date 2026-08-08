@@ -46,11 +46,13 @@ export function dedupeEmails(raw: (string | undefined | null)[] | undefined): st
   return out
 }
 
-// The org-wide recipient list is exactly the poNotifyEmails managed on the System Admin page —
-// de-duplicated + validated, single source of truth. Empty ⇒ nobody gets mailed. (The legacy seeded
-// settings.poEmailAddress is intentionally NOT used, so no hidden recipients ever appear.)
-export function resolveRecipients(settings: { poNotifyEmails?: string[] } | undefined): string[] {
-  return dedupeEmails(settings?.poNotifyEmails)
+// PO / inbound-GRN alert recipients: the roles that own purchasing (plant/ops manager + inventory
+// manager) — resolved live so a new manager auto-receives and a departed one stops — UNION the
+// hand-kept settings.poNotifyEmails, kept additive so external recipients (e.g. an owner's personal
+// inbox or an off-system buyer) are never silently dropped. Empty ⇒ nobody gets mailed.
+export async function resolvePoRecipients(orgId: string, settings: { poNotifyEmails?: string[] } | undefined): Promise<string[]> {
+  const roleEmails = await resolveRoleRecipients(orgId, ['plant_manager', 'ops_manager', 'inventory_manager'])
+  return dedupeEmails([...roleEmails, ...(settings?.poNotifyEmails ?? [])])
 }
 
 // People-based recipients: every ACTIVE user in the org holding any of `roles`, addressed at their
@@ -199,7 +201,7 @@ export async function notifyPoEvent(orgId: string, poId: string, event: PoEmailE
       MaterialPO.findOne({ _id: poId, orgId }).populate('vendorId', 'name gstin').lean(),
     ])
     if (!po) return
-    const recipients = resolveRecipients((org as any)?.settings)
+    const recipients = await resolvePoRecipients(orgId, (org as any)?.settings)
     if (recipients.length === 0) return
 
     const lines = (po as any).lines ?? []

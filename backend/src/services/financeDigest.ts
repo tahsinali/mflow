@@ -1,6 +1,6 @@
 import AccountEntry from '../models/AccountEntry'
 import Organization from '../models/Organization'
-import { rupees, esc, dedupeEmails, sendResendEmail } from './email'
+import { rupees, esc, dedupeEmails, sendResendEmail, resolveRoleRecipients } from './email'
 
 // The daily internal cash digest: reads open/committed entries and emails a "don't miss anything" cash
 // snapshot (outstanding / due-next-7-days / overdue, both sides) to the org's financeNotifyEmails. This
@@ -160,7 +160,12 @@ export async function financeSweep(orgId: string, now = new Date()): Promise<Fin
   const isOverdue = (e: any) => new Date(e.dueDate).getTime() < todayStart
   const byDue = (a: any, b: any) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
 
-  const recipients = dedupeEmails(settings.financeNotifyEmails)
+  // ₹ is plant_manager-gated, so the cash digest resolves the plant_manager role live (auto-updates
+  // with staff) UNION the hand-kept financeNotifyEmails (kept additive for an external accountant inbox).
+  const recipients = dedupeEmails([
+    ...(await resolveRoleRecipients(orgId, ['plant_manager'])),
+    ...(settings.financeNotifyEmails ?? []),
+  ])
   let internalSent = false
   if (recipients.length) {
     const { subject, html, text } = internalDigestContent({
