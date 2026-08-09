@@ -1,10 +1,12 @@
 import { test } from 'vitest'
 import assert from 'assert'
-import { workflowFor, flourWorkflow, outsourcedWorkflow, repackWorkflow } from './workflows/flour'
+import { workflowFor, flourWorkflow, packingOnlyWorkflow, outsourcedWorkflow, repackWorkflow } from './workflows/flour'
 
 test('workflow selection', () => {
-  // Mode selects the right template.
-  assert.strictEqual(workflowFor('in_house'), flourWorkflow)
+  // Mode selects the right template. In-house milling is now plan-driven (Mill Plan + job-less
+  // production runs), so a NEW in-house job gets the packing-only graph, not the full flourWorkflow —
+  // flourWorkflow is still exported/used for its internal shape (tests below) and by in-flight jobs.
+  assert.strictEqual(workflowFor('in_house'), packingOnlyWorkflow)
   assert.strictEqual(workflowFor('outsourced'), outsourcedWorkflow)
   assert.strictEqual(workflowFor('repack'), repackWorkflow)
 })

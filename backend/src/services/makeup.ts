@@ -8,9 +8,10 @@ import MillRun from '../models/MillRun'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { createTasksForJob } from './taskEngine'
 import { stageJobToStep } from '../demo/stageJob'
-import { workflowFor } from '../workflows/flour'
+import { workflowFor, blendWorkflow, millingOnlyWorkflow, ProductionMode, TaskTemplate } from '../workflows/flour'
 import { computeStock } from './stock'
 import { assignShortId, childShortId } from './shortId'
+import ProductConfig from '../models/ProductConfig'
 
 // Don't chase a shortfall smaller than one shippable pack — a fractional/tiny remainder isn't worth a
 // whole makeup card on the floor. Applied as the minimum spawn increment (see spawnStageMakeup).
@@ -150,6 +151,29 @@ export async function spawnStageMakeup(
   return { ok: true, childJobId: childId, shortId, startStage: startAtPacking ? 'packing' : 'milling', units: increment }
 }
 
+// A makeup child can only usefully "start at milling" if its own resolved task graph actually has a
+// pre-packing production/inspection stage (milling, sieving, or inbound) to stage into. Mirrors
+// createTasksForJob's own template selection (millingOnly / blend / mode) so this stays correct for
+// every production mode without hardcoding any of them — no mode is special-cased here, we just look
+// at whatever graph that mode/config combination actually produces:
+//  - plan-driven in-house flour (packingOnlyWorkflow) has NO milling/sieving/inbound stage at all —
+//    production is off-graph now (the daily Mill Plan), so there's nothing upstream of packing to
+//    re-do; a flour-short makeup can only start at packing (the shared pool being short is the
+//    manager's cue to plan more milling, not this job's to re-mill).
+//  - blend (blendWorkflow) keeps its sieving-stage moisture gate wired to blender_blend_mix — a real
+//    pre-packing production step — so it's untouched.
+//  - outsourced/repack keep their inbound incoming-goods inspection — untouched.
+//  - millingOnly (make-to-stock) IS the milling+sieving graph — untouched.
+async function childHasPrePackingStage(orgId: string, parent: any): Promise<boolean> {
+  const mode: ProductionMode =
+    (parent.get('productionMode') as ProductionMode) ?? (parent.get('outsourced') ? 'outsourced' : 'in_house')
+  const pcfg = await ProductConfig.findOne({ orgId, productKey: parent.get('grainVariety') }).select('productType').lean()
+  const template: TaskTemplate[] = parent.get('millingOnly')
+    ? millingOnlyWorkflow
+    : (pcfg as any)?.productType === 'blend' ? blendWorkflow : workflowFor(mode)
+  return template.some(t => t.stage !== 'packing' && t.stage !== 'dispatch')
+}
+
 // Terminal makeup for a completed/dispatched job's un-produced remainder — the manual "Produce
 // Remainder" button and the dispatch-time safety net. Kept for those callers; the per-stage triggers
 // (taskEngine) now spawn most makeups earlier, so by dispatch this usually finds nothing left to do
@@ -183,7 +207,12 @@ export async function spawnRemainderJob(orgId: string, parentJobId: string, uid:
     catch (err) { console.error('[makeup stock] non-fatal:', err); flourOnHandKg = Infinity }
   }
   const flourShort = needFlourKg > 0 && flourOnHandKg < needFlourKg - 0.01
-  return spawnStageMakeup(orgId, parentJobId, survivedUnits, !flourShort, uid)
+  // flourShort alone would normally mean "leave the full milling→packing graph" (startAtPacking=false).
+  // But that's only meaningful if the child's own resolved graph HAS a pre-packing production stage to
+  // fall back into — a plan-driven in-house flour job (packingOnlyWorkflow) does not, so a flour-short
+  // makeup for one must still start at packing (see childHasPrePackingStage).
+  const startAtPacking = flourShort ? !(await childHasPrePackingStage(orgId, parent)) : true
+  return spawnStageMakeup(orgId, parentJobId, survivedUnits, startAtPacking, uid)
 }
 
 // ── voiding a makeup child ─────────────────────────────────────────────────────────────────────────

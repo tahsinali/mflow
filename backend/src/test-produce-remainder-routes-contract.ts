@@ -93,11 +93,9 @@ describe('produce-remainder — integrity invariants', () => {
     const reloadedParent = await ProductionJob.findById(parent._id).lean()
     expect(String(reloadedParent!.remainderJobId)).toBe(String(childId))
 
-    // #15: the makeup starts at PACKING — milling/sieving are pre-done (flour already exists), the
-    // first packing step is the live entry. This avoids re-milling (double grain consumption).
+    // #15: the makeup starts at PACKING — milling/sieving are no longer even part of the (plan-driven)
+    // in-house job graph, so the child is packing-only and its batch-code release is the live entry.
     const childTasks = await Task.find({ jobId: childId }).lean()
-    expect(childTasks.find(t => t.taskType === 'miller_milling')?.status).toBe('done')
-    expect(childTasks.find(t => t.taskType === 'siever_sieve_run')?.status).toBe('done')
     expect(childTasks.find(t => t.taskType === 'qm_release_batch_code')?.status).toBe('ready')
     expect(childTasks.find(t => t.taskType === 'packer_box_and_carton')?.status).toBe('locked')
 
@@ -122,17 +120,24 @@ describe('produce-remainder — integrity invariants', () => {
     expect(child!.sourceAllocations!.map(a => ({ poNumber: a.poNumber, clientGstin: a.clientGstin, units: a.units }))).toEqual(allocs)
   })
 
-  it('starts the makeup at MILLING when the intermediate flour is short (not just pouches)', async () => {
+  it('stays at PACKING even when the intermediate flour is short — in-house milling is plan-driven now, not a job-graph makeup stage', async () => {
+    // Pre-Task-12, a flour-short (not just pouch-short) makeup used to leave the full milling→packing
+    // graph so the child could re-mill. That's obsolete: in-house flour production is now plan-driven
+    // (the manager's daily Mill Plan spawns job-less flour lots into the shared pool), so a job's task
+    // graph never has a milling stage to fall back into. A flour-short makeup still starts at packing —
+    // it draws from the shared pool same as any other in-house job, and blocks at the pack gate if the
+    // pool itself is short, which is the manager's cue to plan more milling, not this job's to re-mill.
     const ORG = 'org-rem-flourshort'
     const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-fs' }
     const parent = await makeJob(ORG, { status: 'completed', targetUnits: 300, packedUnits: 280, shortfallUnits: 20,
       packSizeGrams: 1000, grainVariety: 'ragi', poNumber: 'PO-FS', clientSku: 'SKU-FS' }) // no flour on hand
     const res = await as(pm).post(`/api/jobs/${parent._id}/produce-remainder`)
     expect(res.status).toBe(200)
-    expect(res.body.startStage).toBe('milling')
+    expect(res.body.startStage).toBe('packing')
     const childTasks = await Task.find({ jobId: res.body.childJobId }).lean()
-    // Full graph (not skipped to packing): milling waits on grain inspection, which is the live entry.
-    expect(childTasks.find(t => t.taskType === 'qm_grain_inspection')?.status).toBe('ready')
-    expect(childTasks.find(t => t.taskType === 'miller_milling')?.status).toBe('locked')
+    // Packing-only child graph: no milling/grain-inspection tasks at all; batch-code release is the root.
+    expect(childTasks.find(t => t.taskType === 'qm_grain_inspection')).toBeUndefined()
+    expect(childTasks.find(t => t.taskType === 'miller_milling')).toBeUndefined()
+    expect(childTasks.find(t => t.taskType === 'qm_release_batch_code')?.status).toBe('ready')
   })
 })

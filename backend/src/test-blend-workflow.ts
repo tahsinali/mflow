@@ -38,7 +38,7 @@ test('a blend-variety job gets the blend workflow (blender_blend_mix root, no mi
   await cleanup()
 })
 
-test('a milled-variety job is unaffected (still milling workflow)', async () => {
+test('a plain milled-variety job is now packing-only (milling is plan-driven, not blend)', async () => {
   await connectDB()
   await cleanup()
   await Organization.create({ slug: ORG, name: 'Blend Test', settings: {} })
@@ -46,7 +46,12 @@ test('a milled-variety job is unaffected (still milling workflow)', async () => 
   const job = await ProductionJob.create({ orgId: ORG, product: 'Wheat', productCategory: 'flour', qty: 100, unit: 'kg', grainVariety: 'wheat_sharbati', productionMode: 'in_house', createdBy: 'qa', deliveryDeadline: new Date('2026-07-01') })
   await createTasksForJob(String(job._id), ORG, 'flour')
   const types = (await Task.find({ orgId: ORG, jobId: job._id }).select('taskType').lean()).map(t => t.taskType)
-  assert.ok(types.includes('miller_milling'))
+  // In-house milling is now plan-driven (Mill Plan + job-less production runs) — a plain flour job (not
+  // a blend) no longer gets its own miller_milling task; it starts straight at batch-code release and
+  // runs only the packing line.
+  assert.ok(!types.includes('miller_milling'), 'no milling — production is plan-driven now')
   assert.ok(!types.includes('blender_blend_mix'))
+  assert.ok(types.includes('qm_release_batch_code'), 'root task is the batch-code release')
+  assert.ok(types.includes('packer_box_and_carton'), 'still has the packing line')
   await cleanup()
 })

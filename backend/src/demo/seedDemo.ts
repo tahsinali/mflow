@@ -7,6 +7,7 @@ import Challan from '../models/Challan'
 import SystemFlag from '../models/SystemFlag'
 import StockAdjustment from '../models/StockAdjustment'
 import ProductConfig from '../models/ProductConfig'
+import SubLot from '../models/SubLot'
 import { createTasksForJob } from '../services/taskEngine'
 import { stageJobToStep } from './stageJob'
 import { reconcile } from '../services/grnReconcile'
@@ -62,7 +63,11 @@ export async function seedDemoData() {
 
   // --- Snapshot jobs (5 total) ---
 
-  // SH-D1: Acme · Sharbati Atta 1kg · stage miller_milling ready
+  // SH-D1: Acme · Sharbati Atta 1kg · mid-production, ready for batch-code release. In-house milling
+  // is plan-driven now (a manager's daily Mill Plan spawns job-less flour lots, not a per-job
+  // miller_milling task), so this job's task graph is packing-only and starts straight at
+  // qm_release_batch_code — the milled flour it needs already exists in the shared pool, seeded below
+  // as a released job-less SubLot for 'sharbati' (mirroring what the Mill Plan would have produced).
   const d1 = await ProductionJob.create({
     orgId: DEMO_ORG,
     shortId: 'SH-D1',
@@ -86,9 +91,24 @@ export async function seedDemoData() {
     createdBy: 'seed-demo',
   })
   await createTasksForJob(String(d1._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(d1._id), 'miller_milling', 'ready')   // MILLING stage
+  // Packing-only graph: qm_release_batch_code is the root task, already 'ready' by construction.
+  // Stage explicitly anyway so the intent reads clearly next to the other stageJobToStep calls below.
+  await stageJobToStep(String(d1._id), 'qm_release_batch_code', 'ready')   // BATCH-CODE stage (root)
 
-  // SH-D2: Acme · Multigrain Atta 1kg · sieving — siever_sieve_run ready
+  // Job-less, QC-released flour lots — what the daily Mill Plan would have produced ahead of SH-D1/SH-D2
+  // (plan-driven production, outside the job/task graph). Gives the packing line real flour to draw.
+  await SubLot.create([
+    { orgId: DEMO_ORG, index: 0, variety: 'sharbati', kg: 650, quality: 'normal', chokerKg: 0,
+      plannedForDay: day(0).toISOString().slice(0, 10), qcPassed: true, status: 'released',
+      releasedBy: 'seed-demo', releasedAt: now, createdBy: 'seed-demo' },
+    { orgId: DEMO_ORG, index: 0, variety: 'multigrain', kg: 700, quality: 'normal', chokerKg: 0,
+      plannedForDay: day(0).toISOString().slice(0, 10), qcPassed: true, status: 'released',
+      releasedBy: 'seed-demo', releasedAt: now, createdBy: 'seed-demo' },
+  ])
+
+  // SH-D2: Acme · Multigrain Atta 1kg · batch code done, sample print/photograph ready. Same
+  // plan-driven-milling story as SH-D1 — packing-only graph, flour drawn from the shared pool
+  // (seeded below as a released job-less SubLot for 'multigrain').
   const d2 = await ProductionJob.create({
     orgId: DEMO_ORG,
     shortId: 'SH-D2',
@@ -112,7 +132,7 @@ export async function seedDemoData() {
     createdBy: 'seed-demo',
   })
   await createTasksForJob(String(d2._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(d2._id), 'siever_sieve_run', 'ready')   // SIEVING stage
+  await stageJobToStep(String(d2._id), 'packer_print_sample_pouches', 'ready')   // PACKING stage (sample print)
 
   // SH-D3: Acme · Besan 500g · packing — merged Pack card ready (W4: fill/seal/carton in one step)
   const d3 = await ProductionJob.create({
