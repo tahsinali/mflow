@@ -5,6 +5,7 @@ import {
 } from './grnReconcile'
 import { refreshCloseoutReconForPo } from './poCloseout'
 import { reconcileReceivableCreditForPo } from './accountEntries'
+import { attributedDispatchLines } from './dispatchAttribution'
 
 const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
 
@@ -18,25 +19,23 @@ export interface GrnCommitEntry {
   sourceEmailId?: string | null
 }
 
-// Every dispatched line of ONE PO, unioned across its single-PO challans. Legacy multi-PO challans (Phase C
-// debris) are skipped so they can't credit units to this PO. gstMode is the PO's (its challans share one).
+// Every dispatched line attributed to ONE PO — via `attributedDispatchLines`, so it now also recovers
+// legacy multi-PO / untagged challans by the per-line jobId → job.poNumber link (a merged-job line on a
+// multi-PO challan is still excluded, as it can't be split without double-counting). gstMode is the PO's
+// (its challans share one).
 export async function poDispatchedLines(
   orgId: string, poNumber: string, _clientGstin: string,
 ): Promise<{ lines: ChallanLineLite[]; gstMode: 'intra' | 'inter' }> {
-  const challans = await Challan.find({ orgId, poNumbers: poNumber, status: { $in: DISPATCHED_STATUSES } }).lean()
-  const lines: ChallanLineLite[] = []
+  const attributed = await attributedDispatchLines(orgId, poNumber)
   let gstMode: 'intra' | 'inter' = 'inter'
-  for (const c of challans as any[]) {
-    if ((c.poNumbers as string[] | undefined)?.length !== 1) continue
-    gstMode = (c.gstMode as 'intra' | 'inter') ?? gstMode
-    for (const l of (c.lines as any[]) ?? []) {
-      lines.push({
-        clientSku: l.clientSku, batchCode: l.batchCode ?? undefined,
-        dispatchedUnits: Number(l.dispatchedUnits) || 0, unitSellPrice: Number(l.unitSellPrice) || 0,
-        gstRate: Number(l.gstRate) || 0, po: poNumber,
-      })
+  const lines: ChallanLineLite[] = attributed.map((l) => {
+    gstMode = l.gstMode ?? gstMode
+    return {
+      clientSku: l.clientSku, batchCode: l.batchCode ?? undefined,
+      dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice,
+      gstRate: l.gstRate, po: poNumber,
     }
-  }
+  })
   return { lines, gstMode }
 }
 

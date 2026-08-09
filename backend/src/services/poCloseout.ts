@@ -1,9 +1,9 @@
 import PoDraft from '../models/PoDraft'
 import Challan from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
-import ProductionJob from '../models/ProductionJob'
 import GrnReceipt from '../models/GrnReceipt'
 import { challanDispatchedValue } from './grnReconcile'
+import { attributedDispatchLines } from './dispatchAttribution'
 
 export interface MlotInput { orderedValue: number; dispatchedValue: number; receivedValue: number | null }
 export interface Mlot { dispatchGap: number; reconGap: number | null; mlotTotal: number }
@@ -16,8 +16,6 @@ export function computeMlot({ orderedValue, dispatchedValue, receivedValue }: Ml
 }
 
 function round2(n: number): number { return Math.round(n * 100) / 100 }
-
-const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] as const
 
 export interface MemberPo { poNumber: string; clientGstin: string; orderedUnits: number; orderedValue: number }
 
@@ -50,26 +48,17 @@ export async function dispatchedForPo(orgId: string, poNumber: string, clientGst
 }> {
   const gr = await GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('reconciliation grns').lean() as any
   const receivedValue = gr && (gr.grns as any[])?.length ? round2(Number(gr.reconciliation?.totalReceivedValue) || 0) : null
-  const jobs = await ProductionJob.find({
-    orgId, $or: [{ poNumber }, { 'sourceAllocations.poNumber': poNumber }],
-  }).select('_id').lean()
-  if (!jobs.length) return { units: 0, value: 0, receivedValue, challanIds: [] }
-  const jobIdSet = new Set(jobs.map(j => String(j._id)))
-  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, poNumbers: poNumber, 'lines.jobId': { $in: jobs.map(j => j._id) } }).lean()
+  // Attribution now flows through the shared helper (single-PO challans + legacy multi-PO/untagged
+  // recovered by the per-line jobId → job.poNumber link; merged-job lines on multi-PO challans stay
+  // excluded so no PO is ever credited another's units).
+  const attributed = await attributedDispatchLines(orgId, poNumber)
   let units = 0, value = 0
   const challanIds = new Set<string>()
-  for (const c of challans) {
-    // Only single-PO challans for THIS PO. Skip legacy untagged/multi-PO challans (Phase C debris) so a
-    // combined challan can never double-count its units across POs.
-    if (((c as any).poNumbers as string[] | undefined)?.length !== 1) continue
-    ;(c.lines as any[]).forEach((l) => {
-      if (!jobIdSet.has(String(l.jobId))) return
-      const u = Number(l.dispatchedUnits) || 0
-      if (u <= 0) return
-      units += u
-      value += challanDispatchedValue([{ clientSku: '', dispatchedUnits: u, unitSellPrice: Number(l.unitSellPrice) || 0, gstRate: Number(l.gstRate) || 0 }], 'inter')
-      challanIds.add(String(c._id))
-    })
+  for (const l of attributed) {
+    if (l.dispatchedUnits <= 0) continue
+    units += l.dispatchedUnits
+    value += challanDispatchedValue([{ clientSku: '', dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice, gstRate: l.gstRate }], 'inter')
+    challanIds.add(l.challanId)
   }
   return { units: round2(units), value: round2(value), receivedValue, challanIds: [...challanIds] }
 }

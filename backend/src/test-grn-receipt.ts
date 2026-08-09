@@ -4,6 +4,7 @@ import { connectDB } from './db'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
 import PoCloseout from './models/PoCloseout'
+import ProductionJob from './models/ProductionJob'
 import { commitGrn, poDispatchedLines, reReconcilePoGrn, removeGrnDoc } from './services/grnReceipt'
 import { dispatchedForPo } from './services/poCloseout'
 
@@ -23,6 +24,23 @@ test('poDispatchedLines: unions single-PO challans, skips legacy multi-PO', asyn
   const { lines, gstMode } = await poDispatchedLines(ORG, 'PO1', GSTIN)
   expect(gstMode).toBe('inter')
   expect(lines.map(l => l.dispatchedUnits)).toEqual([30])
+})
+
+test('poDispatchedLines: recovers untagged/multi-PO challans via jobId, excludes merged-job lines', async () => {
+  await connectDB(); await reset(); await ProductionJob.deleteMany({ orgId: ORG })
+  const j1 = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 0, deliveryDeadline: new Date(), createdBy: 's', poNumber: 'PO1', clientGstin: GSTIN, status: 'dispatched' })
+  const jMerged = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 0, deliveryDeadline: new Date(), createdBy: 's', poNumber: 'PO1 + PO2', clientGstin: GSTIN, status: 'dispatched', sourceAllocations: [{ poNumber: 'PO1', clientGstin: GSTIN, units: 5 }, { poNumber: 'PO2', clientGstin: GSTIN, units: 5 }] })
+  // UNTAGGED challan (empty poNumbers) carrying PO1's single-PO job → RECOVERED via jobId.
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: [], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: j1._id, clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  // MULTI-PO challan with the MERGED job's line → EXCLUDED (can't split without double-counting members).
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1', 'PO2'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: jMerged._id, clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5 }] })
+  const { lines } = await poDispatchedLines(ORG, 'PO1', GSTIN)
+  expect(lines.map(l => l.dispatchedUnits)).toEqual([20])
+  // dispatchedForPo (money path) shares the same helper → same recovery.
+  const d = await dispatchedForPo(ORG, 'PO1', GSTIN)
+  expect(d.units).toBe(20)
 })
 
 test('commitGrn: fully-received PO reconciles, flips challans, dedupes by hash', async () => {

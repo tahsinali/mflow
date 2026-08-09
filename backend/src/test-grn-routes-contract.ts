@@ -113,3 +113,21 @@ test('grn-overview funnel + columns are GST-EXCLUSIVE and tie out (item 7)', asy
   expect(row.demand.value).toBe(2000)       // DEMAND tile (PO order) also ex-GST
   expect(row.accepted.value).toBe(2000)     // GRN RECD tile == Received column
 })
+
+test('grn-overview recovers dispatch from an UNTAGGED challan via jobId (item 1)', async () => {
+  await connectDB()
+  const O = { roles: ['ops_manager'], orgId: 'C1' }
+  await Promise.all([PoDraft.deleteMany({ orgId: 'C1' }), ProductionJob.deleteMany({ orgId: 'C1' }), Challan.deleteMany({ orgId: 'C1' }), GrnReceipt.deleteMany({ orgId: 'C1' })])
+  await PoDraft.create({ orgId: 'C1', poNumber: 'POX', clientName: 'Cli', clientGstin: 'GX', createdBy: 's', status: 'created', dispatchTargetDate: new Date('2026-07-04'),
+    sourcePos: [{ poNumber: 'POX', clientGstin: 'GX', lines: [{ clientSku: 'S1', qty: 20, unitPrice: 100, gstRate: 5 }] }] })
+  const job = await ProductionJob.create({ orgId: 'C1', product: 'X', productCategory: 'flour', qty: 20, deliveryDeadline: new Date('2026-07-04'), createdBy: 's', poNumber: 'POX', clientGstin: 'GX', status: 'dispatched' })
+  // UNTAGGED challan (empty poNumbers) — before the fix this credited ₹0 to POX.
+  await Challan.create({ orgId: 'C1', clientGstin: 'GX', clientName: 'Cli', poNumbers: [], status: 'dispatched', gstMode: 'inter', createdBy: 's', dispatchedAt: new Date('2026-07-04'),
+    lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  const res = await as(O).get('/api/challans/grn-overview')
+  expect(res.status).toBe(200)
+  const row = res.body.rows.find((r: any) => r.poNumber === 'POX')
+  expect(row).toBeTruthy()
+  expect(row.dispatchedValue).toBe(2000)   // ex-GST 20×100, recovered from the untagged challan
+  expect(row.dispatched.value).toBe(2000)  // DISPATCHED tile recovers it too
+})

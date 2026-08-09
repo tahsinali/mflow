@@ -316,21 +316,31 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       if (kgPer) demandByPo.get(dl.k)!.kg += dl.qty * kgPer
     }
     // Dispatched challan lines for ALL POs in view — the DISPATCHED funnel tile (units/kg) plus the price
-    // fallback (a SKU shipped but not on the order). Single-PO challans only; ₹ for the tile stays h.dispatchedValue.
+    // fallback (a SKU shipped but not on the order). Lines are attributed per-line: a single-PO challan
+    // credits its own PO; otherwise a line follows its job's single-PO poNumber (jobPo) — recovering legacy
+    // multi-PO / untagged challans, matching services/dispatchAttribution.ts. ₹ is ex-GST (units × sell price).
     const dispatchLines: { k: string; gstin: string; sku: string; units: number }[] = []
-    const priced = await Challan.find({ orgId, poNumbers: { $in: allPos }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } })
-      .select('poNumbers clientGstin lines.clientSku lines.dispatchedUnits lines.unitSellPrice').lean()
+    const jobPoRows = await ProductionJob.find({ orgId, poNumber: { $in: allPos } }).select('_id poNumber').lean()
+    const jobPo = new Map(jobPoRows.map((j: any) => [String(j._id), j.poNumber as string]))
+    const allPosSet = new Set(allPos)
+    const priced = await Challan.find({
+      orgId, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] },
+      $or: [{ poNumbers: { $in: allPos } }, { 'lines.jobId': { $in: jobPoRows.map((j: any) => j._id) } }],
+    }).select('poNumbers clientGstin lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.jobId').lean()
     for (const c of priced as any[]) {
-      if ((c.poNumbers as string[] | undefined)?.length !== 1) continue          // skip legacy multi-PO challans
-      const po = c.poNumbers[0], gstin = c.clientGstin as string
-      const dp = dispatchByPo.get(key(po, gstin)) ?? { units: 0, kg: 0, value: 0 }
+      const pos = (c.poNumbers as string[] | undefined) ?? []
+      const singleTaggedPo = pos.length === 1 ? pos[0] : null
+      const gstin = c.clientGstin as string
       for (const l of (c.lines as any[] ?? [])) {
+        const po = singleTaggedPo ?? jobPo.get(String(l.jobId))            // attribute this line to a PO
+        if (!po || !allPosSet.has(po)) continue                            // unattributable / out-of-view → skip
+        const dp = dispatchByPo.get(key(po, gstin)) ?? { units: 0, kg: 0, value: 0 }
         const u = Number(l.dispatchedUnits) || 0, p = Number(l.unitSellPrice) || 0
         dp.units += u; dp.value += u * p                                                    // ex-GST dispatch value
         if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)   // fallback only
         dispatchLines.push({ k: key(po, gstin), gstin, sku: l.clientSku, units: u })
+        dispatchByPo.set(key(po, gstin), dp)
       }
-      dispatchByPo.set(key(po, gstin), dp)
     }
     for (const dl of dispatchLines) {   // dispatched KG now that gramMap is complete
       const kgPer = (gramMap.get(gramKey(dl.gstin, dl.sku)) ?? 0) / 1000
