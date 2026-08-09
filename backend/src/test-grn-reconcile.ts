@@ -2,8 +2,9 @@ import { test } from 'vitest'
 import assert from 'assert'
 import { reconcile, aggregateReceived, grnMatchStrategy } from './services/grnReconcile'
 
-test('grn match strategy: NOICE/Moksh is SKU-only, others are SKU+batch', () => {
+test('grn match strategy: NOICE/Moksh + Firstclub are SKU-only, others are SKU+batch', () => {
   assert.equal(grnMatchStrategy('29AAPCM0407K1Z7'), 'sku')      // NOICE / Moksh
+  assert.equal(grnMatchStrategy('29AAGCF0834Q1Z4'), 'sku')      // Firstclub — own lot numbers
   assert.equal(grnMatchStrategy('29AANCR7941R1Z5'), 'sku_batch') // anyone else
   assert.equal(grnMatchStrategy(undefined), 'sku_batch')
 })

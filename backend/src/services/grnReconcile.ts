@@ -20,9 +20,12 @@ export type GrnMatchBy = 'sku' | 'sku_batch'
 
 // Per-client GRN match strategy. Default is strict SKU **+ batch code**. Some clients' GRNs carry
 // their OWN lot numbers, which never match our internal batch codes — for them we match on the
-// item/SKU code ALONE. NOICE / Moksh (GSTIN 29AAPCM0407K1Z7) is SKU-only; FirstClub & others stay
-// strict until their own rules are written.
-const SKU_ONLY_GSTINS = new Set<string>(['29AAPCM0407K1Z7']) // NOICE / Moksh Enterprises
+// item/SKU code ALONE. NOICE / Moksh + Firstclub both GRN against their own lot numbers, so both are
+// SKU-only; anyone else stays strict until their own rules are written.
+const SKU_ONLY_GSTINS = new Set<string>([
+  '29AAPCM0407K1Z7', // NOICE / Moksh Enterprises
+  '29AAGCF0834Q1Z4', // Firstclub Technology — GRNs carry Firstclub lot numbers, not ours
+])
 export function grnMatchStrategy(clientGstin?: string | null): GrnMatchBy {
   return clientGstin && SKU_ONLY_GSTINS.has(clientGstin) ? 'sku' : 'sku_batch'
 }
