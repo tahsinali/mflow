@@ -46,7 +46,11 @@ router.get('/', requireAuth, async (req, res) => {
 
     const [plan, configs] = await Promise.all([
       ProductionPlan.findOne({ orgId, day }).lean(),
-      ProductConfig.find({ orgId, productType: 'milled' }).select('productKey').lean(),
+      // productType defaults to 'milled' in the schema, but that default is NOT backfilled onto
+      // legacy configs created before the field existed — so an exact {productType:'milled'} filter
+      // silently drops them from the dropdown (they render fine on the config page, which hydrates
+      // the default). Treat anything that isn't an explicit blend as milled ($ne matches missing).
+      ProductConfig.find({ orgId, productType: { $ne: 'blend' } }).select('productKey').lean(),
     ])
     const lines: Line[] = plan?.lines ?? []
     const progress = await progressForLines(orgId, day, lines)

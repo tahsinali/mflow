@@ -47,6 +47,13 @@ export default function PlanBoard() {
     setLines(prev => prev.map(l => l.variety === variety ? { ...l, targetKg } : l))
   }
 
+  // Drop a line from today's plan. The list is replaced wholesale on Save, so removing it here and
+  // saving persists the removal (no separate delete endpoint needed). Setting target to 0 keeps a
+  // deliberate "planned nothing" row; this is the explicit remove.
+  const removeLine = (variety: string) => {
+    setLines(prev => prev.filter(l => l.variety !== variety))
+  }
+
   const addVariety = () => {
     if (!addKey) return
     setLines(prev => prev.some(l => l.variety === addKey) ? prev : [...prev, { variety: addKey, targetKg: 0 }])
@@ -99,6 +106,10 @@ export default function PlanBoard() {
                 <span className="text-xs text-gray-500 whitespace-nowrap">
                   {p.producedKg} kg done · {p.toGoKg} kg to go
                 </span>
+                <button onClick={() => removeLine(line.variety)} aria-label={`Remove ${nameFor(line.variety)}`}
+                  className="text-gray-300 hover:text-red-500 text-lg leading-none px-1">
+                  ×
+                </button>
               </div>
             )
           })}

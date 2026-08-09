@@ -7,7 +7,9 @@ import type { IntermediateStockRow } from './dailyReview'
 export async function computeIntermediateStock(orgId: string): Promise<IntermediateStockRow[]> {
   const [stock, cfgs] = await Promise.all([
     computeStock(orgId),
-    ProductConfig.find({ orgId, productType: 'milled' }).select('productKey name minStockKg').lean(),
+    // $ne:'blend' (not exact 'milled') so legacy configs with no stored productType still count as
+    // intermediate goods — the schema default is 'milled' but isn't backfilled onto old docs.
+    ProductConfig.find({ orgId, productType: { $ne: 'blend' } }).select('productKey name minStockKg').lean(),
   ])
   const cfgByKey = new Map((cfgs as any[]).map((c) => [c.productKey, c]))
   const rows: IntermediateStockRow[] = []

@@ -130,3 +130,22 @@ test('PUT /plan is still denied to siever — read access must not widen write a
   const res = await as(siever).put('/api/plan').send({ day: '2026-08-09', lines: [{ variety: 'sharbati', targetKg: 500 }] })
   assert.equal(res.status, 403, 'siever must not be able to set plan targets')
 })
+
+test('GET /plan varieties: legacy config with NO stored productType counts as milled; blend excluded', async () => {
+  await connectDB()
+  const orgId = await makeOrg()
+  const pm = { roles: ['plant_manager'], orgId, uid: 'pm-5' }
+  // Explicit milled + explicit blend via the model (defaults applied).
+  await ProductConfig.create({ orgId, productKey: 'turmeric', productType: 'milled', updatedBy: 'seed' })
+  await ProductConfig.create({ orgId, productKey: 'pancake_mix', productType: 'blend', updatedBy: 'seed' })
+  // Legacy doc: insert RAW (bypass the mongoose 'milled' default) so productType is truly absent —
+  // this is the Sharbati-class config the exact {productType:'milled'} filter used to drop.
+  await ProductConfig.collection.insertOne({ orgId, productKey: 'legacy_atta', updatedBy: 'seed' })
+
+  const res = await as(pm).get('/api/plan')
+  assert.equal(res.status, 200)
+  const keys = (res.body.varieties as Array<{ key: string }>).map(v => v.key)
+  assert.ok(keys.includes('turmeric'), 'explicit milled present')
+  assert.ok(keys.includes('legacy_atta'), 'legacy (no productType) must appear — treated as milled')
+  assert.ok(!keys.includes('pancake_mix'), 'explicit blend must be excluded')
+})

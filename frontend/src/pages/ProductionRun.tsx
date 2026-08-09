@@ -64,7 +64,10 @@ export default function ProductionRun() {
         setLines(res.lines)
         setProgress(res.progress)
         setVarieties(res.varieties)
-        setVariety(prev => prev || res.lines[0]?.variety || '')
+        // Default to the first variety on today's plan (the suggestion), else the first milled
+        // variety — so the siever can ALWAYS record a run, even before the manager sets the plan
+        // (the plan is advisory; a production run is a fact that doesn't depend on it).
+        setVariety(prev => prev || res.lines[0]?.variety || res.varieties[0]?.key || '')
       } catch (e) {
         setError(apiErrorMessage(e))
       } finally {
@@ -91,8 +94,6 @@ export default function ProductionRun() {
     }
   }
   useEffect(() => { loadLots(variety) }, [variety]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const nameFor = (key: string) => varieties.find(v => v.key === key)?.name ?? key
 
   // "New grain lot": clear the entry fields and re-pick the FEFO-suggested lot for the SAME
   // variety — for moving on to the next physical grain lot, not a different variety.
@@ -170,12 +171,17 @@ export default function ProductionRun() {
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
         <label className="block text-xs font-medium text-gray-500">Variety</label>
-        {lines.length === 0 ? (
-          <p className="text-sm text-gray-400">No varieties on today's plan yet — ask your manager to set the Mill Plan.</p>
+        {varieties.length === 0 ? (
+          <p className="text-sm text-gray-400">No milled products configured — add one in intermediate-goods configuration.</p>
         ) : (
+          // All milled varieties are selectable — a run is a fact that doesn't depend on the plan.
+          // Varieties on today's plan are marked "· on plan" as the suggestion; the plan doesn't gate.
           <select value={variety} onChange={e => setVariety(e.target.value)}
             className="w-full border border-gray-200 rounded px-2 py-2 text-sm">
-            {lines.map(l => <option key={l.variety} value={l.variety}>{nameFor(l.variety)}</option>)}
+            {varieties.map(v => {
+              const planned = lines.some(l => l.variety === v.key)
+              return <option key={v.key} value={v.key}>{v.name}{planned ? ' · on plan' : ''}</option>
+            })}
           </select>
         )}
         <p className="text-xs text-gray-500 h-4">{variety ? `${p.producedKg} kg done · ${p.toGoKg} kg to go today` : ''}</p>
