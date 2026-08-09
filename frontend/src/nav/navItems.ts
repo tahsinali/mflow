@@ -41,6 +41,7 @@ import {
   CheckSquare,
   Fingerprint,
   UserCheck,
+  Target,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -111,6 +112,8 @@ const ATTENDANCE_REVIEW: Role[] = ['attendance_manager']
 //           server-side — it destroys a closed month — but has no nav entry of its own.)
 const PAYROLL_HOURS: Role[] = ['attendance_manager']
 const PAYROLL_MONEY: Role[] = ['plant_manager', 'accountant']
+// Mirrors PLANNER_ROLES in backend/src/routes/plan.ts — who can set the daily milling targets.
+const PLANNER_ROLES: Role[] = ['plant_manager', 'ops_manager', 'supervisor']
 
 // Single source of truth for the drawer. Sections render in this order; within a
 // section, entries render in this order. Groups nest their children one level deep.
@@ -137,6 +140,7 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'My Work',
     entries: [
+      { label: 'Mill Plan', path: '/plan', icon: Target, roles: PLANNER_ROLES },
       { label: 'Upload Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },

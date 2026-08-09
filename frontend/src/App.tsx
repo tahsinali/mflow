@@ -81,6 +81,7 @@ import MonthGridPage from './payroll/MonthGridPage'
 import OvertimePage from './payroll/OvertimePage'
 import PayoutPage from './payroll/PayoutPage'
 import AdvancesPage from './payroll/AdvancesPage'
+import PlanBoard from './pages/PlanBoard'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -190,6 +191,7 @@ export default function App() {
             <Route path="/reports/mis" element={<MisPage />} />
             <Route path="/reports/income-statement" element={<IncomeStatementPage />} />
             <Route path="/reports/wages" element={<WagesPage />} />
+            <Route path="/plan" element={<PlanBoard />} />
           </Route>
         </Routes>
       </BrowserRouter>
