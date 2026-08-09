@@ -57,6 +57,8 @@ export async function resolveInboundPoOrg(
 }
 
 const appBase = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')
+const fmtDate = (d: Date | null) => d ? new Date(d).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : 'an unspecified date'
+const fmtTime = (d: Date | null) => d ? new Date(d).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : ''
 
 // Best-effort operator notification. Reuses the org's PO notify recipients (the configured System Admin
 // distro); silent when none / no API key (sendResendEmail hard-returns). `link` deep-links to the
@@ -168,6 +170,10 @@ export async function processInboundPo(
         run.set({ sourcePos, lines, poNumber: runPoNumber(sourcePos) })
         run.markModified('sourcePos'); run.markModified('lines')
         await run.save()
+        await notify(org.settings, `PO received & added to run — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
+          `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} and added it to the open run for delivery ${fmtDate(parsedDate)} (now ${sourcePos.length} POs).`,
+          `Jobs will be created automatically when the grouping window closes${fmtTime(run.get('bufferUntil') as Date) ? ` (around ${fmtTime(run.get('bufferUntil') as Date)})` : ''}.`,
+        ], `/po/review/${run._id}`)
         return { status: 'grouped', reason: 'same_client_day', poNumber: parsed.poNumber, draftId: String(run._id) }
       }
     }
@@ -189,6 +195,10 @@ export async function processInboundPo(
         parsedDispatchDate: parsedDate, dispatchTargetDate: parsedDate, rush: isRush(parsedDate, now),
         sourcePos, lines, createdBy: 'inbound-email',
       })
+      await notify(org.settings, `PO received — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
+        `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(parsedDate)}.`,
+        `Holding it until ${fmtTime(bufferUntil)} to group any same-day POs from this client, then jobs will be created automatically. No action needed unless a SKU needs confirming.`,
+      ], `/po/review/${draft._id}`)
       return { status: 'buffered', reason: 'window_open', poNumber: parsed.poNumber, draftId: String(draft._id) }
     }
 
