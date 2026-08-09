@@ -5,6 +5,7 @@ import GrainLot from './models/GrainLot'
 import RawMaterialLedger from './models/RawMaterialLedger'
 import SubLot from './models/SubLot'
 import Vendor from './models/Vendor'
+import ProductConfig from './models/ProductConfig'
 import { as } from './test/http'
 import { grainRemainingKg } from './services/production'
 
@@ -25,6 +26,16 @@ async function rawMaterialFor(orgId: string, varietyKey: string) {
   if (cached) return cached
   const rawMaterial = await RawMaterial.create({ orgId, name: varietyKey, varietyKey, category: 'grain', createdBy: 'qa' })
   materialCache.set(key, String(rawMaterial._id))
+  // Wire the product config's authoritative rawMaterialId FK (rawIdentity.ts) so recordProductionRun /
+  // openGrainLotsForVariety can resolve this variety's grain material — these tests use varietyKey ===
+  // productKey by convention (unlike besan/chana-dal in prod), so this just points the config at the
+  // material this helper already created. Upsert (not create) so a test that separately seeds its own
+  // ProductConfig (e.g. for shelfLifeDays) doesn't collide on the unique {orgId, productKey} index.
+  await ProductConfig.findOneAndUpdate(
+    { orgId, productKey: varietyKey },
+    { $set: { rawMaterialId: rawMaterial._id }, $setOnInsert: { updatedBy: 'qa' } },
+    { upsert: true },
+  )
   return String(rawMaterial._id)
 }
 
@@ -156,6 +167,78 @@ test('GET /production/grain-lots returns open, non-expired lots for the variety,
   expect(res.status).toBe(200)
   const ids = res.body.map((l: { _id: string }) => l._id)
   expect(ids).toEqual([String(older._id), String(newer._id)])
+})
+
+// FINDING 1 (critical): the grain material a product draws from is resolved via
+// ProductConfig.rawMaterialId (rawIdentity.ts), NEVER RawMaterial.varietyKey — a material's own
+// varietyKey is frequently DIFFERENT from the product key that consumes it (e.g. product 'besan' draws
+// grain material 'chana-dal'; there is no material whose varietyKey is literally 'besan'). Before the
+// fix, both the picker (openGrainLotsForVariety) and the run validator (recordProductionRun) matched
+// varietyKey === variety directly, so this exact scenario found NO material: the picker returned an
+// empty list and the run was rejected with a bogus `variety_mismatch`, even though the correct lot was
+// right there. This test must fail against that code and pass once resolution goes through
+// ProductConfig.rawMaterialId instead.
+test('POST /production/runs resolves the grain material via ProductConfig.rawMaterialId, not RawMaterial.varietyKey (besan draws chana-dal)', async () => {
+  const orgId = 'test-prod-org10'
+  const chanaDal = await RawMaterial.create({ orgId, name: 'Chana Dal', varietyKey: 'chana-dal', category: 'grain', createdBy: 'qa' })
+  await ProductConfig.create({ orgId, productKey: 'besan', rawMaterialId: chanaDal._id, updatedBy: 'qa' })
+  const lotId = `GRN-PROD-${lotSeq++}`
+  const grainLot = await GrainLot.create({ orgId, rawMaterialId: chanaDal._id, lotId, qtyReceived: 500, status: 'open', receivedBy: 'qa' })
+  await RawMaterialLedger.create({ orgId, rawMaterialId: chanaDal._id, lotId, delta: 500, reason: 'receipt', createdBy: 'qa' })
+
+  const picker = await siever(orgId).get('/api/production/grain-lots?variety=besan')
+  expect(picker.status).toBe(200)
+  expect(picker.body.length).toBe(1)
+  expect(picker.body[0]._id).toBe(String(grainLot._id))
+
+  const res = await siever(orgId).post('/api/production/runs').send({
+    variety: 'besan', grainLotId: String(grainLot._id),
+    grainUsedKg: 200, flourKg: 175, chokerKg: 25, plannedForDay: '2026-08-09',
+  })
+  expect(res.status).toBe(200)
+
+  const lots = await SubLot.find({ orgId, variety: 'besan' }).lean()
+  expect(lots.length).toBe(1)
+  expect(String(lots[0].grainLotId)).toBe(String(grainLot._id))
+  expect(lots[0].grainUsedKg).toBe(200)
+
+  const remaining = await grainRemainingKg(orgId, lotId)
+  expect(remaining).toBe(300)
+})
+
+// FINDING 2: a multi-grain milled product (milledRecipe grist of several materials) has no single
+// rawMaterialId — rawIdentity.ts resolves it to `null` by design (multi-component products are handled
+// by their own recipe-specific path, not this single-grain-per-run flow). The picker must come back
+// empty (nothing to key the lookup on) and a run attempt must be refused loudly with an opaque code,
+// never silently accepted against whichever grain lot happens to be declared.
+test('POST /production/runs rejects a multi-grain milled product with an opaque code (no single grain material)', async () => {
+  const orgId = 'test-prod-org11'
+  const wheat = await RawMaterial.create({ orgId, name: 'Wheat', varietyKey: 'wheat-grain', category: 'grain', createdBy: 'qa' })
+  const bajra = await RawMaterial.create({ orgId, name: 'Bajra', varietyKey: 'bajra-grain', category: 'grain', createdBy: 'qa' })
+  await ProductConfig.create({
+    orgId, productKey: 'multigrain',
+    milledRecipe: [{ rawMaterialId: wheat._id, fraction: 0.6 }, { rawMaterialId: bajra._id, fraction: 0.4 }],
+    updatedBy: 'qa',
+  })
+  const lotId = `GRN-PROD-${lotSeq++}`
+  const grainLot = await GrainLot.create({ orgId, rawMaterialId: wheat._id, lotId, qtyReceived: 500, status: 'open', receivedBy: 'qa' })
+  await RawMaterialLedger.create({ orgId, rawMaterialId: wheat._id, lotId, delta: 500, reason: 'receipt', createdBy: 'qa' })
+
+  const picker = await siever(orgId).get('/api/production/grain-lots?variety=multigrain')
+  expect(picker.status).toBe(200)
+  expect(picker.body).toEqual([])
+
+  const res = await siever(orgId).post('/api/production/runs').send({
+    variety: 'multigrain', grainLotId: String(grainLot._id),
+    grainUsedKg: 200, flourKg: 175, chokerKg: 25, plannedForDay: '2026-08-09',
+  })
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('variety_not_single_grain')
+
+  const lots = await SubLot.find({ orgId, variety: 'multigrain' }).lean()
+  expect(lots.length).toBe(0)
+  const remaining = await grainRemainingKg(orgId, lotId)
+  expect(remaining).toBe(500) // untouched — rejected before any write
 })
 
 test('GET /production/grain-lots is refused to a non-floor role and never leaks cost/vendor fields', async () => {

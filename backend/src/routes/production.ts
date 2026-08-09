@@ -27,6 +27,7 @@ const ERROR_STATUS: Record<string, number> = {
   grain_lot_not_grain: 400,
   raw_material_not_found: 400,
   variety_mismatch: 400,
+  variety_not_single_grain: 400,
   invalid_grain_used: 400,
   grain_insufficient: 409,
   not_found: 404,

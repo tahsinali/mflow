@@ -24,6 +24,15 @@ async function rawMaterialFor(orgId: string, varietyKey: string) {
   if (cached) return cached
   const rawMaterial = await RawMaterial.create({ orgId, name: varietyKey, varietyKey, category: 'grain', createdBy: 'qa' })
   materialCache.set(key, String(rawMaterial._id))
+  // Wire the product config's authoritative rawMaterialId FK (rawIdentity.ts) so recordProductionRun
+  // can resolve this variety's grain material — see test-production-run.ts's identical helper for why
+  // this is an upsert (not create): a test below seeds its own ProductConfig for shelfLifeDays under the
+  // same {orgId, productKey}, and this must layer onto it rather than collide.
+  await ProductConfig.findOneAndUpdate(
+    { orgId, productKey: varietyKey },
+    { $set: { rawMaterialId: rawMaterial._id }, $setOnInsert: { updatedBy: 'qa' } },
+    { upsert: true },
+  )
   return String(rawMaterial._id)
 }
 
@@ -257,6 +266,62 @@ test('POST /production/runs/:id/correct: two truly concurrent corrections — ex
   expect(successors.length).toBe(1)
   const orig = await SubLot.findById(lot._id).lean()
   expect(orig?.reversedAt).toBeTruthy()
+})
+
+// FINDING 3: a correction is a QUANTITY fix, not a quality re-verdict — the corrected successor should
+// carry forward the QC attribution (who released it, when, at what moisture reading) that was already
+// on the original, rather than silently dropping it. Without this, correcting an already-released lot
+// produces a drawable qcPassed:true successor with no record of who cleared it — a food-safety trace gap.
+test('POST /production/runs/:id/correct carries releasedBy/releasedAt/moisturePct forward onto the corrected successor', async () => {
+  const orgId = 'test-correct-org6'
+  const day = '2026-08-09'
+  const lot = await seedProductionLot(orgId, 'sharbati', { flourKg: 800, grainUsedKg: 915 })
+  await SubLot.updateOne({ _id: lot._id }, { $set: { plannedForDay: day } })
+
+  const released = await as({ roles: ['quality_manager'], orgId }).post('/api/production/qc/release')
+    .send({ variety: 'sharbati', day, moisturePct: 10.8 })
+  expect(released.status).toBe(200)
+  const beforeCorrection = await SubLot.findById(lot._id).lean()
+  expect(beforeCorrection?.status).toBe('released')
+  expect(beforeCorrection?.releasedBy).toBe('u-quality_manager')
+  expect(beforeCorrection?.moisturePct).toBe(10.8)
+
+  const res = await siever(orgId).post(`/api/production/runs/${lot._id}/correct`)
+    .send({ flourKg: 750, grainUsedKg: 860, chokerKg: 12 })
+  expect(res.status).toBe(200)
+
+  const corrected = await SubLot.findOne({ orgId, correctionOf: lot._id }).lean()
+  expect(corrected?.status).toBe('released')
+  expect(corrected?.qcPassed).toBe(true)
+  expect(corrected?.releasedBy).toBe(beforeCorrection?.releasedBy)
+  expect(corrected?.releasedAt?.getTime()).toBe(beforeCorrection?.releasedAt?.getTime())
+  expect(corrected?.moisturePct).toBe(10.8)
+})
+
+// Same attribution rule applies on the hold side: correcting an already-held lot must not lose who held
+// it, when, or why.
+test('POST /production/runs/:id/correct carries heldBy/heldAt/holdReason forward onto the corrected successor', async () => {
+  const orgId = 'test-correct-org7'
+  const day = '2026-08-09'
+  const lot = await seedProductionLot(orgId, 'ragi', { flourKg: 300, grainUsedKg: 345 })
+  await SubLot.updateOne({ _id: lot._id }, { $set: { plannedForDay: day } })
+
+  const held = await as({ roles: ['quality_manager'], orgId }).post('/api/production/qc/hold')
+    .send({ variety: 'ragi', day, reason: 'moisture high' })
+  expect(held.status).toBe(200)
+  const beforeCorrection = await SubLot.findById(lot._id).lean()
+  expect(beforeCorrection?.status).toBe('held')
+  expect(beforeCorrection?.heldBy).toBe('u-quality_manager')
+
+  const res = await siever(orgId).post(`/api/production/runs/${lot._id}/correct`)
+    .send({ flourKg: 280, grainUsedKg: 320, chokerKg: 10 })
+  expect(res.status).toBe(200)
+
+  const corrected = await SubLot.findOne({ orgId, correctionOf: lot._id }).lean()
+  expect(corrected?.status).toBe('held')
+  expect(corrected?.heldBy).toBe(beforeCorrection?.heldBy)
+  expect(corrected?.heldAt?.getTime()).toBe(beforeCorrection?.heldAt?.getTime())
+  expect(corrected?.holdReason).toBe('moisture high')
 })
 
 test('POST /production/runs/:id/correct is role-gated to siever', async () => {

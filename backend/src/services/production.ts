@@ -6,6 +6,7 @@ import SubLot from '../models/SubLot'
 import { notExpiredMatch, isExpired, computeExpiry } from './expiry'
 import { lotRemaining } from './rawConsumption'
 import { subLotRemainingKg } from './intermediateConsumption'
+import { resolveRawMaterialId } from './rawIdentity'
 
 // Plan-driven milling (Task 6): a siever records a production RUN — grain in, flour + choker out —
 // against the manager's daily plan, with no ProductionJob in the loop. This creates a job-less,
@@ -60,7 +61,15 @@ export interface GrainLotPickerItem {
 // precedent in routes/rawMaterials.ts's GET /lots (which strips unitCost for non-manager roles; here
 // the caller is siever-only, so it's withheld outright rather than conditionally).
 export async function openGrainLotsForVariety(orgId: string, variety: string): Promise<GrainLotPickerItem[]> {
-  const rawMaterial = await RawMaterial.findOne({ orgId, varietyKey: variety, category: 'grain', active: true })
+  // Resolved via ProductConfig.rawMaterialId (rawIdentity.ts) — NOT RawMaterial.varietyKey. `variety`
+  // here is the PRODUCT key (ProductConfig.productKey), which is frequently different from the grain
+  // material's own varietyKey (e.g. product 'besan' draws material 'chana-dal'); matching on varietyKey
+  // directly is the exact footgun rawIdentity.ts exists to prevent. `null` covers both an unconfigured
+  // product AND a multi-grain milledRecipe (no single rawMaterialId) — either way the picker is empty;
+  // recordProductionRun is what surfaces the multi-grain case loudly (`variety_not_single_grain`).
+  const rawMaterialId = await resolveRawMaterialId(orgId, variety)
+  if (!rawMaterialId) return []
+  const rawMaterial = await RawMaterial.findOne({ _id: rawMaterialId, orgId, category: 'grain', active: true })
     .select('_id').lean()
   if (!rawMaterial) return []
   const lots = await GrainLot.find({ orgId, rawMaterialId: rawMaterial._id, status: 'open', ...notExpiredMatch(new Date()) })
@@ -90,10 +99,18 @@ export async function recordProductionRun(orgId: string, uid: string, input: Rec
   const now = new Date()
   if (isExpired(grainLot.get('expiresAt') as Date | undefined, now)) throw new Error('grain_lot_expired')
 
+  // Resolve the SINGLE grain material this product variety draws from via ProductConfig.rawMaterialId
+  // (rawIdentity.ts) — never RawMaterial.varietyKey (see openGrainLotsForVariety above for why). A
+  // product with no rawMaterialId — unconfigured, or a multi-grain milledRecipe grist with no single
+  // material — cannot be recorded through this single-grain-per-run flow; reject it loudly rather than
+  // silently accepting a lot whose material doesn't actually match the declared product.
+  const expectedRawMaterialId = await resolveRawMaterialId(orgId, input.variety)
+  if (!expectedRawMaterialId) throw new Error('variety_not_single_grain')
+
   const rawMaterial = await RawMaterial.findOne({ _id: grainLot.get('rawMaterialId'), orgId })
-    .select('varietyKey category').lean()
+    .select('category').lean()
   if (!rawMaterial) throw new Error('raw_material_not_found')
-  if (rawMaterial.varietyKey !== input.variety) throw new Error('variety_mismatch')
+  if (String(grainLot.get('rawMaterialId')) !== expectedRawMaterialId) throw new Error('variety_mismatch')
   if (rawMaterial.category !== 'grain') throw new Error('grain_lot_not_grain')
 
   if (!(input.grainUsedKg > 0)) throw new Error('invalid_grain_used')
@@ -243,6 +260,18 @@ export async function correctProductionRun(
     plannedForDay: original.get('plannedForDay'),
     qcPassed: original.get('qcPassed'),
     status: original.get('status'),
+    // QC attribution carries forward: a quantity correction doesn't change the flour's quality, so the
+    // existing verdict (who released/held it, when, at what moisture reading) legitimately survives onto
+    // the successor. Without this, correcting an already-released lot silently drops its release
+    // attribution and moisture reading — a drawable qcPassed:true lot with no record of who cleared it,
+    // a food-safety trace gap. Fields undefined on the original (e.g. a still-pending run) are simply
+    // omitted here too, same as they are on the original.
+    releasedBy: original.get('releasedBy'),
+    releasedAt: original.get('releasedAt'),
+    moisturePct: original.get('moisturePct'),
+    heldBy: original.get('heldBy'),
+    heldAt: original.get('heldAt'),
+    holdReason: original.get('holdReason'),
     expiresAt,
     correctionOf: original._id,
     createdBy: uid,
