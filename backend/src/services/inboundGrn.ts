@@ -4,6 +4,7 @@ import { parseGrnPdf, type ParsedGrn } from './grnParse'
 import { parseGrnXlsx } from './grnParseXlsx'
 import { resolveGrnToPo, parenPoRef, type GrnResolution } from './grnMatch'
 import { commitGrn } from './grnReceipt'
+import { poDispatchedSkus, grnSkuOverlap } from './dispatchAttribution'
 import { fetchInboundPdfBase64, fetchInboundXlsxBase64, fetchInboundEmailText, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 
@@ -170,6 +171,17 @@ export async function processInboundGrn(
 
     if (decision.action === 'commit') {
       const po = resolution.matchedPo!
+      // SKU-overlap guard: a matched PO whose dispatched SKUs share NOTHING with the GRN's lines is almost
+      // certainly a wrong-PO/wrong-SKU (client cited the wrong PO, or the parse misread) — don't auto-file
+      // a phantom-discrepancy GRN; hand it to a human instead.
+      const overlap = grnSkuOverlap(parsed.lines.map(l => l.clientSku), await poDispatchedSkus(org.orgId, po.poNumber))
+      if (!overlap.anyMatch) {
+        await notify(org.settings, `GRN needs manual filing — SKUs not on ${po.poNumber}`, [
+          `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber}, but none of its SKUs (${overlap.unmatched.join(', ')}) were dispatched on that PO.`,
+          'That usually means the client cited the wrong PO/SKU, or the parse misread the code — so it was NOT auto-filed. Please review and file it on the GRN page.',
+        ])
+        return { status: 'review', reason: 'sku_mismatch', poNumber: po.poNumber }
+      }
       const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
         uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
         fileHash, fileUrl: null, parsedPoNumber: parsed.poNumber ?? null, parsedLines: parsed.lines,

@@ -59,3 +59,20 @@ export async function attributedDispatchLines(orgId: string, poNumber: string): 
   }
   return out
 }
+
+// The distinct SKUs actually dispatched for a PO — the set a GRN's line SKUs must intersect to plausibly
+// belong to this PO. Used by the SKU-overlap guard (item 4) to catch a GRN filed against the wrong PO or
+// carrying a mis-parsed SKU (e.g. Firstclub's GRN for PO-134688 cited a Sharbati SKU that PO never shipped).
+export async function poDispatchedSkus(orgId: string, poNumber: string): Promise<Set<string>> {
+  const lines = await attributedDispatchLines(orgId, poNumber)
+  return new Set(lines.map(l => l.clientSku))
+}
+
+// Do any of `grnSkus` appear in the PO's dispatched SKUs? Returns the SKUs that DON'T (for messaging) and
+// an `anyMatch` flag. When the PO has no dispatched SKUs at all (nothing to compare), `anyMatch` is true
+// so the guard never blocks on missing dispatch data — the guard fires only on a genuine mismatch.
+export function grnSkuOverlap(grnSkus: string[], poSkus: Set<string>): { anyMatch: boolean; unmatched: string[] } {
+  if (poSkus.size === 0) return { anyMatch: true, unmatched: [] }
+  const unmatched = [...new Set(grnSkus.filter(s => !poSkus.has(s)))]
+  return { anyMatch: grnSkus.some(s => poSkus.has(s)), unmatched }
+}

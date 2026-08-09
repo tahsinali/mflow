@@ -217,3 +217,17 @@ test('webhook verifies signature then dispatches to the pipeline (unknown recipi
   expect(res.status).toBe(200)
   expect(res.body).toMatchObject({ ok: true, status: 'ignored', reason: 'no_matching_org' })
 })
+
+test('processInboundGrn guards a matched PO whose dispatched SKUs do NOT overlap the GRN → review, not auto-filed', async () => {
+  await connectDB(); await seedOrgA(); await seedPoA()
+  // Parse resolves to PO1 (which shipped only S1) but carries a SKU that PO never dispatched — the
+  // Firstclub-134688 shape. The guard must route to human review, not auto-file a phantom discrepancy.
+  const mismatch: ParsedGrn = { poNumber: 'PO1', client: { name: 'Acme', gstin: 'G1' }, lines: [{ clientSku: 'WRONG9', batchCode: null, receivedQty: 5, damagedQty: null, rejectedQty: null }] }
+  const out = await processInboundGrn(
+    { emailId: 'em_skuguard', from: 'Acme AP <ap@acme.com>', to: ['grn@in.millstory.in'], subject: 'GRN PO1' },
+    { ...deps, parsePdf: async () => mismatch },
+  )
+  expect(out.status).toBe('review')
+  expect(out.reason).toBe('sku_mismatch')
+  expect(await GrnReceipt.findOne({ orgId: 'A', poNumber: 'PO1' })).toBeNull()   // nothing filed
+})
