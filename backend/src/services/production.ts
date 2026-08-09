@@ -166,17 +166,21 @@ export class CorrectionCollisionError extends Error {
 
 // Correction path (spec §5.5): a siever's earlier run entry was wrong, but the SubLot it produced is
 // append-only (Task 1/2 — reversed lots are excluded from all pool math, never mutated in place).
-// Correcting means: reverse the original (stamp it, refund the grain it drew) and post a fresh SubLot
-// carrying the corrected numbers, linked back via `correctionOf`. Refused outright if packing has
-// already drawn more flour from the original than the correction would leave behind — shrinking the
-// lot out from under an already-committed downstream draw would retroactively make that draw exceed
-// its source, so the whole correction is refused (nothing written) rather than left inconsistent.
+// Correcting means: post a fresh SubLot carrying the corrected numbers, linked back via
+// `correctionOf`, then reverse the original (stamp it, refund the grain it drew). Refused outright if
+// packing has already drawn more flour from the original than the correction would leave behind, or if
+// the corrected grain draw would overdraw the lot even after the original's draw is refunded back —
+// both checks run before any write, so a refused correction leaves everything untouched.
 export async function correctProductionRun(
   orgId: string, uid: string, subLotId: string, corrected: CorrectedRunInput,
 ) {
   const original = await SubLot.findOne({ _id: subLotId, orgId })
   if (!original) throw new Error('not_found')
   if (original.get('reversedAt')) throw new Error('already_corrected')
+  // Job-scoped lots aren't produced by this job-less flow (recordProductionRun never sets jobId) — a
+  // job-based lot's corrected successor would be created WITHOUT jobId (this function has no job to
+  // copy it from), silently moving that flour out of its job and into the job-less variety/day pool.
+  if (original.get('jobId')) throw new Error('not_a_production_run')
 
   if (!(corrected.grainUsedKg > 0)) throw new Error('invalid_grain_used')
   if (!(corrected.flourKg > 0)) throw new Error('invalid_flour_kg')
@@ -184,62 +188,84 @@ export async function correctProductionRun(
 
   const grainLot = await GrainLot.findOne({ _id: original.get('grainLotId'), orgId })
   if (!grainLot) throw new Error('grain_lot_not_found')
+  const rawMaterialId = String(grainLot.get('rawMaterialId'))
+  const lotId = String(grainLot.get('lotId'))
 
-  // Collision check FIRST, before any write: drawnKg = what the original produced minus what's still
-  // traceably remaining against it (subLotRemainingKg — the same ledger-derived accounting the fill
-  // draw itself uses). If the correction's new flourKg can't cover what's already been drawn, refuse.
+  // Collision check: drawnKg = what the original produced minus what's still traceably remaining
+  // against it (subLotRemainingKg — the same ledger-derived accounting the fill draw itself uses). If
+  // the correction's new flourKg can't cover what's already been drawn, refuse (boundary: flourKg ===
+  // drawnKg, leaving 0 remaining, is allowed — only strictly LESS is a collision).
   const producedKg = Number(original.get('kg')) || 0
   const remainingKg = await subLotRemainingKg(orgId, String(original._id), producedKg)
   const drawnKg = producedKg - remainingKg
   if (corrected.flourKg < drawnKg) throw new CorrectionCollisionError(drawnKg, corrected.flourKg)
 
-  const rawMaterialId = String(grainLot.get('rawMaterialId'))
-  const lotId = String(grainLot.get('lotId'))
+  // Grain-sufficiency check, mirroring recordProductionRun's own `grain_insufficient` guard: the
+  // original's grainUsedKg is about to be refunded back to the lot, so the grain actually available for
+  // the corrected draw is what's currently remaining PLUS that refund — not just what's remaining now.
+  const originalGrainUsedKg = Number(original.get('grainUsedKg')) || 0
+  const lotRemainingBefore = await grainRemainingKg(orgId, lotId)
+  const availableAfterRefund = lotRemainingBefore + originalGrainUsedKg
+  if (corrected.grainUsedKg > availableAfterRefund) throw new Error('grain_insufficient')
+
   const now = new Date()
+  const variety = original.get('variety') as string
+  const cfg = await ProductConfig.findOne({ orgId, productKey: variety }).select('shelfLifeDays').lean()
+  const expiresAt = computeExpiry({ from: now, shelfLifeDays: (cfg as { shelfLifeDays?: number } | null)?.shelfLifeDays })
+  const index = (await SubLot.countDocuments({ orgId, jobId: { $exists: false } })) + 1
 
   // Write order (no cross-collection transaction available in this repo — see recordProductionRun's
-  // own note above): (1) atomically CLAIM the original via a conditional update — this is both the
-  // idempotency guard against a concurrent second correction (the loser sees claimed===null and bails
-  // before touching the ledger or creating a duplicate corrected lot) and the first mutation, matching
-  // reverseReceipt's claim-then-unwind pattern. (2) refund its grain draw. (3) create the corrected
-  // SubLot. (4) draw the corrected grain. If a later step throws, the original is left reversed with no
-  // (or a partial) successor — a visible orphan (a reversed lot with nothing chained to it, or a chained
-  // lot missing its grain draw) that's easy to spot and backfill by hand, never a silent stock hole: at
-  // every step either both sides of a movement have landed or neither has, save for this reversed-but-
-  // unlinked window, which is by construction the state a genuinely failed correction attempt is in.
+  // own note above): (1) create the corrected SubLot FIRST, still pointing `correctionOf` at the
+  // not-yet-reversed original. (2) atomically CLAIM the original via a conditional update — the
+  // idempotency guard against a concurrent second correction, matching reverseReceipt's
+  // claim-then-unwind pattern. (3) grain: refund the original's draw, post the corrected draw,
+  // re-evaluate the lot's status.
+  //
+  // This order is deliberate: putting the corrected-lot create BEFORE the reversal claim means the
+  // only crash window (after the create, before the claim lands) leaves BOTH the original and the
+  // corrected lot active in every pool view — an ADDITIVE over-count (extra flour briefly visible
+  // twice), visible and recoverable, the same safe failure class recordProductionRun already accepts
+  // for its own multi-write sequence. The reverse order (claim/stamp the original reversed first) was
+  // tried and rejected: `reversedAt` is what excludes a lot from every pool query (stock.ts, plan.ts),
+  // so stamping it before the corrected lot exists would make a crash in that window SUBTRACTIVE —
+  // already-produced flour vanishing from every stock view with nothing to trace it to. That is a
+  // strictly worse failure mode than an over-count, so this function accepts the over-count window
+  // instead.
+  const correctedLot = await SubLot.create({
+    orgId,
+    index,
+    variety,
+    grainLotId: original.get('grainLotId'),
+    grainUsedKg: corrected.grainUsedKg,
+    kg: corrected.flourKg,
+    chokerKg: corrected.chokerKg,
+    quality: original.get('quality'),
+    plannedForDay: original.get('plannedForDay'),
+    qcPassed: original.get('qcPassed'),
+    status: original.get('status'),
+    expiresAt,
+    correctionOf: original._id,
+    createdBy: uid,
+  })
+
   const claimed = await SubLot.findOneAndUpdate(
     { _id: original._id, orgId, reversedAt: { $exists: false } },
     { $set: { reversedAt: now, reversedBy: uid } },
     { new: true },
   )
-  if (!claimed) throw new Error('already_corrected') // concurrent correction won the race
+  if (!claimed) {
+    // Concurrent correction won the race and already reversed this lot. Compensate: delete the
+    // corrected lot just created above (never drawn from, never counted in any completed request's
+    // response — a rollback of THIS aborted attempt, not a mutation of append-only history) so no
+    // orphan/duplicate successor survives the failed request.
+    await SubLot.deleteOne({ _id: correctedLot._id, orgId })
+    throw new Error('already_corrected')
+  }
 
   await RawMaterialLedger.create({
     orgId, rawMaterialId, lotId,
-    delta: Number(claimed.get('grainUsedKg')) || 0,
+    delta: originalGrainUsedKg,
     reason: 'receipt_reversal',
-    createdBy: uid,
-  })
-
-  const variety = claimed.get('variety') as string
-  const cfg = await ProductConfig.findOne({ orgId, productKey: variety }).select('shelfLifeDays').lean()
-  const expiresAt = computeExpiry({ from: now, shelfLifeDays: (cfg as { shelfLifeDays?: number } | null)?.shelfLifeDays })
-  const index = (await SubLot.countDocuments({ orgId, jobId: { $exists: false } })) + 1
-
-  const correctedLot = await SubLot.create({
-    orgId,
-    index,
-    variety,
-    grainLotId: claimed.get('grainLotId'),
-    grainUsedKg: corrected.grainUsedKg,
-    kg: corrected.flourKg,
-    chokerKg: corrected.chokerKg,
-    quality: claimed.get('quality'),
-    plannedForDay: claimed.get('plannedForDay'),
-    qcPassed: claimed.get('qcPassed'),
-    status: claimed.get('status'),
-    expiresAt,
-    correctionOf: claimed._id,
     createdBy: uid,
   })
 

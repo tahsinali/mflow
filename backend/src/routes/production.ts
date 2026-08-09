@@ -28,6 +28,7 @@ const ERROR_STATUS: Record<string, number> = {
   already_corrected: 409,
   invalid_flour_kg: 400,
   invalid_choker_kg: 400,
+  not_a_production_run: 400,
 }
 
 function validateGrainCondition(raw: unknown): GrainConditionInput | undefined {
