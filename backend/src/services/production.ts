@@ -350,6 +350,14 @@ export async function holdFlourGroup(orgId: string, uid: string, input: HoldFlou
 // `$holdReason` off each doc as part of its own update. This keeps the ORIGINAL hold reason and the
 // disposition note both on the doc in one atomic multi-document write, with no read-then-write race
 // window between them.
+//
+// Injection guard: `input.note` is user text and MUST be wrapped in `{ $literal: input.note }` inside
+// the `$concat`, never spliced in raw. In aggregation expressions, any bare string starting with `$` is
+// parsed as a field-path reference, not literal text — an unwrapped note like "$500 batch" would make
+// `$concat` treat `$500 batch` as a (nonexistent) field path, evaluate to `null`, and silently null out
+// the ENTIRE holdReason (original reason included) on a 200 OK; a note that happened to match a real
+// field name (e.g. "$createdBy") would instead leak that field's value into the audit trail. `$literal`
+// forces the string to be treated as data, never a path, regardless of its contents.
 
 export interface HeldDispositionInput {
   variety: string
@@ -372,7 +380,7 @@ export async function releaseHeldWithCorrection(orgId: string, uid: string, inpu
           qcPassed: true,
           releasedBy: uid,
           releasedAt: now,
-          holdReason: { $concat: [{ $ifNull: ['$holdReason', ''] }, ' [released: ', input.note, ']'] },
+          holdReason: { $concat: [{ $ifNull: ['$holdReason', ''] }, ' [released: ', { $literal: input.note }, ']'] },
         },
       },
     ],
@@ -397,7 +405,7 @@ export async function discardHeldAsWaste(orgId: string, uid: string, input: Held
           qcPassed: false,
           reversedAt: now,
           reversedBy: uid,
-          holdReason: { $concat: [{ $ifNull: ['$holdReason', ''] }, ' [discarded: ', input.note, ']'] },
+          holdReason: { $concat: [{ $ifNull: ['$holdReason', ''] }, ' [discarded: ', { $literal: input.note }, ']'] },
         },
       },
     ],

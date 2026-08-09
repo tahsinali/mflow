@@ -282,6 +282,42 @@ test('POST /production/held/release and /held/discard require a non-empty note',
   expect(lots.every(l => l.status === 'held')).toBe(true) // neither rejected attempt touched the lot
 })
 
+// Injection guard: aggregation expressions treat a bare string starting with `$` as a FIELD-PATH
+// reference, not literal text. An unwrapped `$concat` would silently null out the whole holdReason (or
+// leak an unrelated field's value) for a note like "$500 rejected — QM call" — this is the exact class
+// the `{ $literal: ... }` wrap in services/production.ts guards against.
+test('POST /production/held/release treats a $-prefixed note as literal text, not a field path', async () => {
+  const orgId = 'test-held-org6'
+  const day = '2026-08-11'
+  await seedProductionLot(orgId, 'chana', { flourKg: 100, plannedForDay: day })
+  await qm(orgId).post('/api/production/qc/hold').send({ variety: 'chana', day, reason: 'moisture flagged' })
+
+  const note = '$500 rejected — QM call'
+  const res = await qm(orgId).post('/api/production/held/release').send({ variety: 'chana', day, note })
+  expect(res.status).toBe(200)
+
+  const lots = await SubLot.find({ orgId, variety: 'chana' }).lean()
+  expect(lots.every(l => l.status === 'released' && l.qcPassed === true)).toBe(true)
+  expect(lots.every(l => l.holdReason?.includes(note))).toBe(true)
+  expect(lots.every(l => l.holdReason?.includes('moisture flagged'))).toBe(true)
+})
+
+test('POST /production/held/discard treats a $-prefixed note as literal text, not a field path', async () => {
+  const orgId = 'test-held-org7'
+  const day = '2026-08-11'
+  await seedProductionLot(orgId, 'oats2', { flourKg: 100, plannedForDay: day })
+  await qm(orgId).post('/api/production/qc/hold').send({ variety: 'oats2', day, reason: 'colour off' })
+
+  const note = '$500 rejected — QM call'
+  const res = await qm(orgId).post('/api/production/held/discard').send({ variety: 'oats2', day, note })
+  expect(res.status).toBe(200)
+
+  const lots = await SubLot.find({ orgId, variety: 'oats2' }).lean()
+  expect(lots.every(l => l.reversedAt instanceof Date)).toBe(true)
+  expect(lots.every(l => l.holdReason?.includes(note))).toBe(true)
+  expect(lots.every(l => l.holdReason?.includes('colour off'))).toBe(true)
+})
+
 test('POST /production/held/release and /held/discard are role-gated to quality_manager', async () => {
   const orgId = 'test-held-org5'
   const day = '2026-08-11'
