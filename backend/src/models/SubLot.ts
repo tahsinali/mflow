@@ -2,7 +2,7 @@ import mongoose from 'mongoose'
 
 const SubLotSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
-  jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob', required: true, index: true },
+  jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob', required: false, index: true },
   index: { type: Number, required: true },
   // Sievers enter kg directly now. `drumCount` is legacy (kept for old lots); accounting reads `kg`
   // and falls back to drumCount × kgPerDrum via services/subLotKg.ts.
@@ -23,8 +23,18 @@ const SubLotSchema = new mongoose.Schema({
   // Expired sub-lots are excluded from the flour draw pool so the fill/pack gate 409s on them.
   expiresAt: { type: Date },
   createdBy: { type: String, required: true },
+  // --- plan-driven flour (job-less) fields ---
+  variety: { type: String, index: true },              // grainVariety; direct on the lot, no job join
+  grainLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'GrainLot' },
+  grainUsedKg: { type: Number },                        // mass-balance: grain in
+  plannedForDay: { type: String },                      // IST yyyy-mm-dd this was milled toward (advisory)
+  // --- append-only correction fields ---
+  reversedAt: { type: Date },
+  reversedBy: { type: String },
+  correctionOf: { type: mongoose.Schema.Types.ObjectId, ref: 'SubLot' },
 }, { timestamps: true })
 
 SubLotSchema.index({ orgId: 1, jobId: 1, index: 1 })
+SubLotSchema.index({ orgId: 1, variety: 1, plannedForDay: 1 })
 
 export default mongoose.model('SubLot', SubLotSchema)
