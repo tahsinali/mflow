@@ -76,6 +76,18 @@ export async function recomputeAndSave(doc: any, orgId: string, poNumber: string
   catch (e) { console.error('[grn ar credit]', e) }
 }
 
+// Re-run a PO's GRN reconciliation IF a GRN already exists for it — a no-op otherwise. Call this after a
+// dispatch is recorded for the PO: a GRN can be auto-filed from the client's email HOURS before our team
+// keys in the matching dispatch, and reconcile() at commit time then had nothing to compare against (it
+// tied 0-against-0 and froze as "reconciled"). recomputeAndSave rebuilds the reconciliation from the now
+// present dispatched lines, flips the PO's challans, refreshes any closeout snapshot, and re-nets the AR
+// credit — so the late dispatch retroactively corrects the early GRN.
+export async function reReconcilePoGrn(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
+  const doc = await GrnReceipt.findOne({ orgId, poNumber, clientGstin })
+  if (!doc) return
+  await recomputeAndSave(doc, orgId, poNumber, clientGstin)
+}
+
 // Append one GRN to a PO's receipt (creating it, inheriting isTest from the PO's challans) and recompute.
 export async function commitGrn(
   orgId: string, poNumber: string, clientGstin: string, entry: GrnCommitEntry,

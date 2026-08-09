@@ -12,6 +12,7 @@ import { spawnRemainderJob } from '../services/makeup'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePo } from '../services/poExpiry'
 import { buildDispatchHistory } from '../services/dispatchHistory'
+import { reReconcilePoGrn } from '../services/grnReceipt'
 import GrnReceipt from '../models/GrnReceipt'
 
 const router = Router()
@@ -421,6 +422,15 @@ router.post('/finalize', requireAuth, async (req, res) => {
     }
   }
 
+  // Re-reconcile any GRN already on a PO we just dispatched — a GRN auto-filed from email before this
+  // dispatch was recorded reconciled against nothing; now the dispatch exists, recompute it. BEFORE the
+  // close block so closeMemberPo snapshots the corrected received value. No-op for POs with no GRN.
+  for (const kv of new Set(challans.map(c => `${((c.get('poNumbers') as string[]) ?? [])[0]}|||${c.get('clientGstin')}`))) {
+    const [po, g] = kv.split('|||')
+    if (!po) continue
+    try { await reReconcilePoGrn(orgId, po, g) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
+  }
+
   // Close the whole batch (close:true) or just the selected member POs (closePoNumbers).
   let closedCount = 0
   if (close || closeSet) {
@@ -573,6 +583,10 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
     catch (err) { console.error('[recordDispatch] non-fatal:', err) }
     await completeDispatchTask(orgId, String(ln.jobId), res.locals.uid)
     try { await maybeCompletePo(orgId, String(ln.jobId)) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
+  }
+  // Re-reconcile a GRN filed before this dispatch was recorded (no-op if none). See finalize + reReconcilePoGrn.
+  for (const po of new Set(((c.get('poNumbers') as string[]) ?? []))) {
+    try { await reReconcilePoGrn(orgId, po, c.get('clientGstin') as string) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
   }
   res.json(c)
 })

@@ -4,7 +4,7 @@ import { connectDB } from './db'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
 import PoCloseout from './models/PoCloseout'
-import { commitGrn, poDispatchedLines } from './services/grnReceipt'
+import { commitGrn, poDispatchedLines, reReconcilePoGrn } from './services/grnReceipt'
 import { dispatchedForPo } from './services/poCloseout'
 
 const ORG = 'grn-receipt-test'
@@ -67,6 +67,28 @@ test('dispatchedForPo: receivedValue comes from the PO GrnReceipt, not the chall
   // After a full GRN → received = 2100.
   await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'hx', parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
   expect((await dispatchedForPo(ORG, 'PO1', GSTIN)).receivedValue).toBe(2100)
+})
+
+test('reReconcilePoGrn: a GRN filed BEFORE its dispatch gets corrected once the dispatch lands', async () => {
+  await connectDB(); await reset()
+  // GRN arrives first — no dispatched challan exists yet. reconcile() has nothing to compare against, so
+  // it ties 0-against-0 and freezes as "reconciled" with received ₹0 (the BLRPO129601 bug).
+  await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'early',
+    parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
+  let gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.status).toBe('reconciled')
+  expect(gr.reconciliation.totalReceivedValue).toBe(0)          // reconciled against nothing
+
+  // The dispatch is recorded hours later; re-reconciling now recomputes against the real dispatched lines.
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  await reReconcilePoGrn(ORG, 'PO1', GSTIN)
+  gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.reconciliation.totalReceivedValue).toBe(2100)       // now tied to the dispatch
+  expect(gr.status).toBe('reconciled')                          // genuinely reconciled (20 = 20)
+
+  // No GRN on this PO → re-reconcile is a safe no-op.
+  await expect(reReconcilePoGrn(ORG, 'PO-NONE', GSTIN)).resolves.toBeUndefined()
 })
 
 test('commitGrn: does not flip a legacy multi-PO challan\'s status', async () => {
