@@ -32,7 +32,7 @@ interface OverviewRow {
   poStatus: 'open' | 'closed'; closeReason: string | null
   dispatchedValue: number; receivedValue: number | null; variance: number
   grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number
-  demand: Triple; accepted: Triple; damaged: Triple; rejected: Triple
+  demand: Triple; dispatched: Triple; accepted: Triple; damaged: Triple; rejected: Triple
   dispatchedAt: string | null; dispatchTargetDate: string
 }
 interface Counts { all: number; awaiting_dispatch: number; awaiting_grn: number; discrepancy: number; reconciled: number }
@@ -274,12 +274,29 @@ export default function GrnUploadPage() {
   // Quality funnel (Demand → Delivered → Accepted, plus Damaged/Rejected) over the filtered set, in the
   // chosen basis (Units / Kg / ₹). Delivered = accepted + damaged + rejected; rates are that over delivered.
   const quality = useMemo(() => {
-    const sum = (sel: 'demand' | 'accepted' | 'damaged' | 'rejected') => filtered.reduce((a, r) => a + tripOf(r[sel], basis), 0)
-    const demand = sum('demand'), accepted = sum('accepted'), damaged = sum('damaged'), rejected = sum('rejected')
-    const delivered = accepted + damaged + rejected
-    return { fmt: fmtBasis(basis), demand, accepted, damaged, rejected, delivered,
-      dmgRate: delivered ? damaged / delivered : null, rejRate: delivered ? rejected / delivered : null,
-      acceptedRate: delivered ? accepted / delivered : null }
+    const sum = (sel: 'demand' | 'dispatched' | 'accepted' | 'damaged' | 'rejected') => filtered.reduce((a, r) => a + tripOf(r[sel], basis), 0)
+    const demand = sum('demand'), dispatched = sum('dispatched'), accepted = sum('accepted'), damaged = sum('damaged'), rejected = sum('rejected')
+    const delivered = accepted + damaged + rejected                          // GRN recd = all physically received
+    return { fmt: fmtBasis(basis), demand, dispatched, accepted, damaged, rejected, delivered,
+      rejRate: delivered ? rejected / delivered : null,
+      acceptedRate: delivered ? accepted / delivered : null,
+      fillRate: demand ? accepted / demand : null }                          // fill rate = accepted / demand
+  }, [filtered, basis])
+
+  // Per-client fill rate (accepted/demand) + rejection rate (rejected/GRN recd), in the chosen basis, over
+  // the filtered set — a client-by-client scorecard beneath the funnel. Sorted by demand, biggest first.
+  const byClient = useMemo(() => {
+    const m = new Map<string, { demand: number; accepted: number; rejected: number; delivered: number }>()
+    for (const r of filtered) {
+      const name = (r.clientName ?? r.clientGstin ?? '—').trim() || '—'
+      const c = m.get(name) ?? { demand: 0, accepted: 0, rejected: 0, delivered: 0 }
+      c.demand += tripOf(r.demand, basis); c.accepted += tripOf(r.accepted, basis); c.rejected += tripOf(r.rejected, basis)
+      c.delivered += tripOf(r.accepted, basis) + tripOf(r.damaged, basis) + tripOf(r.rejected, basis)
+      m.set(name, c)
+    }
+    return [...m.entries()].map(([name, c]) => ({
+      name, ...c, fillRate: c.demand ? c.accepted / c.demand : null, rejRate: c.delivered ? c.rejected / c.delivered : null,
+    })).sort((a, b) => b.demand - a.demand)
   }, [filtered, basis])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
@@ -480,7 +497,7 @@ export default function GrnUploadPage() {
 
         {/* Quality funnel — reflects the filters above (window / status / client / search). Toggle Units / Kg / ₹. */}
         <div className="flex items-center justify-between mb-1">
-          <p className="text-[11px] uppercase tracking-wide text-gray-400">Demand → GRN recd → Accepted (in view)</p>
+          <p className="text-[11px] uppercase tracking-wide text-gray-400">Demand → Dispatched → GRN recd → Accepted (in view)</p>
           <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
             {(['units', 'kg', 'value'] as const).map(b => (
               <button key={b} type="button" onClick={() => setBasis(b)}
@@ -497,19 +514,19 @@ export default function GrnUploadPage() {
             <p className="text-[11px] text-gray-400">ordered</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">Dispatched</p>
+            <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.dispatched)}</p>
+            <p className="text-[11px] text-gray-400">{pct(quality.demand ? quality.dispatched / quality.demand : null)} of demand</p>
+          </div>
+          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">GRN Recd</p>
             <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.delivered)}</p>
-            <p className="text-[11px] text-gray-400">{pct(quality.demand ? quality.delivered / quality.demand : null)} of demand</p>
+            <p className="text-[11px] text-gray-400">{pct(quality.dispatched ? quality.delivered / quality.dispatched : null)} of dispatched</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Accepted</p>
             <p className="text-lg font-semibold text-green-700">{quality.fmt(quality.accepted)}</p>
-            <p className="text-[11px] text-gray-400">{pct(quality.acceptedRate)} of delivered</p>
-          </div>
-          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
-            <p className="text-[11px] uppercase tracking-wide text-gray-500">Damaged</p>
-            <p className={`text-lg font-semibold ${quality.damaged ? 'text-amber-600' : 'text-gray-900'}`}>{quality.fmt(quality.damaged)}</p>
-            <p className="text-[11px] text-gray-400">damage rate {pct(quality.dmgRate)}</p>
+            <p className="text-[11px] text-gray-400">fill rate {pct(quality.fillRate)}</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Rejected</p>
@@ -518,10 +535,41 @@ export default function GrnUploadPage() {
           </div>
         </div>
         <p className="text-[11px] text-gray-400 mb-3">
-          Demand = ordered (from the PO); GRN recd / Accepted / Damaged / Rejected = from the GRN. Rates are over GRN recd.
+          Demand = ordered (PO) · Dispatched = shipped · GRN recd/Accepted/Rejected = from the GRN. <b>Fill rate</b> = accepted ÷ demand; <b>rejection rate</b> = rejected ÷ GRN recd.
           {basis === 'kg' && ' Kg uses each SKU\'s pack weight; SKUs with no weight on file are excluded from the Kg figure.'}
           {basis === 'value' && ' ₹ values each unit at its PO price; SKUs with no price on file are excluded from the ₹ figure.'}
         </p>
+
+        {/* Per-client scorecard — fill rate + rejection rate, same filters + basis. */}
+        {byClient.length > 0 && (
+          <details className="mb-3 border border-gray-100 rounded" open={byClient.length <= 6}>
+            <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-gray-600 select-none">By client — fill rate &amp; rejection rate ({byClient.length})</summary>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead className="bg-gray-50"><tr>
+                  <th className="text-left text-[11px] font-medium text-gray-500 px-3 py-1.5">Client</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Demand</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Accepted</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Fill rate</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Rejected</th>
+                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Rejection rate</th>
+                </tr></thead>
+                <tbody>
+                  {byClient.map(c => (
+                    <tr key={c.name} className="border-t border-gray-100">
+                      <td className="px-3 py-1.5 text-sm">{c.name}</td>
+                      <td className="px-3 py-1.5 text-sm text-right">{quality.fmt(c.demand)}</td>
+                      <td className="px-3 py-1.5 text-sm text-right text-green-700">{quality.fmt(c.accepted)}</td>
+                      <td className="px-3 py-1.5 text-sm text-right font-medium">{pct(c.fillRate)}</td>
+                      <td className={`px-3 py-1.5 text-sm text-right ${c.rejected ? 'text-red-600' : 'text-gray-400'}`}>{quality.fmt(c.rejected)}</td>
+                      <td className={`px-3 py-1.5 text-sm text-right ${c.rejRate ? 'text-red-600' : 'text-gray-500'}`}>{pct(c.rejRate)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
 
         {listErr && <p className="text-sm text-red-600 mb-2">{listErr}</p>}
 

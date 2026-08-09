@@ -282,6 +282,7 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
   const priceMap = new Map<string, number>()
   const gramMap = new Map<string, number>()
   const demandByPo = new Map<string, { units: number; kg: number; value: number }>()
+  const dispatchByPo = new Map<string, { units: number; kg: number }>()   // shipped units/kg per PO (value = h.dispatchedValue)
   if (allPos.length) {
     const drafts = await PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
       .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.packSizeGrams').lean()
@@ -314,19 +315,26 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       const kgPer = (gramMap.get(gramKey(dl.gstin, dl.sku)) ?? 0) / 1000
       if (kgPer) demandByPo.get(dl.k)!.kg += dl.qty * kgPer
     }
-    // Dispatch sell price fallback for a SKU shipped but not on the order.
-    const posWithGrn = [...new Set((receipts as any[]).map(r => r.poNumber))]
-    if (posWithGrn.length) {
-      const priced = await Challan.find({ orgId, poNumbers: { $in: posWithGrn }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } })
-        .select('poNumbers lines.clientSku lines.unitSellPrice').lean()
-      for (const c of priced as any[]) {
-        if ((c.poNumbers as string[] | undefined)?.length !== 1) continue          // skip legacy multi-PO challans
-        const po = c.poNumbers[0]
-        for (const l of (c.lines as any[] ?? [])) {
-          const p = Number(l.unitSellPrice) || 0
-          if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)   // fallback only
-        }
+    // Dispatched challan lines for ALL POs in view — the DISPATCHED funnel tile (units/kg) plus the price
+    // fallback (a SKU shipped but not on the order). Single-PO challans only; ₹ for the tile stays h.dispatchedValue.
+    const dispatchLines: { k: string; gstin: string; sku: string; units: number }[] = []
+    const priced = await Challan.find({ orgId, poNumbers: { $in: allPos }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } })
+      .select('poNumbers clientGstin lines.clientSku lines.dispatchedUnits lines.unitSellPrice').lean()
+    for (const c of priced as any[]) {
+      if ((c.poNumbers as string[] | undefined)?.length !== 1) continue          // skip legacy multi-PO challans
+      const po = c.poNumbers[0], gstin = c.clientGstin as string
+      const dp = dispatchByPo.get(key(po, gstin)) ?? { units: 0, kg: 0 }
+      for (const l of (c.lines as any[] ?? [])) {
+        const u = Number(l.dispatchedUnits) || 0, p = Number(l.unitSellPrice) || 0
+        dp.units += u
+        if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)   // fallback only
+        dispatchLines.push({ k: key(po, gstin), gstin, sku: l.clientSku, units: u })
       }
+      dispatchByPo.set(key(po, gstin), dp)
+    }
+    for (const dl of dispatchLines) {   // dispatched KG now that gramMap is complete
+      const kgPer = (gramMap.get(gramKey(dl.gstin, dl.sku)) ?? 0) / 1000
+      if (kgPer) dispatchByPo.get(dl.k)!.kg += dl.units * kgPer
     }
   }
   const round1 = (n: number) => Math.round(n * 10) / 10
@@ -358,6 +366,7 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       rej.units += jq; rej.kg += jq * kgPer; rej.value += jq * price
     }
     const dRaw = demandByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0, value: 0 }
+    const shipRaw = dispatchByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0 }
     return {
       poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
       poStatus: h.status, closeReason: h.closeReason,
@@ -367,7 +376,8 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       grnStatus,
       grnReceiptId: rec ? String(rec._id) : null,
       grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
-      demand: trip(dRaw), accepted: trip(acc), damaged: trip(dmg), rejected: trip(rej),
+      demand: trip(dRaw), dispatched: trip({ ...shipRaw, value: h.dispatchedValue }),
+      accepted: trip(acc), damaged: trip(dmg), rejected: trip(rej),
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
     }
   })

@@ -184,6 +184,8 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     // Demand (the funnel top) comes from the PO order line: 100 units × ₹100.
     expect(byPo['PO-DISC'].demand.units).toBe(100)
     expect(byPo['PO-DISC'].demand.value).toBe(10000)
+    // Dispatched comes from the challan: 100 units shipped.
+    expect(byPo['PO-DISC'].dispatched.units).toBe(100)
     // The bug fix: a GRN stored 'reconciled' but acknowledging ₹0 against a dispatched value is a
     // discrepancy, not reconciled — the badge is derived from the numbers, never the stale stored flag.
     expect(byPo['PO-ZERO'].grnStatus).toBe('discrepancy')
