@@ -193,6 +193,22 @@ router.post('/split', requireAuth, async (req, res) => {
       linesByPo.get(po)!.push(line)
     }
   }
+  // Guard: merge any lines that share (jobId, SKU, batch) within a PO. A job carrying two allocations to
+  // the same PO would otherwise emit two identical lines (the CH/241 951845×2 double-entry) — sum them so
+  // one SKU appears once per challan with the combined quantity.
+  for (const [po, lines] of linesByPo) {
+    const merged = new Map<string, any>()
+    for (const l of lines) {
+      const k = `${String(l.jobId)}|${l.clientSku}|${l.batchCode ?? ''}`
+      const ex = merged.get(k)
+      if (ex) {
+        ex.dispatchedUnits += l.dispatchedUnits
+        ex.dispatchedWeightKg += l.dispatchedWeightKg
+        if (l.dispatchedCartons != null) ex.dispatchedCartons = (ex.dispatchedCartons ?? 0) + l.dispatchedCartons
+      } else merged.set(k, { ...l })
+    }
+    linesByPo.set(po, [...merged.values()])
+  }
   if (linesByPo.size === 0) return res.status(400).json({ error: 'nothing_to_dispatch' })
 
   try {

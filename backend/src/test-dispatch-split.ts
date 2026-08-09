@@ -115,4 +115,18 @@ describe('POST /api/challans/split (remaining + idempotent)', () => {
     expect(products).not.toContain('Milling: sp_green_moong') // intermediate excluded
     expect(ids).toContain(String(fg._id))                     // packed make-to-stock FG kept
   })
+
+  it('merges duplicate lines when a job has two allocations to the same PO (CH/241 dup guard)', async () => {
+    const org = await makeOrg()
+    // A job whose sourceAllocations list the SAME PO twice — would emit two identical challan lines.
+    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg',
+      deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-D', clientGstin: 'G1', clientName: 'Acme',
+      clientSku: 'S1', status: 'completed', packedUnits: 100, packSizeGrams: 1000, unitSellPrice: 100, hsn: '1101', gstRate: 5,
+      sourceAllocations: [{ poNumber: 'PO-D', clientGstin: 'G1', units: 60 }, { poNumber: 'PO-D', clientGstin: 'G1', units: 40 }] })
+    const r = await as(op(org)).post('/api/challans/split').send({ jobIds: [String(job._id)] })
+    expect(r.status).toBe(200)
+    expect(r.body.challans).toHaveLength(1)
+    expect(r.body.challans[0].lines).toHaveLength(1)               // merged into one line, not two
+    expect(r.body.challans[0].lines[0].dispatchedUnits).toBe(100)  // 60 + 40 summed
+  })
 })
