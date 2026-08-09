@@ -221,6 +221,10 @@ export const NAV: NavSectionDef[] = [
     section: 'Quality',
     entries: [
       { label: 'Incoming Inspection', path: '/quality/inspection', icon: ClipboardCheck, roles: ['quality_manager', 'plant_manager', 'ops_manager', 'inventory_manager'] },
+      // Plan-driven milling (Task 9/11): pooled QC gate for job-less flour + its disposition
+      // queue. quality_manager-only — the backend's QC_ROLE check accepts no other role.
+      { label: 'Flour QC Queue', path: '/production/qc-queue', icon: ClipboardCheck, roles: ['quality_manager'] },
+      { label: 'Held Flour', path: '/production/held', icon: PauseCircle, roles: ['quality_manager'] },
       { label: 'Held Jobs', path: '/jobs/held', icon: PauseCircle, roles: ['ops_manager', 'plant_manager', 'quality_manager'] },
       { label: 'Lab Reports', path: '/quality/lab-reports', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },
       { label: 'Lab Test Orders', path: '/quality/lab-orders', icon: FlaskConical, roles: ['plant_manager', 'ops_manager', 'quality_manager'] },

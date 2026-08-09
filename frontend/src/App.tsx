@@ -83,6 +83,8 @@ import PayoutPage from './payroll/PayoutPage'
 import AdvancesPage from './payroll/AdvancesPage'
 import PlanBoard from './pages/PlanBoard'
 import ProductionRun from './pages/ProductionRun'
+import FlourQcQueue from './pages/FlourQcQueue'
+import FlourHeld from './pages/FlourHeld'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -194,6 +196,8 @@ export default function App() {
             <Route path="/reports/wages" element={<WagesPage />} />
             <Route path="/plan" element={<PlanBoard />} />
             <Route path="/production/run" element={<ProductionRun />} />
+            <Route path="/production/qc-queue" element={<FlourQcQueue />} />
+            <Route path="/production/held" element={<FlourHeld />} />
           </Route>
         </Routes>
       </BrowserRouter>
