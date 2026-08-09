@@ -270,6 +270,14 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
     const rec = byPo.get(key(h.poNumber, h.clientGstin))
     const grnStatus: 'missing' | 'discrepancy' | 'reconciled' =
       !h.grnUploaded ? 'missing' : (rec?.status === 'discrepancy' ? 'discrepancy' : 'reconciled')
+    // Roll up the GRN's parsed lines into accepted / damaged / rejected UNIT totals (0 for a missing GRN).
+    // These are the quality columns — receivedQty is accepted good units; damaged + rejected are separate.
+    let receivedUnits = 0, damagedUnits = 0, rejectedUnits = 0
+    if (rec) for (const g of (rec.grns as any[] ?? [])) for (const l of (g.parsedLines as any[] ?? [])) {
+      receivedUnits += Number(l.receivedQty) || 0
+      damagedUnits += Number(l.damagedQty) || 0
+      rejectedUnits += Number(l.rejectedQty) || 0
+    }
     return {
       poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
       poStatus: h.status, closeReason: h.closeReason,
@@ -281,6 +289,7 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       grnStatus,
       grnReceiptId: rec ? String(rec._id) : null,
       grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
+      receivedUnits, damagedUnits, rejectedUnits,
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
     }
   })

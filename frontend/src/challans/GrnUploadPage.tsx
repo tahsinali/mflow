@@ -27,6 +27,7 @@ interface OverviewRow {
   poStatus: 'open' | 'closed'; closeReason: string | null
   dispatchedValue: number; receivedValue: number | null; variance: number
   grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number
+  receivedUnits: number; damagedUnits: number; rejectedUnits: number
   dispatchedAt: string | null; dispatchTargetDate: string
 }
 interface Counts { all: number; missing: number; discrepancy: number; reconciled: number }
@@ -46,6 +47,8 @@ type StatusFilter = 'all' | GrnStatus
 type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance'
 const PAGE_SIZE = 50
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
+const units = (n: number) => n.toLocaleString('en-IN')
+const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 
@@ -180,6 +183,16 @@ export default function GrnUploadPage() {
       })
   }, [overview, status, clientFilter, q, sortKey, sortDir])
 
+  // Quality rollup across exactly the filtered set — so the rates track the client/status/search filters
+  // (e.g. one client's damage rate). receivedUnits are accepted good units; damaged + rejected are
+  // separate, so delivered = accepted + damaged + rejected and each rate is that column over delivered.
+  const quality = useMemo(() => {
+    let accepted = 0, damaged = 0, rejected = 0
+    for (const r of filtered) { accepted += r.receivedUnits; damaged += r.damagedUnits; rejected += r.rejectedUnits }
+    const delivered = accepted + damaged + rejected
+    return { accepted, damaged, rejected, delivered, dmgRate: delivered ? damaged / delivered : null, rejRate: delivered ? rejected / delivered : null }
+  }, [filtered])
+
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const pageClamped = Math.min(page, totalPages)
   const visible = filtered.slice((pageClamped - 1) * PAGE_SIZE, pageClamped * PAGE_SIZE)
@@ -290,6 +303,30 @@ export default function GrnUploadPage() {
             <input value={q} onChange={e => { setQ(e.target.value); setPage(1) }} placeholder="PO / client"
               className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-40" />
           </label>
+        </div>
+
+        {/* Quality rollup — reflects the filters above (client / status / search). */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">Delivered</p>
+            <p className="text-lg font-semibold text-gray-900">{units(quality.delivered)}</p>
+            <p className="text-[11px] text-gray-400">units on GRNs in view</p>
+          </div>
+          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">Accepted</p>
+            <p className="text-lg font-semibold text-green-700">{units(quality.accepted)}</p>
+            <p className="text-[11px] text-gray-400">{pct(quality.delivered ? quality.accepted / quality.delivered : null)} of delivered</p>
+          </div>
+          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">Damaged</p>
+            <p className={`text-lg font-semibold ${quality.damaged ? 'text-amber-600' : 'text-gray-900'}`}>{units(quality.damaged)}</p>
+            <p className="text-[11px] text-gray-400">damage rate {pct(quality.dmgRate)}</p>
+          </div>
+          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">Rejected</p>
+            <p className={`text-lg font-semibold ${quality.rejected ? 'text-red-600' : 'text-gray-900'}`}>{units(quality.rejected)}</p>
+            <p className="text-[11px] text-gray-400">rejection rate {pct(quality.rejRate)}</p>
+          </div>
         </div>
 
         {listErr && <p className="text-sm text-red-600 mb-2">{listErr}</p>}

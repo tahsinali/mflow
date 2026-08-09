@@ -145,9 +145,11 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
       lines: [{ jobId: jMiss._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
     await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-DISC'], status: 'discrepancy', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-04'),
       lines: [{ jobId: jDisc._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
-    // GRN on PO-DISC only, marked discrepancy, acknowledging less than dispatched.
+    // GRN on PO-DISC only, marked discrepancy, acknowledging less than dispatched. Parsed lines carry
+    // accepted / damaged / rejected units so the quality rollup has something to sum.
     await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-DISC', clientGstin: 'G1', clientName: 'Acme', isTest: false,
-      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'ov1', parsedLines: [] }],
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'ov1',
+        parsedLines: [{ clientSku: 'S1', receivedQty: 90, damagedQty: 4, rejectedQty: 6 }] }],
       reconciliation: { lines: [], totalInvoiced: 10500, totalReceivedValue: 9000, totalValueVariance: 1500, hasDiscrepancy: true },
       status: 'discrepancy' })
 
@@ -159,6 +161,11 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-MISS'].grnReceiptId).toBeNull()
     expect(byPo['PO-DISC'].grnStatus).toBe('discrepancy')
     expect(byPo['PO-DISC'].grnReceiptId).toBeTruthy()   // drill-down id present
+    // Quality unit rollup off the parsed lines (accepted / damaged / rejected).
+    expect(byPo['PO-DISC'].receivedUnits).toBe(90)
+    expect(byPo['PO-DISC'].damagedUnits).toBe(4)
+    expect(byPo['PO-DISC'].rejectedUnits).toBe(6)
+    expect(byPo['PO-MISS'].receivedUnits).toBe(0)       // no GRN → no quality data
     expect(res.body.counts.missing).toBeGreaterThanOrEqual(1)
     expect(res.body.counts.discrepancy).toBeGreaterThanOrEqual(1)
   })
