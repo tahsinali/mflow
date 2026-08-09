@@ -314,11 +314,11 @@ export default function GrnUploadPage() {
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-1">GRNs</h1>
-      <p className="text-xs text-gray-400 mb-3">Drop one or many client GRN PDFs. Each is matched to its PO by the PO number on the document. Fix any that can't be matched, then commit.</p>
+      <p className="text-xs text-gray-400 mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched, then commit.</p>
 
       <label className="inline-block px-3 py-2 rounded bg-gray-800 text-white text-sm cursor-pointer">
-        {busy ? 'Working…' : 'Choose GRN PDFs'}
-        <input type="file" accept="application/pdf" multiple className="hidden" disabled={busy}
+        {busy ? 'Working…' : 'Choose GRN files'}
+        <input type="file" accept=".pdf,application/pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.csv,text/csv" multiple className="hidden" disabled={busy}
           onChange={e => onFiles(e.target.files)} />
       </label>
       {err && <p className="text-sm text-red-600 mt-2">{err}</p>}

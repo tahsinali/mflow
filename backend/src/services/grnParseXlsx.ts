@@ -1,3 +1,4 @@
+import { Readable } from 'stream'
 import ExcelJS from 'exceljs'
 import { normalizeParsedGrn, type ParsedGrn } from './grnParse'
 
@@ -38,40 +39,50 @@ function cellNum(v: ExcelJS.CellValue): number | null {
 // Normalize a header for matching: lower-case, collapse internal whitespace, trim.
 const normHeader = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim()
 
-// Header text → the ParsedGrn field it feeds. Exact (normalized) match; UPC is deliberately absent so
-// clientSku is always the Item Code, never the barcode.
-const ITEM_CODE = 'item code'
-const PO_NUMBER = 'po_number'
-const QTY_GRN = 'quantity - grn'
+// Header text → the ParsedGrn field it feeds. Matching is EXACT on the normalized header (never a
+// substring — so "quantity - po" can't be mistaken for the received "quantity - grn"). The Hyperpure
+// xlsx headers come first; the extra aliases let an operator-authored CSV use plainer column names.
+const SKU_HEADERS = new Set(['item code', 'sku', 'client sku', 'clientsku', 'item', 'item_code'])
+const QTY_HEADERS = new Set(['quantity - grn', 'quantity', 'qty', 'received', 'received qty', 'receivedqty', 'grn qty'])
+const PO_HEADERS = new Set(['po_number', 'po number', 'po', 'ponumber', 'po no', 'po_no'])
+const BATCH_HEADERS = new Set(['batch', 'batch code', 'batchcode', 'lot', 'lot number', 'batch no'])
+const DMG_HEADERS = new Set(['damaged', 'damaged qty', 'damage', 'damaged quantity'])
+const REJ_HEADERS = new Set(['rejected', 'rejected qty', 'reject', 'rejected quantity'])
+
+interface GrnCols { sku: number; qty: number; po?: number; batch?: number; damaged?: number; rejected?: number }
 
 // Locate the GRN columns in a worksheet's header row (row 1). Returns null when the required columns
-// (Item Code + Quantity - GRN) aren't both present — i.e. this isn't the GRN sheet.
-function findGrnColumns(ws: ExcelJS.Worksheet): { sku: number; qty: number; po?: number } | null {
-  const col: Record<string, number> = {}
+// (SKU + received quantity) aren't both present — i.e. this isn't the GRN sheet. When both the exact
+// Hyperpure header and a generic alias appear, the exact header wins.
+function findGrnColumns(ws: ExcelJS.Worksheet): GrnCols | null {
+  const col: Partial<GrnCols> = {}
   ws.getRow(1).eachCell({ includeEmpty: false }, (cell, c) => {
     const h = normHeader(cellText(cell.value))
-    if (h === ITEM_CODE) col.sku = c
-    else if (h === PO_NUMBER) col.po = c
-    else if (h === QTY_GRN) col.qty = c
+    if (SKU_HEADERS.has(h) && (col.sku == null || h === 'item code')) col.sku = c
+    if (QTY_HEADERS.has(h) && (col.qty == null || h === 'quantity - grn')) col.qty = c
+    if (PO_HEADERS.has(h) && (col.po == null || h === 'po_number')) col.po = c
+    if (BATCH_HEADERS.has(h) && col.batch == null) col.batch = c
+    if (DMG_HEADERS.has(h) && col.damaged == null) col.damaged = c
+    if (REJ_HEADERS.has(h) && col.rejected == null) col.rejected = c
   })
-  if (!col.sku || !col.qty) return null
-  return { sku: col.sku, qty: col.qty, po: col.po }
+  if (col.sku == null || col.qty == null) return null
+  return col as GrnCols
 }
 
-export async function parseGrnXlsx(base64Xlsx: string): Promise<ParsedGrn> {
-  const wb = new ExcelJS.Workbook()
-  await wb.xlsx.load(Buffer.from(base64Xlsx, 'base64') as any)
-
+// Shared extraction for BOTH the xlsx and csv feeds: scan the workbook's sheets for the GRN columns,
+// pull one line per data row, and apply the multi-PO guard. Both formats land in a byte-identical
+// ParsedGrn via normalizeParsedGrn (which trims the PO, drops junk lines, fills damaged/rejected nulls).
+function parseGrnFromWorkbook(wb: ExcelJS.Workbook): ParsedGrn {
   // Sheet scan: find the FIRST worksheet whose header row has the GRN columns (don't assume tab 0).
   let ws: ExcelJS.Worksheet | undefined
-  let col: { sku: number; qty: number; po?: number } | undefined
+  let col: GrnCols | undefined
   for (const sheet of wb.worksheets) {
     const found = findGrnColumns(sheet)
     if (found) { ws = sheet; col = found; break }
   }
   if (!ws || !col) return normalizeParsedGrn({ lines: [] })   // no GRN sheet → routes to review
 
-  const lines: { clientSku: string; receivedQty: number }[] = []
+  const lines: { clientSku: string; batchCode?: string | null; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }[] = []
   const poSet = new Set<string>()
   for (let r = 2; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
@@ -79,14 +90,30 @@ export async function parseGrnXlsx(base64Xlsx: string): Promise<ParsedGrn> {
     const qty = cellNum(row.getCell(col.qty).value)
     if (col.po) { const p = cellText(row.getCell(col.po).value); if (p) poSet.add(p) }
     if (!sku || qty == null) continue        // blank / incomplete row → skip (mirrors PDF junk-line drop)
-    lines.push({ clientSku: sku, receivedQty: qty })
+    lines.push({
+      clientSku: sku, receivedQty: qty,
+      batchCode: col.batch ? (cellText(row.getCell(col.batch).value) || null) : null,
+      damagedQty: col.damaged ? cellNum(row.getCell(col.damaged).value) : null,
+      rejectedQty: col.rejected ? cellNum(row.getCell(col.rejected).value) : null,
+    })
   }
 
   // Multi-PO guard: exactly one distinct po_number → use it; zero → null; MORE than one → null, so the
   // orchestrator sends it to a human rather than mis-filing every line under whichever PO appeared first.
   const poNumber = poSet.size === 1 ? [...poSet][0] : null
-
-  // Reuse the shared normalizer: it trims the PO, drops junk lines, and fills damaged/rejected nulls —
-  // so xlsx and PDF land in byte-identical ParsedGrn shape. Client name/GSTIN aren't in the sheet.
   return normalizeParsedGrn({ poNumber, client: { name: null, gstin: null }, lines })
+}
+
+export async function parseGrnXlsx(base64Xlsx: string): Promise<ParsedGrn> {
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(Buffer.from(base64Xlsx, 'base64') as any)
+  return parseGrnFromWorkbook(wb)
+}
+
+// CSV feed for the manual upload page. ExcelJS reads the CSV into a worksheet, so it reuses the exact
+// same column-mapping + multi-PO logic as the xlsx path — one code path, two file types.
+export async function parseGrnCsv(base64Csv: string): Promise<ParsedGrn> {
+  const wb = new ExcelJS.Workbook()
+  await wb.csv.read(Readable.from(Buffer.from(base64Csv, 'base64')))
+  return parseGrnFromWorkbook(wb)
 }

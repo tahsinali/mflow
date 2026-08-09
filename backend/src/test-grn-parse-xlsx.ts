@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest'
 import ExcelJS from 'exceljs'
-import { parseGrnXlsx } from './services/grnParseXlsx'
+import { parseGrnXlsx, parseGrnCsv } from './services/grnParseXlsx'
 
 // Build a workbook in memory matching this client's real "Combined GRN" sheet, return it as base64
 // (the same shape the inbound fetch hands the parser). `headers`/`rows` are overridable per test so we
@@ -114,4 +114,34 @@ test('parseGrnXlsx: single PO repeated across many rows still resolves (not trip
   const out = await parseGrnXlsx(await xlsxBase64())   // default: 2 rows, same PO
   expect(out.poNumber).toBe('41693910005202')
   expect(out.lines).toHaveLength(2)
+})
+
+const csvB64 = (s: string) => Buffer.from(s).toString('base64')
+
+test('parseGrnCsv: generic headers (SKU/PO/Quantity + batch/damaged/rejected) → ParsedGrn lines', async () => {
+  const out = await parseGrnCsv(csvB64(
+    'SKU,PO,Quantity,Batch,Damaged,Rejected\n' +
+    'S1,PO-9,10,B1,1,0\n' +
+    'S2,PO-9,5,,,\n',
+  ))
+  expect(out.poNumber).toBe('PO-9')
+  expect(out.lines).toEqual([
+    { clientSku: 'S1', batchCode: 'B1', receivedQty: 10, damagedQty: 1, rejectedQty: 0 },
+    { clientSku: 'S2', batchCode: null, receivedQty: 5, damagedQty: null, rejectedQty: null },
+  ])
+})
+
+test('parseGrnCsv: Hyperpure-style headers work; multi-PO nulls the PO for human review', async () => {
+  const out = await parseGrnCsv(csvB64(
+    'Item Code,po_number,Quantity - GRN\n' +
+    'S1,PO-A,3\n' +
+    'S2,PO-B,4\n',
+  ))
+  expect(out.poNumber).toBeNull()   // two distinct POs → guard nulls it
+  expect(out.lines.map(l => [l.clientSku, l.receivedQty])).toEqual([['S1', 3], ['S2', 4]])
+})
+
+test('parseGrnCsv: an unrecognized sheet (no SKU/qty columns) yields zero lines → review', async () => {
+  const out = await parseGrnCsv(csvB64('Foo,Bar\n1,2\n'))
+  expect(out.lines).toEqual([])
 })

@@ -1,7 +1,8 @@
 import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { pdfHash } from '../services/poDedup'
-import { parseGrnPdf } from '../services/grnParse'
+import { parseGrnPdf, type ParsedGrn } from '../services/grnParse'
+import { parseGrnXlsx, parseGrnCsv } from '../services/grnParseXlsx'
 import { resolveGrnToPo } from '../services/grnMatch'
 import { commitGrn, poDispatchedLines } from '../services/grnReceipt'
 import GrnParseCache from '../models/GrnParseCache'
@@ -26,9 +27,15 @@ router.post('/resolve', requireAuth, async (req, res) => {
     if (fileUrl && !fileUrl.includes(`/grn%2F${orgId}%2F`) && !fileUrl.includes(`/grn/${orgId}/`)) {
       results.push({ fileName, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, fileHash: '', error: 'bad_file_url' }); continue
     }
-    const fileHash = pdfHash(dataBase64)
+    const fileHash = pdfHash(dataBase64)   // hashes the raw bytes — format-agnostic dedup key
     try {
-      const parsed = await parseGrnPdf(dataBase64)
+      // Pick the parser by file extension: xlsx/csv reuse the mapped-column spreadsheet parser (built for
+      // the inbound Excel GRN); everything else is a PDF. Spreadsheets carry no client name/GSTIN.
+      const ext = (fileName ?? '').toLowerCase().split('.').pop() ?? ''
+      const parsed: ParsedGrn =
+        ext === 'xlsx' || ext === 'xls' ? await parseGrnXlsx(dataBase64)
+        : ext === 'csv' ? await parseGrnCsv(dataBase64)
+        : await parseGrnPdf(dataBase64)
       await GrnParseCache.updateOne(
         { orgId, fileHash },
         { $set: { fileUrl: fileUrl ?? null, parsedPoNumber: parsed.poNumber ?? null, parsedClient: parsed.client, parsedLines: parsed.lines, createdAt: new Date() } },
