@@ -115,7 +115,11 @@ describe('spawnStageMakeup — cumulative, per-stage backorder children', () => 
 describe('completeTask wiring — a partial milling run spawns a makeup immediately', () => {
   beforeAll(async () => { await connectDB() })
 
-  // Helper: a 100-unit (100kg) flour job with its task graph and a finished mill run of `grainKg`.
+  // Helper: a 100-unit (100kg) flour job with its (now packing-only) task graph, plus a standalone
+  // miller_milling task inserted directly. Milling is no longer part of a NEW in-house job's graph
+  // (production is plan-driven — packingOnlyWorkflow), but the miller_milling completion handler +
+  // its makeup-spawn side effect (maybeSpawnStageMakeup in taskEngine.ts) still exist for in-flight
+  // jobs, so this mirrors that shape rather than relying on createTasksForJob to produce the task.
   async function milledJob(org: string, shortId: string, poNumber: string, grainKg: number) {
     const parent = await ProductionJob.create({
       orgId: org, product: 'Atta', productCategory: 'flour', qty: 100, unit: 'kg',
@@ -124,15 +128,15 @@ describe('completeTask wiring — a partial milling run spawns a makeup immediat
       grainVariety: 'atta', shortId, productionMode: 'in_house',
     } as any)
     await createTasksForJob(String(parent._id), org, 'flour')
+    const milling = await Task.create({
+      orgId: org, jobId: parent._id, taskType: 'miller_milling', roleRequired: 'miller', sequence: 4,
+      status: 'in_progress', dependsOn: [], assignedTo: 'miller-u', assignedToName: 'Miller', startedAt: new Date(),
+    } as any)
     await MillRun.create({
       orgId: org, jobId: parent._id, equipmentId: new mongoose.Types.ObjectId(), millNumber: 1,
       status: 'done', hopperLoads: [{ kg: grainKg }], createdBy: 'miller',
     })
-    const milling = await Task.findOne({ orgId: org, jobId: parent._id, taskType: 'miller_milling' })
-    await Task.findByIdAndUpdate(milling!._id, {
-      $set: { status: 'in_progress', assignedTo: 'miller-u', assignedToName: 'Miller', startedAt: new Date() },
-    })
-    await completeTask(String(milling!._id), { milledTotalKg: grainKg }, 'miller-u', 'Miller')
+    await completeTask(String(milling._id), { milledTotalKg: grainKg }, 'miller-u', 'Miller')
     return parent
   }
 
@@ -197,8 +201,10 @@ describe('completeTask wiring — coding AND labelling each trigger a makeup', (
     expect(child!.get('targetUnits')).toBe(40)
     expect((await ProductionJob.findById(parent._id))!.get('makeupSpawnedUnits')).toBe(40)
     // Packing-side loss (coded pouches short, not flour) → makeup starts at packing, not re-milling.
+    // (The child's graph is packing-only — production is plan-driven — so no miller_milling task
+    // exists at all, which trivially confirms the makeup never re-mills.)
     const millTask = await Task.findOne({ orgId: org, jobId: child!._id, taskType: 'miller_milling' })
-    expect(millTask!.status).not.toBe('ready')
+    expect(millTask).toBeNull()
   })
 
   it('a short labelling stage (60 of 100, after coding all 100) spawns a 40-unit packing-start child', async () => {
@@ -213,8 +219,9 @@ describe('completeTask wiring — coding AND labelling each trigger a makeup', (
     expect(child).not.toBeNull()
     expect(child!.get('targetUnits')).toBe(40)
     expect((await ProductionJob.findById(parent._id))!.get('makeupSpawnedUnits')).toBe(40)
+    // Packing-only child graph — no miller_milling task exists at all, confirming no re-mill.
     const millTask = await Task.findOne({ orgId: org, jobId: child!._id, taskType: 'miller_milling' })
-    expect(millTask!.status).not.toBe('ready')
+    expect(millTask).toBeNull()
   })
 
   it('the terminal box_and_carton net still spawns the balance when only 60 were actually cartoned', async () => {

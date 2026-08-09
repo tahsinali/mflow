@@ -88,8 +88,11 @@ test('fill unlocks after coding + labels complete, independent of this job\'s mo
   fill = await Task.findOne({ jobId: job._id, taskType: 'packer_box_and_carton' })
   assert.equal(fill!.status, 'ready', 'fill unlocks on coding + labels alone, ahead of the moisture gate')
 
+  // Production is now plan-driven: a NEW in-house job's graph has no qm_flour_moisture_test task at
+  // all (packingOnlyWorkflow), which trivially satisfies "fill did not wait on it" — assert that
+  // directly rather than assuming the task exists, so this still fails loudly if it ever reappears done.
   const moisture = await Task.findOne({ jobId: job._id, taskType: 'qm_flour_moisture_test' })
-  assert.notEqual(moisture!.status, 'done', 'moisture QC is still untouched — fill did not wait on it')
+  assert.ok(!moisture || moisture.get('status') !== 'done', 'moisture QC is still untouched — fill did not wait on it')
 })
 
 // ---- repack safety: fill converges on coding alone (no moisture task to wait on) ----

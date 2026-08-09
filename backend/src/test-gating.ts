@@ -8,12 +8,16 @@ import { createTasksForJob, completeTask, releaseHeldJob } from './services/task
 
 const ORG = 'millstory-bangalore'
 
+// Grain inspection / milling are no longer part of a NEW in-house job's task graph (production is
+// plan-driven — see workflows/flour.ts packingOnlyWorkflow); they still exist for `millingOnly`
+// (make-to-stock) jobs, which is how this test exercises the qm_grain_inspection → miller_milling
+// gate/hold mechanism generically (the mechanism itself is unchanged and still used by in-flight jobs).
 async function makeHeldJob(shortId: string) {
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour', productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
-    shortId, createdBy: 'test-gating',
-  })
+    shortId, createdBy: 'test-gating', millingOnly: true,
+  } as any)
   await createTasksForJob(job._id.toString(), ORG, 'flour')
   const gi = await Task.findOne({ jobId: job._id, taskType: 'qm_grain_inspection' })
   await Task.findByIdAndUpdate(gi!._id, { status: 'in_progress', assignedTo: 'u1', startedAt: new Date() })

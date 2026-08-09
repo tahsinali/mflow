@@ -8,13 +8,17 @@ import { createTasksForJob, completeTask, startTask } from './services/taskEngin
 // Sieving must stay LOCKED until milling STARTS (startsAfter gate), even after grain inspection is done.
 const ORG = 'millstory-bangalore'
 
+// Milling/sieving are no longer part of a NEW in-house job's task graph (production is now
+// plan-driven — packingOnlyWorkflow); the startsAfter mechanism this test exercises still lives in
+// flourWorkflow and is still used by `millingOnly` (make-to-stock) jobs, so the fixture uses one of
+// those to reach the same miller_milling → siever_sieve_run start-gate wiring.
 test('sieve run stays locked until milling starts (start-gate)', async () => {
   await connectDB()
   const job = await ProductionJob.create({
     orgId: ORG, product: 'Ragi Flour (startgate test)', productCategory: 'flour', qty: 10, unit: 'kg',
     deliveryDeadline: new Date(Date.now() + 7 * 864e5), grainVariety: 'ragi',
-    createdBy: 'test-startgate',
-  })
+    createdBy: 'test-startgate', millingOnly: true,
+  } as any)
   await createTasksForJob(job._id.toString(), ORG, 'flour')
 
   // Sieve Setup is folded into the Sieve Run card now, so the Sieve Run carries the start-gate.

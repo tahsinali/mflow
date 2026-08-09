@@ -95,6 +95,16 @@ const INBOUND_STEPS: TaskTemplate[] = [
 
 const PACKING_AND_DISPATCH = flourWorkflow.filter(t => t.stage === 'packing' || t.stage === 'dispatch')
 
+// Packing-only: production (grain inspection / milling / trial PSD / sieving / IG moisture QC) is now
+// PLAN-DRIVEN — a manager's daily Mill Plan spawns job-less flour lots (services/production.ts) rather
+// than per-job milling/sieving tasks. A NEW in-house flour job therefore starts straight at batch-code
+// release and runs only the packing line; qm_release_batch_code is already a ROOT in flourWorkflow
+// (dependsOn: []), so this is exactly the packing/dispatch slice of flourWorkflow, no dependency
+// rewiring needed. Gentle-drain cutover: in-flight jobs created BEFORE this change keep their existing
+// qm_grain_inspection/miller_milling/qm_trial_psd_check/siever_sieve_run/qm_flour_moisture_test tasks —
+// those templates + their forms/handlers stay registered untouched for them.
+export const packingOnlyWorkflow: TaskTemplate[] = PACKING_AND_DISPATCH
+
 // Repack: vendor delivers BULK intermediate goods (e.g. loose spices) that the floor repacks in
 // house. Receive + incoming QC, then the full packing line (batch code → fill → seal → metal → QC2
 // → carton) → dispatch. No grain inspection / milling / sieving. Batch code is rewired to follow
@@ -148,10 +158,11 @@ export const blendWorkflow: TaskTemplate[] = [
 
 export type ProductionMode = 'in_house' | 'outsourced' | 'repack'
 
-// Pick the task-graph template for a job's production mode. In-house milling is the same workflow
-// across product categories (spice/mix mill like flour); product specifics live in ProductConfig.
+// Pick the task-graph template for a job's production mode. In-house milling is now plan-driven
+// (Mill Plan + job-less production runs, outside the job/task graph), so in-house jobs get the
+// packing-only graph — production specifics live in ProductConfig, milling/sieving live in the plan.
 export function workflowFor(mode: ProductionMode): TaskTemplate[] {
   if (mode === 'outsourced') return outsourcedWorkflow
   if (mode === 'repack') return repackWorkflow
-  return flourWorkflow
+  return packingOnlyWorkflow
 }
