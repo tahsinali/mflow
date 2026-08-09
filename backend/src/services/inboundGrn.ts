@@ -172,6 +172,8 @@ export async function processInboundGrn(
         source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
       })
       if (!r.ok) {
+        // A re-forward of an already-filed GRN (same numbers, different bytes) — skip quietly, don't double-count.
+        if (r.error === 'duplicate_content') return { status: 'skipped', reason: 'duplicate_content' }
         // Lost a race (committed between resolve and commit) or another guard fired → hand to a human.
         await notify(org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
           `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber} but could not be filed automatically (${r.error}).`,

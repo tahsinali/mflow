@@ -21,7 +21,7 @@ const badge: Record<Resolution, string> = {
 }
 
 // ── GRN reconciliation overview (every dispatched PO, with or without a GRN) ────
-type GrnStatus = 'missing' | 'discrepancy' | 'reconciled'
+type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
 interface Triple { units: number; kg: number; value: number }   // same metric in Units / Kg / ₹
 interface OverviewRow {
   poNumber: string; clientGstin: string; clientName: string | null
@@ -31,16 +31,17 @@ interface OverviewRow {
   demand: Triple; accepted: Triple; damaged: Triple; rejected: Triple
   dispatchedAt: string | null; dispatchTargetDate: string
 }
-interface Counts { all: number; missing: number; discrepancy: number; reconciled: number }
+interface Counts { all: number; awaiting_dispatch: number; awaiting_grn: number; discrepancy: number; reconciled: number }
 interface ParsedLine { clientSku: string; batchCode: string | null; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
 interface DetailGrn {
-  uploadedAt: string; uploadedByName: string | null; fileUrl: string | null; parsedPoNumber: string | null
+  fileHash: string; uploadedAt: string; uploadedByName: string | null; fileUrl: string | null; parsedPoNumber: string | null
   source: 'upload' | 'inbound_email'; sourceEmailFrom: string | null; parsedLines: ParsedLine[]
 }
 interface Detail { _id: string; grns: DetailGrn[] }
 
 const grnBadge: Record<GrnStatus, { cls: string; label: string }> = {
-  missing: { cls: 'bg-amber-100 text-amber-700', label: 'pending' },
+  awaiting_dispatch: { cls: 'bg-gray-200 text-gray-600', label: 'not shipped' },
+  awaiting_grn: { cls: 'bg-amber-100 text-amber-700', label: 'awaiting GRN' },
   discrepancy: { cls: 'bg-red-100 text-red-700', label: 'discrepancy' },
   reconciled: { cls: 'bg-green-100 text-green-700', label: 'reconciled' },
 }
@@ -125,6 +126,31 @@ export default function GrnUploadPage() {
         setDetails(d => ({ ...d, [id]: detail }))
       } catch (e) { setListErr(String((e as Error).message ?? e)); setDetails(d => { const { [id]: _drop, ...rest } = d; return rest }) }
     }
+  }
+
+  // Remove one ingested GRN document (undo a duplicate/accidental commit), then refresh.
+  async function removeDoc(receiptId: string, fileHash: string) {
+    if (!window.confirm('Remove this GRN document? Reconciliation for the PO will be recomputed.')) return
+    try {
+      await apiPost(`/challans/grn-list/${receiptId}/remove`, { fileHash })
+      setDetails(d => { const { [receiptId]: _drop, ...rest } = d; return rest })
+      setOpen(o => ({ ...o, [receiptId]: false }))
+      await loadOverview()
+    } catch (e) { setListErr(String((e as Error).message ?? e)) }
+  }
+
+  // Re-commit ONE upload row past the content-duplicate warning (operator confirms a genuine reship).
+  async function confirmDuplicate(fileHash: string) {
+    const row = rows.find(r => r.fileHash === fileHash)
+    if (!row) return
+    setBusy(true); setErr('')
+    try {
+      const { results } = await apiPost<{ results: { fileHash: string; ok: boolean; error?: string }[] }>('/grn/commit',
+        { items: [{ fileHash: row.fileHash, poNumber: row.poNumber.trim(), clientGstin: row.clientGstin.trim(), confirmDuplicate: true }] })
+      const res = results[0]
+      setRows(rs => rs.map(r => r.fileHash === fileHash ? { ...r, committed: res?.ok ? 'ok' : (res?.error ?? 'failed') } : r))
+      if (res?.ok) await loadOverview()
+    } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setBusy(false) }
   }
 
   function sortBy(k: SortKey) {
@@ -222,7 +248,8 @@ export default function GrnUploadPage() {
 
   const chipCounts = useMemo(() => ({
     all: scoped.length,
-    missing: scoped.filter(r => r.grnStatus === 'missing').length,
+    awaiting_dispatch: scoped.filter(r => r.grnStatus === 'awaiting_dispatch').length,
+    awaiting_grn: scoped.filter(r => r.grnStatus === 'awaiting_grn').length,
     discrepancy: scoped.filter(r => r.grnStatus === 'discrepancy').length,
     reconciled: scoped.filter(r => r.grnStatus === 'reconciled').length,
   }), [scoped])
@@ -256,7 +283,8 @@ export default function GrnUploadPage() {
 
   const chips: { key: StatusFilter; label: string; n: number }[] = [
     { key: 'all', label: 'All', n: chipCounts.all },
-    { key: 'missing', label: 'Pending', n: chipCounts.missing },
+    { key: 'awaiting_grn', label: 'Awaiting GRN', n: chipCounts.awaiting_grn },
+    { key: 'awaiting_dispatch', label: 'Not shipped', n: chipCounts.awaiting_dispatch },
     { key: 'discrepancy', label: 'Discrepancy', n: chipCounts.discrepancy },
     { key: 'reconciled', label: 'Reconciled', n: chipCounts.reconciled },
   ]
@@ -315,6 +343,8 @@ export default function GrnUploadPage() {
                     </td>
                     <td className="px-3 py-2 text-sm">
                       {r.committed === 'ok' ? <span className="text-green-600">✓ committed</span>
+                        : r.committed === 'duplicate_content'
+                          ? <span className="text-amber-600">looks like a duplicate · <button type="button" className="underline hover:no-underline" disabled={busy} onClick={() => confirmDuplicate(r.fileHash)}>add anyway</button></span>
                         : r.committed ? <span className="text-red-600">{r.committed}</span>
                         : r.resolution === 'duplicate' ? <span className="text-gray-400">already uploaded</span>
                         : r.error ? <span className="text-red-600">{r.error}</span>
@@ -335,7 +365,7 @@ export default function GrnUploadPage() {
       {/* ── GRN reconciliation ────────────────────────────────────────────────── */}
       <div className="mt-8">
         <h2 className="text-base font-semibold mb-1">GRN reconciliation</h2>
-        <p className="text-xs text-gray-400 mb-3">Every dispatched PO and where its GRN stands. <b>Pending</b> = shipped but no GRN received yet — chase these. Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
+        <p className="text-xs text-gray-400 mb-3">Every PO and where its GRN stands. <b>Awaiting GRN</b> = shipped but no GRN back yet — chase these. <b>Not shipped</b> = ordered, not dispatched (no GRN due). Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
 
         {/* Time window (dispatch date) */}
         <div className="flex items-center gap-2 flex-wrap mb-2">
@@ -465,7 +495,7 @@ export default function GrnUploadPage() {
                     </td>
                     <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
                     <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
-                    <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'missing' ? 'text-amber-600' : 'text-red-600') : 'text-gray-400'}`}>{inr(r.variance)}</td>
+                    <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-amber-600' : 'text-red-600') : 'text-gray-400'}`}>{inr(r.variance)}</td>
                     <td className={`${td} text-right text-gray-500`}>{fmtDate(r.dispatchedAt)}</td>
                   </tr>
                   {isOpen && r.grnReceiptId && (
@@ -489,9 +519,13 @@ export default function GrnUploadPage() {
                                         {g.sourceEmailFrom ? ` · ${g.sourceEmailFrom}` : ''}
                                         {g.parsedPoNumber ? ` · parsed PO ${g.parsedPoNumber}` : ''}
                                       </span>
-                                      {g.fileUrl
-                                        ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">View source PDF ↗</a>
-                                        : <span className="text-xs text-gray-400">no file</span>}
+                                      <span className="flex items-center gap-2">
+                                        {g.fileUrl
+                                          ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">View source PDF ↗</a>
+                                          : <span className="text-xs text-gray-400">no file</span>}
+                                        {r.grnReceiptId && <button type="button" onClick={() => removeDoc(r.grnReceiptId!, g.fileHash)}
+                                          className="text-xs text-red-600 hover:underline">Remove</button>}
+                                      </span>
                                     </div>
                                     {g.parsedLines.length === 0
                                       ? <p className="text-xs text-gray-400">No lines parsed.</p>

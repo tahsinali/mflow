@@ -63,7 +63,7 @@ router.post('/commit', requireAuth, async (req, res) => {
         uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
         fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
         parsedLines: cached.parsedLines ?? [],
-      })
+      }, it?.confirmDuplicate === true)   // operator ticked "add anyway" past the content-dup warning
       if (r.ok) await GrnParseCache.deleteOne({ orgId, fileHash })
       results.push({ fileHash, ...r })
     } catch (err) {

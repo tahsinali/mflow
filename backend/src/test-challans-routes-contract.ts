@@ -167,7 +167,7 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     const res = await as(pm).get('/api/challans/grn-overview')
     expect(res.status).toBe(200)
     const byPo = Object.fromEntries((res.body.rows as any[]).map(r => [r.poNumber, r]))
-    expect(byPo['PO-MISS'].grnStatus).toBe('missing')
+    expect(byPo['PO-MISS'].grnStatus).toBe('awaiting_grn')   // dispatched, no GRN yet
     expect(byPo['PO-MISS'].receivedValue).toBeNull()
     expect(byPo['PO-MISS'].grnReceiptId).toBeNull()
     expect(byPo['PO-DISC'].grnStatus).toBe('discrepancy')
@@ -189,7 +189,7 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-ZERO'].grnStatus).toBe('discrepancy')
     expect(byPo['PO-ZERO'].receivedValue).toBe(0)
     expect(byPo['PO-ZERO'].variance).toBe(10500)
-    expect(res.body.counts.missing).toBeGreaterThanOrEqual(1)
+    expect(res.body.counts.awaiting_grn).toBeGreaterThanOrEqual(1)
     expect(res.body.counts.discrepancy).toBeGreaterThanOrEqual(2)
   })
 })

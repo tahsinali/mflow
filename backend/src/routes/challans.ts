@@ -12,7 +12,7 @@ import { spawnRemainderJob } from '../services/makeup'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePo } from '../services/poExpiry'
 import { buildDispatchHistory } from '../services/dispatchHistory'
-import { reReconcilePoGrn } from '../services/grnReceipt'
+import { reReconcilePoGrn, removeGrnDoc } from '../services/grnReceipt'
 import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
@@ -335,14 +335,15 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
     const rec = byPo.get(key(h.poNumber, h.clientGstin))
     // Value not yet acknowledged by a GRN: dispatched − received (received 0/null when no GRN value tied out).
     const variance = Math.round(h.dispatchedValue - (h.receivedValue ?? 0))
-    // Status is derived so the badge can NEVER contradict the columns beside it. A GRN's stored recon can
-    // read "reconciled" while acknowledging ₹0 (e.g. it reconciled before the dispatch was priced, so it
-    // tied 0-against-0) — that must show as a discrepancy, not reconciled. So: no GrnReceipt at all →
-    // missing; a GRN whose recon engine flagged a per-SKU gap OR whose received value materially misses
-    // dispatched (>₹1, absorbing rounding) → discrepancy; otherwise reconciled. The >₹1 test only bites
-    // once a GRN exists, so open POs still mid-shipment (no GRN) stay 'missing', never false-discrepancy.
-    const grnStatus: 'missing' | 'discrepancy' | 'reconciled' =
-      !rec ? 'missing'
+    // Status is derived so the badge can NEVER contradict the columns beside it. With NO GrnReceipt we
+    // split by whether the PO has actually shipped: a recorded dispatch but no GRN back = awaiting_grn
+    // (the chase list); nothing dispatched yet = awaiting_dispatch (not shipped, so no GRN is due). WITH a
+    // GRN: its stored recon can read "reconciled" while acknowledging ₹0 (it reconciled before the dispatch
+    // existed, tying 0-against-0) — so derive from the numbers: engine flagged a per-SKU gap OR received
+    // value materially misses dispatched (>₹1) → discrepancy; else reconciled.
+    const dispatched = h.dispatchedAt != null || h.dispatchedValue > 0
+    const grnStatus: 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled' =
+      !rec ? (dispatched ? 'awaiting_grn' : 'awaiting_dispatch')
         : (rec.status === 'discrepancy' || Math.abs(variance) > 1) ? 'discrepancy'
         : 'reconciled'
     // GRN parsed lines → accepted / damaged / rejected, each in Units / Kg / ₹. Kg needs a pack weight and
@@ -372,7 +373,8 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
   })
   const counts = {
     all: rows.length,
-    missing: rows.filter(r => r.grnStatus === 'missing').length,
+    awaiting_dispatch: rows.filter(r => r.grnStatus === 'awaiting_dispatch').length,
+    awaiting_grn: rows.filter(r => r.grnStatus === 'awaiting_grn').length,
     discrepancy: rows.filter(r => r.grnStatus === 'discrepancy').length,
     reconciled: rows.filter(r => r.grnStatus === 'reconciled').length,
   }
@@ -391,7 +393,7 @@ router.get('/grn-list/:id', requireAuth, async (req, res) => {
     _id: String(r._id), poNumber: r.poNumber, clientGstin: r.clientGstin, clientName: r.clientName ?? null,
     status: r.status,
     grns: (r.grns as any[] ?? []).map(g => ({
-      uploadedAt: g.uploadedAt, uploadedByName: g.uploadedByName ?? null,
+      fileHash: g.fileHash, uploadedAt: g.uploadedAt, uploadedByName: g.uploadedByName ?? null,
       fileUrl: g.fileUrl ?? null, parsedPoNumber: g.parsedPoNumber ?? null,
       source: g.source ?? 'upload', sourceEmailFrom: g.sourceEmailFrom ?? null,
       parsedLines: (g.parsedLines as any[] ?? []).map(l => ({
@@ -401,6 +403,23 @@ router.get('/grn-list/:id', requireAuth, async (req, res) => {
     })),
     reconciliation: r.reconciliation ?? null,
   })
+})
+
+// Remove ONE ingested GRN document from a receipt (undo an accidental/duplicate commit), then re-reconcile
+// the PO. Body: { fileHash }. If it was the last GRN the receipt is deleted and the PO reverts to
+// 'dispatched'. Managers + operators; org-scoped inside removeGrnDoc.
+router.post('/grn-list/:id/remove', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const fileHash = String(req.body?.fileHash ?? '').trim()
+  if (!fileHash) return res.status(400).json({ error: 'file_hash_required' })
+  try {
+    const r = await removeGrnDoc(res.locals.orgId, String(req.params.id), fileHash)
+    if (!r.ok) return res.status(r.error === 'not_found' || r.error === 'grn_not_found' ? 404 : 400).json({ error: r.error })
+    res.json(r)
+  } catch (err) {
+    console.error('[grn remove]', err)
+    res.status(400).json({ error: 'grn_remove_failed' })
+  }
 })
 
 // Batch finalize: validate both caps (per-PO over-ordered, per-SKU over-packed) across a batch of DRAFT
