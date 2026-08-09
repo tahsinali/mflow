@@ -60,6 +60,19 @@ test('a good dated PO is held in a buffering run (window = firstPO + bufferMinut
   expect(draft.lines).toHaveLength(1)
 })
 
+test('sends a per-PO acknowledgment email on buffer (client + delivery date)', async () => {
+  await connectDB(); await seedOrgP()
+  await Organization.updateOne({ slug: 'P' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const out = await processInboundPo({ emailId: 'e1', from, to }, deps(po()), NOW)
+  expect(out.status).toBe('buffered')
+  expect(spy).toHaveBeenCalledTimes(1)
+  const [toList, subject] = spy.mock.calls[0]
+  expect(toList).toContain('ops@millstory.in')
+  expect(subject).toMatch(/PO received/i)
+  spy.mockRestore()
+})
+
 test('a second PO, same client + same delivery day, GROUPS into the open run (one draft, two members)', async () => {
   await connectDB(); await seedOrgP()
   await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1' })), NOW)
