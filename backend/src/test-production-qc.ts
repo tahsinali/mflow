@@ -41,6 +41,31 @@ test('POST /production/qc/release flips a pending day-variety group drawable', a
   const lots = await SubLot.find({ orgId, variety: 'sharbati' }).lean()
   expect(lots.every(l => l.status === 'released' && l.qcPassed === true)).toBe(true)
   expect(lots.every(l => l.moisturePct === 11.2)).toBe(true)
+  // Attribution: the QC verdict is a food-safety decision — who released it and when must be recorded.
+  expect(lots.every(l => l.releasedBy === 'u-quality_manager')).toBe(true)
+  expect(lots.every(l => l.releasedAt instanceof Date)).toBe(true)
+})
+
+test('POST /production/qc/release leaves moisturePct unset when omitted or null (never a fake 0)', async () => {
+  const orgId = 'test-qc-org8'
+  const day = '2026-08-09'
+  await seedProductionLot(orgId, 'bajra', { flourKg: 100, plannedForDay: day })
+
+  const omitted = await qm(orgId).post('/api/production/qc/release').send({ variety: 'bajra', day })
+  expect(omitted.status).toBe(200)
+  const lots = await SubLot.find({ orgId, variety: 'bajra' }).lean()
+  expect(lots.every(l => l.moisturePct === undefined)).toBe(true)
+
+  await seedProductionLot(orgId, 'oats', { flourKg: 50, plannedForDay: day })
+  const nulled = await qm(orgId).post('/api/production/qc/release').send({ variety: 'oats', day, moisturePct: null })
+  expect(nulled.status).toBe(200)
+  const oatsLots = await SubLot.find({ orgId, variety: 'oats' }).lean()
+  expect(oatsLots.every(l => l.moisturePct === undefined)).toBe(true) // must not silently become 0
+
+  await seedProductionLot(orgId, 'maize2', { flourKg: 50, plannedForDay: day })
+  const invalid = await qm(orgId).post('/api/production/qc/release').send({ variety: 'maize2', day, moisturePct: 'not-a-number' })
+  expect(invalid.status).toBe(400)
+  expect(invalid.body.error).toBe('invalid_value')
 })
 
 test('POST /production/qc/hold keeps a pending day-variety group undrawable', async () => {
@@ -58,6 +83,26 @@ test('POST /production/qc/hold keeps a pending day-variety group undrawable', as
   const lots = await SubLot.find({ orgId, variety: 'ragi' }).lean()
   expect(lots.every(l => l.status === 'held' && l.qcPassed === false)).toBe(true)
   expect(lots.every(l => l.holdReason === 'moisture high')).toBe(true)
+  // Attribution: who held it back from the pool and when.
+  expect(lots.every(l => l.heldBy === 'u-quality_manager')).toBe(true)
+  expect(lots.every(l => l.heldAt instanceof Date)).toBe(true)
+})
+
+test('POST /production/qc/hold requires a non-empty reason (food-safety decision must be justified)', async () => {
+  const orgId = 'test-qc-org9'
+  const day = '2026-08-09'
+  await seedProductionLot(orgId, 'chana', { flourKg: 100, plannedForDay: day })
+
+  const missing = await qm(orgId).post('/api/production/qc/hold').send({ variety: 'chana', day })
+  expect(missing.status).toBe(400)
+  expect(missing.body.error).toBe('hold_reason_required')
+
+  const blank = await qm(orgId).post('/api/production/qc/hold').send({ variety: 'chana', day, reason: '   ' })
+  expect(blank.status).toBe(400)
+  expect(blank.body.error).toBe('hold_reason_required')
+
+  const lots = await SubLot.find({ orgId, variety: 'chana' }).lean()
+  expect(lots.every(l => l.status === 'pending')).toBe(true) // neither rejected attempt touched the lot
 })
 
 test('release only affects the targeted variety+day, not other groups', async () => {

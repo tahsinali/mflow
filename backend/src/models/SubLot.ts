@@ -33,6 +33,12 @@ const SubLotSchema = new mongoose.Schema({
   // group is held back from the pool (mirrors ProductionJob.holdReason's naming for the job-level hold).
   moisturePct: { type: Number },
   holdReason: { type: String },
+  // Attribution for the group-keyed QC verdict — a food-safety decision, same pattern as
+  // reversedBy/reversedAt (Task 8's correction path) and ProductionJob.heldByTask.
+  releasedBy: { type: String },
+  releasedAt: { type: Date },
+  heldBy: { type: String },
+  heldAt: { type: Date },
   // Consumption-time grain check (flagged, not a hard gate): the siever's odour/visual read on the
   // grain actually milled for THIS run, distinct from the lot-level receipt inspection on GrainLot.
   grainCondition: {

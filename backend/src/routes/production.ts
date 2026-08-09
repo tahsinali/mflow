@@ -152,6 +152,16 @@ function validateQcGroup(body: unknown): { variety: string; day: string } | null
   return { variety, day }
 }
 
+// Absent/null/'' means "no reading" and must stay unset (not coerce to a fake 0 — `Number(null)` is
+// 0, which would silently persist as a real moisture reading). Anything else must parse to a finite
+// number or the request is rejected outright.
+function parseMoisturePct(raw: unknown): { ok: true; value?: number } | { ok: false } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: undefined }
+  const n = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isFinite(n)) return { ok: false }
+  return { ok: true, value: n }
+}
+
 // Pending QC queue: job-less production runs (siever POST /runs) sit `status:'pending'` until a QM
 // releases or holds their whole {variety, plannedForDay} group. `day` narrows the queue to one day;
 // omitted, every pending group across all days is returned.
@@ -176,10 +186,10 @@ router.post('/qc/release', requireAuth, async (req, res) => {
   const fields = validateQcGroup(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   const b = (req.body ?? {}) as Record<string, unknown>
-  const moisturePct = b.moisturePct === undefined || b.moisturePct === '' ? undefined : Number(b.moisturePct)
-  if (moisturePct !== undefined && !Number.isFinite(moisturePct)) return res.status(400).json({ error: 'invalid_value' })
+  const parsedMoisture = parseMoisturePct(b.moisturePct)
+  if (!parsedMoisture.ok) return res.status(400).json({ error: 'invalid_value' })
   try {
-    const result = await releaseFlourGroup(res.locals.orgId, res.locals.uid, { ...fields, moisturePct })
+    const result = await releaseFlourGroup(res.locals.orgId, res.locals.uid, { ...fields, moisturePct: parsedMoisture.value })
     res.json({ matched: result.matchedCount, released: result.modifiedCount })
   } catch (err) {
     console.error('[production qc release]', err)
@@ -194,7 +204,9 @@ router.post('/qc/hold', requireAuth, async (req, res) => {
   const fields = validateQcGroup(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   const b = (req.body ?? {}) as Record<string, unknown>
-  const reason = typeof b.reason === 'string' ? b.reason.trim() : undefined
+  // A hold pulls flour out of the pool for a food-safety reason — require the QM to record why.
+  const reason = typeof b.reason === 'string' ? b.reason.trim() : ''
+  if (!reason) return res.status(400).json({ error: 'hold_reason_required' })
   try {
     const result = await holdFlourGroup(res.locals.orgId, res.locals.uid, { ...fields, reason })
     res.json({ matched: result.matchedCount, held: result.modifiedCount })

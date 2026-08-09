@@ -308,8 +308,10 @@ export interface ReleaseFlourGroupInput {
   moisturePct?: number
 }
 
-export async function releaseFlourGroup(orgId: string, _uid: string, input: ReleaseFlourGroupInput) {
-  const set: Record<string, unknown> = { qcPassed: true, status: 'released' }
+export async function releaseFlourGroup(orgId: string, uid: string, input: ReleaseFlourGroupInput) {
+  const set: Record<string, unknown> = {
+    qcPassed: true, status: 'released', releasedBy: uid, releasedAt: new Date(),
+  }
   if (input.moisturePct !== undefined) set.moisturePct = input.moisturePct
   return SubLot.updateMany(
     { orgId, variety: input.variety, plannedForDay: input.day, status: 'pending', reversedAt: { $exists: false } },
@@ -323,8 +325,10 @@ export interface HoldFlourGroupInput {
   reason?: string
 }
 
-export async function holdFlourGroup(orgId: string, _uid: string, input: HoldFlourGroupInput) {
-  const set: Record<string, unknown> = { status: 'held', qcPassed: false }
+export async function holdFlourGroup(orgId: string, uid: string, input: HoldFlourGroupInput) {
+  const set: Record<string, unknown> = {
+    status: 'held', qcPassed: false, heldBy: uid, heldAt: new Date(),
+  }
   if (input.reason !== undefined) set.holdReason = input.reason
   return SubLot.updateMany(
     { orgId, variety: input.variety, plannedForDay: input.day, status: 'pending', reversedAt: { $exists: false } },
