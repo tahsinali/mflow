@@ -298,7 +298,7 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
   const priceMap = new Map<string, number>()
   const gramMap = new Map<string, number>()
   const demandByPo = new Map<string, { units: number; kg: number; value: number }>()
-  const dispatchByPo = new Map<string, { units: number; kg: number; value: number }>()   // shipped units/kg/₹ (ex-GST) per PO
+  const dispatchByPo = new Map<string, { units: number; kg: number }>()   // shipped units/kg per PO (value tile = h.dispatchedValue)
   if (allPos.length) {
     const drafts = await PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
       .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.packSizeGrams').lean()
@@ -350,9 +350,9 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       for (const l of (c.lines as any[] ?? [])) {
         const po = singleTaggedPo ?? jobPo.get(String(l.jobId))            // attribute this line to a PO
         if (!po || !allPosSet.has(po)) continue                            // unattributable / out-of-view → skip
-        const dp = dispatchByPo.get(key(po, gstin)) ?? { units: 0, kg: 0, value: 0 }
+        const dp = dispatchByPo.get(key(po, gstin)) ?? { units: 0, kg: 0 }
         const u = Number(l.dispatchedUnits) || 0, p = Number(l.unitSellPrice) || 0
-        dp.units += u; dp.value += u * p                                                    // ex-GST dispatch value
+        dp.units += u
         if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)   // fallback only
         dispatchLines.push({ k: key(po, gstin), gstin, sku: l.clientSku, units: u })
         dispatchByPo.set(key(po, gstin), dp)
@@ -380,14 +380,12 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       rej.units += jq; rej.kg += jq * kgPer; rej.value += jq * price
     }
     const dRaw = demandByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0, value: 0 }
-    const shipRaw = dispatchByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0, value: 0 }
-    // ₹ is GST-EXCLUSIVE throughout so the table columns tie out to the funnel tiles: dispatched = the
-    // SKU-priced dispatch value (ex-GST); received = the GRN-recd value (ex-GST). NOTE h.dispatchedValue /
-    // h.receivedValue are GST-INCLUSIVE (they feed MLOT / AR / closeout) — deliberately NOT used for display.
-    const dispatchedValue = Math.round(shipRaw.value)
-    const receivedValue = rec ? Math.round(acc.value) : null
-    // Value not yet acknowledged by a GRN: dispatched − received (received 0/null when no GRN value tied out).
-    const variance = dispatchedValue - (receivedValue ?? 0)
+    const shipRaw = dispatchByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0 }
+    // Columns use h.dispatchedValue / h.receivedValue (GST-INCLUSIVE, snapshot-aware for closed POs) — the
+    // authoritative money figures shared with MLOT / AR / closeout. (Item 7 — making the ex-GST funnel tiles
+    // tie out to these incl-GST columns — is a deliberate follow-up: it needs the tiles moved to incl-GST
+    // AND the PO-ZERO snapshot path preserved, so it's not folded in here.)
+    const variance = Math.round(h.dispatchedValue - (h.receivedValue ?? 0))
     // Status is derived so the badge can NEVER contradict the columns beside it. With NO GrnReceipt we
     // split by whether the PO has actually shipped: a recorded dispatch but no GRN back = awaiting_grn
     // (the chase list); nothing dispatched yet = awaiting_dispatch (not shipped, so no GRN is due). WITH a
@@ -402,13 +400,13 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
     return {
       poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
       poStatus: h.status, closeReason: h.closeReason,
-      dispatchedValue,
-      receivedValue,                                  // null when no GRN
+      dispatchedValue: h.dispatchedValue,
+      receivedValue: h.receivedValue,                 // null when no GRN
       variance,
       grnStatus,
       grnReceiptId: rec ? String(rec._id) : null,
       grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
-      demand: trip(dRaw), dispatched: trip(shipRaw),
+      demand: trip(dRaw), dispatched: trip({ ...shipRaw, value: h.dispatchedValue }),
       accepted: trip(acc), damaged: trip(dmg), rejected: trip(rej),
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
     }

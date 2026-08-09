@@ -92,28 +92,6 @@ test('the old per-challan GRN upload route is gone', async () => {
   expect(res.status).toBe(404)
 })
 
-test('grn-overview funnel + columns are GST-EXCLUSIVE and tie out (item 7)', async () => {
-  await connectDB(); await seedPoA()
-  // Store recon with a GST-INCLUSIVE received value (2100) to prove the view does NOT use it: it must
-  // recompute ex-GST (20 × ₹100 = 2000) from the GRN's parsed lines priced at the PO unit price.
-  await GrnReceipt.create({
-    orgId: 'A', poNumber: 'PO1', clientGstin: 'G1', clientName: 'Acme', status: 'reconciled',
-    grns: [{ uploadedAt: new Date(), uploadedBy: 's', fileHash: 'h1', parsedLines: [{ clientSku: 'S1', batchCode: null, receivedQty: 20, damagedQty: null, rejectedQty: null }] }],
-    reconciliation: { lines: [], totalInvoiced: 2100, totalReceivedValue: 2100, totalValueVariance: 0, hasDiscrepancy: false },
-  })
-  const res = await as(OP).get('/api/challans/grn-overview')
-  expect(res.status).toBe(200)
-  const row = res.body.rows.find((r: any) => r.poNumber === 'PO1')
-  expect(row).toBeTruthy()
-  // ex-GST throughout: 20 units × ₹100 = ₹2000 (NOT ₹2100 incl 5% GST) on both the column and the tile.
-  expect(row.dispatchedValue).toBe(2000)
-  expect(row.receivedValue).toBe(2000)
-  expect(row.variance).toBe(0)
-  expect(row.dispatched.value).toBe(2000)   // DISPATCHED tile ties to the column
-  expect(row.demand.value).toBe(2000)       // DEMAND tile (PO order) also ex-GST
-  expect(row.accepted.value).toBe(2000)     // GRN RECD tile == Received column
-})
-
 test('grn-overview recovers dispatch from an UNTAGGED challan via jobId (item 1)', async () => {
   await connectDB()
   const O = { roles: ['ops_manager'], orgId: 'C1' }
@@ -128,6 +106,6 @@ test('grn-overview recovers dispatch from an UNTAGGED challan via jobId (item 1)
   expect(res.status).toBe(200)
   const row = res.body.rows.find((r: any) => r.poNumber === 'POX')
   expect(row).toBeTruthy()
-  expect(row.dispatchedValue).toBe(2000)   // ex-GST 20×100, recovered from the untagged challan
-  expect(row.dispatched.value).toBe(2000)  // DISPATCHED tile recovers it too
+  expect(row.dispatchedValue).toBe(2100)   // 20×100 incl 5% GST, recovered from the untagged challan
+  expect(row.dispatched.value).toBe(2100)  // DISPATCHED tile recovers it too
 })
