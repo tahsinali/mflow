@@ -80,7 +80,8 @@ export function walkProjection(onHand: number, days: DayPoint[], minKg = 0, toda
 export async function computeStock(orgId: string): Promise<Record<string, VarietyStock>> {
   const [jobs, subs, kgConfigs, adjustments, fills] = await Promise.all([
     ProductionJob.find({ orgId }).select('_id grainVariety packSizeGrams packedTotalKg qty'),
-    SubLot.find({ orgId }).select('jobId drumCount kg qcPassed expiresAt'),
+    // Reversed (corrected) lots are excluded from all pool math at the query level.
+    SubLot.find({ orgId, reversedAt: { $exists: false } }).select('jobId variety drumCount kg qcPassed expiresAt'),
     ProductConfig.find({ orgId }).select('productKey kgPerDrum productType blendRecipe'),
     StockAdjustment.find({ orgId }).select('grainVariety deltaKg'),
     // W4: in-progress packed-units come from the fill tally (in-flight jobs) or the merged Pack card
@@ -111,7 +112,9 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
   const producedByJob = new Map<string, number>()
   for (const sl of subs) {
     const job = jobById.get(String(sl.get('jobId')))
-    const variety = job?.get('grainVariety') as string | undefined
+    // Plan-driven milling: prefer the lot's own `variety` (job-less lots have no job to join); fall
+    // back to the producing job's grainVariety for legacy job-stamped lots.
+    const variety = (sl.get('variety') as string | undefined) ?? (job?.get('grainVariety') as string | undefined)
     if (!variety) continue
     const perDrum = kgPerDrum.get(variety) ?? 0
     const kg = subLotKg(sl.get('kg'), sl.get('drumCount'), perDrum)
@@ -120,7 +123,8 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
       if (isExpired(sl.get('expiresAt'), now)) producedExpired[variety] = (producedExpired[variety] ?? 0) + kg
       else producedQcPassed[variety] = (producedQcPassed[variety] ?? 0) + kg
     }
-    producedByJob.set(String(job!._id), (producedByJob.get(String(job!._id)) ?? 0) + kg)
+    // Blend consumption below is keyed by job output; job-less lots have no job to attribute to.
+    if (job) producedByJob.set(String(job._id), (producedByJob.get(String(job._id)) ?? 0) + kg)
   }
 
   // Blend consumption: each blend job draws its INTERMEDIATE components by recipe fraction × its output.
