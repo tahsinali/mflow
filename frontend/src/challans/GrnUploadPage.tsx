@@ -106,6 +106,7 @@ export default function GrnUploadPage() {
   const [win, setWin] = useStickyState('grn.win', 'd90') as [Win, (v: Win) => void]              // time window (dispatch date)
   const [customFrom, setCustomFrom] = useStickyState('grn.from')
   const [customTo, setCustomTo] = useStickyState('grn.to')
+  const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
   const [page, setPage] = useState(1)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
@@ -247,9 +248,10 @@ export default function GrnUploadPage() {
     }
     return overview
       .filter(inWin)
+      .filter(r => !closedOnly || r.poStatus === 'closed')
       .filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
       .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle))
-  }, [overview, range, win, clientFilter, q])
+  }, [overview, range, win, closedOnly, clientFilter, q])
 
   const chipCounts = useMemo(() => ({
     all: scoped.length,
@@ -492,6 +494,10 @@ export default function GrnUploadPage() {
             Search
             <input value={q} onChange={e => { setQ(e.target.value); setPage(1) }} placeholder="PO / client"
               className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-40" />
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer" title="Only fully-closed POs — a truer fill rate (excludes orders still in progress)">
+            <input type="checkbox" checked={!!closedOnly} onChange={e => { setClosedOnly(e.target.checked ? '1' : ''); setPage(1) }} />
+            Closed POs only
           </label>
         </div>
 
