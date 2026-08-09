@@ -22,13 +22,13 @@ const badge: Record<Resolution, string> = {
 
 // ── GRN reconciliation overview (every dispatched PO, with or without a GRN) ────
 type GrnStatus = 'missing' | 'discrepancy' | 'reconciled'
+interface Triple { units: number; kg: number; value: number }   // same metric in Units / Kg / ₹
 interface OverviewRow {
   poNumber: string; clientGstin: string; clientName: string | null
   poStatus: 'open' | 'closed'; closeReason: string | null
   dispatchedValue: number; receivedValue: number | null; variance: number
   grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number
-  receivedUnits: number; damagedUnits: number; rejectedUnits: number
-  acceptedValue: number; damagedValue: number; rejectedValue: number
+  demand: Triple; accepted: Triple; damaged: Triple; rejected: Triple
   dispatchedAt: string | null; dispatchTargetDate: string
 }
 interface Counts { all: number; missing: number; discrepancy: number; reconciled: number }
@@ -46,11 +46,28 @@ const grnBadge: Record<GrnStatus, { cls: string; label: string }> = {
 }
 type StatusFilter = 'all' | GrnStatus
 type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance'
+type Basis = 'units' | 'kg' | 'value'
+type Win = 'month' | 'd30' | 'd90' | 'fy' | 'all' | 'custom'
 const PAGE_SIZE = 50
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const units = (n: number) => n.toLocaleString('en-IN')
+const kg = (n: number) => `${n.toLocaleString('en-IN', { maximumFractionDigits: 1 })} kg`
+const fmtBasis = (b: Basis) => (n: number) => b === 'value' ? inr(n) : b === 'kg' ? kg(n) : units(n)
+const tripOf = (t: Triple, b: Basis) => b === 'value' ? t.value : b === 'kg' ? t.kg : t.units
 const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
+
+// [from, to] in ms for a window preset; null bound = open-ended. Custom is handled by the caller.
+function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
+  const d = new Date(now)
+  if (w === 'all' || w === 'custom') return { from: null, to: null }
+  if (w === 'month') return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: null }
+  if (w === 'd30') return { from: now - 30 * 864e5, to: null }
+  if (w === 'd90') return { from: now - 90 * 864e5, to: null }
+  // India FY starts 1 Apr; before Apr the FY began the previous calendar year.
+  const fyStartYear = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1
+  return { from: new Date(fyStartYear, 3, 1).getTime(), to: null }
+}
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 async function toBase64(file: File): Promise<string> {
@@ -71,7 +88,7 @@ export default function GrnUploadPage() {
 
   // Overview list state.
   const [overview, setOverview] = useState<OverviewRow[]>([])
-  const [counts, setCounts] = useState<Counts>({ all: 0, missing: 0, discrepancy: 0, reconciled: 0 })
+  const [now] = useState(() => Date.now())   // stable clock for the time-window presets
   const [loaded, setLoaded] = useState(false)
   const [listErr, setListErr] = useState('')
   const [status, setStatus] = useStickyState('grn.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
@@ -79,7 +96,10 @@ export default function GrnUploadPage() {
   const [q, setQ] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('variance')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
-  const [basis, setBasis] = useState<'units' | 'value'>('units')   // quality card: count vs ₹ value
+  const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
+  const [win, setWin] = useStickyState('grn.win', 'd90') as [Win, (v: Win) => void]              // time window (dispatch date)
+  const [customFrom, setCustomFrom] = useStickyState('grn.from')
+  const [customTo, setCustomTo] = useStickyState('grn.to')
   const [page, setPage] = useState(1)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
@@ -88,7 +108,7 @@ export default function GrnUploadPage() {
     setListErr('')
     try {
       const r = await apiGet<{ rows: OverviewRow[]; counts: Counts }>('/challans/grn-overview')
-      setOverview(r.rows); setCounts(r.counts)
+      setOverview(r.rows)
     } catch (e) { setListErr(String((e as Error).message ?? e)) } finally { setLoaded(true) }
   }, [])
   useEffect(() => { loadOverview() }, [loadOverview])
@@ -170,35 +190,60 @@ export default function GrnUploadPage() {
   }, [overview])
   usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
 
-  // Filter → sort → paginate, all client-side for instant response.
-  const filtered = useMemo(() => {
+  // Effective [from, to] window (ms) from the preset or the custom range.
+  const range = useMemo(() => {
+    if (win === 'custom') return {
+      from: customFrom ? new Date(customFrom + 'T00:00:00').getTime() : null,
+      to: customTo ? new Date(customTo + 'T23:59:59.999').getTime() : null,
+    }
+    return windowRange(win, now)
+  }, [win, customFrom, customTo, now])
+
+  // `scoped` = time + client + search filters (NOT the status chip) — drives the chip counts + funnel so
+  // both reflect the current window. Rows with no dispatch date fall outside any bounded window ('all' keeps them).
+  const scoped = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const dir = sortDir === 'asc' ? 1 : -1
-    const num = (v: number | null) => v == null ? -Infinity : v
+    const { from, to } = range
+    const inWin = (r: OverviewRow) => {
+      if (win === 'all') return true
+      const t = r.dispatchedAt ? Date.parse(r.dispatchedAt) : null
+      if (t == null) return false
+      if (from != null && t < from) return false
+      if (to != null && t > to) return false
+      return true
+    }
     return overview
-      .filter(r => status === 'all' || r.grnStatus === status)
+      .filter(inWin)
       .filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
       .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle))
+  }, [overview, range, win, clientFilter, q])
+
+  const chipCounts = useMemo(() => ({
+    all: scoped.length,
+    missing: scoped.filter(r => r.grnStatus === 'missing').length,
+    discrepancy: scoped.filter(r => r.grnStatus === 'discrepancy').length,
+    reconciled: scoped.filter(r => r.grnStatus === 'reconciled').length,
+  }), [scoped])
+
+  // Apply the status chip + sort for the table.
+  const filtered = useMemo(() => {
+    const dir = sortDir === 'asc' ? 1 : -1
+    const num = (v: number | null) => v == null ? -Infinity : v
+    return scoped
+      .filter(r => status === 'all' || r.grnStatus === status)
       .sort((a, b) => {
         if (sortKey === 'dispatchedAt') return dir * ((a.dispatchedAt ? Date.parse(a.dispatchedAt) : -Infinity) - (b.dispatchedAt ? Date.parse(b.dispatchedAt) : -Infinity))
         return dir * (num(a[sortKey] as number | null) - num(b[sortKey] as number | null))
       })
-  }, [overview, status, clientFilter, q, sortKey, sortDir])
+  }, [scoped, status, sortKey, sortDir])
 
-  // Quality rollup across exactly the filtered set — so the rates track the client/status/search filters
-  // (e.g. one client's damage rate). receivedUnits are accepted good units; damaged + rejected are
-  // separate, so delivered = accepted + damaged + rejected and each rate is that column over delivered.
+  // Quality funnel (Demand → Delivered → Accepted, plus Damaged/Rejected) over the filtered set, in the
+  // chosen basis (Units / Kg / ₹). Delivered = accepted + damaged + rejected; rates are that over delivered.
   const quality = useMemo(() => {
-    let aU = 0, dU = 0, jU = 0, aV = 0, dV = 0, jV = 0
-    for (const r of filtered) {
-      aU += r.receivedUnits; dU += r.damagedUnits; jU += r.rejectedUnits
-      aV += r.acceptedValue; dV += r.damagedValue; jV += r.rejectedValue
-    }
-    const byValue = basis === 'value'
-    const accepted = byValue ? aV : aU, damaged = byValue ? dV : dU, rejected = byValue ? jV : jU
+    const sum = (sel: 'demand' | 'accepted' | 'damaged' | 'rejected') => filtered.reduce((a, r) => a + tripOf(r[sel], basis), 0)
+    const demand = sum('demand'), accepted = sum('accepted'), damaged = sum('damaged'), rejected = sum('rejected')
     const delivered = accepted + damaged + rejected
-    const fmt = (n: number) => byValue ? inr(n) : units(n)
-    return { byValue, fmt, accepted, damaged, rejected, delivered,
+    return { fmt: fmtBasis(basis), demand, accepted, damaged, rejected, delivered,
       dmgRate: delivered ? damaged / delivered : null, rejRate: delivered ? rejected / delivered : null,
       acceptedRate: delivered ? accepted / delivered : null }
   }, [filtered, basis])
@@ -208,10 +253,14 @@ export default function GrnUploadPage() {
   const visible = filtered.slice((pageClamped - 1) * PAGE_SIZE, pageClamped * PAGE_SIZE)
 
   const chips: { key: StatusFilter; label: string; n: number }[] = [
-    { key: 'all', label: 'All', n: counts.all },
-    { key: 'missing', label: 'Pending', n: counts.missing },
-    { key: 'discrepancy', label: 'Discrepancy', n: counts.discrepancy },
-    { key: 'reconciled', label: 'Reconciled', n: counts.reconciled },
+    { key: 'all', label: 'All', n: chipCounts.all },
+    { key: 'missing', label: 'Pending', n: chipCounts.missing },
+    { key: 'discrepancy', label: 'Discrepancy', n: chipCounts.discrepancy },
+    { key: 'reconciled', label: 'Reconciled', n: chipCounts.reconciled },
+  ]
+  const winChips: { key: Win; label: string }[] = [
+    { key: 'month', label: 'This month' }, { key: 'd30', label: '30d' }, { key: 'd90', label: '90d' },
+    { key: 'fy', label: 'This FY' }, { key: 'all', label: 'All' }, { key: 'custom', label: 'Custom' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
@@ -286,6 +335,26 @@ export default function GrnUploadPage() {
         <h2 className="text-base font-semibold mb-1">GRN reconciliation</h2>
         <p className="text-xs text-gray-400 mb-3">Every dispatched PO and where its GRN stands. <b>Pending</b> = shipped but no GRN received yet — chase these. Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
 
+        {/* Time window (dispatch date) */}
+        <div className="flex items-center gap-2 flex-wrap mb-2">
+          <span className="text-[11px] uppercase tracking-wide text-gray-400">Dispatched</span>
+          {winChips.map(w => (
+            <button key={w.key} type="button" onClick={() => { setWin(w.key); setPage(1) }}
+              className={`px-2.5 py-1 rounded-full text-xs border ${win === w.key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
+              {w.label}
+            </button>
+          ))}
+          {win === 'custom' && (
+            <span className="flex items-center gap-1 text-xs text-gray-500">
+              <input type="date" value={customFrom} onChange={e => { setCustomFrom(e.target.value); setPage(1) }}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="From date" />
+              <span>–</span>
+              <input type="date" value={customTo} onChange={e => { setCustomTo(e.target.value); setPage(1) }}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="To date" />
+            </span>
+          )}
+        </div>
+
         {/* Status chips */}
         <div className="flex flex-wrap gap-2 mb-3">
           {chips.map(c => (
@@ -315,23 +384,28 @@ export default function GrnUploadPage() {
           </label>
         </div>
 
-        {/* Quality rollup — reflects the filters above (client / status / search). Toggle Units vs ₹. */}
+        {/* Quality funnel — reflects the filters above (window / status / client / search). Toggle Units / Kg / ₹. */}
         <div className="flex items-center justify-between mb-1">
-          <p className="text-[11px] uppercase tracking-wide text-gray-400">Quality of receipts in view</p>
+          <p className="text-[11px] uppercase tracking-wide text-gray-400">Demand → Delivered → Accepted (in view)</p>
           <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
-            {(['units', 'value'] as const).map(b => (
+            {(['units', 'kg', 'value'] as const).map(b => (
               <button key={b} type="button" onClick={() => setBasis(b)}
                 className={`px-2.5 py-1 ${basis === b ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
-                {b === 'units' ? 'Units' : '₹ Value'}
+                {b === 'units' ? 'Units' : b === 'kg' ? 'Kg' : '₹'}
               </button>
             ))}
           </div>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-1">
+          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">Demand</p>
+            <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.demand)}</p>
+            <p className="text-[11px] text-gray-400">ordered</p>
+          </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Delivered</p>
             <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.delivered)}</p>
-            <p className="text-[11px] text-gray-400">{quality.byValue ? '₹ on GRNs in view' : 'units on GRNs in view'}</p>
+            <p className="text-[11px] text-gray-400">{pct(quality.demand ? quality.delivered / quality.demand : null)} of demand</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Accepted</p>
@@ -349,9 +423,11 @@ export default function GrnUploadPage() {
             <p className="text-[11px] text-gray-400">rejection rate {pct(quality.rejRate)}</p>
           </div>
         </div>
-        {basis === 'value' && (
-          <p className="text-[11px] text-gray-400 -mt-2 mb-3">₹ values each unit at its dispatch price; units on SKUs with no priced dispatch line are excluded from the ₹ rate.</p>
-        )}
+        <p className="text-[11px] text-gray-400 mb-3">
+          Demand = ordered (from the PO); Delivered/Accepted/Damaged/Rejected = from the GRN. Rates are over Delivered.
+          {basis === 'kg' && ' Kg uses each SKU\'s pack weight; SKUs with no weight on file are excluded from the Kg figure.'}
+          {basis === 'value' && ' ₹ values each unit at its PO price; SKUs with no price on file are excluded from the ₹ figure.'}
+        </p>
 
         {listErr && <p className="text-sm text-red-600 mb-2">{listErr}</p>}
 

@@ -173,14 +173,17 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-DISC'].grnStatus).toBe('discrepancy')
     expect(byPo['PO-DISC'].grnReceiptId).toBeTruthy()   // drill-down id present
     // Quality unit rollup off the parsed lines (accepted / damaged / rejected).
-    expect(byPo['PO-DISC'].receivedUnits).toBe(90)
-    expect(byPo['PO-DISC'].damagedUnits).toBe(4)
-    expect(byPo['PO-DISC'].rejectedUnits).toBe(6)
-    // ₹ counterparts: each unit valued at the SKU's dispatch price (S1 @ 100).
-    expect(byPo['PO-DISC'].acceptedValue).toBe(9000)   // 90 × 100
-    expect(byPo['PO-DISC'].damagedValue).toBe(400)     // 4 × 100
-    expect(byPo['PO-DISC'].rejectedValue).toBe(600)    // 6 × 100
-    expect(byPo['PO-MISS'].receivedUnits).toBe(0)       // no GRN → no quality data
+    expect(byPo['PO-DISC'].accepted.units).toBe(90)
+    expect(byPo['PO-DISC'].damaged.units).toBe(4)
+    expect(byPo['PO-DISC'].rejected.units).toBe(6)
+    // ₹ counterparts: each unit valued at the SKU's order/dispatch price (S1 @ 100).
+    expect(byPo['PO-DISC'].accepted.value).toBe(9000)   // 90 × 100
+    expect(byPo['PO-DISC'].damaged.value).toBe(400)     // 4 × 100
+    expect(byPo['PO-DISC'].rejected.value).toBe(600)    // 6 × 100
+    expect(byPo['PO-MISS'].accepted.units).toBe(0)      // no GRN → no quality data
+    // Demand (the funnel top) comes from the PO order line: 100 units × ₹100.
+    expect(byPo['PO-DISC'].demand.units).toBe(100)
+    expect(byPo['PO-DISC'].demand.value).toBe(10000)
     // The bug fix: a GRN stored 'reconciled' but acknowledging ₹0 against a dispatched value is a
     // discrepancy, not reconciled — the badge is derived from the numbers, never the stale stored flag.
     expect(byPo['PO-ZERO'].grnStatus).toBe('discrepancy')

@@ -14,6 +14,8 @@ import { maybeCompletePo } from '../services/poExpiry'
 import { buildDispatchHistory } from '../services/dispatchHistory'
 import { reReconcilePoGrn } from '../services/grnReceipt'
 import GrnReceipt from '../models/GrnReceipt'
+import PoDraft from '../models/PoDraft'
+import ClientSkuMapping from '../models/ClientSkuMapping'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -267,23 +269,68 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
   ])
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
-  // Per-(PO, SKU) dispatch unit price — the only place a GRN's damaged/rejected/accepted UNITS can be
-  // valued (the GRN itself carries no prices). Sourced from the PO's single-PO dispatched challan lines.
-  const posWithGrn = [...new Set((receipts as any[]).map(r => r.poNumber))]
+  // Lookups for the quality funnel in three bases (Units / Kg / ₹):
+  //  • priceMap  (po|||sku → ₹/unit): PRIMARY from the PO ORDER — it prices every SKU regardless of which
+  //    shipment (or whether) it dispatched in; a GRN can acknowledge a SKU that shipped on a different load,
+  //    so pricing off one dispatch would miss it. Dispatch sell price is a FALLBACK for a shipped-not-ordered SKU.
+  //  • gramMap   (gstin|||sku → net grams/unit): from order lines, backfilled from the SKU master (ClientSkuMapping).
+  //  • demandByPo(po|||gstin → ordered {units,kg,value}): the funnel's TOP — what the client ORDERED.
+  // ₹ is GST-EXCLUSIVE throughout (order unitPrice / dispatch sell price) so the funnel stages tie out.
+  const allPos = [...new Set(history.map(h => h.poNumber))]
   const skuKey = (po: string, sku: string) => `${po}|||${sku}`
+  const gramKey = (gstin: string, sku: string) => `${gstin}|||${sku}`
   const priceMap = new Map<string, number>()
-  if (posWithGrn.length) {
-    const priced = await Challan.find({ orgId, poNumbers: { $in: posWithGrn }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } })
-      .select('poNumbers lines.clientSku lines.unitSellPrice').lean()
-    for (const c of priced as any[]) {
-      if ((c.poNumbers as string[] | undefined)?.length !== 1) continue          // skip legacy multi-PO challans
-      const po = c.poNumbers[0]
-      for (const l of (c.lines as any[] ?? [])) {
-        const p = Number(l.unitSellPrice) || 0
-        if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)
+  const gramMap = new Map<string, number>()
+  const demandByPo = new Map<string, { units: number; kg: number; value: number }>()
+  if (allPos.length) {
+    const drafts = await PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
+      .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.packSizeGrams').lean()
+    // Ordered qty per (PO, gstin, SKU) — kept so demand KG can be computed AFTER gramMap is fully built
+    // (a line's own packSizeGrams is usually blank; the real weight comes from the SKU master below).
+    const demandLines: { k: string; gstin: string; sku: string; qty: number }[] = []
+    for (const d of drafts as any[]) {
+      const draftGstin = d.clientGstin as string
+      for (const sp of (d.sourcePos as any[] ?? [])) {
+        const g = (sp.clientGstin as string) ?? draftGstin
+        const dm = demandByPo.get(key(sp.poNumber, g)) ?? { units: 0, kg: 0, value: 0 }
+        for (const l of (sp.lines as any[] ?? [])) {
+          const qty = Number(l.qty) || 0, price = Number(l.unitPrice) || 0, grams = Number(l.packSizeGrams) || 0
+          dm.units += qty; dm.value += qty * price
+          if (price > 0 && !priceMap.has(skuKey(sp.poNumber, l.clientSku))) priceMap.set(skuKey(sp.poNumber, l.clientSku), price)
+          if (grams > 0 && !gramMap.has(gramKey(g, l.clientSku))) gramMap.set(gramKey(g, l.clientSku), grams)
+          demandLines.push({ k: key(sp.poNumber, g), gstin: g, sku: l.clientSku, qty })
+        }
+        demandByPo.set(key(sp.poNumber, g), dm)
+      }
+    }
+    // SKU master fills a net weight for any SKU not present on an order line (e.g. a GRN SKU never ordered).
+    const skus = await ClientSkuMapping.find({ orgId }).select('clientGstin clientSku packSizeGrams').lean()
+    for (const s of skus as any[]) {
+      const grams = Number(s.packSizeGrams) || 0
+      if (grams > 0 && !gramMap.has(gramKey(s.clientGstin, s.clientSku))) gramMap.set(gramKey(s.clientGstin, s.clientSku), grams)
+    }
+    // Second pass: demand KG now that gramMap has the SKU-master weights.
+    for (const dl of demandLines) {
+      const kgPer = (gramMap.get(gramKey(dl.gstin, dl.sku)) ?? 0) / 1000
+      if (kgPer) demandByPo.get(dl.k)!.kg += dl.qty * kgPer
+    }
+    // Dispatch sell price fallback for a SKU shipped but not on the order.
+    const posWithGrn = [...new Set((receipts as any[]).map(r => r.poNumber))]
+    if (posWithGrn.length) {
+      const priced = await Challan.find({ orgId, poNumbers: { $in: posWithGrn }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } })
+        .select('poNumbers lines.clientSku lines.unitSellPrice').lean()
+      for (const c of priced as any[]) {
+        if ((c.poNumbers as string[] | undefined)?.length !== 1) continue          // skip legacy multi-PO challans
+        const po = c.poNumbers[0]
+        for (const l of (c.lines as any[] ?? [])) {
+          const p = Number(l.unitSellPrice) || 0
+          if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)   // fallback only
+        }
       }
     }
   }
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const trip = (o: { units: number; kg: number; value: number }) => ({ units: Math.round(o.units), kg: round1(o.kg), value: Math.round(o.value) })
   const rows = history.map(h => {
     const rec = byPo.get(key(h.poNumber, h.clientGstin))
     // Value not yet acknowledged by a GRN: dispatched − received (received 0/null when no GRN value tied out).
@@ -298,18 +345,18 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       !rec ? 'missing'
         : (rec.status === 'discrepancy' || Math.abs(variance) > 1) ? 'discrepancy'
         : 'reconciled'
-    // Roll up the GRN's parsed lines into accepted / damaged / rejected UNIT totals (0 for a missing GRN).
-    // These are the quality columns — receivedQty is accepted good units; damaged + rejected are separate.
-    let receivedUnits = 0, damagedUnits = 0, rejectedUnits = 0
-    // Value counterparts: each unit × its dispatch price (0 if that SKU has no priced dispatch line, so a
-    // value rate is computed only over priceable units — matching how the ₹ columns are sourced).
-    let acceptedValue = 0, damagedValue = 0, rejectedValue = 0
+    // GRN parsed lines → accepted / damaged / rejected, each in Units / Kg / ₹. Kg needs a pack weight and
+    // ₹ needs a price; a line missing either contributes 0 to THAT basis only — Units is always complete.
+    const acc = { units: 0, kg: 0, value: 0 }, dmg = { units: 0, kg: 0, value: 0 }, rej = { units: 0, kg: 0, value: 0 }
     if (rec) for (const g of (rec.grns as any[] ?? [])) for (const l of (g.parsedLines as any[] ?? [])) {
       const rq = Number(l.receivedQty) || 0, dq = Number(l.damagedQty) || 0, jq = Number(l.rejectedQty) || 0
-      receivedUnits += rq; damagedUnits += dq; rejectedUnits += jq
       const price = priceMap.get(skuKey(h.poNumber, l.clientSku)) ?? 0
-      acceptedValue += rq * price; damagedValue += dq * price; rejectedValue += jq * price
+      const kgPer = (gramMap.get(gramKey(h.clientGstin, l.clientSku)) ?? 0) / 1000
+      acc.units += rq; acc.kg += rq * kgPer; acc.value += rq * price
+      dmg.units += dq; dmg.kg += dq * kgPer; dmg.value += dq * price
+      rej.units += jq; rej.kg += jq * kgPer; rej.value += jq * price
     }
+    const dRaw = demandByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0, value: 0 }
     return {
       poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
       poStatus: h.status, closeReason: h.closeReason,
@@ -319,8 +366,7 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       grnStatus,
       grnReceiptId: rec ? String(rec._id) : null,
       grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
-      receivedUnits, damagedUnits, rejectedUnits,
-      acceptedValue: Math.round(acceptedValue), damagedValue: Math.round(damagedValue), rejectedValue: Math.round(rejectedValue),
+      demand: trip(dRaw), accepted: trip(acc), damaged: trip(dmg), rejected: trip(rej),
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
     }
   })
