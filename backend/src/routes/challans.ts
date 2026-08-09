@@ -267,6 +267,23 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
   ])
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
+  // Per-(PO, SKU) dispatch unit price — the only place a GRN's damaged/rejected/accepted UNITS can be
+  // valued (the GRN itself carries no prices). Sourced from the PO's single-PO dispatched challan lines.
+  const posWithGrn = [...new Set((receipts as any[]).map(r => r.poNumber))]
+  const skuKey = (po: string, sku: string) => `${po}|||${sku}`
+  const priceMap = new Map<string, number>()
+  if (posWithGrn.length) {
+    const priced = await Challan.find({ orgId, poNumbers: { $in: posWithGrn }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } })
+      .select('poNumbers lines.clientSku lines.unitSellPrice').lean()
+    for (const c of priced as any[]) {
+      if ((c.poNumbers as string[] | undefined)?.length !== 1) continue          // skip legacy multi-PO challans
+      const po = c.poNumbers[0]
+      for (const l of (c.lines as any[] ?? [])) {
+        const p = Number(l.unitSellPrice) || 0
+        if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)
+      }
+    }
+  }
   const rows = history.map(h => {
     const rec = byPo.get(key(h.poNumber, h.clientGstin))
     // Value not yet acknowledged by a GRN: dispatched − received (received 0/null when no GRN value tied out).
@@ -284,10 +301,14 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
     // Roll up the GRN's parsed lines into accepted / damaged / rejected UNIT totals (0 for a missing GRN).
     // These are the quality columns — receivedQty is accepted good units; damaged + rejected are separate.
     let receivedUnits = 0, damagedUnits = 0, rejectedUnits = 0
+    // Value counterparts: each unit × its dispatch price (0 if that SKU has no priced dispatch line, so a
+    // value rate is computed only over priceable units — matching how the ₹ columns are sourced).
+    let acceptedValue = 0, damagedValue = 0, rejectedValue = 0
     if (rec) for (const g of (rec.grns as any[] ?? [])) for (const l of (g.parsedLines as any[] ?? [])) {
-      receivedUnits += Number(l.receivedQty) || 0
-      damagedUnits += Number(l.damagedQty) || 0
-      rejectedUnits += Number(l.rejectedQty) || 0
+      const rq = Number(l.receivedQty) || 0, dq = Number(l.damagedQty) || 0, jq = Number(l.rejectedQty) || 0
+      receivedUnits += rq; damagedUnits += dq; rejectedUnits += jq
+      const price = priceMap.get(skuKey(h.poNumber, l.clientSku)) ?? 0
+      acceptedValue += rq * price; damagedValue += dq * price; rejectedValue += jq * price
     }
     return {
       poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
@@ -299,6 +320,7 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       grnReceiptId: rec ? String(rec._id) : null,
       grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
       receivedUnits, damagedUnits, rejectedUnits,
+      acceptedValue: Math.round(acceptedValue), damagedValue: Math.round(damagedValue), rejectedValue: Math.round(rejectedValue),
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
     }
   })

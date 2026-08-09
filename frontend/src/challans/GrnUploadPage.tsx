@@ -28,6 +28,7 @@ interface OverviewRow {
   dispatchedValue: number; receivedValue: number | null; variance: number
   grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number
   receivedUnits: number; damagedUnits: number; rejectedUnits: number
+  acceptedValue: number; damagedValue: number; rejectedValue: number
   dispatchedAt: string | null; dispatchTargetDate: string
 }
 interface Counts { all: number; missing: number; discrepancy: number; reconciled: number }
@@ -78,6 +79,7 @@ export default function GrnUploadPage() {
   const [q, setQ] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('variance')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const [basis, setBasis] = useState<'units' | 'value'>('units')   // quality card: count vs ₹ value
   const [page, setPage] = useState(1)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
@@ -187,11 +189,19 @@ export default function GrnUploadPage() {
   // (e.g. one client's damage rate). receivedUnits are accepted good units; damaged + rejected are
   // separate, so delivered = accepted + damaged + rejected and each rate is that column over delivered.
   const quality = useMemo(() => {
-    let accepted = 0, damaged = 0, rejected = 0
-    for (const r of filtered) { accepted += r.receivedUnits; damaged += r.damagedUnits; rejected += r.rejectedUnits }
+    let aU = 0, dU = 0, jU = 0, aV = 0, dV = 0, jV = 0
+    for (const r of filtered) {
+      aU += r.receivedUnits; dU += r.damagedUnits; jU += r.rejectedUnits
+      aV += r.acceptedValue; dV += r.damagedValue; jV += r.rejectedValue
+    }
+    const byValue = basis === 'value'
+    const accepted = byValue ? aV : aU, damaged = byValue ? dV : dU, rejected = byValue ? jV : jU
     const delivered = accepted + damaged + rejected
-    return { accepted, damaged, rejected, delivered, dmgRate: delivered ? damaged / delivered : null, rejRate: delivered ? rejected / delivered : null }
-  }, [filtered])
+    const fmt = (n: number) => byValue ? inr(n) : units(n)
+    return { byValue, fmt, accepted, damaged, rejected, delivered,
+      dmgRate: delivered ? damaged / delivered : null, rejRate: delivered ? rejected / delivered : null,
+      acceptedRate: delivered ? accepted / delivered : null }
+  }, [filtered, basis])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const pageClamped = Math.min(page, totalPages)
@@ -305,29 +315,43 @@ export default function GrnUploadPage() {
           </label>
         </div>
 
-        {/* Quality rollup — reflects the filters above (client / status / search). */}
+        {/* Quality rollup — reflects the filters above (client / status / search). Toggle Units vs ₹. */}
+        <div className="flex items-center justify-between mb-1">
+          <p className="text-[11px] uppercase tracking-wide text-gray-400">Quality of receipts in view</p>
+          <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
+            {(['units', 'value'] as const).map(b => (
+              <button key={b} type="button" onClick={() => setBasis(b)}
+                className={`px-2.5 py-1 ${basis === b ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+                {b === 'units' ? 'Units' : '₹ Value'}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Delivered</p>
-            <p className="text-lg font-semibold text-gray-900">{units(quality.delivered)}</p>
-            <p className="text-[11px] text-gray-400">units on GRNs in view</p>
+            <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.delivered)}</p>
+            <p className="text-[11px] text-gray-400">{quality.byValue ? '₹ on GRNs in view' : 'units on GRNs in view'}</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Accepted</p>
-            <p className="text-lg font-semibold text-green-700">{units(quality.accepted)}</p>
-            <p className="text-[11px] text-gray-400">{pct(quality.delivered ? quality.accepted / quality.delivered : null)} of delivered</p>
+            <p className="text-lg font-semibold text-green-700">{quality.fmt(quality.accepted)}</p>
+            <p className="text-[11px] text-gray-400">{pct(quality.acceptedRate)} of delivered</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Damaged</p>
-            <p className={`text-lg font-semibold ${quality.damaged ? 'text-amber-600' : 'text-gray-900'}`}>{units(quality.damaged)}</p>
+            <p className={`text-lg font-semibold ${quality.damaged ? 'text-amber-600' : 'text-gray-900'}`}>{quality.fmt(quality.damaged)}</p>
             <p className="text-[11px] text-gray-400">damage rate {pct(quality.dmgRate)}</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Rejected</p>
-            <p className={`text-lg font-semibold ${quality.rejected ? 'text-red-600' : 'text-gray-900'}`}>{units(quality.rejected)}</p>
+            <p className={`text-lg font-semibold ${quality.rejected ? 'text-red-600' : 'text-gray-900'}`}>{quality.fmt(quality.rejected)}</p>
             <p className="text-[11px] text-gray-400">rejection rate {pct(quality.rejRate)}</p>
           </div>
         </div>
+        {basis === 'value' && (
+          <p className="text-[11px] text-gray-400 -mt-2 mb-3">₹ values each unit at its dispatch price; units on SKUs with no priced dispatch line are excluded from the ₹ rate.</p>
+        )}
 
         {listErr && <p className="text-sm text-red-600 mb-2">{listErr}</p>}
 

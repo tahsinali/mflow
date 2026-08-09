@@ -176,6 +176,10 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-DISC'].receivedUnits).toBe(90)
     expect(byPo['PO-DISC'].damagedUnits).toBe(4)
     expect(byPo['PO-DISC'].rejectedUnits).toBe(6)
+    // ₹ counterparts: each unit valued at the SKU's dispatch price (S1 @ 100).
+    expect(byPo['PO-DISC'].acceptedValue).toBe(9000)   // 90 × 100
+    expect(byPo['PO-DISC'].damagedValue).toBe(400)     // 4 × 100
+    expect(byPo['PO-DISC'].rejectedValue).toBe(600)    // 6 × 100
     expect(byPo['PO-MISS'].receivedUnits).toBe(0)       // no GRN → no quality data
     // The bug fix: a GRN stored 'reconciled' but acknowledging ₹0 against a dispatched value is a
     // discrepancy, not reconciled — the badge is derived from the numbers, never the stale stored flag.
