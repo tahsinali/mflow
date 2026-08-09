@@ -336,6 +336,104 @@ export async function holdFlourGroup(orgId: string, uid: string, input: HoldFlou
   )
 }
 
+// Task 10: held disposition. A `qc/hold`ed day-variety group (Task 9) must eventually be
+// dispositioned one of two ways. Both are group-keyed updateMany's scoped to `status:'held'` +
+// `reversedAt:{$exists:false}` — the same idempotency guard releaseFlourGroup/holdFlourGroup use, so a
+// repeat/stale disposition call can never re-touch a lot that's already been released or discarded.
+//
+// holdReason-append: a plain `$set` can't reference each doc's OWN existing field value inside a
+// single updateMany — Mongo needs the aggregation-PIPELINE form of update (an array, not an object) for
+// that. This repo's stack supports it (Mongoose 9.x + mongodb-memory-server 11.x, server well past the
+// 4.2 floor pipeline updates require), so both functions below pass `[{ $set: {...} }]` — an array —
+// rather than a plain object (opting in via `{ updatePipeline: true }`, which Mongoose 9.x requires
+// explicitly per-call before it will forward an array update), and use `$concat`/`$ifNull` to read
+// `$holdReason` off each doc as part of its own update. This keeps the ORIGINAL hold reason and the
+// disposition note both on the doc in one atomic multi-document write, with no read-then-write race
+// window between them.
+
+export interface HeldDispositionInput {
+  variety: string
+  day: string
+  note: string
+}
+
+// Release-with-correction: the hold's concern was resolved/overridden. Flips the group back to
+// `status:'released', qcPassed:true` — physically back in the drawable pool — and appends the
+// disposition note to the existing holdReason so the trace (why it was held, why it was released) stays
+// on the record rather than being overwritten.
+export async function releaseHeldWithCorrection(orgId: string, uid: string, input: HeldDispositionInput) {
+  const now = new Date()
+  return SubLot.updateMany(
+    { orgId, variety: input.variety, plannedForDay: input.day, status: 'held', reversedAt: { $exists: false } },
+    [
+      {
+        $set: {
+          status: 'released',
+          qcPassed: true,
+          releasedBy: uid,
+          releasedAt: now,
+          holdReason: { $concat: [{ $ifNull: ['$holdReason', ''] }, ' [released: ', input.note, ']'] },
+        },
+      },
+    ],
+    { updatePipeline: true },
+  )
+}
+
+// Discard-as-waste: the hold's concern stands. Stamps `reversedAt`/`reversedBy` — the same field
+// correctProductionRun uses to pull a lot out of EVERY pool computation in stock.ts (produced AND
+// drawable, not just drawable like a plain hold) — so the flour is written off entirely. The grain that
+// went into it was genuinely consumed (milled), so no grain ledger row is posted here: this is a flour
+// write-off, not a grain reversal. `status`/`qcPassed` are left at their held values (`held`/`false`)
+// since `reversedAt` alone is what excludes the lot everywhere; they're not what does the excluding.
+export async function discardHeldAsWaste(orgId: string, uid: string, input: HeldDispositionInput) {
+  const now = new Date()
+  return SubLot.updateMany(
+    { orgId, variety: input.variety, plannedForDay: input.day, status: 'held', reversedAt: { $exists: false } },
+    [
+      {
+        $set: {
+          status: 'held',
+          qcPassed: false,
+          reversedAt: now,
+          reversedBy: uid,
+          holdReason: { $concat: [{ $ifNull: ['$holdReason', ''] }, ' [discarded: ', input.note, ']'] },
+        },
+      },
+    ],
+    { updatePipeline: true },
+  )
+}
+
+export interface HeldFlourGroup {
+  variety: string
+  day: string
+  lotCount: number
+  totalKg: number
+  holdReason?: string
+}
+
+// Groups still-held (not yet dispositioned) job-less flour lots by (variety, plannedForDay), mirroring
+// pendingFlourGroups above. Discarded lots (`reversedAt` set) naturally drop off this list — they're
+// excluded by the same filter releaseHeldWithCorrection/discardHeldAsWaste guard on.
+export async function heldFlourGroups(orgId: string, day?: string): Promise<HeldFlourGroup[]> {
+  const match: Record<string, unknown> = { orgId, status: 'held', reversedAt: { $exists: false } }
+  if (day) match.plannedForDay = day
+  const lots = await SubLot.find(match).select('variety plannedForDay kg holdReason').lean()
+  const byGroup = new Map<string, HeldFlourGroup>()
+  for (const l of lots) {
+    const variety = l.variety as string | undefined
+    const lotDay = l.plannedForDay as string | undefined
+    if (!variety || !lotDay) continue
+    const key = `${variety}::${lotDay}`
+    const kg = (l.kg as number) ?? 0
+    const existing = byGroup.get(key)
+    if (existing) { existing.lotCount += 1; existing.totalKg += kg }
+    else byGroup.set(key, { variety, day: lotDay, lotCount: 1, totalKg: kg, holdReason: l.holdReason as string | undefined })
+  }
+  return [...byGroup.values()].sort((a, b) => a.variety.localeCompare(b.variety) || a.day.localeCompare(b.day))
+}
+
 export interface PendingFlourGroup {
   variety: string
   day: string

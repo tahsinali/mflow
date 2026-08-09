@@ -1,6 +1,7 @@
 import { test, expect, beforeEach } from 'vitest'
 import { connectDB } from './db'
 import SubLot from './models/SubLot'
+import RawMaterialLedger from './models/RawMaterialLedger'
 import { as } from './test/http'
 import { computeStock } from './services/stock'
 
@@ -181,4 +182,120 @@ test('GET /production/qc-queue is role-gated to quality_manager', async () => {
   const orgId = 'test-qc-org7'
   const res = await as({ roles: ['siever'], orgId }).get('/api/production/qc-queue?day=2026-08-09')
   expect(res.status).toBe(403)
+})
+
+// Task 10: held disposition — a held day-variety group must eventually be dispositioned one of two
+// ways. Release-with-correction returns it to the drawable pool with the disposition note appended
+// alongside the original hold reason (trace preserved). Discard-as-waste stamps `reversedAt`, which
+// removes the lot from EVERY pool computation (produced AND drawable) — grain is NOT returned, since
+// it was genuinely consumed; only the flour is written off as waste.
+
+test('POST /production/held/discard removes held flour from the pool entirely (no grain return)', async () => {
+  const orgId = 'test-held-org1'
+  const day = '2026-08-11'
+  const lot = await seedProductionLot(orgId, 'ragi', { flourKg: 300, plannedForDay: day })
+  const holdRes = await qm(orgId).post('/api/production/qc/hold').send({ variety: 'ragi', day, reason: 'x' })
+  expect(holdRes.status).toBe(200)
+
+  const res = await qm(orgId).post('/api/production/held/discard')
+    .send({ variety: 'ragi', day, note: 'contaminated' })
+  expect(res.status).toBe(200)
+
+  const stock = await computeStock(orgId)
+  expect(stock['ragi']?.onHand ?? 0).toBe(0) // reversedAt removes it from PRODUCED too, not just drawable
+
+  const l = await SubLot.findById(lot._id).lean()
+  expect(l?.reversedAt).toBeInstanceOf(Date)
+  expect(l?.reversedBy).toBe('u-quality_manager')
+  expect(l?.status).toBe('held')
+  expect(l?.qcPassed).toBe(false)
+  expect(l?.holdReason).toContain('x')
+  expect(l?.holdReason).toContain('discarded: contaminated')
+
+  // Grain is NOT returned: no positive (refund) ledger row was written for this lot's grain draw.
+  const positiveRows = await RawMaterialLedger.find({ orgId, delta: { $gt: 0 } }).lean()
+  expect(positiveRows.length).toBe(0)
+})
+
+test('POST /production/held/release returns flour to the drawable pool and preserves the original hold reason', async () => {
+  const orgId = 'test-held-org2'
+  const day = '2026-08-11'
+  await seedProductionLot(orgId, 'sharbati', { flourKg: 200, plannedForDay: day })
+  const holdRes = await qm(orgId).post('/api/production/qc/hold')
+    .send({ variety: 'sharbati', day, reason: 'moisture high' })
+  expect(holdRes.status).toBe(200)
+
+  let stock = await computeStock(orgId)
+  expect(stock['sharbati']?.qcPassedOnHand ?? 0).toBe(0)
+
+  const res = await qm(orgId).post('/api/production/held/release')
+    .send({ variety: 'sharbati', day, note: 're-tested, passed' })
+  expect(res.status).toBe(200)
+
+  stock = await computeStock(orgId)
+  expect(stock['sharbati'].qcPassedOnHand).toBe(200)
+
+  const lots = await SubLot.find({ orgId, variety: 'sharbati' }).lean()
+  expect(lots.every(l => l.status === 'released' && l.qcPassed === true)).toBe(true)
+  expect(lots.every(l => l.releasedBy === 'u-quality_manager')).toBe(true)
+  expect(lots.every(l => l.releasedAt instanceof Date)).toBe(true)
+  // Trace preserved: the original hold reason is still visible alongside the disposition note.
+  expect(lots.every(l => l.holdReason?.includes('moisture high'))).toBe(true)
+  expect(lots.every(l => l.holdReason?.includes('re-tested, passed'))).toBe(true)
+})
+
+test('GET /production/held lists held (not discarded) groups', async () => {
+  const orgId = 'test-held-org3'
+  const day = '2026-08-11'
+  await seedProductionLot(orgId, 'maize', { flourKg: 150, plannedForDay: day })
+  await seedProductionLot(orgId, 'bajra', { flourKg: 90, plannedForDay: day })
+  await qm(orgId).post('/api/production/qc/hold').send({ variety: 'maize', day, reason: 'moisture' })
+  await qm(orgId).post('/api/production/qc/hold').send({ variety: 'bajra', day, reason: 'colour' })
+  await qm(orgId).post('/api/production/held/discard').send({ variety: 'bajra', day, note: 'discard it' })
+
+  const res = await qm(orgId).get(`/api/production/held?day=${day}`)
+  expect(res.status).toBe(200)
+  const byVariety = Object.fromEntries(res.body.map((g: any) => [g.variety, g]))
+  expect(byVariety['maize']).toMatchObject({ variety: 'maize', day, lotCount: 1, totalKg: 150, holdReason: 'moisture' })
+  expect(byVariety['bajra']).toBeUndefined() // discarded (reversedAt set) — dropped off the held list
+})
+
+test('POST /production/held/release and /held/discard require a non-empty note', async () => {
+  const orgId = 'test-held-org4'
+  const day = '2026-08-11'
+  await seedProductionLot(orgId, 'jowar', { flourKg: 100, plannedForDay: day })
+  await qm(orgId).post('/api/production/qc/hold').send({ variety: 'jowar', day, reason: 'x' })
+
+  const missingRelease = await qm(orgId).post('/api/production/held/release').send({ variety: 'jowar', day })
+  expect(missingRelease.status).toBe(400)
+
+  const blankRelease = await qm(orgId).post('/api/production/held/release').send({ variety: 'jowar', day, note: '   ' })
+  expect(blankRelease.status).toBe(400)
+
+  const missingDiscard = await qm(orgId).post('/api/production/held/discard').send({ variety: 'jowar', day })
+  expect(missingDiscard.status).toBe(400)
+
+  const blankDiscard = await qm(orgId).post('/api/production/held/discard').send({ variety: 'jowar', day, note: '' })
+  expect(blankDiscard.status).toBe(400)
+
+  const lots = await SubLot.find({ orgId, variety: 'jowar' }).lean()
+  expect(lots.every(l => l.status === 'held')).toBe(true) // neither rejected attempt touched the lot
+})
+
+test('POST /production/held/release and /held/discard are role-gated to quality_manager', async () => {
+  const orgId = 'test-held-org5'
+  const day = '2026-08-11'
+  await seedProductionLot(orgId, 'wheat', { flourKg: 100, plannedForDay: day })
+  await qm(orgId).post('/api/production/qc/hold').send({ variety: 'wheat', day, reason: 'x' })
+
+  const release = await as({ roles: ['siever'], orgId }).post('/api/production/held/release')
+    .send({ variety: 'wheat', day, note: 'ok' })
+  expect(release.status).toBe(403)
+
+  const discard = await as({ roles: ['siever'], orgId }).post('/api/production/held/discard')
+    .send({ variety: 'wheat', day, note: 'ok' })
+  expect(discard.status).toBe(403)
+
+  const getHeld = await as({ roles: ['siever'], orgId }).get('/api/production/held')
+  expect(getHeld.status).toBe(403)
 })

@@ -4,6 +4,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import {
   recordProductionRun, openGrainLotsForVariety, correctProductionRun,
   releaseFlourGroup, holdFlourGroup, pendingFlourGroups,
+  releaseHeldWithCorrection, discardHeldAsWaste, heldFlourGroups,
   CorrectionCollisionError, type GrainConditionInput,
 } from '../services/production'
 import { FLOOR_READ_ROLES } from './rawMaterials'
@@ -213,6 +214,63 @@ router.post('/qc/hold', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[production qc hold]', err)
     res.status(400).json({ error: 'qc_hold_failed' })
+  }
+})
+
+// Task 10: held disposition. Every `qc/hold`ed day-variety group must eventually be dispositioned:
+// released-with-correction (flour goes back into the drawable pool, disposition note appended alongside
+// the original hold reason) or discarded-as-waste (flour is written off — `reversedAt` pulls it out of
+// every pool computation; grain is NOT returned, since it was genuinely consumed). Both write routes
+// require a non-empty `note` — same food-safety-decision-must-be-justified idiom as qc/hold's `reason`.
+
+function validateDispositionNote(body: unknown): string | null {
+  const b = (body ?? {}) as Record<string, unknown>
+  const note = typeof b.note === 'string' ? b.note.trim() : ''
+  return note || null
+}
+
+// Lists held (not-yet-dispositioned) day-variety groups for the QM's disposition queue. `day` narrows
+// to one day; omitted, every held group across all days is returned.
+router.get('/held', requireAuth, async (req, res) => {
+  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  const day = typeof req.query.day === 'string' ? req.query.day.trim() : ''
+  if (day && !DAY_RE.test(day)) return res.status(400).json({ error: 'bad_day' })
+  try {
+    const groups = await heldFlourGroups(res.locals.orgId, day || undefined)
+    res.json(groups)
+  } catch (err) {
+    console.error('[production held]', err)
+    res.status(400).json({ error: 'held_read_failed' })
+  }
+})
+
+router.post('/held/release', requireAuth, async (req, res) => {
+  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  const fields = validateQcGroup(req.body)
+  if (!fields) return res.status(400).json({ error: 'invalid_value' })
+  const note = validateDispositionNote(req.body)
+  if (!note) return res.status(400).json({ error: 'disposition_note_required' })
+  try {
+    const result = await releaseHeldWithCorrection(res.locals.orgId, res.locals.uid, { ...fields, note })
+    res.json({ matched: result.matchedCount, released: result.modifiedCount })
+  } catch (err) {
+    console.error('[production held release]', err)
+    res.status(400).json({ error: 'held_release_failed' })
+  }
+})
+
+router.post('/held/discard', requireAuth, async (req, res) => {
+  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  const fields = validateQcGroup(req.body)
+  if (!fields) return res.status(400).json({ error: 'invalid_value' })
+  const note = validateDispositionNote(req.body)
+  if (!note) return res.status(400).json({ error: 'disposition_note_required' })
+  try {
+    const result = await discardHeldAsWaste(res.locals.orgId, res.locals.uid, { ...fields, note })
+    res.json({ matched: result.matchedCount, discarded: result.modifiedCount })
+  } catch (err) {
+    console.error('[production held discard]', err)
+    res.status(400).json({ error: 'held_discard_failed' })
   }
 })
 
