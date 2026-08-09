@@ -11,6 +11,10 @@ import { istDayKey } from '../services/coverageDigest'
 
 const router = Router()
 const PLANNER_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
+// Read access is wider than write access: production roles (siever, Task 7's per-grain-lot card)
+// need to read today's plan to pick a variety, but only PLANNER_ROLES may set targets. The plan
+// payload (varieties + target/produced kg) carries no ₹ data, so this widening is safe.
+const PLAN_READ_ROLES = [...PLANNER_ROLES, 'siever']
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 type Line = { variety: string; targetKg: number }
@@ -34,7 +38,7 @@ async function progressForLines(orgId: string, day: string, lines: Line[]): Prom
 }
 
 router.get('/', requireAuth, async (req, res) => {
-  if (!PLANNER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (!PLAN_READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
     const day = String(req.query.day || istDayKey(new Date()))

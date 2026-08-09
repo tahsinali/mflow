@@ -100,3 +100,33 @@ test('PUT /plan is denied to a role outside the planner allowlist', async () => 
   const res = await as(miller).put('/api/plan').send({ day: '2026-08-09', lines: [] })
   assert.equal(res.status, 403)
 })
+
+// Task 7 fix: read access is wider than write access. The siever production card (ProductionRun.tsx)
+// reads /plan to populate its variety picker but must never be able to set targets — GET is allowed,
+// PUT stays planner-only.
+
+test('GET /plan is readable by siever (Task 7 production card reads today\'s plan)', async () => {
+  await connectDB()
+  const orgId = await makeOrg()
+  const pm = { roles: ['plant_manager'], orgId, uid: 'pm-4' }
+  const siever = { roles: ['siever'], orgId, uid: 'siever-1' }
+  const day = '2026-08-09'
+
+  await ProductConfig.create({ orgId, productKey: 'sharbati', productType: 'milled', updatedBy: 'seed' })
+  const putRes = await as(pm).put('/api/plan').send({ day, lines: [{ variety: 'sharbati', targetKg: 1000 }] })
+  assert.equal(putRes.status, 200, `setup PUT /plan failed: ${JSON.stringify(putRes.body)}`)
+
+  const res = await as(siever).get(`/api/plan?day=${day}`)
+  assert.equal(res.status, 200, `siever GET /plan should succeed: ${JSON.stringify(res.body)}`)
+  assert.deepEqual(res.body.lines, [{ variety: 'sharbati', targetKg: 1000 }])
+  assert.ok(res.body.varieties.some((v: any) => v.key === 'sharbati'), 'expected sharbati in varieties list')
+})
+
+test('PUT /plan is still denied to siever — read access must not widen write access', async () => {
+  await connectDB()
+  const orgId = await makeOrg()
+  const siever = { roles: ['siever'], orgId, uid: 'siever-2' }
+
+  const res = await as(siever).put('/api/plan').send({ day: '2026-08-09', lines: [{ variety: 'sharbati', targetKg: 500 }] })
+  assert.equal(res.status, 403, 'siever must not be able to set plan targets')
+})
