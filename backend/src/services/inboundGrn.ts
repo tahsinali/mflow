@@ -131,20 +131,24 @@ export async function processInboundGrn(
   // gracefully (status 'error') so Resend doesn't retry-storm the same failing message. This mirrors
   // the other "needs a human" handoffs — someone files it manually from the GRN page.
   try {
-    // One client sends its GRN as an Excel sheet, parsed by mapped columns; everyone else stays PDF +
-    // Claude. Gate strictly on that client's sender (deny-by-default, same matching as the allowlist).
-    // Prefer the xlsx attachment for that sender but fall back to a PDF if no xlsx is present.
-    const wantXlsx = senderAllowed(evt.from, org.inbound.xlsxSenders)
-    let file = wantXlsx ? await fetchXlsx(evt.emailId, apiKey) : null
+    // Route by the attachment that's ACTUALLY present, not by sender. Client GRNs reach us via an
+    // auto-forward (clients don't email our inbound address directly), so evt.from is always our own
+    // forwarding address and a per-sender xlsx gate can never match the real originator. An Excel sheet ⇒
+    // the mapped-column parser; otherwise a PDF ⇒ Claude. fetchXlsx returns null when no spreadsheet is
+    // attached, so PDF-only emails fall straight through. (xlsxSenders is retained in settings but no
+    // longer gates — the file type is directly observable and more reliable than a forwarded From.)
+    let file = await fetchXlsx(evt.emailId, apiKey)
     let parse = parseXlsx
-    const usedXlsx = !!file
+    let usedXlsx = !!file
     if (!file) {
       file = await fetchPdf(evt.emailId, apiKey)
       parse = parsePdf
+      usedXlsx = false
     }
     if (!file) {
       await notify(org.settings, 'GRN email had no attachment to file', [
-        `An email from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") had no PDF${wantXlsx ? ' or Excel' : ''} attachment, so nothing was filed.`,
+        `An email from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") had no PDF or Excel attachment, so nothing was filed.`,
+        'If the GRN is a link or is inline in the email body rather than an attached file, download it and upload it on the GRN page.',
       ])
       return { status: 'error', reason: 'no_pdf' }
     }
