@@ -95,10 +95,35 @@ unreliable numbers. It nets out per-PO cross-splitting once dispatch is fully at
 `CH/241` had `951845` entered twice (2+2=4). Add a dedupe/guard on challan line entry
 (same `clientSku` + `batchCode` + `jobId`).
 
+### 7. Unify GST price-basis: funnel tiles vs table columns
+**Files:** GRN reconciliation view — `GET /challans/grn-list` summary aggregation
+(`backend/src/routes/challans.ts`) + `frontend/src/challans/GrnUploadPage.tsx`.
+
+**Bug:** the funnel tiles and the table columns value the *same* received quantities on
+*different* price bases, so they don't tie out:
+- **Tiles** (DEMAND / GRN RECD / ACCEPTED / DAMAGED / REJECTED) price each unit at the **ex-GST
+  PO price** and exclude no-PO-price SKUs.
+- **Table columns** (Dispatched / Received / Variance) come from the stored
+  `reconciliation.totalReceivedValue`/`totalInvoiced`, which use the **GST-inclusive dispatch
+  price** (= PO price × (1 + gstRate)).
+
+Concrete case (Zomato, this-month discrepancy): tile GRN RECD **₹5,932** vs table Received rows
+**₹3,354 + ₹2,875 = ₹6,229**. The gap is exactly the 5% GST — `5,932 × 1.05 = 6,229`; every SKU's
+dispatch price is its PO price × 1.05.
+
+**Change:** standardize both on **one** basis. Recommend **GST-inclusive** (matches invoices/AR and
+the "Variance ₹" that's actually chased), so GRN RECD would read ₹6,229 and tie to the rows.
+Whatever basis is chosen, apply it to tiles AND columns AND the SKU-exclusion rule consistently, and
+update the caption.
+
+**Acceptance:** sum of the table's Received column (in view) equals the GRN RECD tile; same for
+Dispatched vs DEMAND (accounting for ordered-vs-dispatched, which is a different axis — see §note).
+
 ---
 
 ## Suggested order
-1 → 2 → 3 (unlocks trustworthy per-PO **and** client data) → 4 (parse quality) → 5 (view). 6 anytime.
+1 → 2 → 3 (unlocks trustworthy per-PO **and** client data) → 4 (parse quality) → 5 (view). 6 & 7 anytime
+(7 is a self-contained display fix, safe to do early — it's what makes the numbers visibly tie out).
 
 ## Not code (operational follow-ups)
 - Chase pending GRNs (MOKSH ~₹2.0M, Firstclub ~₹1.1M un-GRN'd) — reconciliation can't confirm
