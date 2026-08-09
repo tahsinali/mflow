@@ -4,6 +4,7 @@ import RawMaterial from './models/RawMaterial'
 import GrainLot from './models/GrainLot'
 import RawMaterialLedger from './models/RawMaterialLedger'
 import SubLot from './models/SubLot'
+import Vendor from './models/Vendor'
 import { as } from './test/http'
 import { grainRemainingKg } from './services/production'
 
@@ -70,6 +71,7 @@ test('POST /production/runs refuses to overdraw a grain lot (409, no writes)', a
 
   const res = await siever(orgId).post('/api/production/runs').send({
     variety: 'ragi', grainLotId: String(grainLot._id), grainUsedKg: 500, flourKg: 440, chokerKg: 60,
+    plannedForDay: '2026-08-09',
   })
   expect(res.status).toBe(409)
   expect(res.body.error).toBe('grain_insufficient')
@@ -87,6 +89,7 @@ test('POST /production/runs flips the grain lot to exhausted when fully drawn', 
 
   const res = await siever(orgId).post('/api/production/runs').send({
     variety: 'jowar', grainLotId: String(grainLot._id), grainUsedKg: 200, flourKg: 175, chokerKg: 25,
+    plannedForDay: '2026-08-09',
   })
   expect(res.status).toBe(200)
 
@@ -108,10 +111,35 @@ test('POST /production/runs persists the optional grainCondition check', async (
   const grainLot = await seedOpenGrainLot(orgId, 'maize', 300)
   const res = await siever(orgId).post('/api/production/runs').send({
     variety: 'maize', grainLotId: String(grainLot._id), grainUsedKg: 100, flourKg: 88, chokerKg: 12,
+    plannedForDay: '2026-08-09',
     grainCondition: { odourOk: false, visualOk: true, note: 'slightly musty' },
   })
   expect(res.status).toBe(200)
   expect(res.body.grainCondition).toMatchObject({ odourOk: false, visualOk: true, note: 'slightly musty' })
+})
+
+test('POST /production/runs rejects an empty/missing plannedForDay (would silently vanish from the plan board)', async () => {
+  const orgId = 'test-prod-org9'
+  const grainLot = await seedOpenGrainLot(orgId, 'oats', 200)
+
+  const omitted = await siever(orgId).post('/api/production/runs').send({
+    variety: 'oats', grainLotId: String(grainLot._id), grainUsedKg: 100, flourKg: 90, chokerKg: 10,
+  })
+  expect(omitted.status).toBe(400)
+  expect(omitted.body.error).toBe('bad_planned_day')
+
+  const blank = await siever(orgId).post('/api/production/runs').send({
+    variety: 'oats', grainLotId: String(grainLot._id), grainUsedKg: 100, flourKg: 90, chokerKg: 10,
+    plannedForDay: '   ',
+  })
+  expect(blank.status).toBe(400)
+  expect(blank.body.error).toBe('bad_planned_day')
+
+  // Neither rejected attempt should have created a lot or touched the ledger.
+  const lots = await SubLot.find({ orgId, variety: 'oats' }).lean()
+  expect(lots.length).toBe(0)
+  const remaining = await grainRemainingKg(orgId, grainLot.get('lotId') as string)
+  expect(remaining).toBe(200)
 })
 
 test('GET /production/grain-lots returns open, non-expired lots for the variety, FEFO-ordered', async () => {
@@ -128,4 +156,36 @@ test('GET /production/grain-lots returns open, non-expired lots for the variety,
   expect(res.status).toBe(200)
   const ids = res.body.map((l: { _id: string }) => l._id)
   expect(ids).toEqual([String(older._id), String(newer._id)])
+})
+
+test('GET /production/grain-lots is refused to a non-floor role and never leaks cost/vendor fields', async () => {
+  const orgId = 'test-prod-org7'
+  const rawMaterialId = await rawMaterialFor(orgId, 'chana')
+  const vendor = await Vendor.create({ orgId, name: 'Vendor One', createdBy: 'qa' })
+  const lotId = `GRN-PROD-${lotSeq++}`
+  await GrainLot.create({
+    orgId, rawMaterialId, lotId, qtyReceived: 150, status: 'open', receivedBy: 'qa',
+    unitCost: 42.5, vendorId: vendor._id, supplierBatchRef: 'SB-42',
+    qc: { notes: 'internal inspector note', moisture: 12 },
+  })
+  await RawMaterialLedger.create({ orgId, rawMaterialId, lotId, delta: 150, reason: 'receipt', createdBy: 'qa' })
+
+  // dispatcher is not in FLOOR_READ_ROLES — same list routes/rawMaterials.ts's GET /lots gates on.
+  const denied = await as({ roles: ['dispatcher'], orgId }).get('/api/production/grain-lots?variety=chana')
+  expect(denied.status).toBe(403)
+
+  const noRole = await as({ roles: [], orgId, uid: 'no-role-user' }).get('/api/production/grain-lots?variety=chana')
+  expect(noRole.status).toBe(403)
+
+  const res = await siever(orgId).get('/api/production/grain-lots?variety=chana')
+  expect(res.status).toBe(200)
+  expect(res.body.length).toBe(1)
+  const item = res.body[0]
+  expect(item).not.toHaveProperty('unitCost')
+  expect(item).not.toHaveProperty('vendorId')
+  expect(item).not.toHaveProperty('supplierBatchRef')
+  expect(item).not.toHaveProperty('qc')
+  // Picker-relevant fields the siever card needs are still present.
+  expect(item).toMatchObject({ lotId, qtyReceived: 150, status: 'open' })
+  expect(item.remaining).toBe(150)
 })

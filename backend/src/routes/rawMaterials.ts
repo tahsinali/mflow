@@ -36,7 +36,9 @@ const READ_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_man
 // Floor production roles consume from raw-material lots in their task forms (e.g. a packer running a
 // blend picks additive/repack lots). They must be able to READ stock + lots, or the form sees nothing
 // and every ingredient falsely reads "no lot in stock". Money fields are stripped for these callers.
-const FLOOR_READ_ROLES = [...READ_ROLES, 'packer', 'siever', 'miller']
+// Exported: other floor-facing read routes over raw/grain lots (e.g. routes/production.ts's grain
+// picker) reuse this exact list rather than growing a second copy that could drift out of sync.
+export const FLOOR_READ_ROLES = [...READ_ROLES, 'packer', 'siever', 'miller']
 const PO_RAISE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 
 router.get('/', requireAuth, async (req, res) => {

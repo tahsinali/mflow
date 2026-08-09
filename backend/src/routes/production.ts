@@ -2,6 +2,7 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { recordProductionRun, openGrainLotsForVariety, type GrainConditionInput } from '../services/production'
+import { FLOOR_READ_ROLES } from './rawMaterials'
 
 // Plan-driven milling (Task 6): siever records a production run — grain in, flour + choker out —
 // directly against the variety pool (no ProductionJob). Thin route: validate shape, role-gate, pull
@@ -41,7 +42,6 @@ function validate(body: unknown) {
   const chokerKg = b.chokerKg === undefined || b.chokerKg === '' ? 0 : Number(b.chokerKg)
   const drumCount = b.drumCount === undefined || b.drumCount === '' ? undefined : Number(b.drumCount)
   const quality = b.quality === undefined ? undefined : String(b.quality)
-  const plannedForDay = typeof b.plannedForDay === 'string' ? b.plannedForDay.trim() : ''
   const grainCondition = validateGrainCondition(b.grainCondition)
 
   if (!variety) return null
@@ -55,17 +55,23 @@ function validate(body: unknown) {
   return {
     variety, grainLotId, grainUsedKg, flourKg, chokerKg, drumCount,
     quality: quality as 'normal' | 'coarse' | 'fine' | undefined,
-    plannedForDay, grainCondition,
+    grainCondition,
   }
 }
 
 // Record a production run: creates a job-less flour SubLot + debits the grain lot.
 router.post('/runs', requireAuth, async (req, res) => {
   if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
+  // plannedForDay is checked separately (own opaque code) because an empty value doesn't fail loudly
+  // downstream — the plan board's progress query filters SubLot by exact plannedForDay, so a lot saved
+  // with '' silently never counts toward any day's target instead of erroring.
+  const rawPlannedForDay = (req.body as Record<string, unknown> | undefined)?.plannedForDay
+  const plannedForDay = typeof rawPlannedForDay === 'string' ? rawPlannedForDay.trim() : ''
+  if (!plannedForDay) return res.status(400).json({ error: 'bad_planned_day' })
   const fields = validate(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   try {
-    const subLot = await recordProductionRun(res.locals.orgId, res.locals.uid, fields)
+    const subLot = await recordProductionRun(res.locals.orgId, res.locals.uid, { ...fields, plannedForDay })
     res.json(subLot)
   } catch (err) {
     const code = err instanceof Error ? err.message : ''
@@ -76,7 +82,10 @@ router.post('/runs', requireAuth, async (req, res) => {
 })
 
 // FEFO-ordered open grain lots for a variety — feeds the siever's lot picker on the run form.
+// Role-gated to the same floor-read roles routes/rawMaterials.ts's GET /lots uses (raw/grain-lot data
+// is ₹-sensitive; the service layer strips cost/vendor fields outright for this picker-only caller).
 router.get('/grain-lots', requireAuth, async (req, res) => {
+  if (!FLOOR_READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const variety = typeof req.query.variety === 'string' ? req.query.variety.trim() : ''
   if (!variety) return res.status(400).json({ error: 'missing_variety' })
   try {

@@ -36,18 +36,46 @@ export async function grainRemainingKg(orgId: string, lotId: string): Promise<nu
   return lotRemaining(orgId, lotId)
 }
 
+export interface GrainLotPickerItem {
+  _id: string
+  lotId: string
+  rawMaterialId: string
+  receivedAt?: Date
+  qtyReceived: number
+  status: string
+  expiresAt?: Date
+  remaining: number
+}
+
 // Open, non-expired GrainLots for a variety's grain material, FEFO-ordered (oldest receipt first) —
 // same ordering rule drawAdditiveFefo uses internally, mirrored here for a read-only suggestion list
 // (that helper performs an actual draw, which a picker/list endpoint must not trigger). Scoped to
 // category:'grain' so a same-varietyKey bought-in flour material can never leak into the grain picker
 // (the exact leak the milling picker had to be fixed for previously).
-export async function openGrainLotsForVariety(orgId: string, variety: string) {
+//
+// Money/vendor-blind by construction: the query projects (.select) only identity + FEFO fields, and
+// the return is built as an explicit object literal from that projection — unitCost/vendorId/
+// supplierBatchRef/qc never even reach this function, let alone the client, mirroring the ₹-visibility
+// precedent in routes/rawMaterials.ts's GET /lots (which strips unitCost for non-manager roles; here
+// the caller is siever-only, so it's withheld outright rather than conditionally).
+export async function openGrainLotsForVariety(orgId: string, variety: string): Promise<GrainLotPickerItem[]> {
   const rawMaterial = await RawMaterial.findOne({ orgId, varietyKey: variety, category: 'grain', active: true })
     .select('_id').lean()
   if (!rawMaterial) return []
-  return GrainLot.find({ orgId, rawMaterialId: rawMaterial._id, status: 'open', ...notExpiredMatch(new Date()) })
+  const lots = await GrainLot.find({ orgId, rawMaterialId: rawMaterial._id, status: 'open', ...notExpiredMatch(new Date()) })
     .sort({ receivedAt: 1, createdAt: 1 })
+    .select('_id lotId rawMaterialId receivedAt qtyReceived status expiresAt')
     .lean()
+  return Promise.all(lots.map(async l => ({
+    _id: String(l._id),
+    lotId: l.lotId as string,
+    rawMaterialId: String(l.rawMaterialId),
+    receivedAt: l.receivedAt as Date | undefined,
+    qtyReceived: l.qtyReceived as number,
+    status: l.status as string,
+    expiresAt: l.expiresAt as Date | undefined,
+    remaining: await lotRemaining(orgId, l.lotId as string),
+  })))
 }
 
 // Creates one job-less flour SubLot and debits the grain lot it was milled from. Validates the grain
