@@ -517,7 +517,7 @@ export default function GrnUploadPage() {
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">GRN Recd</p>
             <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.delivered)}</p>
-            <p className="text-[11px] text-gray-400">{pct(quality.dispatched ? quality.delivered / quality.dispatched : null)} of dispatched</p>
+            <p className="text-[11px] text-gray-400">{pct(quality.demand ? quality.delivered / quality.demand : null)} of demand</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
             <p className="text-[11px] uppercase tracking-wide text-gray-500">Accepted</p>
