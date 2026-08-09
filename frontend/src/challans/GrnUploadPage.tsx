@@ -275,29 +275,37 @@ export default function GrnUploadPage() {
 
   // Quality funnel (Demand → Delivered → Accepted, plus Damaged/Rejected) over the filtered set, in the
   // chosen basis (Units / Kg / ₹). Delivered = accepted + damaged + rejected; rates are that over delivered.
+  // A PO's fill/rejection only mean something once we have its GRN — an awaiting-GRN or not-yet-shipped PO
+  // has demand but zero accepted, which would drag fill rate to 0 for no real reason. So fill rate's
+  // denominator counts ONLY received POs (reconciled/discrepancy); rejection rate already divides by GRN recd.
+  const hasGrn = (r: OverviewRow) => r.grnStatus === 'reconciled' || r.grnStatus === 'discrepancy'
+
   const quality = useMemo(() => {
     const sum = (sel: 'demand' | 'dispatched' | 'accepted' | 'damaged' | 'rejected') => filtered.reduce((a, r) => a + tripOf(r[sel], basis), 0)
     const demand = sum('demand'), dispatched = sum('dispatched'), accepted = sum('accepted'), damaged = sum('damaged'), rejected = sum('rejected')
     const delivered = accepted + damaged + rejected                          // GRN recd = all physically received
-    return { fmt: fmtBasis(basis), demand, dispatched, accepted, damaged, rejected, delivered,
+    const fillDemand = filtered.filter(hasGrn).reduce((a, r) => a + tripOf(r.demand, basis), 0)   // demand of received POs only
+    return { fmt: fmtBasis(basis), demand, dispatched, accepted, damaged, rejected, delivered, fillDemand,
       rejRate: delivered ? rejected / delivered : null,
       acceptedRate: delivered ? accepted / delivered : null,
-      fillRate: demand ? accepted / demand : null }                          // fill rate = accepted / demand
+      fillRate: fillDemand ? accepted / fillDemand : null }                  // fill rate = accepted / demand of GRN'd POs
   }, [filtered, basis])
 
-  // Per-client fill rate (accepted/demand) + rejection rate (rejected/GRN recd), in the chosen basis, over
-  // the filtered set — a client-by-client scorecard beneath the funnel. Sorted by demand, biggest first.
+  // Per-client fill rate (accepted ÷ demand of received POs) + rejection rate (rejected ÷ GRN recd), in the
+  // chosen basis, over the filtered set — a client-by-client scorecard beneath the funnel. Biggest demand first.
   const byClient = useMemo(() => {
-    const m = new Map<string, { demand: number; accepted: number; rejected: number; delivered: number }>()
+    const m = new Map<string, { demand: number; fillDemand: number; accepted: number; rejected: number; delivered: number }>()
     for (const r of filtered) {
       const name = (r.clientName ?? r.clientGstin ?? '—').trim() || '—'
-      const c = m.get(name) ?? { demand: 0, accepted: 0, rejected: 0, delivered: 0 }
-      c.demand += tripOf(r.demand, basis); c.accepted += tripOf(r.accepted, basis); c.rejected += tripOf(r.rejected, basis)
+      const c = m.get(name) ?? { demand: 0, fillDemand: 0, accepted: 0, rejected: 0, delivered: 0 }
+      c.demand += tripOf(r.demand, basis)
+      if (hasGrn(r)) c.fillDemand += tripOf(r.demand, basis)
+      c.accepted += tripOf(r.accepted, basis); c.rejected += tripOf(r.rejected, basis)
       c.delivered += tripOf(r.accepted, basis) + tripOf(r.damaged, basis) + tripOf(r.rejected, basis)
       m.set(name, c)
     }
     return [...m.entries()].map(([name, c]) => ({
-      name, ...c, fillRate: c.demand ? c.accepted / c.demand : null, rejRate: c.delivered ? c.rejected / c.delivered : null,
+      name, ...c, fillRate: c.fillDemand ? c.accepted / c.fillDemand : null, rejRate: c.delivered ? c.rejected / c.delivered : null,
     })).sort((a, b) => b.demand - a.demand)
   }, [filtered, basis])
 
@@ -541,7 +549,7 @@ export default function GrnUploadPage() {
           </div>
         </div>
         <p className="text-[11px] text-gray-400 mb-3">
-          Demand = ordered (PO) · Dispatched = shipped · GRN recd/Accepted/Rejected = from the GRN. <b>Fill rate</b> = accepted ÷ demand; <b>rejection rate</b> = rejected ÷ GRN recd.
+          Demand = ordered (PO) · Dispatched = shipped · GRN recd/Accepted/Rejected = from the GRN. <b>Fill rate</b> = accepted ÷ demand <i>of POs we've received a GRN for</i> (awaiting-GRN and not-shipped POs are excluded — their fill isn't known yet); <b>rejection rate</b> = rejected ÷ GRN recd.
           {basis === 'kg' && ' Kg uses each SKU\'s pack weight; SKUs with no weight on file are excluded from the Kg figure.'}
           {basis === 'value' && ' ₹ values each unit at its PO price; SKUs with no price on file are excluded from the ₹ figure.'}
         </p>
