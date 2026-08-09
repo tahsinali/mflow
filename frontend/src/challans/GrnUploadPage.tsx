@@ -200,14 +200,16 @@ export default function GrnUploadPage() {
   }, [win, customFrom, customTo, now])
 
   // `scoped` = time + client + search filters (NOT the status chip) — drives the chip counts + funnel so
-  // both reflect the current window. Rows with no dispatch date fall outside any bounded window ('all' keeps them).
+  // both reflect the current window. Time anchor = the dispatch date, falling back to the PO's target/order
+  // date for a PO not yet dispatched — so EVERY row lands in a period (a recent order shows in This FY / 90d,
+  // and 'All' equals a window that spans all activity, instead of leaking the never-dispatched rows).
   const scoped = useMemo(() => {
     const needle = q.trim().toLowerCase()
     const { from, to } = range
     const inWin = (r: OverviewRow) => {
       if (win === 'all') return true
-      const t = r.dispatchedAt ? Date.parse(r.dispatchedAt) : null
-      if (t == null) return false
+      const t = Date.parse(r.dispatchedAt ?? r.dispatchTargetDate)
+      if (isNaN(t)) return false
       if (from != null && t < from) return false
       if (to != null && t > to) return false
       return true
@@ -337,7 +339,7 @@ export default function GrnUploadPage() {
 
         {/* Time window (dispatch date) */}
         <div className="flex items-center gap-2 flex-wrap mb-2">
-          <span className="text-[11px] uppercase tracking-wide text-gray-400">Dispatched</span>
+          <span className="text-[11px] uppercase tracking-wide text-gray-400" title="By dispatch date, or the PO's target date if not yet dispatched">Period</span>
           {winChips.map(w => (
             <button key={w.key} type="button" onClick={() => { setWin(w.key); setPage(1) }}
               className={`px-2.5 py-1 rounded-full text-xs border ${win === w.key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
