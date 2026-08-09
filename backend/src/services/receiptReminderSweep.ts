@@ -5,11 +5,9 @@ import RawMaterial from '../models/RawMaterial'
 import PackingMaterial from '../models/PackingMaterial'
 import Consumable from '../models/Consumable'
 import Organization from '../models/Organization'
-import { sendResendEmail } from './email'
+import { sendResendEmail, resolvePoRecipients } from './email'
 import { istStartOfToday } from './compliance'
-import {
-  DigestLine, escalationNote, escalationStatus, recipientsForAge, renderReminderDigest,
-} from './escalation'
+import { DigestLine, renderReminderDigest } from './escalation'
 
 // Daily reminder + escalation sweep for stock that was ACTIONED but whose follow-up step is outstanding.
 //
@@ -25,7 +23,10 @@ import {
 // (Uninspected quarantined grain lots are handled separately by services/grainInspectionSweep.ts — its
 // tiered flag+email escalation owns that concern, so this sweep deliberately does not duplicate it.)
 //
-// Each nudges the responsible party daily and escalates ops→plant via the shared escalation ladder.
+// RECIPIENTS: every one of these overdue items is mailed to the org's configured PO/GRN notification
+// distro (System Admin → poNotifyEmails) — the single recipient list for all PO/GRN mail. There is NO
+// per-owner or role-based escalation ladder: individuals are never nudged just for having recorded a
+// dispatch or holding a manager role. Everyone on the distro gets the same consolidated digest.
 
 const DAY = 24 * 60 * 60 * 1000
 const APP_URL = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')
@@ -147,30 +148,24 @@ export async function collectReminderItems(orgId: string, now: Date = new Date()
 
 export interface ReminderDigest { to: string; subject: string; html: string; text: string; itemCount: number }
 
-// Group every item's recipients into one consolidated digest per email address. The responsible person sees
-// the escalation warning on each of their lines; a manager sees a "escalated to you" line for items that
-// have reached their tier.
+// Build one consolidated digest of every overdue item and address it to the org's configured PO/GRN
+// notification distro (poNotifyEmails). Every recipient gets the same digest — no per-owner routing,
+// no escalation ladder. Empty when there are no items or the distro is unset.
 export async function buildReminderDigests(
   orgId: string, orgName: string, items: ReminderItem[], _now: Date = new Date(),
 ): Promise<ReminderDigest[]> {
-  const byEmail = new Map<string, DigestLine[]>()
-  for (const it of items) {
-    const recipients = await recipientsForAge(orgId, it.ageDays, it.responsibleUids, it.responsibleRoles)
-    const ownerNote = escalationNote(escalationStatus(it.ageDays))
-    for (const r of recipients) {
-      const line: DigestLine = {
-        title: it.title,
-        sourceLabel: it.sourceLabel,
-        ageDays: it.ageDays,
-        note: r.responsible ? ownerNote : `Escalated to you · ${it.ageDays} day${it.ageDays === 1 ? '' : 's'} overdue`,
-      }
-      if (!byEmail.has(r.email)) byEmail.set(r.email, [])
-      byEmail.get(r.email)!.push(line)
-    }
-  }
-  return [...byEmail].map(([to, lines]) => ({
-    to, itemCount: lines.length, ...renderReminderDigest(orgName, lines, APP_URL()),
+  if (!items.length) return []
+  const org = await Organization.findOne({ slug: orgId }).select('settings.poNotifyEmails').lean() as any
+  const recipients = resolvePoRecipients(org?.settings)
+  if (!recipients.length) return []
+  const lines: DigestLine[] = items.map(it => ({
+    title: it.title,
+    sourceLabel: it.sourceLabel,
+    ageDays: it.ageDays,
+    note: `${it.ageDays} day${it.ageDays === 1 ? '' : 's'} overdue`,
   }))
+  const rendered = renderReminderDigest(orgName, lines, APP_URL())
+  return recipients.map(to => ({ to, itemCount: lines.length, ...rendered }))
 }
 
 export interface ReminderSweepResult { orgId: string; items: number; digests: number; sent: number }

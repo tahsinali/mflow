@@ -111,41 +111,38 @@ describe('collectReminderItems predicates', () => {
 
 // ── recipient routing + digest consolidation ────────────────────────────────────────────────────────
 describe('buildReminderDigests routing', () => {
-  it('routes owner+managers by age and gives each ONE consolidated digest', async () => {
-    const org = await makeOrg()
+  it('mails ONE consolidated digest to each configured poNotifyEmails address — no role/owner expansion', async () => {
+    const org = await makeOrg(undefined, { settings: { poNotifyEmails: ['Distro@x.test', 'owner@x.test'] } })
+    // Users holding purchasing roles / being the dispatch owner must NOT be pulled in.
     await User.create({ orgId: org, firebaseUid: 'inv1', email: 'inv@x.test', displayName: 'Inv', roles: ['inventory_manager'] })
     await User.create({ orgId: org, firebaseUid: 'ops1', email: 'ops@x.test', displayName: 'Ops', roles: ['ops_manager'] })
-    await User.create({ orgId: org, firebaseUid: 'pm1', email: 'pm@x.test', displayName: 'PM', roles: ['plant_manager'] })
 
-    // One PO at 4 days (owner=inventory role; ops escalated; plant NOT yet).
-    const items = [{
-      source: 'po_unreceived' as const, refId: 'x', title: 'Grain PO P-1 · v · not received',
-      sourceLabel: 'Purchase orders awaiting receipt', ageDays: 4, responsibleUids: [], responsibleRoles: ['inventory_manager'],
-    }]
+    const items = [
+      { source: 'po_unreceived' as const, refId: 'x', title: 'Grain PO P-1 · not received',
+        sourceLabel: 'Purchase orders awaiting receipt', ageDays: 4, responsibleUids: [], responsibleRoles: ['inventory_manager'] },
+      { source: 'po_no_grn' as const, refId: 'c', title: 'PO PO-9 to Client · GRN not uploaded',
+        sourceLabel: 'Shipped POs awaiting delivery proof (GRN)', ageDays: 6, responsibleUids: ['some-dispatcher'], responsibleRoles: [] },
+    ]
     const digests = await buildReminderDigests(org, 'Acme', items, NOW)
-    const to = digests.map(d => d.to).sort()
-    expect(to).toEqual(['inv@x.test', 'ops@x.test'])   // plant not yet in scope at day 4
-    const inv = digests.find(d => d.to === 'inv@x.test')!
-    expect(inv.text).toContain('Escalated to operations manager.')  // owner sees escalation warning
-    const ops = digests.find(d => d.to === 'ops@x.test')!
-    expect(ops.text).toContain('Escalated to you · 4 days overdue')
-    expect(inv.itemCount).toBe(1)
+    // Only the configured distro (deduped + lowercased); role/owner users excluded.
+    expect(digests.map(d => d.to).sort()).toEqual(['distro@x.test', 'owner@x.test'])
+    // Each recipient gets the SAME consolidated digest of BOTH overdue items.
+    for (const d of digests) {
+      expect(d.itemCount).toBe(2)
+      expect(d.text).toContain('P-1')
+      expect(d.text).toContain('PO-9')
+      expect(d.text).toContain('6 days overdue')
+    }
   })
 
-  it('a person who is both owner and manager gets one line, framed as responsible', async () => {
-    const org = await makeOrg()
-    // Whoever dispatched the shipment is ALSO the plant manager.
-    await User.create({ orgId: org, firebaseUid: 'boss', email: 'boss@x.test', displayName: 'Boss', roles: ['plant_manager'] })
+  it('mails nothing when the distro is empty, even with overdue items', async () => {
+    const org = await makeOrg(undefined, { settings: { poNotifyEmails: [] } })
+    await User.create({ orgId: org, firebaseUid: 'ops1', email: 'ops@x.test', displayName: 'Ops', roles: ['ops_manager'] })
     const items = [{
       source: 'po_no_grn' as const, refId: 'c', title: 'PO PO-9 to Client · GRN not uploaded',
-      sourceLabel: 'Shipped POs awaiting delivery proof (GRN)', ageDays: 6, responsibleUids: ['boss'], responsibleRoles: [],
+      sourceLabel: 'Shipped POs awaiting delivery proof (GRN)', ageDays: 6, responsibleUids: ['x'], responsibleRoles: [],
     }]
-    const digests = await buildReminderDigests(org, 'Acme', items, NOW)
-    expect(digests.length).toBe(1)
-    expect(digests[0].to).toBe('boss@x.test')
-    expect(digests[0].itemCount).toBe(1)   // not double-counted despite qualifying twice
-    // Framed as owner (escalation note), not as "escalated to you".
-    expect(digests[0].text).toContain('Escalated to operations manager and plant manager.')
+    expect(await buildReminderDigests(org, 'Acme', items, NOW)).toEqual([])
   })
 })
 
