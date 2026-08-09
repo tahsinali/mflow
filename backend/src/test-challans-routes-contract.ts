@@ -4,6 +4,7 @@ import { connectDB } from './db'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
 import PoDraft from './models/PoDraft'
+import PoCloseout from './models/PoCloseout'
 import ProductionJob from './models/ProductionJob'
 import { anon, as, expectDenied, makeChallan, makeJob } from './test/http'
 
@@ -128,15 +129,25 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-ov' }
     await Promise.all([
       PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }),
-      ProductionJob.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG }),
+      ProductionJob.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }),
     ])
-    // Two dispatched member POs off one run: PO-MISS (no GRN) and PO-DISC (GRN with a discrepancy).
-    await PoDraft.create({ orgId: ORG, poNumber: 'PO-MISS + PO-DISC', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+    // Three dispatched member POs off one run: PO-MISS (no GRN), PO-DISC (GRN flagged discrepancy), and
+    // PO-ZERO (closed, GRN STORED as 'reconciled' but acknowledging ₹0 — the "reconciled but red variance" bug).
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-MISS + PO-DISC + PO-ZERO', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
       dispatchTargetDate: new Date('2026-07-04'),
       sourcePos: [
         { poNumber: 'PO-MISS', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
         { poNumber: 'PO-DISC', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
+        { poNumber: 'PO-ZERO', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
       ] })
+    // PO-ZERO: closed snapshot with receivedValue 0 despite a dispatched value; its GRN stored 'reconciled'.
+    await PoCloseout.create({ orgId: ORG, poNumber: 'PO-ZERO', clientGstin: 'G1', clientName: 'Acme', closeReason: 'all_dispatched',
+      closedAt: new Date('2026-07-04'), orderedUnits: 100, orderedValue: 10500, dispatchedUnits: 100, dispatchedValue: 10500,
+      receivedValue: 0, dispatchGap: 0, reconGap: 0, mlotTotal: 0, challanIds: [] })
+    await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-ZERO', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'ovz', parsedLines: [{ clientSku: 'S1', receivedQty: 100, damagedQty: null, rejectedQty: null }] }],
+      reconciliation: { lines: [], totalInvoiced: 0, totalReceivedValue: 0, totalValueVariance: 0, hasDiscrepancy: false },
+      status: 'reconciled' })
     const jMiss = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-04'), createdBy: 'seed',
       poNumber: 'PO-MISS', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-MISS', clientGstin: 'G1', units: 100 }] })
     const jDisc = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-04'), createdBy: 'seed',
@@ -166,8 +177,13 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-DISC'].damagedUnits).toBe(4)
     expect(byPo['PO-DISC'].rejectedUnits).toBe(6)
     expect(byPo['PO-MISS'].receivedUnits).toBe(0)       // no GRN → no quality data
+    // The bug fix: a GRN stored 'reconciled' but acknowledging ₹0 against a dispatched value is a
+    // discrepancy, not reconciled — the badge is derived from the numbers, never the stale stored flag.
+    expect(byPo['PO-ZERO'].grnStatus).toBe('discrepancy')
+    expect(byPo['PO-ZERO'].receivedValue).toBe(0)
+    expect(byPo['PO-ZERO'].variance).toBe(10500)
     expect(res.body.counts.missing).toBeGreaterThanOrEqual(1)
-    expect(res.body.counts.discrepancy).toBeGreaterThanOrEqual(1)
+    expect(res.body.counts.discrepancy).toBeGreaterThanOrEqual(2)
   })
 })
 

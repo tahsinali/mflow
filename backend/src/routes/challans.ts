@@ -268,8 +268,18 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
   const rows = history.map(h => {
     const rec = byPo.get(key(h.poNumber, h.clientGstin))
+    // Value not yet acknowledged by a GRN: dispatched − received (received 0/null when no GRN value tied out).
+    const variance = Math.round(h.dispatchedValue - (h.receivedValue ?? 0))
+    // Status is derived so the badge can NEVER contradict the columns beside it. A GRN's stored recon can
+    // read "reconciled" while acknowledging ₹0 (e.g. it reconciled before the dispatch was priced, so it
+    // tied 0-against-0) — that must show as a discrepancy, not reconciled. So: no GrnReceipt at all →
+    // missing; a GRN whose recon engine flagged a per-SKU gap OR whose received value materially misses
+    // dispatched (>₹1, absorbing rounding) → discrepancy; otherwise reconciled. The >₹1 test only bites
+    // once a GRN exists, so open POs still mid-shipment (no GRN) stay 'missing', never false-discrepancy.
     const grnStatus: 'missing' | 'discrepancy' | 'reconciled' =
-      !h.grnUploaded ? 'missing' : (rec?.status === 'discrepancy' ? 'discrepancy' : 'reconciled')
+      !rec ? 'missing'
+        : (rec.status === 'discrepancy' || Math.abs(variance) > 1) ? 'discrepancy'
+        : 'reconciled'
     // Roll up the GRN's parsed lines into accepted / damaged / rejected UNIT totals (0 for a missing GRN).
     // These are the quality columns — receivedQty is accepted good units; damaged + rejected are separate.
     let receivedUnits = 0, damagedUnits = 0, rejectedUnits = 0
@@ -283,9 +293,7 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
       poStatus: h.status, closeReason: h.closeReason,
       dispatchedValue: h.dispatchedValue,
       receivedValue: h.receivedValue,                                  // null when no GRN
-      // Unacknowledged value: for a missing GRN the whole dispatched amount is at risk; for a received
-      // one it's the dispatched−received gap (≈0 when reconciled, the shortfall when discrepant).
-      variance: Math.round(h.dispatchedValue - (h.receivedValue ?? 0)),
+      variance,
       grnStatus,
       grnReceiptId: rec ? String(rec._id) : null,
       grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
