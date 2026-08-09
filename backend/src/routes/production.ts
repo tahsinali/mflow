@@ -1,7 +1,10 @@
 import { Router } from 'express'
 import mongoose from 'mongoose'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { recordProductionRun, openGrainLotsForVariety, type GrainConditionInput } from '../services/production'
+import {
+  recordProductionRun, openGrainLotsForVariety, correctProductionRun,
+  CorrectionCollisionError, type GrainConditionInput,
+} from '../services/production'
 import { FLOOR_READ_ROLES } from './rawMaterials'
 
 // Plan-driven milling (Task 6): siever records a production run — grain in, flour + choker out —
@@ -21,6 +24,10 @@ const ERROR_STATUS: Record<string, number> = {
   variety_mismatch: 400,
   invalid_grain_used: 400,
   grain_insufficient: 409,
+  not_found: 404,
+  already_corrected: 409,
+  invalid_flour_kg: 400,
+  invalid_choker_kg: 400,
 }
 
 function validateGrainCondition(raw: unknown): GrainConditionInput | undefined {
@@ -78,6 +85,40 @@ router.post('/runs', requireAuth, async (req, res) => {
     const status = ERROR_STATUS[code]
     if (!status) console.error('[production run]', err)
     res.status(status ?? 400).json({ error: status ? code : 'production_run_failed' })
+  }
+})
+
+function validateCorrection(body: unknown) {
+  const b = (body ?? {}) as Record<string, unknown>
+  const grainUsedKg = Number(b.grainUsedKg)
+  const flourKg = Number(b.flourKg)
+  const chokerKg = b.chokerKg === undefined || b.chokerKg === '' ? 0 : Number(b.chokerKg)
+  if (!Number.isFinite(grainUsedKg) || grainUsedKg <= 0) return null
+  if (!Number.isFinite(flourKg) || flourKg <= 0) return null
+  if (!Number.isFinite(chokerKg) || chokerKg < 0) return null
+  return { grainUsedKg, flourKg, chokerKg }
+}
+
+// Correction path (spec §5.5): reverses a mis-entered run and posts a corrected SubLot in its place.
+// Role-gated to siever (same as the original entry — corrections are made by the same floor role that
+// records runs). Collision (`correction_collision`) carries the drawnKg/requested detail the service
+// computed so the UI can show the operator exactly why it was refused.
+router.post('/runs/:id/correct', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  const fields = validateCorrection(req.body)
+  if (!fields) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const corrected = await correctProductionRun(res.locals.orgId, res.locals.uid, String(req.params.id), fields)
+    res.json(corrected)
+  } catch (err) {
+    if (err instanceof CorrectionCollisionError) {
+      return res.status(409).json({ error: 'correction_collision', drawnKg: err.drawnKg, requested: err.requested })
+    }
+    const code = err instanceof Error ? err.message : ''
+    const status = ERROR_STATUS[code]
+    if (!status) console.error('[production correct]', err)
+    res.status(status ?? 400).json({ error: status ? code : 'production_correct_failed' })
   }
 })
 

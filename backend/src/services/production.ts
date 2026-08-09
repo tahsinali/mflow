@@ -5,6 +5,7 @@ import ProductConfig from '../models/ProductConfig'
 import SubLot from '../models/SubLot'
 import { notExpiredMatch, isExpired, computeExpiry } from './expiry'
 import { lotRemaining } from './rawConsumption'
+import { subLotRemainingKg } from './intermediateConsumption'
 
 // Plan-driven milling (Task 6): a siever records a production RUN — grain in, flour + choker out —
 // against the manager's daily plan, with no ProductionJob in the loop. This creates a job-less,
@@ -146,4 +147,120 @@ export async function recordProductionRun(orgId: string, uid: string, input: Rec
   }
 
   return subLot
+}
+
+export interface CorrectedRunInput {
+  grainUsedKg: number
+  flourKg: number
+  chokerKg: number
+}
+
+// Thrown when a correction would retroactively shrink a run's flour below what packing has already
+// drawn from it downstream. Carries the numbers the route surfaces back to the caller (409 body);
+// message stays the opaque code so the existing `err.message`-keyed status-mapping idiom still works.
+export class CorrectionCollisionError extends Error {
+  constructor(public drawnKg: number, public requested: number) {
+    super('correction_collision')
+  }
+}
+
+// Correction path (spec §5.5): a siever's earlier run entry was wrong, but the SubLot it produced is
+// append-only (Task 1/2 — reversed lots are excluded from all pool math, never mutated in place).
+// Correcting means: reverse the original (stamp it, refund the grain it drew) and post a fresh SubLot
+// carrying the corrected numbers, linked back via `correctionOf`. Refused outright if packing has
+// already drawn more flour from the original than the correction would leave behind — shrinking the
+// lot out from under an already-committed downstream draw would retroactively make that draw exceed
+// its source, so the whole correction is refused (nothing written) rather than left inconsistent.
+export async function correctProductionRun(
+  orgId: string, uid: string, subLotId: string, corrected: CorrectedRunInput,
+) {
+  const original = await SubLot.findOne({ _id: subLotId, orgId })
+  if (!original) throw new Error('not_found')
+  if (original.get('reversedAt')) throw new Error('already_corrected')
+
+  if (!(corrected.grainUsedKg > 0)) throw new Error('invalid_grain_used')
+  if (!(corrected.flourKg > 0)) throw new Error('invalid_flour_kg')
+  if (!(corrected.chokerKg >= 0)) throw new Error('invalid_choker_kg')
+
+  const grainLot = await GrainLot.findOne({ _id: original.get('grainLotId'), orgId })
+  if (!grainLot) throw new Error('grain_lot_not_found')
+
+  // Collision check FIRST, before any write: drawnKg = what the original produced minus what's still
+  // traceably remaining against it (subLotRemainingKg — the same ledger-derived accounting the fill
+  // draw itself uses). If the correction's new flourKg can't cover what's already been drawn, refuse.
+  const producedKg = Number(original.get('kg')) || 0
+  const remainingKg = await subLotRemainingKg(orgId, String(original._id), producedKg)
+  const drawnKg = producedKg - remainingKg
+  if (corrected.flourKg < drawnKg) throw new CorrectionCollisionError(drawnKg, corrected.flourKg)
+
+  const rawMaterialId = String(grainLot.get('rawMaterialId'))
+  const lotId = String(grainLot.get('lotId'))
+  const now = new Date()
+
+  // Write order (no cross-collection transaction available in this repo — see recordProductionRun's
+  // own note above): (1) atomically CLAIM the original via a conditional update — this is both the
+  // idempotency guard against a concurrent second correction (the loser sees claimed===null and bails
+  // before touching the ledger or creating a duplicate corrected lot) and the first mutation, matching
+  // reverseReceipt's claim-then-unwind pattern. (2) refund its grain draw. (3) create the corrected
+  // SubLot. (4) draw the corrected grain. If a later step throws, the original is left reversed with no
+  // (or a partial) successor — a visible orphan (a reversed lot with nothing chained to it, or a chained
+  // lot missing its grain draw) that's easy to spot and backfill by hand, never a silent stock hole: at
+  // every step either both sides of a movement have landed or neither has, save for this reversed-but-
+  // unlinked window, which is by construction the state a genuinely failed correction attempt is in.
+  const claimed = await SubLot.findOneAndUpdate(
+    { _id: original._id, orgId, reversedAt: { $exists: false } },
+    { $set: { reversedAt: now, reversedBy: uid } },
+    { new: true },
+  )
+  if (!claimed) throw new Error('already_corrected') // concurrent correction won the race
+
+  await RawMaterialLedger.create({
+    orgId, rawMaterialId, lotId,
+    delta: Number(claimed.get('grainUsedKg')) || 0,
+    reason: 'receipt_reversal',
+    createdBy: uid,
+  })
+
+  const variety = claimed.get('variety') as string
+  const cfg = await ProductConfig.findOne({ orgId, productKey: variety }).select('shelfLifeDays').lean()
+  const expiresAt = computeExpiry({ from: now, shelfLifeDays: (cfg as { shelfLifeDays?: number } | null)?.shelfLifeDays })
+  const index = (await SubLot.countDocuments({ orgId, jobId: { $exists: false } })) + 1
+
+  const correctedLot = await SubLot.create({
+    orgId,
+    index,
+    variety,
+    grainLotId: claimed.get('grainLotId'),
+    grainUsedKg: corrected.grainUsedKg,
+    kg: corrected.flourKg,
+    chokerKg: corrected.chokerKg,
+    quality: claimed.get('quality'),
+    plannedForDay: claimed.get('plannedForDay'),
+    qcPassed: claimed.get('qcPassed'),
+    status: claimed.get('status'),
+    expiresAt,
+    correctionOf: claimed._id,
+    createdBy: uid,
+  })
+
+  await RawMaterialLedger.create({
+    orgId, rawMaterialId, lotId,
+    delta: -corrected.grainUsedKg,
+    reason: 'consumption',
+    createdBy: uid,
+  })
+
+  // Re-evaluate the lot's status now both sides of the swap have posted: it may newly cross into
+  // exhausted (the correction drew more grain than the original did), or newly come back under
+  // capacity (the correction drew less) and deserve reopening — either direction is a legitimate
+  // outcome of a genuine two-sided reversal+redraw against the same lot, unlike the one-way
+  // consumption paths elsewhere that only ever flip open→exhausted.
+  const remainingAfter = await grainRemainingKg(orgId, lotId)
+  if (remainingAfter <= 0) {
+    await GrainLot.findOneAndUpdate({ orgId, lotId, status: 'open' }, { $set: { status: 'exhausted' } })
+  } else {
+    await GrainLot.findOneAndUpdate({ orgId, lotId, status: 'exhausted' }, { $set: { status: 'open' } })
+  }
+
+  return correctedLot
 }

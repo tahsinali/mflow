@@ -1,0 +1,185 @@
+import { test, expect, beforeEach } from 'vitest'
+import mongoose from 'mongoose'
+import { connectDB } from './db'
+import RawMaterial from './models/RawMaterial'
+import GrainLot from './models/GrainLot'
+import RawMaterialLedger from './models/RawMaterialLedger'
+import SubLot from './models/SubLot'
+import SubLotLedger from './models/SubLotLedger'
+import ProductConfig from './models/ProductConfig'
+import { as } from './test/http'
+import { grainRemainingKg } from './services/production'
+
+// Task 8: correction path — reversal + corrected entry, with downstream-collision refusal.
+// Reuses the seeding idiom from test-production-run.ts (a real POST /production/runs against a real
+// grain lot) so the SubLot under correction is exactly what recordProductionRun would have produced.
+
+beforeEach(async () => { await connectDB() })
+
+let lotSeq = 0
+const materialCache = new Map<string, string>()
+async function rawMaterialFor(orgId: string, varietyKey: string) {
+  const key = `${orgId}:${varietyKey}`
+  const cached = materialCache.get(key)
+  if (cached) return cached
+  const rawMaterial = await RawMaterial.create({ orgId, name: varietyKey, varietyKey, category: 'grain', createdBy: 'qa' })
+  materialCache.set(key, String(rawMaterial._id))
+  return String(rawMaterial._id)
+}
+
+async function seedOpenGrainLot(orgId: string, varietyKey: string, qtyReceived: number) {
+  const rawMaterialId = await rawMaterialFor(orgId, varietyKey)
+  const lotId = `GRN-CORR-${lotSeq++}`
+  const grainLot = await GrainLot.create({ orgId, rawMaterialId, lotId, qtyReceived, status: 'open', receivedBy: 'qa' })
+  await RawMaterialLedger.create({ orgId, rawMaterialId, lotId, delta: qtyReceived, reason: 'receipt', createdBy: 'qa' })
+  return grainLot
+}
+
+const siever = (orgId: string) => as({ roles: ['siever'], orgId })
+
+// Seeds a production run exactly as a siever would record it: an open grain lot with headroom, then a
+// real POST /production/runs against it. Returns the created SubLot doc.
+async function seedProductionLot(
+  orgId: string, variety: string, opts: { flourKg: number; grainUsedKg: number; chokerKg?: number },
+) {
+  const grainLot = await seedOpenGrainLot(orgId, variety, opts.grainUsedKg + 1000) // headroom, not the point of this test
+  const res = await siever(orgId).post('/api/production/runs').send({
+    variety, grainLotId: String(grainLot._id),
+    grainUsedKg: opts.grainUsedKg, flourKg: opts.flourKg, chokerKg: opts.chokerKg ?? 0,
+    plannedForDay: '2026-08-09',
+  })
+  if (res.status !== 200) throw new Error(`seedProductionLot: run failed ${res.status} ${JSON.stringify(res.body)}`)
+  const lot = await SubLot.findById(res.body._id)
+  if (!lot) throw new Error('seedProductionLot: lot not found after create')
+  return lot
+}
+
+// Simulates a downstream pack draw against a produced lot, the same way drawIntermediateFefo records
+// one (SubLotLedger, reason 'fill_consumption') — without needing a full consuming ProductionJob, since
+// this test only cares about the drawn-kg accounting subLotRemainingKg reads.
+async function drawFromLot(orgId: string, subLotId: mongoose.Types.ObjectId | string, kg: number) {
+  const lot = await SubLot.findById(subLotId).select('variety').lean()
+  await SubLotLedger.create({
+    orgId, subLotId, producingJobId: new mongoose.Types.ObjectId(), consumingJobId: new mongoose.Types.ObjectId(),
+    variety: lot?.variety ?? 'sharbati', kg, reason: 'fill_consumption', createdBy: 'qa',
+  })
+}
+
+test('POST /production/runs/:id/correct succeeds when nothing has been drawn', async () => {
+  const orgId = 'test-correct-org1'
+  const lot = await seedProductionLot(orgId, 'sharbati', { flourKg: 800, grainUsedKg: 915 })
+
+  const res = await siever(orgId).post(`/api/production/runs/${lot._id}/correct`)
+    .send({ flourKg: 80, grainUsedKg: 92, chokerKg: 12 })
+  expect(res.status).toBe(200)
+
+  const orig = await SubLot.findById(lot._id).lean()
+  expect(orig?.reversedAt).toBeTruthy()
+  expect(orig?.reversedBy).toBe('u-siever')
+
+  const corrected = await SubLot.findOne({ orgId, correctionOf: lot._id }).lean()
+  expect(corrected).toBeTruthy()
+  expect(corrected?.kg).toBe(80)
+  expect(corrected?.grainUsedKg).toBe(92)
+  expect(corrected?.chokerKg).toBe(12)
+  expect(corrected?.variety).toBe('sharbati')
+  expect(String(corrected?.grainLotId)).toBe(String(orig?.grainLotId))
+  expect(corrected?.plannedForDay).toBe(orig?.plannedForDay)
+  // No ProductConfig.shelfLifeDays seeded for this variety in the test, so computeExpiry legitimately
+  // returns undefined here (same as recordProductionRun's own behavior) — what matters is the call was
+  // made freshly rather than copied from the original, which the ProductConfig lookup below confirms.
+
+  // Grain ledger: received 1915 (915 + 1000 headroom), -915 (original run), +915 (reversal),
+  // -92 (corrected draw) ⇒ net remaining = 1915 - 92 = 1823 (the original draw fully cancels out).
+  const grainLotId = orig?.grainLotId
+  const grainLot = await GrainLot.findById(grainLotId).lean()
+  const remaining = await grainRemainingKg(orgId, grainLot?.lotId as string)
+  expect(remaining).toBe(915 + 1000 - 92)
+
+  const reversalRow = await RawMaterialLedger.findOne({ orgId, lotId: grainLot?.lotId, reason: 'receipt_reversal' }).lean()
+  expect(reversalRow?.delta).toBe(915)
+  const rows = await RawMaterialLedger.find({ orgId, lotId: grainLot?.lotId }).lean()
+  expect(rows.filter(r => r.reason === 'consumption').length).toBe(2) // original run + corrected draw
+})
+
+test('POST /production/runs/:id/correct computes a FRESH expiresAt for the corrected lot', async () => {
+  const orgId = 'test-correct-org1b'
+  await ProductConfig.create({ orgId, productKey: 'sharbati', shelfLifeDays: 30, updatedBy: 'qa' })
+  const lot = await seedProductionLot(orgId, 'sharbati', { flourKg: 800, grainUsedKg: 915 })
+  const orig = await SubLot.findById(lot._id).lean()
+
+  await new Promise(r => setTimeout(r, 5)) // ensure a distinguishable "now" from the original's createdAt
+  const res = await siever(orgId).post(`/api/production/runs/${lot._id}/correct`)
+    .send({ flourKg: 80, grainUsedKg: 92, chokerKg: 12 })
+  expect(res.status).toBe(200)
+
+  const corrected = await SubLot.findOne({ orgId, correctionOf: lot._id }).lean()
+  expect(corrected?.expiresAt).toBeTruthy()
+  expect(new Date(corrected!.expiresAt as Date).getTime())
+    .toBeGreaterThan(new Date(orig!.expiresAt as Date).getTime())
+})
+
+test('POST /production/runs/:id/correct refuses a collision with an already-drawn amount, mutating nothing', async () => {
+  const orgId = 'test-correct-org2'
+  const lot = await seedProductionLot(orgId, 'sharbati', { flourKg: 800, grainUsedKg: 915 })
+  await drawFromLot(orgId, lot._id, 500) // packing already drew 500 kg downstream
+
+  const ledgerBefore = await RawMaterialLedger.find({ orgId }).lean()
+  const subLotCountBefore = await SubLot.countDocuments({ orgId })
+
+  const res = await siever(orgId).post(`/api/production/runs/${lot._id}/correct`)
+    .send({ flourKg: 80, grainUsedKg: 92, chokerKg: 12 })
+  expect(res.status).toBe(409)
+  expect(res.body.error).toBe('correction_collision')
+  expect(res.body.drawnKg).toBe(500)
+  expect(res.body.requested).toBe(80)
+
+  const orig = await SubLot.findById(lot._id).lean()
+  expect(orig?.reversedAt).toBeFalsy()
+  expect(orig?.reversedBy).toBeFalsy()
+
+  const ledgerAfter = await RawMaterialLedger.find({ orgId }).lean()
+  expect(ledgerAfter.length).toBe(ledgerBefore.length)
+  expect(ledgerAfter.map(r => r.delta).reduce((a, b) => a + b, 0))
+    .toBe(ledgerBefore.map(r => r.delta).reduce((a, b) => a + b, 0))
+
+  const subLotCountAfter = await SubLot.countDocuments({ orgId })
+  expect(subLotCountAfter).toBe(subLotCountBefore) // no corrected lot created
+
+  const correctedExists = await SubLot.exists({ orgId, correctionOf: lot._id })
+  expect(correctedExists).toBeFalsy()
+})
+
+test('POST /production/runs/:id/correct refuses correcting an already-corrected run (409, idempotent)', async () => {
+  const orgId = 'test-correct-org3'
+  const lot = await seedProductionLot(orgId, 'sharbati', { flourKg: 800, grainUsedKg: 915 })
+  const first = await siever(orgId).post(`/api/production/runs/${lot._id}/correct`)
+    .send({ flourKg: 80, grainUsedKg: 92, chokerKg: 12 })
+  expect(first.status).toBe(200)
+
+  const second = await siever(orgId).post(`/api/production/runs/${lot._id}/correct`)
+    .send({ flourKg: 50, grainUsedKg: 60, chokerKg: 5 })
+  expect(second.status).toBe(409)
+  expect(second.body.error).toBe('already_corrected')
+
+  // Only one corrected successor exists — the second attempt created nothing.
+  const successors = await SubLot.find({ orgId, correctionOf: lot._id }).lean()
+  expect(successors.length).toBe(1)
+})
+
+test('POST /production/runs/:id/correct is role-gated to siever', async () => {
+  const orgId = 'test-correct-org4'
+  const lot = await seedProductionLot(orgId, 'sharbati', { flourKg: 800, grainUsedKg: 915 })
+  const res = await as({ roles: ['packer'], orgId }).post(`/api/production/runs/${lot._id}/correct`)
+    .send({ flourKg: 80, grainUsedKg: 92, chokerKg: 12 })
+  expect(res.status).toBe(403)
+})
+
+test('POST /production/runs/:id/correct 404s for an unknown/foreign lot', async () => {
+  const orgId = 'test-correct-org5'
+  const fakeId = new mongoose.Types.ObjectId()
+  const res = await siever(orgId).post(`/api/production/runs/${fakeId}/correct`)
+    .send({ flourKg: 80, grainUsedKg: 92, chokerKg: 12 })
+  expect(res.status).toBe(404)
+  expect(res.body.error).toBe('not_found')
+})
