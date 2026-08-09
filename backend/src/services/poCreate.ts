@@ -1,0 +1,82 @@
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import ProductionJob from '../models/ProductionJob'
+import { allocationsForSku } from './poRun'
+import { assignShortId } from './shortId'
+import { createTasksForJob } from './taskEngine'
+
+// The ONE place a PoDraft becomes production jobs. Extracted from POST /po/:id/create so BOTH the
+// manual review path AND the inbound-email auto-promotion go through identical logic — no parallel
+// job-spawn path to drift (the same reason inboundGrn reuses commitGrn). The caller owns loading the
+// draft and its status guard; this function is state-agnostic and just does the work + flips the draft
+// to `created` on success. It NEVER guesses: an unconfirmed (LLM-proposed) SKU or a missing dispatch
+// date is returned as a typed refusal, not silently created.
+
+export type CreateJobsResult =
+  | { ok: true; created: number; jobIds: any[] }
+  | { ok: false; reason: 'dispatch_date_required' }
+  | { ok: false; reason: 'no_lines' }
+  | { ok: false; reason: 'unconfirmed_skus'; skus: { clientSku: string; productLabel: string }[] }
+
+export async function createJobsFromDraft(orgId: string, draft: any, actorUid: string): Promise<CreateJobsResult> {
+  // The dispatch target date is what the whole job schedule is built backward from — refuse until set.
+  if (!draft.get('dispatchTargetDate')) return { ok: false, reason: 'dispatch_date_required' }
+
+  const lines = draft.get('lines') as any[]
+  if (!lines.length) return { ok: false, reason: 'no_lines' }   // an empty (e.g. manual) draft has nothing to build
+
+  // GATE: never build a job on an unconfirmed (LLM-proposed) SKU classification. An unknown SKU is
+  // auto-classified by Claude at ingestion and parked `status: pending`; without this block the
+  // guessed productionMode/grainVariety would flow straight into a live job. Require every line
+  // confirmed first (this is how the mis-classified Sharbati SH-32 got built before the gate existed).
+  const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
+  const maps = await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku status')
+  const statusBySku = new Map(maps.map(m => [m.get('clientSku') as string, m.get('status') as string]))
+  const unconfirmed = lines
+    .filter(l => statusBySku.get(l.clientSku) !== 'confirmed')
+    .map(l => ({ clientSku: l.clientSku, productLabel: l.productLabel ?? l.description ?? l.clientSku }))
+  if (unconfirmed.length) return { ok: false, reason: 'unconfirmed_skus', skus: unconfirmed }
+
+  // The run's member POs (plain objects) — used to stamp each job's per-PO sourceAllocations. Legacy
+  // single-PO drafts predate sourcePos, so fall back to the draft itself as the one source.
+  const sourcePos = (draft.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
+  const jobIds: any[] = []
+  for (const line of lines) {
+    const packG = Number(line.packSizeGrams) || 0
+    const qtyKg = (Number(line.qty) * packG) / 1000
+    const allocations = sourcePos.length
+      ? allocationsForSku(line.clientSku, sourcePos)
+      : [{ poNumber: draft.get('poNumber'), clientGstin: draft.get('clientGstin'), units: Number(line.qty) }]
+    const shortId = await assignShortId(orgId, line.grainVariety)
+    const job = await ProductionJob.create({
+      shortId,
+      orgId,
+      product: line.productLabel || line.description?.slice(0, 60) || line.clientSku,
+      productCategory: 'flour',
+      qty: qtyKg, unit: 'kg',
+      priority: draft.get('rush') ? 'urgent' : 'normal',
+      // Schedule backward from the user-entered dispatch target date.
+      deliveryDeadline: draft.get('dispatchTargetDate') as Date,
+      clientName: draft.get('clientName'),
+      poNumber: draft.get('poNumber'),
+      sourceAllocations: allocations,
+      clientSku: line.clientSku,
+      clientGstin: draft.get('clientGstin'),
+      unitSellPrice: line.unitPrice ?? undefined,
+      hsn: line.hsn ?? undefined,
+      gstRate: line.gstRate ?? undefined,
+      coo: 'India',
+      grainVariety: line.grainVariety,
+      packSizeGrams: packG, targetUnits: Number(line.qty), packForm: line.packForm,
+      productionMode: line.productionMode,
+      outsourced: line.productionMode === 'outsourced',
+      createdBy: actorUid,
+    })
+    await createTasksForJob(job._id.toString(), orgId, 'flour')
+    line.jobId = job._id
+    jobIds.push(job._id)
+  }
+  draft.set({ status: 'created', createdJobIds: jobIds })
+  draft.markModified('lines')
+  await draft.save()
+  return { ok: true, created: jobIds.length, jobIds }
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiDelete } from '../api/client'
+import { apiGet, apiDelete, apiPost } from '../api/client'
 import { ChartCard } from './poCharts'
 
 interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null; packSizeGrams?: number | null }
@@ -16,6 +16,7 @@ const STATUS_OPTS: { v: StatusGroup; label: string }[] = [
   { v: 'completed', label: 'Completed' }, { v: 'all', label: 'All' },
 ]
 const STATUS_CLS: Record<string, string> = {
+  buffering: 'bg-indigo-100 text-indigo-700',
   review: 'bg-blue-100 text-blue-700', created: 'bg-green-100 text-green-700',
   expired: 'bg-red-100 text-red-700', completed: 'bg-gray-200 text-gray-600',
 }
@@ -48,6 +49,13 @@ export default function PoListPage() {
   const [loading, setLoading] = useState(false)
 
   useEffect(() => { apiGet<string[]>('/po/clients').then(setClients).catch(() => {}) }, [])
+
+  // Manual entry — the catchall when there's no PDF (or the parser couldn't read one). Creates an empty
+  // draft and drops the manager straight into the editable table.
+  const createManual = async () => {
+    try { const d = await apiPost<{ _id: string }>('/po/manual', {}); nav(`/po/review/${d._id}`) }
+    catch { setErr("Couldn't create a manual Sales Order — check the backend connection.") }
+  }
 
   const load = useCallback(() => {
     const qs = new URLSearchParams({ status })
@@ -110,7 +118,10 @@ export default function PoListPage() {
     <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">Sales Orders</h1>
-        <button onClick={() => nav('/po')} className="text-sm text-blue-600">+ Add Sales Order</button>
+        <div className="flex items-center gap-3">
+          <button onClick={createManual} className="text-sm text-gray-600">+ New (manual)</button>
+          <button onClick={() => nav('/po')} className="text-sm text-blue-600">+ Upload PDF</button>
+        </div>
       </div>
 
       {/* Filters */}

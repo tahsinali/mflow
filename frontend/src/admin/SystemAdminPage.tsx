@@ -73,6 +73,10 @@ export default function SystemAdminPage() {
   const [newInboundSender, setNewInboundSender] = useState('')
   const [savingInbound, setSavingInbound] = useState(false)
   const [inboundErr, setInboundErr] = useState<string | null>(null)
+  const [inboundPo, setInboundPo] = useState<{ enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes: number }>({ enabled: false, address: '', allowedSenders: [], bufferMinutes: 60 })
+  const [newInboundPoSender, setNewInboundPoSender] = useState('')
+  const [savingInboundPo, setSavingInboundPo] = useState(false)
+  const [inboundPoErr, setInboundPoErr] = useState<string | null>(null)
   const [att, setAtt] = useState<Attendance>(ATT_DEFAULTS)
   const [savingAtt, setSavingAtt] = useState(false)
   const [attErr, setAttErr] = useState<string | null>(null)
@@ -82,7 +86,7 @@ export default function SystemAdminPage() {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; inboundPo?: { enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes?: number }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -92,6 +96,7 @@ export default function SystemAdminPage() {
     setIncomeCategories(sc.incomeCategories ?? [])
     setBankAccounts(sc.bankAccounts ?? [])
     setInboundGrn({ enabled: sc.inboundGrn?.enabled ?? false, address: sc.inboundGrn?.address ?? '', allowedSenders: sc.inboundGrn?.allowedSenders ?? [], xlsxSenders: sc.inboundGrn?.xlsxSenders ?? [] })
+    setInboundPo({ enabled: sc.inboundPo?.enabled ?? false, address: sc.inboundPo?.address ?? '', allowedSenders: sc.inboundPo?.allowedSenders ?? [], bufferMinutes: sc.inboundPo?.bufferMinutes ?? 60 })
     setAtt({ ...ATT_DEFAULTS, ...(sc.attendance ?? {}) })
     setDefaults({ receivable: sc.defaultReceivableTermsDays ?? 0, payable: sc.defaultPayableTermsDays ?? 0 })
     setCartons((await apiGet<{ items: Carton[] }>('/carton-config')).items)
@@ -189,6 +194,22 @@ export default function SystemAdminPage() {
     if (inboundGrn.allowedSenders.includes(v)) { setNewInboundSender(''); return }
     setNewInboundSender('')
     saveInboundGrn({ ...inboundGrn, allowedSenders: [...inboundGrn.allowedSenders, v] })
+  }
+
+  // Inbound PO by email — mirrors inbound GRN. The allowlist is the FORWARDING mailbox (you forward the
+  // client PO); the client's identity is read from the parsed PDF. bufferMinutes is the grouping window.
+  const saveInboundPo = async (next: { enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes: number }) => {
+    setSavingInboundPo(true); setInboundPoErr(null)
+    try { await apiPatch('/admin/scheduling-config', { inboundPo: next }); setInboundPo(next) }
+    catch { setInboundPoErr("Couldn't save — check the address, senders, and window."); await load() }
+    finally { setSavingInboundPo(false) }
+  }
+  const addInboundPoSender = () => {
+    const v = newInboundPoSender.trim().toLowerCase()
+    if (!SENDER_RE.test(v)) { setInboundPoErr('Enter a full email (jo@acme.com) or a domain (@acme.com).'); return }
+    if (inboundPo.allowedSenders.includes(v)) { setNewInboundPoSender(''); return }
+    setNewInboundPoSender('')
+    saveInboundPo({ ...inboundPo, allowedSenders: [...inboundPo.allowedSenders, v] })
   }
 
   // Geo-fenced attendance. Saved as one block behind an explicit button rather than per-field
@@ -635,6 +656,51 @@ export default function SystemAdminPage() {
             className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
         </div>
         {inboundErr && <p className="text-xs text-red-600 mt-2">{inboundErr}</p>}
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="font-semibold">Inbound PO by email</p>
+        <p className="text-xs text-gray-600 mt-1 mb-3">Forward a client PO (PDF) to a dedicated address and MFlow parses it into an editable draft. POs from the same client for the same delivery day are grouped into one run and held for the grouping window below, then jobs are created automatically — <b>only</b> once every SKU is confirmed and a delivery date is known. Anything it can't do automatically is emailed to your PO-notification recipients with how to unblock. Because you <b>forward</b> the PO, the allowed sender is your forwarding mailbox. The receiving domain + webhook must be set up in Resend.</p>
+
+        <label className="flex items-center gap-2 text-sm mb-3">
+          <input type="checkbox" checked={inboundPo.enabled}
+            disabled={savingInboundPo || !EMAIL_RE.test(inboundPo.address)}
+            onChange={e => saveInboundPo({ ...inboundPo, enabled: e.target.checked })} />
+          <span>Enabled{!EMAIL_RE.test(inboundPo.address) && <span className="text-gray-400"> — set a receiving address first</span>}</span>
+        </label>
+
+        <label className="block text-xs text-gray-600 mb-1">Receiving address</label>
+        <input type="email" placeholder="po@in.millstory.in" value={inboundPo.address}
+          onChange={e => setInboundPo({ ...inboundPo, address: e.target.value })}
+          onBlur={() => { const a = inboundPo.address.trim().toLowerCase(); if (a === '' || EMAIL_RE.test(a)) saveInboundPo({ ...inboundPo, address: a }) }}
+          className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm mb-3" />
+
+        <label className="block text-xs text-gray-600 mb-1">Grouping window (minutes) <span className="text-gray-400">— how long to wait for more POs from the same client/day before creating jobs (5–1440).</span></label>
+        <input type="number" min={5} max={1440} placeholder="60" value={inboundPo.bufferMinutes}
+          onChange={e => setInboundPo({ ...inboundPo, bufferMinutes: Number(e.target.value) })}
+          onBlur={() => { const m = Math.round(Number(inboundPo.bufferMinutes)); if (Number.isInteger(m) && m >= 5 && m <= 1440) saveInboundPo({ ...inboundPo, bufferMinutes: m }) }}
+          className="w-32 border border-gray-200 rounded-lg px-3 py-1.5 text-sm mb-3" />
+
+        <label className="block text-xs text-gray-600 mb-1">Allowed senders <span className="text-gray-400">— full address or @domain; mail from anyone else is not ingested. This is the mailbox you forward from.</span></label>
+        <div className="space-y-1.5 mb-2">
+          {inboundPo.allowedSenders.map((s, i) => (
+            <div key={s || i} className="flex items-center gap-2 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+              <span className="truncate">{s}</span>
+              <button onClick={() => saveInboundPo({ ...inboundPo, allowedSenders: inboundPo.allowedSenders.filter((_, j) => j !== i) })}
+                disabled={savingInboundPo} className="ml-auto text-gray-400 hover:text-red-600 disabled:opacity-40">✕</button>
+            </div>
+          ))}
+          {inboundPo.allowedSenders.length === 0 && <p className="text-sm text-gray-400">None — with an empty list, no email is ingested.</p>}
+        </div>
+        <div className="flex gap-2 items-center">
+          <input type="text" placeholder="ap@moksh.com or @moksh.com" value={newInboundPoSender}
+            onChange={e => setNewInboundPoSender(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') addInboundPoSender() }}
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
+          <button onClick={addInboundPoSender} disabled={savingInboundPo}
+            className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
+        </div>
+        {inboundPoErr && <p className="text-xs text-red-600 mt-2">{inboundPoErr}</p>}
       </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm">

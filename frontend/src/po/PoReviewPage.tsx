@@ -65,8 +65,10 @@ interface Line {
 // fall back to the draft's stale isNewSku snapshot if the join is missing.
 const isPending = (l: Line) => (l.mappingStatus ? l.mappingStatus !== 'confirmed' : !!l.isNewSku)
 interface Draft {
-  _id: string; poNumber?: string; clientName?: string; dispatchTargetDate?: string; poExpiryDate?: string
+  _id: string; poNumber?: string; clientName?: string; clientGstin?: string; dispatchTargetDate?: string; poExpiryDate?: string
   rush?: boolean; status: string; lines: Line[]
+  source?: 'upload' | 'inbound_email' | 'manual'
+  bufferUntil?: string   // when a buffering (auto-ingested) run's grouping window closes
   sourcePos?: { poNumber?: string }[] // ≥2 when this run combines several POs (e.g. NOICE's two warehouses)
 }
 
@@ -117,6 +119,75 @@ export default function PoReviewPage() {
   const editLine = (idx: number, patch: Partial<Line>) =>
     setD(prev => prev ? { ...prev, lines: prev.lines.map((l, i) => i === idx ? { ...l, ...patch } : l) } : prev)
 
+  // Header edits (PO number / client) — saved on blur.
+  const editHeader = (patch: Partial<Draft>) => setD(prev => prev ? { ...prev, ...patch } : prev)
+  const saveHeader = async (patch: { poNumber?: string; clientName?: string; clientGstin?: string }) => {
+    setErr(null)
+    try { await apiPatch(`/po/${id}`, patch); await load() }
+    catch { setErr("Couldn't save the header — check the backend connection.") }
+  }
+
+  // Add / remove rows (single-source drafts only; the server enforces the same).
+  const [newSku, setNewSku] = useState('')
+  const [newDesc, setNewDesc] = useState('')
+  const [newQty, setNewQty] = useState('1')
+  const addLine = async () => {
+    const clientSku = newSku.trim()
+    if (!clientSku) { setErr('Enter a SKU code for the new line.'); return }
+    setBusy(true); setErr(null)
+    try { await apiPost(`/po/${id}/line`, { clientSku, description: newDesc.trim(), qty: Number(newQty) || 1 }); setNewSku(''); setNewDesc(''); setNewQty('1'); await load() }
+    catch { setErr("Couldn't add the line — check the backend connection.") }
+    finally { setBusy(false) }
+  }
+  const removeLine = async (idx: number) => {
+    if (!confirm('Remove this line?')) return
+    setBusy(true); setErr(null)
+    try { await apiDelete(`/po/${id}/line/${idx}`); await load() }
+    catch { setErr("Couldn't remove the line — check the backend connection.") }
+    finally { setBusy(false) }
+  }
+
+  // Grouping from the review page: (a) add a fresh PO PDF straight into THIS run, and (b) merge other
+  // open drafts for the same client into it. Both collapse separate POs into one production run.
+  const ADD_ERRORS: Record<string, string> = {
+    mixed_client: 'That PO is for a different client — a run can only combine POs from the same client.',
+    duplicate_po: 'That PO is already part of this run.',
+    po_already_completed: 'That PO was already produced and dispatched — adding it would duplicate the work.',
+  }
+  const fileToB64 = (file: File) => new Promise<string>((resolve, reject) => {
+    const r = new FileReader(); r.onload = () => resolve(String(r.result).split(',')[1] ?? ''); r.onerror = reject; r.readAsDataURL(file)
+  })
+  const addPdfToRun = async (file: File) => {
+    setBusy(true); setErr(null)
+    try { await apiPost('/po/upload', { dataBase64: await fileToB64(file), runId: id }); await load() }
+    catch (e) {
+      let body: { error?: string } = {}; try { body = JSON.parse((e as Error).message) } catch { /* */ }
+      setErr(ADD_ERRORS[body.error ?? ''] ?? "Couldn't parse that PO — check it's a text PDF and try again.")
+    } finally { setBusy(false) }
+  }
+
+  const [mergeOpen, setMergeOpen] = useState(false)
+  const [mergeable, setMergeable] = useState<Draft[]>([])
+  const [mergePick, setMergePick] = useState<Set<string>>(new Set())
+  const openMerge = async () => {
+    setErr(null)
+    try {
+      // Open drafts (review/buffering) for the SAME client, excluding this one.
+      const all = await apiGet<Draft[]>('/po')
+      setMergeable(all.filter(x => x._id !== id && (x.clientGstin ?? '') === (d?.clientGstin ?? '') && (x.status === 'review' || x.status === 'buffering')))
+      setMergePick(new Set()); setMergeOpen(true)
+    } catch { setErr("Couldn't load other Sales Orders to merge.") }
+  }
+  const doMerge = async () => {
+    if (!mergePick.size) return
+    setBusy(true); setErr(null)
+    try { await apiPost(`/po/${id}/merge`, { sourceIds: [...mergePick] }); setMergeOpen(false); await load() }
+    catch (e) {
+      let body: { error?: string } = {}; try { body = JSON.parse((e as Error).message) } catch { /* */ }
+      setErr(body.error === 'mixed_client' ? 'Those POs are for a different client — only same-client POs can be merged.' : "Couldn't merge — check the backend connection.")
+    } finally { setBusy(false) }
+  }
+
   const create = async () => {
     if (!d) return
     if (!confirm(`Create ${d.lines.length} production job(s) for Sales Order ${d.poNumber}?\nScheduling runs backward from the dispatch target date.`)) return
@@ -158,22 +229,59 @@ export default function PoReviewPage() {
   if (!d) return <div className="p-4 text-sm text-gray-500">Loading Sales Order…</div>
   const inp = 'border border-gray-200 rounded px-2 py-1 text-sm'
   const created = d.status === 'created'
+  const buffering = d.status === 'buffering'
+  const multiPo = (d.sourcePos?.length ?? 0) > 1   // structural line edits (qty/SKU/add/remove) are disabled
   const unconfirmed = d.lines.filter(isPending)
-  const canCreate = !!d.dispatchTargetDate && !!d.poExpiryDate && unconfirmed.length === 0
+  const canCreate = !!d.dispatchTargetDate && unconfirmed.length === 0   // expiry is optional (matches the server gate)
   const missingMrp = d.lines.filter(l => l.skuMrp == null).length
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-md mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Sales Order {d.poNumber}</h1>
+        <h1 className="font-semibold text-gray-900">Sales Order {d.poNumber || '(no PO number)'}</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
-      <p className="text-xs text-gray-400">{d.clientName} · {d.lines.length} lines{created && ' · jobs created'}</p>
+      <p className="text-xs text-gray-400">
+        {d.clientName || '(no client)'} · {d.lines.length} lines{created && ' · jobs created'}
+        {d.source === 'inbound_email' && ' · auto-ingested from email'}{d.source === 'manual' && ' · entered manually'}
+      </p>
 
-      {(d.sourcePos?.length ?? 0) > 1 && (
+      {buffering && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 text-xs text-indigo-900">
+          <span className="font-semibold">Grouping window open</span> — more POs from this client for the same delivery day
+          will join this run{d.bufferUntil ? ` until ${new Date(d.bufferUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}` : ''},
+          then jobs are created automatically. Use <b>Create</b> below to skip the wait.
+        </div>
+      )}
+
+      {/* Editable header — fix a misread PO number / client before jobs are built. */}
+      {!created && (
+        <div className="bg-white rounded-lg p-3 shadow-sm grid grid-cols-2 gap-2">
+          <Field label="PO number" hint={multiPo ? 'joined run — not editable' : 'client’s PO ref'}>
+            <input className={`${inp} w-full`} value={d.poNumber ?? ''} disabled={multiPo}
+              onChange={e => editHeader({ poNumber: e.target.value })}
+              onBlur={() => saveHeader({ poNumber: d.poNumber ?? '' })} />
+          </Field>
+          <Field label="Client GSTIN" hint="buyer tax id">
+            <input className={`${inp} w-full`} value={d.clientGstin ?? ''}
+              onChange={e => editHeader({ clientGstin: e.target.value })}
+              onBlur={() => saveHeader({ clientGstin: d.clientGstin ?? '' })} />
+          </Field>
+          <div className="col-span-2">
+            <Field label="Client name" hint="buyer brand">
+              <input className={`${inp} w-full`} value={d.clientName ?? ''}
+                onChange={e => editHeader({ clientName: e.target.value })}
+                onBlur={() => saveHeader({ clientName: d.clientName ?? '' })} />
+            </Field>
+          </div>
+        </div>
+      )}
+
+      {multiPo && (
         <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-900">
           <span className="font-semibold">Run of {d.sourcePos!.length} POs</span> — {d.sourcePos!.map(s => s.poNumber ?? '—').join(', ')}.
-          Lines below are the <b>combined</b> quantities, produced once and dispatched per PO.
+          Lines below are the <b>combined</b> quantities, produced once and dispatched per PO. Quantities and SKUs must be
+          fixed on the individual POs (not here); mapping fields are still editable.
         </div>
       )}
 
@@ -182,7 +290,7 @@ export default function PoReviewPage() {
       <PoMixCharts lines={d.lines} />
 
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-        <p className="text-xs font-medium text-gray-500">Dates (enter both — not read from the PO)</p>
+        <p className="text-xs font-medium text-gray-500">Dates — dispatch target required; expiry optional{d.source === 'inbound_email' ? ' (dispatch pre-filled from the PO)' : ''}</p>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs font-medium text-gray-700">Dispatch target
             <input type="date" className={`${inp} w-full`} value={dateVal(d.dispatchTargetDate)}
@@ -213,10 +321,27 @@ export default function PoReviewPage() {
       {d.lines.map((l, i) => { const pending = isPending(l); return (
         <div key={i} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${pending ? 'border-l-amber-400' : 'border-l-gray-200'}`}>
           <div className="flex justify-between items-baseline">
-            <p className="text-[11px] text-gray-400 font-mono">{l.clientSku} · {l.qty} units{typeof l.unitPrice === 'number' ? ` · ₹${l.unitPrice}/unit` : ''}</p>
-            {pending && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW · CONFIRM</span>}
+            <p className="text-[11px] text-gray-400 font-mono">Line {i + 1}{typeof l.unitPrice === 'number' ? ` · ₹${l.unitPrice}/unit` : ''}</p>
+            <div className="flex items-center gap-2">
+              {pending && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">NEW · CONFIRM</span>}
+              {!created && !multiPo && <button onClick={() => removeLine(i)} disabled={busy} className="text-[11px] text-gray-400 hover:text-red-600 disabled:opacity-40">Remove</button>}
+            </div>
           </div>
-          <p className="text-[10px] text-gray-400 truncate">{l.description}</p>
+          {/* Raw PO fields — editable so a misread SKU / qty / description is fixable (single-PO runs). */}
+          <div className="grid grid-cols-3 gap-2 mt-1">
+            <Field label="SKU code" hint={multiPo ? 'per-PO' : 'client’s code'}>
+              <input className={`${inp} w-full`} value={l.clientSku} disabled={created || multiPo}
+                onChange={e => editLine(i, { clientSku: e.target.value })} />
+            </Field>
+            <Field label="Qty" hint="units">
+              <input className={`${inp} w-full`} type="number" value={l.qty} disabled={created || multiPo}
+                onChange={e => editLine(i, { qty: Number(e.target.value) })} />
+            </Field>
+            <Field label="Description" hint="from PO">
+              <input className={`${inp} w-full`} value={l.description ?? ''} disabled={created}
+                onChange={e => editLine(i, { description: e.target.value })} />
+            </Field>
+          </div>
           {pending && !created && (
             <div className="mt-1.5 bg-amber-50 border border-amber-300 rounded px-2 py-1.5">
               <p className="text-[10px] font-semibold text-amber-800">⚠ New SKU — Claude guessed this classification</p>
@@ -280,16 +405,72 @@ export default function PoReviewPage() {
         </div>
       ) })}
 
+      {/* Add a line — for a misread PO with a missing item, or building a manual PO from scratch. */}
+      {!created && !multiPo && (
+        <div className="bg-white rounded-lg p-3 shadow-sm">
+          <p className="text-[11px] font-medium text-gray-500 mb-1.5">Add a line</p>
+          <div className="grid grid-cols-3 gap-2">
+            <Field label="SKU code"><input className={`${inp} w-full`} value={newSku} onChange={e => setNewSku(e.target.value)} placeholder="ATTA-1KG" /></Field>
+            <Field label="Qty"><input className={`${inp} w-full`} type="number" value={newQty} onChange={e => setNewQty(e.target.value)} /></Field>
+            <Field label="Description"><input className={`${inp} w-full`} value={newDesc} onChange={e => setNewDesc(e.target.value)} placeholder="Sharbati Atta 1kg" /></Field>
+          </div>
+          <button onClick={addLine} disabled={busy || !newSku.trim()}
+            className="mt-2 text-xs text-blue-600 disabled:opacity-40">+ Add line (then set its product below)</button>
+        </div>
+      )}
+
+      {/* Grouping — combine several POs into this one run so the floor produces them once. */}
+      {!created && (
+        <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
+          <p className="text-[11px] font-medium text-gray-500">Group more POs into this run</p>
+          <div className="flex gap-2">
+            <label className={`flex-1 text-center rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer border ${busy ? 'bg-gray-100 text-gray-400 border-gray-200' : 'bg-white text-gray-900 border-gray-300'}`}>
+              {busy ? '…' : '+ Add PO PDF'}
+              <input type="file" accept="application/pdf" className="hidden" disabled={busy}
+                onChange={e => e.target.files?.[0] && addPdfToRun(e.target.files[0])} />
+            </label>
+            <button onClick={openMerge} disabled={busy}
+              className="flex-1 rounded-lg px-3 py-2 text-xs font-semibold border border-gray-300 text-gray-900 disabled:opacity-50">
+              Merge existing Sales Orders…
+            </button>
+          </div>
+          {mergeOpen && (
+            <div className="border border-gray-200 rounded-lg p-2 space-y-1.5">
+              {mergeable.length === 0
+                ? <p className="text-xs text-gray-400">No other open Sales Orders for {d.clientName || 'this client'}.</p>
+                : mergeable.map(m => (
+                  <label key={m._id} className="flex items-center gap-2 text-xs">
+                    <input type="checkbox" checked={mergePick.has(m._id)}
+                      onChange={e => setMergePick(prev => { const n = new Set(prev); e.target.checked ? n.add(m._id) : n.delete(m._id); return n })} />
+                    <span className="font-medium">{m.poNumber || '(no PO#)'}</span>
+                    <span className="text-gray-400">· {m.lines.length} lines · {m.status}</span>
+                  </label>
+                ))}
+              <div className="flex gap-2 pt-1">
+                <button onClick={doMerge} disabled={busy || mergePick.size === 0}
+                  className="text-xs font-semibold text-white bg-gray-900 rounded px-3 py-1.5 disabled:opacity-40">
+                  Merge {mergePick.size || ''} into this run</button>
+                <button onClick={() => setMergeOpen(false)} className="text-xs text-gray-500">Cancel</button>
+              </div>
+            </div>
+          )}
+          <p className="text-[10px] text-gray-400">Merging combines same-client POs into one production run; the merged Sales Orders are absorbed here.</p>
+        </div>
+      )}
+
       {err && <p className="text-xs text-red-600">{err}</p>}
       <div className="space-y-2">
         {!created && (
           <>
             <button onClick={create} disabled={busy || !canCreate}
               className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
-              {busy ? 'Working…' : `Create Sales Order + ${d.lines.length} jobs`}</button>
+              {busy ? 'Working…' : `Create Sales Order + ${d.lines.length} job${d.lines.length === 1 ? '' : 's'}`}</button>
             {unconfirmed.length > 0
               ? <p className="text-[10px] text-amber-600 text-center">{unconfirmed.length} new SKU(s) need confirming before jobs can be created — review the amber lines above.</p>
-              : !canCreate && <p className="text-[10px] text-amber-600 text-center">Enter both dates above before creating jobs.</p>}
+              : d.lines.length === 0
+                ? <p className="text-[10px] text-amber-600 text-center">Add at least one line before creating jobs.</p>
+                : !canCreate && <p className="text-[10px] text-amber-600 text-center">Set the dispatch target date above before creating jobs.</p>}
+            {canCreate && !d.poExpiryDate && <p className="text-[10px] text-gray-400 text-center">Tip: set a Sales Order expiry too (optional) so the auto-expiry sweep can track it.</p>}
           </>
         )}
         <button onClick={del} disabled={busy}

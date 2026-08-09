@@ -49,7 +49,16 @@ const PoDraftSchema = new mongoose.Schema({
   dispatchTargetDate: { type: Date }, // user-entered in review — the ONLY date that drives scheduling + display
   poExpiryDate: { type: Date },       // user-entered in review — when the PO lapses (drives the expiry sweep)
   rush: { type: Boolean, default: false },
-  status: { type: String, enum: ['review', 'created', 'discarded', 'expired', 'completed'], default: 'review' },
+  // How this draft was started — 'upload' (drag a PDF), 'inbound_email' (auto-forwarded + parsed), or
+  // 'manual' (typed from scratch). Provenance only; the review + create flow is identical for all.
+  source: { type: String, enum: ['upload', 'inbound_email', 'manual'], default: 'upload' },
+  // `buffering` is a pre-review holding state used ONLY by inbound-email automation: the draft waits
+  // here (until bufferUntil) so same-client/same-day POs group into one run, then the promotion sweep
+  // either creates jobs (all SKUs confirmed + date known) or drops it to `review` for a human.
+  status: { type: String, enum: ['buffering', 'review', 'created', 'discarded', 'expired', 'completed'], default: 'review' },
+  // When a buffering run's grouping window closes (firstPO + bufferMinutes). The promotion sweep picks
+  // up buffering drafts past this instant. Null on non-buffering drafts.
+  bufferUntil: { type: Date },
   expiredAt: { type: Date },   // set on expiry, cleared on reopen
   recommendation: {            // cached LLM advice (Task 7); stale when stateSignature drifts
     generatedAt: Date,
