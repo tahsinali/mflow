@@ -143,12 +143,37 @@ flipping.
 **Acceptance:** PO-131090 shows received ≈ ₹32k (100 units of SKU252912054) and its discrepancy
 drops accordingly; Firstclub POs stop showing full-value phantom ₹0-received discrepancies.
 
+### 9. Manual GRN upload — accept xlsx + csv (not just PDF)
+**Page:** https://mflow.web.app/dispatch/grn (`frontend/src/challans/GrnUploadPage.tsx`).
+**Files:** `GrnUploadPage.tsx`, `backend/src/routes/grn.ts` (`POST /grn/resolve` + `/commit`),
+parsers in `backend/src/services/`.
+
+**Current state:** upload is **PDF-only** — the file input is `accept="application/pdf"` and
+`/grn/resolve` hardcodes `parseGrnPdf(dataBase64)`. An `grnParseXlsx.ts` parser already exists
+(built for the Hyperpure inbound-email GRN feature) but the manual page can't use it.
+
+**Change:**
+- **Frontend:** widen `accept` to include xlsx + csv
+  (`.pdf, .xlsx, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, .csv, text/csv`).
+- **Backend `/grn/resolve`:** branch on file type (by extension/mime carried on the upload payload):
+  PDF → `parseGrnPdf`; xlsx → **reuse `parseGrnXlsx`**; csv → new `parseGrnCsv` (mirror the xlsx
+  column-mapping parser). All three return the same `ParsedGrn`, so `resolveGrnToPo` / commit are
+  unchanged. `pdfHash` already hashes arbitrary base64, so dedup works for any format (consider
+  renaming it `fileHash`).
+- **Confidence gate:** xlsx/csv carry no client name/GSTIN, so use `parseConfident(parsed, /*requireClient*/ false)`
+  for those formats (same as the inbound xlsx path) — otherwise every spreadsheet routes to review.
+- **Note:** the inbound-email xlsx path is gated to `settings.inboundGrn.xlsxSenders`; the **manual**
+  upload needs no such gate (the operator picks the file).
+
+**Acceptance:** a user can upload an xlsx or csv GRN on /dispatch/grn and it resolves + commits
+through the same reconcile path as a PDF.
+
 ---
 
 ## Suggested order
-1 → 2 → 3 (unlocks trustworthy per-PO **and** client data) → 4 (parse quality) → 5 (view). 6, 7, 8 anytime
+1 → 2 → 3 (unlocks trustworthy per-PO **and** client data) → 4 (parse quality) → 5 (view). 6, 7, 8, 9 anytime
 (7 is a self-contained display fix; **8 is a near one-liner with big impact** — do it early, then re-reconcile
-Firstclub via #3. Both make the numbers visibly correct.)
+Firstclub via #3; 9 is an independent upload-UX add that reuses the existing xlsx parser.)
 
 ## Not code (operational follow-ups)
 - Chase pending GRNs (MOKSH ~₹2.0M, Firstclub ~₹1.1M un-GRN'd) — reconciliation can't confirm
