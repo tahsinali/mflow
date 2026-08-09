@@ -118,7 +118,10 @@ export async function consumeDeclaredForRun(
   return debits
 }
 
-async function lotRemaining(orgId: string, lotId: string): Promise<number> {
+// Exported (not just module-private) so other callers with their own overdraw guards — e.g.
+// services/production.ts's job-less production runs — read the ledger the exact same way rather
+// than growing a second copy of this sum.
+export async function lotRemaining(orgId: string, lotId: string): Promise<number> {
   const rows = await RawMaterialLedger.find({ orgId, lotId }).select('delta').lean()
   return rows.reduce((sum, r) => sum + (r.delta as number), 0)
 }

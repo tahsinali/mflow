@@ -28,6 +28,13 @@ const SubLotSchema = new mongoose.Schema({
   grainLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'GrainLot' },
   grainUsedKg: { type: Number },                        // mass-balance: grain in
   plannedForDay: { type: String },                      // IST yyyy-mm-dd this was milled toward (advisory)
+  // Consumption-time grain check (flagged, not a hard gate): the siever's odour/visual read on the
+  // grain actually milled for THIS run, distinct from the lot-level receipt inspection on GrainLot.
+  grainCondition: {
+    odourOk: { type: Boolean },
+    visualOk: { type: Boolean },
+    note: { type: String },
+  },
   // --- append-only correction fields ---
   reversedAt: { type: Date },
   reversedBy: { type: String },
