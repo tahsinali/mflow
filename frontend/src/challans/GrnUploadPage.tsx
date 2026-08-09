@@ -6,10 +6,14 @@ import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 
 type Resolution = 'matched' | 'no_po' | 'ambiguous' | 'duplicate'
 interface Candidate { poNumber: string; clientGstin: string; clientName: string | null }
+interface UploadLine { clientSku: string; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
 interface Row {
   fileName?: string; fileHash: string; parsedPoNumber: string | null
   resolution: Resolution; matchedPo?: Candidate; candidatePos?: Candidate[]
   error?: string
+  parsedLines?: UploadLine[]
+  parsedClient?: { name: string | null; gstin: string | null }
+  dispatched?: { clientSku: string; dispatchedUnits: number }[]   // units we shipped per SKU (matched PO)
   // operator edits:
   poNumber: string; clientGstin: string
   committed?: 'ok' | string    // 'ok' or an error code
@@ -86,6 +90,7 @@ export default function GrnUploadPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [openUpload, setOpenUpload] = useState<Record<string, boolean>>({})   // expanded review rows
 
   // Overview list state.
   const [overview, setOverview] = useState<OverviewRow[]>([])
@@ -314,6 +319,7 @@ export default function GrnUploadPage() {
           <div className="overflow-x-auto border border-gray-100 rounded mt-4">
             <table className="w-full">
               <thead className="bg-gray-50"><tr>
+                <th className="text-left text-xs font-medium text-gray-500 px-2 py-2"></th>
                 <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">File</th>
                 <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Parsed PO</th>
                 <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Match</th>
@@ -321,9 +327,24 @@ export default function GrnUploadPage() {
                 <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Result</th>
               </tr></thead>
               <tbody>
-                {rows.map((r, i) => (
-                  <tr key={r.fileHash || i} className="border-t border-gray-100 align-top">
-                    <td className="px-3 py-2 text-sm">{r.fileName ?? '—'}</td>
+                {rows.map((r, i) => {
+                  const uk = r.fileHash || `up-${i}`
+                  const lines = r.parsedLines ?? []
+                  const disp = new Map((r.dispatched ?? []).map(d => [d.clientSku, d.dispatchedUnits]))
+                  const totRecv = lines.reduce((a, l) => a + (Number(l.receivedQty) || 0), 0)
+                  const zeroN = lines.filter(l => (Number(l.receivedQty) || 0) === 0).length
+                  const notOnPoN = r.dispatched ? lines.filter(l => !disp.has(l.clientSku)).length : 0
+                  const flags = [zeroN && `${zeroN} zero-qty`, notOnPoN && `${notOnPoN} not on PO`].filter(Boolean).join(' · ')
+                  return (
+                  <Fragment key={uk}>
+                  <tr className="border-t border-gray-100 align-top">
+                    <td className="px-2 py-2 text-sm">
+                      {lines.length ? <button type="button" className="text-gray-500 hover:text-gray-800 w-4" onClick={() => setOpenUpload(o => ({ ...o, [uk]: !o[uk] }))}>{openUpload[uk] ? '▾' : '▸'}</button> : <span className="text-gray-200">·</span>}
+                    </td>
+                    <td className="px-3 py-2 text-sm">
+                      {r.fileName ?? '—'}
+                      {flags && <span className="block text-[11px] text-amber-600" title="Open to review">⚠ {flags}</span>}
+                    </td>
                     <td className="px-3 py-2 text-sm">{r.parsedPoNumber ?? <span className="text-gray-400">none</span>}</td>
                     <td className="px-3 py-2 text-sm">
                       <span className={`px-2 py-0.5 rounded text-xs ${badge[r.resolution]}`}>{r.resolution}</span>
@@ -351,7 +372,48 @@ export default function GrnUploadPage() {
                         : <span className="text-gray-400">ready</span>}
                     </td>
                   </tr>
-                ))}
+                  {openUpload[uk] && lines.length > 0 && (
+                    <tr className="border-t border-gray-50 bg-gray-50/60">
+                      <td></td>
+                      <td colSpan={5} className="px-3 py-2">
+                        <p className="text-[11px] text-gray-500 mb-1">
+                          Parsed off the document{r.parsedClient?.name ? ` · client: ${r.parsedClient.name}` : ''} · total received {totRecv}
+                          {r.dispatched ? ' · “Shipped” = units we dispatched on this PO (cross-check the parse).' : ''}
+                        </p>
+                        <table className="w-full">
+                          <thead><tr>
+                            <th className="text-left text-[11px] font-medium text-gray-400 px-2 py-1">SKU</th>
+                            <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Received</th>
+                            <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Damaged</th>
+                            <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Rejected</th>
+                            {r.dispatched && <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Shipped</th>}
+                            {r.dispatched && <th className="text-left text-[11px] font-medium text-gray-400 px-2 py-1">Note</th>}
+                          </tr></thead>
+                          <tbody>
+                            {lines.map((l, li) => {
+                              const rq = Number(l.receivedQty) || 0
+                              const shipped = disp.get(l.clientSku)
+                              const onPo = disp.has(l.clientSku)
+                              const note = r.dispatched ? (!onPo ? 'not on this PO' : shipped != null && rq !== shipped ? `${rq > shipped ? '+' : ''}${rq - shipped} vs shipped` : 'matches') : ''
+                              return (
+                                <tr key={li} className="border-t border-gray-100">
+                                  <td className="px-2 py-1 text-sm">{l.clientSku}</td>
+                                  <td className={`px-2 py-1 text-sm text-right ${rq === 0 ? 'text-amber-600 font-medium' : ''}`}>{rq}</td>
+                                  <td className="px-2 py-1 text-sm text-right text-gray-500">{l.damagedQty ?? '—'}</td>
+                                  <td className="px-2 py-1 text-sm text-right text-gray-500">{l.rejectedQty ?? '—'}</td>
+                                  {r.dispatched && <td className="px-2 py-1 text-sm text-right text-gray-500">{shipped ?? '—'}</td>}
+                                  {r.dispatched && <td className={`px-2 py-1 text-xs ${!onPo ? 'text-amber-600' : note === 'matches' ? 'text-green-600' : 'text-gray-500'}`}>{note}</td>}
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
+                  )
+                })}
               </tbody>
             </table>
           </div>
