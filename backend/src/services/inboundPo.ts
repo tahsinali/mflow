@@ -124,8 +124,21 @@ export async function processInboundPo(
       const existingMember = await PoDraft.findOne({
         orgId: org.orgId, status: { $ne: 'discarded' },
         $or: [{ 'sourcePos.poNumber': parsed.poNumber }, { poNumber: parsed.poNumber }],
-      }).select('_id').lean()
-      if (existingMember) return { status: 'skipped', reason: 'duplicate', poNumber: parsed.poNumber }
+      }).select('_id status poNumber').lean() as any
+      if (existingMember) {
+        // Never silent: tell a human WHY a forwarded PO produced nothing. A completed/created run means
+        // it was already produced (re-ingesting would duplicate work); buffering/review means it's still
+        // in the queue. Either way it is NOT re-ingested.
+        const st = existingMember.status as string
+        const alreadyProduced = st === 'completed' || st === 'created'
+        await notify(org.settings, `PO already in MFlow — not re-ingested (${parsed.poNumber})`, [
+          `A PO forwarded by ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") carries PO number ${parsed.poNumber}, which is already in MFlow as run "${existingMember.poNumber ?? parsed.poNumber}" (status: ${st}).`,
+          alreadyProduced
+            ? 'It was NOT re-ingested — that run was already produced, and re-creating it would duplicate the work. If this is genuinely a new order that happens to reuse the number, enter it manually and give it a distinct PO number.'
+            : 'It was NOT added again — the existing draft is still open. Open it to review or create.',
+        ], `/po/review/${existingMember._id}`)
+        return { status: 'skipped', reason: 'duplicate', poNumber: parsed.poNumber }
+      }
     }
 
     // Weak parse (no PO number or no lines): don't guess. Land an editable review draft so nothing is

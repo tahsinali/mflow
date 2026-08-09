@@ -93,12 +93,17 @@ test('a second PO for a DIFFERENT delivery day starts its own run (not grouped)'
   expect(await PoDraft.countDocuments({ orgId: 'P', status: 'buffering' })).toBe(2)
 })
 
-test('a re-forwarded PO (same PO number) is skipped as a duplicate', async () => {
+test('a re-forwarded PO (same PO number) is skipped as a duplicate AND emails a human (not silent)', async () => {
   await connectDB(); await seedOrgP()
+  await Organization.updateOne({ slug: 'P' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
   await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1' })), NOW)
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
   const out2 = await processInboundPo({ emailId: 'e1b', from, to }, deps(po({ poNumber: 'MOKSH-1' })), NOW)
   expect(out2).toMatchObject({ status: 'skipped', reason: 'duplicate', poNumber: 'MOKSH-1' })
   expect(await PoDraft.countDocuments({ orgId: 'P' })).toBe(1)
+  expect(spy).toHaveBeenCalledTimes(1)
+  expect(spy.mock.calls[0][1]).toMatch(/already in MFlow/i)
+  spy.mockRestore()
 })
 
 // ---- "nothing silently fails" handoffs ---------------------------------------------------------

@@ -34,8 +34,14 @@ router.post('/resend-inbound', raw({ type: '*/*', limit: '2mb' }), async (req, r
     // which case we fall through to the GRN pipeline. A PO address that matched but was rejected/handled
     // does NOT fall through (only a genuine no-match `ignored` does).
     const poOutcome = await processInboundPo(evtIn)
-    if (poOutcome.status !== 'ignored') return res.json({ ok: true, pipeline: 'po', ...poOutcome })
+    if (poOutcome.status !== 'ignored') {
+      // Log every terminal outcome so an inbound PO's fate is always traceable in Cloud Run logs
+      // (buffered / grouped / skipped-duplicate / review / rejected / error), not just failures.
+      console.log(`[webhook inbound-po] ${poOutcome.status} (${poOutcome.reason}) po=${poOutcome.poNumber ?? '—'} from=${evtIn.from}`)
+      return res.json({ ok: true, pipeline: 'po', ...poOutcome })
+    }
     const grnOutcome = await processInboundGrn(evtIn)
+    console.log(`[webhook inbound-grn] ${grnOutcome.status} (${grnOutcome.reason})`)
     return res.json({ ok: true, pipeline: 'grn', ...grnOutcome })
   } catch (err) {
     console.error('[webhook resend-inbound]', err)
