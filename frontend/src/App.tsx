@@ -82,6 +82,7 @@ import OvertimePage from './payroll/OvertimePage'
 import PayoutPage from './payroll/PayoutPage'
 import AdvancesPage from './payroll/AdvancesPage'
 import PlanBoard from './pages/PlanBoard'
+import ProductionRun from './pages/ProductionRun'
 import AppShell from './components/AppShell'
 import { landingFor } from './nav/roleLanding'
 
@@ -192,6 +193,7 @@ export default function App() {
             <Route path="/reports/income-statement" element={<IncomeStatementPage />} />
             <Route path="/reports/wages" element={<WagesPage />} />
             <Route path="/plan" element={<PlanBoard />} />
+            <Route path="/production/run" element={<ProductionRun />} />
           </Route>
         </Routes>
       </BrowserRouter>
