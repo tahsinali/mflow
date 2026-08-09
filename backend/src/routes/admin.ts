@@ -51,6 +51,12 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
       allowedSenders: s?.inboundGrn?.allowedSenders ?? [],
       xlsxSenders: s?.inboundGrn?.xlsxSenders ?? [],
     },
+    inboundPo: {
+      enabled: s?.inboundPo?.enabled ?? false,
+      address: s?.inboundPo?.address ?? '',
+      allowedSenders: s?.inboundPo?.allowedSenders ?? [],
+      bufferMinutes: s?.inboundPo?.bufferMinutes ?? 60,
+    },
     attendance: {
       enabled: s?.attendance?.enabled ?? false,
       lat: s?.attendance?.lat ?? null,
@@ -221,6 +227,21 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const allow = new Set(senders)
     if (xlsxSenders.some((s: string) => !allow.has(s))) return res.status(400).json({ error: 'xlsx_sender_not_allowlisted' })
     set['settings.inboundGrn'] = { enabled, address, allowedSenders: Array.from(new Set(senders)), xlsxSenders: Array.from(new Set(xlsxSenders)) }
+  }
+  if (body.inboundPo !== undefined) {
+    const ip = body.inboundPo ?? {}
+    const enabled = ip.enabled === true
+    const address = String(ip.address ?? '').trim().toLowerCase()
+    if (address && !EMAIL.test(address)) return res.status(400).json({ error: 'invalid_inbound_address' })
+    if (enabled && !address) return res.status(400).json({ error: 'inbound_address_required' })   // can't enable without a mailbox
+    if (!Array.isArray(ip.allowedSenders) || ip.allowedSenders.length > 50) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    const senders = ip.allowedSenders.map((s: unknown) => String(s ?? '').trim().toLowerCase()).filter(Boolean)
+    if (senders.some((s: string) => !INBOUND_SENDER.test(s))) return res.status(400).json({ error: 'invalid_inbound_senders' })
+    // Grouping window: clamp to a sane range (5 min … 24 h). Default 60.
+    const rawBuffer = ip.bufferMinutes
+    const bufferMinutes = rawBuffer === undefined || rawBuffer === null || rawBuffer === '' ? 60 : Number(rawBuffer)
+    if (!Number.isInteger(bufferMinutes) || bufferMinutes < 5 || bufferMinutes > 1440) return res.status(400).json({ error: 'invalid_buffer_minutes' })
+    set['settings.inboundPo'] = { enabled, address, allowedSenders: Array.from(new Set(senders)), bufferMinutes }
   }
   // Geo-fenced attendance. The fence centre should be the mill ENTRY GATE (where people actually
   // stand to punch), not the building centroid — and never a Maps URL's `@lat,lng`, which is the

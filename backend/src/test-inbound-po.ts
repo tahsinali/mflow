@@ -1,0 +1,147 @@
+import { test, expect, vi } from 'vitest'
+import { connectDB } from './db'
+import Organization from './models/Organization'
+import PoDraft from './models/PoDraft'
+import { resolveInboundPoOrg, processInboundPo } from './services/inboundPo'
+import * as emailModule from './services/email'
+import type { ParsedPo } from './services/poParse'
+
+// L2 tests for inbound-email PO ingestion: an auto-forwarded client PO is parsed and HELD in a
+// buffering run so same-client/same-day POs group into one draft before jobs are created. Nothing is
+// ever created from a guess here (this service only populates drafts) and nothing is silently dropped.
+
+const B64 = 'JVBERi0xLjQK-inbound-po-fake'
+const NOW = new Date('2026-08-10T06:00:00.000Z')   // fixed clock so bufferUntil is deterministic
+
+function po(overrides: Partial<ParsedPo> = {}): ParsedPo {
+  return {
+    poNumber: 'MOKSH-1', clientName: 'Moksh', clientGstin: 'GMOK', dispatchDate: '2026-08-12',
+    lines: [{ clientSku: 'ATTA-1KG', description: 'Sharbati Atta 1kg', qty: 10, hsn: null, unitPrice: 50, gstRate: 5 }],
+    ...overrides,
+  }
+}
+const deps = (parsed: ParsedPo) => ({ fetchPdf: async () => ({ filename: 'po.pdf', base64: B64 }), parsePdf: async () => parsed })
+
+// One inbound-PO-enabled org (slug 'P') whose PO mailbox is po@in.millstory.in, trusting @moksh.com.
+async function seedOrgP() {
+  await Organization.deleteMany({})
+  await PoDraft.deleteMany({ orgId: 'P' })
+  await Organization.create({
+    name: 'P', slug: 'P',
+    settings: { inboundPo: { enabled: true, address: 'po@in.millstory.in', allowedSenders: ['@moksh.com'], bufferMinutes: 60 }, poNotifyEmails: [] },
+  })
+}
+const from = 'Ops <ops@moksh.com>'
+const to = ['po@in.millstory.in']
+
+// ---- org resolution ----------------------------------------------------------------------------
+
+test('resolveInboundPoOrg maps the PO address (with plus-tag/case) to the org; disabled/unknown → null', async () => {
+  await connectDB(); await seedOrgP()
+  expect((await resolveInboundPoOrg(['po@in.millstory.in']))?.orgId).toBe('P')
+  expect((await resolveInboundPoOrg(['PO+moksh@in.millstory.in']))?.orgId).toBe('P')
+  expect(await resolveInboundPoOrg(['grn@in.millstory.in'])).toBeNull()
+  await Organization.updateOne({ slug: 'P' }, { $set: { 'settings.inboundPo.enabled': false } })
+  expect(await resolveInboundPoOrg(['po@in.millstory.in'])).toBeNull()
+})
+
+// ---- buffering + grouping ----------------------------------------------------------------------
+
+test('a good dated PO is held in a buffering run (window = firstPO + bufferMinutes)', async () => {
+  await connectDB(); await seedOrgP()
+  const out = await processInboundPo({ emailId: 'e1', from, to, subject: 'PO' }, deps(po()), NOW)
+  expect(out).toMatchObject({ status: 'buffered', poNumber: 'MOKSH-1' })
+  const draft = await PoDraft.findById(out.draftId).lean() as any
+  expect(draft.status).toBe('buffering')
+  expect(draft.source).toBe('inbound_email')
+  expect(new Date(draft.bufferUntil).getTime()).toBe(NOW.getTime() + 60 * 60_000)
+  expect(draft.dispatchTargetDate).toBeTruthy()
+  expect(draft.sourcePos).toHaveLength(1)
+  expect(draft.lines).toHaveLength(1)
+})
+
+test('a second PO, same client + same delivery day, GROUPS into the open run (one draft, two members)', async () => {
+  await connectDB(); await seedOrgP()
+  await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1' })), NOW)
+  const out2 = await processInboundPo({ emailId: 'e2', from, to }, deps(po({ poNumber: 'MOKSH-2', lines: [{ clientSku: 'MAIDA-1KG', description: 'Maida 1kg', qty: 4, hsn: null, unitPrice: 40, gstRate: 5 }] })), new Date(NOW.getTime() + 5 * 60_000))
+  expect(out2.status).toBe('grouped')
+  const drafts = await PoDraft.find({ orgId: 'P', status: 'buffering' }).lean() as any[]
+  expect(drafts).toHaveLength(1)
+  expect(drafts[0].sourcePos.map((s: any) => s.poNumber).sort()).toEqual(['MOKSH-1', 'MOKSH-2'])
+  expect(drafts[0].poNumber).toContain(' + ')                 // joined run label
+  expect(new Date(drafts[0].bufferUntil).getTime()).toBe(NOW.getTime() + 60 * 60_000)  // window NOT extended
+})
+
+test('a second PO for a DIFFERENT delivery day starts its own run (not grouped)', async () => {
+  await connectDB(); await seedOrgP()
+  await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1', dispatchDate: '2026-08-12' })), NOW)
+  const out2 = await processInboundPo({ emailId: 'e2', from, to }, deps(po({ poNumber: 'MOKSH-2', dispatchDate: '2026-08-13' })), NOW)
+  expect(out2.status).toBe('buffered')
+  expect(await PoDraft.countDocuments({ orgId: 'P', status: 'buffering' })).toBe(2)
+})
+
+test('a re-forwarded PO (same PO number) is skipped as a duplicate', async () => {
+  await connectDB(); await seedOrgP()
+  await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: 'MOKSH-1' })), NOW)
+  const out2 = await processInboundPo({ emailId: 'e1b', from, to }, deps(po({ poNumber: 'MOKSH-1' })), NOW)
+  expect(out2).toMatchObject({ status: 'skipped', reason: 'duplicate', poNumber: 'MOKSH-1' })
+  expect(await PoDraft.countDocuments({ orgId: 'P' })).toBe(1)
+})
+
+// ---- "nothing silently fails" handoffs ---------------------------------------------------------
+
+test('an un-allowlisted sender is rejected WITHOUT fetching the attachment, and ops is emailed', async () => {
+  await connectDB(); await seedOrgP()
+  await Organization.updateOne({ slug: 'P' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const fetchPdf = vi.fn(async () => ({ filename: 'po.pdf', base64: B64 }))
+  const out = await processInboundPo({ emailId: 'e1', from: 'evil@phish.com', to }, { fetchPdf, parsePdf: async () => po() }, NOW)
+  expect(out).toEqual({ status: 'rejected', reason: 'sender_not_allowed' })
+  expect(fetchPdf).not.toHaveBeenCalled()
+  expect(spy).toHaveBeenCalledTimes(1)
+  expect(await PoDraft.countDocuments({ orgId: 'P' })).toBe(0)
+  spy.mockRestore()
+})
+
+test('a weak parse (no PO number) still lands an editable review draft and emails a human', async () => {
+  await connectDB(); await seedOrgP()
+  await Organization.updateOne({ slug: 'P' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const out = await processInboundPo({ emailId: 'e1', from, to }, deps(po({ poNumber: '' })), NOW)
+  expect(out.status).toBe('review')
+  expect(out.reason).toBe('weak_parse')
+  const draft = await PoDraft.findById(out.draftId).lean() as any
+  expect(draft.status).toBe('review')
+  expect(spy).toHaveBeenCalledTimes(1)
+  spy.mockRestore()
+})
+
+test('a good PO with NO delivery date goes to review (cannot group/schedule) and emails a human', async () => {
+  await connectDB(); await seedOrgP()
+  await Organization.updateOne({ slug: 'P' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const out = await processInboundPo({ emailId: 'e1', from, to }, deps(po({ dispatchDate: null })), NOW)
+  expect(out).toMatchObject({ status: 'review', reason: 'no_date', poNumber: 'MOKSH-1' })
+  const draft = await PoDraft.findById(out.draftId).lean() as any
+  expect(draft.status).toBe('review')
+  expect(draft.bufferUntil == null).toBe(true)
+  expect(spy).toHaveBeenCalledTimes(1)
+  spy.mockRestore()
+})
+
+test('no attachment → error + ops emailed (nothing ingested)', async () => {
+  await connectDB(); await seedOrgP()
+  await Organization.updateOne({ slug: 'P' }, { $set: { 'settings.poNotifyEmails': ['ops@millstory.in'] } })
+  const spy = vi.spyOn(emailModule, 'sendResendEmail').mockResolvedValue(true)
+  const out = await processInboundPo({ emailId: 'e1', from, to }, { fetchPdf: async () => null, parsePdf: async () => po() }, NOW)
+  expect(out).toEqual({ status: 'error', reason: 'no_pdf' })
+  expect(spy).toHaveBeenCalledTimes(1)
+  expect(await PoDraft.countDocuments({ orgId: 'P' })).toBe(0)
+  spy.mockRestore()
+})
+
+test('mail to an address no PO org claims → ignored (so the webhook can fall through to GRN)', async () => {
+  await connectDB(); await seedOrgP()
+  const out = await processInboundPo({ emailId: 'e1', from, to: ['nobody@nowhere.com'] }, deps(po()), NOW)
+  expect(out).toEqual({ status: 'ignored', reason: 'no_matching_org' })
+})

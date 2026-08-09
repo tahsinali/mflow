@@ -132,6 +132,21 @@ const OrgSchema = new mongoose.Schema({
       // Same match form as allowedSenders (full email or @domain). Everyone else stays PDF + Claude.
       xlsxSenders: { type: [String], default: [] },
     },
+    // Inbound-email PO automation: forward a client PO to a dedicated address and MFlow parses the
+    // PDF, then HOLDS it in a buffering draft for `bufferMinutes` (default 60) so several POs from the
+    // same client for the same delivery day group into ONE run before jobs are created. Mirrors
+    // inboundGrn: `address` maps mail → THIS org; `allowedSenders` is the trust allowlist (a full
+    // email or a whole @domain). Because a human forwards the PO, the allowlist is the FORWARDING
+    // mailbox — the client's own identity is read from the parsed PDF (GSTIN/name), which is what
+    // grouping keys on. Empty/disabled ⇒ inbound PO is off and the webhook falls through to GRN.
+    inboundPo: {
+      enabled: { type: Boolean, default: false },
+      address: { type: String, default: '' },
+      allowedSenders: { type: [String], default: [] },
+      // The grouping/wait window: how long a buffering run stays open (from the FIRST PO) before it is
+      // promoted to job creation. Fixed from the first PO — later POs join without extending it.
+      bufferMinutes: { type: Number, default: 60 },
+    },
     // Geo-fenced attendance. `lat`/`lng` is the mill ENTRY GATE — where people physically stand
     // when they punch — not the building centroid: centring on the gate is what minimises
     // false-'outside' verdicts, and a false 'outside' costs a supervisor a phone call.
