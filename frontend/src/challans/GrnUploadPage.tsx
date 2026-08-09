@@ -291,24 +291,6 @@ export default function GrnUploadPage() {
       fillRate: fillDemand ? accepted / fillDemand : null }                  // fill rate = accepted / demand of GRN'd POs
   }, [filtered, basis])
 
-  // Per-client fill rate (accepted ÷ demand of received POs) + rejection rate (rejected ÷ GRN recd), in the
-  // chosen basis, over the filtered set — a client-by-client scorecard beneath the funnel. Biggest demand first.
-  const byClient = useMemo(() => {
-    const m = new Map<string, { demand: number; fillDemand: number; accepted: number; rejected: number; delivered: number }>()
-    for (const r of filtered) {
-      const name = (r.clientName ?? r.clientGstin ?? '—').trim() || '—'
-      const c = m.get(name) ?? { demand: 0, fillDemand: 0, accepted: 0, rejected: 0, delivered: 0 }
-      c.demand += tripOf(r.demand, basis)
-      if (hasGrn(r)) c.fillDemand += tripOf(r.demand, basis)
-      c.accepted += tripOf(r.accepted, basis); c.rejected += tripOf(r.rejected, basis)
-      c.delivered += tripOf(r.accepted, basis) + tripOf(r.damaged, basis) + tripOf(r.rejected, basis)
-      m.set(name, c)
-    }
-    return [...m.entries()].map(([name, c]) => ({
-      name, ...c, fillRate: c.fillDemand ? c.accepted / c.fillDemand : null, rejRate: c.delivered ? c.rejected / c.delivered : null,
-    })).sort((a, b) => b.demand - a.demand)
-  }, [filtered, basis])
-
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const pageClamped = Math.min(page, totalPages)
   const visible = filtered.slice((pageClamped - 1) * PAGE_SIZE, pageClamped * PAGE_SIZE)
@@ -554,36 +536,6 @@ export default function GrnUploadPage() {
           {basis === 'value' && ' ₹ values each unit at its PO price; SKUs with no price on file are excluded from the ₹ figure.'}
         </p>
 
-        {/* Per-client scorecard — fill rate + rejection rate, same filters + basis. */}
-        {byClient.length > 0 && (
-          <details className="mb-3 border border-gray-100 rounded" open={byClient.length <= 6}>
-            <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-gray-600 select-none">By client — fill rate &amp; rejection rate ({byClient.length})</summary>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-gray-50"><tr>
-                  <th className="text-left text-[11px] font-medium text-gray-500 px-3 py-1.5">Client</th>
-                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Demand</th>
-                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Accepted</th>
-                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Fill rate</th>
-                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Rejected</th>
-                  <th className="text-right text-[11px] font-medium text-gray-500 px-3 py-1.5">Rejection rate</th>
-                </tr></thead>
-                <tbody>
-                  {byClient.map(c => (
-                    <tr key={c.name} className="border-t border-gray-100">
-                      <td className="px-3 py-1.5 text-sm">{c.name}</td>
-                      <td className="px-3 py-1.5 text-sm text-right">{quality.fmt(c.demand)}</td>
-                      <td className="px-3 py-1.5 text-sm text-right text-green-700">{quality.fmt(c.accepted)}</td>
-                      <td className="px-3 py-1.5 text-sm text-right font-medium">{pct(c.fillRate)}</td>
-                      <td className={`px-3 py-1.5 text-sm text-right ${c.rejected ? 'text-red-600' : 'text-gray-400'}`}>{quality.fmt(c.rejected)}</td>
-                      <td className={`px-3 py-1.5 text-sm text-right ${c.rejRate ? 'text-red-600' : 'text-gray-500'}`}>{pct(c.rejRate)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
-        )}
 
         {listErr && <p className="text-sm text-red-600 mb-2">{listErr}</p>}
 
