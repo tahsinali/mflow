@@ -1,0 +1,86 @@
+import { Router } from 'express'
+import { requireAuth, hasRole } from '../middleware/auth'
+import { ProductionPlan } from '../models/ProductionPlan'
+import SubLot from '../models/SubLot'
+import ProductConfig from '../models/ProductConfig'
+import { istDayKey } from '../services/coverageDigest'
+
+// Plan-driven milling (Task 4): the manager's daily [variety, target kg] intent, with per-variety
+// progress derived LIVE from SubLot (never stored — always recomputed from the current pool so a
+// correction/reversal is reflected immediately, no separate reconciliation step).
+
+const router = Router()
+const PLANNER_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+type Line = { variety: string; targetKg: number }
+type Progress = Record<string, { producedKg: number; toGoKg: number }>
+
+// producedKg = Σ non-reversed SubLot.kg for {orgId, variety, plannedForDay: day}. Queried directly
+// against SubLot (not computeStock — that's org-wide on-hand, not scoped to a single plan day).
+async function progressForLines(orgId: string, day: string, lines: Line[]): Promise<Progress> {
+  const lots = await SubLot.find({ orgId, plannedForDay: day, reversedAt: { $exists: false } }).select('variety kg').lean()
+  const byVariety: Record<string, number> = {}
+  for (const l of lots) {
+    if (!l.variety) continue
+    byVariety[l.variety] = (byVariety[l.variety] ?? 0) + (l.kg ?? 0)
+  }
+  const progress: Progress = {}
+  for (const line of lines) {
+    const producedKg = byVariety[line.variety] ?? 0
+    progress[line.variety] = { producedKg, toGoKg: Math.max(0, line.targetKg - producedKg) }
+  }
+  return progress
+}
+
+router.get('/', requireAuth, async (req, res) => {
+  if (!PLANNER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const day = String(req.query.day || istDayKey(new Date()))
+    if (!DAY_RE.test(day)) return res.status(400).json({ error: 'bad_day' })
+
+    const [plan, configs] = await Promise.all([
+      ProductionPlan.findOne({ orgId, day }).lean(),
+      ProductConfig.find({ orgId, productType: 'milled' }).select('productKey').lean(),
+    ])
+    const lines: Line[] = plan?.lines ?? []
+    const progress = await progressForLines(orgId, day, lines)
+    const varieties = configs.map(c => ({ key: c.productKey as string, name: c.productKey as string }))
+    res.json({ day, lines, progress, varieties })
+  } catch (err) {
+    console.error('[plan get]', err)
+    res.status(400).json({ error: 'plan_read_failed' })
+  }
+})
+
+router.put('/', requireAuth, async (req, res) => {
+  if (!PLANNER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const uid = res.locals.uid
+    const day = String(req.body.day ?? '')
+    if (!DAY_RE.test(day)) return res.status(400).json({ error: 'bad_day' })
+
+    // Explicit field allowlist — no `...req.body` spread. Drop lines with no variety or a
+    // non-finite/negative target rather than persisting garbage.
+    const rawLines = Array.isArray(req.body.lines) ? req.body.lines : []
+    const lines: Line[] = rawLines
+      .map((l: any) => ({ variety: String(l?.variety ?? ''), targetKg: Number(l?.targetKg) }))
+      .filter((l: Line) => l.variety && Number.isFinite(l.targetKg) && l.targetKg >= 0)
+
+    await ProductionPlan.findOneAndUpdate(
+      { orgId, day },
+      { $set: { lines, updatedBy: uid }, $setOnInsert: { orgId, day, createdBy: uid } },
+      { upsert: true, new: true },
+    )
+
+    const progress = await progressForLines(orgId, day, lines)
+    res.json({ day, lines, progress })
+  } catch (err) {
+    console.error('[plan put]', err)
+    res.status(400).json({ error: 'plan_save_failed' })
+  }
+})
+
+export default router

@@ -18,7 +18,8 @@ const fmtDate = (iso: string): string => {
   return new Date(t + IST_OFFSET_MS).toISOString().slice(0, 10).split('-').reverse().join('/')
 }
 
-const istDayKey = (d: Date): string => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10)
+// Exported: reused by routes/plan.ts (plan-driven milling) for the default `day` query param.
+export const istDayKey = (d: Date): string => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10)
 
 // Claim the right to send today's coverage digest, atomically. The host inventory sweep fires every
 // ~10 min, so without this the digest would re-send all day. Single-document conditional update, so two
