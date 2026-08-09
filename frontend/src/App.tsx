@@ -176,7 +176,8 @@ export default function App() {
             <Route path="/dispatch/discrepancies" element={<DiscrepanciesPage />} />
             <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
             <Route path="/dispatch/review" element={<DispatchReviewPage />} />
-            <Route path="/dispatch/grn-upload" element={<GrnUploadPage />} />
+            <Route path="/dispatch/grn" element={<GrnUploadPage />} />
+            <Route path="/dispatch/grn-upload" element={<Navigate to="/dispatch/grn" replace />} />
             <Route path="/dispatch/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
             <Route path="/trace/:code" element={<TracePage />} />

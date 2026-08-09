@@ -92,6 +92,27 @@ describe('GRN reconciliation list (#5)', () => {
     expect(res.body.rows.length).toBe(1)
     expect(res.body.rows[0].poNumber).toBe('PO-AAA')
   })
+
+  it('detail returns the parsed lines of each ingested GRN, and is org-scoped', async () => {
+    const ORG = 'org-grn-detail'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-grn-d' }
+    const other = { roles: ['plant_manager'], orgId: 'org-grn-other', uid: 'pm-other' }
+    await GrnReceipt.deleteMany({ orgId: ORG })
+    const rec = await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-DET', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', uploadedByName: 'Op', fileHash: 'd1', fileUrl: 'https://x/f.pdf',
+        parsedPoNumber: 'PO-DET', source: 'inbound_email', sourceEmailFrom: 'vendor@x.com',
+        parsedLines: [{ clientSku: 'SKU-1', batchCode: 'B7', receivedQty: 10, damagedQty: 1, rejectedQty: null }] }],
+      status: 'awaiting' })
+    const res = await as(pm).get(`/api/challans/grn-list/${rec._id}`)
+    expect(res.status).toBe(200)
+    expect(res.body.grns.length).toBe(1)
+    expect(res.body.grns[0].source).toBe('inbound_email')
+    expect(res.body.grns[0].fileUrl).toBe('https://x/f.pdf')
+    expect(res.body.grns[0].parsedLines[0]).toMatchObject({ clientSku: 'SKU-1', batchCode: 'B7', receivedQty: 10, damagedQty: 1 })
+    // Another tenant cannot read it.
+    const cross = await as(other).get(`/api/challans/grn-list/${rec._id}`)
+    expect(cross.status).toBe(404)
+  })
 })
 
 describe('challan routes — multi-tenant isolation', () => {

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { apiPost } from '../api/client'
+import { Fragment, useCallback, useEffect, useState } from 'react'
+import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadGrnPdf } from '../photos/uploadPhoto'
 
@@ -19,6 +19,25 @@ const badge: Record<Resolution, string> = {
   ambiguous: 'bg-amber-100 text-amber-700', duplicate: 'bg-gray-200 text-gray-600',
 }
 
+// ── Ingested-GRN list (already-committed receipts) ─────────────────────────────
+interface ListRow {
+  _id: string; poNumber: string; clientGstin: string; clientName: string | null
+  status: 'awaiting' | 'reconciled' | 'discrepancy'; grnCount: number
+  grnValue: number | null; dispatchedValue: number | null; variance: number | null; updatedAt: string
+}
+interface ParsedLine { clientSku: string; batchCode: string | null; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
+interface DetailGrn {
+  uploadedAt: string; uploadedByName: string | null; fileUrl: string | null; parsedPoNumber: string | null
+  source: 'upload' | 'inbound_email'; sourceEmailFrom: string | null; parsedLines: ParsedLine[]
+}
+interface Detail { _id: string; grns: DetailGrn[] }
+
+const statusBadge: Record<ListRow['status'], string> = {
+  awaiting: 'bg-amber-100 text-amber-700', reconciled: 'bg-green-100 text-green-700', discrepancy: 'bg-red-100 text-red-700',
+}
+const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
+const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+
 async function toBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const rd = new FileReader()
@@ -34,6 +53,40 @@ export default function GrnUploadPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+
+  // Ingested-GRN list state.
+  const [list, setList] = useState<ListRow[]>([])
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [q, setQ] = useState('')
+  const [listErr, setListErr] = useState('')
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
+
+  const loadList = useCallback(async (p: number, query: string) => {
+    setListErr('')
+    try {
+      const params = new URLSearchParams({ page: String(p) })
+      if (query.trim()) params.set('q', query.trim())
+      const r = await apiGet<{ rows: ListRow[]; totalPages: number }>(`/challans/grn-list?${params}`)
+      setList(r.rows); setTotalPages(r.totalPages)
+    } catch (e) { setListErr(String((e as Error).message ?? e)) }
+  }, [])
+
+  // Reload the list when the page changes; the search box drives page back to 1 on submit.
+  useEffect(() => { loadList(page, q) /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [page])
+
+  async function toggleDetail(id: string) {
+    const isOpen = !open[id]
+    setOpen(o => ({ ...o, [id]: isOpen }))
+    if (isOpen && !details[id]) {
+      setDetails(d => ({ ...d, [id]: 'loading' }))
+      try {
+        const detail = await apiGet<Detail>(`/challans/grn-list/${id}`)
+        setDetails(d => ({ ...d, [id]: detail }))
+      } catch (e) { setListErr(String((e as Error).message ?? e)); setDetails(d => { const { [id]: _drop, ...rest } = d; return rest }) }
+    }
+  }
 
   async function onFiles(files: FileList | null) {
     if (!files?.length) return
@@ -79,12 +132,14 @@ export default function GrnUploadPage() {
         const res = byHash.get(r.fileHash)
         return res ? { ...r, committed: res.ok ? 'ok' : (res.error ?? 'failed') } : r
       }))
+      // A commit adds to the ingested list — refresh it so the new receipt shows up immediately.
+      await loadList(page, q)
     } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setBusy(false) }
   }
 
   return (
     <div className="p-4 max-w-4xl mx-auto">
-      <h1 className="text-lg font-semibold mb-1">Upload GRNs</h1>
+      <h1 className="text-lg font-semibold mb-1">GRNs</h1>
       <p className="text-xs text-gray-400 mb-3">Drop one or many client GRN PDFs. Each is matched to its PO by the PO number on the document. Fix any that can't be matched, then commit.</p>
 
       <label className="inline-block px-3 py-2 rounded bg-gray-800 text-white text-sm cursor-pointer">
@@ -144,6 +199,117 @@ export default function GrnUploadPage() {
           </button>
         </>
       )}
+
+      {/* ── Ingested GRNs ─────────────────────────────────────────────────────── */}
+      <div className="mt-8">
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-base font-semibold">Ingested GRNs</h2>
+          <form onSubmit={e => { e.preventDefault(); setPage(1); loadList(1, q) }} className="flex gap-1">
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="PO / client"
+              className="border rounded px-2 py-1 text-sm w-40" />
+            <button type="submit" className="px-2 py-1 rounded bg-gray-800 text-white text-xs">Search</button>
+          </form>
+        </div>
+        <p className="text-xs text-gray-400 mb-2">Every committed GRN, uploaded or auto-filed from email. Expand a PO to see the lines parsed off each document — open the source PDF to cross-check the parse.</p>
+        {listErr && <p className="text-sm text-red-600 mb-2">{listErr}</p>}
+
+        <div className="overflow-x-auto border border-gray-100 rounded">
+          <table className="w-full">
+            <thead className="bg-gray-50"><tr>
+              <th className="text-left text-xs font-medium text-gray-500 px-3 py-2"></th>
+              <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">PO</th>
+              <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Client</th>
+              <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Status</th>
+              <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">GRNs</th>
+              <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Received</th>
+              <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Variance</th>
+            </tr></thead>
+            <tbody>
+              {list.map(r => (
+                <Fragment key={r._id}>
+                  <tr className="border-t border-gray-100">
+                    <td className="px-3 py-2 text-sm">
+                      <button type="button" className="text-gray-500 hover:text-gray-800 w-4" onClick={() => toggleDetail(r._id)}>
+                        {open[r._id] ? '▾' : '▸'}
+                      </button>
+                    </td>
+                    <td className="px-3 py-2 text-sm font-medium">{r.poNumber}</td>
+                    <td className="px-3 py-2 text-sm">{r.clientName ?? r.clientGstin}</td>
+                    <td className="px-3 py-2 text-sm"><span className={`px-2 py-0.5 rounded text-xs ${statusBadge[r.status]}`}>{r.status}</span></td>
+                    <td className="px-3 py-2 text-sm text-right">{r.grnCount}</td>
+                    <td className="px-3 py-2 text-sm text-right">{inr(r.grnValue)}</td>
+                    <td className={`px-3 py-2 text-sm text-right ${r.variance ? 'text-red-600' : 'text-gray-500'}`}>{inr(r.variance)}</td>
+                  </tr>
+                  {open[r._id] && (
+                    <tr className="border-t border-gray-50 bg-gray-50/60">
+                      <td></td>
+                      <td colSpan={6} className="px-3 py-2">
+                        {details[r._id] === 'loading' || !details[r._id]
+                          ? <span className="text-sm text-gray-400">Loading…</span>
+                          : (details[r._id] as Detail).grns.length === 0
+                            ? <span className="text-sm text-gray-400">No parsed documents on this receipt.</span>
+                            : <div className="space-y-3">
+                                {(details[r._id] as Detail).grns.map((g, gi) => (
+                                  <div key={gi} className="border border-gray-200 rounded bg-white p-2">
+                                    <div className="flex items-center justify-between flex-wrap gap-1 mb-1">
+                                      <span className="text-xs text-gray-500">
+                                        <span className={`px-1.5 py-0.5 rounded text-[11px] mr-1 ${g.source === 'inbound_email' ? 'bg-blue-100 text-blue-700' : 'bg-gray-200 text-gray-600'}`}>
+                                          {g.source === 'inbound_email' ? 'email' : 'upload'}
+                                        </span>
+                                        {fmtDateTime(g.uploadedAt)}
+                                        {g.uploadedByName ? ` · ${g.uploadedByName}` : ''}
+                                        {g.sourceEmailFrom ? ` · ${g.sourceEmailFrom}` : ''}
+                                        {g.parsedPoNumber ? ` · parsed PO ${g.parsedPoNumber}` : ''}
+                                      </span>
+                                      {g.fileUrl
+                                        ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">View source PDF ↗</a>
+                                        : <span className="text-xs text-gray-400">no file</span>}
+                                    </div>
+                                    {g.parsedLines.length === 0
+                                      ? <p className="text-xs text-gray-400">No lines parsed.</p>
+                                      : <table className="w-full">
+                                          <thead><tr>
+                                            <th className="text-left text-[11px] font-medium text-gray-400 px-2 py-1">SKU</th>
+                                            <th className="text-left text-[11px] font-medium text-gray-400 px-2 py-1">Batch</th>
+                                            <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Received</th>
+                                            <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Damaged</th>
+                                            <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Rejected</th>
+                                          </tr></thead>
+                                          <tbody>
+                                            {g.parsedLines.map((l, li) => (
+                                              <tr key={li} className="border-t border-gray-100">
+                                                <td className="px-2 py-1 text-sm">{l.clientSku}</td>
+                                                <td className="px-2 py-1 text-sm text-gray-500">{l.batchCode ?? '—'}</td>
+                                                <td className="px-2 py-1 text-sm text-right">{l.receivedQty}</td>
+                                                <td className="px-2 py-1 text-sm text-right">{l.damagedQty ?? '—'}</td>
+                                                <td className="px-2 py-1 text-sm text-right">{l.rejectedQty ?? '—'}</td>
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>}
+                                  </div>
+                                ))}
+                              </div>}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+              {list.length === 0 && <tr><td colSpan={7} className="px-3 py-3 text-sm text-gray-400">No committed GRNs{q ? ' match this search' : ' yet'}.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-center gap-3 mt-3 text-sm">
+            <button disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}
+              className="px-2 py-1 rounded border border-gray-200 disabled:opacity-40">Prev</button>
+            <span className="text-gray-500">Page {page} / {totalPages}</span>
+            <button disabled={page >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+              className="px-2 py-1 rounded border border-gray-200 disabled:opacity-40">Next</button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
