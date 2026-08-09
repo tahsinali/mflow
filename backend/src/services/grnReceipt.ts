@@ -76,9 +76,31 @@ export async function recomputeAndSave(doc: any, orgId: string, poNumber: string
   catch (e) { console.error('[grn ar credit]', e) }
 }
 
+// Re-run a PO's GRN reconciliation IF a GRN already exists for it — a no-op otherwise. Call this after a
+// dispatch is recorded for the PO: a GRN can be auto-filed from the client's email HOURS before our team
+// keys in the matching dispatch, and reconcile() at commit time then had nothing to compare against (it
+// tied 0-against-0 and froze as "reconciled"). recomputeAndSave rebuilds the reconciliation from the now
+// present dispatched lines, flips the PO's challans, refreshes any closeout snapshot, and re-nets the AR
+// credit — so the late dispatch retroactively corrects the early GRN.
+export async function reReconcilePoGrn(orgId: string, poNumber: string, clientGstin: string): Promise<void> {
+  const doc = await GrnReceipt.findOne({ orgId, poNumber, clientGstin })
+  if (!doc) return
+  await recomputeAndSave(doc, orgId, poNumber, clientGstin)
+}
+
+// Order-independent fingerprint of a GRN's parsed lines (SKU + received/damaged/rejected qty). Two GRNs
+// with the same fingerprint carry identical numbers — the hallmark of the same document re-forwarded (each
+// forward re-encodes the PDF, so the byte-level fileHash differs and would otherwise slip past dedup).
+export function grnContentSig(lines: { clientSku: string; receivedQty: number; damagedQty?: number | null; rejectedQty?: number | null }[]): string {
+  return (lines ?? [])
+    .map(l => `${l.clientSku}:${Number(l.receivedQty) || 0}:${Number(l.damagedQty) || 0}:${Number(l.rejectedQty) || 0}`)
+    .sort().join('|')
+}
+
 // Append one GRN to a PO's receipt (creating it, inheriting isTest from the PO's challans) and recompute.
+// allowDuplicateContent overrides the content-dedup guard (a human confirming a genuine identical reship).
 export async function commitGrn(
-  orgId: string, poNumber: string, clientGstin: string, entry: GrnCommitEntry,
+  orgId: string, poNumber: string, clientGstin: string, entry: GrnCommitEntry, allowDuplicateContent = false,
 ): Promise<{ ok: boolean; error?: string }> {
   // Org-wide dedup: reject if this exact file was already committed to ANY PO, not just this one — the
   // resolve preview flags it too, this is the authoritative server-side guard (also covers a mis-picked PO).
@@ -92,6 +114,15 @@ export async function commitGrn(
       clientName: anyCh?.clientName ?? null, isTest: !!anyCh?.isTest, grns: [],
     })
   }
+  // Content-dedup: a re-forward of an already-filed GRN has different bytes (new fileHash) but the SAME
+  // parsed numbers. Catch that so re-forwards don't double-count damaged/rejected — unless explicitly
+  // confirmed (a real second shipment that happens to match line-for-line).
+  if (!allowDuplicateContent) {
+    const sig = grnContentSig(entry.parsedLines)
+    if ((doc.get('grns') as any[]).some(g => grnContentSig(g.parsedLines) === sig)) {
+      return { ok: false, error: 'duplicate_content' }
+    }
+  }
   ;(doc.get('grns') as any[]).push({
     uploadedAt: new Date(), uploadedBy: entry.uploadedBy, uploadedByName: entry.uploadedByName ?? null,
     fileHash: entry.fileHash, fileUrl: entry.fileUrl ?? null,
@@ -101,4 +132,32 @@ export async function commitGrn(
   })
   await recomputeAndSave(doc, orgId, poNumber, clientGstin)
   return { ok: true }
+}
+
+// Remove ONE ingested GRN document (by its fileHash) from a receipt — undo an accidental/duplicate commit.
+// Re-reconciles the PO afterwards; if it was the last GRN, the receipt is deleted and the PO reverts to
+// plain 'dispatched' (its challans + closeout + AR credit are reset to the no-GRN state).
+export async function removeGrnDoc(
+  orgId: string, receiptId: string, fileHash: string,
+): Promise<{ ok: boolean; error?: string; deletedReceipt?: boolean }> {
+  const doc = await GrnReceipt.findOne({ _id: receiptId, orgId })
+  if (!doc) return { ok: false, error: 'not_found' }
+  const grns = doc.get('grns') as any[]
+  const idx = grns.findIndex(g => g.fileHash === fileHash)
+  if (idx < 0) return { ok: false, error: 'grn_not_found' }
+  const po = doc.get('poNumber') as string, gstin = doc.get('clientGstin') as string
+  grns.splice(idx, 1)
+  if (grns.length === 0) {
+    await doc.deleteOne()
+    await Challan.updateMany(
+      { orgId, poNumbers: po, status: { $in: ['reconciled', 'discrepancy'] }, $expr: { $eq: [{ $size: '$poNumbers' }, 1] } },
+      { $set: { status: 'dispatched' } },
+    )
+    try { await refreshCloseoutReconForPo(orgId, po, gstin) } catch (e) { console.error('[grn remove closeout]', e) }
+    try { await reconcileReceivableCreditForPo(orgId, po, gstin) } catch (e) { console.error('[grn remove ar]', e) }
+    return { ok: true, deletedReceipt: true }
+  }
+  doc.markModified('grns')
+  await recomputeAndSave(doc, orgId, po, gstin)
+  return { ok: true, deletedReceipt: false }
 }

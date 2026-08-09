@@ -16,7 +16,7 @@ import type { ParsedGrn } from './services/grnParse'
 const app = createApp()
 const B64 = 'JVBERi0xLjQK-inbound-fake'
 const parsed: ParsedGrn = { poNumber: 'PO1', client: { name: 'Acme', gstin: 'G1' }, lines: [{ clientSku: 'S1', batchCode: null, receivedQty: 20, damagedQty: null, rejectedQty: null }] }
-const deps = { fetchPdf: async () => ({ filename: 'g.pdf', base64: B64 }), parsePdf: async () => parsed }
+const deps = { fetchPdf: async () => ({ filename: 'g.pdf', base64: B64 }), parsePdf: async () => parsed, fetchXlsx: async () => null }
 
 // One inbound-enabled org (slug 'A') whose GRN mailbox is grn@in.millstory.in, trusting @acme.com.
 // @retailer.com is also allowlisted AND flagged as an xlsx sender (that client emails Excel GRNs).
@@ -85,12 +85,19 @@ test('processInboundGrn falls back to the PDF path when an xlsx sender attaches 
   expect(fetchPdf).toHaveBeenCalledOnce()
 })
 
-test('processInboundGrn does NOT use the xlsx path for a non-xlsx sender', async () => {
+test('processInboundGrn routes by ATTACHMENT type, not sender — an xlsx is parsed as xlsx even from a non-xlsx-listed sender', async () => {
   await connectDB(); await seedOrgA(); await seedPoA()
-  const fetchXlsx = vi.fn(async () => ({ filename: 'x.xlsx', base64: 'zzz' }))
-  const out = await processInboundGrn({ emailId: 'em_x3', from: 'ap@acme.com', to: ['grn@in.millstory.in'] }, { ...deps, fetchXlsx })
+  // Forward-friendly: client GRNs arrive via auto-forward, so evt.from is our own address, never the
+  // originator. An attached spreadsheet must take the xlsx path regardless of who forwarded it.
+  const xlsxParsed: ParsedGrn = { poNumber: 'PO1', client: { name: null, gstin: null }, lines: [{ clientSku: 'S1', batchCode: null, receivedQty: 20, damagedQty: null, rejectedQty: null }] }
+  const fetchXlsx = vi.fn(async () => ({ filename: 'grn.xlsx', base64: 'UEsDBB-fwd-xlsx' }))
+  const parseXlsx = vi.fn(async () => xlsxParsed)
+  const fetchPdf = vi.fn(deps.fetchPdf)
+  const out = await processInboundGrn({ emailId: 'em_x3', from: 'ap@acme.com', to: ['grn@in.millstory.in'] }, { ...deps, fetchXlsx, parseXlsx, fetchPdf })
   expect(out).toMatchObject({ status: 'committed', poNumber: 'PO1' })
-  expect(fetchXlsx).not.toHaveBeenCalled()   // acme is not an xlsx sender → PDF path only
+  expect(fetchXlsx).toHaveBeenCalledOnce()   // attachment type drives routing now
+  expect(parseXlsx).toHaveBeenCalledOnce()
+  expect(fetchPdf).not.toHaveBeenCalled()    // xlsx present → PDF path skipped
 })
 
 test('processInboundGrn rejects an un-allowlisted sender WITHOUT fetching the attachment', async () => {

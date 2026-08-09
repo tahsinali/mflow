@@ -83,9 +83,10 @@ export function decideInboundGrn(
 const appBase = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')
 
 // Best-effort operator notification (auto-filed confirmations + "needs a human" handoffs). Reuses the
-// org's PO notify recipients; silent when none / no API key (sendResendEmail hard-returns).
-async function notify(orgId: string, settings: any, subject: string, lines: string[]): Promise<void> {
-  const to = await resolvePoRecipients(orgId, settings)
+// org's PO notify recipients (the configured System Admin distro); silent when none / no API key
+// (sendResendEmail hard-returns).
+async function notify(settings: any, subject: string, lines: string[]): Promise<void> {
+  const to = resolvePoRecipients(settings)
   if (!to.length) return
   const html = `<div style="font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;max-width:560px;color:#111">`
     + lines.map(l => `<p style="font-size:14px;margin:6px 0">${esc(l)}</p>`).join('')
@@ -116,7 +117,7 @@ export async function processInboundGrn(
 
   // Signature proves it's really Resend; the allowlist proves we trust THIS sender.
   if (!senderAllowed(evt.from, org.inbound.allowedSenders)) {
-    await notify(org.orgId, org.settings, 'GRN email from an un-allowlisted sender', [
+    await notify(org.settings, 'GRN email from an un-allowlisted sender', [
       `An email with subject "${evt.subject ?? '(no subject)'}" arrived from ${extractEmail(evt.from)} but that sender is not on the inbound GRN allowlist, so it was NOT filed.`,
       'Add the sender under System Admin → Inbound GRN if it is legitimate, or upload the GRN manually.',
     ])
@@ -130,20 +131,24 @@ export async function processInboundGrn(
   // gracefully (status 'error') so Resend doesn't retry-storm the same failing message. This mirrors
   // the other "needs a human" handoffs — someone files it manually from the GRN page.
   try {
-    // One client sends its GRN as an Excel sheet, parsed by mapped columns; everyone else stays PDF +
-    // Claude. Gate strictly on that client's sender (deny-by-default, same matching as the allowlist).
-    // Prefer the xlsx attachment for that sender but fall back to a PDF if no xlsx is present.
-    const wantXlsx = senderAllowed(evt.from, org.inbound.xlsxSenders)
-    let file = wantXlsx ? await fetchXlsx(evt.emailId, apiKey) : null
+    // Route by the attachment that's ACTUALLY present, not by sender. Client GRNs reach us via an
+    // auto-forward (clients don't email our inbound address directly), so evt.from is always our own
+    // forwarding address and a per-sender xlsx gate can never match the real originator. An Excel sheet ⇒
+    // the mapped-column parser; otherwise a PDF ⇒ Claude. fetchXlsx returns null when no spreadsheet is
+    // attached, so PDF-only emails fall straight through. (xlsxSenders is retained in settings but no
+    // longer gates — the file type is directly observable and more reliable than a forwarded From.)
+    let file = await fetchXlsx(evt.emailId, apiKey)
     let parse = parseXlsx
-    const usedXlsx = !!file
+    let usedXlsx = !!file
     if (!file) {
       file = await fetchPdf(evt.emailId, apiKey)
       parse = parsePdf
+      usedXlsx = false
     }
     if (!file) {
-      await notify(org.orgId, org.settings, 'GRN email had no attachment to file', [
-        `An email from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") had no PDF${wantXlsx ? ' or Excel' : ''} attachment, so nothing was filed.`,
+      await notify(org.settings, 'GRN email had no attachment to file', [
+        `An email from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") had no PDF or Excel attachment, so nothing was filed.`,
+        'If the GRN is a link or is inline in the email body rather than an attached file, download it and upload it on the GRN page.',
       ])
       return { status: 'error', reason: 'no_pdf' }
     }
@@ -171,14 +176,16 @@ export async function processInboundGrn(
         source: 'inbound_email', sourceEmailFrom: extractEmail(evt.from), sourceEmailId: evt.emailId,
       })
       if (!r.ok) {
+        // A re-forward of an already-filed GRN (same numbers, different bytes) — skip quietly, don't double-count.
+        if (r.error === 'duplicate_content') return { status: 'skipped', reason: 'duplicate_content' }
         // Lost a race (committed between resolve and commit) or another guard fired → hand to a human.
-        await notify(org.orgId, org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
+        await notify(org.settings, `GRN email could not be auto-filed (${po.poNumber})`, [
           `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber} but could not be filed automatically (${r.error}).`,
           'Please review and upload it on the GRN page.',
         ])
         return { status: 'review', reason: r.error ?? 'commit_failed', poNumber: po.poNumber }
       }
-      await notify(org.orgId, org.settings, `GRN auto-filed against ${po.poNumber}`, [
+      await notify(org.settings, `GRN auto-filed against ${po.poNumber}`, [
         `A GRN emailed by ${extractEmail(evt.from)} was parsed and filed automatically against PO ${po.poNumber} (${po.clientName ?? 'client'}).`,
         `Lines received: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.`,
         'Open MFlow to review the reconciliation.',
@@ -190,7 +197,7 @@ export async function processInboundGrn(
     const detail = decision.reason === 'no_po' ? 'no matching PO was found'
       : decision.reason === 'ambiguous' ? 'it matched more than one PO'
       : 'the parse was not confident enough to file automatically'
-    await notify(org.orgId, org.settings, 'GRN email needs manual filing', [
+    await notify(org.settings, 'GRN email needs manual filing', [
       `A GRN from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") could not be auto-filed because ${detail}.`,
       parsed.poNumber ? `Parsed PO: ${parsed.poNumber}.` : 'No PO number was read from the document.',
       parsed.lines?.length ? `Parsed lines: ${parsed.lines.map(l => `${l.clientSku}×${l.receivedQty}`).join(', ')}.` : 'No lines were read.',
@@ -201,7 +208,7 @@ export async function processInboundGrn(
     // Details stay server-side; the operator email is deliberately non-technical + actionable. The
     // failure-notify is itself best-effort so a mail hiccup can't mask the original error in the log.
     console.error('[inbound-grn] pipeline failed', { orgId: org.orgId, from: extractEmail(evt.from), emailId: evt.emailId }, err)
-    await notify(org.orgId, org.settings, 'GRN email could not be processed — please file it manually', [
+    await notify(org.settings, 'GRN email could not be processed — please file it manually', [
       `A GRN from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") could not be processed because of an unexpected error, so it was NOT filed automatically.`,
       'The attachment likely could not be read or parsed. Please open the original email and upload the GRN on the GRN page.',
     ]).catch(e => console.error('[inbound-grn] failure-notify failed', e))

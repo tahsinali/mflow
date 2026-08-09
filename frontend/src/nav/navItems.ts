@@ -233,7 +233,7 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Money',
     entries: [
-      { label: 'Upload GRNs', path: '/dispatch/grn-upload', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'GRNs', path: '/dispatch/grn', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
       { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant'] },

@@ -3,7 +3,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { pdfHash } from '../services/poDedup'
 import { parseGrnPdf } from '../services/grnParse'
 import { resolveGrnToPo } from '../services/grnMatch'
-import { commitGrn } from '../services/grnReceipt'
+import { commitGrn, poDispatchedLines } from '../services/grnReceipt'
 import GrnParseCache from '../models/GrnParseCache'
 
 const router = Router()
@@ -35,7 +35,19 @@ router.post('/resolve', requireAuth, async (req, res) => {
         { upsert: true },
       )
       const r = await resolveGrnToPo(orgId, parsed, fileHash, fileUrl)
-      results.push({ fileName, ...r })
+      // Give the reviewer something to JUDGE with (not a blind OK): the exact parsed lines, and — when
+      // the PO matched — the units we actually DISPATCHED per SKU, so the UI can flag zero-qty lines,
+      // SKUs not on the PO, and received-vs-dispatched gaps before the operator commits.
+      let dispatched: { clientSku: string; dispatchedUnits: number }[] | undefined
+      if (r.matchedPo) {
+        try {
+          const { lines } = await poDispatchedLines(orgId, r.matchedPo.poNumber, r.matchedPo.clientGstin)
+          const m = new Map<string, number>()
+          for (const l of lines) m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
+          dispatched = [...m].map(([clientSku, dispatchedUnits]) => ({ clientSku, dispatchedUnits }))
+        } catch (e) { console.error('[grn resolve dispatched]', e) }
+      }
+      results.push({ fileName, ...r, parsedLines: parsed.lines, parsedClient: parsed.client, dispatched })
     } catch (err) {
       console.error('[grn resolve]', err)
       results.push({ fileName, fileHash, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, error: 'grn_parse_failed' })
@@ -63,7 +75,7 @@ router.post('/commit', requireAuth, async (req, res) => {
         uploadedBy: res.locals.uid, uploadedByName: res.locals.displayName ?? null,
         fileHash, fileUrl: cached.fileUrl ?? null, parsedPoNumber: cached.parsedPoNumber ?? null,
         parsedLines: cached.parsedLines ?? [],
-      })
+      }, it?.confirmDuplicate === true)   // operator ticked "add anyway" past the content-dup warning
       if (r.ok) await GrnParseCache.deleteOne({ orgId, fileHash })
       results.push({ fileHash, ...r })
     } catch (err) {

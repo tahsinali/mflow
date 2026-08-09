@@ -11,7 +11,11 @@ import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from '../s
 import { spawnRemainderJob } from '../services/makeup'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePo } from '../services/poExpiry'
+import { buildDispatchHistory } from '../services/dispatchHistory'
+import { reReconcilePoGrn, removeGrnDoc } from '../services/grnReceipt'
 import GrnReceipt from '../models/GrnReceipt'
+import PoDraft from '../models/PoDraft'
+import ClientSkuMapping from '../models/ClientSkuMapping'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -249,6 +253,185 @@ router.get('/grn-list', requireAuth, async (req, res) => {
   res.json({ rows, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) })
 })
 
+// GRN overview — the full dispatched-PO universe (from buildDispatchHistory) LEFT-JOINed with each PO's
+// GrnReceipt, so this one list surfaces BOTH received GRNs and POs still MISSING a GRN. Every dispatched
+// member PO appears exactly once, classified as: missing (dispatched, no GRN yet), discrepancy (GRN in,
+// values don't tie out), or reconciled (GRN in, ties out). Numbers come from ONE source (dispatch
+// history) so dispatched/received/variance never drift; the GrnReceipt only supplies status + id (for the
+// parse drill-down) + doc count. Returned unpaginated — the client filters/sorts/paginates for instant
+// response (a few hundred POs). Managers + operators. Scoped to the caller's org.
+router.get('/grn-overview', requireAuth, async (_req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const [history, receipts] = await Promise.all([
+    buildDispatchHistory(orgId),
+    GrnReceipt.find({ orgId }).select('poNumber clientGstin status grns').lean(),
+  ])
+  const key = (po: string, gstin: string) => `${po}|||${gstin}`
+  const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
+  // Lookups for the quality funnel in three bases (Units / Kg / ₹):
+  //  • priceMap  (po|||sku → ₹/unit): PRIMARY from the PO ORDER — it prices every SKU regardless of which
+  //    shipment (or whether) it dispatched in; a GRN can acknowledge a SKU that shipped on a different load,
+  //    so pricing off one dispatch would miss it. Dispatch sell price is a FALLBACK for a shipped-not-ordered SKU.
+  //  • gramMap   (gstin|||sku → net grams/unit): from order lines, backfilled from the SKU master (ClientSkuMapping).
+  //  • demandByPo(po|||gstin → ordered {units,kg,value}): the funnel's TOP — what the client ORDERED.
+  // ₹ is GST-EXCLUSIVE throughout (order unitPrice / dispatch sell price) so the funnel stages tie out.
+  const allPos = [...new Set(history.map(h => h.poNumber))]
+  const skuKey = (po: string, sku: string) => `${po}|||${sku}`
+  const gramKey = (gstin: string, sku: string) => `${gstin}|||${sku}`
+  const priceMap = new Map<string, number>()
+  const gramMap = new Map<string, number>()
+  const demandByPo = new Map<string, { units: number; kg: number; value: number }>()
+  const dispatchByPo = new Map<string, { units: number; kg: number }>()   // shipped units/kg per PO (value = h.dispatchedValue)
+  if (allPos.length) {
+    const drafts = await PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
+      .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.packSizeGrams').lean()
+    // Ordered qty per (PO, gstin, SKU) — kept so demand KG can be computed AFTER gramMap is fully built
+    // (a line's own packSizeGrams is usually blank; the real weight comes from the SKU master below).
+    const demandLines: { k: string; gstin: string; sku: string; qty: number }[] = []
+    for (const d of drafts as any[]) {
+      const draftGstin = d.clientGstin as string
+      for (const sp of (d.sourcePos as any[] ?? [])) {
+        const g = (sp.clientGstin as string) ?? draftGstin
+        const dm = demandByPo.get(key(sp.poNumber, g)) ?? { units: 0, kg: 0, value: 0 }
+        for (const l of (sp.lines as any[] ?? [])) {
+          const qty = Number(l.qty) || 0, price = Number(l.unitPrice) || 0, grams = Number(l.packSizeGrams) || 0
+          dm.units += qty; dm.value += qty * price
+          if (price > 0 && !priceMap.has(skuKey(sp.poNumber, l.clientSku))) priceMap.set(skuKey(sp.poNumber, l.clientSku), price)
+          if (grams > 0 && !gramMap.has(gramKey(g, l.clientSku))) gramMap.set(gramKey(g, l.clientSku), grams)
+          demandLines.push({ k: key(sp.poNumber, g), gstin: g, sku: l.clientSku, qty })
+        }
+        demandByPo.set(key(sp.poNumber, g), dm)
+      }
+    }
+    // SKU master fills a net weight for any SKU not present on an order line (e.g. a GRN SKU never ordered).
+    const skus = await ClientSkuMapping.find({ orgId }).select('clientGstin clientSku packSizeGrams').lean()
+    for (const s of skus as any[]) {
+      const grams = Number(s.packSizeGrams) || 0
+      if (grams > 0 && !gramMap.has(gramKey(s.clientGstin, s.clientSku))) gramMap.set(gramKey(s.clientGstin, s.clientSku), grams)
+    }
+    // Second pass: demand KG now that gramMap has the SKU-master weights.
+    for (const dl of demandLines) {
+      const kgPer = (gramMap.get(gramKey(dl.gstin, dl.sku)) ?? 0) / 1000
+      if (kgPer) demandByPo.get(dl.k)!.kg += dl.qty * kgPer
+    }
+    // Dispatched challan lines for ALL POs in view — the DISPATCHED funnel tile (units/kg) plus the price
+    // fallback (a SKU shipped but not on the order). Single-PO challans only; ₹ for the tile stays h.dispatchedValue.
+    const dispatchLines: { k: string; gstin: string; sku: string; units: number }[] = []
+    const priced = await Challan.find({ orgId, poNumbers: { $in: allPos }, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] } })
+      .select('poNumbers clientGstin lines.clientSku lines.dispatchedUnits lines.unitSellPrice').lean()
+    for (const c of priced as any[]) {
+      if ((c.poNumbers as string[] | undefined)?.length !== 1) continue          // skip legacy multi-PO challans
+      const po = c.poNumbers[0], gstin = c.clientGstin as string
+      const dp = dispatchByPo.get(key(po, gstin)) ?? { units: 0, kg: 0 }
+      for (const l of (c.lines as any[] ?? [])) {
+        const u = Number(l.dispatchedUnits) || 0, p = Number(l.unitSellPrice) || 0
+        dp.units += u
+        if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)   // fallback only
+        dispatchLines.push({ k: key(po, gstin), gstin, sku: l.clientSku, units: u })
+      }
+      dispatchByPo.set(key(po, gstin), dp)
+    }
+    for (const dl of dispatchLines) {   // dispatched KG now that gramMap is complete
+      const kgPer = (gramMap.get(gramKey(dl.gstin, dl.sku)) ?? 0) / 1000
+      if (kgPer) dispatchByPo.get(dl.k)!.kg += dl.units * kgPer
+    }
+  }
+  const round1 = (n: number) => Math.round(n * 10) / 10
+  const trip = (o: { units: number; kg: number; value: number }) => ({ units: Math.round(o.units), kg: round1(o.kg), value: Math.round(o.value) })
+  const rows = history.map(h => {
+    const rec = byPo.get(key(h.poNumber, h.clientGstin))
+    // Value not yet acknowledged by a GRN: dispatched − received (received 0/null when no GRN value tied out).
+    const variance = Math.round(h.dispatchedValue - (h.receivedValue ?? 0))
+    // Status is derived so the badge can NEVER contradict the columns beside it. With NO GrnReceipt we
+    // split by whether the PO has actually shipped: a recorded dispatch but no GRN back = awaiting_grn
+    // (the chase list); nothing dispatched yet = awaiting_dispatch (not shipped, so no GRN is due). WITH a
+    // GRN: its stored recon can read "reconciled" while acknowledging ₹0 (it reconciled before the dispatch
+    // existed, tying 0-against-0) — so derive from the numbers: engine flagged a per-SKU gap OR received
+    // value materially misses dispatched (>₹1) → discrepancy; else reconciled.
+    const dispatched = h.dispatchedAt != null || h.dispatchedValue > 0
+    const grnStatus: 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled' =
+      !rec ? (dispatched ? 'awaiting_grn' : 'awaiting_dispatch')
+        : (rec.status === 'discrepancy' || Math.abs(variance) > 1) ? 'discrepancy'
+        : 'reconciled'
+    // GRN parsed lines → accepted / damaged / rejected, each in Units / Kg / ₹. Kg needs a pack weight and
+    // ₹ needs a price; a line missing either contributes 0 to THAT basis only — Units is always complete.
+    const acc = { units: 0, kg: 0, value: 0 }, dmg = { units: 0, kg: 0, value: 0 }, rej = { units: 0, kg: 0, value: 0 }
+    if (rec) for (const g of (rec.grns as any[] ?? [])) for (const l of (g.parsedLines as any[] ?? [])) {
+      const rq = Number(l.receivedQty) || 0, dq = Number(l.damagedQty) || 0, jq = Number(l.rejectedQty) || 0
+      const price = priceMap.get(skuKey(h.poNumber, l.clientSku)) ?? 0
+      const kgPer = (gramMap.get(gramKey(h.clientGstin, l.clientSku)) ?? 0) / 1000
+      acc.units += rq; acc.kg += rq * kgPer; acc.value += rq * price
+      dmg.units += dq; dmg.kg += dq * kgPer; dmg.value += dq * price
+      rej.units += jq; rej.kg += jq * kgPer; rej.value += jq * price
+    }
+    const dRaw = demandByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0, value: 0 }
+    const shipRaw = dispatchByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0 }
+    return {
+      poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
+      poStatus: h.status, closeReason: h.closeReason,
+      dispatchedValue: h.dispatchedValue,
+      receivedValue: h.receivedValue,                                  // null when no GRN
+      variance,
+      grnStatus,
+      grnReceiptId: rec ? String(rec._id) : null,
+      grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
+      demand: trip(dRaw), dispatched: trip({ ...shipRaw, value: h.dispatchedValue }),
+      accepted: trip(acc), damaged: trip(dmg), rejected: trip(rej),
+      dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
+    }
+  })
+  const counts = {
+    all: rows.length,
+    awaiting_dispatch: rows.filter(r => r.grnStatus === 'awaiting_dispatch').length,
+    awaiting_grn: rows.filter(r => r.grnStatus === 'awaiting_grn').length,
+    discrepancy: rows.filter(r => r.grnStatus === 'discrepancy').length,
+    reconciled: rows.filter(r => r.grnStatus === 'reconciled').length,
+  }
+  res.json({ rows, counts })
+})
+
+// GRN detail — every ingested GRN document on a per-PO receipt, with the lines parsed off each PDF
+// (SKU / batch / received / damaged / rejected) plus its source PDF link, so an operator can open the
+// original and cross-check that the parse is correct. Two segments (`/grn-list/:id`) so it never shadows
+// or is shadowed by the single-segment `GET /:id`. Managers + operators. Scoped to the caller's org.
+router.get('/grn-list/:id', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const r = await GrnReceipt.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
+  if (!r) return res.status(404).json({ error: 'not_found' })
+  res.json({
+    _id: String(r._id), poNumber: r.poNumber, clientGstin: r.clientGstin, clientName: r.clientName ?? null,
+    status: r.status,
+    grns: (r.grns as any[] ?? []).map(g => ({
+      fileHash: g.fileHash, uploadedAt: g.uploadedAt, uploadedByName: g.uploadedByName ?? null,
+      fileUrl: g.fileUrl ?? null, parsedPoNumber: g.parsedPoNumber ?? null,
+      source: g.source ?? 'upload', sourceEmailFrom: g.sourceEmailFrom ?? null,
+      parsedLines: (g.parsedLines as any[] ?? []).map(l => ({
+        clientSku: l.clientSku, batchCode: l.batchCode ?? null, receivedQty: l.receivedQty,
+        damagedQty: l.damagedQty ?? null, rejectedQty: l.rejectedQty ?? null,
+      })),
+    })),
+    reconciliation: r.reconciliation ?? null,
+  })
+})
+
+// Remove ONE ingested GRN document from a receipt (undo an accidental/duplicate commit), then re-reconcile
+// the PO. Body: { fileHash }. If it was the last GRN the receipt is deleted and the PO reverts to
+// 'dispatched'. Managers + operators; org-scoped inside removeGrnDoc.
+router.post('/grn-list/:id/remove', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const fileHash = String(req.body?.fileHash ?? '').trim()
+  if (!fileHash) return res.status(400).json({ error: 'file_hash_required' })
+  try {
+    const r = await removeGrnDoc(res.locals.orgId, String(req.params.id), fileHash)
+    if (!r.ok) return res.status(r.error === 'not_found' || r.error === 'grn_not_found' ? 404 : 400).json({ error: r.error })
+    res.json(r)
+  } catch (err) {
+    console.error('[grn remove]', err)
+    res.status(400).json({ error: 'grn_remove_failed' })
+  }
+})
+
 // Batch finalize: validate both caps (per-PO over-ordered, per-SKU over-packed) across a batch of DRAFT
 // challans (one per member PO of a run), dispatch each (invoice no, gstMode, FG effects, cumulative job
 // flip, task completion), and — if close — close each distinct member PO. Declared BEFORE /:id routes
@@ -334,6 +517,15 @@ router.post('/finalize', requireAuth, async (req, res) => {
       await refreshJobDispatchState(orgId, String(l.jobId))
       try { await completeDispatchTask(orgId, String(l.jobId), res.locals.uid) } catch (e) { console.error('[completeDispatchTask] non-fatal:', e) }
     }
+  }
+
+  // Re-reconcile any GRN already on a PO we just dispatched — a GRN auto-filed from email before this
+  // dispatch was recorded reconciled against nothing; now the dispatch exists, recompute it. BEFORE the
+  // close block so closeMemberPo snapshots the corrected received value. No-op for POs with no GRN.
+  for (const kv of new Set(challans.map(c => `${((c.get('poNumbers') as string[]) ?? [])[0]}|||${c.get('clientGstin')}`))) {
+    const [po, g] = kv.split('|||')
+    if (!po) continue
+    try { await reReconcilePoGrn(orgId, po, g) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
   }
 
   // Close the whole batch (close:true) or just the selected member POs (closePoNumbers).
@@ -488,6 +680,10 @@ router.post('/:id/dispatch', requireAuth, async (req, res) => {
     catch (err) { console.error('[recordDispatch] non-fatal:', err) }
     await completeDispatchTask(orgId, String(ln.jobId), res.locals.uid)
     try { await maybeCompletePo(orgId, String(ln.jobId)) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
+  }
+  // Re-reconcile a GRN filed before this dispatch was recorded (no-op if none). See finalize + reReconcilePoGrn.
+  for (const po of new Set(((c.get('poNumbers') as string[]) ?? []))) {
+    try { await reReconcilePoGrn(orgId, po, c.get('clientGstin') as string) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
   }
   res.json(c)
 })

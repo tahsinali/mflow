@@ -4,7 +4,7 @@ import { connectDB } from './db'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
 import PoCloseout from './models/PoCloseout'
-import { commitGrn, poDispatchedLines } from './services/grnReceipt'
+import { commitGrn, poDispatchedLines, reReconcilePoGrn, removeGrnDoc } from './services/grnReceipt'
 import { dispatchedForPo } from './services/poCloseout'
 
 const ORG = 'grn-receipt-test'
@@ -67,6 +67,69 @@ test('dispatchedForPo: receivedValue comes from the PO GrnReceipt, not the chall
   // After a full GRN → received = 2100.
   await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'hx', parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
   expect((await dispatchedForPo(ORG, 'PO1', GSTIN)).receivedValue).toBe(2100)
+})
+
+test('reReconcilePoGrn: a GRN filed BEFORE its dispatch gets corrected once the dispatch lands', async () => {
+  await connectDB(); await reset()
+  // GRN arrives first — no dispatched challan exists yet. reconcile() has nothing to compare against, so
+  // it ties 0-against-0 and freezes as "reconciled" with received ₹0 (the BLRPO129601 bug).
+  await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'early',
+    parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 20 }] })
+  let gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.status).toBe('reconciled')
+  expect(gr.reconciliation.totalReceivedValue).toBe(0)          // reconciled against nothing
+
+  // The dispatch is recorded hours later; re-reconciling now recomputes against the real dispatched lines.
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  await reReconcilePoGrn(ORG, 'PO1', GSTIN)
+  gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.reconciliation.totalReceivedValue).toBe(2100)       // now tied to the dispatch
+  expect(gr.status).toBe('reconciled')                          // genuinely reconciled (20 = 20)
+
+  // No GRN on this PO → re-reconcile is a safe no-op.
+  await expect(reReconcilePoGrn(ORG, 'PO-NONE', GSTIN)).resolves.toBeUndefined()
+})
+
+test('commitGrn: content-dedup blocks a re-forward (same numbers, different bytes) unless confirmed', async () => {
+  await connectDB(); await reset()
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  const line = [{ clientSku: 'S1', receivedQty: 18, damagedQty: 1, rejectedQty: 1 }]
+  expect((await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'bytes-A', parsedPoNumber: 'PO1', parsedLines: line })).ok).toBe(true)
+  // Re-forward: DIFFERENT bytes (fileHash) but IDENTICAL parsed numbers → blocked as content-duplicate.
+  const dup = await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'bytes-B', parsedPoNumber: 'PO1', parsedLines: line })
+  expect(dup).toEqual({ ok: false, error: 'duplicate_content' })
+  // Still only one GRN → damaged/rejected counted once.
+  let gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.grns.length).toBe(1)
+  // A genuine identical reship can be forced through with the confirm flag.
+  expect((await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'bytes-C', parsedPoNumber: 'PO1', parsedLines: line }, true)).ok).toBe(true)
+  gr = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr.grns.length).toBe(2)
+})
+
+test('removeGrnDoc: drops one document and re-reconciles; deletes the receipt when it was the last', async () => {
+  await connectDB(); await reset()
+  await Challan.create({ orgId: ORG, clientGstin: GSTIN, poNumbers: ['PO1'], status: 'dispatched', gstMode: 'inter', createdBy: 's',
+    lines: [{ jobId: new mongoose.Types.ObjectId(), clientSku: 'S1', dispatchedUnits: 20, unitSellPrice: 100, gstRate: 5 }] })
+  await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'h1', parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 10 }] })
+  await commitGrn(ORG, 'PO1', GSTIN, { uploadedBy: 'u', fileHash: 'h2', parsedPoNumber: 'PO1', parsedLines: [{ clientSku: 'S1', receivedQty: 10 }] }, true)
+  const gr0 = await GrnReceipt.findOne({ orgId: ORG, poNumber: 'PO1', clientGstin: GSTIN }).lean() as any
+  expect(gr0.grns.length).toBe(2)
+  // Remove one → receipt survives with one doc, re-reconciled.
+  const r1 = await removeGrnDoc(ORG, String(gr0._id), 'h2')
+  expect(r1).toMatchObject({ ok: true, deletedReceipt: false })
+  const gr1 = await GrnReceipt.findOne({ _id: gr0._id }).lean() as any
+  expect(gr1.grns.length).toBe(1)
+  // Remove the last → receipt deleted, challan reverts to plain 'dispatched'.
+  const r2 = await removeGrnDoc(ORG, String(gr0._id), 'h1')
+  expect(r2).toMatchObject({ ok: true, deletedReceipt: true })
+  expect(await GrnReceipt.findOne({ _id: gr0._id }).lean()).toBeNull()
+  const ch = await Challan.findOne({ orgId: ORG, poNumbers: 'PO1' }).lean() as any
+  expect(ch.status).toBe('dispatched')
+  // Unknown hash / receipt → clean errors.
+  expect((await removeGrnDoc(ORG, String(new mongoose.Types.ObjectId()), 'h1')).error).toBe('not_found')
 })
 
 test('commitGrn: does not flip a legacy multi-PO challan\'s status', async () => {

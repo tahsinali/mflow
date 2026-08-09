@@ -5,10 +5,12 @@ import ProductionJob from '../models/ProductionJob'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { parsePoPdf } from '../services/poParse'
 import { pdfHash, dedupAction } from '../services/poDedup'
-import { determineLine, ensureProductConfig } from '../services/skuDetermination'
-import { aggregatePoLines, allocationsForSku } from '../services/poRun'
-import { assignShortId } from '../services/shortId'
-import { createTasksForJob, rescheduleJobTasks } from '../services/taskEngine'
+import { ensureProductConfig } from '../services/skuDetermination'
+import { aggregatePoLines, rawLine, runPoNumber, determineLines } from '../services/poRun'
+import { createJobsFromDraft } from '../services/poCreate'
+import { parseDispatchTarget, isRush } from '../services/poDates'
+import { promoteBufferedPos, promoteBufferedPosAllOrgs } from '../services/inboundPoPromote'
+import { rescheduleJobTasks } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind, startOfTodayIST } from '../services/poExpiry'
 import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
@@ -27,70 +29,10 @@ const VIEW_ROLES = ['plant_manager', 'ops_manager', 'supervisor']
 const MODES = ['in_house', 'outsourced', 'repack']
 const FORMS = ['pouch', 'jar', 'carton']
 
-// One member PO's RAW parsed lines, kept verbatim on sourcePos for the later dispatch split.
-function rawLine(l: any) {
-  return { clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null }
-}
-
-// The run's display name: every member PO number joined ("PO-A + PO-B + PO-C"). A run-of-one keeps
-// its single number. The per-PO numbers survive on sourcePos/sourceAllocations for the dispatch
-// split and GRN match, so this is a label only.
-function runPoNumber(sourcePos: { poNumber?: string | null }[]): string | undefined {
-  const nums = sourcePos.map(s => s.poNumber).filter(Boolean) as string[]
-  return nums.length ? nums.join(' + ') : undefined
-}
-
-// Each UNKNOWN sku costs one Claude call inside determineLine. Resolving them one-at-a-time made a
-// first PO from a new client (every line unknown) take ~3s x lineCount — an 18-line PO blew past the
-// 60s Firebase Hosting rewrite timeout, so the browser saw a failure while the draft was still being
-// written server-side. Resolve with bounded concurrency instead: wall-clock is now ~lineCount/6 calls.
-// Bounded (not unbounded Promise.all) to stay clear of Anthropic rate limits on a large PO.
-const SKU_RESOLVE_CONCURRENCY = 6
-
-// Resolve aggregated raw lines into determined production lines (the run's top-level `lines`).
-// Order is preserved — workers write into their own slot, never push.
-async function determineLines(orgId: string, clientGstin: string, clientName: string, aggregated: any[]) {
-  const lines = new Array(aggregated.length)
-  let cursor = 0
-  const worker = async () => {
-    for (let i = cursor++; i < aggregated.length; i = cursor++) {
-      const l = aggregated[i]
-      const { mapping, isNew } = await determineLine(orgId, clientGstin, clientName, l.clientSku, l.description)
-      lines[i] = {
-        clientSku: l.clientSku, description: l.description, qty: l.qty, unitPrice: l.unitPrice ?? null, hsn: l.hsn ?? undefined, gstRate: l.gstRate ?? null,
-        grainVariety: mapping.get('grainVariety'),
-        productLabel: mapping.get('productLabel'),
-        packSizeGrams: mapping.get('packSizeGrams'),
-        packForm: mapping.get('packForm'),
-        productionMode: mapping.get('productionMode'),
-        mappingId: mapping._id,
-        isNewSku: isNew,
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(SKU_RESOLVE_CONCURRENCY, aggregated.length) }, worker))
-  return lines
-}
-
-// Delivery today or tomorrow → rush (upstream stages will clamp via backward-scheduling).
-function isRush(d: Date | null): boolean {
-  if (!d) return false
-  const today = new Date(); today.setHours(0, 0, 0, 0)
-  const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1)
-  const day = new Date(d); day.setHours(0, 0, 0, 0)
-  return day.getTime() <= tomorrow.getTime()
-}
-
-// Dispatch target carries a real time-of-day (default 1:00 PM IST) so downstream signals don't treat
-// a date-only value as midnight UTC. An offset-aware ISO parses as-is; a bare YYYY-MM-DD → 13:00 IST.
-const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
-export function parseDispatchTarget(s: string): Date {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    const [y, m, d] = s.split('-').map(Number)
-    return new Date(Date.UTC(y, m - 1, d, 13, 0, 0) - IST_OFFSET_MS)
-  }
-  return new Date(s)
-}
+// Re-exported for the existing importers (fix-meg20-date.ts, test-dispatch-target-parse.ts). The
+// canonical impl now lives in services/poDates.ts so the inbound-email services can reuse it without
+// importing this route file (which would create an import cycle).
+export { parseDispatchTarget }
 
 // Upload + parse a PO PDF (base64), determine each line, and hold a review draft.
 router.post('/upload', requireAuth, async (req, res) => {
@@ -113,7 +55,7 @@ router.post('/upload', requireAuth, async (req, res) => {
     // combined quantity once. Guarded on the same client (clientGstin) only; different dispatch dates
     // are allowed and collapse to the earliest (below).
     if (runId) {
-      const run = await PoDraft.findOne({ _id: runId, orgId, status: 'review' })
+      const run = await PoDraft.findOne({ _id: runId, orgId, status: { $in: ['review', 'buffering'] } })
       if (!run) return res.status(404).json({ error: 'not_found' })
       const parsed = await parsePoPdf(dataBase64)
       if ((parsed.clientGstin || '') !== (run.get('clientGstin') || '')) return res.status(409).json({ error: 'mixed_client' })
@@ -234,10 +176,53 @@ router.post('/upload', requireAuth, async (req, res) => {
   }
 })
 
+// Manual create — an empty editable draft (the catchall for a PO the parser couldn't read at all, or a
+// from-scratch entry). Starts in `review` with one empty member PO; lines are added via POST /:id/line
+// and confirmed via PATCH /:id/line/:idx, then Create builds jobs through the same gate as every path.
+router.post('/manual', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const b = req.body ?? {}
+    const clientName = typeof b.clientName === 'string' ? b.clientName.trim() : ''
+    const clientGstin = typeof b.clientGstin === 'string' ? b.clientGstin.trim() : ''
+    const poNumber = typeof b.poNumber === 'string' && b.poNumber.trim() ? b.poNumber.trim() : undefined
+    const draft = await PoDraft.create({
+      orgId: res.locals.orgId, source: 'manual', status: 'review',
+      poNumber, clientName, clientGstin,
+      sourcePos: [{ poNumber, clientGstin, lines: [] }], lines: [],
+      createdBy: res.locals.uid,
+    })
+    res.json(draft)
+  } catch (err) {
+    console.error('[po manual create]', err)
+    res.status(400).json({ error: 'po_manual_create_failed' })
+  }
+})
+
 router.get('/', requireAuth, async (_req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  const drafts = await PoDraft.find({ orgId: res.locals.orgId, status: 'review' }).sort({ createdAt: -1 }).limit(50)
+  // The review queue also surfaces `buffering` auto-ingested runs (grouping window still open) so a
+  // manager can see incoming POs and Create-now / edit before the promotion sweep fires.
+  const drafts = await PoDraft.find({ orgId: res.locals.orgId, status: { $in: ['review', 'buffering'] } }).sort({ createdAt: -1 }).limit(50)
   res.json(drafts)
+})
+
+// Promote buffered inbound-email PO runs whose grouping window has closed: create jobs when every SKU
+// is confirmed + a dispatch date is known, else drop the run to `review` and email an actionable
+// "why + how to unblock" message. Same two-caller shape as the other email-sending sweeps:
+//   1. Cron (Cloud Scheduler sends x-cron-secret) → every org (deliberately NOT on the boot interval;
+//      scale-to-zero Cloud Run would re-fire on cold starts — a Cloud Scheduler job runs it ~every 15m).
+//   2. A manager with a valid token → their own org, on demand (also the manual test hook).
+router.post('/promote-buffered', async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
+    res.json({ results: await promoteBufferedPosAllOrgs() })
+    return
+  }
+  requireAuth(req, res, async () => {
+    if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+    res.json(await promoteBufferedPos(res.locals.orgId))
+  })
 })
 
 // Distinct client names for the browse-page filter dropdown.
@@ -253,10 +238,10 @@ router.get('/clients', requireAuth, async (_req, res) => {
 // and status group (active = review+created, expired, completed, or all). Returns lines so the
 // client can aggregate the two pie charts (units & revenue) by raw clientSku.
 const STATUS_GROUPS: Record<string, string[]> = {
-  active: ['review', 'created'],
+  active: ['buffering', 'review', 'created'],
   expired: ['expired'],
   completed: ['completed'],
-  all: ['review', 'created', 'expired', 'completed'],
+  all: ['buffering', 'review', 'created', 'expired', 'completed'],
 }
 router.get('/list', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
@@ -391,11 +376,32 @@ router.get('/:id', requireAuth, async (req, res) => {
 // each still-active job's deadline + priority and re-run its backward schedule.
 router.patch('/:id', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'created'] } })
+  const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering', 'created'] } })
   if (!draft) return res.status(404).json({ error: 'not_found' })
   const dispatchChanged = !!req.body?.dispatchTargetDate
   if (req.body?.dispatchTargetDate) draft.set('dispatchTargetDate', parseDispatchTarget(String(req.body.dispatchTargetDate)))
   if (req.body?.poExpiryDate) draft.set('poExpiryDate', new Date(req.body.poExpiryDate))
+
+  // Header edits — fixable while a draft is still being reviewed (a misread PO number / client), before
+  // jobs are denormalized off it. A run-of-one keeps its single sourcePo in sync so the dispatch split +
+  // GRN match stay correct; a joined multi-PO run's poNumber is a derived label, so it is not editable.
+  const editable = draft.get('status') === 'review' || draft.get('status') === 'buffering'
+  if (editable) {
+    const b = req.body ?? {}
+    const sourcePos = (draft.get('sourcePos') as any[]) ?? []
+    if (typeof b.clientName === 'string') draft.set('clientName', b.clientName.trim())
+    if (typeof b.clientGstin === 'string') {
+      const g = b.clientGstin.trim()
+      draft.set('clientGstin', g)
+      sourcePos.forEach((s: any) => { s.clientGstin = g })   // keep provenance aligned for GRN match
+      draft.markModified('sourcePos')
+    }
+    if (typeof b.poNumber === 'string' && sourcePos.length <= 1) {
+      const pn = b.poNumber.trim()
+      draft.set('poNumber', pn || undefined)
+      if (sourcePos[0]) { sourcePos[0].poNumber = pn || undefined; draft.markModified('sourcePos') }
+    }
+  }
   const wasRush = draft.get('rush') === true
   const nowRush = isRush((draft.get('dispatchTargetDate') as Date) ?? null)
   draft.set('rush', nowRush)
@@ -428,18 +434,32 @@ router.patch('/:id', requireAuth, async (req, res) => {
   res.json(draft)
 })
 
-// Edit one line's mapping AND write it back to the catalog as a confirmed mapping (learning).
+// Edit one line — mapping fields AND (for a run-of-one) the raw clientSku / qty / description — then
+// write the mapping back to the catalog as a CONFIRMED mapping so this line clears the create gate and
+// future POs auto-map. Works on a `review` or still-`buffering` draft. Structural edits (clientSku /
+// qty) require a single-source draft: for a joined multi-PO run the aggregated line doesn't map 1:1 to
+// a member PO's raw line, so those are refused (the mapping fields still edit fine).
 router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
+    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering'] } })
     if (!draft) return res.status(404).json({ error: 'not_found' })
     const lines = draft.get('lines') as any[]
     const idx = Number(req.params.idx)
     const line = lines[idx]
     if (!line) return res.status(404).json({ error: 'line_not_found' })
+    const sourcePos = (draft.get('sourcePos') as any[]) ?? []
+    const singleSource = sourcePos.length <= 1
 
     const b = req.body ?? {}
+    // Structural raw fields — only for a run-of-one (index-aligned with sourcePos[0].lines).
+    if ((b.clientSku !== undefined || b.qty !== undefined) && !singleSource) {
+      return res.status(409).json({ error: 'multi_po_structural_edit' })
+    }
+    if (typeof b.clientSku === 'string' && b.clientSku.trim()) line.clientSku = b.clientSku.trim()
+    if (typeof b.description === 'string') line.description = b.description
+    if (b.qty !== undefined) { const n = Number(b.qty); if (Number.isInteger(n) && n > 0) line.qty = n }
+    // Mapping / production fields.
     if (typeof b.grainVariety === 'string' || b.grainVariety === null) line.grainVariety = b.grainVariety
     if (typeof b.productLabel === 'string' && b.productLabel.trim()) line.productLabel = b.productLabel.trim()
     if (b.packSizeGrams !== undefined) { const n = Number(b.packSizeGrams); if (Number.isFinite(n) && n > 0) line.packSizeGrams = n }
@@ -448,21 +468,31 @@ router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
     if (b.gstRate !== undefined) { if (b.gstRate === null) line.gstRate = null; else { const n = Number(b.gstRate); if (Number.isFinite(n) && n >= 0) line.gstRate = n } }
     if (FORMS.includes(b.packForm)) line.packForm = b.packForm
     if (MODES.includes(b.productionMode)) line.productionMode = b.productionMode
+
+    // Mirror the raw fields onto the single member PO so allocations / dispatch split stay correct.
+    if (singleSource && sourcePos[0]) {
+      const raw = (sourcePos[0].lines ?? [])[idx]
+      if (raw) { raw.clientSku = line.clientSku; raw.description = line.description; raw.qty = line.qty; raw.unitPrice = line.unitPrice ?? null; raw.hsn = line.hsn ?? undefined; raw.gstRate = line.gstRate ?? null }
+      draft.markModified('sourcePos')
+    }
+    draft.markModified('lines')
+
+    // Confirm/correct the underlying catalog mapping so this line clears the gate + future POs auto-map.
+    // Upsert by (orgId, clientGstin, clientSku) so a MANUALLY-typed SKU (no prior mappingId) also gets a
+    // confirmed mapping, and a changed clientSku re-targets the right mapping.
+    const mapping = await ClientSkuMapping.findOneAndUpdate(
+      { orgId: res.locals.orgId, clientGstin: draft.get('clientGstin'), clientSku: line.clientSku },
+      { $set: {
+          clientName: draft.get('clientName'), grainVariety: line.grainVariety, productLabel: line.productLabel,
+          packSizeGrams: line.packSizeGrams, packForm: line.packForm, productionMode: line.productionMode,
+          status: 'confirmed', confirmedBy: res.locals.uid, confirmedAt: new Date(),
+        } },
+      { upsert: true, new: true },
+    )
+    line.mappingId = mapping!._id
     draft.markModified('lines')
     await draft.save()
-
-    // Confirm/correct the underlying catalog mapping so future POs auto-map.
-    if (line.mappingId) {
-      await ClientSkuMapping.findOneAndUpdate(
-        { _id: line.mappingId, orgId: res.locals.orgId },
-        { $set: {
-            grainVariety: line.grainVariety, productLabel: line.productLabel, packSizeGrams: line.packSizeGrams,
-            packForm: line.packForm, productionMode: line.productionMode,
-            status: 'confirmed', confirmedBy: res.locals.uid, confirmedAt: new Date(),
-          } },
-      )
-      await ensureProductConfig(res.locals.orgId, line.grainVariety, line.productionMode, res.locals.uid)
-    }
+    await ensureProductConfig(res.locals.orgId, line.grainVariety, line.productionMode, res.locals.uid)
     res.json(draft)
   } catch (err) {
     console.error('[po line patch]', err)
@@ -470,75 +500,126 @@ router.patch('/:id/line/:idx', requireAuth, async (req, res) => {
   }
 })
 
-// Create one production job per line via the existing job substrate.
+// Add a line to a review/buffering draft (single-source only — index alignment with sourcePos[0]).
+// The new line starts UNCONFIRMED (no mapping yet), so the create gate holds until it's saved/confirmed.
+router.post('/:id/line', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering'] } })
+    if (!draft) return res.status(404).json({ error: 'not_found' })
+    const sourcePos = (draft.get('sourcePos') as any[]) ?? []
+    if (sourcePos.length > 1) return res.status(409).json({ error: 'multi_po_structural_edit' })
+    const b = req.body ?? {}
+    const clientSku = String(b.clientSku ?? '').trim()
+    if (!clientSku) return res.status(400).json({ error: 'client_sku_required' })
+    const qty = Number.isInteger(Number(b.qty)) && Number(b.qty) > 0 ? Number(b.qty) : 1
+    const description = typeof b.description === 'string' ? b.description : ''
+
+    const lines = (draft.get('lines') as any[]) ?? []
+    lines.push({ clientSku, description, qty, unitPrice: null, gstRate: null, grainVariety: null, packForm: 'pouch', productionMode: 'in_house', isNewSku: true })
+    draft.set('lines', lines); draft.markModified('lines')
+    // Ensure a single sourcePo exists + mirror the raw line onto it (for allocations at create).
+    if (!sourcePos.length) sourcePos.push({ poNumber: draft.get('poNumber'), clientGstin: draft.get('clientGstin'), lines: [] })
+    sourcePos[0].lines = [...(sourcePos[0].lines ?? []), rawLine({ clientSku, description, qty })]
+    draft.set('sourcePos', sourcePos); draft.markModified('sourcePos')
+    await draft.save()
+    res.json(draft)
+  } catch (err) {
+    console.error('[po line add]', err)
+    res.status(400).json({ error: 'po_line_add_failed' })
+  }
+})
+
+// Remove a line from a review/buffering draft (single-source only).
+router.delete('/:id/line/:idx', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering'] } })
+    if (!draft) return res.status(404).json({ error: 'not_found' })
+    const sourcePos = (draft.get('sourcePos') as any[]) ?? []
+    if (sourcePos.length > 1) return res.status(409).json({ error: 'multi_po_structural_edit' })
+    const idx = Number(req.params.idx)
+    const lines = (draft.get('lines') as any[]) ?? []
+    if (!lines[idx]) return res.status(404).json({ error: 'line_not_found' })
+    lines.splice(idx, 1)
+    draft.set('lines', lines); draft.markModified('lines')
+    if (sourcePos[0]?.lines?.[idx]) { sourcePos[0].lines.splice(idx, 1); draft.set('sourcePos', sourcePos); draft.markModified('sourcePos') }
+    await draft.save()
+    res.json(draft)
+  } catch (err) {
+    console.error('[po line delete]', err)
+    res.status(400).json({ error: 'po_line_delete_failed' })
+  }
+})
+
+// Create one production job per line via the shared job substrate (services/poCreate). Accepts a
+// `review` OR `buffering` draft — "Create now" on a still-buffering auto-ingested run skips the wait.
+// The unconfirmed-SKU gate + dispatch-date check live in createJobsFromDraft, so this manual path and
+// the inbound-email auto-promotion behave identically.
 router.post('/:id/create', requireAuth, async (req, res) => {
   if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'review' })
+    const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering'] } })
     if (!draft) return res.status(404).json({ error: 'not_found' })
-    // The dispatch target date is what the whole job schedule is built backward from — refuse to
-    // create jobs until the manager has entered it in review (#11a).
-    if (!draft.get('dispatchTargetDate')) return res.status(400).json({ error: 'dispatch_date_required' })
-
-    const lines = draft.get('lines') as any[]
-
-    // GATE: never build a job on an unconfirmed (LLM-proposed) SKU classification. An unknown SKU is
-    // auto-classified by Claude at ingestion and parked `status: pending` for human review; without
-    // this block the guessed productionMode/grainVariety would flow straight into a live job (this is
-    // how the mis-classified Sharbati SH-32 got built). Require every line's mapping confirmed first.
-    const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
-    const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku status')
-    const statusBySku = new Map(maps.map(m => [m.get('clientSku') as string, m.get('status') as string]))
-    const unconfirmed = lines
-      .filter(l => statusBySku.get(l.clientSku) !== 'confirmed')
-      .map(l => ({ clientSku: l.clientSku, productLabel: l.productLabel ?? l.description ?? l.clientSku }))
-    if (unconfirmed.length) return res.status(409).json({ error: 'unconfirmed_skus', skus: unconfirmed })
-    // The run's member POs (plain objects) — used to stamp each job's per-PO sourceAllocations. Legacy
-    // single-PO drafts predate sourcePos, so fall back to the draft itself as the one source.
-    const sourcePos = (draft.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
-    const jobIds: any[] = []
-    for (const line of lines) {
-      const packG = Number(line.packSizeGrams) || 0
-      const qtyKg = (Number(line.qty) * packG) / 1000
-      const allocations = sourcePos.length
-        ? allocationsForSku(line.clientSku, sourcePos)
-        : [{ poNumber: draft.get('poNumber'), clientGstin: draft.get('clientGstin'), units: Number(line.qty) }]
-      const shortId = await assignShortId(res.locals.orgId, line.grainVariety)
-      const job = await ProductionJob.create({
-        shortId,
-        orgId: res.locals.orgId,
-        product: line.productLabel || line.description?.slice(0, 60) || line.clientSku,
-        productCategory: 'flour',
-        qty: qtyKg, unit: 'kg',
-        priority: draft.get('rush') ? 'urgent' : 'normal',
-        // Schedule backward from the user-entered dispatch target date.
-        deliveryDeadline: draft.get('dispatchTargetDate') as Date,
-        clientName: draft.get('clientName'),
-        poNumber: draft.get('poNumber'),
-        sourceAllocations: allocations,
-        clientSku: line.clientSku,
-        clientGstin: draft.get('clientGstin'),
-        unitSellPrice: line.unitPrice ?? undefined,
-        hsn: line.hsn ?? undefined,
-        gstRate: line.gstRate ?? undefined,
-        coo: 'India',
-        grainVariety: line.grainVariety,
-        packSizeGrams: packG, targetUnits: Number(line.qty), packForm: line.packForm,
-        productionMode: line.productionMode,
-        outsourced: line.productionMode === 'outsourced',
-        createdBy: res.locals.uid,
-      })
-      await createTasksForJob(job._id.toString(), res.locals.orgId, 'flour')
-      line.jobId = job._id
-      jobIds.push(job._id)
-    }
-    draft.set({ status: 'created', createdJobIds: jobIds })
-    draft.markModified('lines')
-    await draft.save()
-    res.json({ ok: true, created: jobIds.length })
+    const r = await createJobsFromDraft(res.locals.orgId, draft, res.locals.uid)
+    if (!r.ok && r.reason === 'dispatch_date_required') return res.status(400).json({ error: 'dispatch_date_required' })
+    if (!r.ok && r.reason === 'no_lines') return res.status(400).json({ error: 'no_lines' })
+    if (!r.ok && r.reason === 'unconfirmed_skus') return res.status(409).json({ error: 'unconfirmed_skus', skus: r.skus })
+    if (!r.ok) return res.status(400).json({ error: 'po_create_failed' })
+    res.json({ ok: true, created: r.created })
   } catch (err) {
     console.error('[po create]', err)
     res.status(400).json({ error: 'po_create_failed' })
+  }
+})
+
+// Merge other OPEN drafts INTO this run — combine same-client POs that ended up as separate drafts (a
+// straggler that arrived after the grouping window, a run held in review, two separate uploads) so the
+// floor produces the combined quantity ONCE. The absorbed drafts are discarded (they had no jobs, being
+// review/buffering). The result becomes `review` — a manual merge is human curation, not auto-flow. Only
+// same-client drafts can combine; the per-PO provenance is kept on sourcePos for the dispatch split.
+router.post('/:id/merge', requireAuth, async (req, res) => {
+  if (!MANAGER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const orgId = res.locals.orgId
+    const target = await PoDraft.findOne({ _id: req.params.id, orgId, status: { $in: ['review', 'buffering'] } })
+    if (!target) return res.status(404).json({ error: 'not_found' })
+    const sourceIds = Array.isArray(req.body?.sourceIds) ? req.body.sourceIds.map(String).filter((x: string) => x && x !== String(target._id)) : []
+    if (!sourceIds.length) return res.status(400).json({ error: 'no_sources' })
+    const sources = await PoDraft.find({ _id: { $in: sourceIds }, orgId, status: { $in: ['review', 'buffering'] } })
+    if (!sources.length) return res.status(404).json({ error: 'not_found' })
+
+    // Every draft in the merge must be the same client — combining across clients is never valid.
+    const gstin = (target.get('clientGstin') as string) || ''
+    if (sources.some(s => ((s.get('clientGstin') as string) || '') !== gstin)) return res.status(409).json({ error: 'mixed_client' })
+
+    const toObj = (s: any) => (s.toObject ? s.toObject() : s)
+    const combined = ((target.get('sourcePos') as any[]) ?? []).map(toObj)
+    const seen = new Set(combined.map(s => s.poNumber).filter(Boolean))
+    for (const s of sources) {
+      for (const sp of ((s.get('sourcePos') as any[]) ?? []).map(toObj)) {
+        if (sp.poNumber && seen.has(sp.poNumber)) continue   // dedup member POs across the merged set
+        if (sp.poNumber) seen.add(sp.poNumber)
+        combined.push(sp)
+      }
+    }
+    // Delivery date: the earliest across all merged drafts (matches the upload add-to-run rule).
+    const dates = [target, ...sources].map(d => d.get('dispatchTargetDate') as Date | null).filter((d): d is Date => !!d)
+    const earliest = dates.length ? dates.sort((a, b) => a.getTime() - b.getTime())[0] : null
+
+    const aggregated = aggregatePoLines(combined.map(s => ({ lines: s.lines })))
+    const lines = await determineLines(orgId, gstin, (target.get('clientName') as string) || '', aggregated)
+    target.set({
+      sourcePos: combined, lines, poNumber: runPoNumber(combined), status: 'review', bufferUntil: null,
+      ...(earliest ? { dispatchTargetDate: earliest, rush: isRush(earliest) } : {}),
+    })
+    target.markModified('sourcePos'); target.markModified('lines')
+    await target.save()
+    await PoDraft.deleteMany({ _id: { $in: sources.map(s => s._id) }, orgId })   // absorbed — no jobs existed
+    res.json(target)
+  } catch (err) {
+    console.error('[po merge]', err)
+    res.status(400).json({ error: 'po_merge_failed' })
   }
 })
 

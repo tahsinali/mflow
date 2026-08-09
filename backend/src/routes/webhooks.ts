@@ -1,6 +1,7 @@
 import { Router, raw } from 'express'
 import { verifyResendSignature } from '../services/resendInbound'
 import { processInboundGrn } from '../services/inboundGrn'
+import { processInboundPo } from '../services/inboundPo'
 
 // Unauthenticated ingress for provider webhooks — there is NO Firebase token here, so trust is
 // established by the provider's signature instead. This router is mounted BEFORE the global
@@ -26,9 +27,22 @@ router.post('/resend-inbound', raw({ type: '*/*', limit: '2mb' }), async (req, r
 
   const d = evt.data ?? {}
   const to = Array.isArray(d.to) ? d.to : [d.to].filter(Boolean)
+  const evtIn = { emailId: String(d.email_id ?? ''), from: String(d.from ?? ''), to, subject: d.subject }
   try {
-    const outcome = await processInboundGrn({ emailId: String(d.email_id ?? ''), from: String(d.from ?? ''), to, subject: d.subject })
-    return res.json({ ok: true, ...outcome })
+    // One receiving domain, one webhook — the recipient address decides the pipeline. Try inbound PO
+    // first; it returns `ignored` (no side effects) when no org claims the address as a PO mailbox, in
+    // which case we fall through to the GRN pipeline. A PO address that matched but was rejected/handled
+    // does NOT fall through (only a genuine no-match `ignored` does).
+    const poOutcome = await processInboundPo(evtIn)
+    if (poOutcome.status !== 'ignored') {
+      // Log every terminal outcome so an inbound PO's fate is always traceable in Cloud Run logs
+      // (buffered / grouped / skipped-duplicate / review / rejected / error), not just failures.
+      console.log(`[webhook inbound-po] ${poOutcome.status} (${poOutcome.reason}) po=${poOutcome.poNumber ?? '—'} from=${evtIn.from}`)
+      return res.json({ ok: true, pipeline: 'po', ...poOutcome })
+    }
+    const grnOutcome = await processInboundGrn(evtIn)
+    console.log(`[webhook inbound-grn] ${grnOutcome.status} (${grnOutcome.reason})`)
+    return res.json({ ok: true, pipeline: 'grn', ...grnOutcome })
   } catch (err) {
     console.error('[webhook resend-inbound]', err)
     return res.status(500).json({ error: 'inbound_failed' })   // transient — let Resend retry

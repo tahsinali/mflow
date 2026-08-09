@@ -3,6 +3,9 @@ import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
+import PoDraft from './models/PoDraft'
+import PoCloseout from './models/PoCloseout'
+import ProductionJob from './models/ProductionJob'
 import { anon, as, expectDenied, makeChallan, makeJob } from './test/http'
 
 // L2 route-contract tests for the challan/invoice routes — the money path (strategy-doc risk #3).
@@ -91,6 +94,105 @@ describe('GRN reconciliation list (#5)', () => {
     expect(res.status).toBe(200)
     expect(res.body.rows.length).toBe(1)
     expect(res.body.rows[0].poNumber).toBe('PO-AAA')
+  })
+
+  it('detail returns the parsed lines of each ingested GRN, and is org-scoped', async () => {
+    const ORG = 'org-grn-detail'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-grn-d' }
+    const other = { roles: ['plant_manager'], orgId: 'org-grn-other', uid: 'pm-other' }
+    await GrnReceipt.deleteMany({ orgId: ORG })
+    const rec = await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-DET', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', uploadedByName: 'Op', fileHash: 'd1', fileUrl: 'https://x/f.pdf',
+        parsedPoNumber: 'PO-DET', source: 'inbound_email', sourceEmailFrom: 'vendor@x.com',
+        parsedLines: [{ clientSku: 'SKU-1', batchCode: 'B7', receivedQty: 10, damagedQty: 1, rejectedQty: null }] }],
+      status: 'awaiting' })
+    const res = await as(pm).get(`/api/challans/grn-list/${rec._id}`)
+    expect(res.status).toBe(200)
+    expect(res.body.grns.length).toBe(1)
+    expect(res.body.grns[0].source).toBe('inbound_email')
+    expect(res.body.grns[0].fileUrl).toBe('https://x/f.pdf')
+    expect(res.body.grns[0].parsedLines[0]).toMatchObject({ clientSku: 'SKU-1', batchCode: 'B7', receivedQty: 10, damagedQty: 1 })
+    // Another tenant cannot read it.
+    const cross = await as(other).get(`/api/challans/grn-list/${rec._id}`)
+    expect(cross.status).toBe(404)
+  })
+})
+
+describe('GRN overview (dispatched-PO universe + GRN join)', () => {
+  it('rejects a non-operator/non-manager (miller → 403)', async () => {
+    const res = await as(millerA).get('/api/challans/grn-overview')
+    expectDenied(res, [403])
+  })
+
+  it('classifies every dispatched PO as missing / discrepancy / reconciled', async () => {
+    const ORG = 'org-grn-overview'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-ov' }
+    await Promise.all([
+      PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }),
+      ProductionJob.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }),
+    ])
+    // Three dispatched member POs off one run: PO-MISS (no GRN), PO-DISC (GRN flagged discrepancy), and
+    // PO-ZERO (closed, GRN STORED as 'reconciled' but acknowledging ₹0 — the "reconciled but red variance" bug).
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-MISS + PO-DISC + PO-ZERO', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+      dispatchTargetDate: new Date('2026-07-04'),
+      sourcePos: [
+        { poNumber: 'PO-MISS', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
+        { poNumber: 'PO-DISC', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
+        { poNumber: 'PO-ZERO', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
+      ] })
+    // PO-ZERO: closed snapshot with receivedValue 0 despite a dispatched value; its GRN stored 'reconciled'.
+    await PoCloseout.create({ orgId: ORG, poNumber: 'PO-ZERO', clientGstin: 'G1', clientName: 'Acme', closeReason: 'all_dispatched',
+      closedAt: new Date('2026-07-04'), orderedUnits: 100, orderedValue: 10500, dispatchedUnits: 100, dispatchedValue: 10500,
+      receivedValue: 0, dispatchGap: 0, reconGap: 0, mlotTotal: 0, challanIds: [] })
+    await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-ZERO', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'ovz', parsedLines: [{ clientSku: 'S1', receivedQty: 100, damagedQty: null, rejectedQty: null }] }],
+      reconciliation: { lines: [], totalInvoiced: 0, totalReceivedValue: 0, totalValueVariance: 0, hasDiscrepancy: false },
+      status: 'reconciled' })
+    const jMiss = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-04'), createdBy: 'seed',
+      poNumber: 'PO-MISS', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-MISS', clientGstin: 'G1', units: 100 }] })
+    const jDisc = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-04'), createdBy: 'seed',
+      poNumber: 'PO-DISC', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-DISC', clientGstin: 'G1', units: 100 }] })
+    await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-MISS'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-04'),
+      lines: [{ jobId: jMiss._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
+    await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-DISC'], status: 'discrepancy', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-04'),
+      lines: [{ jobId: jDisc._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
+    // GRN on PO-DISC only, marked discrepancy, acknowledging less than dispatched. Parsed lines carry
+    // accepted / damaged / rejected units so the quality rollup has something to sum.
+    await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-DISC', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'ov1',
+        parsedLines: [{ clientSku: 'S1', receivedQty: 90, damagedQty: 4, rejectedQty: 6 }] }],
+      reconciliation: { lines: [], totalInvoiced: 10500, totalReceivedValue: 9000, totalValueVariance: 1500, hasDiscrepancy: true },
+      status: 'discrepancy' })
+
+    const res = await as(pm).get('/api/challans/grn-overview')
+    expect(res.status).toBe(200)
+    const byPo = Object.fromEntries((res.body.rows as any[]).map(r => [r.poNumber, r]))
+    expect(byPo['PO-MISS'].grnStatus).toBe('awaiting_grn')   // dispatched, no GRN yet
+    expect(byPo['PO-MISS'].receivedValue).toBeNull()
+    expect(byPo['PO-MISS'].grnReceiptId).toBeNull()
+    expect(byPo['PO-DISC'].grnStatus).toBe('discrepancy')
+    expect(byPo['PO-DISC'].grnReceiptId).toBeTruthy()   // drill-down id present
+    // Quality unit rollup off the parsed lines (accepted / damaged / rejected).
+    expect(byPo['PO-DISC'].accepted.units).toBe(90)
+    expect(byPo['PO-DISC'].damaged.units).toBe(4)
+    expect(byPo['PO-DISC'].rejected.units).toBe(6)
+    // ₹ counterparts: each unit valued at the SKU's order/dispatch price (S1 @ 100).
+    expect(byPo['PO-DISC'].accepted.value).toBe(9000)   // 90 × 100
+    expect(byPo['PO-DISC'].damaged.value).toBe(400)     // 4 × 100
+    expect(byPo['PO-DISC'].rejected.value).toBe(600)    // 6 × 100
+    expect(byPo['PO-MISS'].accepted.units).toBe(0)      // no GRN → no quality data
+    // Demand (the funnel top) comes from the PO order line: 100 units × ₹100.
+    expect(byPo['PO-DISC'].demand.units).toBe(100)
+    expect(byPo['PO-DISC'].demand.value).toBe(10000)
+    // Dispatched comes from the challan: 100 units shipped.
+    expect(byPo['PO-DISC'].dispatched.units).toBe(100)
+    // The bug fix: a GRN stored 'reconciled' but acknowledging ₹0 against a dispatched value is a
+    // discrepancy, not reconciled — the badge is derived from the numbers, never the stale stored flag.
+    expect(byPo['PO-ZERO'].grnStatus).toBe('discrepancy')
+    expect(byPo['PO-ZERO'].receivedValue).toBe(0)
+    expect(byPo['PO-ZERO'].variance).toBe(10500)
+    expect(res.body.counts.awaiting_grn).toBeGreaterThanOrEqual(1)
+    expect(res.body.counts.discrepancy).toBeGreaterThanOrEqual(2)
   })
 })
 
