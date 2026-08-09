@@ -1,0 +1,106 @@
+# GRN Reconciliation & Dispatch-Attribution Fixes
+
+**Date:** 2026-08-09
+**Status:** spec — ready to implement
+**Origin:** deep audit of GRN reconciliation for MOKSH & Firstclub (see "Findings" below).
+
+Already shipped this session (do NOT redo): PO/GRN **email recipients** reverted to the
+configured `settings.poNotifyEmails` distro only — no role-based expansion — across
+`notifyPoEvent`, `inboundGrn`, and `receiptReminderSweep` (commit `f0a7735`, Cloud Run
+`mflow-api-00279-xkk`).
+
+---
+
+## Findings (why this work exists)
+
+Per-PO GRN reconciliation is unreliable for clients who bundle/split GRNs (MOKSH, Firstclub):
+
+- **Unattributable dispatch.** `poDispatchedLines()` only counts **single-PO** challans, so
+  multi-PO bundled challans + untagged (empty `poNumbers`) challans contribute nothing. For
+  MOKSH that's ₹0.45M of dispatch invisible to reconciliation. **~91% is recoverable** because
+  every challan line carries a `jobId`, and the job (or its `sourceAllocations`) knows the PO.
+- **Stuck "reconciled / ₹0" POs.** ~15 POs have a real client GRN but empty reconciliation and
+  status `reconciled` — they read as *done/clean* but are actually ₹0-valued (e.g. `BLRPO117763`:
+  dispatched ₹45,697 via untagged challans `CH/1`+`CH/2`, GRN matches exactly, shows ₹0).
+- **Client-level variance is not currently computable.** Only ~36% of MOKSH dispatch (4% of
+  Firstclub) is single-PO **and** GRN'd; ~50–96% is dispatched to POs the client hasn't GRN'd
+  yet (pending). The two naive aggregates disagree by millions in opposite directions.
+- **GRN SKU parse noise + client SKU errors.** GRN parsed lines contain HSN codes (`20081990`)
+  and malformed tokens (`78LCL`); and clients sometimes cite a SKU/PO that isn't on the order
+  (Firstclub GRN'd `SKU252912054` against `PO-134688`, which never ordered it).
+
+## Data-model facts to rely on
+
+- `Challan.poNumbers: [String]` — challan-level **set** of the distinct POs of the jobs on it.
+  It does NOT record which *line* maps to which PO. May be empty (untagged) or length>1 (bundled).
+- `Challan.lines[].jobId` — **required** ref to `ProductionJob`. This is the per-line PO key.
+- `ProductionJob.poNumber` — a single PO **or** a concatenated merged-run label, e.g.
+  `"BLRPO129624 + BLRPO129622 + BLRPO129601 + BLRPO129591 + MBFPO157320"`.
+- `ProductionJob.sourceAllocations: [{ poNumber, clientGstin, units }]` — the per-PO unit split
+  for a merged job (authoritative for merged jobs).
+
+---
+
+## Work items
+
+### 1. Per-line dispatch attribution in reconciliation ⭐ (core fix)
+**File:** `backend/src/services/grnReceipt.ts` → `poDispatchedLines()` (feeds `recomputeAndSave`).
+Also touches the challan lookup (currently `Challan.find({ poNumbers: poNumber })`, which never
+matches empty-`poNumbers` challans, so untagged dispatch is invisible).
+
+**Change:** stop requiring the whole challan to be single-PO (`if poNumbers.length !== 1 continue`).
+Resolve each dispatched **line's** PO by precedence:
+1. Challan is single-PO → `challan.poNumbers[0]` (current behavior; also disambiguates merged jobs).
+2. Else → `line.jobId → job.poNumber` when the job is a single PO.
+3. Merged job (`job.poNumber` contains `+`) on a multi-PO challan → split via `job.sourceAllocations`
+   matching line units; if not resolvable 1:1, **flag** the line, don't guess.
+
+Ensure reconciliation reaches dispatch by `jobId → PO`, not only via `challan.poNumbers`.
+
+**Acceptance:** MOKSH recovers ~₹407k of ₹445k unattributable; the ~15 stuck POs get real
+dispatched values; no PO is credited units belonging to another PO on the same challan.
+
+### 2. GRN status: no dispatch ⇒ `pending`, not `reconciled`
+**File:** `grnReceipt.ts` → status assignment in `recomputeAndSave`.
+A GRN with **no matching dispatch** must not be stamped `reconciled` (reads as clean/done). Use
+`pending` / `awaiting_dispatch`. Do after #1 so genuinely-dispatched POs resolve first.
+
+**Acceptance:** a GRN'd-but-undispatched PO no longer shows as `reconciled / ₹0`.
+
+### 3. Re-reconciliation backfill (one-off, org-scoped, dry-run first)
+Re-run reconciliation across all POs after #1–#2 so stuck/newly-attributable POs correct.
+Optionally backfill untagged challans' `poNumbers` from `line.jobId → job.poNumber`
+(`CH/1→[BLRPO117763]`, `CH/2→[BLRPO117763]`, `CH/3→[MBFPO150219, BLRPO117438]`, …) for views
+that key on `challan.poNumbers`. Scope by `orgId`; print a report before writing.
+(The earlier `reReconcilePoGrn` backfill keyed on PO number, so it missed PO-less challans.)
+
+### 4. GRN parsing cleanup (SKU-noise + wrong-SKU)
+**Files:** `grnParse.ts`, `grnMatch.ts`, `inboundGrn.ts`, + a small review UI.
+- **Constrained parse:** pass the mapped PO's known SKU list to the parser so GRN lines map to
+  candidates instead of free extraction (kills HSN/garbled SKUs).
+- **SKU-overlap guard:** if none of a GRN's SKUs are on the matched PO → don't auto-file → review
+  (also catches wrong-PO/wrong-SKU like Firstclub `134688`).
+- **Exception-review UI:** surface only GRNs that don't cleanly map; correct by **picking from the
+  PO's real SKUs** (dropdown), repoint the PO, or **flag client-error**. Keep "fix our parse" vs
+  "flag client's wrong doc" as **distinct** actions — never silently overwrite a real discrepancy.
+- **Alias learning:** persist `client-SKU → our-SKU` so corrections don't recur.
+
+### 5. Client-level reconciliation view (downstream — after #1–#3)
+New backend aggregation + `GET /challans/grn-*` route; frontend tab on
+`frontend/src/challans/GrnUploadPage.tsx`. ₹-gate to `plant_manager` (money-visibility rule).
+**Blocked** until #1–#3 land — today the inputs are ~50–96% incomplete, so the view would render
+unreliable numbers. It nets out per-PO cross-splitting once dispatch is fully attributed.
+
+### 6. Minor: duplicate challan-line guard
+`CH/241` had `951845` entered twice (2+2=4). Add a dedupe/guard on challan line entry
+(same `clientSku` + `batchCode` + `jobId`).
+
+---
+
+## Suggested order
+1 → 2 → 3 (unlocks trustworthy per-PO **and** client data) → 4 (parse quality) → 5 (view). 6 anytime.
+
+## Not code (operational follow-ups)
+- Chase pending GRNs (MOKSH ~₹2.0M, Firstclub ~₹1.1M un-GRN'd) — reconciliation can't confirm
+  receipts that were never sent.
+- Firstclub GRN for `PO-134688` cites `SKU252912054` (not on that PO) — flag back to the client.
