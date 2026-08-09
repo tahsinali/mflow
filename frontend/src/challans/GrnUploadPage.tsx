@@ -386,7 +386,7 @@ export default function GrnUploadPage() {
 
         {/* Quality funnel — reflects the filters above (window / status / client / search). Toggle Units / Kg / ₹. */}
         <div className="flex items-center justify-between mb-1">
-          <p className="text-[11px] uppercase tracking-wide text-gray-400">Demand → Delivered → Accepted (in view)</p>
+          <p className="text-[11px] uppercase tracking-wide text-gray-400">Demand → GRN recd → Accepted (in view)</p>
           <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
             {(['units', 'kg', 'value'] as const).map(b => (
               <button key={b} type="button" onClick={() => setBasis(b)}
@@ -403,7 +403,7 @@ export default function GrnUploadPage() {
             <p className="text-[11px] text-gray-400">ordered</p>
           </div>
           <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
-            <p className="text-[11px] uppercase tracking-wide text-gray-500">Delivered</p>
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">GRN Recd</p>
             <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.delivered)}</p>
             <p className="text-[11px] text-gray-400">{pct(quality.demand ? quality.delivered / quality.demand : null)} of demand</p>
           </div>
@@ -424,7 +424,7 @@ export default function GrnUploadPage() {
           </div>
         </div>
         <p className="text-[11px] text-gray-400 mb-3">
-          Demand = ordered (from the PO); Delivered/Accepted/Damaged/Rejected = from the GRN. Rates are over Delivered.
+          Demand = ordered (from the PO); GRN recd / Accepted / Damaged / Rejected = from the GRN. Rates are over GRN recd.
           {basis === 'kg' && ' Kg uses each SKU\'s pack weight; SKUs with no weight on file are excluded from the Kg figure.'}
           {basis === 'value' && ' ₹ values each unit at its PO price; SKUs with no price on file are excluded from the ₹ figure.'}
         </p>
