@@ -119,11 +119,36 @@ update the caption.
 **Acceptance:** sum of the table's Received column (in view) equals the GRN RECD tile; same for
 Dispatched vs DEMAND (accounting for ordered-vs-dispatched, which is a different axis — see §note).
 
+### 8. Per-client GRN match strategy — Firstclub (batch-code mismatch ⇒ false ₹0)
+**File:** `backend/src/services/grnReconcile.ts` → `grnMatchStrategy()` / `SKU_ONLY_GSTINS`.
+
+**Bug:** the match strategy defaults to strict **SKU + batch code**; only NOICE/MOKSH
+(`29AAPCM0407K1Z7`) is opted into **SKU-only**. Clients whose GRNs carry **their own** lot numbers
+(not ours) can never match under SKU+batch, so **every line reads `not_received` and received = ₹0**
+even when the GRN is valid. The code comment already flags this: *"FirstClub & others stay strict
+until their own rules are written."*
+
+Concrete case — **PO-131090-FRHBLRKKH01** (Firstclub `29AAGCF0834Q1Z4`): a real GRN of 100 ×
+`SKU252912054` (Sharbati 5kg ≈ ₹32k, batch `563466`) credited **0**; whole PO shows a phantom
+₹154,994 discrepancy. This breaks **all** Firstclub reconciliation (a big part of why Firstclub was
+only ~4% reconcilable in the audit).
+
+**Change (minimum):** add Firstclub's GSTIN to `SKU_ONLY_GSTINS`
+(`'29AAGCF0834Q1Z4'`), then re-reconcile Firstclub POs (item #3).
+**Change (better, per the comment's intent):** flip the **default to SKU-only**, and keep an explicit
+*batch-strict* allowlist only for clients who actually echo our internal batch codes on their GRNs —
+since most clients cite their own lots. Decide which clients (if any) truly need batch-strict before
+flipping.
+
+**Acceptance:** PO-131090 shows received ≈ ₹32k (100 units of SKU252912054) and its discrepancy
+drops accordingly; Firstclub POs stop showing full-value phantom ₹0-received discrepancies.
+
 ---
 
 ## Suggested order
-1 → 2 → 3 (unlocks trustworthy per-PO **and** client data) → 4 (parse quality) → 5 (view). 6 & 7 anytime
-(7 is a self-contained display fix, safe to do early — it's what makes the numbers visibly tie out).
+1 → 2 → 3 (unlocks trustworthy per-PO **and** client data) → 4 (parse quality) → 5 (view). 6, 7, 8 anytime
+(7 is a self-contained display fix; **8 is a near one-liner with big impact** — do it early, then re-reconcile
+Firstclub via #3. Both make the numbers visibly correct.)
 
 ## Not code (operational follow-ups)
 - Chase pending GRNs (MOKSH ~₹2.0M, Firstclub ~₹1.1M un-GRN'd) — reconciliation can't confirm
