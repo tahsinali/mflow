@@ -11,6 +11,7 @@ import { upsertReceivableForChallan, reconcileReceivableCreditForPo } from '../s
 import { spawnRemainderJob } from '../services/makeup'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePo } from '../services/poExpiry'
+import { buildDispatchHistory } from '../services/dispatchHistory'
 import GrnReceipt from '../models/GrnReceipt'
 
 const router = Router()
@@ -247,6 +248,49 @@ router.get('/grn-list', requireAuth, async (req, res) => {
     updatedAt: r.updatedAt,
   }))
   res.json({ rows, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) })
+})
+
+// GRN overview — the full dispatched-PO universe (from buildDispatchHistory) LEFT-JOINed with each PO's
+// GrnReceipt, so this one list surfaces BOTH received GRNs and POs still MISSING a GRN. Every dispatched
+// member PO appears exactly once, classified as: missing (dispatched, no GRN yet), discrepancy (GRN in,
+// values don't tie out), or reconciled (GRN in, ties out). Numbers come from ONE source (dispatch
+// history) so dispatched/received/variance never drift; the GrnReceipt only supplies status + id (for the
+// parse drill-down) + doc count. Returned unpaginated — the client filters/sorts/paginates for instant
+// response (a few hundred POs). Managers + operators. Scoped to the caller's org.
+router.get('/grn-overview', requireAuth, async (_req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const [history, receipts] = await Promise.all([
+    buildDispatchHistory(orgId),
+    GrnReceipt.find({ orgId }).select('poNumber clientGstin status grns').lean(),
+  ])
+  const key = (po: string, gstin: string) => `${po}|||${gstin}`
+  const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
+  const rows = history.map(h => {
+    const rec = byPo.get(key(h.poNumber, h.clientGstin))
+    const grnStatus: 'missing' | 'discrepancy' | 'reconciled' =
+      !h.grnUploaded ? 'missing' : (rec?.status === 'discrepancy' ? 'discrepancy' : 'reconciled')
+    return {
+      poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
+      poStatus: h.status, closeReason: h.closeReason,
+      dispatchedValue: h.dispatchedValue,
+      receivedValue: h.receivedValue,                                  // null when no GRN
+      // Unacknowledged value: for a missing GRN the whole dispatched amount is at risk; for a received
+      // one it's the dispatched−received gap (≈0 when reconciled, the shortfall when discrepant).
+      variance: Math.round(h.dispatchedValue - (h.receivedValue ?? 0)),
+      grnStatus,
+      grnReceiptId: rec ? String(rec._id) : null,
+      grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
+      dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
+    }
+  })
+  const counts = {
+    all: rows.length,
+    missing: rows.filter(r => r.grnStatus === 'missing').length,
+    discrepancy: rows.filter(r => r.grnStatus === 'discrepancy').length,
+    reconciled: rows.filter(r => r.grnStatus === 'reconciled').length,
+  }
+  res.json({ rows, counts })
 })
 
 // GRN detail — every ingested GRN document on a per-PO receipt, with the lines parsed off each PDF

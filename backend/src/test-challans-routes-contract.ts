@@ -3,6 +3,8 @@ import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
+import PoDraft from './models/PoDraft'
+import ProductionJob from './models/ProductionJob'
 import { anon, as, expectDenied, makeChallan, makeJob } from './test/http'
 
 // L2 route-contract tests for the challan/invoice routes — the money path (strategy-doc risk #3).
@@ -112,6 +114,53 @@ describe('GRN reconciliation list (#5)', () => {
     // Another tenant cannot read it.
     const cross = await as(other).get(`/api/challans/grn-list/${rec._id}`)
     expect(cross.status).toBe(404)
+  })
+})
+
+describe('GRN overview (dispatched-PO universe + GRN join)', () => {
+  it('rejects a non-operator/non-manager (miller → 403)', async () => {
+    const res = await as(millerA).get('/api/challans/grn-overview')
+    expectDenied(res, [403])
+  })
+
+  it('classifies every dispatched PO as missing / discrepancy / reconciled', async () => {
+    const ORG = 'org-grn-overview'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-ov' }
+    await Promise.all([
+      PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }),
+      ProductionJob.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG }),
+    ])
+    // Two dispatched member POs off one run: PO-MISS (no GRN) and PO-DISC (GRN with a discrepancy).
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-MISS + PO-DISC', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+      dispatchTargetDate: new Date('2026-07-04'),
+      sourcePos: [
+        { poNumber: 'PO-MISS', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
+        { poNumber: 'PO-DISC', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 100, unitPrice: 100, gstRate: 5 }] },
+      ] })
+    const jMiss = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-04'), createdBy: 'seed',
+      poNumber: 'PO-MISS', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-MISS', clientGstin: 'G1', units: 100 }] })
+    const jDisc = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-04'), createdBy: 'seed',
+      poNumber: 'PO-DISC', clientGstin: 'G1', status: 'dispatched', sourceAllocations: [{ poNumber: 'PO-DISC', clientGstin: 'G1', units: 100 }] })
+    await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-MISS'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-04'),
+      lines: [{ jobId: jMiss._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
+    await Challan.create({ orgId: ORG, clientGstin: 'G1', clientName: 'Acme', poNumbers: ['PO-DISC'], status: 'discrepancy', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-07-04'),
+      lines: [{ jobId: jDisc._id, clientSku: 'S1', dispatchedUnits: 100, unitSellPrice: 100, gstRate: 5 }] })
+    // GRN on PO-DISC only, marked discrepancy, acknowledging less than dispatched.
+    await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-DISC', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'ov1', parsedLines: [] }],
+      reconciliation: { lines: [], totalInvoiced: 10500, totalReceivedValue: 9000, totalValueVariance: 1500, hasDiscrepancy: true },
+      status: 'discrepancy' })
+
+    const res = await as(pm).get('/api/challans/grn-overview')
+    expect(res.status).toBe(200)
+    const byPo = Object.fromEntries((res.body.rows as any[]).map(r => [r.poNumber, r]))
+    expect(byPo['PO-MISS'].grnStatus).toBe('missing')
+    expect(byPo['PO-MISS'].receivedValue).toBeNull()
+    expect(byPo['PO-MISS'].grnReceiptId).toBeNull()
+    expect(byPo['PO-DISC'].grnStatus).toBe('discrepancy')
+    expect(byPo['PO-DISC'].grnReceiptId).toBeTruthy()   // drill-down id present
+    expect(res.body.counts.missing).toBeGreaterThanOrEqual(1)
+    expect(res.body.counts.discrepancy).toBeGreaterThanOrEqual(1)
   })
 })
 

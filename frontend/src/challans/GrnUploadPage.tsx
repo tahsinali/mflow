@@ -1,7 +1,8 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadGrnPdf } from '../photos/uploadPhoto'
+import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 
 type Resolution = 'matched' | 'no_po' | 'ambiguous' | 'duplicate'
 interface Candidate { poNumber: string; clientGstin: string; clientName: string | null }
@@ -19,12 +20,16 @@ const badge: Record<Resolution, string> = {
   ambiguous: 'bg-amber-100 text-amber-700', duplicate: 'bg-gray-200 text-gray-600',
 }
 
-// ── Ingested-GRN list (already-committed receipts) ─────────────────────────────
-interface ListRow {
-  _id: string; poNumber: string; clientGstin: string; clientName: string | null
-  status: 'awaiting' | 'reconciled' | 'discrepancy'; grnCount: number
-  grnValue: number | null; dispatchedValue: number | null; variance: number | null; updatedAt: string
+// ── GRN reconciliation overview (every dispatched PO, with or without a GRN) ────
+type GrnStatus = 'missing' | 'discrepancy' | 'reconciled'
+interface OverviewRow {
+  poNumber: string; clientGstin: string; clientName: string | null
+  poStatus: 'open' | 'closed'; closeReason: string | null
+  dispatchedValue: number; receivedValue: number | null; variance: number
+  grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number
+  dispatchedAt: string | null; dispatchTargetDate: string
 }
+interface Counts { all: number; missing: number; discrepancy: number; reconciled: number }
 interface ParsedLine { clientSku: string; batchCode: string | null; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
 interface DetailGrn {
   uploadedAt: string; uploadedByName: string | null; fileUrl: string | null; parsedPoNumber: string | null
@@ -32,10 +37,16 @@ interface DetailGrn {
 }
 interface Detail { _id: string; grns: DetailGrn[] }
 
-const statusBadge: Record<ListRow['status'], string> = {
-  awaiting: 'bg-amber-100 text-amber-700', reconciled: 'bg-green-100 text-green-700', discrepancy: 'bg-red-100 text-red-700',
+const grnBadge: Record<GrnStatus, { cls: string; label: string }> = {
+  missing: { cls: 'bg-amber-100 text-amber-700', label: 'pending' },
+  discrepancy: { cls: 'bg-red-100 text-red-700', label: 'discrepancy' },
+  reconciled: { cls: 'bg-green-100 text-green-700', label: 'reconciled' },
 }
+type StatusFilter = 'all' | GrnStatus
+type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance'
+const PAGE_SIZE = 50
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
+const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 async function toBase64(file: File): Promise<string> {
@@ -54,29 +65,32 @@ export default function GrnUploadPage() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
-  // Ingested-GRN list state.
-  const [list, setList] = useState<ListRow[]>([])
-  const [page, setPage] = useState(1)
-  const [totalPages, setTotalPages] = useState(1)
-  const [q, setQ] = useState('')
+  // Overview list state.
+  const [overview, setOverview] = useState<OverviewRow[]>([])
+  const [counts, setCounts] = useState<Counts>({ all: 0, missing: 0, discrepancy: 0, reconciled: 0 })
+  const [loaded, setLoaded] = useState(false)
   const [listErr, setListErr] = useState('')
+  const [status, setStatus] = useStickyState('grn.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
+  const [clientFilter, setClientFilter] = useStickyState('grn.client')
+  const [q, setQ] = useState('')
+  const [sortKey, setSortKey] = useState<SortKey>('variance')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const [page, setPage] = useState(1)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
 
-  const loadList = useCallback(async (p: number, query: string) => {
+  const loadOverview = useCallback(async () => {
     setListErr('')
     try {
-      const params = new URLSearchParams({ page: String(p) })
-      if (query.trim()) params.set('q', query.trim())
-      const r = await apiGet<{ rows: ListRow[]; totalPages: number }>(`/challans/grn-list?${params}`)
-      setList(r.rows); setTotalPages(r.totalPages)
-    } catch (e) { setListErr(String((e as Error).message ?? e)) }
+      const r = await apiGet<{ rows: OverviewRow[]; counts: Counts }>('/challans/grn-overview')
+      setOverview(r.rows); setCounts(r.counts)
+    } catch (e) { setListErr(String((e as Error).message ?? e)) } finally { setLoaded(true) }
   }, [])
+  useEffect(() => { loadOverview() }, [loadOverview])
 
-  // Reload the list when the page changes; the search box drives page back to 1 on submit.
-  useEffect(() => { loadList(page, q) /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [page])
-
-  async function toggleDetail(id: string) {
+  async function toggleDetail(row: OverviewRow) {
+    if (!row.grnReceiptId) return
+    const id = row.grnReceiptId
     const isOpen = !open[id]
     setOpen(o => ({ ...o, [id]: isOpen }))
     if (isOpen && !details[id]) {
@@ -86,6 +100,12 @@ export default function GrnUploadPage() {
         setDetails(d => ({ ...d, [id]: detail }))
       } catch (e) { setListErr(String((e as Error).message ?? e)); setDetails(d => { const { [id]: _drop, ...rest } = d; return rest }) }
     }
+  }
+
+  function sortBy(k: SortKey) {
+    if (k === sortKey) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
+    else { setSortKey(k); setSortDir('desc') }
+    setPage(1)
   }
 
   async function onFiles(files: FileList | null) {
@@ -132,13 +152,51 @@ export default function GrnUploadPage() {
         const res = byHash.get(r.fileHash)
         return res ? { ...r, committed: res.ok ? 'ok' : (res.error ?? 'failed') } : r
       }))
-      // A commit adds to the ingested list — refresh it so the new receipt shows up immediately.
-      await loadList(page, q)
+      // A commit moves a PO from pending → reconciled/discrepancy — refresh the overview.
+      await loadOverview()
     } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setBusy(false) }
   }
 
+  // Distinct clients for the dropdown (≥2 gate), pruned if a stale sticky value no longer applies.
+  const clients = useMemo(() => {
+    const s = new Set<string>()
+    for (const r of overview) { const c = (r.clientName ?? '').trim(); if (c) s.add(c) }
+    return [...s].sort((a, b) => a.localeCompare(b))
+  }, [overview])
+  usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
+
+  // Filter → sort → paginate, all client-side for instant response.
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    const dir = sortDir === 'asc' ? 1 : -1
+    const num = (v: number | null) => v == null ? -Infinity : v
+    return overview
+      .filter(r => status === 'all' || r.grnStatus === status)
+      .filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
+      .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle))
+      .sort((a, b) => {
+        if (sortKey === 'dispatchedAt') return dir * ((a.dispatchedAt ? Date.parse(a.dispatchedAt) : -Infinity) - (b.dispatchedAt ? Date.parse(b.dispatchedAt) : -Infinity))
+        return dir * (num(a[sortKey] as number | null) - num(b[sortKey] as number | null))
+      })
+  }, [overview, status, clientFilter, q, sortKey, sortDir])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const pageClamped = Math.min(page, totalPages)
+  const visible = filtered.slice((pageClamped - 1) * PAGE_SIZE, pageClamped * PAGE_SIZE)
+
+  const chips: { key: StatusFilter; label: string; n: number }[] = [
+    { key: 'all', label: 'All', n: counts.all },
+    { key: 'missing', label: 'Pending', n: counts.missing },
+    { key: 'discrepancy', label: 'Discrepancy', n: counts.discrepancy },
+    { key: 'reconciled', label: 'Reconciled', n: counts.reconciled },
+  ]
+  const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
+  const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
+  const thNum = 'text-right text-xs font-medium text-gray-500 px-3 py-2 cursor-pointer select-none hover:text-gray-800'
+  const td = 'px-3 py-2 text-sm'
+
   return (
-    <div className="p-4 max-w-4xl mx-auto">
+    <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-1">GRNs</h1>
       <p className="text-xs text-gray-400 mb-3">Drop one or many client GRN PDFs. Each is matched to its PO by the PO number on the document. Fix any that can't be matched, then commit.</p>
 
@@ -200,56 +258,87 @@ export default function GrnUploadPage() {
         </>
       )}
 
-      {/* ── Ingested GRNs ─────────────────────────────────────────────────────── */}
+      {/* ── GRN reconciliation ────────────────────────────────────────────────── */}
       <div className="mt-8">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="text-base font-semibold">Ingested GRNs</h2>
-          <form onSubmit={e => { e.preventDefault(); setPage(1); loadList(1, q) }} className="flex gap-1">
-            <input value={q} onChange={e => setQ(e.target.value)} placeholder="PO / client"
-              className="border rounded px-2 py-1 text-sm w-40" />
-            <button type="submit" className="px-2 py-1 rounded bg-gray-800 text-white text-xs">Search</button>
-          </form>
+        <h2 className="text-base font-semibold mb-1">GRN reconciliation</h2>
+        <p className="text-xs text-gray-400 mb-3">Every dispatched PO and where its GRN stands. <b>Pending</b> = shipped but no GRN received yet — chase these. Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
+
+        {/* Status chips */}
+        <div className="flex flex-wrap gap-2 mb-3">
+          {chips.map(c => (
+            <button key={c.key} type="button" onClick={() => { setStatus(c.key); setPage(1) }}
+              className={`px-3 py-1 rounded-full text-xs border ${status === c.key ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
+              {c.label} <span className={status === c.key ? 'text-gray-300' : 'text-gray-400'}>{c.n}</span>
+            </button>
+          ))}
         </div>
-        <p className="text-xs text-gray-400 mb-2">Every committed GRN, uploaded or auto-filed from email. Expand a PO to see the lines parsed off each document — open the source PDF to cross-check the parse.</p>
+
+        {/* Client + search filters */}
+        <div className="flex items-center gap-2 flex-wrap mb-3">
+          {clients.length >= 2 && (
+            <label className="flex items-center gap-1 text-xs text-gray-500">
+              Client
+              <select value={clientFilter} onChange={e => { setClientFilter(e.target.value); setPage(1) }}
+                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[11rem]">
+                <option value="">All clients</option>
+                {clients.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            Search
+            <input value={q} onChange={e => { setQ(e.target.value); setPage(1) }} placeholder="PO / client"
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-40" />
+          </label>
+        </div>
+
         {listErr && <p className="text-sm text-red-600 mb-2">{listErr}</p>}
 
         <div className="overflow-x-auto border border-gray-100 rounded">
           <table className="w-full">
             <thead className="bg-gray-50"><tr>
-              <th className="text-left text-xs font-medium text-gray-500 px-3 py-2"></th>
-              <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">PO</th>
-              <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Client</th>
-              <th className="text-left text-xs font-medium text-gray-500 px-3 py-2">Status</th>
-              <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">GRNs</th>
-              <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Received</th>
-              <th className="text-right text-xs font-medium text-gray-500 px-3 py-2">Variance</th>
+              <th className={th}></th>
+              <th className={th}>PO</th>
+              <th className={th}>Client</th>
+              <th className={th}>GRN</th>
+              <th className={thNum} onClick={() => sortBy('dispatchedValue')}>Dispatched{sortArrow('dispatchedValue')}</th>
+              <th className={thNum} onClick={() => sortBy('receivedValue')}>Received{sortArrow('receivedValue')}</th>
+              <th className={thNum} onClick={() => sortBy('variance')} title="Dispatched minus received — the value not yet acknowledged by a GRN.">Variance{sortArrow('variance')}</th>
+              <th className={`${th} text-right cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('dispatchedAt')}>Dispatched On{sortArrow('dispatchedAt')}</th>
             </tr></thead>
             <tbody>
-              {list.map(r => (
-                <Fragment key={r._id}>
+              {visible.map(r => {
+                const canExpand = !!r.grnReceiptId && r.grnCount > 0
+                const isOpen = r.grnReceiptId ? open[r.grnReceiptId] : false
+                return (
+                <Fragment key={`${r.poNumber}|${r.clientGstin}`}>
                   <tr className="border-t border-gray-100">
-                    <td className="px-3 py-2 text-sm">
-                      <button type="button" className="text-gray-500 hover:text-gray-800 w-4" onClick={() => toggleDetail(r._id)}>
-                        {open[r._id] ? '▾' : '▸'}
-                      </button>
+                    <td className={td}>
+                      {canExpand
+                        ? <button type="button" className="text-gray-500 hover:text-gray-800 w-4" onClick={() => toggleDetail(r)}>{isOpen ? '▾' : '▸'}</button>
+                        : <span className="text-gray-200 w-4 inline-block">·</span>}
                     </td>
-                    <td className="px-3 py-2 text-sm font-medium">{r.poNumber}</td>
-                    <td className="px-3 py-2 text-sm">{r.clientName ?? r.clientGstin}</td>
-                    <td className="px-3 py-2 text-sm"><span className={`px-2 py-0.5 rounded text-xs ${statusBadge[r.status]}`}>{r.status}</span></td>
-                    <td className="px-3 py-2 text-sm text-right">{r.grnCount}</td>
-                    <td className="px-3 py-2 text-sm text-right">{inr(r.grnValue)}</td>
-                    <td className={`px-3 py-2 text-sm text-right ${r.variance ? 'text-red-600' : 'text-gray-500'}`}>{inr(r.variance)}</td>
+                    <td className={`${td} font-medium`}>{r.poNumber}</td>
+                    <td className={td}>{r.clientName ?? r.clientGstin}</td>
+                    <td className={td}>
+                      <span className={`px-2 py-0.5 rounded text-xs ${grnBadge[r.grnStatus].cls}`}>{grnBadge[r.grnStatus].label}</span>
+                      {r.grnCount > 1 && <span className="text-[11px] text-gray-400 ml-1">×{r.grnCount}</span>}
+                    </td>
+                    <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
+                    <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
+                    <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'missing' ? 'text-amber-600' : 'text-red-600') : 'text-gray-400'}`}>{inr(r.variance)}</td>
+                    <td className={`${td} text-right text-gray-500`}>{fmtDate(r.dispatchedAt)}</td>
                   </tr>
-                  {open[r._id] && (
+                  {isOpen && r.grnReceiptId && (
                     <tr className="border-t border-gray-50 bg-gray-50/60">
                       <td></td>
-                      <td colSpan={6} className="px-3 py-2">
-                        {details[r._id] === 'loading' || !details[r._id]
+                      <td colSpan={7} className="px-3 py-2">
+                        {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                           ? <span className="text-sm text-gray-400">Loading…</span>
-                          : (details[r._id] as Detail).grns.length === 0
+                          : (details[r.grnReceiptId] as Detail).grns.length === 0
                             ? <span className="text-sm text-gray-400">No parsed documents on this receipt.</span>
                             : <div className="space-y-3">
-                                {(details[r._id] as Detail).grns.map((g, gi) => (
+                                {(details[r.grnReceiptId] as Detail).grns.map((g, gi) => (
                                   <div key={gi} className="border border-gray-200 rounded bg-white p-2">
                                     <div className="flex items-center justify-between flex-wrap gap-1 mb-1">
                                       <span className="text-xs text-gray-500">
@@ -294,18 +383,20 @@ export default function GrnUploadPage() {
                     </tr>
                   )}
                 </Fragment>
-              ))}
-              {list.length === 0 && <tr><td colSpan={7} className="px-3 py-3 text-sm text-gray-400">No committed GRNs{q ? ' match this search' : ' yet'}.</td></tr>}
+                )
+              })}
+              {loaded && visible.length === 0 && <tr><td colSpan={8} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
+              {!loaded && <tr><td colSpan={8} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
             </tbody>
           </table>
         </div>
 
         {totalPages > 1 && (
           <div className="flex items-center justify-center gap-3 mt-3 text-sm">
-            <button disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}
+            <button disabled={pageClamped <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}
               className="px-2 py-1 rounded border border-gray-200 disabled:opacity-40">Prev</button>
-            <span className="text-gray-500">Page {page} / {totalPages}</span>
-            <button disabled={page >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+            <span className="text-gray-500">Page {pageClamped} / {totalPages} · {filtered.length} POs</span>
+            <button disabled={pageClamped >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}
               className="px-2 py-1 rounded border border-gray-200 disabled:opacity-40">Next</button>
           </div>
         )}
