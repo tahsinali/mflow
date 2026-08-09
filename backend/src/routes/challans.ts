@@ -249,6 +249,30 @@ router.get('/grn-list', requireAuth, async (req, res) => {
   res.json({ rows, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) })
 })
 
+// GRN detail — every ingested GRN document on a per-PO receipt, with the lines parsed off each PDF
+// (SKU / batch / received / damaged / rejected) plus its source PDF link, so an operator can open the
+// original and cross-check that the parse is correct. Two segments (`/grn-list/:id`) so it never shadows
+// or is shadowed by the single-segment `GET /:id`. Managers + operators. Scoped to the caller's org.
+router.get('/grn-list/:id', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const r = await GrnReceipt.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
+  if (!r) return res.status(404).json({ error: 'not_found' })
+  res.json({
+    _id: String(r._id), poNumber: r.poNumber, clientGstin: r.clientGstin, clientName: r.clientName ?? null,
+    status: r.status,
+    grns: (r.grns as any[] ?? []).map(g => ({
+      uploadedAt: g.uploadedAt, uploadedByName: g.uploadedByName ?? null,
+      fileUrl: g.fileUrl ?? null, parsedPoNumber: g.parsedPoNumber ?? null,
+      source: g.source ?? 'upload', sourceEmailFrom: g.sourceEmailFrom ?? null,
+      parsedLines: (g.parsedLines as any[] ?? []).map(l => ({
+        clientSku: l.clientSku, batchCode: l.batchCode ?? null, receivedQty: l.receivedQty,
+        damagedQty: l.damagedQty ?? null, rejectedQty: l.rejectedQty ?? null,
+      })),
+    })),
+    reconciliation: r.reconciliation ?? null,
+  })
+})
+
 // Batch finalize: validate both caps (per-PO over-ordered, per-SKU over-packed) across a batch of DRAFT
 // challans (one per member PO of a run), dispatch each (invoice no, gstMode, FG effects, cumulative job
 // flip, task completion), and — if close — close each distinct member PO. Declared BEFORE /:id routes
