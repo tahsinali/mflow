@@ -3,9 +3,13 @@ import mongoose from 'mongoose'
 import { requireAuth, hasRole } from '../middleware/auth'
 import {
   recordProductionRun, openGrainLotsForVariety, correctProductionRun,
+  releaseFlourGroup, holdFlourGroup, pendingFlourGroups,
   CorrectionCollisionError, type GrainConditionInput,
 } from '../services/production'
 import { FLOOR_READ_ROLES } from './rawMaterials'
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+const QC_ROLE = 'quality_manager'
 
 // Plan-driven milling (Task 6): siever records a production run — grain in, flour + choker out —
 // directly against the variety pool (no ProductionJob). Thin route: validate shape, role-gate, pull
@@ -136,6 +140,67 @@ router.get('/grain-lots', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[production grain-lots]', err)
     res.status(400).json({ error: 'grain_lots_read_failed' })
+  }
+})
+
+function validateQcGroup(body: unknown): { variety: string; day: string } | null {
+  const b = (body ?? {}) as Record<string, unknown>
+  const variety = typeof b.variety === 'string' ? b.variety.trim() : ''
+  const day = typeof b.day === 'string' ? b.day.trim() : ''
+  if (!variety) return null
+  if (!DAY_RE.test(day)) return null
+  return { variety, day }
+}
+
+// Pending QC queue: job-less production runs (siever POST /runs) sit `status:'pending'` until a QM
+// releases or holds their whole {variety, plannedForDay} group. `day` narrows the queue to one day;
+// omitted, every pending group across all days is returned.
+router.get('/qc-queue', requireAuth, async (req, res) => {
+  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  const day = typeof req.query.day === 'string' ? req.query.day.trim() : ''
+  if (day && !DAY_RE.test(day)) return res.status(400).json({ error: 'bad_day' })
+  try {
+    const groups = await pendingFlourGroups(res.locals.orgId, day || undefined)
+    res.json(groups)
+  } catch (err) {
+    console.error('[production qc-queue]', err)
+    res.status(400).json({ error: 'qc_queue_read_failed' })
+  }
+})
+
+// Releases an entire day-variety group of job-less flour lots (Task 9): group-keyed QM QC flip,
+// distinct from the legacy job-keyed flip in taskEngine.ts's qm_flour_moisture_test handler (left
+// untouched for in-flight legacy jobs — see services/production.ts's releaseFlourGroup comment).
+router.post('/qc/release', requireAuth, async (req, res) => {
+  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  const fields = validateQcGroup(req.body)
+  if (!fields) return res.status(400).json({ error: 'invalid_value' })
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const moisturePct = b.moisturePct === undefined || b.moisturePct === '' ? undefined : Number(b.moisturePct)
+  if (moisturePct !== undefined && !Number.isFinite(moisturePct)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const result = await releaseFlourGroup(res.locals.orgId, res.locals.uid, { ...fields, moisturePct })
+    res.json({ matched: result.matchedCount, released: result.modifiedCount })
+  } catch (err) {
+    console.error('[production qc release]', err)
+    res.status(400).json({ error: 'qc_release_failed' })
+  }
+})
+
+// Holds an entire day-variety group of job-less flour lots back from the pool (Task 9 — see
+// POST /qc/release above for the group-vs-legacy-job-flip distinction).
+router.post('/qc/hold', requireAuth, async (req, res) => {
+  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  const fields = validateQcGroup(req.body)
+  if (!fields) return res.status(400).json({ error: 'invalid_value' })
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const reason = typeof b.reason === 'string' ? b.reason.trim() : undefined
+  try {
+    const result = await holdFlourGroup(res.locals.orgId, res.locals.uid, { ...fields, reason })
+    res.json({ matched: result.matchedCount, held: result.modifiedCount })
+  } catch (err) {
+    console.error('[production qc hold]', err)
+    res.status(400).json({ error: 'qc_hold_failed' })
   }
 })
 

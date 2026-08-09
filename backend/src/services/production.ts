@@ -290,3 +290,74 @@ export async function correctProductionRun(
 
   return correctedLot
 }
+
+// Task 9: QM release/hold of a day-variety flour group. This is the NEW group-keyed QC flip —
+// job-less production runs (recordProductionRun) have no per-job qm_flour_moisture_test task to flip
+// them, so a QM instead clears (or holds) an entire {variety, plannedForDay} group at once. Distinct
+// from the LEGACY job-keyed flip in taskEngine.ts's qm_flour_moisture_test handler
+// (`SubLot.updateMany({orgId,jobId},{qcPassed:true})`), which stays untouched for in-flight legacy jobs.
+//
+// Both filters are identical except for the $set, and both scope to `status:'pending'` +
+// `reversedAt:{$exists:false}` so a second QM action (or a stale queue view) can never re-flip a lot
+// that's already been released, held, or superseded by a correction — the atomic updateMany only ever
+// touches lots still sitting in the queue.
+
+export interface ReleaseFlourGroupInput {
+  variety: string
+  day: string
+  moisturePct?: number
+}
+
+export async function releaseFlourGroup(orgId: string, _uid: string, input: ReleaseFlourGroupInput) {
+  const set: Record<string, unknown> = { qcPassed: true, status: 'released' }
+  if (input.moisturePct !== undefined) set.moisturePct = input.moisturePct
+  return SubLot.updateMany(
+    { orgId, variety: input.variety, plannedForDay: input.day, status: 'pending', reversedAt: { $exists: false } },
+    { $set: set },
+  )
+}
+
+export interface HoldFlourGroupInput {
+  variety: string
+  day: string
+  reason?: string
+}
+
+export async function holdFlourGroup(orgId: string, _uid: string, input: HoldFlourGroupInput) {
+  const set: Record<string, unknown> = { status: 'held', qcPassed: false }
+  if (input.reason !== undefined) set.holdReason = input.reason
+  return SubLot.updateMany(
+    { orgId, variety: input.variety, plannedForDay: input.day, status: 'pending', reversedAt: { $exists: false } },
+    { $set: set },
+  )
+}
+
+export interface PendingFlourGroup {
+  variety: string
+  day: string
+  lotCount: number
+  totalKg: number
+}
+
+// Groups still-pending job-less production lots by (variety, plannedForDay) for the QM queue.
+// `day` narrows to one day when given; omitted, every pending day-group is returned. Mirrors
+// routes/plan.ts's `progressForLines` in reading `kg` directly off the sub-lot (job-less lots always
+// carry it — set by recordProductionRun), not the legacy drumCount×kgPerDrum fallback `computeStock`
+// uses for job-attached lots.
+export async function pendingFlourGroups(orgId: string, day?: string): Promise<PendingFlourGroup[]> {
+  const match: Record<string, unknown> = { orgId, status: 'pending', reversedAt: { $exists: false } }
+  if (day) match.plannedForDay = day
+  const lots = await SubLot.find(match).select('variety plannedForDay kg').lean()
+  const byGroup = new Map<string, PendingFlourGroup>()
+  for (const l of lots) {
+    const variety = l.variety as string | undefined
+    const lotDay = l.plannedForDay as string | undefined
+    if (!variety || !lotDay) continue
+    const key = `${variety}::${lotDay}`
+    const kg = (l.kg as number) ?? 0
+    const existing = byGroup.get(key)
+    if (existing) { existing.lotCount += 1; existing.totalKg += kg }
+    else byGroup.set(key, { variety, day: lotDay, lotCount: 1, totalKg: kg })
+  }
+  return [...byGroup.values()].sort((a, b) => a.variety.localeCompare(b.variety) || a.day.localeCompare(b.day))
+}

@@ -28,6 +28,11 @@ const SubLotSchema = new mongoose.Schema({
   grainLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'GrainLot' },
   grainUsedKg: { type: Number },                        // mass-balance: grain in
   plannedForDay: { type: String },                      // IST yyyy-mm-dd this was milled toward (advisory)
+  // QM release/hold of a day-variety group (Task 9): moisturePct is the reading the QM took at release
+  // time (optional — no natural home elsewhere on this schema); holdReason is the QM's note when a
+  // group is held back from the pool (mirrors ProductionJob.holdReason's naming for the job-level hold).
+  moisturePct: { type: Number },
+  holdReason: { type: String },
   // Consumption-time grain check (flagged, not a hard gate): the siever's odour/visual read on the
   // grain actually milled for THIS run, distinct from the lot-level receipt inspection on GrainLot.
   grainCondition: {
