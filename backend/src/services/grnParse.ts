@@ -46,8 +46,14 @@ export async function parseGrnPdf(base64Pdf: string): Promise<ParsedGrn> {
 Quantities are integers. Ignore prices. If a column is absent, use null.`
 
   const resp = await client.messages.create({
-    model: 'claude-haiku-4-5',
+    // Sonnet 5 (was Haiku 4.5) — GRN reconciliation is money-critical and Haiku mis-reads dense tabular
+    // SKU codes off client PDFs (e.g. "783207"→"78LCL"). Thinking disabled to keep this a fast, pure
+    // PDF→JSON extraction — Sonnet 5 runs adaptive thinking by default, which would share the 4096-token
+    // budget with the JSON and risk truncating it. Known-SKU validation (grnSkuValidate) catches any
+    // mis-read that still slips through.
+    model: 'claude-sonnet-5',
     max_tokens: 4096,
+    thinking: { type: 'disabled' },
     messages: [{
       role: 'user',
       content: [

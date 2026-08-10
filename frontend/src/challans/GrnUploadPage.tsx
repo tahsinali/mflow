@@ -14,6 +14,7 @@ interface Row {
   parsedLines?: UploadLine[]
   parsedClient?: { name: string | null; gstin: string | null }
   dispatched?: { clientSku: string; dispatchedUnits: number }[]   // units we shipped per SKU (matched PO)
+  skuValidation?: { unknown: { clientSku: string; suggestion: string | null }[] }   // parsed SKUs not in the client's master (likely LLM mis-reads)
   // operator edits:
   poNumber: string; clientGstin: string
   committed?: 'ok' | string    // 'ok' or an error code
@@ -343,7 +344,9 @@ export default function GrnUploadPage() {
                   const totRecv = lines.reduce((a, l) => a + (Number(l.receivedQty) || 0), 0)
                   const zeroN = lines.filter(l => (Number(l.receivedQty) || 0) === 0).length
                   const notOnPoN = r.dispatched ? lines.filter(l => !disp.has(l.clientSku)).length : 0
-                  const flags = [zeroN && `${zeroN} zero-qty`, notOnPoN && `${notOnPoN} not on PO`].filter(Boolean).join(' · ')
+                  const unknownSku = new Map((r.skuValidation?.unknown ?? []).map(u => [u.clientSku, u.suggestion]))
+                  const unknownN = unknownSku.size
+                  const flags = [zeroN && `${zeroN} zero-qty`, notOnPoN && `${notOnPoN} not on PO`, unknownN && `${unknownN} unrecognised SKU`].filter(Boolean).join(' · ')
                   return (
                   <Fragment key={uk}>
                   <tr className="border-t border-gray-100 align-top">
@@ -406,7 +409,13 @@ export default function GrnUploadPage() {
                               const note = r.dispatched ? (!onPo ? 'not on this PO' : shipped != null && rq !== shipped ? `${rq > shipped ? '+' : ''}${rq - shipped} vs shipped` : 'matches') : ''
                               return (
                                 <tr key={li} className="border-t border-gray-100">
-                                  <td className="px-2 py-1 text-sm">{l.clientSku}</td>
+                                  <td className="px-2 py-1 text-sm">
+                                    {unknownSku.has(l.clientSku)
+                                      ? <span className="text-amber-600 font-medium" title="Not a known SKU for this client — likely mis-read from the document">
+                                          ⚠ {l.clientSku}{unknownSku.get(l.clientSku) ? <span className="text-gray-500 font-normal"> · did you mean {unknownSku.get(l.clientSku)}?</span> : null}
+                                        </span>
+                                      : l.clientSku}
+                                  </td>
                                   <td className={`px-2 py-1 text-sm text-right ${rq === 0 ? 'text-amber-600 font-medium' : ''}`}>{rq}</td>
                                   <td className="px-2 py-1 text-sm text-right text-gray-500">{l.damagedQty ?? '—'}</td>
                                   <td className="px-2 py-1 text-sm text-right text-gray-500">{l.rejectedQty ?? '—'}</td>

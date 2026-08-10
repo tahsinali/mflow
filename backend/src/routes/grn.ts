@@ -5,7 +5,9 @@ import { parseGrnPdf, type ParsedGrn } from '../services/grnParse'
 import { parseGrnXlsx, parseGrnCsv } from '../services/grnParseXlsx'
 import { resolveGrnToPo } from '../services/grnMatch'
 import { commitGrn, poDispatchedLines } from '../services/grnReceipt'
+import { checkGrnSkus } from '../services/grnSkuValidate'
 import GrnParseCache from '../models/GrnParseCache'
+import ClientSkuMapping from '../models/ClientSkuMapping'
 
 const router = Router()
 
@@ -46,6 +48,10 @@ router.post('/resolve', requireAuth, async (req, res) => {
       // the PO matched — the units we actually DISPATCHED per SKU, so the UI can flag zero-qty lines,
       // SKUs not on the PO, and received-vs-dispatched gaps before the operator commits.
       let dispatched: { clientSku: string; dispatchedUnits: number }[] | undefined
+      // Unrecognised-SKU hint for the reviewer: parsed SKUs that aren't a known code for the matched
+      // client (likely LLM mis-reads). Surfaced only — the reviewer decides; commit still uses the
+      // tamper-proof cached parse. Same check the inbound-email path HARD-gates on (services/inboundGrn.ts).
+      let skuValidation: { unknown: { clientSku: string; suggestion: string | null }[] } | undefined
       if (r.matchedPo) {
         try {
           const { lines } = await poDispatchedLines(orgId, r.matchedPo.poNumber, r.matchedPo.clientGstin)
@@ -53,8 +59,13 @@ router.post('/resolve', requireAuth, async (req, res) => {
           for (const l of lines) m.set(l.clientSku, (m.get(l.clientSku) ?? 0) + (Number(l.dispatchedUnits) || 0))
           dispatched = [...m].map(([clientSku, dispatchedUnits]) => ({ clientSku, dispatchedUnits }))
         } catch (e) { console.error('[grn resolve dispatched]', e) }
+        try {
+          const known = await ClientSkuMapping.find({ orgId, clientGstin: r.matchedPo.clientGstin }).distinct('clientSku') as string[]
+          const check = checkGrnSkus(parsed.lines, known)
+          if (!check.ok) skuValidation = { unknown: check.unknown.map(u => ({ clientSku: u.clientSku, suggestion: u.suggestion })) }
+        } catch (e) { console.error('[grn resolve sku-validate]', e) }
       }
-      results.push({ fileName, ...r, parsedLines: parsed.lines, parsedClient: parsed.client, dispatched })
+      results.push({ fileName, ...r, parsedLines: parsed.lines, parsedClient: parsed.client, dispatched, skuValidation })
     } catch (err) {
       console.error('[grn resolve]', err)
       results.push({ fileName, fileHash, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, error: 'grn_parse_failed' })

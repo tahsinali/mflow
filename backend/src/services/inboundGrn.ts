@@ -5,6 +5,8 @@ import { parseGrnXlsx } from './grnParseXlsx'
 import { resolveGrnToPo, parenPoRef, type GrnResolution } from './grnMatch'
 import { commitGrn } from './grnReceipt'
 import { poDispatchedSkus, grnSkuOverlap } from './dispatchAttribution'
+import { checkGrnSkus } from './grnSkuValidate'
+import ClientSkuMapping from '../models/ClientSkuMapping'
 import { fetchInboundPdfBase64, fetchInboundXlsxBase64, fetchInboundEmailText, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 
@@ -181,6 +183,21 @@ export async function processInboundGrn(
           'That usually means the client cited the wrong PO/SKU, or the parse misread the code — so it was NOT auto-filed. Please review and file it on the GRN page.',
         ])
         return { status: 'review', reason: 'sku_mismatch', poNumber: po.poNumber }
+      }
+      // Known-SKU guard: every parsed SKU must be a real code for this client (ClientSkuMapping). A SKU
+      // that isn't almost always means the LLM mis-read the code off the PDF (e.g. "783207"→"78LCL"),
+      // which the overlap guard above misses (it passes on ANY one good SKU, and is skipped entirely when
+      // the PO has no recorded dispatch). Don't auto-file a garbled code that would silently read
+      // "not received" — hand it to a human, with a nearest-known hint. We never auto-correct GRN data.
+      const known = await ClientSkuMapping.find({ orgId: org.orgId, clientGstin: po.clientGstin }).distinct('clientSku') as string[]
+      const skuCheck = checkGrnSkus(parsed.lines, known)
+      if (!skuCheck.ok) {
+        await notify(org.settings, `GRN needs manual filing — unrecognised SKU on ${po.poNumber}`, [
+          `A GRN from ${extractEmail(evt.from)} matched PO ${po.poNumber}, but ${skuCheck.unknown.length} of its item codes are not known SKUs for ${po.clientName ?? 'this client'}:`,
+          skuCheck.unknown.map(u => `  • "${u.clientSku}"${u.suggestion ? ` — did you mean "${u.suggestion}"?` : ''}`).join('\n'),
+          'This usually means the SKU code was mis-read from the document, so it was NOT auto-filed. Please review and file it on the GRN page.',
+        ])
+        return { status: 'review', reason: 'sku_unknown', poNumber: po.poNumber }
       }
       const r = await commitGrn(org.orgId, po.poNumber, po.clientGstin, {
         uploadedBy: 'inbound-email', uploadedByName: `Inbound: ${extractEmail(evt.from)}`,
