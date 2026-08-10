@@ -55,9 +55,11 @@ export async function promoteBufferedPos(orgId: string, now: Date = new Date()):
     try {
       const r = await createJobsFromDraft(orgId, draft, 'inbound-email')
       if (r.ok) {
+        const target = fmtDate(draft.get('dispatchTargetDate') as Date)
         await notify(settings, `PO run created — ${clientName} (${r.created} job${r.created === 1 ? '' : 's'})`, [
           received,
-          `Created ${r.created} production job${r.created === 1 ? '' : 's'}. Nothing further is needed.`,
+          `Created ${r.created} production job${r.created === 1 ? '' : 's'}, scheduled for delivery on ${target}.`,
+          `Please verify the delivery date (${target}) is correct — it was read automatically from the PDF and the whole production schedule is built backward from it. If it is wrong, open the PO and edit the date.`,
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'created', created: r.created })
         continue
