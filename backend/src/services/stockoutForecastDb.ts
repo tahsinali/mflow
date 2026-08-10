@@ -58,8 +58,11 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
   // packing material id → category, so each BOM line can be netted at its own consumption stage
   const packCatById = new Map(packs.map(p => [String(p._id), String(p.category ?? '')]))
 
-  // --- open, non-expired POs → demand lines ---
-  const pos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, poExpiryDate: { $gt: now } }).lean()
+  // --- open POs with a future delivery target → demand lines ---
+  // Filter on the load-bearing dispatchTargetDate (the delivery date the schedule is built from),
+  // NOT poExpiryDate: expiry is optional/cosmetic, so keying off it silently dropped every PO with no
+  // expiry set. A PO with no dispatchTargetDate can't be placed on the forecast horizon anyway.
+  const pos = await PoDraft.find({ orgId, status: { $in: ['review', 'created'] }, dispatchTargetDate: { $gt: now } }).lean()
   const jobs = await ProductionJob.find({ orgId }).select('_id clientSku packedUnits').lean()
   // Per-SKU production progress at two stages. Labels are deducted from stock at CODING, containers at
   // PACKING — so each material must be netted by the count at its own stage or on-hand double-counts.
@@ -78,7 +81,7 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
 
   const demands: DemandLine[] = []
   for (const po of pos) {
-    const dueDate: Date = po.dispatchTargetDate ?? po.poExpiryDate ?? now
+    const dueDate: Date = po.dispatchTargetDate ?? now
     for (const line of (po.lines ?? [])) {
       const remainingUnits = Math.max(0, Number(line.qty ?? 0) - (packedBySku.get(line.clientSku) ?? 0))
       if (remainingUnits <= 0) continue
