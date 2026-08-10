@@ -63,3 +63,26 @@ describe('misLine on expense categories', () => {
     expect(byKey.power).toBe('excluded')   // default
   })
 })
+
+// ── Task 3: labourByRole splits the wage bill by worker role ──────────────────
+describe('labourByRole', () => {
+  let orgId: string
+  beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
+
+  test('open month: active wages bucket by role, unknown uid → contract', async () => {
+    const User = (await import('./models/User')).default
+    const WorkerWage = (await import('./models/WorkerWage')).default
+    const { labourByRole } = await import('./services/payroll')
+    await User.create({ orgId, firebaseUid: 'u-mill', email: 'm@x', displayName: 'Miller', roles: ['miller'] })
+    await User.create({ orgId, firebaseUid: 'u-qa', email: 'q@x', displayName: 'QA', roles: ['quality_manager'] })
+    await User.create({ orgId, firebaseUid: 'u-boss', email: 'b@x', displayName: 'Boss', roles: ['ops_manager', 'packer'] })
+    for (const [uid, w] of [['u-mill', 15000], ['u-qa', 30000], ['u-boss', 46000], ['u-ghost', 9000]] as [string, number][])
+      await WorkerWage.create({ orgId, userId: uid, userName: uid, monthlyWage: w, effectiveMonth: '2026-08', createdBy: 'u' })
+
+    const r = await labourByRole(orgId, '2026-08')
+    expect(r.source).toBe('estimate')
+    expect(r.contract).toBe(15000 + 9000)   // miller + ghost(unknown→contract)
+    expect(r.supervisor_qa).toBe(30000)      // QA
+    expect(r.management).toBe(46000)         // ops_manager wins over packer
+  })
+})

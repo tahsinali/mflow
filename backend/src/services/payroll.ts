@@ -5,6 +5,8 @@ import PayrollMonth from '../models/PayrollMonth'
 import { attendanceSettings } from './attendance'
 import { enrolledWorkers } from './attendanceCalendar'
 import { wageForMonth, sumWagePool } from './wages'
+import User from '../models/User'
+import { bucketForRoles } from './pnlLines'
 
 // Payroll computation. Turns a month of dispositioned attendance days into what each worker is owed.
 //
@@ -217,6 +219,43 @@ export async function labourCostForMonth(orgId: string, month: string): Promise<
     }
   }
   return { amount: await sumWagePool(orgId, month), source: 'estimate' }
+}
+
+// ── labour split by role, for the detailed P&L ───────────────────────────────
+
+export interface LabourByRole {
+  /** Floor/task workers → COGS "Contract Wages". */
+  contract: number
+  /** supervisor + quality_manager → OpEx "Supervisor / QA Salary". */
+  supervisor_qa: number
+  /** ops/plant manager + accountant/analyst → SG&A "Salary (incl. directors)". */
+  management: number
+  source: 'actual' | 'estimate'
+}
+
+/**
+ * The month's wage bill split into three P&L buckets by each worker's ROLE (services/pnlLines.ts
+ * bucketForRoles). Same money as labourCostForMonth — a closed month uses the frozen per-line
+ * earned − deduction + otPay (advance recovery excluded, exactly as the aggregate does); an open
+ * month uses the wage register (active monthly wage). A userId with no User doc falls to 'contract'.
+ * This is why today's single "Direct labour" COGS line is wrong: it lumps manager/QA pay into COGS.
+ */
+export async function labourByRole(orgId: string, month: string): Promise<LabourByRole> {
+  const users = await User.find({ orgId }).select('firebaseUid roles').lean() as any[]
+  const rolesByUid = new Map<string, string[]>(users.map(u => [u.firebaseUid, u.roles || []]))
+  const out: LabourByRole = { contract: 0, supervisor_qa: 0, management: 0, source: 'estimate' }
+  const add = (uid: string, amount: number) => { out[bucketForRoles(rolesByUid.get(uid))] += amount }
+
+  const closed = await PayrollMonth.findOne({ orgId, month }).select('lines').lean() as any
+  if (closed?.lines) {
+    out.source = 'actual'
+    for (const l of closed.lines) add(l.userId, (l.earned ?? 0) - (l.deduction ?? 0) + (l.otPay ?? 0))
+  } else {
+    const wages = await wageForMonth(orgId, month)
+    for (const w of wages.values()) if (w.active && w.userId) add(w.userId, w.monthlyWage)
+  }
+  out.contract = paise(out.contract); out.supervisor_qa = paise(out.supervisor_qa); out.management = paise(out.management)
+  return out
 }
 
 // ── advances ─────────────────────────────────────────────────────────────────
