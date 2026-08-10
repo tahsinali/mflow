@@ -169,6 +169,36 @@ test('unpriced line (no confirmed SKU price, no unitSellPrice) is excluded and f
   expect(flag!.netRevenue).toBe(0)
 })
 
+test('repack SKU (procured intermediate, null-variety job) is costed 1-step with no yield gross-up', async () => {
+  // Guntur-chilli-style repack: the intermediate powder is a RawMaterial (category 'other') with a
+  // procurement unitCost; the ProductConfig links to it 1:1 and yieldPct is irrelevant. The repack JOB
+  // carries grainVariety:null (by design), so cost must be resolved via the SKU mapping's variety and
+  // applied DIRECTLY to packed weight — no milling gross-up.
+  const intermediate = await RawMaterial.create({ orgId, varietyKey: 'guntur-chilli', category: 'other', name: 'Chilli Powder Guntur', unitCost: 298, createdBy: 'u' })
+  // yieldPct:1 mirrors the real config; the assertion still proves NO gross-up is applied regardless.
+  await ProductConfig.create({ orgId, productKey: 'guntur-chilli', yieldPct: 1, productType: 'milled', rawMaterialId: intermediate._id, updatedBy: 'u' })
+  const sku = 'GUNTUR-100G'
+  const pm = await PackingMaterial.create({ orgId, productSku: sku, unitCost: 4, size: '100g', category: 'blank_pouch', name: `${sku} jar`, tracking: 'manual', createdBy: 'u' })
+  await MaterialBom.create({ orgId, productSku: sku, lines: [{ materialId: pm._id, qty: 1 }], updatedBy: 'u' })
+  await ClientSkuMapping.create({ orgId, clientGstin: 'G5', clientSku: sku, productLabel: 'Guntur Chilli Powder', grainVariety: 'guntur-chilli', productionMode: 'repack', nlc: 81.75, gstRate: 0.05, status: 'confirmed' })
+  // Repack job: grainVariety is null by design.
+  const job = await ProductionJob.create({ orgId, grainVariety: null, clientGstin: 'G5', clientName: 'Hyperpure', clientSku: sku, product: 'Guntur Chilli Powder', productCategory: 'spice', qty: 100, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
+  await Challan.create({
+    orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G5', clientName: 'Hyperpure', createdBy: 'u',
+    lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 10, gstRate: 0.05, unitSellPrice: 77.86 }],
+  })
+
+  const rep = await computeMisReport(orgId, '2026-08')
+  const g5 = rep.channels.find(c => c.channel === 'G5')
+  expect(g5, 'repack channel present in waterfall (not held out as uncosted)').toBeTruthy()
+  // raw = 10kg × 298 = 2980, DIRECT — no yield gross-up despite going through a 'milled' config.
+  expect(g5!.rawMaterial).toBe(2980)
+  expect(g5!.packing).toBe(100 * 4)
+  expect(g5!.netRevenue).toBe(100 * 81.75)
+  // Not flagged uncosted any more.
+  expect((rep.costGapFlags ?? []).find(f => f.sku === sku)).toBeUndefined()
+})
+
 test('uncosted milled line (no RawMaterial/GrainLot/ProductConfig for its grain) is excluded and flagged', async () => {
   const sku = 'NOCOST-5KG'
   const variety = 'ghost_grain'

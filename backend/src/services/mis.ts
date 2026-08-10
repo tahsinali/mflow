@@ -173,6 +173,24 @@ async function rawCostForKg(
   return { cost: finishedKg * grossUp(cfg?.yieldPct) * cost, found }
 }
 
+// raw-material ₹ for `finishedKg` of a REPACK / OUTSOURCED product — a procured intermediate good
+// (bought finished, e.g. a spice powder, then re-packed), NOT milled grain. Its cost is the intermediate's
+// procurement cost applied DIRECTLY to the packed weight, with NO milling yield gross-up — the same 1-step
+// basis as an additive/repack component inside blendCostForKg. Cost source is the same latestGrainCost
+// fallback chain (latest priced lot → RawMaterial.unitCost). The repack job carries no grainVariety, so the
+// caller resolves `cfg` via the SKU mapping's variety and passes it here. `found:false` when the config has
+// no rawMaterialId (unmapped intermediate) or the RawMaterial is missing → caller flags the line 'uncosted'.
+async function repackCostForKg(
+  orgId: string, cfg: any,
+  costCache: Map<string, { cost: number; found: boolean }>,
+  finishedKg: number,
+): Promise<{ cost: number; found: boolean }> {
+  const rawId = cfg?.rawMaterialId ? String(cfg.rawMaterialId) : null
+  if (!rawId) return { cost: 0, found: false }
+  const { cost, found } = await latestGrainCost(orgId, { rawMaterialId: rawId }, costCache)
+  return { cost: finishedKg * cost, found }   // drawn as-is — no yield gross-up
+}
+
 // raw-material ₹ for `finishedKg` of an ASSEMBLY blend's output (productType:'blend'), rolling up its
 // blendRecipe components. Cost basis matches rawCostForKg — raw ingredients only, no milling/labour
 // overhead (that lives in the expense/overhead pool):
@@ -245,7 +263,7 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
     .select('clientGstin clientName lines').lean() as any[]
   // Price master: exclude unconfirmed/`pending` (LLM-proposed) mappings — an unreviewed NLC guess
   // must never silently feed revenue. `status` enum is ['pending','confirmed'] (no 'active' value).
-  const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' }).select('clientGstin clientSku nlc gstRate').lean() as any[]
+  const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' }).select('clientGstin clientSku nlc gstRate grainVariety productionMode').lean() as any[]
   const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
   const jobIds = new Set<string>()
   challans.forEach(c => c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId))))
@@ -282,15 +300,23 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
       const price = map?.nlc ?? l.unitSellPrice ?? 0
       const units = l.dispatchedUnits || 0
       const job = jobById.get(String(l.jobId))
-      const cfg = await getConfigByVariety(orgId, job?.grainVariety, cfgCache)
-      const isAssemblyBlend = cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length)
+      // Repack/outsourced products are procured intermediate goods, not milled grain, so their job carries
+      // no grainVariety (null by design) — resolve the ProductConfig via the SKU mapping's variety instead.
+      // A normal milled/blend job already carries its own variety, so this is a no-op for those.
+      const variety = job?.grainVariety ?? map?.grainVariety
+      const cfg = await getConfigByVariety(orgId, variety, cfgCache)
+      const isRepack = map?.productionMode === 'repack' || map?.productionMode === 'outsourced'
+      const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
       const finishedKg = l.dispatchedWeightKg || 0
-      // Assembly blends now cost via their blendRecipe (grain grossed-up by yield + additive/repack at
-      // material cost); everything else via rawCostForKg. A blend whose component cost master is missing
-      // returns found:false and lands in the same 'uncosted' CostGapFlag path below — never a silent ₹0.
-      const rawResult = isAssemblyBlend
-        ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg)
-        : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg)
+      // Repack/outsourced → cost the intermediate DIRECTLY (finishedKg × procurement cost, no yield gross-up).
+      // Assembly blends cost via their blendRecipe (grain grossed-up by yield + additive/repack at material
+      // cost); everything else via rawCostForKg (milled grain). A missing cost master returns found:false and
+      // lands in the same 'uncosted' CostGapFlag path below — never a silent ₹0.
+      const rawResult = isRepack
+        ? await repackCostForKg(orgId, cfg, costCache, finishedKg)
+        : isAssemblyBlend
+          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg)
+          : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg)
       // unpriced: price resolved to ₹0 while units actually shipped — revenue would be silently
       // understated. uncosted: weight shipped but no RawMaterial/GrainLot cost source was found —
       // COGS would be silently ₹0, overstating margin. Either way, exclude + flag rather than guess.
