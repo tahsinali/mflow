@@ -40,6 +40,19 @@ export default function FinishedGoodsStockPage() {
   const totalUnits = items.reduce((s, i) => s + i.onHand, 0)
   const totalValue = items.reduce((s, i) => s + i.value, 0)
 
+  // Group lots by product so all of a product's batch lots sit together. Key on the product label
+  // (fall back to SKU) — the per-lot row still shows pack size, so mixed-size lots read fine.
+  const groups = (() => {
+    const by = new Map<string, { label: string; lots: FinishedGoodsLot[]; onHand: number; value: number }>()
+    for (const l of items) {
+      const label = l.productLabel || l.clientSku || '—'
+      const g = by.get(label) ?? { label, lots: [], onHand: 0, value: 0 }
+      g.lots.push(l); g.onHand += l.onHand; g.value += l.value
+      by.set(label, g)
+    }
+    return [...by.values()].sort((a, b) => a.label.localeCompare(b.label))
+  })()
+
   const exportLotsCsv = () => {
     const csv = toCsv(items, [
       { header: 'SKU', value: l => l.clientSku ?? '' },
@@ -98,31 +111,41 @@ export default function FinishedGoodsStockPage() {
         <div><p className="text-lg font-semibold text-gray-900">{inr(totalValue)}</p><p className="text-[11px] text-gray-400">value @ sell</p></div>
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="text-xs font-medium text-gray-500">Lots</p>
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-4">
+        <p className="text-xs font-medium text-gray-500">Lots by product</p>
         {items.length === 0 && <p className="text-sm text-gray-400">No finished-goods lots.</p>}
-        {items.map(l => {
-          const dte = daysToExpiry(l.expiryDate)
-          const expCls = dte == null ? 'text-gray-400' : dte < 0 ? 'text-red-600 font-semibold' : dte <= 30 ? 'text-amber-600' : 'text-gray-400'
-          return (
-            <div key={l._id} className="flex justify-between items-center py-2 border-t first:border-t-0">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-gray-900 truncate">
-                  {l.productLabel || l.clientSku || '—'}
-                  {l.packSizeGrams ? <span className="text-xs text-gray-400"> {l.packSizeGrams}g</span> : null}
-                </p>
-                <p className="text-[11px] text-gray-400">
-                  {l.batchCode ? `batch ${l.batchCode} · ` : ''}produced {l.producedQty} · dispatched {l.dispatched}
-                  {l.expiryDate ? <span className={expCls}> · exp {dateVal(l.expiryDate)}{dte != null && dte < 0 ? ' (EXPIRED)' : ''}</span> : ''}
-                </p>
-              </div>
-              <div className="text-right shrink-0 ml-2">
-                <p className={`text-lg font-bold leading-none ${l.onHand < 0 ? 'text-red-600' : ''}`}>{l.onHand}</p>
-                <p className="text-[11px] text-gray-400">{inr(l.value)}</p>
-              </div>
+        {groups.map(g => (
+          <div key={g.label}>
+            <div className="flex justify-between items-baseline pb-1 border-b border-gray-200">
+              <p className="text-sm font-semibold text-gray-900 truncate">{g.label}</p>
+              <p className="text-[11px] text-gray-400 shrink-0 ml-2">
+                {g.lots.length} lot{g.lots.length === 1 ? '' : 's'} · <span className="font-semibold text-gray-600">{g.onHand.toLocaleString('en-IN')}</span> on hand · {inr(g.value)}
+              </p>
             </div>
-          )
-        })}
+            {g.lots.map(l => {
+              const dte = daysToExpiry(l.expiryDate)
+              const expCls = dte == null ? 'text-gray-400' : dte < 0 ? 'text-red-600 font-semibold' : dte <= 30 ? 'text-amber-600' : 'text-gray-400'
+              return (
+                <div key={l._id} className="flex justify-between items-center py-2 border-t border-gray-100 first:border-t-0">
+                  <div className="min-w-0">
+                    <p className="text-sm text-gray-700">
+                      {l.batchCode ? `batch ${l.batchCode}` : 'lot'}
+                      {l.packSizeGrams ? <span className="text-xs text-gray-400"> · {l.packSizeGrams}g</span> : null}
+                    </p>
+                    <p className="text-[11px] text-gray-400">
+                      produced {l.producedQty} · dispatched {l.dispatched}
+                      {l.expiryDate ? <span className={expCls}> · exp {dateVal(l.expiryDate)}{dte != null && dte < 0 ? ' (EXPIRED)' : ''}</span> : ''}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 ml-2">
+                    <p className={`text-lg font-bold leading-none ${l.onHand < 0 ? 'text-red-600' : ''}`}>{l.onHand}</p>
+                    <p className="text-[11px] text-gray-400">{inr(l.value)}</p>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ))}
       </div>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
