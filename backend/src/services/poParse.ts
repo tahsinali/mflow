@@ -1,6 +1,31 @@
 import Anthropic from '@anthropic-ai/sdk'
 
-export interface ParsedPoLine { clientSku: string; description: string; qty: number; hsn?: string | null; unitPrice?: number | null; gstRate?: number | null }
+export interface ParsedPoLine { clientSku: string; description: string; qty: number; hsn?: string | null; unitPrice?: number | null; gstRate?: number | null
+  // The line's printed NET amount (qty × unit price, ex-tax), read verbatim from the PO — used only to
+  // cross-check unitPrice, never to feed price directly. null when the PO doesn't print a line total.
+  lineTotal?: number | null
+  // Set by flagUnverifiedPrices: true when qty × unitPrice disagrees with the printed lineTotal beyond
+  // tolerance → the unitPrice is suspect (likely a wrong-column read) and must not be auto-trusted.
+  priceUnverified?: boolean }
+
+// Cross-check each line's unitPrice against the PO's printed line total. A wrong-column read — the classic
+// failure where the LLM grabs an MRP/"List Price" instead of the trade rate — makes qty × unitPrice
+// disagree with the printed net amount by a wide margin, so a mismatch is a strong "verify this" signal.
+// We can only reconcile lines where BOTH a unit price and a printed total were read; a line missing either
+// is left unflagged (unverifiable, not assumed-wrong). Tolerance absorbs rounding + small line discounts;
+// a wrong column is off by far more than 2%.
+export const PRICE_RECONCILE_TOLERANCE = 0.02
+export function flagUnverifiedPrices(lines: ParsedPoLine[]): ParsedPoLine[] {
+  return lines.map(l => {
+    const total = l.lineTotal
+    if (l.unitPrice != null && total != null && total > 0 && l.qty > 0) {
+      const expected = l.qty * l.unitPrice
+      const priceUnverified = Math.abs(expected - total) > Math.max(1, PRICE_RECONCILE_TOLERANCE * total)
+      return { ...l, priceUnverified }
+    }
+    return { ...l, priceUnverified: false }
+  })
+}
 export interface ParsedPo {
   poNumber: string
   clientName: string   // the BUYER (FirstClub / NOICE), not the vendor (MillStory/Rainier)
@@ -29,8 +54,9 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
             "qty": number,            // integer order quantity (units)
             "unitPrice": number|null, // per-UNIT TRADE price the buyer actually pays us (the "Unit Price"/"Unit Cost"/"Rate"/"Basic Rate" column), exclusive of tax if both shown; null if absent. NOT the line total. NEVER take a printed "MRP"/"Retail Price"/"List Price" column — those are consumer prices, not what the buyer pays; if a line shows ONLY an MRP and no trade rate, return null.
             "hsn": string|null,
-            "gstRate": number|null}]}  // the line's GST rate as a percent (e.g. 5, 12, 18) — sum of CGST%+SGST%, or the IGST%; null if absent
-Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ignore PO/order/invoice dates and use null if none is shown. Extract unitPrice as a plain number (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
+            "gstRate": number|null,   // the line's GST rate as a percent (e.g. 5, 12, 18) — sum of CGST%+SGST%, or the IGST%; null if absent
+            "lineTotal": number|null}]} // the line's printed NET/taxable amount for the WHOLE line (i.e. qty × unit rate), EXCLUSIVE of tax; read the printed figure verbatim, do NOT compute or infer it; null if the PO shows no per-line amount. This is used only to sanity-check unitPrice.
+Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ignore PO/order/invoice dates and use null if none is shown. Extract unitPrice and lineTotal as plain numbers (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
 
   const resp = await client.messages.create({
     model: 'claude-haiku-4-5',
@@ -49,10 +75,11 @@ Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ig
   const parsed = JSON.parse(json) as ParsedPo
   parsed.dispatchDate = typeof parsed.dispatchDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dispatchDate)
     ? parsed.dispatchDate : null
-  parsed.lines = (parsed.lines ?? [])
+  parsed.lines = flagUnverifiedPrices((parsed.lines ?? [])
     .filter(l => l && l.clientSku && Number.isFinite(l.qty))
     .map(l => ({ ...l,
       unitPrice: Number.isFinite(l.unitPrice as number) && (l.unitPrice as number) >= 0 ? Number(l.unitPrice) : null,
-      gstRate: Number.isFinite(l.gstRate as number) && (l.gstRate as number) >= 0 ? Number(l.gstRate) : null }))
+      gstRate: Number.isFinite(l.gstRate as number) && (l.gstRate as number) >= 0 ? Number(l.gstRate) : null,
+      lineTotal: Number.isFinite(l.lineTotal as number) && (l.lineTotal as number) >= 0 ? Number(l.lineTotal) : null })))
   return parsed
 }

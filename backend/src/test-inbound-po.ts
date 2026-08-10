@@ -5,6 +5,7 @@ import PoDraft from './models/PoDraft'
 import { resolveInboundPoOrg, processInboundPo } from './services/inboundPo'
 import * as emailModule from './services/email'
 import type { ParsedPo } from './services/poParse'
+import { flagUnverifiedPrices } from './services/poParse'
 
 // L2 tests for inbound-email PO ingestion: an auto-forwarded client PO is parsed and HELD in a
 // buffering run so same-client/same-day POs group into one draft before jobs are created. Nothing is
@@ -162,4 +163,37 @@ test('mail to an address no PO org claims → ignored (so the webhook can fall t
   await connectDB(); await seedOrgP()
   const out = await processInboundPo({ emailId: 'e1', from, to: ['nobody@nowhere.com'] }, deps(po()), NOW)
   expect(out).toEqual({ status: 'ignored', reason: 'no_matching_org' })
+})
+
+// ---- price reconcile guard ----------------------------------------------------------------------
+
+test('flagUnverifiedPrices flags only genuine mismatches; unverifiable/rounding lines pass', () => {
+  const [a, b, c, d] = flagUnverifiedPrices([
+    { clientSku: 'A', description: '', qty: 10, unitPrice: 40, lineTotal: 400 },   // exact → ok
+    { clientSku: 'B', description: '', qty: 10, unitPrice: 40, lineTotal: 4000 },  // 10× off (wrong column) → flagged
+    { clientSku: 'C', description: '', qty: 10, unitPrice: 40, lineTotal: null },  // no printed total → unverifiable, passes
+    { clientSku: 'D', description: '', qty: 10, unitPrice: 40, lineTotal: 404 },   // 1% rounding → within tolerance
+  ])
+  expect(a.priceUnverified).toBe(false)
+  expect(b.priceUnverified).toBe(true)
+  expect(c.priceUnverified).toBe(false)
+  expect(d.priceUnverified).toBe(false)
+})
+
+test('a PO whose unit price fails the qty×rate reconcile is held for review, not auto-buffered', async () => {
+  await connectDB(); await seedOrgP()
+  // 10 × 40 = 400, but the printed line total is 4000 — a 10× wrong-column read. (parsePoPdf runs
+  // flagUnverifiedPrices in production; the injected parse bypasses it, so apply it here to mirror that.)
+  const parsed = po({ lines: flagUnverifiedPrices([{ clientSku: 'MAIDA-1KG', description: 'Maida 1kg', qty: 10, hsn: null, unitPrice: 40, gstRate: 5, lineTotal: 4000 }]) })
+  const out = await processInboundPo({ emailId: 'e1', from, to }, deps(parsed), NOW)
+  expect(out).toMatchObject({ status: 'review', reason: 'price_unverified' })
+  const draft = await PoDraft.findOne({ orgId: 'P' }).lean() as any
+  expect(draft.status).toBe('review')
+})
+
+test('a PO whose unit price reconciles (qty×rate = line total) still auto-buffers', async () => {
+  await connectDB(); await seedOrgP()
+  const parsed = po({ lines: flagUnverifiedPrices([{ clientSku: 'MAIDA-1KG', description: 'Maida 1kg', qty: 10, hsn: null, unitPrice: 40, gstRate: 5, lineTotal: 400 }]) })
+  const out = await processInboundPo({ emailId: 'e1', from, to }, deps(parsed), NOW)
+  expect(out.status).toBe('buffered')
 })

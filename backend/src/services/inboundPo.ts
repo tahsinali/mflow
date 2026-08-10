@@ -85,6 +85,12 @@ function goodParse(p: ParsedPo): boolean {
   return !!p.poNumber && Array.isArray(p.lines) && p.lines.length > 0
 }
 
+// A line whose unitPrice failed the qty×rate = printed-total reconcile (poParse.flagUnverifiedPrices):
+// a likely wrong-column read. Such a PO must go to a human, never auto-buffer into a job at a bad price.
+function pricesUnverified(p: ParsedPo): boolean {
+  return (p.lines ?? []).some(l => l.priceUnverified)
+}
+
 export async function processInboundPo(
   evt: InboundEmailEvent, deps: InboundPoDeps = {}, now: Date = new Date(),
 ): Promise<InboundPoOutcome> {
@@ -144,7 +150,13 @@ export async function processInboundPo(
     // Weak parse (no PO number or no lines): don't guess. Land an editable review draft so nothing is
     // lost + there's a deep link, and tell a human to check it. (The fully-editable table + add-row is
     // Phase 2; today they can still fix dates/mappings and Create.)
-    if (!goodParse(parsed)) {
+    // Route to a human (an editable review draft, nothing auto-created) when EITHER the parse is weak
+    // (no PO number / no lines) OR a line's price failed the qty×rate = line-total reconcile — a likely
+    // wrong-column read must never ride into a job unverified. Same draft either way; only the reason +
+    // the emailed explanation differ.
+    const weak = !goodParse(parsed)
+    const priceGap = !weak && pricesUnverified(parsed)
+    if (weak || priceGap) {
       const draft = await PoDraft.create({
         orgId: org.orgId, source: 'inbound_email', status: 'review',
         poNumber: parsed.poNumber || undefined, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
@@ -154,11 +166,17 @@ export async function processInboundPo(
         lines: parsed.lines?.length ? await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines([{ lines: parsed.lines.map(rawLine) }])) : [],
         createdBy: 'inbound-email',
       })
-      await notify(org.settings, 'PO email needs review — could not be read cleanly', [
-        `A PO from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") was received but ${!parsed.poNumber ? 'no PO number' : 'no line items'} could be read from the PDF.`,
-        'Open the draft in MFlow to check the details and enter what is missing, then Create.',
-      ], `/po/review/${draft._id}`)
-      return { status: 'review', reason: 'weak_parse', poNumber: parsed.poNumber || undefined, draftId: String(draft._id) }
+      const badSkus = (parsed.lines ?? []).filter(l => l.priceUnverified).map(l => l.clientSku)
+      await notify(org.settings,
+        weak ? 'PO email needs review — could not be read cleanly'
+             : 'PO email needs review — a line price could not be verified',
+        weak
+          ? [ `A PO from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") was received but ${!parsed.poNumber ? 'no PO number' : 'no line items'} could be read from the PDF.`,
+              'Open the draft in MFlow to check the details and enter what is missing, then Create.' ]
+          : [ `A PO from ${extractEmail(evt.from)} ("${evt.subject ?? '(no subject)'}") was received, but the unit price on ${badSkus.length === 1 ? `SKU ${badSkus[0]}` : `SKUs ${badSkus.join(', ')}`} did not reconcile with the printed line total (quantity × rate ≠ line amount) — it may have been read from the wrong column (e.g. an MRP).`,
+              'Open the draft in MFlow, check the unit price against the PO, and correct it before you Create.' ],
+        `/po/review/${draft._id}`)
+      return { status: 'review', reason: weak ? 'weak_parse' : 'price_unverified', poNumber: parsed.poNumber || undefined, draftId: String(draft._id) }
     }
 
     const parsedDate = parsed.dispatchDate ? parseDispatchTarget(parsed.dispatchDate) : null
