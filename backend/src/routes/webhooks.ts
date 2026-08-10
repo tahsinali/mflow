@@ -49,4 +49,45 @@ router.post('/resend-inbound', raw({ type: '*/*', limit: '2mb' }), async (req, r
   }
 })
 
+// ─── TEMPORARY diagnostic endpoint ────────────────────────────────────────────
+// Periskope (WhatsApp) inbound webhook — captures the RAW payload so we can see the exact
+// shape a group message arrives in (group id, sender waId/name, @-mention marker, media fields)
+// before writing any parser. It does NOT act on messages; it only logs and acks 200. Remove once
+// the payload shape is confirmed and the real inbound-chat pipeline replaces it.
+//
+// Point Periskope's webhook at:  POST /api/webhooks/periskope-inbound
+// Optional gate: set PERISKOPE_WEBHOOK_TOKEN and pass it as ?token=… or an x-periskope-token header.
+// (If the env var is unset the endpoint accepts anything — fine for a short-lived diagnostic.)
+router.post('/periskope-inbound', raw({ type: '*/*', limit: '10mb' }), (req, res) => {
+  const token = process.env.PERISKOPE_WEBHOOK_TOKEN
+  if (token) {
+    const got = req.header('x-periskope-token') ?? (req.query.token as string | undefined)
+    if (got !== token) return res.status(401).json({ error: 'bad_token' })
+  }
+
+  const rawBody: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from('')
+  const text = rawBody.toString('utf8')
+
+  // Truncate long string values (base64 media) so structure stays visible without blowing the
+  // Cloud Run log-line size limit — we want the SHAPE, not the image bytes.
+  const trunc = (_k: string, v: unknown) =>
+    typeof v === 'string' && v.length > 500 ? `«string len=${v.length}»` : v
+
+  let pretty = text
+  let topKeys = '—'
+  try {
+    const parsed = JSON.parse(text)
+    pretty = JSON.stringify(parsed, trunc, 2)
+    topKeys = parsed && typeof parsed === 'object' ? Object.keys(parsed).join(', ') : typeof parsed
+  } catch {
+    /* not JSON — log the raw text (also truncated) below */
+    pretty = text.length > 5000 ? `${text.slice(0, 5000)}… «+${text.length - 5000} bytes»` : text
+  }
+
+  console.log(
+    `[webhook periskope-inbound] ct=${req.header('content-type') ?? '—'} bytes=${rawBody.length} topKeys=[${topKeys}]\n${pretty}`,
+  )
+  return res.json({ ok: true, logged: true })
+})
+
 export default router
