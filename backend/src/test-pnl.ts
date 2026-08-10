@@ -86,3 +86,25 @@ describe('labourByRole', () => {
     expect(r.management).toBe(46000)         // ops_manager wins over packer
   })
 })
+
+// ── Task 4: MisOverride persistence ───────────────────────────────────────────
+describe('MisOverride', () => {
+  let orgId: string
+  beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
+
+  test('sanitize drops unknown lines/channels/bad numbers; set then get round-trips + replaces', async () => {
+    const { sanitizeOverrides, getOverrides, setOverrides } = await import('./services/misOverride')
+    const clean = sanitizeOverrides({
+      channel_margin: { G1: 60000, G2: '30000', bad: -5 },   // -5 dropped
+      not_a_line: { G1: 10 },                                 // dropped
+      raw_wastage: { G1: 45000 },
+    })
+    expect(clean).toEqual({ channel_margin: { G1: 60000, G2: 30000 }, raw_wastage: { G1: 45000 } })
+
+    await setOverrides(orgId, '2026-08', clean, 'pm')
+    expect(await getOverrides(orgId, '2026-08')).toEqual(clean)
+
+    await setOverrides(orgId, '2026-08', { channel_margin: { G1: 99999 } }, 'pm')  // replaces
+    expect(await getOverrides(orgId, '2026-08')).toEqual({ channel_margin: { G1: 99999 } })
+  })
+})
