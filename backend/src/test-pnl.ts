@@ -1,4 +1,7 @@
-import { test, expect, beforeEach } from 'vitest'
+import { test, expect, describe, beforeEach } from 'vitest'
+import { connectDB } from './db'
+import { as, makeOrg } from './test/http'
+import Organization from './models/Organization'
 import { PNL_LINES, PNL_SUBTOTALS, MIS_LINE_KEYS, bucketForRoles } from './services/pnlLines'
 
 // ── Task 2: taxonomy + role buckets ──────────────────────────────────────────
@@ -37,4 +40,26 @@ test('bucketForRoles picks the most senior role', () => {
   expect(bucketForRoles([])).toBe('contract')
   expect(bucketForRoles(undefined)).toBe('contract')
   expect(bucketForRoles(['unknown_role'])).toBe('contract')
+})
+
+// ── Task 1: misLine round-trips through the admin category save ───────────────
+describe('misLine on expense categories', () => {
+  let orgId: string
+  beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
+
+  test('valid misLine persists; unknown coerces to excluded', async () => {
+    const res = await as({ roles: ['plant_manager'], orgId, uid: 'pm' })
+      .patch('/api/admin/scheduling-config')
+      .send({ expenseCategories: [
+        { key: 'rent', label: 'Rent', costType: 'overhead', misLine: 'rent_utilities', usableFor: ['expense'] },
+        { key: 'weird', label: 'Weird', costType: 'overhead', misLine: 'not_a_line', usableFor: ['expense'] },
+        { key: 'power', label: 'Power', costType: 'overhead', usableFor: ['expense'] }, // no misLine → excluded
+      ] })
+    expect(res.status).toBe(200)
+    const org = await Organization.findOne({ slug: orgId }).select('settings.expenseCategories').lean() as any
+    const byKey = Object.fromEntries(org.settings.expenseCategories.map((c: any) => [c.key, c.misLine]))
+    expect(byKey.rent).toBe('rent_utilities')
+    expect(byKey.weird).toBe('excluded')   // coerced
+    expect(byKey.power).toBe('excluded')   // default
+  })
 })
