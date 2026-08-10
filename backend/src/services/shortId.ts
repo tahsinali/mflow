@@ -15,18 +15,18 @@ export function varietyCode(variety?: string | null): string {
   return (letters.slice(0, 2) || 'GN').toUpperCase()
 }
 
-const SHORTID_CYCLE = 99 // codes run 1..99 then wrap; 98 numbers of gap before a number is reused.
+const SHORTID_CYCLE = 999 // codes run 1..999 then wrap; 998 numbers of gap before a number is reused.
 
-// Short id like "SH-7" for a new job. Atomic per (org, variety code); the number cycles 1..99 and wraps
-// back to 1 (no time-based reset). At the mill's throughput 98 numbers is a long gap, so by the time a
-// number comes round again the earlier job of that number is long dispatched — reuse collisions vanish
-// in practice while codes stay short for the floor. `now` is accepted for signature stability, unused.
+// Short id like "SH-007" for a new job. Atomic per (org, variety code); the number cycles 1..999 and
+// wraps back to 1 (no time-based reset), zero-padded to 3 digits. At the mill's throughput 998 numbers
+// is a very long gap, so by the time a number comes round again the earlier job of that number is long
+// dispatched — reuse collisions vanish in practice. `now` is accepted for signature stability, unused.
 export async function assignShortId(orgId: string, variety: string | null | undefined, _now: Date = new Date()): Promise<string> {
   const code = varietyCode(variety)
   const key = `shortid:${orgId}:${code}`
   const c = await Counter.findOneAndUpdate({ key }, { $inc: { seq: 1 } }, { upsert: true, new: true })
   const n = ((Number(c.get('seq')) - 1) % SHORTID_CYCLE) + 1
-  return `${code}-${n}`
+  return `${code}-${String(n).padStart(3, '0')}`
 }
 
 // A makeup/remainder child's code suffixes its parent's: SH-24 -> SH-24a -> SH-24b, keeping the whole

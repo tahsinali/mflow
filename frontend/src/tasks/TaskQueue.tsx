@@ -264,7 +264,7 @@ export default function TaskQueue() {
       ts: taskTs(t),
       node: <TaskCard key={t._id} task={t} reopenable onReopen={() => reopen(t._id)} onComplete={fetchTasks} />,
     })),
-  ].sort((a, b) => b.ts - a.ts)
+  ].sort((a, b) => b.ts - a.ts).slice(0, 20)  // cap the completed section at the 20 most-recent cards
 
   if (loading) return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center">
