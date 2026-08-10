@@ -4,6 +4,7 @@ import ConfigAuditLog from '../models/ConfigAuditLog'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { seedDemo, DEMO_ORG } from '../demo/seedDemo'
 import { DEFAULT_EXPENSE_CATEGORIES } from './reimbursements'
+import { MIS_LINE_KEYS } from '../services/pnlLines'
 
 const router = Router()
 const requirePlantManager = (res: any) => hasRole(res, 'plant_manager')
@@ -154,7 +155,7 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     }
     const seen = new Set<string>()
     const COST_TYPES = ['direct', 'overhead', 'excluded']
-    const cats: { key: string; label: string; active: boolean; usableFor: string[]; costType: string; isTransfer: boolean }[] = []
+    const cats: { key: string; label: string; active: boolean; usableFor: string[]; costType: string; misLine: string; isTransfer: boolean }[] = []
     for (const c of body.expenseCategories as any[]) {
       const label = String(c?.label ?? '').trim().slice(0, 80)
       if (!label) return res.status(400).json({ error: 'invalid_categories' })
@@ -167,8 +168,9 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
         ? c.usableFor.filter((u: any) => u === 'expense' || u === 'reimbursement')
         : ['expense']
       const costType = COST_TYPES.includes(c?.costType) ? c.costType : 'overhead'
+      const misLine = MIS_LINE_KEYS.includes(c?.misLine) ? c.misLine : 'excluded'
       const isTransfer = c?.isTransfer === true
-      cats.push({ key, label, active: c?.active !== false, usableFor: usableFor.length ? usableFor : ['expense'], costType, isTransfer })
+      cats.push({ key, label, active: c?.active !== false, usableFor: usableFor.length ? usableFor : ['expense'], costType, misLine, isTransfer })
     }
     set['settings.expenseCategories'] = cats
   }

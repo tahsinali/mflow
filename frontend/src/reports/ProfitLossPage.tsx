@@ -1,0 +1,288 @@
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { fetchPnl, savePnlOverrides, type PnlReport, type PnlOverrides } from './api'
+
+const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
+const lakh = (n: number) => `₹${(Math.round(Number(n) || 0) / 100000).toFixed(2)}L`
+const thisMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
+const prevMonthOf = (m: string) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}` }
+const monthLabel = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) }
+
+type Mode = 'actuals' | 'whatif'
+type Edits = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹  ('__revenue__' = revenue row)
+const REV = '__revenue__'
+
+export default function ProfitLossPage() {
+  const [month, setMonth] = useState(thisMonth())
+  const [compare, setCompare] = useState(prevMonthOf(thisMonth()))
+  const [report, setReport] = useState<PnlReport | null>(null)
+  const [err, setErr] = useState('')
+  const [mode, setMode] = useState<Mode>('actuals')
+  const [edits, setEdits] = useState<Edits>({})
+  const [addedChannels, setAddedChannels] = useState<{ key: string; name: string }[]>([])
+  const [saving, setSaving] = useState(false)
+  const [savedFlash, setSavedFlash] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      setErr('')
+      const r = await fetchPnl(month, compare)
+      setReport(r)
+      setEdits({}); setAddedChannels([])
+    } catch (e: any) {
+      setErr(/403|forbidden/i.test(e.message) ? 'The P&L is visible to the plant manager only.' : 'Failed to load.')
+    }
+  }, [month, compare])
+  useEffect(() => { load() }, [load])
+
+  // Leaving what-if drops the hypothetical; entering it snapshots nothing (actuals live in `report`).
+  const switchMode = (m: Mode) => {
+    if (m === mode) return
+    if (m === 'actuals') { setEdits({}); setAddedChannels([]) }
+    setMode(m)
+  }
+
+  // ── derived model ───────────────────────────────────────────────────────────
+  const channels = useMemo(() => report ? [...report.channels, ...addedChannels] : [], [report, addedChannels])
+  const baseCell = useMemo(() => {
+    const m: Record<string, Record<string, number>> = {}
+    if (report) for (const l of report.lines) if (l.kind === 'line') m[l.key] = l.cells
+    return m
+  }, [report])
+  // per-line comparison % (server pct − server bps/100), for live Δbps as cells are edited
+  const comparePct = useMemo(() => {
+    const m: Record<string, number> = {}
+    if (report) for (const l of report.lines) m[l.key] = l.pct - l.bps / 100
+    return m
+  }, [report])
+
+  const cellVal = useCallback((lineKey: string, ch: string): number => {
+    const e = edits[lineKey]?.[ch]
+    if (e !== undefined) return e
+    if (lineKey === REV) return report?.revenue.cells[ch] ?? 0
+    return baseCell[lineKey]?.[ch] ?? 0
+  }, [edits, report, baseCell])
+
+  const lineDefs = useMemo(() => report ? report.lines.filter(l => l.kind === 'line') : [], [report])
+  const combinedRev = () => channels.reduce((s, c) => s + cellVal(REV, c.key), 0)
+  const combinedLine = (k: string) => channels.reduce((s, c) => s + cellVal(k, c.key), 0)
+  const tierSumCh = (tier: string, ch: string) => lineDefs.filter(l => l.tier === tier).reduce((s, l) => s + cellVal(l.key, ch), 0)
+  const subCh = (key: string, ch: string) => {
+    const gp = cellVal(REV, ch) - tierSumCh('cogs', ch)
+    if (key === 'gross_profit') return gp
+    const op = gp - tierSumCh('opex', ch)
+    if (key === 'operating_profit') return op
+    return op - tierSumCh('sga', ch)
+  }
+  const subCombined = (key: string) => channels.reduce((s, c) => s + subCh(key, c.key), 0)
+
+  const bpsFor = (pct: number, key: string) => {
+    const cp = comparePct[key]
+    if (cp === undefined || report?.compareMonth == null) return null
+    return Math.round((pct - cp) * 100)
+  }
+
+  const dirty = Object.keys(edits).length > 0
+  const canEdit = (manual: boolean) => mode === 'whatif' || manual
+
+  // what-if scenario: current EBITDA vs the actuals baseline (report, before edits)
+  const scenario = useMemo(() => {
+    if (!report) return null
+    const actualEbitdaPct = report.lines.find(l => l.key === 'ebitda')?.pct ?? 0
+    const rev = combinedRev()
+    const eb = subCombined('ebitda')
+    const pct = rev > 0 ? eb / rev * 100 : 0
+    return { eb, pct, deltaBps: Math.round((pct - actualEbitdaPct) * 100) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, edits, addedChannels])
+
+  // ── edit handlers ─────────────────────────────────────────────────────────────
+  const setCell = (lineKey: string, ch: string, raw: string) => {
+    const n = raw.replace(/[^0-9]/g, '')
+    setEdits(prev => ({ ...prev, [lineKey]: { ...(prev[lineKey] ?? {}), [ch]: n === '' ? 0 : parseInt(n, 10) } }))
+  }
+  const addChannel = () => {
+    const name = window.prompt('New channel name', `New client ${addedChannels.length + 1}`)
+    if (name === null) return
+    setAddedChannels(prev => [...prev, { key: `__new_${prev.length + 1}`, name: name.trim() || `New client ${prev.length + 1}` }])
+    if (mode !== 'whatif') setMode('whatif')
+  }
+  const removeChannel = (key: string) =>
+    setAddedChannels(prev => prev.filter(c => c.key !== key))
+
+  const save = async () => {
+    if (!report) return
+    setSaving(true)
+    try {
+      // union of already-saved overrides + current edits, limited to REAL channels (added ones are
+      // what-if only) and real line keys (drop the revenue row — revenue isn't an override).
+      const realChannels = new Set(report.channels.map(c => c.key))
+      const merged: PnlOverrides = JSON.parse(JSON.stringify(report.savedOverrides || {}))
+      for (const [lineKey, byCh] of Object.entries(edits)) {
+        if (lineKey === REV) continue
+        for (const [ch, v] of Object.entries(byCh)) {
+          if (!realChannels.has(ch)) continue
+          ;(merged[lineKey] ??= {})[ch] = v
+        }
+      }
+      await savePnlOverrides(month, merged)
+      setSavedFlash(true); setTimeout(() => setSavedFlash(false), 1400)
+      await load()
+    } catch { setErr('Could not save figures.') }
+    finally { setSaving(false) }
+  }
+
+  const exportCsv = () => {
+    if (!report) return
+    const head = ['Line', ...channels.map(c => c.name), 'Combined', '% rev', `Δbps vs ${report.compareMonth ?? '—'}`]
+    const rows: string[][] = []
+    const push = (label: string, key: string, isSub: boolean) => {
+      const combined = isSub ? subCombined(key) : combinedLine(key)
+      const pct = combinedRev() > 0 ? combined / combinedRev() * 100 : 0
+      rows.push([label, ...channels.map(c => String(Math.round(isSub ? subCh(key, c.key) : cellVal(key, c.key)))), String(Math.round(combined)), pct.toFixed(1), String(bpsFor(pct, key) ?? '')])
+    }
+    push('Net Revenue', REV, false)
+    for (const l of report.lines) push(l.label, l.key, l.kind === 'subtotal')
+    const csv = [head, ...rows].map(r => r.join(',')).join('\n')
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `pnl-${month}.csv`; a.click()
+  }
+
+  // ── render ────────────────────────────────────────────────────────────────────
+  const tierLabel: Record<string, string> = { cogs: 'Cost of Goods Sold', opex: 'Operating Expenses', sga: 'SG&A Expenses' }
+  const rev = combinedRev()
+
+  const Bps = ({ pct, k, goodUp }: { pct: number; k: string; goodUp: boolean }) => {
+    const d = bpsFor(pct, k)
+    if (d === null) return <span className="text-gray-400">—</span>
+    if (d === 0) return <span className="text-gray-400">±0 bps</span>
+    const favorable = goodUp ? d > 0 : d < 0
+    return <span className={favorable ? 'text-emerald-600' : 'text-rose-600'}>{d > 0 ? '▲ +' : '▼ '}{d} bps</span>
+  }
+
+  const MoneyCell = ({ lineKey, ch, editable }: { lineKey: string; ch: string; editable: boolean }) => {
+    const v = cellVal(lineKey, ch)
+    if (!editable) return <td className="text-right p-2 tabular-nums">{rupees(v)}</td>
+    const isEdited = edits[lineKey]?.[ch] !== undefined
+    return (
+      <td className="text-right p-1">
+        <input value={Math.round(v)} inputMode="numeric" onChange={e => setCell(lineKey, ch, e.target.value)}
+          className={`w-24 text-right tabular-nums rounded border px-1.5 py-1 text-sm ${isEdited ? 'border-amber-400 bg-amber-50' : 'border-amber-300 bg-amber-50/60'} focus:outline focus:outline-2 focus:outline-emerald-600 focus:bg-white`} />
+      </td>
+    )
+  }
+
+  return (
+    <div className="p-4">
+      <div className="flex flex-wrap items-center gap-3 mb-1">
+        <h1 className="text-xl font-semibold">Profit &amp; Loss</h1>
+        <label className="text-sm text-gray-500 flex items-center gap-1">Month
+          <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCompare(prevMonthOf(e.target.value)) }} className="border rounded px-2 py-1" /></label>
+        <label className="text-sm text-gray-500 flex items-center gap-1">Compare
+          <input type="month" value={compare} onChange={e => setCompare(e.target.value)} className="border rounded px-2 py-1" /></label>
+        <div className="inline-flex bg-gray-100 rounded-lg p-0.5">
+          {(['actuals', 'whatif'] as Mode[]).map(m => (
+            <button key={m} onClick={() => switchMode(m)}
+              className={`text-sm font-medium px-3 py-1 rounded-md ${mode === m ? 'bg-emerald-700 text-white' : 'text-gray-500'}`}>
+              {m === 'actuals' ? 'Actuals' : 'What-if analysis'}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <button onClick={exportCsv} className="text-sm border rounded px-3 py-1">Export CSV</button>
+          <button onClick={addChannel} className="text-sm border border-dashed border-emerald-600 text-emerald-700 rounded px-3 py-1">+ Add channel</button>
+          {mode === 'actuals' ? (
+            <>
+              <button onClick={() => { setEdits({}); setAddedChannels([]) }} disabled={!dirty} className="text-sm border rounded px-3 py-1 disabled:opacity-40">Revert</button>
+              <button onClick={save} disabled={!dirty || saving} className="text-sm bg-emerald-700 text-white rounded px-3 py-1 disabled:opacity-40">{savedFlash ? 'Saved ✓' : 'Save figures'}</button>
+            </>
+          ) : (
+            <button onClick={() => { setEdits({}); setAddedChannels([]) }} disabled={!dirty && !addedChannels.length} className="text-sm border rounded px-3 py-1 disabled:opacity-40">Discard scenario</button>
+          )}
+        </div>
+      </div>
+      <p className="text-sm text-gray-500 mb-3">Per-channel columns sum into Combined. Each Combined line as ₹, % of revenue, and Δ vs {report?.compareMonth ? monthLabel(report.compareMonth) : 'the comparison month'} in basis points.</p>
+
+      {err && <div className="text-amber-700 bg-amber-50 border border-amber-200 rounded p-3 mb-3">{err}</div>}
+
+      {mode === 'whatif' && scenario && (
+        <div className="flex flex-wrap items-center gap-4 mb-3 rounded-lg border border-emerald-600 bg-emerald-50 px-4 py-3">
+          <span className="text-xs font-bold tracking-wider uppercase text-emerald-800">◆ What-if analysis</span>
+          <span className="text-sm text-gray-600">Scenario EBITDA <b className="text-lg text-gray-900 tabular-nums">{lakh(scenario.eb)}</b> · {scenario.pct.toFixed(1)}% of revenue</span>
+          <span className={`text-sm font-bold tabular-nums ${scenario.deltaBps > 0 ? 'text-emerald-600' : scenario.deltaBps < 0 ? 'text-rose-600' : 'text-gray-400'}`}>
+            {scenario.deltaBps > 0 ? '▲ +' : scenario.deltaBps < 0 ? '▼ ' : '±'}{scenario.deltaBps} bps vs actual
+          </span>
+        </div>
+      )}
+
+      {report?.labourSource === 'estimate' && (
+        <div className="mb-3 rounded border border-gray-200 bg-gray-50 p-2.5 text-xs text-gray-600">
+          Wage lines are an <b>estimate</b> from the wage register — they become the actual payable once payroll for {monthLabel(month)} is closed.
+        </div>
+      )}
+
+      {report && (
+        <div className="overflow-x-auto border rounded-lg">
+          <table className="min-w-full text-sm border-collapse">
+            <thead>
+              <tr className="text-gray-400 text-[11px] uppercase tracking-wide">
+                <th className="text-left p-2 sticky left-0 bg-white">Line</th>
+                {channels.map(c => (
+                  <th key={c.key} className="text-right p-2 whitespace-nowrap">
+                    {c.name}{c.key.startsWith('__new_') && <button onClick={() => removeChannel(c.key)} className="ml-1 text-gray-400 hover:text-rose-600">✕</button>}
+                  </th>
+                ))}
+                <th className="text-right p-2 text-emerald-700 border-l">Combined</th>
+                <th className="text-right p-2">% rev</th>
+                <th className="text-right p-2">Δ vs {report.compareMonth ? monthLabel(report.compareMonth) : '—'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {/* Net Revenue */}
+              <tr className="font-semibold">
+                <td className="p-2 sticky left-0 bg-white">Net Revenue</td>
+                {channels.map(c => <MoneyCell key={c.key} lineKey={REV} ch={c.key} editable={mode === 'whatif'} />)}
+                <td className="text-right p-2 border-l tabular-nums bg-emerald-50/40">{rupees(rev)}</td>
+                <td className="text-right p-2 text-gray-500">100.0%</td>
+                <td className="text-right p-2"><Bps pct={100} k="__revenue__stub" goodUp /></td>
+              </tr>
+
+              {(['cogs', 'opex', 'sga'] as const).map(tier => {
+                const defs = lineDefs.filter(l => l.tier === tier)
+                const subKey = tier === 'cogs' ? 'gross_profit' : tier === 'opex' ? 'operating_profit' : 'ebitda'
+                const subLabel = tier === 'cogs' ? 'Gross Profit' : tier === 'opex' ? 'Operating Profit' : 'EBITDA'
+                const subComb = subCombined(subKey)
+                const subPct = rev > 0 ? subComb / rev * 100 : 0
+                return (
+                  <Fragment key={tier}>
+                    <tr className="bg-gray-50">
+                      <td className="p-2 sticky left-0 bg-gray-50 text-[11px] font-bold uppercase tracking-wide text-emerald-700" colSpan={channels.length + 4}>{tierLabel[tier]}</td>
+                    </tr>
+                    {defs.map(l => {
+                      const comb = combinedLine(l.key)
+                      const pct = rev > 0 ? comb / rev * 100 : 0
+                      return (
+                        <tr key={l.key}>
+                          <td className="p-2 sticky left-0 bg-white">{l.label}{l.manual && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 rounded px-1.5 py-0.5">Manual</span>}</td>
+                          {channels.map(c => <MoneyCell key={c.key} lineKey={l.key} ch={c.key} editable={canEdit(l.manual)} />)}
+                          <td className="text-right p-2 border-l tabular-nums font-medium bg-emerald-50/40">{rupees(comb)}</td>
+                          <td className="text-right p-2 text-gray-500 tabular-nums">{pct.toFixed(1)}%</td>
+                          <td className="text-right p-2 tabular-nums"><Bps pct={pct} k={l.key} goodUp={false} /></td>
+                        </tr>
+                      )
+                    })}
+                    <tr className={subKey === 'ebitda' ? 'bg-emerald-50 font-semibold' : 'bg-gray-50 font-semibold'}>
+                      <td className={`p-2 sticky left-0 ${subKey === 'ebitda' ? 'bg-emerald-50 text-emerald-800' : 'bg-gray-50'}`}>{subLabel}</td>
+                      {channels.map(c => <td key={c.key} className="text-right p-2 tabular-nums">{rupees(subCh(subKey, c.key))}</td>)}
+                      <td className={`text-right p-2 border-l tabular-nums ${subKey === 'ebitda' ? 'text-emerald-800' : ''}`}>{rupees(subComb)}</td>
+                      <td className="text-right p-2 text-gray-500 tabular-nums">{subPct.toFixed(1)}%</td>
+                      <td className="text-right p-2 tabular-nums"><Bps pct={subPct} k={subKey} goodUp /></td>
+                    </tr>
+                  </Fragment>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}

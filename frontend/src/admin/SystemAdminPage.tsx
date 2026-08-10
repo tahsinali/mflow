@@ -3,6 +3,23 @@ import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { getPositionSafe } from '../attendance/api'
 
+// Detailed-P&L line a category feeds (mirrors backend services/pnlLines.ts MIS_LINE_KEYS).
+const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
+  { key: 'inward_logistics', label: 'Logistics (Inward)' },
+  { key: 'electricity', label: 'Electric Bill' },
+  { key: 'rent_utilities', label: 'Rent & Utilities' },
+  { key: 'repairs_maint', label: 'Repair & Maintenance' },
+  { key: 'outward_logistics', label: 'Logistics (Outward)' },
+  { key: 'brand_building', label: 'Brand Building' },
+  { key: 'marketplace_ads', label: 'Marketplace Advertisement' },
+  { key: 'management_salary', label: 'Salary (incl. directors)' },
+  { key: 'consulting', label: 'Consulting' },
+  { key: 'office_expenses', label: 'Office Expenses' },
+  { key: 'testing_analysis', label: 'Testing & Analysis' },
+  { key: 'sga_others', label: 'Others (SG&A)' },
+  { key: 'excluded', label: 'Excluded from P&L' },
+]
+
 type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number; expiryWarnDays: number }
 type Carton = { packSizeGrams: number; packsPerCarton: number }
 type Attendance = {
@@ -56,7 +73,7 @@ export default function SystemAdminPage() {
   // Reimbursements: accounting mailbox for workflow notifications + configurable expense categories.
   const [accountingEmail, setAccountingEmail] = useState('')
   const [savingAccounting, setSavingAccounting] = useState(false)
-  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]>([])
+  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean }[]>([])
   const [newCategory, setNewCategory] = useState('')
   const [savingCategories, setSavingCategories] = useState(false)
   // Bank statements: income categories mirror expense categories, minus usableFor/costType.
@@ -86,7 +103,7 @@ export default function SystemAdminPage() {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; inboundPo?: { enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes?: number }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; inboundPo?: { enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes?: number }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -123,7 +140,7 @@ export default function SystemAdminPage() {
     finally { setSavingAccounting(false) }
   }
 
-  const saveCategories = async (cats: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string }[]) => {
+  const saveCategories = async (cats: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean }[]) => {
     setSavingCategories(true)
     try { await apiPatch('/admin/scheduling-config', { expenseCategories: cats }); setExpenseCategories(cats) }
     catch { await load() }
@@ -528,6 +545,11 @@ export default function SystemAdminPage() {
                       <option value="direct">Direct (per-client)</option>
                       <option value="overhead">Overhead</option>
                       <option value="excluded">Excluded</option>
+                    </select>
+                    <select value={c.misLine ?? 'excluded'} onChange={e => patch({ misLine: e.target.value })} disabled={savingCategories}
+                      title="P&L line (detailed MIS)"
+                      className="text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
+                      {MIS_LINE_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
                     </select>
                   </div>
                 </div>

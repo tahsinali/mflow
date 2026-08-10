@@ -1,0 +1,247 @@
+// computePnlReport — the detailed, common-size, per-channel P&L behind GET /reports/pnl.
+//
+// A 3-tier waterfall (COGS → Gross Profit → OpEx → Operating Profit → SG&A → EBITDA), itemized by
+// the P&L taxonomy (pnlLines.ts) and reported PER REVENUE CHANNEL with a Combined = row-sum column.
+//
+// Sourcing per line (see PnlLineDef.source):
+//   computed raw/packing — per channel, from that channel's dispatched challans (reuses mis.ts).
+//   payroll              — one company-wide pool per role bucket (payroll.ts labourByRole).
+//   expense              — one company-wide pool per misLine (Expense lines in the month).
+//   manual               — base 0; the value comes from a saved MisOverride.
+//
+// Allocation rule (Tahsin): there is NO internal / zero-revenue column. Every cost not tied to a
+// revenue channel — untagged production's raw/packing, and ALL company-wide pools (payroll +
+// expenses) — is spread across the revenue channels PRO-RATA BY REVENUE (equally if revenue is 0).
+// A saved override REPLACES a cell's computed base.
+
+import mongoose from 'mongoose'
+import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
+import ProductionJob from '../models/ProductionJob'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import Expense from '../models/Expense'
+import Organization from '../models/Organization'
+import { istMonthRange } from './misMonth'
+import { labourByRole } from './payroll'
+import { getOverrides } from './misOverride'
+import {
+  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit,
+} from './mis'
+import { PNL_LINES, PnlTier } from './pnlLines'
+
+const DISPATCHED = [...DISPATCHED_STATUSES]
+const r0 = (n: number) => Math.round(n)
+
+export interface PnlChannel { key: string; name: string }
+export interface PnlLineOut {
+  key: string; label: string; tier: PnlTier | 'subtotal'; kind: 'line' | 'subtotal'
+  manual: boolean; cells: Record<string, number>; combined: number; pct: number; bps: number
+}
+export interface PnlReport {
+  month: string; compareMonth: string | null
+  channels: PnlChannel[]
+  revenue: { cells: Record<string, number>; combined: number }
+  lines: PnlLineOut[]
+  savedOverrides: Record<string, Record<string, number>>
+  labourSource: 'actual' | 'estimate'
+}
+
+const prevMonth = (month: string): string => {
+  const [y, m] = month.split('-').map(Number)
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`
+}
+
+// The raw per-line, per-channel base figures (before overrides / subtotals) — used both for the
+// live report and, recursively, for the comparison month's percentages.
+interface PnlBase {
+  channels: PnlChannel[]
+  revByChannel: Map<string, number>
+  totalRevenue: number
+  // lineKey -> channelKey -> ₹ base (direct + allocated), for the 20 non-subtotal lines
+  base: Map<string, Map<string, number>>
+  labourSource: 'actual' | 'estimate'
+}
+
+async function computeBase(orgId: string, month: string): Promise<PnlBase> {
+  const { start, end } = istMonthRange(month)
+
+  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, dispatchedAt: { $gte: start, $lt: end } })
+    .select('clientGstin clientName lines').lean() as any[]
+  const skuMaps = await ClientSkuMapping.find({ orgId, status: 'confirmed' })
+    .select('clientGstin clientSku nlc grainVariety productionMode').lean() as any[]
+  const nlcBySku = new Map(skuMaps.map(s => [`${s.clientGstin}::${s.clientSku}`, s]))
+  const jobIds = new Set<string>()
+  challans.forEach(c => c.lines?.forEach((l: any) => l.jobId && jobIds.add(String(l.jobId))))
+  const jobs = await ProductionJob.find({ orgId, _id: { $in: [...jobIds].map(id => new mongoose.Types.ObjectId(id)) } })
+    .select('grainVariety').lean() as any[]
+  const jobById = new Map(jobs.map(j => [String(j._id), j]))
+
+  const cfgCache = new Map<string, any>(), costCache = new Map<string, { cost: number; found: boolean }>()
+  const bomCache = new Map<string, number>(), rmCache = new Map<string, any>()
+
+  // Per-channel revenue + directly-attributed computed raw/packing. Untagged (no clientGstin)
+  // production contributes its raw/packing to the allocation pool, not a column.
+  const channelNames = new Map<string, string>()
+  const revByChannel = new Map<string, number>()
+  const directRaw = new Map<string, number>()      // channelKey -> ₹
+  const directPacking = new Map<string, number>()
+  let poolRaw = 0, poolPacking = 0
+
+  for (const c of challans) {
+    const gstin: string = c.clientGstin || ''
+    if (gstin && !channelNames.has(gstin)) channelNames.set(gstin, c.clientName || gstin)
+    for (const l of c.lines || []) {
+      const map = nlcBySku.get(`${gstin}::${l.clientSku}`)
+      const price = map?.nlc ?? l.unitSellPrice ?? 0
+      const units = l.dispatchedUnits || 0
+      const job = jobById.get(String(l.jobId))
+      const variety = job?.grainVariety ?? map?.grainVariety
+      const cfg = await getConfigByVariety(orgId, variety, cfgCache)
+      const isRepack = map?.productionMode === 'repack' || map?.productionMode === 'outsourced'
+      const isAssemblyBlend = !isRepack && (cfg?.productType === 'blend' || (!!cfg?.blendRecipe?.length && !cfg?.milledRecipe?.length))
+      const finishedKg = l.dispatchedWeightKg || 0
+      const rawResult = isRepack
+        ? await repackCostForKg(orgId, cfg, costCache, finishedKg)
+        : isAssemblyBlend
+          ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg)
+          : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg)
+      const packing = (await packingCostPerUnit(orgId, l.clientSku, bomCache)) * units
+
+      if (gstin) {
+        revByChannel.set(gstin, (revByChannel.get(gstin) ?? 0) + units * price)
+        directRaw.set(gstin, (directRaw.get(gstin) ?? 0) + rawResult.cost)
+        directPacking.set(gstin, (directPacking.get(gstin) ?? 0) + packing)
+      } else {
+        // internal / untagged production: no revenue booked, costs go to the allocation pool
+        poolRaw += rawResult.cost
+        poolPacking += packing
+      }
+    }
+  }
+
+  const channels: PnlChannel[] = [...channelNames.entries()].map(([key, name]) => ({ key, name }))
+  const totalRevenue = [...revByChannel.values()].reduce((s, v) => s + v, 0)
+
+  // Company-wide expense pools, keyed by misLine (excluded/unknown dropped).
+  const org = await Organization.findOne({ slug: orgId }).select('settings.expenseCategories').lean() as any
+  const misLineByKey = new Map<string, string>((org?.settings?.expenseCategories || []).map((c: any) => [c.key, c.misLine || 'excluded']))
+  const expensePool = new Map<string, number>()
+  const expenses = await Expense.find({ orgId, status: { $in: ['verified', 'logged'] } }).select('lines').lean() as any[]
+  for (const e of expenses) {
+    for (const l of e.lines || []) {
+      if (!(l.expenseDate >= start && l.expenseDate < end)) continue
+      const line = misLineByKey.get(l.categoryKey) || 'excluded'
+      if (line === 'excluded') continue
+      expensePool.set(line, (expensePool.get(line) ?? 0) + (l.amount || 0))
+    }
+  }
+
+  // Payroll pools by bucket.
+  const labour = await labourByRole(orgId, month)
+
+  // Allocation weights by revenue (equal split if revenue is zero).
+  const shareOf = (ch: string): number =>
+    totalRevenue > 0 ? (revByChannel.get(ch) ?? 0) / totalRevenue : (channels.length ? 1 / channels.length : 0)
+
+  // Per-line allocated company-wide pool.
+  const allocatedPool = (key: string): number => {
+    const def = PNL_LINES.find(l => l.key === key)!
+    if (def.source.kind === 'computed') return def.source.part === 'raw' ? poolRaw : poolPacking
+    if (def.source.kind === 'payroll') return labour[def.source.bucket]
+    if (def.source.kind === 'manual') return 0
+    // expense-fed (management_salary is handled specially in the base loop, never here)
+    return expensePool.get(key) ?? 0
+  }
+
+  const base = new Map<string, Map<string, number>>()
+  for (const def of PNL_LINES) {
+    const cells = new Map<string, number>()
+    const direct = def.source.kind === 'computed'
+      ? (def.source.part === 'raw' ? directRaw : directPacking)
+      : null
+    // management_salary draws BOTH the payroll management pool AND the salary expense pool.
+    const pool = def.key === 'management_salary'
+      ? (labour.management + (expensePool.get('management_salary') ?? 0))
+      : allocatedPool(def.key)
+    for (const ch of channels) {
+      const d = direct?.get(ch.key) ?? 0
+      cells.set(ch.key, r0(d + pool * shareOf(ch.key)))
+    }
+    base.set(def.key, cells)
+  }
+
+  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source }
+}
+
+// Combined-level % of revenue for every line + subtotal of a base (used for bps comparison).
+function combinedPercents(pb: PnlBase, overrides: Record<string, Record<string, number>>): Map<string, number> {
+  const cellVal = (line: string, ch: string): number => overrides[line]?.[ch] ?? pb.base.get(line)?.get(ch) ?? 0
+  const combinedOf = (line: string) => pb.channels.reduce((s, c) => s + cellVal(line, c.key), 0)
+  const tierSum = (tier: PnlTier) => PNL_LINES.filter(l => l.tier === tier).reduce((s, l) => s + combinedOf(l.key), 0)
+  const rev = pb.totalRevenue
+  const gross = rev - tierSum('cogs')
+  const operating = gross - tierSum('opex')
+  const ebitda = operating - tierSum('sga')
+  const pct = new Map<string, number>()
+  for (const l of PNL_LINES) pct.set(l.key, rev > 0 ? combinedOf(l.key) / rev * 100 : 0)
+  pct.set('gross_profit', rev > 0 ? gross / rev * 100 : 0)
+  pct.set('operating_profit', rev > 0 ? operating / rev * 100 : 0)
+  pct.set('ebitda', rev > 0 ? ebitda / rev * 100 : 0)
+  return pct
+}
+
+export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null): Promise<PnlReport> {
+  const compare = compareMonth === undefined ? prevMonth(month) : compareMonth
+  const [pb, overrides] = await Promise.all([computeBase(orgId, month), getOverrides(orgId, month)])
+
+  // comparison percentages (null when no compare month) — its own base + its own saved overrides
+  let comparePct: Map<string, number> | null = null
+  if (compare) {
+    const [cbase, coverrides] = await Promise.all([computeBase(orgId, compare), getOverrides(orgId, compare)])
+    comparePct = combinedPercents(cbase, coverrides)
+  }
+
+  const cellVal = (line: string, ch: string): number => overrides[line]?.[ch] ?? pb.base.get(line)?.get(ch) ?? 0
+  const rev = pb.totalRevenue
+  const bps = (pct: number, key: string) => comparePct ? r0((pct - (comparePct.get(key) ?? 0)) * 100) : 0
+
+  // Ordered output: tier lines then that tier's subtotal.
+  const lines: PnlLineOut[] = []
+  const emitTier = (tier: PnlTier) => {
+    for (const def of PNL_LINES.filter(l => l.tier === tier)) {
+      const cells: Record<string, number> = {}
+      for (const ch of pb.channels) cells[ch.key] = cellVal(def.key, ch.key)
+      const combined = pb.channels.reduce((s, c) => s + cells[c.key], 0)
+      const pct = rev > 0 ? combined / rev * 100 : 0
+      lines.push({ key: def.key, label: def.label, tier, kind: 'line', manual: def.manual, cells, combined, pct, bps: bps(pct, def.key) })
+    }
+  }
+  // running per-channel subtotal (revenue − Σcosts so far)
+  const running: Record<string, number> = Object.fromEntries(pb.channels.map(c => [c.key, pb.revByChannel.get(c.key) ?? 0]))
+  const subtractTier = (tier: PnlTier) => {
+    for (const def of PNL_LINES.filter(l => l.tier === tier))
+      for (const ch of pb.channels) running[ch.key] -= cellVal(def.key, ch.key)
+  }
+  const emitSubtotal = (key: string, label: string) => {
+    const cells: Record<string, number> = {}
+    for (const ch of pb.channels) cells[ch.key] = r0(running[ch.key])
+    const combined = pb.channels.reduce((s, c) => s + cells[c.key], 0)
+    const pct = rev > 0 ? combined / rev * 100 : 0
+    lines.push({ key, label, tier: 'subtotal', kind: 'subtotal', manual: false, cells, combined, pct, bps: bps(pct, key) })
+  }
+
+  emitTier('cogs'); subtractTier('cogs'); emitSubtotal('gross_profit', 'Gross Profit')
+  emitTier('opex'); subtractTier('opex'); emitSubtotal('operating_profit', 'Operating Profit')
+  emitTier('sga'); subtractTier('sga'); emitSubtotal('ebitda', 'EBITDA')
+
+  const revenueCells: Record<string, number> = {}
+  for (const ch of pb.channels) revenueCells[ch.key] = r0(pb.revByChannel.get(ch.key) ?? 0)
+
+  return {
+    month, compareMonth: compare ?? null,
+    channels: pb.channels,
+    revenue: { cells: revenueCells, combined: r0(rev) },
+    lines,
+    savedOverrides: overrides,
+    labourSource: pb.labourSource,
+  }
+}

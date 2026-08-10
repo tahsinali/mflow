@@ -94,6 +94,10 @@ const OrgSchema = new mongoose.Schema({
         // SP3 profitability hook (config-only in SP1): direct=client-attributable,
         // overhead=allocate by revenue, excluded=keep out of margin.
         costType: { type: String, enum: ['direct', 'overhead', 'excluded'], default: 'overhead' },
+        // Detailed-P&L mapping (services/pnl.ts): which P&L line this category feeds. See
+        // services/pnlLines.ts MIS_LINE_KEYS. Default 'excluded' so an untagged category never
+        // silently books into a cost line. Independent of costType (which drives the older CM MIS).
+        misLine: { type: String, default: 'excluded' },
         isTransfer: { type: Boolean, default: false },  // inter-account transfers — excluded from net
       }, { _id: false })],
       default: [],
