@@ -103,7 +103,11 @@ export default function PlanBoard() {
     if (!data) return
     setSaving(true); setError(null)
     try {
-      const lines = data.campaigns.map(c => ({ variety: c.variety, targetKg: targets[c.variety] ?? 0 }))
+      // Only persist meaningful targets — a 0-kg (or trivial) line just clutters the plan and the
+      // floor's variety picker. Skipping a variety = its absence from the plan.
+      const lines = data.campaigns
+        .map(c => ({ variety: c.variety, targetKg: targets[c.variety] ?? 0 }))
+        .filter(l => l.targetKg >= 1)
       await apiPut('/plan', { day: data.day, lines })
       await load()
     } catch (e) {
@@ -113,17 +117,16 @@ export default function PlanBoard() {
     }
   }
 
-  // Bucketing: a variety only counts as "done today" if it was actually MILLED today and now has
-  // nothing left. Varieties with no milling need AND no production today (stock already covers their
-  // orders) aren't "done" — they're covered; hide them unless the manager had planned one (show that
-  // so its drift flag can explain why it's now unnecessary).
+  // Bucketing. Active = there's actually flour to mill (>=1 kg). Done = milled today, nothing left.
+  // Everything else (nothing to mill AND nothing milled today — stock covers the orders) is just
+  // "covered": never an active card (a 0-kg card is pure noise, even if a stale committed target
+  // exists for it) and never "done".
   const { active, done, coveredCount } = useMemo(() => {
     const a: Campaign[] = [], d: Campaign[] = []
     let covered = 0
     for (const c of data?.campaigns ?? []) {
       if (c.proposedKg >= 1) a.push(c)
       else if (c.producedKg > 0) d.push(c)
-      else if (c.committedKg != null) a.push(c)
       else covered++
     }
     return { active: a, done: d, coveredCount: covered }
