@@ -32,11 +32,17 @@ test('MIS_LINE_KEYS covers every expense-fed line + management_salary + excluded
   expect(MIS_LINE_KEYS).not.toContain('raw_wastage')       // manual
 })
 
-test('bucketForRoles picks the most senior role', () => {
+test('bucketForRoles resolves by functional precedence (supervisor/QA beats granted manager perms)', () => {
   expect(bucketForRoles(['miller'])).toBe('contract')
-  expect(bucketForRoles(['packer', 'supervisor'])).toBe('supervisor_qa')  // senior wins
+  expect(bucketForRoles(['packer', 'supervisor'])).toBe('supervisor_qa')
   expect(bucketForRoles(['quality_manager'])).toBe('supervisor_qa')
+  // real MillStory rosters: supervisors/QA also carry ops_manager for app access — still supervisor_qa
+  expect(bucketForRoles(['supervisor', 'miller', 'ops_manager', 'attendance_manager'])).toBe('supervisor_qa')  // Sonu
+  expect(bucketForRoles(['quality_manager', 'inventory_manager', 'ops_manager'])).toBe('supervisor_qa')        // Vedika
+  // true management (no supervisor/QA role) → management
+  expect(bucketForRoles(['ops_manager', 'plant_manager', 'attendance_manager'])).toBe('management')            // Shobhit
   expect(bucketForRoles(['siever', 'ops_manager'])).toBe('management')
+  expect(bucketForRoles(['accountant', 'analyst'])).toBe('management')
   expect(bucketForRoles([])).toBe('contract')
   expect(bucketForRoles(undefined)).toBe('contract')
   expect(bucketForRoles(['unknown_role'])).toBe('contract')

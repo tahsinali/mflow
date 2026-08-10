@@ -85,19 +85,26 @@ export const MIS_LINE_LABELS: Record<string, string> = {
   excluded: 'Excluded from P&L',
 }
 
-// Role → payroll bucket. A person's whole wage lands in ONE bucket; for a multi-role account the
-// most senior role wins so OpEx/SG&A salary is never understated by a floor role on the same login.
+// Role → payroll bucket. A person's whole wage lands in ONE bucket. Precedence is by FUNCTIONAL
+// SPECIFICITY, not org hierarchy: at MillStory the `roles` array is an app-permission grant, and
+// nearly everyone carries `ops_manager` for access. If "most senior wins", every functional
+// supervisor/QA (who also holds ops_manager) is dragged into SG&A and OpEx shows ₹0. So a
+// supervisor/quality_manager assignment — a specific job — WINS over the broadly-granted manager
+// permissions. `plant_manager` is a true-director signal that real supervisors don't carry, so it
+// still resolves to management.
 const BUCKET_BY_ROLE: Record<string, PayrollBucket> = {
   plant_manager: 'management', ops_manager: 'management', accountant: 'management', analyst: 'management',
   supervisor: 'supervisor_qa', quality_manager: 'supervisor_qa',
   miller: 'contract', siever: 'contract', packer: 'contract', dispatcher: 'contract',
   inventory_manager: 'contract', housekeeping: 'contract', attendance_manager: 'contract',
 }
-const SENIORITY: PayrollBucket[] = ['management', 'supervisor_qa', 'contract']
+// Checked in order: a functional supervisor/QA role wins over a manager permission; management wins
+// over floor. (Purely COGS floor workers fall through to 'contract'.)
+const PRECEDENCE: PayrollBucket[] = ['supervisor_qa', 'management', 'contract']
 
-/** Resolve a set of roles to one bucket (most senior wins). Unknown/empty → 'contract'. */
+/** Resolve a set of roles to one bucket by functional precedence. Unknown/empty → 'contract'. */
 export function bucketForRoles(roles: string[] | undefined | null): PayrollBucket {
   const buckets = new Set((roles || []).map(r => BUCKET_BY_ROLE[r]).filter(Boolean) as PayrollBucket[])
-  for (const b of SENIORITY) if (buckets.has(b)) return b
+  for (const b of PRECEDENCE) if (buckets.has(b)) return b
   return 'contract'
 }
