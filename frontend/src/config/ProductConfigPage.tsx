@@ -243,7 +243,7 @@ export default function ProductConfigPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
-      <h1 className="font-semibold text-gray-900">Intermediate Goods Config</h1>
+      <h1 className="font-semibold text-gray-900">Product Recipes</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">

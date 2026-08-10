@@ -130,7 +130,7 @@ export default function RawMaterialsConfigPage({ scope = 'raw' }: { scope?: 'raw
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
-      <h1 className="font-semibold text-gray-900">{isInt ? 'Intermediate Materials' : 'Raw Materials Config'}</h1>
+      <h1 className="font-semibold text-gray-900">{isInt ? 'Materials & Costs' : 'Raw Materials Config'}</h1>
       <a href="/admin" className="text-sm text-blue-600">← System Admin</a>
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
