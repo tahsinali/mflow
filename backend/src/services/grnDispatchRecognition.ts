@@ -1,0 +1,113 @@
+import Challan from '../models/Challan'
+import GrnReceipt from '../models/GrnReceipt'
+import ClientSkuMapping from '../models/ClientSkuMapping'
+import Organization from '../models/Organization'
+import { gstMode } from './gst'
+import { upsertReceivableForChallan } from './accountEntries'
+import { reReconcilePoGrn } from './grnReceipt'
+import { attributedDispatchLines } from './dispatchAttribution'
+import { draftForMemberPo, closeMemberPo, isPoClosed } from './dispatchOps'
+
+// "Recognise a forgotten dispatch from its GRN." When a client's GRN comes back but our team never keyed
+// in the matching dispatch, the PO's reconciliation shows received ₹0 (reconcile() has no dispatched line
+// to credit against). A GRN back is PROOF the goods shipped — so this records the missing dispatch from
+// the PO's OWN order lines, books the receivable, re-reconciles the (already-filed) GRN, and closes the PO.
+//
+// Why close: the recognised challan is job-less (no production job behind a late-recorded shipment), and a
+// job-less line is invisible to the dispatch over-ordered/packed caps (they key off jobId). Closing the PO
+// makes isPoClosed true, so a later normal dispatch can't double-count these units. A GRN back means the
+// shipment is complete, so closing is the correct terminal state.
+//
+// Dispatched qty = the PO's ORDERED qty (our best record of what shipped); reconcile then still surfaces a
+// genuine short/over delivery against the GRN as a discrepancy rather than silently forcing a match.
+export type RecognizeError = 'no_grn' | 'already_dispatched' | 'po_closed' | 'no_order' | 'already_recognised'
+export interface RecognizeResult {
+  ok: boolean
+  error?: RecognizeError
+  challanId?: string
+  dispatchedUnits?: number
+  dispatchedValue?: number
+  receivedValue?: number | null
+  grnStatus?: string
+}
+
+const REF = (po: string) => `GRNDISP-${po}`   // marks a dispatch recognised from a GRN (vs a keyed invoice)
+
+export async function recognizeDispatchFromGrn(
+  orgId: string, poNumber: string, clientGstin: string, uid: string,
+  opts: { externalInvoiceNo?: string | null; dispatchedAt?: Date } = {},
+): Promise<RecognizeResult> {
+  // 1. A GRN with received units MUST exist — that's the proof the goods shipped. No GRN ⇒ nothing to
+  //    recognise (never fabricate a dispatch for a PO that hasn't been received).
+  const gr = await GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('grns isTest').lean() as any
+  const recv = gr ? ((gr.grns as any[]) ?? []).flatMap(g => (g.parsedLines as any[]) ?? []).reduce((s, l) => s + (Number(l.receivedQty) || 0), 0) : 0
+  if (!gr || recv <= 0) return { ok: false, error: 'no_grn' }
+
+  // 2. A dispatch must NOT already be recorded (idempotency + never double-dispatch).
+  const attributed = await attributedDispatchLines(orgId, poNumber)
+  if (attributed.reduce((s, l) => s + l.dispatchedUnits, 0) > 0) return { ok: false, error: 'already_dispatched' }
+  if (await Challan.exists({ orgId, externalInvoiceNo: REF(poNumber) })) return { ok: false, error: 'already_recognised' }
+  if (await isPoClosed(orgId, poNumber, clientGstin)) return { ok: false, error: 'po_closed' }
+
+  // 3. The PO's own order lines say what to dispatch (qty + ex-GST price + HSN).
+  const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
+  if (!draft) return { ok: false, error: 'no_order' }
+  const sp = ((draft.get('sourcePos') as any[]) ?? []).find(s => s.poNumber === poNumber)
+  const orderLines = (sp ? sp.lines : (draft.get('poNumber') === poNumber ? draft.get('lines') : [])) as any[]
+  if (!orderLines?.length) return { ok: false, error: 'no_order' }
+
+  // Net pack weight per SKU (order lines rarely carry it) → dispatchedWeightKg, so MIS can cost the lines.
+  const skus = orderLines.map(l => l.clientSku)
+  const masters = await ClientSkuMapping.find({ orgId, clientGstin, clientSku: { $in: skus } }).select('clientSku packSizeGrams').lean()
+  const grams = new Map((masters as any[]).map(m => [m.clientSku, Number(m.packSizeGrams) || 0]))
+
+  const lines = orderLines.map(l => {
+    const units = Number(l.qty) || 0
+    const g = grams.get(l.clientSku) || 0
+    return {
+      jobId: null,                                   // no production job behind a late-recorded shipment
+      clientSku: l.clientSku,
+      dispatchedUnits: units,
+      dispatchedWeightKg: g ? (units * g) / 1000 : undefined,
+      unitSellPrice: Number(l.unitPrice) || 0,
+      gstRate: Number(l.gstRate) || 0,
+      hsn: l.hsn,
+      packSizeGrams: g || undefined,
+    }
+  })
+
+  const org = await Organization.findOne({ slug: orgId }).select('company.gstin').lean() as any
+  const mode = gstMode(clientGstin, org?.company?.gstin)
+  const dispatchedAt = opts.dispatchedAt ?? (draft.get('dispatchTargetDate') as Date) ?? (draft.get('createdAt') as Date) ?? new Date()
+  const externalInvoiceNo = (typeof opts.externalInvoiceNo === 'string' && opts.externalInvoiceNo.trim()) ? opts.externalInvoiceNo.trim() : REF(poNumber)
+
+  // Job-less challan: ChallanLine.jobId is `required` on the Mongoose schema (a real invariant for the
+  // normal job-driven flow), so this deliberate exception is written through the raw collection. Every
+  // downstream reader is job-less-safe: attribution keys off the single-PO tag, AR/MIS off the line
+  // pricing, and dispatchedForPo off the tag — the same path the manual backfill proved out.
+  const doc = {
+    orgId, clientGstin, clientName: (draft.get('clientName') as string) ?? null,
+    poNumbers: [poNumber], challanNo: externalInvoiceNo, externalInvoiceNo,
+    gstMode: mode, status: 'dispatched', lines,
+    dispatchedBy: uid, dispatchedAt, createdBy: uid, isTest: !!gr.isTest,
+    createdAt: dispatchedAt, updatedAt: new Date(),
+  }
+  const ins = await Challan.collection.insertOne(doc as any)
+  const challanId = ins.insertedId
+
+  try { await upsertReceivableForChallan(orgId, { ...doc, _id: challanId }) } catch (e) { console.error('[grn-dispatch ar]', e) }
+  await reReconcilePoGrn(orgId, poNumber, clientGstin)              // flips the filed GRN from ₹0 to real received value
+  if (!(await isPoClosed(orgId, poNumber, clientGstin))) {
+    await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin, uid)   // seals against a late double-dispatch
+  }
+
+  const after = await GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('status reconciliation.totalReceivedValue').lean() as any
+  return {
+    ok: true,
+    challanId: String(challanId),
+    dispatchedUnits: lines.reduce((s, l) => s + l.dispatchedUnits, 0),
+    dispatchedValue: Number(after?.reconciliation?.totalReceivedValue) || 0,
+    receivedValue: after?.reconciliation?.totalReceivedValue ?? null,
+    grnStatus: after?.status,
+  }
+}

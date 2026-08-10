@@ -111,6 +111,7 @@ export default function GrnUploadPage() {
   const [page, setPage] = useState(1)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
+  const [recording, setRecording] = useState<string | null>(null)   // "po|gstin" of the row being recognised
 
   const loadOverview = useCallback(async () => {
     setListErr('')
@@ -144,6 +145,18 @@ export default function GrnUploadPage() {
       setOpen(o => ({ ...o, [receiptId]: false }))
       await loadOverview()
     } catch (e) { setListErr(String((e as Error).message ?? e)) }
+  }
+
+  // Recognise a forgotten dispatch: a GRN is in but no dispatch was ever recorded, so the PO reads
+  // received ₹0. Records the dispatch from the PO's order lines, books AR, re-reconciles, and closes.
+  async function recordDispatch(r: OverviewRow) {
+    if (!window.confirm(`Record the dispatch for ${r.poNumber} from its GRN? This books the shipment + receivable and closes the PO. Use only when the goods shipped but the dispatch was never keyed in.`)) return
+    setRecording(`${r.poNumber}|${r.clientGstin}`)
+    setListErr('')
+    try {
+      await apiPost('/challans/grn-overview/record-dispatch', { poNumber: r.poNumber, clientGstin: r.clientGstin })
+      await loadOverview()
+    } catch (e) { setListErr(String((e as Error).message ?? e)) } finally { setRecording(null) }
   }
 
   // Re-commit ONE upload row past the content-duplicate warning (operator confirms a genuine reship).
@@ -572,7 +585,17 @@ export default function GrnUploadPage() {
                         ? <button type="button" className="text-gray-500 hover:text-gray-800 w-4" onClick={() => toggleDetail(r)}>{isOpen ? '▾' : '▸'}</button>
                         : <span className="text-gray-200 w-4 inline-block">·</span>}
                     </td>
-                    <td className={`${td} font-medium`}>{r.poNumber}</td>
+                    <td className={`${td} font-medium`}>
+                      {r.poNumber}
+                      {r.grnReceiptId && r.dispatchedValue === 0 && r.accepted.units > 0 && (
+                        <button type="button" disabled={recording === `${r.poNumber}|${r.clientGstin}`}
+                          className="block mt-0.5 text-[11px] text-blue-600 hover:underline disabled:text-gray-400"
+                          title="A GRN is in but no dispatch was recorded — record it from the PO's order lines, book the receivable, and close the PO."
+                          onClick={() => recordDispatch(r)}>
+                          {recording === `${r.poNumber}|${r.clientGstin}` ? 'recording…' : '⤵ record dispatch from GRN'}
+                        </button>
+                      )}
+                    </td>
                     <td className={td}>{r.clientName ?? r.clientGstin}</td>
                     <td className={td}>
                       <span className={`px-2 py-0.5 rounded text-xs ${grnBadge[r.grnStatus].cls}`}>{grnBadge[r.grnStatus].label}</span>
