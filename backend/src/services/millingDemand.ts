@@ -162,13 +162,14 @@ interface OrgMillingSettings {
   horizonDays: number
 }
 
-async function loadSettings(orgId: string): Promise<OrgMillingSettings> {
+async function loadSettings(orgId: string, horizonOverride?: number): Promise<OrgMillingSettings> {
   const org = await Organization.findOne({ slug: orgId }).select('settings').lean() as any
   const s = org?.settings ?? {}
   const leadMillingDays = s.leadTimeOffsetDays?.milling ?? 2
   // Horizon can't be shorter than the milling lead, or an order would enter the window already past
-  // its last-millable day.
-  const horizonDays = Math.max(leadMillingDays, s.millingHorizonDays ?? 5)
+  // its last-millable day. An on-page override (horizonOverride) beats the org default when given.
+  const base = horizonOverride != null && Number.isFinite(horizonOverride) ? horizonOverride : (s.millingHorizonDays ?? 5)
+  const horizonDays = Math.max(leadMillingDays, base)
   return {
     leadMillingDays,
     horizonDays,
@@ -182,9 +183,9 @@ function addCalendarDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-export async function computeMillingPlan(orgId: string, now: Date): Promise<MillingDemandResult> {
+export async function computeMillingPlan(orgId: string, now: Date, horizonOverride?: number): Promise<MillingDemandResult> {
   const today = istDayKey(now)
-  const { leadMillingDays, cfg, horizonDays } = await loadSettings(orgId)
+  const { leadMillingDays, cfg, horizonDays } = await loadSettings(orgId, horizonOverride)
   const horizonEnd = new Date(`${addCalendarDays(today, horizonDays)}T23:59:59.999Z`)
   const todayStart = new Date(`${today}T00:00:00.000Z`)
 
@@ -193,12 +194,16 @@ export async function computeMillingPlan(orgId: string, now: Date): Promise<Mill
     ProductionJob.find({ orgId }).select('_id packedUnits').lean(),
     ProductConfig.find({ orgId }).lean(),
     computeStock(orgId).then(stock => {
-      // Net demand against ALL physical flour on hand (incl. today's pending-QC runs), not just
-      // qc-passed — freshly milled flour still means "don't mill this again". If it later fails QC,
-      // onHand drops and the remaining pops back up (self-correcting). This also makes the campaign
-      // burn down live as the miller records runs.
+      // Net demand against USABLE physical flour = onHand − expired. Counting all of onHand was
+      // wrong: it includes EXPIRED flour that can't fulfil an order (sharbati had 4760 kg on hand,
+      // all of it expired → hid 3546 kg of real milling demand). Using onHand−expired (rather than
+      // qcPassedOnHand) still counts today's fresh pending-QC runs, so the campaign burns down live
+      // as the miller records; if a run later fails QC or expires, the remaining pops back up.
       const pool: Record<string, number> = {}
-      for (const [variety, v] of Object.entries(stock)) pool[variety] = (v as { onHand: number }).onHand
+      for (const [variety, v] of Object.entries(stock)) {
+        const s = v as { onHand: number; expiredKg?: number }
+        pool[variety] = Math.max(0, s.onHand - (s.expiredKg ?? 0))
+      }
       return pool
     }),
   ])

@@ -66,10 +66,12 @@ router.get('/', requireAuth, async (req, res) => {
 // Demand-driven proposals for the Milling Planner: per-variety campaigns (kg to mill within the
 // horizon, netted against the pool), urgency, at-risk orders, and the production trend. Heavier than
 // GET / (scans open POs + computeStock), so it's planner-only and always "today" (live board).
-router.get('/demand', requireAuth, async (_req, res) => {
+router.get('/demand', requireAuth, async (req, res) => {
   if (!PLANNER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
-    const plan = await computeMillingPlan(res.locals.orgId, new Date())
+    const hRaw = Number(req.query.horizon)
+    const horizon = Number.isFinite(hRaw) && hRaw > 0 ? Math.min(60, Math.round(hRaw)) : undefined
+    const plan = await computeMillingPlan(res.locals.orgId, new Date(), horizon)
     res.json(plan)
   } catch (err) {
     console.error('[plan demand]', err)

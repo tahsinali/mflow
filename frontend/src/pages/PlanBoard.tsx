@@ -69,17 +69,19 @@ export default function PlanBoard() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [asOf, setAsOf] = useState(nowHM)
+  const [horizon, setHorizon] = useState<number | null>(null)
   const [showShare, setShowShare] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const load = async () => {
+  const load = async (h?: number) => {
     setError(null)
     try {
-      const res = await apiGet<DemandResponse>('/plan/demand')
+      const res = await apiGet<DemandResponse>(`/plan/demand${h != null ? `?horizon=${h}` : ''}`)
       setData(res)
       // seed the editable targets from committed (manager's prior intent) else the proposal
       setTargets(Object.fromEntries(res.campaigns.map(c => [c.variety, c.committedKg ?? Math.round(c.proposedKg)])))
       setDismissedDrift({})
+      setHorizon(res.horizonDays) // reflect the server-clamped value in the stepper
       setAsOf(nowHM())
     } catch (e) {
       setError(apiErrorMessage(e))
@@ -88,6 +90,12 @@ export default function PlanBoard() {
     }
   }
   useEffect(() => { load() }, [])
+
+  const changeHorizon = (delta: number) => {
+    const next = Math.max(1, Math.min(60, (horizon ?? data?.horizonDays ?? 5) + delta))
+    setHorizon(next)
+    load(next)
+  }
 
   const setTarget = (variety: string, kg: number) => setTargets(prev => ({ ...prev, [variety]: kg }))
 
@@ -105,10 +113,20 @@ export default function PlanBoard() {
     }
   }
 
-  const { active, done } = useMemo(() => {
+  // Bucketing: a variety only counts as "done today" if it was actually MILLED today and now has
+  // nothing left. Varieties with no milling need AND no production today (stock already covers their
+  // orders) aren't "done" — they're covered; hide them unless the manager had planned one (show that
+  // so its drift flag can explain why it's now unnecessary).
+  const { active, done, coveredCount } = useMemo(() => {
     const a: Campaign[] = [], d: Campaign[] = []
-    for (const c of data?.campaigns ?? []) (c.proposedKg > 0.5 ? a : d).push(c)
-    return { active: a, done: d }
+    let covered = 0
+    for (const c of data?.campaigns ?? []) {
+      if (c.proposedKg >= 1) a.push(c)
+      else if (c.producedKg > 0) d.push(c)
+      else if (c.committedKg != null) a.push(c)
+      else covered++
+    }
+    return { active: a, done: d, coveredCount: covered }
   }, [data])
 
   const shareText = useMemo(() => {
@@ -136,10 +154,15 @@ export default function PlanBoard() {
           <p className="text-xs text-gray-400 mt-0.5">{data?.day} · proposals from open orders, netted against stock</p>
         </div>
         <div className="flex items-center gap-3">
-          <button onClick={load} className="text-xs text-gray-500 inline-flex items-center gap-1.5 hover:text-gray-700">
+          <button onClick={() => load(horizon ?? undefined)} className="text-xs text-gray-500 inline-flex items-center gap-1.5 hover:text-gray-700">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" /> as of {asOf} · refresh
           </button>
-          <span className="text-xs text-gray-400 border border-gray-200 rounded-full px-3 py-1">Horizon {data?.horizonDays} days</span>
+          <div className="inline-flex items-center gap-1.5 text-xs text-gray-500 border border-gray-200 rounded-full pl-3 pr-1.5 py-1">
+            Horizon
+            <button onClick={() => changeHorizon(-1)} aria-label="shorter horizon" className="w-5 h-5 rounded bg-gray-100 hover:bg-gray-200 text-gray-600 leading-none">−</button>
+            <span className="font-semibold text-gray-800 tabular-nums">{data?.horizonDays ?? 5}d</span>
+            <button onClick={() => changeHorizon(1)} aria-label="longer horizon" className="w-5 h-5 rounded bg-gray-100 hover:bg-gray-200 text-gray-600 leading-none">+</button>
+          </div>
         </div>
       </div>
 
@@ -218,6 +241,10 @@ export default function PlanBoard() {
             ))}
           </div>
         </details>
+      )}
+
+      {coveredCount > 0 && (
+        <p className="text-xs text-gray-400 text-center">{coveredCount} {coveredCount === 1 ? 'variety' : 'varieties'} with orders fully covered by stock — nothing to mill.</p>
       )}
 
       {/* share to miller */}
