@@ -150,7 +150,10 @@ export default function ProfitLossPage() {
   const tierLabel: Record<string, string> = { cogs: 'Cost of Goods Sold', opex: 'Operating Expenses', sga: 'SG&A Expenses' }
   const rev = combinedRev()
 
-  const Bps = ({ pct, k, goodUp }: { pct: number; k: string; goodUp: boolean }) => {
+  // Plain render helpers — NOT nested components. Defining a component inside the render body gives it
+  // a new identity every render, which remounts its subtree; for an <input> that means focus is lost
+  // after each keystroke. Returning JSX from a function keeps the same element type, so inputs persist.
+  const bpsEl = (pct: number, k: string, goodUp: boolean) => {
     const d = bpsFor(pct, k)
     if (d === null) return <span className="text-gray-400">—</span>
     if (d === 0) return <span className="text-gray-400">±0 bps</span>
@@ -158,12 +161,12 @@ export default function ProfitLossPage() {
     return <span className={favorable ? 'text-emerald-600' : 'text-rose-600'}>{d > 0 ? '▲ +' : '▼ '}{d} bps</span>
   }
 
-  const MoneyCell = ({ lineKey, ch, editable }: { lineKey: string; ch: string; editable: boolean }) => {
+  const moneyCell = (lineKey: string, ch: string, editable: boolean) => {
     const v = cellVal(lineKey, ch)
-    if (!editable) return <td className="text-right p-2 tabular-nums">{rupees(v)}</td>
+    if (!editable) return <td key={ch} className="text-right p-2 tabular-nums">{rupees(v)}</td>
     const isEdited = edits[lineKey]?.[ch] !== undefined
     return (
-      <td className="text-right p-1">
+      <td key={ch} className="text-right p-1">
         <input value={Math.round(v)} inputMode="numeric" onChange={e => setCell(lineKey, ch, e.target.value)}
           className={`w-24 text-right tabular-nums rounded border px-1.5 py-1 text-sm ${isEdited ? 'border-amber-400 bg-amber-50' : 'border-amber-300 bg-amber-50/60'} focus:outline focus:outline-2 focus:outline-emerald-600 focus:bg-white`} />
       </td>
@@ -239,10 +242,10 @@ export default function ProfitLossPage() {
               {/* Net Revenue */}
               <tr className="font-semibold">
                 <td className="p-2 sticky left-0 bg-white">Net Revenue</td>
-                {channels.map(c => <MoneyCell key={c.key} lineKey={REV} ch={c.key} editable={mode === 'whatif'} />)}
+                {channels.map(c => moneyCell(REV, c.key, mode === "whatif"))}
                 <td className="text-right p-2 border-l tabular-nums bg-emerald-50/40">{rupees(rev)}</td>
                 <td className="text-right p-2 text-gray-500">100.0%</td>
-                <td className="text-right p-2"><Bps pct={100} k="__revenue__stub" goodUp /></td>
+                <td className="text-right p-2">{bpsEl(100, "__revenue__stub", true)}</td>
               </tr>
 
               {(['cogs', 'opex', 'sga'] as const).map(tier => {
@@ -262,10 +265,10 @@ export default function ProfitLossPage() {
                       return (
                         <tr key={l.key}>
                           <td className="p-2 sticky left-0 bg-white">{l.label}{l.manual && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 rounded px-1.5 py-0.5">Manual</span>}</td>
-                          {channels.map(c => <MoneyCell key={c.key} lineKey={l.key} ch={c.key} editable={canEdit(l.manual)} />)}
+                          {channels.map(c => moneyCell(l.key, c.key, canEdit(l.manual)))}
                           <td className="text-right p-2 border-l tabular-nums font-medium bg-emerald-50/40">{rupees(comb)}</td>
                           <td className="text-right p-2 text-gray-500 tabular-nums">{pct.toFixed(1)}%</td>
-                          <td className="text-right p-2 tabular-nums"><Bps pct={pct} k={l.key} goodUp={false} /></td>
+                          <td className="text-right p-2 tabular-nums">{bpsEl(pct, l.key, false)}</td>
                         </tr>
                       )
                     })}
@@ -274,7 +277,7 @@ export default function ProfitLossPage() {
                       {channels.map(c => <td key={c.key} className="text-right p-2 tabular-nums">{rupees(subCh(subKey, c.key))}</td>)}
                       <td className={`text-right p-2 border-l tabular-nums ${subKey === 'ebitda' ? 'text-emerald-800' : ''}`}>{rupees(subComb)}</td>
                       <td className="text-right p-2 text-gray-500 tabular-nums">{subPct.toFixed(1)}%</td>
-                      <td className="text-right p-2 tabular-nums"><Bps pct={subPct} k={subKey} goodUp /></td>
+                      <td className="text-right p-2 tabular-nums">{bpsEl(subPct, subKey, true)}</td>
                     </tr>
                   </Fragment>
                 )
