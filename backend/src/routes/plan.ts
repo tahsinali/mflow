@@ -4,6 +4,7 @@ import { ProductionPlan } from '../models/ProductionPlan'
 import SubLot from '../models/SubLot'
 import ProductConfig from '../models/ProductConfig'
 import { istDayKey } from '../services/coverageDigest'
+import { computeMillingPlan } from '../services/millingDemand'
 
 // Plan-driven milling (Task 4): the manager's daily [variety, target kg] intent, with per-variety
 // progress derived LIVE from SubLot (never stored — always recomputed from the current pool so a
@@ -59,6 +60,20 @@ router.get('/', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[plan get]', err)
     res.status(400).json({ error: 'plan_read_failed' })
+  }
+})
+
+// Demand-driven proposals for the Milling Planner: per-variety campaigns (kg to mill within the
+// horizon, netted against the pool), urgency, at-risk orders, and the production trend. Heavier than
+// GET / (scans open POs + computeStock), so it's planner-only and always "today" (live board).
+router.get('/demand', requireAuth, async (_req, res) => {
+  if (!PLANNER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const plan = await computeMillingPlan(res.locals.orgId, new Date())
+    res.json(plan)
+  } catch (err) {
+    console.error('[plan demand]', err)
+    res.status(400).json({ error: 'plan_demand_failed' })
   }
 })
 

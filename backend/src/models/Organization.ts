@@ -43,6 +43,10 @@ const OrgSchema = new mongoose.Schema({
     holidays: { type: [String], default: [] },       // ISO 'yyyy-mm-dd'
     stockHorizonDays: { type: Number, default: 3 },  // shortfall look-ahead; set >= outsource lead
     runHorizonDays: { type: Number, default: 3 },    // miller/siever consolidated-run "to do now" horizon
+    // Milling Planner horizon: only orders dispatching within this many days feed the milling
+    // proposals (don't mill too far ahead). Effectively clamped >= leadTimeOffsetDays.milling at read
+    // time, so an order never enters the window already past its last-millable day.
+    millingHorizonDays: { type: Number, default: 5 },
     // Lot-expiry "expiring soon" window (days). One org-level default; a lot within this many
     // days of its expiresAt shows amber on stock pages. Hard-block happens at expiry, not here.
     expiryWarnDays: { type: Number, default: 14 },
