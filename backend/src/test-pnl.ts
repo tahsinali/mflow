@@ -210,4 +210,26 @@ describe('computePnlReport', () => {
     const elec = line(rep, 'electricity')
     expect(elec.bps).toBe(Math.round(elec.pct * 100))
   })
+
+  // ── Task 6: routes ──────────────────────────────────────────────────────────
+  test('GET /pnl is money-gated; PUT overrides then GET reflects the saved figure', async () => {
+    await seedTwoChannel()
+    // non-money role → 403
+    const denied = await as({ roles: ['supervisor'], orgId, uid: 's' }).get('/api/reports/pnl?month=2026-08')
+    expect(denied.status).toBe(403)
+
+    const pm = { roles: ['plant_manager'], orgId, uid: 'pm' }
+    const ok = await as(pm).get('/api/reports/pnl?month=2026-08&compare=')
+    expect(ok.status).toBe(200)
+    expect(ok.body.channels.map((c: any) => c.key).sort()).toEqual(['G1', 'G2'])
+    expect(ok.body.lines.find((l: any) => l.key === 'ebitda').bps).toBe(0)  // compare disabled
+
+    const put = await as(pm).put('/api/reports/pnl/overrides')
+      .send({ month: '2026-08', overrides: { channel_margin: { G1: 2000 }, junk: { G1: 1 } } })
+    expect(put.status).toBe(200)
+    expect(put.body.overrides).toEqual({ channel_margin: { G1: 2000 } })   // junk stripped
+
+    const after = await as(pm).get('/api/reports/pnl?month=2026-08')
+    expect(after.body.lines.find((l: any) => l.key === 'channel_margin').combined).toBe(2000)
+  })
 })
