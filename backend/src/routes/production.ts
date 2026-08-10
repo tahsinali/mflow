@@ -18,6 +18,10 @@ const QC_ROLE = 'quality_manager'
 
 const router = Router()
 const QUALITIES = ['normal', 'coarse', 'fine']
+// Who may record/correct a production run: the floor role (siever) plus managers
+// who oversee and may record on the floor's behalf.
+const RECORD_ROLES = ['siever', 'plant_manager', 'ops_manager', 'supervisor']
+const canRecord = (res: import('express').Response) => RECORD_ROLES.some(r => hasRole(res, r))
 
 // Known service-thrown codes → HTTP status. Anything else is logged server-side and answered opaquely.
 const ERROR_STATUS: Record<string, number> = {
@@ -75,7 +79,7 @@ function validate(body: unknown) {
 
 // Record a production run: creates a job-less flour SubLot + debits the grain lot.
 router.post('/runs', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
+  if (!canRecord(res)) return res.status(403).json({ error: 'forbidden' })
   // plannedForDay is checked separately (own opaque code) because an empty value doesn't fail loudly
   // downstream — the plan board's progress query filters SubLot by exact plannedForDay, so a lot saved
   // with '' silently never counts toward any day's target instead of erroring.
@@ -107,11 +111,11 @@ function validateCorrection(body: unknown) {
 }
 
 // Correction path (spec §5.5): reverses a mis-entered run and posts a corrected SubLot in its place.
-// Role-gated to siever (same as the original entry — corrections are made by the same floor role that
-// records runs). Collision (`correction_collision`) carries the drawnKg/requested detail the service
+// Role-gated to RECORD_ROLES (same as the original entry — whoever may record a run may correct it).
+// Collision (`correction_collision`) carries the drawnKg/requested detail the service
 // computed so the UI can show the operator exactly why it was refused.
 router.post('/runs/:id/correct', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'siever')) return res.status(403).json({ error: 'forbidden' })
+  if (!canRecord(res)) return res.status(403).json({ error: 'forbidden' })
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
   const fields = validateCorrection(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
