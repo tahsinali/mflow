@@ -6,8 +6,9 @@ export interface MisLine {
   cm1Pct: number; cm2Pct: number; ebitdaPct: number
 }
 export interface BlendFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number }
-export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' }
-export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[]; costGapFlags?: CostGapFlag[]
+export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
+export interface CostWarning { channel: string; clientName: string; sku: string; units: number; reason: 'zero_packing' }
+export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[]; costGapFlags?: CostGapFlag[]; costWarnings?: CostWarning[]
   // 'actual' once payroll for the month has been closed — the real payable computed from
   // attendance. 'estimate' while it is still open, from the wage register. The gap between the
   // two is every absence and every approved overtime hour in the month.

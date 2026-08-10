@@ -199,6 +199,61 @@ test('repack SKU (procured intermediate, null-variety job) is costed 1-step with
   expect((rep.costGapFlags ?? []).find(f => f.sku === sku)).toBeUndefined()
 })
 
+test('zero raw cost (RawMaterial exists but unpriced, no lot) is excluded and flagged zero_raw_cost', async () => {
+  // A repack intermediate whose RawMaterial exists but has NO unitCost and NO priced lot → raw cost
+  // resolves to ₹0. found:true (so not 'uncosted'), but a shipped good is never truly ₹0 raw → gap.
+  const rm = await RawMaterial.create({ orgId, varietyKey: 'makhana', category: 'other', name: 'Makhana', createdBy: 'u' }) // no unitCost
+  await ProductConfig.create({ orgId, productKey: 'makhana', yieldPct: 1, productType: 'milled', rawMaterialId: rm._id, updatedBy: 'u' })
+  const sku = 'MAKHANA-100G'
+  const pm = await PackingMaterial.create({ orgId, productSku: sku, unitCost: 4, size: '100g', category: 'blank_pouch', name: `${sku} pouch`, tracking: 'manual', createdBy: 'u' })
+  await MaterialBom.create({ orgId, productSku: sku, lines: [{ materialId: pm._id, qty: 1 }], updatedBy: 'u' })
+  await ClientSkuMapping.create({ orgId, clientGstin: 'G6', clientSku: sku, productLabel: 'Makhana 100g', grainVariety: 'makhana', productionMode: 'repack', nlc: 90, gstRate: 0.05, status: 'confirmed' })
+  const job = await ProductionJob.create({ orgId, grainVariety: null, clientGstin: 'G6', clientName: 'Firstclub', clientSku: sku, product: 'Makhana', productCategory: 'spice', qty: 50, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
+  await Challan.create({
+    orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G6', clientName: 'Firstclub', createdBy: 'u',
+    lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 50, dispatchedWeightKg: 5, gstRate: 0.05, unitSellPrice: 90 }],
+  })
+
+  const rep = await computeMisReport(orgId, '2026-08')
+  expect(rep.channels.find(c => c.channel === 'G6'), 'excluded from waterfall').toBeUndefined()
+  const flag = rep.costGapFlags?.find(f => f.sku === sku)
+  expect(flag).toBeTruthy()
+  expect(flag!.reason).toBe('zero_raw_cost')
+  expect(flag!.units).toBe(50)
+  expect(flag!.netRevenue).toBe(50 * 90)
+})
+
+test('zero packing cost (no BOM) is WARNED but stays in the waterfall', async () => {
+  // Valid raw cost, but the SKU has no MaterialBom → packing resolves to ₹0. Packing is small vs raw,
+  // so the line stays counted; it surfaces in costWarnings, not costGapFlags.
+  const sku = 'NOBOM-5KG'
+  const variety = 'sharbati3'
+  const rm = await RawMaterial.create({ orgId, varietyKey: variety, name: variety, unitCost: 40, createdBy: 'u' })
+  await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 1000, lotId: 'GL-NB', receivedBy: 'u' })
+  await ProductConfig.create({ orgId, productKey: variety, yieldPct: 1, productType: 'milled', rawMaterialId: rm._id, updatedBy: 'u' })
+  // NOTE: no MaterialBom for this SKU → packingCostPerUnit resolves to ₹0.
+  await ClientSkuMapping.create({ orgId, clientGstin: 'G7', clientSku: sku, productLabel: sku, grainVariety: variety, nlc: 100, gstRate: 0.05, status: 'confirmed' })
+  const job = await ProductionJob.create({ orgId, grainVariety: variety, clientGstin: 'G7', clientName: 'NoBomCo', clientSku: sku, product: 'Sharbati3 Flour', productCategory: 'flour', qty: 300, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
+  await Challan.create({
+    orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G7', clientName: 'NoBomCo', createdBy: 'u',
+    lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 60, dispatchedWeightKg: 300, gstRate: 0.05, unitSellPrice: 100 }],
+  })
+
+  const rep = await computeMisReport(orgId, '2026-08')
+  const g7 = rep.channels.find(c => c.channel === 'G7')
+  expect(g7, 'line stays in waterfall (revenue + raw counted)').toBeTruthy()
+  expect(g7!.netRevenue).toBe(60 * 100)
+  expect(g7!.rawMaterial).toBe(300 * 40)
+  expect(g7!.packing).toBe(0)
+  // NOT held out as a cost-gap exclusion...
+  expect(rep.costGapFlags?.find(f => f.sku === sku)).toBeUndefined()
+  // ...but surfaced as a non-excluding warning.
+  const warn = rep.costWarnings?.find(f => f.sku === sku)
+  expect(warn).toBeTruthy()
+  expect(warn!.reason).toBe('zero_packing')
+  expect(warn!.units).toBe(60)
+})
+
 test('uncosted milled line (no RawMaterial/GrainLot/ProductConfig for its grain) is excluded and flagged', async () => {
   const sku = 'NOCOST-5KG'
   const variety = 'ghost_grain'

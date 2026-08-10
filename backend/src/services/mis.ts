@@ -21,8 +21,16 @@ export interface BlendFlag { channel: string; clientName: string; sku: string; u
 // 'uncosted' = the line shipped weight (dispatchedWeightKg>0) but no RawMaterial/GrainLot cost source
 // was found for its grain variety (raw cost would silently resolve to ₹0, overstating margin). Same
 // "flag loudly instead of guessing" treatment as BlendFlag. Optional so Task 2's computeMis is unchanged.
-export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' }
-export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[]; costGapFlags?: CostGapFlag[]
+// 'zero_raw_cost' = a raw cost master WAS found but resolved to ₹0 (e.g. a RawMaterial with no unitCost
+// and no priced lot). A shipped physical good is never truly ₹0 raw, so a silent ₹0 is a missing-price
+// gap, not a free good — excluded + flagged like 'uncosted'. (found:false stays 'uncosted'; the two are
+// distinct because the fix differs: 'uncosted' = wire up the cost master, 'zero_raw_cost' = price it.)
+export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
+// A NON-excluding warning: the line IS counted in the waterfall, but its packing cost resolved to ₹0
+// (no MaterialBom for the SKU, or the BOM's materials are unpriced). Packing is small vs raw, so dropping
+// the line's real revenue over it would distort more than it fixes — surface it to be fixed, don't exclude.
+export interface CostWarning { channel: string; clientName: string; sku: string; units: number; reason: 'zero_packing' }
+export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[]; costGapFlags?: CostGapFlag[]; costWarnings?: CostWarning[]
   /** Whether `labour` is the actual payable from a closed payroll month, or the wage-register
    *  estimate because the month is still open. */
   labourSource?: 'actual' | 'estimate' }
@@ -290,6 +298,8 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
   // Non-blend lines missing price or cost master data — held OUT of the waterfall for the same
   // "flag loudly, don't guess ₹0" reason as blends. See CostGapFlag.
   const costGapByKey = new Map<string, CostGapFlag>()
+  // Non-excluding warnings (zero packing cost) — the line still counts, this just flags the data gap.
+  const costWarnByKey = new Map<string, CostWarning>()
 
   for (const c of challans) {
     for (const l of c.lines || []) {
@@ -317,13 +327,17 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
         : isAssemblyBlend
           ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg)
           : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg)
-      // unpriced: price resolved to ₹0 while units actually shipped — revenue would be silently
-      // understated. uncosted: weight shipped but no RawMaterial/GrainLot cost source was found —
-      // COGS would be silently ₹0, overstating margin. Either way, exclude + flag rather than guess.
+      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache)
+      // Exclude + flag when a line's revenue or raw cost would silently distort margin:
+      //  unpriced      — price resolved to ₹0 while units shipped (revenue understated).
+      //  uncosted      — weight shipped but NO raw cost master found (COGS silently ₹0, margin overstated).
+      //  zero_raw_cost — a cost master WAS found but priced to ₹0 (unpriced RawMaterial / no priced lot).
+      //                  A shipped physical good is never truly ₹0 raw, so treat it as a gap, not free.
       const unpriced = units > 0 && price === 0
       const uncosted = finishedKg > 0 && !rawResult.found
-      if (unpriced || uncosted) {
-        const reason: 'unpriced' | 'uncosted' = unpriced ? 'unpriced' : 'uncosted'
+      const zeroRaw = finishedKg > 0 && rawResult.found && rawResult.cost === 0
+      if (unpriced || uncosted || zeroRaw) {
+        const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? 'uncosted' : 'zero_raw_cost'
         const key = `${c.clientGstin || '__untagged__'}::${l.clientSku}`
         const existing = costGapByKey.get(key)
         if (existing) { existing.units += units; existing.netRevenue += units * price }
@@ -334,8 +348,16 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
       const a = chan(c.clientGstin, c.clientName)
       a.netRevenue += units * price
       a.units += units
-      a.packingCost += units * await packingCostPerUnit(orgId, l.clientSku, bomCache)
+      a.packingCost += units * packPerUnit
       a.rawMaterialCost += rawResult.cost
+      // Zero packing cost — line stays in the waterfall (packing is small vs raw), but flag the gap so
+      // someone sets the SKU's BOM / prices its packing materials. Non-excluding, unlike the above.
+      if (units > 0 && packPerUnit === 0) {
+        const key = `${c.clientGstin || '__untagged__'}::${l.clientSku}`
+        const existing = costWarnByKey.get(key)
+        if (existing) existing.units += units
+        else costWarnByKey.set(key, { channel: c.clientGstin || '__untagged__', clientName: c.clientName || c.clientGstin || '__untagged__', sku: l.clientSku, units, reason: 'zero_packing' })
+      }
     }
   }
 
@@ -369,5 +391,7 @@ export async function computeMisReport(orgId: string, month: string): Promise<Mi
   if (blendFlags.length) report.blendFlags = blendFlags
   const costGapFlags = [...costGapByKey.values()]
   if (costGapFlags.length) report.costGapFlags = costGapFlags
+  const costWarnings = [...costWarnByKey.values()]
+  if (costWarnings.length) report.costWarnings = costWarnings
   return report
 }

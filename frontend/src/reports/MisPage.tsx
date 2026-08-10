@@ -113,7 +113,37 @@ export default function MisPage() {
                     <td className="p-1 pr-4">{f.sku}</td>
                     <td className="p-1 pr-4 text-right">{f.units}</td>
                     <td className="p-1 pr-4 text-right">{rupees(f.netRevenue)}</td>
-                    <td className="p-1">{f.reason === 'unpriced' ? 'Missing price' : 'Missing cost'}</td>
+                    <td className="p-1">{f.reason === 'unpriced' ? 'Missing price' : f.reason === 'zero_raw_cost' ? 'Zero material cost (unpriced)' : 'Missing cost'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {data && data.costWarnings && data.costWarnings.length > 0 && (
+        <div className="text-sky-900 bg-sky-50 border border-sky-300 rounded p-3 mb-4">
+          <p className="font-semibold">
+            ⓘ Some lines are counted, but their packing cost is ₹0 — set the SKU's packing BOM / price its packing materials so COGS is complete.
+          </p>
+          <div className="overflow-x-auto mt-2">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-sky-800">
+                  <th className="p-1 pr-4">Client</th>
+                  <th className="p-1 pr-4">SKU</th>
+                  <th className="p-1 pr-4 text-right">Units</th>
+                  <th className="p-1">Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.costWarnings.map((f, i) => (
+                  <tr key={`${f.channel}-${f.sku}-${i}`}>
+                    <td className="p-1 pr-4">{f.clientName}</td>
+                    <td className="p-1 pr-4">{f.sku}</td>
+                    <td className="p-1 pr-4 text-right">{f.units}</td>
+                    <td className="p-1">Zero packing cost</td>
                   </tr>
                 ))}
               </tbody>
