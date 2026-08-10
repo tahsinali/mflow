@@ -162,7 +162,7 @@ export default function ProductionRun() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
       <div>
-        <h1 className="font-semibold text-gray-900 text-lg">Sieve Production</h1>
+        <h1 className="font-semibold text-gray-900 text-lg">Milling Production</h1>
         <p className="text-xs text-gray-400 mt-0.5">{day} — record one run per grain lot: grain in, flour + choker out.</p>
       </div>
 

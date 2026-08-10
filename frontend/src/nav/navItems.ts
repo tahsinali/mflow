@@ -141,11 +141,11 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'My Work',
     entries: [
-      { label: 'Mill Plan', path: '/plan', icon: Target, roles: PLANNER_ROLES },
+      { label: 'Milling Planner', path: '/plan', icon: Target, roles: PLANNER_ROLES },
       // Plan-driven milling (Task 7): siever's per-grain-lot production card — replaces the old
       // per-job `siever_sieve_run` task card for NEW flour. Siever-only; legacy in-flight job task
       // cards are untouched and still reachable via My Tasks.
-      { label: 'Sieve Production', path: '/production/run', icon: Wheat, roles: ['siever'] },
+      { label: 'Milling Production', path: '/production/run', icon: Wheat, roles: ['siever'] },
       { label: 'Upload Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },

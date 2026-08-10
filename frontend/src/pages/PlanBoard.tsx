@@ -83,7 +83,7 @@ export default function PlanBoard() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-2xl mx-auto">
       <div>
-        <h1 className="font-semibold text-gray-900 text-lg">Mill Plan</h1>
+        <h1 className="font-semibold text-gray-900 text-lg">Milling Planner</h1>
         <p className="text-xs text-gray-400 mt-0.5">{day} — today's milling target per variety. Progress reflects sub-lots recorded against this plan.</p>
       </div>
 
