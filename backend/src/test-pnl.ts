@@ -108,3 +108,106 @@ describe('MisOverride', () => {
     expect(await getOverrides(orgId, '2026-08')).toEqual({ channel_margin: { G1: 99999 } })
   })
 })
+
+// ── Task 5: computePnlReport assembler ────────────────────────────────────────
+describe('computePnlReport', () => {
+  let orgId: string
+  beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
+
+  async function seedTwoChannel() {
+    const RawMaterial = (await import('./models/RawMaterial')).default
+    const GrainLot = (await import('./models/GrainLot')).default
+    const ProductConfig = (await import('./models/ProductConfig')).default
+    const PackingMaterial = (await import('./models/PackingMaterial')).default
+    const MaterialBom = (await import('./models/MaterialBom')).default
+    const ClientSkuMapping = (await import('./models/ClientSkuMapping')).default
+    const ProductionJob = (await import('./models/ProductionJob')).default
+    const Challan = (await import('./models/Challan')).default
+    const WorkerWage = (await import('./models/WorkerWage')).default
+    const User = (await import('./models/User')).default
+    const Expense = (await import('./models/Expense')).default
+    const sku = 'RAGI-1KG', variety = 'ragi'
+    const rm = await RawMaterial.create({ orgId, varietyKey: variety, name: variety, unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL', receivedBy: 'u' })
+    await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
+    const pm = await PackingMaterial.create({ orgId, productSku: sku, unitCost: 5, size: '1kg', category: 'blank_pouch', name: 'pouch', tracking: 'manual', createdBy: 'u' })
+    await MaterialBom.create({ orgId, productSku: sku, lines: [{ materialId: pm._id, qty: 1 }], updatedBy: 'u' })
+    // two revenue channels buying the same SKU, G1 twice the volume of G2
+    for (const g of ['G1', 'G2']) await ClientSkuMapping.create({ orgId, clientGstin: g, clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
+    const job = await ProductionJob.create({ orgId, grainVariety: variety, clientGstin: 'G1', clientName: 'Zomato', clientSku: sku, product: 'Ragi', productCategory: 'flour', qty: 300, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
+    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+      lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 200, dispatchedWeightKg: 200, gstRate: 0.05, unitSellPrice: 60 }] })
+    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-11'), clientGstin: 'G2', clientName: 'Firstclub', createdBy: 'u',
+      lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 100, gstRate: 0.05, unitSellPrice: 60 }] })
+    // labour: miller (contract) + ops_manager (management)
+    await User.create({ orgId, firebaseUid: 'u-mill', email: 'm@x', displayName: 'Miller', roles: ['miller'] })
+    await User.create({ orgId, firebaseUid: 'u-ops', email: 'o@x', displayName: 'Ops', roles: ['ops_manager'] })
+    await WorkerWage.create({ orgId, userId: 'u-mill', userName: 'Miller', monthlyWage: 15000, effectiveMonth: '2026-08', createdBy: 'u' })
+    await WorkerWage.create({ orgId, userId: 'u-ops', userName: 'Ops', monthlyWage: 40000, effectiveMonth: '2026-08', createdBy: 'u' })
+    // expenses: electricity (→electricity), salary (→management_salary)
+    await Organization.updateOne({ slug: orgId }, { $set: { 'settings.expenseCategories': [
+      { key: 'electricity', label: 'Electricity', costType: 'overhead', misLine: 'electricity', usableFor: ['expense'], active: true },
+      { key: 'salary', label: 'Salary', costType: 'overhead', misLine: 'management_salary', usableFor: ['expense'], active: true },
+    ] } })
+    await Expense.create({ orgId, loggedBy: 'u', createdBy: 'u', status: 'verified',
+      lines: [{ categoryKey: 'electricity', categoryLabel: 'Electricity', amount: 1000, expenseDate: new Date('2026-08-12') }] })
+    await Expense.create({ orgId, loggedBy: 'u', createdBy: 'u', status: 'verified',
+      lines: [{ categoryKey: 'salary', categoryLabel: 'Salary', amount: 5000, expenseDate: new Date('2026-08-12') }] })
+    return { sku }
+  }
+
+  const line = (rep: any, key: string) => rep.lines.find((l: any) => l.key === key)
+
+  test('per-channel base, revenue-allocation, and EBITDA reconciliation', async () => {
+    await seedTwoChannel()
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null)
+
+    expect(rep.channels.map((c: any) => c.key).sort()).toEqual(['G1', 'G2'])
+    expect(rep.revenue.combined).toBe(200 * 60 + 100 * 60)   // 18000
+
+    // company-wide expense splits by revenue: electricity 1000 → G1 gets 2/3
+    const elec = line(rep, 'electricity')
+    expect(elec.combined).toBe(1000)
+    expect(elec.cells.G1).toBe(667)   // round(1000 * 12000/18000)
+    expect(elec.cells.G2).toBe(333)
+
+    // payroll buckets
+    expect(line(rep, 'contract_wages').combined).toBe(15000)
+    expect(line(rep, 'supervisor_qa').combined).toBe(0)
+    // management_salary = payroll management (40000) + salary expense (5000)
+    expect(line(rep, 'management_salary').combined).toBe(45000)
+
+    // EBITDA reconciles: revenue − Σ all 20 cost lines
+    const costSum = rep.lines.filter((l: any) => l.kind === 'line').reduce((s: number, l: any) => s + l.combined, 0)
+    expect(line(rep, 'ebitda').combined).toBe(rep.revenue.combined - costSum)
+    // gross profit = revenue − Σ cogs
+    const cogsSum = rep.lines.filter((l: any) => l.tier === 'cogs' && l.kind === 'line').reduce((s: number, l: any) => s + l.combined, 0)
+    expect(line(rep, 'gross_profit').combined).toBe(rep.revenue.combined - cogsSum)
+    // no compare month → bps 0
+    expect(line(rep, 'ebitda').bps).toBe(0)
+  })
+
+  test('a saved override replaces a manual line and moves EBITDA', async () => {
+    await seedTwoChannel()
+    const { computePnlReport } = await import('./services/pnl')
+    const { setOverrides } = await import('./services/misOverride')
+    const before = await computePnlReport(orgId, '2026-08', null)
+    const ebitdaBefore = line(before, 'ebitda').combined
+
+    await setOverrides(orgId, '2026-08', { channel_margin: { G1: 3000, G2: 1500 } }, 'pm')
+    const after = await computePnlReport(orgId, '2026-08', null)
+    expect(line(after, 'channel_margin').combined).toBe(4500)
+    // channel_margin is a COGS cost → EBITDA drops by 4500
+    expect(line(after, 'ebitda').combined).toBe(ebitdaBefore - 4500)
+  })
+
+  test('bps = (pct − comparePct) × 100 vs the comparison month', async () => {
+    await seedTwoChannel()
+    const { computePnlReport } = await import('./services/pnl')
+    // compare month with no data → its electricity pct is 0, so bps = round(thisPct*100)
+    const rep = await computePnlReport(orgId, '2026-08', '2026-07')
+    const elec = line(rep, 'electricity')
+    expect(elec.bps).toBe(Math.round(elec.pct * 100))
+  })
+})

@@ -105,7 +105,7 @@ const grossUp = (yieldPct: number) => 1 + (1 - (yieldPct ?? 0.92))
 // NOT reliably its material's varietyKey (e.g. besan→chana-dal), so resolving cost by varietyKey alone
 // booked ₹0 raw cost + a spurious CostGapFlag for those products — understating COGS. `ref` carries
 // whichever key the caller has; rawMaterialId wins.
-async function latestGrainCost(
+export async function latestGrainCost(
   orgId: string, ref: { rawMaterialId?: string | null; varietyKey?: string | null },
   cache: Map<string, { cost: number; found: boolean }>,
 ): Promise<{ cost: number; found: boolean }> {
@@ -130,7 +130,7 @@ async function latestGrainCost(
 
 // Cached ProductConfig lookup by productKey. Uses Map.has() as the cache-hit sentinel (not `??`/
 // truthiness) so a legitimately-missing config (cfg === null) is cached as a miss and never re-queried.
-async function getConfigByVariety(orgId: string, variety: string | undefined, cfgCache: Map<string, any>): Promise<any> {
+export async function getConfigByVariety(orgId: string, variety: string | undefined, cfgCache: Map<string, any>): Promise<any> {
   if (!variety) return undefined
   if (cfgCache.has(variety)) return cfgCache.get(variety)
   const cfg = await ProductConfig.findOne({ orgId, productKey: variety }).lean()
@@ -153,7 +153,7 @@ async function getRawMaterialById(orgId: string, rawMaterialId: any, rmCache: Ma
 // (productType:'blend') are filtered out by the caller before this is invoked — see BlendFlag.
 // Returns both the ₹ cost and whether a real cost master (RawMaterial, and for milledRecipe products
 // every recipe part's RawMaterial) was actually found — see CostGapFlag / latestGrainCost.
-async function rawCostForKg(
+export async function rawCostForKg(
   orgId: string, job: any, cfg: any,
   cfgCache: Map<string, any>, costCache: Map<string, { cost: number; found: boolean }>, rmCache: Map<string, any>,
   finishedKg: number,
@@ -188,7 +188,7 @@ async function rawCostForKg(
 // fallback chain (latest priced lot → RawMaterial.unitCost). The repack job carries no grainVariety, so the
 // caller resolves `cfg` via the SKU mapping's variety and passes it here. `found:false` when the config has
 // no rawMaterialId (unmapped intermediate) or the RawMaterial is missing → caller flags the line 'uncosted'.
-async function repackCostForKg(
+export async function repackCostForKg(
   orgId: string, cfg: any,
   costCache: Map<string, { cost: number; found: boolean }>,
   finishedKg: number,
@@ -208,7 +208,7 @@ async function repackCostForKg(
 //  - intermediate (legacy): a pre-made flour → recurse into that product's cost per kg (cycle-guarded).
 // `found` is false if ANY component's cost master is missing → the caller flags the line 'uncosted'
 // rather than booking a silently-understated COGS. `seen` guards intermediate → intermediate cycles.
-async function blendCostForKg(
+export async function blendCostForKg(
   orgId: string, cfg: any,
   cfgCache: Map<string, any>, costCache: Map<string, { cost: number; found: boolean }>, rmCache: Map<string, any>,
   finishedKg: number, seen: Set<string> = new Set(),
@@ -244,7 +244,7 @@ async function blendCostForKg(
   return { cost: total, found: allFound }
 }
 
-async function packingCostPerUnit(orgId: string, sku: string, cache: Map<string, number>): Promise<number> {
+export async function packingCostPerUnit(orgId: string, sku: string, cache: Map<string, number>): Promise<number> {
   if (cache.has(sku)) return cache.get(sku)!
   const bom = await MaterialBom.findOne({ orgId, productSku: sku }).lean() as any
   let cost = 0
