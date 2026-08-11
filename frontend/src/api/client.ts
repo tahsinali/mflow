@@ -40,6 +40,18 @@ export async function apiGetBlob(path: string): Promise<Blob> {
   return res.blob()
 }
 
+// Unauthenticated POST — for the public auth endpoints (login code + PIN sign-in), which run BEFORE
+// any Firebase session exists, so they must NOT try to attach a Bearer token.
+export async function apiPostPublic<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) throw new Error(await res.text())
+  return res.json()
+}
+
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   const token = await getToken()
   const res = await fetch(`${BASE_URL}/api${path}`, {
@@ -132,6 +144,15 @@ const ERR_MESSAGES: Record<string, string> = {
   password_unchanged: 'Your new password must be different from your current one.',
   password_check_unavailable: 'Password changes are temporarily unavailable — tell the office. Your password has not been changed.',
   password_update_failed: 'Could not change your password — please try again. If it keeps failing, tell the office.',
+  // login code + PIN
+  invalid_credentials: 'That login code or PIN is not right — check them and try again.',
+  too_many_attempts: 'Too many wrong tries — this code is locked for 15 minutes. Use email sign-in, or ask the office to reset your PIN.',
+  invalid_pin: 'Your PIN must be 4 to 8 digits.',
+  invalid_login_code: 'A login code must be exactly 4 digits.',
+  login_code_taken: 'That login code is already used by someone else — pick another.',
+  pin_update_failed: 'Could not save the PIN — please try again.',
+  login_code_update_failed: 'Could not save the login code — please try again.',
+  code_login_failed: 'Sign-in is temporarily unavailable — try email sign-in, or tell the office.',
   // attendance — a punch is never refused for *where* someone is, so these cover only genuine
   // failures (bad request, server down). The message must never imply the worker did something wrong.
   invalid_type: 'Could not record that punch — reload the page and try again.',

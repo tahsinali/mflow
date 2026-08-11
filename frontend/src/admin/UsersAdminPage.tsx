@@ -7,7 +7,7 @@ import { ROLE_PRIORITY } from '../auth/roles'
 const ROLES = ROLE_PRIORITY as readonly string[]
 // WS-6 21a/21b: packer specializations (mirrors services/skills.ts SKILLS). sealing/cartoning gate.
 const SKILLS = ['batch_coding','stickering','manual_fill','machine_fill'] as const
-type U = { id: string; email: string; notifyEmail: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean; joinedOn: string | null; leftOn: string | null }
+type U = { id: string; email: string; notifyEmail: string; displayName: string; roles: string[]; skills: string[]; isActive: boolean; joinedOn: string | null; leftOn: string | null; loginCode: string | null; hasPin: boolean }
 type Msg = { ok: boolean; text: string }
 
 export default function UsersAdminPage() {
@@ -21,6 +21,10 @@ export default function UsersAdminPage() {
   const [skillDraft, setSkillDraft] = useState<string[]>([])
   const [pwFor, setPwFor] = useState<string | null>(null)
   const [pwDraft, setPwDraft] = useState('')
+  const [codeFor, setCodeFor] = useState<string | null>(null)
+  const [codeDraft, setCodeDraft] = useState('')
+  const [pinFor, setPinFor] = useState<string | null>(null)
+  const [pinDraft, setPinDraft] = useState('')
   const [emailFor, setEmailFor] = useState<string | null>(null)
   const [emailDraft, setEmailDraft] = useState('')
   const [form, setForm] = useState({ email: '', displayName: '', password: '', roles: [] as string[], joinedOn: '' })
@@ -91,6 +95,22 @@ export default function UsersAdminPage() {
     if (ok) { setPwFor(null); setPwDraft('') }
   }
 
+  // Login code: blank draft → backend auto-assigns a free code; a typed 4-digit code sets that exact one.
+  const saveCode = async (u: U) => {
+    if (codeDraft && !/^\d{4}$/.test(codeDraft)) return setMsg({ ok: false, text: 'Login code must be exactly 4 digits' })
+    const ok = await run(() => apiPatch(`/users/${u.id}/login-code`, codeDraft ? { loginCode: codeDraft } : {}),
+      `Login code updated for ${u.displayName}`,
+      'Could not set the login code — that code may already be in use.')
+    if (ok) { setCodeFor(null); setCodeDraft('') }
+  }
+
+  const savePin = async (u: U) => {
+    if (!/^\d{4,8}$/.test(pinDraft)) return setMsg({ ok: false, text: 'PIN must be 4–8 digits' })
+    const ok = await run(() => apiPatch(`/users/${u.id}/pin`, { pin: pinDraft }),
+      `PIN set for ${u.displayName}`, 'Could not set the PIN — please try again.')
+    if (ok) { setPinFor(null); setPinDraft('') }
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4 max-w-md mx-auto">
       <h1 className="font-semibold text-gray-900">Users &amp; Roles</h1>
@@ -153,6 +173,36 @@ export default function UsersAdminPage() {
                   <button onClick={() => { setPwFor(null); setPwDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
                 </div>
               )}
+
+              {/* Floor sign-in: 4-digit login code + PIN (the easy path alongside email+password).
+                  The code path only works for a user once BOTH a code and a PIN are set. */}
+              <div className="mt-2 border-t pt-2 space-y-2">
+                <div className="flex items-center gap-2 flex-wrap text-xs">
+                  <span className="text-gray-400">login code:</span>
+                  <span className="font-mono font-semibold text-gray-800 tracking-widest">{u.loginCode || '—'}</span>
+                  <button onClick={() => { setCodeFor(codeFor === u.id ? null : u.id); setCodeDraft(''); setPinFor(null); setMsg(null) }}
+                    className="text-blue-600">{u.loginCode ? 'change' : 'assign'}</button>
+                  <span className={`ml-2 rounded-full px-2 py-0.5 ${u.hasPin ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}>{u.hasPin ? 'PIN set' : 'no PIN'}</span>
+                  <button onClick={() => { setPinFor(pinFor === u.id ? null : u.id); setPinDraft(''); setCodeFor(null); setMsg(null) }}
+                    className="text-blue-600">{u.hasPin ? 'reset PIN' : 'set PIN'}</button>
+                </div>
+                {codeFor === u.id && (
+                  <div className="flex gap-2 items-center">
+                    <input className="w-28 border rounded p-1.5 text-sm tracking-widest text-center" inputMode="numeric" maxLength={4}
+                      placeholder="auto" value={codeDraft} onChange={e => setCodeDraft(e.target.value.replace(/\D/g, '').slice(0, 4))} />
+                    <button onClick={() => saveCode(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">{codeDraft ? 'Set' : 'Random'}</button>
+                    <button onClick={() => { setCodeFor(null); setCodeDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
+                  </div>
+                )}
+                {pinFor === u.id && (
+                  <div className="flex gap-2 items-center">
+                    <input className="w-32 border rounded p-1.5 text-sm tracking-widest text-center" type="text" inputMode="numeric" maxLength={8}
+                      placeholder="4–8 digits" value={pinDraft} onChange={e => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 8))} />
+                    <button onClick={() => savePin(u)} disabled={busy} className="text-xs bg-blue-600 text-white rounded px-3 py-1 disabled:opacity-40">Set PIN</button>
+                    <button onClick={() => { setPinFor(null); setPinDraft('') }} className="text-xs border rounded px-3 py-1">Cancel</button>
+                  </div>
+                )}
+              </div>
 
               {emailFor === u.id ? (
                 <div className="mt-2 flex gap-2">

@@ -3,6 +3,8 @@ import { getAuth } from 'firebase-admin/auth'
 import User from '../models/User'
 import ConfigAuditLog from '../models/ConfigAuditLog'
 import { verifyPassword } from '../services/passwordCheck'
+import { hashPin } from '../services/pinHash'
+import { generateLoginCode, isValidLoginCode } from '../services/loginCode'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { ROLES, primaryRole } from '../services/roles'
 import { validSkills } from '../services/skills'
@@ -14,6 +16,10 @@ const validRoles = (roles: unknown): roles is string[] =>
   Array.isArray(roles) && roles.length > 0 && roles.every(r => typeof r === 'string' && ROLES.includes(r as any))
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+// Floor PIN: 4–8 digits, no fancy rules by design (it's a convenience credential for the login-code
+// path, "not bank transfers"). Numeric so it works on a tablet's number pad.
+const isValidPin = (v: unknown): v is string => typeof v === 'string' && /^\d{4,8}$/.test(v)
 
 // Guardrails (pure, exported for tests): a caller may not strip plant_manager
 // from their OWN account, nor deactivate themselves.
@@ -39,17 +45,19 @@ const claimsFor = (roles: string[], orgId: string, displayName: string) =>
 // Audit every password change, self-service or admin reset. `newValue` is the literal string 'self'
 // or 'admin_reset' — NEVER a password or any part of one. Who did it is `changedBy`, to whom is `key`.
 // Best-effort: a failed audit write must not undo a password the user has already been told changed.
-const logPasswordChange = async (orgId: string, targetUserId: string, changedBy: string,
-                                 how: 'self' | 'admin_reset') => {
+const logSecurityChange = async (orgId: string, targetUserId: string, changedBy: string,
+                                 param: 'password' | 'pin' | 'login_code', how: 'self' | 'admin_reset') => {
   try {
     await ConfigAuditLog.create({
       orgId, scope: 'account_security', key: targetUserId,
-      param: 'password', oldValue: null, newValue: how, changedBy,
+      param, oldValue: null, newValue: how, changedBy,
     })
   } catch (err) {
-    console.error('[users password audit]', err)
+    console.error(`[users ${param} audit]`, err)
   }
 }
+const logPasswordChange = (orgId: string, targetUserId: string, changedBy: string,
+                           how: 'self' | 'admin_reset') => logSecurityChange(orgId, targetUserId, changedBy, 'password', how)
 
 // The caller's own skills — any authed user, used e.g. to gate the Machine option on the Pack card.
 router.get('/me/skills', requireAuth, async (_req, res) => {
@@ -59,12 +67,14 @@ router.get('/me/skills', requireAuth, async (_req, res) => {
 
 router.get('/', requireAuth, async (_req, res) => {
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
-  const users = await User.find({ orgId: res.locals.orgId }).sort({ displayName: 1 })
+  // pinHash is select:false; ask for it only to derive the boolean `hasPin` (the hash never ships).
+  const users = await User.find({ orgId: res.locals.orgId }).select('+pinHash').sort({ displayName: 1 })
   res.json(users.map(u => ({
     id: String(u._id), email: u.get('email'), notifyEmail: u.get('notifyEmail') ?? '',
     displayName: u.get('displayName'),
     roles: u.get('roles') ?? [], skills: u.get('skills') ?? [], isActive: u.get('isActive') !== false,
     joinedOn: u.get('joinedOn') ?? null, leftOn: u.get('leftOn') ?? null,
+    loginCode: u.get('loginCode') ?? null, hasPin: !!u.get('pinHash'),
   })))
 })
 
@@ -77,18 +87,26 @@ router.post('/', requireAuth, async (req, res) => {
   if (!validRoles(roles)) return res.status(400).json({ error: 'invalid_roles' })
   const skills = req.body?.skills
   if (skills !== undefined && !validSkills(skills)) return res.status(400).json({ error: 'invalid_skills' })
+  // Optional starter PIN so a new floor worker can use the code path immediately; otherwise they get
+  // a code but no PIN (admin/worker sets it later) and the code path stays disabled for them.
+  const pin = req.body?.pin
+  if (pin !== undefined && pin !== '' && !isValidPin(pin)) return res.status(400).json({ error: 'invalid_pin' })
   // Reject a malformed date rather than silently falling back to createdAt and underpaying them.
   const joinedOn = parseDate(req.body?.joinedOn)
   if (req.body?.joinedOn !== undefined && joinedOn === undefined) return res.status(400).json({ error: 'invalid_joined_on' })
   try {
     const fb = await getAuth().createUser({ email, password, displayName })
     await getAuth().setCustomUserClaims(fb.uid, claimsFor(roles, orgId, displayName))
+    // Every account gets a floor login code at creation (the email+password path still works too).
+    const loginCode = await generateLoginCode()
     const user = await User.create({
       orgId, firebaseUid: fb.uid, email, displayName,
-      roles: roles as any, skills: (skills ?? []) as any,
+      roles: roles as any, skills: (skills ?? []) as any, loginCode,
+      ...(isValidPin(pin) ? { pinHash: hashPin(pin) } : {}),
       ...(joinedOn ? { joinedOn } : {}),
     })
-    res.json({ id: String(user._id), email, displayName, roles, skills: skills ?? [], isActive: true, joinedOn: joinedOn ?? null })
+    res.json({ id: String(user._id), email, displayName, roles, skills: skills ?? [], isActive: true,
+      joinedOn: joinedOn ?? null, loginCode, hasPin: isValidPin(pin) })
   } catch (err: any) {
     console.error('[users POST]', err)
     res.status(400).json({ error: 'user_create_failed' })
@@ -258,6 +276,27 @@ router.patch('/me/password', requireAuth, async (req, res) => {
   }
 })
 
+// Self-service PIN set/change — NO role gate, target is always res.locals.uid (never an id from the
+// body/params). Any authenticated user may set their own floor PIN; a worker who signed in by email
+// can use this to enable their code path for the first time. The PIN is a low-security convenience
+// credential, so (unlike the password change) we don't demand the old one — a valid session is proof
+// enough, and an admin can always reset it. MUST stay before '/:id/pin' or Express matches id==='me'.
+router.patch('/me/pin', requireAuth, async (req, res) => {
+  const { pin } = req.body ?? {}
+  if (!isValidPin(pin)) return res.status(400).json({ error: 'invalid_pin' })
+  const user = await User.findOne({ firebaseUid: res.locals.uid })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+  try {
+    await User.updateOne({ _id: user._id },
+      { $set: { pinHash: hashPin(pin), pinFailedAttempts: 0 }, $unset: { pinLockedUntil: '' } })
+    await logSecurityChange(res.locals.orgId, String(user._id), res.locals.uid, 'pin', 'self')
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[users PATCH me/pin]', err)
+    res.status(400).json({ error: 'pin_update_failed' })
+  }
+})
+
 router.patch('/:id/password', requireAuth, async (req, res) => {
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const { password } = req.body ?? {}
@@ -271,6 +310,48 @@ router.patch('/:id/password', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[users PATCH password]', err)
     res.status(400).json({ error: 'password_update_failed' })
+  }
+})
+
+// Admin: set or regenerate a user's floor login code. Body { loginCode } to set a specific 4-digit
+// code (rejects a duplicate), or omit it to auto-assign a free random one. Plant-manager only.
+router.patch('/:id/login-code', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const raw = req.body?.loginCode
+  if (raw !== undefined && !isValidLoginCode(raw)) return res.status(400).json({ error: 'invalid_login_code' })
+  const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+  try {
+    if (isValidLoginCode(raw)) {
+      const clash = await User.findOne({ loginCode: raw, _id: { $ne: user._id } }).select('_id').lean()
+      if (clash) return res.status(409).json({ error: 'login_code_taken' })
+    }
+    const loginCode = isValidLoginCode(raw) ? raw : await generateLoginCode()
+    await User.updateOne({ _id: user._id }, { $set: { loginCode } })
+    await logSecurityChange(res.locals.orgId, String(user._id), res.locals.uid, 'login_code', 'admin_reset')
+    res.json({ id: String(user._id), loginCode })
+  } catch (err) {
+    console.error('[users PATCH login-code]', err)
+    res.status(400).json({ error: 'login_code_update_failed' })
+  }
+})
+
+// Admin: set or reset a user's floor PIN (the recovery path when a worker forgets theirs). Body
+// { pin } (4–8 digits). Clears any brute-force lockout. Plant-manager only.
+router.patch('/:id/pin', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const { pin } = req.body ?? {}
+  if (!isValidPin(pin)) return res.status(400).json({ error: 'invalid_pin' })
+  const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+  if (!user) return res.status(404).json({ error: 'not_found' })
+  try {
+    await User.updateOne({ _id: user._id },
+      { $set: { pinHash: hashPin(pin), pinFailedAttempts: 0 }, $unset: { pinLockedUntil: '' } })
+    await logSecurityChange(res.locals.orgId, String(user._id), res.locals.uid, 'pin', 'admin_reset')
+    res.json({ id: String(user._id), ok: true })
+  } catch (err) {
+    console.error('[users PATCH pin]', err)
+    res.status(400).json({ error: 'pin_update_failed' })
   }
 })
 

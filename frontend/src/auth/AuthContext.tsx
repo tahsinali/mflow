@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth'
+import { onAuthStateChanged, signInWithEmailAndPassword, signInWithCustomToken, signOut } from 'firebase/auth'
 import { auth } from '../firebase'
+import { apiPostPublic } from '../api/client'
 import { primaryRole } from './roles'
 
 export type Role = 'plant_manager' | 'ops_manager' | 'accountant' | 'analyst' | 'quality_manager' | 'supervisor' |
@@ -19,6 +20,7 @@ interface AuthContextType {
   user: AuthUser | null
   loading: boolean
   login: (email: string, password: string) => Promise<void>
+  loginWithCode: (loginCode: string, pin: string) => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -51,12 +53,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await signInWithEmailAndPassword(auth, email, password)
   }
 
+  // Floor "login code + PIN" path: the backend verifies the PIN and hands back a Firebase custom
+  // token, which we redeem for a normal session. The resulting ID token carries the same custom
+  // claims as an email login, so onAuthStateChanged above builds the AuthUser identically.
+  const loginWithCode = async (loginCode: string, pin: string) => {
+    const { token } = await apiPostPublic<{ token: string }>('/auth/code-login', { loginCode, pin })
+    await signInWithCustomToken(auth, token)
+  }
+
   const logout = async () => {
     await signOut(auth)
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, loginWithCode, logout }}>
       {children}
     </AuthContext.Provider>
   )

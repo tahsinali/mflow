@@ -36,6 +36,19 @@ const UserSchema = new mongoose.Schema({
   joinedOn: { type: Date },
   leftOn: { type: Date },
   isActive: { type: Boolean, default: true },
+  // Floor "login code + PIN" path (alternative to email+password). The 4-digit `loginCode` is the
+  // identity a worker types on the login screen's Code tab; because that screen has no org context,
+  // the code must be UNIQUE ACROSS THE WHOLE COLLECTION (live + demo orgs share one pool of 1000–9999,
+  // plenty for a handful of users) so `findOne({ loginCode })` is unambiguous. `sparse` so the many
+  // pre-existing users without a code don't collide on null. `pinHash` is a salted scrypt hash
+  // (services/pinHash.ts) — the PIN itself never lands here, and never touches Firebase Auth. A user
+  // with a code but no pinHash simply can't log in by code yet (admin/worker sets the PIN first).
+  loginCode: { type: String, unique: true, sparse: true },
+  pinHash: { type: String, select: false },       // never shipped to the client
+  // Online brute-force throttle for code-login (a 4-digit code + short PIN is guessable). After
+  // PIN_MAX_ATTEMPTS consecutive misses the code path locks until `pinLockedUntil`; a success clears both.
+  pinFailedAttempts: { type: Number, default: 0 },
+  pinLockedUntil: { type: Date },
 }, { timestamps: true })
 
 export default mongoose.model('User', UserSchema)

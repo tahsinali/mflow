@@ -15,6 +15,29 @@ export default function ChangePasswordPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
+  // PIN is a separate, low-security convenience credential for the login-code path — changing it does
+  // NOT revoke the session, so it stays inline (no sign-out) unlike a password change.
+  const [pin, setPin] = useState('')
+  const [pinConfirm, setPinConfirm] = useState('')
+  const [pinBusy, setPinBusy] = useState(false)
+  const [pinMsg, setPinMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
+  const savePin = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPinMsg(null)
+    if (!/^\d{4,8}$/.test(pin)) return setPinMsg({ ok: false, text: 'Your PIN must be 4 to 8 digits.' })
+    if (pin !== pinConfirm) return setPinMsg({ ok: false, text: 'The two PINs do not match.' })
+    setPinBusy(true)
+    try {
+      await apiPatch('/users/me/pin', { pin })
+      setPinMsg({ ok: true, text: 'PIN saved. Use it with your login code to sign in.' })
+      setPin(''); setPinConfirm('')
+    } catch (err) {
+      setPinMsg({ ok: false, text: apiErrorMessage(err) })
+    } finally {
+      setPinBusy(false)
+    }
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -79,8 +102,37 @@ export default function ChangePasswordPage() {
         </button>
       </form>
 
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <p className="font-semibold text-sm text-gray-800">Login PIN</p>
+        <p className="text-xs text-gray-500">
+          For the quick sign-in with your 4-digit login code. 4 to 8 digits — pick something you'll
+          remember. Setting it here replaces any existing PIN.
+        </p>
+        <form onSubmit={savePin} className="space-y-3">
+          <div>
+            <label className="text-sm font-medium text-gray-700">New PIN</label>
+            <input type="password" inputMode="numeric" value={pin} autoComplete="off"
+              onChange={e => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              className="mt-1 w-full border rounded p-2 text-sm tracking-widest text-center" required />
+          </div>
+          <div>
+            <label className="text-sm font-medium text-gray-700">Confirm PIN</label>
+            <input type="password" inputMode="numeric" value={pinConfirm} autoComplete="off"
+              onChange={e => setPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              className="mt-1 w-full border rounded p-2 text-sm tracking-widest text-center" required />
+          </div>
+          {pinMsg && (
+            <p className={`rounded-lg border p-2 text-sm ${pinMsg.ok ? 'border-green-200 bg-green-50 text-green-700' : 'border-red-200 bg-red-50 text-red-700'}`}>{pinMsg.text}</p>
+          )}
+          <button type="submit" disabled={pinBusy}
+            className="w-full bg-blue-600 text-white rounded-lg py-2 text-sm font-medium disabled:opacity-40">
+            {pinBusy ? 'Saving…' : 'Save PIN'}
+          </button>
+        </form>
+      </div>
+
       <p className="text-xs text-gray-500">
-        Forgotten your password? Ask the plant manager to reset it for you.
+        Forgotten your password or PIN? Ask the plant manager to reset it for you.
       </p>
     </div>
   )
