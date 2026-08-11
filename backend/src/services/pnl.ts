@@ -20,13 +20,14 @@ import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import Expense from '../models/Expense'
+import ReimbursementClaim from '../models/ReimbursementClaim'
 import Organization from '../models/Organization'
 import { istMonthRange } from './misMonth'
 import { labourByRole } from './payroll'
 import { getOverrides } from './misOverride'
 import {
   getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit,
-  CostGapFlag, CostWarning,
+  CostGapFlag, CostWarning, UnmappedExpense,
 } from './mis'
 import { PNL_LINES, PnlTier } from './pnlLines'
 
@@ -50,6 +51,8 @@ export interface PnlReport {
   // still counted, but with a zero-packing-cost gap worth fixing. Absent when there are none.
   costGapFlags?: CostGapFlag[]
   costWarnings?: CostWarning[]
+  // Expenses whose category no longer exists in config → dropped from the P&L by accident. Absent when none.
+  unmappedExpenses?: UnmappedExpense[]
 }
 
 const prevMonth = (month: string): string => {
@@ -68,6 +71,7 @@ interface PnlBase {
   labourSource: 'actual' | 'estimate'
   costGapFlags: CostGapFlag[]
   costWarnings: CostWarning[]
+  unmappedExpenses: UnmappedExpense[]
 }
 
 async function computeBase(orgId: string, month: string): Promise<PnlBase> {
@@ -159,19 +163,42 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   const channels: PnlChannel[] = [...channelNames.entries()].map(([key, name]) => ({ key, name }))
   const totalRevenue = [...revByChannel.values()].reduce((s, v) => s + v, 0)
 
-  // Company-wide expense pools, keyed by misLine (excluded/unknown dropped).
+  // Company-wide expense pools, keyed by misLine. Expenses AND reimbursements share ONE category
+  // taxonomy (a category's usableFor may include both) — so a line's categoryKey → misLine lookup is
+  // the SAME explicit, user-defined map for either source. No AI/heuristic matching: it's a plain dict.
   const org = await Organization.findOne({ slug: orgId }).select('settings.expenseCategories').lean() as any
   const misLineByKey = new Map<string, string>((org?.settings?.expenseCategories || []).map((c: any) => [c.key, c.misLine || 'excluded']))
   const expensePool = new Map<string, number>()
-  const expenses = await Expense.find({ orgId, status: { $in: ['verified', 'logged'] } }).select('lines').lean() as any[]
-  for (const e of expenses) {
-    for (const l of e.lines || []) {
+  // Hardening: a line whose categoryKey isn't in the config at all (renamed/deleted category —
+  // categoryKey is snapshotted at log time) would silently resolve to 'excluded' and drop out of the
+  // P&L. Collect those separately and disclose them, so accidental drops can't hide as intentional
+  // exclusions. `has()` distinguishes "not configured" (accident) from "configured, misLine excluded"
+  // (deliberate, e.g. raw_materials/capex whose cost is computed elsewhere).
+  const unmappedByKey = new Map<string, UnmappedExpense>()
+  const flagUnmapped = (l: any, reason: UnmappedExpense['reason']) => {
+    const u = unmappedByKey.get(l.categoryKey)
+      ?? { categoryKey: l.categoryKey, categoryLabel: l.categoryLabel || l.categoryKey, amount: 0, count: 0, reason }
+    u.amount += l.amount || 0; u.count++
+    unmappedByKey.set(l.categoryKey, u)
+  }
+  const accrue = (lines: any[]) => {
+    for (const l of lines || []) {
       if (!(l.expenseDate >= start && l.expenseDate < end)) continue
-      const line = misLineByKey.get(l.categoryKey) || 'excluded'
-      if (line === 'excluded') continue
+      if (!misLineByKey.has(l.categoryKey)) { flagUnmapped(l, 'unknown_category'); continue }
+      const line = misLineByKey.get(l.categoryKey)!
+      if (line === 'excluded') continue          // deliberate: not in P&L (costed elsewhere)
+      if (!line) { flagUnmapped(l, 'unmapped_misline'); continue }  // category exists but misLine never chosen
       expensePool.set(line, (expensePool.get(line) ?? 0) + (l.amount || 0))
     }
   }
+  const expenses = await Expense.find({ orgId, status: { $in: ['verified', 'logged'] } }).select('lines').lean() as any[]
+  for (const e of expenses) accrue(e.lines)
+  // Staff reimbursement claims are real operating cost too, on the same category taxonomy. A claim
+  // becomes an accrued cost once it's an approved liability ('approved') or settled ('paid'); pre-
+  // approval states (submitted/needs_info/draft) aren't yet owed — the reimbursement equivalent of the
+  // expense verified/logged gate. They feed the identical misLine map (and the same unmapped disclosure).
+  const reimbs = await ReimbursementClaim.find({ orgId, status: { $in: ['approved', 'paid'] } }).select('lines').lean() as any[]
+  for (const rc of reimbs) accrue(rc.lines)
 
   // Payroll pools by bucket.
   const labour = await labourByRole(orgId, month)
@@ -207,7 +234,7 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
     base.set(def.key, cells)
   }
 
-  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()] }
+  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()] }
 }
 
 // Combined-level % of revenue for every line + subtotal of a base (used for bps comparison).
@@ -285,5 +312,6 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     labourSource: pb.labourSource,
     ...(pb.costGapFlags.length ? { costGapFlags: pb.costGapFlags } : {}),
     ...(pb.costWarnings.length ? { costWarnings: pb.costWarnings } : {}),
+    ...(pb.unmappedExpenses.length ? { unmappedExpenses: pb.unmappedExpenses } : {}),
   }
 }

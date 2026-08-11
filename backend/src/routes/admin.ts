@@ -168,7 +168,11 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
         ? c.usableFor.filter((u: any) => u === 'expense' || u === 'reimbursement')
         : ['expense']
       const costType = COST_TYPES.includes(c?.costType) ? c.costType : 'overhead'
-      const misLine = MIS_LINE_KEYS.includes(c?.misLine) ? c.misLine : 'excluded'
+      // A valid pick (including an explicit 'excluded' — a DELIBERATE "not in P&L") is stored as-is.
+      // Anything missing/invalid becomes '' (UNCHOSEN) rather than silently coercing to 'excluded', so
+      // a category that was never mapped stays visibly unmapped (flagged in the P&L + admin UI) instead
+      // of masquerading as an intentional exclusion. The editor requires a pick before creating one.
+      const misLine = MIS_LINE_KEYS.includes(c?.misLine) ? c.misLine : ''
       const isTransfer = c?.isTransfer === true
       cats.push({ key, label, active: c?.active !== false, usableFor: usableFor.length ? usableFor : ['expense'], costType, misLine, isTransfer })
     }

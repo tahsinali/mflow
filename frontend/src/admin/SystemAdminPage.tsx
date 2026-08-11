@@ -5,6 +5,7 @@ import { getPositionSafe } from '../attendance/api'
 
 // Detailed-P&L line a category feeds (mirrors backend services/pnlLines.ts MIS_LINE_KEYS).
 const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
+  { key: 'contract_labour', label: 'Contract Labour (ad-hoc)' },
   { key: 'inward_logistics', label: 'Logistics (Inward)' },
   { key: 'electricity', label: 'Electric Bill' },
   { key: 'rent_utilities', label: 'Rent & Utilities' },
@@ -17,7 +18,7 @@ const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
   { key: 'office_expenses', label: 'Office Expenses' },
   { key: 'testing_analysis', label: 'Testing & Analysis' },
   { key: 'sga_others', label: 'Others (SG&A)' },
-  { key: 'excluded', label: 'Excluded from P&L' },
+  { key: 'excluded', label: 'Excluded — not in P&L (intentional)' },
 ]
 
 type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number; expiryWarnDays: number }
@@ -75,6 +76,7 @@ export default function SystemAdminPage() {
   const [savingAccounting, setSavingAccounting] = useState(false)
   const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean }[]>([])
   const [newCategory, setNewCategory] = useState('')
+  const [newCategoryMisLine, setNewCategoryMisLine] = useState('')   // required MIS-line pick before a category can be created
   const [savingCategories, setSavingCategories] = useState(false)
   // Bank statements: income categories mirror expense categories, minus usableFor/costType.
   const [incomeCategories, setIncomeCategories] = useState<{ key: string; label: string; active: boolean; isTransfer?: boolean }[]>([])
@@ -148,10 +150,10 @@ export default function SystemAdminPage() {
   }
   const addCategory = () => {
     const label = newCategory.trim()
-    if (!label) return
-    if (expenseCategories.some(c => c.label.toLowerCase() === label.toLowerCase())) { setNewCategory(''); return }
-    setNewCategory('')
-    saveCategories([...expenseCategories, { key: '', label, active: true }])
+    if (!label || !newCategoryMisLine) return   // MIS line is a required, conscious pick at definition
+    if (expenseCategories.some(c => c.label.toLowerCase() === label.toLowerCase())) { setNewCategory(''); setNewCategoryMisLine(''); return }
+    setNewCategory(''); setNewCategoryMisLine('')
+    saveCategories([...expenseCategories, { key: '', label, active: true, misLine: newCategoryMisLine }])
   }
 
   const saveIncomeCategories = async (cats: { key: string; label: string; active: boolean; isTransfer?: boolean }[]) => {
@@ -510,8 +512,8 @@ export default function SystemAdminPage() {
         </div>
 
         <div>
-          <p className="text-xs font-medium text-gray-600">Expense categories</p>
-          <p className="text-xs text-gray-500 mb-1.5">Where each is usable (Expenses vs Reimbursements) and its cost type (for profitability). Deactivate to hide from new entries without losing history.</p>
+          <p className="text-xs font-medium text-gray-600">Expenses &amp; Reimbursement Categories</p>
+          <p className="text-xs text-gray-500 mb-1.5">Shared by Expenses and Reimbursements. Set where each is usable, its cost type, and which <b>P&amp;L (MIS) line</b> it feeds — spend on a category with no MIS line is dropped from the P&amp;L. Deactivate to hide from new entries without losing history.</p>
           <div className="space-y-1.5 mb-2">
             {expenseCategories.map((c, i) => {
               const usable = c.usableFor && c.usableFor.length ? c.usableFor : ['expense', 'reimbursement']
@@ -546,9 +548,10 @@ export default function SystemAdminPage() {
                       <option value="overhead">Overhead</option>
                       <option value="excluded">Excluded</option>
                     </select>
-                    <select value={c.misLine ?? 'excluded'} onChange={e => patch({ misLine: e.target.value })} disabled={savingCategories}
-                      title="P&L line (detailed MIS)"
-                      className="text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
+                    <select value={c.misLine ?? ''} onChange={e => patch({ misLine: e.target.value })} disabled={savingCategories}
+                      title="P&L line (detailed MIS) this category feeds"
+                      className={`text-xs border rounded px-1.5 py-0.5 bg-white ${c.misLine ? 'border-gray-200 text-gray-600' : 'border-rose-400 text-rose-600 ring-1 ring-rose-300'}`}>
+                      <option value="" disabled>— choose MIS line —</option>
                       {MIS_LINE_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
                     </select>
                   </div>
@@ -562,7 +565,13 @@ export default function SystemAdminPage() {
               onChange={e => setNewCategory(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') addCategory() }}
               className="flex-1 border border-gray-200 rounded-lg px-3 py-1.5 text-sm" />
-            <button onClick={addCategory} disabled={savingCategories}
+            <select value={newCategoryMisLine} onChange={e => setNewCategoryMisLine(e.target.value)} disabled={savingCategories}
+              title="P&L line this category feeds — required"
+              className={`text-sm border rounded-lg px-2 py-1.5 bg-white ${newCategoryMisLine ? 'border-gray-200 text-gray-700' : 'border-rose-300 text-rose-600'}`}>
+              <option value="" disabled>— MIS line (required) —</option>
+              {MIS_LINE_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+            <button onClick={addCategory} disabled={savingCategories || !newCategory.trim() || !newCategoryMisLine}
               className="bg-blue-50 text-blue-600 border border-blue-200 rounded-lg px-3 py-1.5 text-sm disabled:opacity-40">+ Add</button>
           </div>
         </div>

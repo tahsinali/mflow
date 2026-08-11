@@ -55,6 +55,12 @@ export const PNL_LINES: PnlLineDef[] = [
   L('raw_wastage',       'Raw Material Wastage',      'cm1', { kind: 'manual' }),
   L('packing',           'Packaging for FG',          'cm1', { kind: 'computed', part: 'packing' }),
   L('contract_wages',    'Contract Wages',            'cm1', { kind: 'payroll', bucket: 'contract' }),
+  // Ad-hoc / piece-rate contract labour paid as an EXPENSE (an outside miller, a porter) — someone
+  // who never appears on the wage register, so payroll's `contract` bucket can't see them. Distinct
+  // from contract_wages (payroll-fed) so the two stay separately auditable. Before this line existed,
+  // such payments were logged under `wages` (misLine=excluded, to avoid double-counting payroll) and
+  // therefore vanished from the P&L entirely — captured by neither pool.
+  L('contract_labour',   'Contract Labour (ad-hoc)',  'cm1', { kind: 'expense' }),
   L('electricity',       'Electric Bill',             'cm1', { kind: 'expense' }),
   L('inward_logistics',  'Logistics (Inward)',        'cm1', { kind: 'expense' }),
   // ── CM2 · variable selling / channel costs ──

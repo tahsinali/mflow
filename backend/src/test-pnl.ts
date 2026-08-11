@@ -5,10 +5,10 @@ import Organization from './models/Organization'
 import { PNL_LINES, PNL_SUBTOTALS, MIS_LINE_KEYS, bucketForRoles } from './services/pnlLines'
 
 // ── Task 2: taxonomy + role buckets ──────────────────────────────────────────
-test('PNL_LINES has the expected 20 line keys in tier order', () => {
+test('PNL_LINES has the expected 21 line keys in tier order', () => {
   const keys = PNL_LINES.map(l => l.key)
   expect(keys).toEqual([
-    'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'electricity', 'inward_logistics',
+    'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'contract_labour', 'electricity', 'inward_logistics',
     'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
     'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'consulting', 'office_expenses', 'testing_analysis', 'sga_others',
   ])
@@ -54,20 +54,22 @@ describe('misLine on expense categories', () => {
   let orgId: string
   beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
 
-  test('valid misLine persists; unknown coerces to excluded', async () => {
+  test('valid misLine persists (incl. explicit excluded); invalid/missing → unchosen (empty), never silently excluded', async () => {
     const res = await as({ roles: ['plant_manager'], orgId, uid: 'pm' })
       .patch('/api/admin/scheduling-config')
       .send({ expenseCategories: [
         { key: 'rent', label: 'Rent', costType: 'overhead', misLine: 'rent_utilities', usableFor: ['expense'] },
+        { key: 'grain', label: 'Grain', costType: 'excluded', misLine: 'excluded', usableFor: ['expense'] }, // explicit deliberate exclusion
         { key: 'weird', label: 'Weird', costType: 'overhead', misLine: 'not_a_line', usableFor: ['expense'] },
-        { key: 'power', label: 'Power', costType: 'overhead', usableFor: ['expense'] }, // no misLine → excluded
+        { key: 'power', label: 'Power', costType: 'overhead', usableFor: ['expense'] }, // no misLine → unchosen
       ] })
     expect(res.status).toBe(200)
     const org = await Organization.findOne({ slug: orgId }).select('settings.expenseCategories').lean() as any
     const byKey = Object.fromEntries(org.settings.expenseCategories.map((c: any) => [c.key, c.misLine]))
     expect(byKey.rent).toBe('rent_utilities')
-    expect(byKey.weird).toBe('excluded')   // coerced
-    expect(byKey.power).toBe('excluded')   // default
+    expect(byKey.grain).toBe('excluded')   // explicit deliberate exclusion is preserved
+    expect(byKey.weird).toBe('')           // invalid → unchosen, NOT masked as intentional-excluded
+    expect(byKey.power).toBe('')           // missing → unchosen
   })
 })
 

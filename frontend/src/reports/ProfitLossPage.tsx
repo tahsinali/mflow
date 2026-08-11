@@ -398,6 +398,36 @@ export default function ProfitLossPage() {
         </div>
       )}
 
+      {report?.unmappedExpenses && report.unmappedExpenses.length > 0 && (
+        <div className="text-rose-900 bg-rose-50 border border-rose-300 rounded p-3 mb-3">
+          <p className="font-semibold">
+            ⚠ Some logged expenses/reimbursements are <b>dropped from this P&amp;L</b> — they reach no MIS line. Map the category to a P&amp;L line (System Admin → Expenses &amp; Reimbursement Categories), or re-tag the entry to a live category.
+          </p>
+          <div className="overflow-x-auto mt-2">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-rose-800">
+                  <th className="p-1 pr-4">Category</th>
+                  <th className="p-1 pr-4">Problem</th>
+                  <th className="p-1 pr-4 text-right">Lines</th>
+                  <th className="p-1 pr-4 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.unmappedExpenses.map((u, i) => (
+                  <tr key={`${u.categoryKey}-${i}`}>
+                    <td className="p-1 pr-4">{u.categoryLabel} <span className="text-rose-500">({u.categoryKey})</span></td>
+                    <td className="p-1 pr-4">{u.reason === 'unknown_category' ? 'Category no longer exists' : 'No MIS line chosen'}</td>
+                    <td className="p-1 pr-4 text-right tabular-nums">{u.count}</td>
+                    <td className="p-1 pr-4 text-right tabular-nums">{rupees(u.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {report && (
         <div className="overflow-x-auto border rounded-lg">
           <table className="min-w-full text-sm border-collapse">

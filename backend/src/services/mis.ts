@@ -19,6 +19,14 @@ import PackingMaterial from '../models/PackingMaterial'
 // A CostWarning keeps the line IN the waterfall but flags a zero packing cost (missing/unpriced BOM).
 export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
 export interface CostWarning { channel: string; clientName: string; sku: string; units: number; reason: 'zero_packing' }
+// Expense/reimbursement spend that reaches NO P&L line by accident (as opposed to a category whose
+// misLine is a deliberate 'excluded', e.g. raw materials/capex costed elsewhere). Two accident modes:
+//   'unknown_category'  — the line's categoryKey isn't in config at all (category renamed/deleted after
+//                         logging; categoryKey is snapshotted at log time).
+//   'unmapped_misline'  — the category exists but its misLine was never chosen (''), so its spend lands
+//                         in no pool.
+// Either way it would silently vanish from the P&L, so it's surfaced loudly instead.
+export interface UnmappedExpense { categoryKey: string; categoryLabel: string; amount: number; count: number; reason: 'unknown_category' | 'unmapped_misline' }
 
 // grams→raw grain gross-up factor from yield: raw = flour × (1 + (1 - yieldPct))
 const grossUp = (yieldPct: number) => 1 + (1 - (yieldPct ?? 0.92))
