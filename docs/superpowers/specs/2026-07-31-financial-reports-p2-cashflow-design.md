@@ -5,6 +5,10 @@
 **Status:** Approved design → ready for implementation plan
 **Predecessor:** P1 (MIS + Income Statement) — LIVE (`mflow-api-00248-jbn`, main `74269a7`). Spec: `2026-07-30-financial-reports-design.md`.
 
+> **Phase-A amendment (2026-08-11) — US-GAAP alignment.** Two changes to the decisions below, per Tahsin's "US-GAAP complete, no silent drops" requirement:
+> 1. **Interest paid → Operating** (was Financing). US GAAP (ASC 230) mandates interest paid in operating; only IFRS permits financing. So OCF is now *after* interest, and `FCF = OCF − capex` is the clean post-interest number. (`interest_paid` seed: `activity:'operating'`.) `loan_repayment` (principal) and `owner_drawings` stay financing.
+> 2. **This is Phase A of two.** The direct-method statement here is US-GAAP in *classification and structure*, and IFRS-complete. Strict US-GAAP completeness also requires a **net-income → operating-cash reconciliation** (ASC 230-10-45-30). That is deferred to **Phase B**, because MFlow has no net income today (the accrual engine stops at EBITDA) and no fixed-asset/depreciation register — depreciation is the reconciliation's largest add-back. Phase B = simple fixed-asset register (total machine value → straight-line depreciation) + below-EBITDA P&L → net income → the reconciliation. The page carries an honest label saying so.
+
 ## 1. Goal
 
 Give the plant manager (and accountant) two cash reports for MillStory, built from actual bank data:
