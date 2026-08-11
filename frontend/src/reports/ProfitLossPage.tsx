@@ -280,7 +280,10 @@ export default function ProfitLossPage() {
         const basePct = { cm1: pctOf(base.cm1, base.rev), cm2: pctOf(base.cm2, base.rev), ebitda: pctOf(base.ebitda, base.rev) }
         return (
           <div className="mb-4 rounded-lg border border-gray-200 overflow-x-auto">
-            <div className="px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-gray-500 bg-gray-50">◆ Scenario comparison — saved What-if snapshots vs Actual</div>
+            <div className="px-3 py-2 bg-gray-50 flex flex-wrap items-baseline gap-x-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-gray-500">◆ Scenario comparison — saved What-if snapshots vs Actual</span>
+              <span className="text-[11px] text-amber-600">⚠ Temporary — these snapshots clear when you reload the page.</span>
+            </div>
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="text-gray-500 text-[11px] uppercase align-bottom">
