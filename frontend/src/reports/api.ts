@@ -1,22 +1,6 @@
 import { apiGet, apiPost, apiPatch, apiPut } from '../api/client'
-export interface MisLine {
-  channel: string; clientName: string
-  netRevenue: number; rawMaterial: number; packing: number; labour: number
-  cm1: number; channelDirect: number; cm2: number; overhead: number; ebitda: number
-  cm1Pct: number; cm2Pct: number; ebitdaPct: number
-}
-export interface BlendFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number }
-export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
-export interface CostWarning { channel: string; clientName: string; sku: string; units: number; reason: 'zero_packing' }
-export interface MisReport { channels: MisLine[]; company: MisLine; blendFlags?: BlendFlag[]; costGapFlags?: CostGapFlag[]; costWarnings?: CostWarning[]
-  // 'actual' once payroll for the month has been closed — the real payable computed from
-  // attendance. 'estimate' while it is still open, from the wage register. The gap between the
-  // two is every absence and every approved overtime hour in the month.
-  labourSource?: 'actual' | 'estimate' }
-export const fetchMis = (month: string) => apiGet<MisReport>(`/reports/mis?month=${month}`)
-export const fetchIncomeStatement = (month: string) => apiGet<{ company: MisLine; month: string }>(`/reports/income-statement?month=${month}`)
 
-// ── Detailed common-size P&L (the new MIS) ───────────────────────────────────
+// ── Detailed common-size MIS (per-channel P&L waterfall) ─────────────────────
 export interface PnlChannel { key: string; name: string }
 export interface PnlLineOut {
   key: string; label: string

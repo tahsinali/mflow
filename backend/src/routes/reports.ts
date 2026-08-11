@@ -1,6 +1,5 @@
 import { Router, Response } from 'express'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
-import { computeMisReport } from '../services/mis'
 import { computePnlReport } from '../services/pnl'
 import { sanitizeOverrides, setOverrides } from '../services/misOverride'
 import { istMonth } from '../services/recurringExpenses'
@@ -10,24 +9,9 @@ const money = (res: Response) => hasMoneyAccess(res)
 const monthOf = (q: unknown): string => (typeof q === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : istMonth(new Date()))
 const monthOrNull = (q: unknown): string | null => (typeof q === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : null)
 
-router.get('/mis', requireAuth, async (req, res) => {
-  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const report = await computeMisReport(res.locals.orgId, monthOf(req.query.month))
-    res.json(report)
-  } catch (err) { console.error('[reports.mis]', err); res.status(400).json({ error: 'mis_failed' }) }
-})
-
-router.get('/income-statement', requireAuth, async (req, res) => {
-  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const month = monthOf(req.query.month)
-    const report = await computeMisReport(res.locals.orgId, month)
-    res.json({ company: report.company, month })
-  } catch (err) { console.error('[reports.income]', err); res.status(400).json({ error: 'income_statement_failed' }) }
-})
-
-// ── Detailed common-size P&L (the new MIS) ───────────────────────────────────
+// ── Detailed common-size MIS (per-channel P&L waterfall) ─────────────────────
+// Kept at /reports/pnl for now (the frontend MIS page calls this endpoint); the
+// name is reserved so a future GAAP-aligned P&L can reuse this engine.
 router.get('/pnl', requireAuth, async (req, res) => {
   if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   try {

@@ -244,8 +244,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
       { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant'] },
-      { label: 'Profit & Loss', path: '/reports/pnl', icon: Wallet, roles: ['plant_manager', 'accountant'] },
-      { label: 'Income Statement', path: '/reports/income-statement', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Worker Wages', path: '/reports/wages', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Attendance Month', path: '/payroll/month', icon: Grid3x3, roles: PAYROLL_HOURS },
       { label: 'Overtime', path: '/payroll/overtime', icon: Timer, roles: ATTENDANCE_REVIEW },

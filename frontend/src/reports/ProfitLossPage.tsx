@@ -143,7 +143,7 @@ export default function ProfitLossPage() {
     push('Net Revenue', REV, false)
     for (const l of report.lines) push(l.label, l.key, l.kind === 'subtotal')
     const csv = [head, ...rows].map(r => r.join(',')).join('\n')
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `pnl-${month}.csv`; a.click()
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `mis-${month}.csv`; a.click()
   }
 
   // ── render ────────────────────────────────────────────────────────────────────
@@ -176,7 +176,7 @@ export default function ProfitLossPage() {
   return (
     <div className="p-4">
       <div className="flex flex-wrap items-center gap-3 mb-1">
-        <h1 className="text-xl font-semibold">Profit &amp; Loss</h1>
+        <h1 className="text-xl font-semibold">MIS</h1>
         <label className="text-sm text-gray-500 flex items-center gap-1">Month
           <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCompare(prevMonthOf(e.target.value)) }} className="border rounded px-2 py-1" /></label>
         <label className="text-sm text-gray-500 flex items-center gap-1">Compare
