@@ -272,6 +272,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
       { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Cash Flow Statement', path: '/reports/cash-flow', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       // Worker Wages, Attendance Month, Overtime, Payout and Worker Advances moved to HR-Ops.
       // Income Statement is gone entirely — the P&L refactor folded it into MIS above.
     ],

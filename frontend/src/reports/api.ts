@@ -51,6 +51,18 @@ export interface WageWorker {
   userId: string; name: string; roles: string[]
   joinedOn: string | null; leftOn: string | null; hasWage: boolean
 }
+// ── Cash Flow Statement (direct method, bank-authoritative) — mirrors backend CashFlowStatement ──
+export interface CashSubtotalLine { key: string; label: string; amount: number }
+export interface CashSection { inflows: CashSubtotalLine[]; outflows: CashSubtotalLine[]; totalIn: number; totalOut: number; net: number }
+export interface CashFlowFlag { categoryLabel: string; direction: 'in' | 'out'; amount: number; reason: string }
+export interface CashFlowStatement {
+  operating: CashSection; investing: CashSection; financing: CashSection
+  ocf: number; capex: number; fcf: number
+  netChange: number; balanceDelta: number; discrepancy: number
+  flags: CashFlowFlag[]; month: string; accountsIncluded: string[]; accountsMissing: string[]
+}
+export const fetchCashFlow = (month: string) => apiGet<CashFlowStatement>(`/reports/cash-flow?month=${month}`)
+
 export const fetchWages = (month: string) => apiGet<{ wages: WageRow[]; pool: number }>(`/reports/wages?month=${month}`)
 export const fetchWageWorkers = () => apiGet<{ workers: WageWorker[] }>('/reports/wages/workers')
 export const addWage = (userId: string, monthlyWage: number, effectiveMonth: string, dailyHours: number) =>

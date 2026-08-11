@@ -72,6 +72,7 @@ import InventoryValuationPage from './inventory/InventoryValuationPage'
 import FlagsPage from './flags/FlagsPage'
 import AllTodosPage from './todos/AllTodosPage'
 import ProfitLossPage from './reports/ProfitLossPage'
+import CashFlowStatementPage from './reports/CashFlowStatementPage'
 import WagesPage from './reports/WagesPage'
 import PunchPage from './attendance/PunchPage'
 import AttendanceReviewPage from './attendance/AttendanceReviewPage'
@@ -196,6 +197,7 @@ export default function App() {
             <Route path="/watchtower/rates" element={<RateReportPage />} />
             <Route path="/flags" element={<FlagsPage />} />
             <Route path="/reports/mis" element={<ProfitLossPage />} />
+            <Route path="/reports/cash-flow" element={<CashFlowStatementPage />} />
             <Route path="/reports/wages" element={<WagesPage />} />
             <Route path="/plan" element={<PlanBoard />} />
             <Route path="/production/run" element={<ProductionRun />} />
