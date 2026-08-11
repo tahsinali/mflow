@@ -193,11 +193,12 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   }
   const expenses = await Expense.find({ orgId, status: { $in: ['verified', 'logged'] } }).select('lines').lean() as any[]
   for (const e of expenses) accrue(e.lines)
-  // Staff reimbursement claims are real operating cost too, on the same category taxonomy. A claim
-  // becomes an accrued cost once it's an approved liability ('approved') or settled ('paid'); pre-
-  // approval states (submitted/needs_info/draft) aren't yet owed — the reimbursement equivalent of the
-  // expense verified/logged gate. They feed the identical misLine map (and the same unmapped disclosure).
-  const reimbs = await ReimbursementClaim.find({ orgId, status: { $in: ['approved', 'paid'] } }).select('lines').lean() as any[]
+  // Staff reimbursement claims are real operating cost too, on the same category taxonomy. Accrued
+  // from submission onward: 'submitted' + 'needs_info' (money already spent, awaiting/queried in
+  // approval) + 'approved' (owed) + 'paid' (settled) — mirroring the expense gate that counts 'logged'
+  // before verification. Only 'draft' (not yet submitted), 'rejected', and 'withdrawn' are excluded.
+  // They feed the identical misLine map (and the same unmapped disclosure).
+  const reimbs = await ReimbursementClaim.find({ orgId, status: { $in: ['submitted', 'needs_info', 'approved', 'paid'] } }).select('lines').lean() as any[]
   for (const rc of reimbs) accrue(rc.lines)
 
   // Payroll pools by bucket.
