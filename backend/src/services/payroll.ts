@@ -7,6 +7,7 @@ import { enrolledWorkers } from './attendanceCalendar'
 import { wageForMonth, sumWagePool } from './wages'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
+import { monthElapsed } from './misMonth'
 
 // Payroll computation. Turns a month of dispositioned attendance days into what each worker is owed.
 //
@@ -209,7 +210,7 @@ export interface LabourCost {
  *     an Expense — that is the double-count this design has been guarding against throughout. If
  *     payroll ever posts to the books, it posts a payable (AccountEntry) for settlement only.
  */
-export async function labourCostForMonth(orgId: string, month: string): Promise<LabourCost> {
+export async function labourCostForMonth(orgId: string, month: string, now: Date = new Date()): Promise<LabourCost> {
   const closed = await PayrollMonth.findOne({ orgId, month }).select('totals').lean() as any
   if (closed?.totals) {
     const t = closed.totals
@@ -218,7 +219,9 @@ export async function labourCostForMonth(orgId: string, month: string): Promise<
       source: 'actual',
     }
   }
-  return { amount: await sumWagePool(orgId, month), source: 'estimate' }
+  // Open month: pro-rate the register estimate by the fraction of the month elapsed, so a mid-month
+  // MIS books MTD wages against MTD revenue. A fully-elapsed (past-but-unclosed) month → fraction 1.
+  return { amount: paise(await sumWagePool(orgId, month) * monthElapsed(month, now).fraction), source: 'estimate' }
 }
 
 // ── labour split by role, for the detailed P&L ───────────────────────────────
@@ -231,6 +234,9 @@ export interface LabourByRole {
   /** ops/plant manager + accountant/analyst → SG&A "Salary (incl. directors)". */
   management: number
   source: 'actual' | 'estimate'
+  /** When source==='estimate' and the month is still in progress, the register wage is pro-rated to
+   *  `day` of `days` (fraction<1). Full month / closed month → fraction 1. For MIS disclosure. */
+  proRata: { day: number; days: number; fraction: number }
 }
 
 /**
@@ -240,19 +246,24 @@ export interface LabourByRole {
  * month uses the wage register (active monthly wage). A userId with no User doc falls to 'contract'.
  * This is why today's single "Direct labour" COGS line is wrong: it lumps manager/QA pay into COGS.
  */
-export async function labourByRole(orgId: string, month: string): Promise<LabourByRole> {
+export async function labourByRole(orgId: string, month: string, now: Date = new Date()): Promise<LabourByRole> {
   const users = await User.find({ orgId }).select('firebaseUid roles').lean() as any[]
   const rolesByUid = new Map<string, string[]>(users.map(u => [u.firebaseUid, u.roles || []]))
-  const out: LabourByRole = { contract: 0, supervisor_qa: 0, management: 0, source: 'estimate' }
+  const elapsed = monthElapsed(month, now)
+  const out: LabourByRole = { contract: 0, supervisor_qa: 0, management: 0, source: 'estimate', proRata: { day: elapsed.days, days: elapsed.days, fraction: 1 } }
   const add = (uid: string, amount: number) => { out[bucketForRoles(rolesByUid.get(uid))] += amount }
 
   const closed = await PayrollMonth.findOne({ orgId, month }).select('lines').lean() as any
   if (closed?.lines) {
-    out.source = 'actual'
+    out.source = 'actual'   // closed month = the real full-month payable; never pro-rated
     for (const l of closed.lines) add(l.userId, (l.earned ?? 0) - (l.deduction ?? 0) + (l.otPay ?? 0))
   } else {
+    // Open month: pro-rate every register wage by the fraction of the month elapsed (all buckets —
+    // contract/supervisor_qa/management). Ad-hoc contract labour paid via EXPENSES is not here (it's
+    // the expense-fed `contract_labour` line, already naturally MTD by expenseDate) so it's untouched.
+    out.proRata = elapsed
     const wages = await wageForMonth(orgId, month)
-    for (const w of wages.values()) if (w.active && w.userId) add(w.userId, w.monthlyWage)
+    for (const w of wages.values()) if (w.active && w.userId) add(w.userId, w.monthlyWage * elapsed.fraction)
   }
   out.contract = paise(out.contract); out.supervisor_qa = paise(out.supervisor_qa); out.management = paise(out.management)
   return out

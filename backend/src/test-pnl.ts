@@ -3,6 +3,24 @@ import { connectDB } from './db'
 import { as, makeOrg } from './test/http'
 import Organization from './models/Organization'
 import { PNL_LINES, PNL_SUBTOTALS, MIS_LINE_KEYS, bucketForRoles } from './services/pnlLines'
+import { monthElapsed } from './services/misMonth'
+
+// ── wage pro-rating: fraction of an IST month elapsed as of `now` ─────────────
+test('monthElapsed pro-rates the current month and returns full for past/future', () => {
+  // 2026-08 has 31 days. Aug 12 10:00 IST = Aug 12 04:30 UTC → 12 days in (inclusive).
+  const mid = monthElapsed('2026-08', new Date('2026-08-12T04:30:00Z'))
+  expect(mid).toEqual({ day: 12, days: 31, fraction: 12 / 31 })
+  // First IST day (Aug 1 00:30 IST = Jul 31 19:00 UTC) → day 1.
+  expect(monthElapsed('2026-08', new Date('2026-07-31T19:00:00Z')).day).toBe(1)
+  // Last day → full month.
+  expect(monthElapsed('2026-08', new Date('2026-08-31T12:00:00Z'))).toEqual({ day: 31, days: 31, fraction: 1 })
+  // A fully-past month → fraction 1 (a still-open past month shows the whole estimate, not pro-rated).
+  expect(monthElapsed('2026-07', new Date('2026-08-12T04:30:00Z'))).toEqual({ day: 31, days: 31, fraction: 1 })
+  // A future month → 0.
+  expect(monthElapsed('2026-09', new Date('2026-08-12T04:30:00Z'))).toEqual({ day: 0, days: 30, fraction: 0 })
+  // February 2026 (28 days) mid-month.
+  expect(monthElapsed('2026-02', new Date('2026-02-15T06:00:00Z'))).toEqual({ day: 15, days: 28, fraction: 15 / 28 })
+})
 
 // ── Task 2: taxonomy + role buckets ──────────────────────────────────────────
 test('PNL_LINES has the expected 21 line keys in tier order', () => {
@@ -88,11 +106,20 @@ describe('labourByRole', () => {
     for (const [uid, w] of [['u-mill', 15000], ['u-qa', 30000], ['u-boss', 46000], ['u-ghost', 9000]] as [string, number][])
       await WorkerWage.create({ orgId, userId: uid, userName: uid, monthlyWage: w, effectiveMonth: '2026-08', createdBy: 'u' })
 
-    const r = await labourByRole(orgId, '2026-08')
+    // Fully-elapsed month (now past Aug) → fraction 1 → full register wages, so bucket logic is exact.
+    const r = await labourByRole(orgId, '2026-08', new Date('2026-09-05T00:00:00Z'))
     expect(r.source).toBe('estimate')
+    expect(r.proRata.fraction).toBe(1)
     expect(r.contract).toBe(15000 + 9000)   // miller + ghost(unknown→contract)
     expect(r.supervisor_qa).toBe(30000)      // QA
     expect(r.management).toBe(46000)         // ops_manager wins over packer
+
+    // Mid-month (day 12 of 31) → every register bucket pro-rated by 12/31.
+    const mid = await labourByRole(orgId, '2026-08', new Date('2026-08-12T04:30:00Z'))
+    expect(mid.proRata).toEqual({ day: 12, days: 31, fraction: 12 / 31 })
+    expect(mid.contract).toBeCloseTo((15000 + 9000) * 12 / 31, 2)
+    expect(mid.supervisor_qa).toBeCloseTo(30000 * 12 / 31, 2)
+    expect(mid.management).toBeCloseTo(46000 * 12 / 31, 2)
   })
 })
 
@@ -170,7 +197,8 @@ describe('computePnlReport', () => {
   test('per-channel base, revenue-allocation, and EBITDA reconciliation', async () => {
     await seedTwoChannel()
     const { computePnlReport } = await import('./services/pnl')
-    const rep = await computePnlReport(orgId, '2026-08', null)
+    // Pin "now" past the month so wages aren't pro-rated — the assertions below expect full-month wages.
+    const rep = await computePnlReport(orgId, '2026-08', null, new Date('2026-09-05T00:00:00Z'))
 
     expect(rep.channels.map((c: any) => c.key).sort()).toEqual(['G1', 'G2'])
     expect(rep.revenue.combined).toBe(200 * 60 + 100 * 60)   // 18000

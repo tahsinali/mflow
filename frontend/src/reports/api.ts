@@ -27,6 +27,7 @@ export interface PnlReport {
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
   labourSource: 'actual' | 'estimate'
+  wageProRata?: { day: number; days: number }   // present mid-month: wages pro-rated to day/days elapsed
   costGapFlags?: CostGapFlag[]
   costWarnings?: CostWarning[]
   unmappedExpenses?: UnmappedExpense[]

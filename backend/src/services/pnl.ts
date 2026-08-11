@@ -46,6 +46,9 @@ export interface PnlReport {
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
   labourSource: 'actual' | 'estimate'
+  // When the month is still in progress, wage lines are the register estimate PRO-RATED to `day` of
+  // `days` elapsed (so MTD costs compare with MTD revenue). Absent once the month is fully elapsed/closed.
+  wageProRata?: { day: number; days: number }
   // Data-gap disclosure — mirrors mis.ts. costGapFlags: lines EXCLUDED from the waterfall (revenue AND
   // cost) because price/raw-cost is missing and booking ₹0 would distort margin. costWarnings: lines
   // still counted, but with a zero-packing-cost gap worth fixing. Absent when there are none.
@@ -69,12 +72,13 @@ interface PnlBase {
   // lineKey -> channelKey -> ₹ base (direct + allocated), for the 20 non-subtotal lines
   base: Map<string, Map<string, number>>
   labourSource: 'actual' | 'estimate'
+  wageProRata: { day: number; days: number } | null
   costGapFlags: CostGapFlag[]
   costWarnings: CostWarning[]
   unmappedExpenses: UnmappedExpense[]
 }
 
-async function computeBase(orgId: string, month: string): Promise<PnlBase> {
+async function computeBase(orgId: string, month: string, now: Date = new Date()): Promise<PnlBase> {
   const { start, end } = istMonthRange(month)
 
   const challans = await Challan.find({ orgId, status: { $in: DISPATCHED }, dispatchedAt: { $gte: start, $lt: end } })
@@ -202,7 +206,7 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   for (const rc of reimbs) accrue(rc.lines)
 
   // Payroll pools by bucket.
-  const labour = await labourByRole(orgId, month)
+  const labour = await labourByRole(orgId, month, now)
 
   // Allocation weights by revenue (equal split if revenue is zero).
   const shareOf = (ch: string): number =>
@@ -235,7 +239,9 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
     base.set(def.key, cells)
   }
 
-  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()] }
+  const wageProRata = labour.source === 'estimate' && labour.proRata.fraction < 1
+    ? { day: labour.proRata.day, days: labour.proRata.days } : null
+  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, wageProRata, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], unmappedExpenses: [...unmappedByKey.values()] }
 }
 
 // Combined-level % of revenue for every line + subtotal of a base (used for bps comparison).
@@ -257,14 +263,14 @@ function combinedPercents(pb: PnlBase, overrides: Record<string, Record<string, 
   return pct
 }
 
-export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null): Promise<PnlReport> {
+export async function computePnlReport(orgId: string, month: string, compareMonth?: string | null, now: Date = new Date()): Promise<PnlReport> {
   const compare = compareMonth === undefined ? prevMonth(month) : compareMonth
-  const [pb, overrides] = await Promise.all([computeBase(orgId, month), getOverrides(orgId, month)])
+  const [pb, overrides] = await Promise.all([computeBase(orgId, month, now), getOverrides(orgId, month)])
 
   // comparison percentages (null when no compare month) — its own base + its own saved overrides
   let comparePct: Map<string, number> | null = null
   if (compare) {
-    const [cbase, coverrides] = await Promise.all([computeBase(orgId, compare), getOverrides(orgId, compare)])
+    const [cbase, coverrides] = await Promise.all([computeBase(orgId, compare, now), getOverrides(orgId, compare)])
     comparePct = combinedPercents(cbase, coverrides)
   }
 
@@ -311,6 +317,7 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     lines,
     savedOverrides: overrides,
     labourSource: pb.labourSource,
+    ...(pb.wageProRata ? { wageProRata: pb.wageProRata } : {}),
     ...(pb.costGapFlags.length ? { costGapFlags: pb.costGapFlags } : {}),
     ...(pb.costWarnings.length ? { costWarnings: pb.costWarnings } : {}),
     ...(pb.unmappedExpenses.length ? { unmappedExpenses: pb.unmappedExpenses } : {}),

@@ -332,7 +332,7 @@ export default function ProfitLossPage() {
 
       {report?.labourSource === 'estimate' && (
         <div className="mb-3 rounded border border-gray-200 bg-gray-50 p-2.5 text-xs text-gray-600">
-          Wage lines are an <b>estimate</b> from the wage register — they become the actual payable once payroll for {monthLabel(month)} is closed.
+          Wage lines are an <b>estimate</b> from the wage register{report.wageProRata ? <> — <b>pro-rated to day {report.wageProRata.day} of {report.wageProRata.days}</b> ({Math.round(report.wageProRata.day / report.wageProRata.days * 100)}% of the month) so they compare like-for-like with month-to-date revenue</> : ''}. They become the full actual payable once payroll for {monthLabel(month)} is closed.
         </div>
       )}
 
