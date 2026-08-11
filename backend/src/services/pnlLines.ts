@@ -58,7 +58,6 @@ export const PNL_LINES: PnlLineDef[] = [
   L('electricity',       'Electric Bill',             'cm1', { kind: 'expense' }),
   L('inward_logistics',  'Logistics (Inward)',        'cm1', { kind: 'expense' }),
   // ── CM2 · variable selling / channel costs ──
-  L('channel_margin',    'Channel Margin',            'cm2', { kind: 'manual' }),
   L('outward_logistics', 'Logistics (Outward)',       'cm2', { kind: 'expense' }),
   L('marketplace_ads',   'Marketplace Advertisement', 'cm2', { kind: 'expense' }),
   L('perf_marketing',    'Performance Marketing',     'cm2', { kind: 'manual' }),

@@ -21,6 +21,12 @@ export default function ProfitLossPage() {
   const [addedChannels, setAddedChannels] = useState<{ key: string; name: string }[]>([])
   const [saving, setSaving] = useState(false)
   const [savedFlash, setSavedFlash] = useState(false)
+  // Edit buffer: while a cell input is focused, show the raw string the user is typing instead of the
+  // formatted value (Math.round / toFixed). Reformatting a controlled input on every keystroke fights
+  // the user's typing and jumps the caret to the end — this keeps typing smooth. One buffer suffices
+  // since only one input can hold focus at a time. `focusKey` = `${lineKey}|${ch}|${kind}`.
+  const [focusKey, setFocusKey] = useState<string | null>(null)
+  const [buffer, setBuffer] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -175,14 +181,24 @@ export default function ProfitLossPage() {
     const showPct = lineKey !== REV                       // revenue is always 100% of itself
     const pctEditable = mode === 'whatif' && editable     // % is editable only in what-if
     const isEdited = edits[lineKey]?.[ch] !== undefined
+    const moneyKey = `${lineKey}|${ch}|money`, pctKey = `${lineKey}|${ch}|pct`
+    // While focused, echo the raw buffer; otherwise show the formatted figure.
+    const moneyShown = focusKey === moneyKey ? buffer : String(Math.round(v))
+    const pctShown = focusKey === pctKey ? buffer : pctVal.toFixed(1)
     return (
       <td key={ch} className="text-right p-1 align-top">
         {editable
-          ? <input value={Math.round(v)} inputMode="numeric" onChange={e => setCell(lineKey, ch, e.target.value)}
+          ? <input value={moneyShown} inputMode="numeric"
+              onFocus={() => { setFocusKey(moneyKey); setBuffer(String(Math.round(v))) }}
+              onBlur={() => setFocusKey(k => k === moneyKey ? null : k)}
+              onChange={e => { const raw = e.target.value.replace(/[^0-9]/g, ''); setBuffer(raw); setCell(lineKey, ch, raw) }}
               className={`w-24 text-right tabular-nums rounded border px-1.5 py-1 text-sm ${isEdited ? 'border-amber-400 bg-amber-50' : 'border-amber-300 bg-amber-50/60'} focus:outline focus:outline-2 focus:outline-emerald-600 focus:bg-white`} />
           : <div className="p-1 tabular-nums">{rupees(v)}</div>}
         {showPct && (pctEditable
-          ? <input value={pctVal.toFixed(1)} inputMode="decimal" onChange={e => setPct(lineKey, ch, e.target.value)}
+          ? <input value={pctShown} inputMode="decimal"
+              onFocus={() => { setFocusKey(pctKey); setBuffer(pctVal.toFixed(1)) }}
+              onBlur={() => setFocusKey(k => k === pctKey ? null : k)}
+              onChange={e => { const raw = e.target.value.replace(/[^0-9.]/g, ''); setBuffer(raw); setPct(lineKey, ch, raw) }}
               className="mt-0.5 w-24 text-right tabular-nums rounded border border-sky-300 bg-sky-50/60 px-1.5 py-0.5 text-[11px] focus:outline focus:outline-2 focus:outline-sky-600 focus:bg-white" />
           : <div className="mt-0.5 text-[10px] text-gray-400 tabular-nums">{pctVal.toFixed(1)}%</div>)}
       </td>

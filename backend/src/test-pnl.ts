@@ -5,11 +5,11 @@ import Organization from './models/Organization'
 import { PNL_LINES, PNL_SUBTOTALS, MIS_LINE_KEYS, bucketForRoles } from './services/pnlLines'
 
 // ── Task 2: taxonomy + role buckets ──────────────────────────────────────────
-test('PNL_LINES has the expected 21 line keys in tier order', () => {
+test('PNL_LINES has the expected 20 line keys in tier order', () => {
   const keys = PNL_LINES.map(l => l.key)
   expect(keys).toEqual([
     'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'electricity', 'inward_logistics',
-    'channel_margin', 'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
+    'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
     'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'consulting', 'office_expenses', 'testing_analysis', 'sga_others',
   ])
   // tiers are contiguous cm1 → cm2 → overhead
@@ -19,8 +19,8 @@ test('PNL_LINES has the expected 21 line keys in tier order', () => {
   expect(PNL_SUBTOTALS.map(s => s.key)).toEqual(['cm1', 'cm2', 'ebitda'])
 })
 
-test('manual lines are exactly the five no-source lines; by-product is the only credit', () => {
-  expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['by_product_sales', 'raw_wastage', 'channel_margin', 'perf_marketing', 'free_samples'])
+test('manual lines are exactly the four no-source lines; by-product is the only credit', () => {
+  expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['by_product_sales', 'raw_wastage', 'perf_marketing', 'free_samples'])
   expect(PNL_LINES.filter(l => l.credit).map(l => l.key)).toEqual(['by_product_sales'])
 })
 
@@ -102,17 +102,17 @@ describe('MisOverride', () => {
   test('sanitize drops unknown lines/channels/bad numbers; set then get round-trips + replaces', async () => {
     const { sanitizeOverrides, getOverrides, setOverrides } = await import('./services/misOverride')
     const clean = sanitizeOverrides({
-      channel_margin: { G1: 60000, G2: '30000', bad: -5 },   // -5 dropped
+      free_samples: { G1: 60000, G2: '30000', bad: -5 },     // -5 dropped
       not_a_line: { G1: 10 },                                 // dropped
       raw_wastage: { G1: 45000 },
     })
-    expect(clean).toEqual({ channel_margin: { G1: 60000, G2: 30000 }, raw_wastage: { G1: 45000 } })
+    expect(clean).toEqual({ free_samples: { G1: 60000, G2: 30000 }, raw_wastage: { G1: 45000 } })
 
     await setOverrides(orgId, '2026-08', clean, 'pm')
     expect(await getOverrides(orgId, '2026-08')).toEqual(clean)
 
-    await setOverrides(orgId, '2026-08', { channel_margin: { G1: 99999 } }, 'pm')  // replaces
-    expect(await getOverrides(orgId, '2026-08')).toEqual({ channel_margin: { G1: 99999 } })
+    await setOverrides(orgId, '2026-08', { free_samples: { G1: 99999 } }, 'pm')  // replaces
+    expect(await getOverrides(orgId, '2026-08')).toEqual({ free_samples: { G1: 99999 } })
   })
 })
 
@@ -202,10 +202,10 @@ describe('computePnlReport', () => {
     const before = await computePnlReport(orgId, '2026-08', null)
     const ebitdaBefore = line(before, 'ebitda').combined
 
-    await setOverrides(orgId, '2026-08', { channel_margin: { G1: 3000, G2: 1500 } }, 'pm')
+    await setOverrides(orgId, '2026-08', { free_samples: { G1: 3000, G2: 1500 } }, 'pm')
     const after = await computePnlReport(orgId, '2026-08', null)
-    expect(line(after, 'channel_margin').combined).toBe(4500)
-    // channel_margin is a CM2 cost → EBITDA drops by 4500
+    expect(line(after, 'free_samples').combined).toBe(4500)
+    // free_samples is a CM2 cost → EBITDA drops by 4500
     expect(line(after, 'ebitda').combined).toBe(ebitdaBefore - 4500)
   })
 
@@ -248,12 +248,12 @@ describe('computePnlReport', () => {
     expect(ok.body.lines.find((l: any) => l.key === 'ebitda').bps).toBe(0)  // compare disabled
 
     const put = await as(pm).put('/api/reports/pnl/overrides')
-      .send({ month: '2026-08', overrides: { channel_margin: { G1: 2000 }, junk: { G1: 1 } } })
+      .send({ month: '2026-08', overrides: { free_samples: { G1: 2000 }, junk: { G1: 1 } } })
     expect(put.status).toBe(200)
-    expect(put.body.overrides).toEqual({ channel_margin: { G1: 2000 } })   // junk stripped
+    expect(put.body.overrides).toEqual({ free_samples: { G1: 2000 } })   // junk stripped
 
     const after = await as(pm).get('/api/reports/pnl?month=2026-08')
-    expect(after.body.lines.find((l: any) => l.key === 'channel_margin').combined).toBe(2000)
+    expect(after.body.lines.find((l: any) => l.key === 'free_samples').combined).toBe(2000)
   })
 
   // ── cost-gap disclosure (parity with mis.ts) ─────────────────────────────────
