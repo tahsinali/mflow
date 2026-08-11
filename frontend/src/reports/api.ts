@@ -13,6 +13,10 @@ export interface PnlLineOut {
   pct: number                     // combined / combined revenue
   bps: number                     // (pct − comparePct) × 100
 }
+// Data-gap disclosure (mirrors backend mis.ts). costGapFlags = lines EXCLUDED from the waterfall for
+// missing price/cost; costWarnings = lines counted but with a zero-packing-cost gap.
+export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
+export interface CostWarning { channel: string; clientName: string; sku: string; units: number; reason: 'zero_packing' }
 export interface PnlReport {
   month: string; compareMonth: string | null
   channels: PnlChannel[]

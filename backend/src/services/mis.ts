@@ -1,13 +1,24 @@
-// Shared costing helpers for the detailed MIS report (services/pnl.ts): raw-material ₹ back-calculated
-// from milling yield (grossUp), and packing ₹ from a SKU's MaterialBom. The former contribution-margin
-// MIS engine that also lived here — computeMis / computeMisReport and its Mis*/*Flag interfaces — was
-// retired when the detailed common-size report became the MIS; these helpers are all that survive.
+// Shared helpers + data-gap types for the detailed MIS report (services/pnl.ts): raw-material ₹
+// back-calculated from milling yield (grossUp), packing ₹ from a SKU's MaterialBom, and the CostGapFlag/
+// CostWarning taxonomy that pnl.ts uses to disclose excluded/incomplete lines. The former contribution-
+// margin MIS engine that also lived here (computeMis / computeMisReport, and its Mis* interfaces) was
+// retired when the detailed common-size report became the MIS.
 
 import ProductConfig from '../models/ProductConfig'
 import RawMaterial from '../models/RawMaterial'
 import GrainLot from '../models/GrainLot'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
+
+// Data-gap disclosure taxonomy (consumed by services/pnl.ts). A CostGapFlag EXCLUDES a dispatch line
+// from the waterfall (revenue AND cost) because price/raw-cost is missing and booking ₹0 would distort
+// margin:
+//   unpriced      — a TAGGED line shipped units at ₹0 price (revenue understated).
+//   uncosted      — weight shipped but no raw cost master found (COGS would silently book ₹0).
+//   zero_raw_cost — a cost master was found but priced ₹0 (a shipped good is never truly ₹0 raw).
+// A CostWarning keeps the line IN the waterfall but flags a zero packing cost (missing/unpriced BOM).
+export interface CostGapFlag { channel: string; clientName: string; sku: string; units: number; netRevenue: number; reason: 'unpriced' | 'uncosted' | 'zero_raw_cost' }
+export interface CostWarning { channel: string; clientName: string; sku: string; units: number; reason: 'zero_packing' }
 
 // grams→raw grain gross-up factor from yield: raw = flour × (1 + (1 - yieldPct))
 const grossUp = (yieldPct: number) => 1 + (1 - (yieldPct ?? 0.92))
