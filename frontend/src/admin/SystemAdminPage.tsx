@@ -74,12 +74,12 @@ export default function SystemAdminPage() {
   // Reimbursements: accounting mailbox for workflow notifications + configurable expense categories.
   const [accountingEmail, setAccountingEmail] = useState('')
   const [savingAccounting, setSavingAccounting] = useState(false)
-  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean }[]>([])
+  const [expenseCategories, setExpenseCategories] = useState<{ key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean; activity?: string }[]>([])
   const [newCategory, setNewCategory] = useState('')
   const [newCategoryMisLine, setNewCategoryMisLine] = useState('')   // required MIS-line pick before a category can be created
   const [savingCategories, setSavingCategories] = useState(false)
   // Bank statements: income categories mirror expense categories, minus usableFor/costType.
-  const [incomeCategories, setIncomeCategories] = useState<{ key: string; label: string; active: boolean; isTransfer?: boolean }[]>([])
+  const [incomeCategories, setIncomeCategories] = useState<{ key: string; label: string; active: boolean; isTransfer?: boolean; activity?: string }[]>([])
   const [newIncomeCategory, setNewIncomeCategory] = useState('')
   const [savingIncomeCategories, setSavingIncomeCategories] = useState(false)
 
@@ -105,7 +105,7 @@ export default function SystemAdminPage() {
     const cfg = await apiGet<{ millCheckIntervalMinutes: number }>('/mill-runs/config')
     setSavedInterval(cfg.millCheckIntervalMinutes)
     setIntervalMin(cfg.millCheckIntervalMinutes)
-    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; inboundPo?: { enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes?: number }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
+    const sc = await apiGet<Sched & { poNotifyEmails?: string[]; financeNotifyEmails?: string[]; payableAlertEmails?: string[]; accountingEmail?: string; expenseCategories?: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean; activity?: string }[]; incomeCategories?: { key: string; label: string; active: boolean; isTransfer?: boolean; activity?: string }[]; bankAccounts?: { label: string; active: boolean }[]; defaultReceivableTermsDays?: number; defaultPayableTermsDays?: number; inboundGrn?: { enabled: boolean; address: string; allowedSenders: string[]; xlsxSenders?: string[] }; inboundPo?: { enabled: boolean; address: string; allowedSenders: string[]; bufferMinutes?: number }; attendance?: Partial<Attendance> }>('/admin/scheduling-config')
     setSched(sc)
     setNotifyEmails(sc.poNotifyEmails ?? [])
     setFinanceEmails(sc.financeNotifyEmails ?? [])
@@ -142,7 +142,7 @@ export default function SystemAdminPage() {
     finally { setSavingAccounting(false) }
   }
 
-  const saveCategories = async (cats: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean }[]) => {
+  const saveCategories = async (cats: { key: string; label: string; active: boolean; usableFor?: string[]; costType?: string; misLine?: string; isTransfer?: boolean; activity?: string }[]) => {
     setSavingCategories(true)
     try { await apiPatch('/admin/scheduling-config', { expenseCategories: cats }); setExpenseCategories(cats) }
     catch { await load() }
@@ -156,7 +156,7 @@ export default function SystemAdminPage() {
     saveCategories([...expenseCategories, { key: '', label, active: true, misLine: newCategoryMisLine }])
   }
 
-  const saveIncomeCategories = async (cats: { key: string; label: string; active: boolean; isTransfer?: boolean }[]) => {
+  const saveIncomeCategories = async (cats: { key: string; label: string; active: boolean; isTransfer?: boolean; activity?: string }[]) => {
     setSavingIncomeCategories(true)
     try { await apiPatch('/admin/scheduling-config', { incomeCategories: cats }); setIncomeCategories(cats) }
     catch { await load() }
@@ -554,6 +554,13 @@ export default function SystemAdminPage() {
                       <option value="" disabled>— choose MIS line —</option>
                       {MIS_LINE_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
                     </select>
+                    <select value={c.activity ?? 'operating'} onChange={e => patch({ activity: e.target.value })} disabled={savingCategories}
+                      title="Cash Flow Statement section this category feeds"
+                      className="text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
+                      <option value="operating">Operating</option>
+                      <option value="investing">Investing</option>
+                      <option value="financing">Financing</option>
+                    </select>
                   </div>
                 </div>
               )
@@ -602,6 +609,13 @@ export default function SystemAdminPage() {
                       onChange={e => patch({ isTransfer: e.target.checked })} />
                     Transfer
                   </label>
+                  <select value={c.activity ?? 'operating'} onChange={e => patch({ activity: e.target.value })} disabled={savingIncomeCategories}
+                    title="Cash Flow Statement section this category feeds"
+                    className="text-xs border border-gray-200 rounded px-1.5 py-0.5 bg-white text-gray-600">
+                    <option value="operating">Operating</option>
+                    <option value="investing">Investing</option>
+                    <option value="financing">Financing</option>
+                  </select>
                 </div>
               </div>
             )
