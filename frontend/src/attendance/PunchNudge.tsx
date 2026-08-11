@@ -52,7 +52,13 @@ export default function PunchNudge() {
   // console to explain it. Only an explicit `false` — the org really has attendance switched off —
   // suppresses it; anything unexpected fails VISIBLE.
   if (data.enabled === false) return null
-  if (done === null && (data.state === 'in' || data.todayPunches.length > 0)) return null
+
+  // A session left open long enough to be a forgotten punch-out does NOT count as "already in".
+  // Without this, one missed punch-out silently switches the reminder off for that worker for
+  // good — so the person most likely to forget is the one who stops being reminded. The server
+  // decides staleness (it has the worker's hours and a trustworthy clock); this only reads it.
+  const stale = data.staleOpenSession
+  if (done === null && !stale && (data.state === 'in' || data.todayPunches.length > 0)) return null
 
   async function doPunch() {
     if (busy) return
@@ -96,7 +102,15 @@ export default function PunchNudge() {
     <div className="border-b border-amber-200 bg-amber-50 px-3 py-2">
       <div className="flex items-center gap-2">
         <Fingerprint className="h-4 w-4 shrink-0 text-amber-700" />
-        <p className="text-sm font-medium text-amber-900">You haven't punched in today.</p>
+        {/* Say which situation this is. Someone still showing as punched in from a previous shift
+            needs to know why they're being asked again, or the app looks broken to them. Punching
+            in is still the right action: pairSessions keeps the old session open and flagged for a
+            supervisor to close, and starts a clean one for today. */}
+        <p className="text-sm font-medium text-amber-900">
+          {stale && data.openSince
+            ? `You're still punched in from ${new Date(data.openSince).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}. Punch in again to start today.`
+            : "You haven't punched in today."}
+        </p>
         <button
           onClick={doPunch}
           disabled={busy}

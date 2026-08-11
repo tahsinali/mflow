@@ -186,6 +186,30 @@ async function otBaselineMinutes(
   return wage?.dailyHoursExplicit ? wage.dailyHours * 60 : scheduledMinutes(s)
 }
 
+/**
+ * How long an open punch-in has to run before we treat it as FORGOTTEN rather than ongoing.
+ *
+ * This exists because a worker who never punches out reads as `state: 'in'` forever, which
+ * silently switches off their punch-in nudge — so the person most likely to forget is exactly the
+ * person who stops being reminded.
+ *
+ * Deliberately an ELAPSED DURATION, never a wall-clock cutoff (Shobhit, 2026-08-12): overtime
+ * routinely runs past midnight, and any "stale after 23:00" style rule would tell someone who
+ * clocked on at 20:00 that they hadn't punched in — while they were standing at the machine.
+ *
+ * The threshold is the worker's own stipulated day PLUS a full org shift. To still be genuinely
+ * working at that point they would have had to complete their entire day and another whole shift
+ * on top; past that, "forgot to punch out" is overwhelmingly the likelier explanation. Derived
+ * from existing config rather than a magic number, and it scales with the worker: 21h for someone
+ * on a 12-hour day, 17h on an 8-hour one.
+ */
+export async function openSessionStaleAfterMs(
+  orgId: string, userId: string, date: string, s: AttendanceSettings,
+): Promise<number> {
+  const stipulated = await otBaselineMinutes(orgId, userId, date, s)
+  return (stipulated + scheduledMinutes(s)) * 60_000
+}
+
 // Recompute one worker-day from its punches and upsert the AttendanceDay. Overwrites every
 // derived field; never touches `resolution` or `history`.
 //

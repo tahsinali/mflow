@@ -120,6 +120,72 @@ describe('overtime triggers on the worker’s own stipulated hours', () => {
   })
 })
 
+describe('a forgotten punch-out goes stale, overnight overtime does not', () => {
+  // The threshold is the worker's stipulated day + a full org shift (9h here), as an ELAPSED
+  // duration — never a wall-clock cutoff, because overtime routinely runs past midnight.
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3600 * 1000)
+
+  async function todayFor(uid: string) {
+    const res = await as({ uid, roles: ['packer'], orgId: ORG }).get('/api/attendance/me/today')
+    expect(res.status).toBe(200)
+    return res.body
+  }
+
+  it('a 12-hour worker still on shift past midnight is NOT stale', async () => {
+    const u = await makeUser(ORG)
+    const uid = u.get('firebaseUid')
+    await wageFor(uid, new Date().toISOString().slice(0, 7), { dailyHours: 12 })
+    // Clocked on 14 hours ago: past their 12-hour day and certainly past midnight, but well under
+    // the 21h threshold. This is the case a "stale after 23:00" rule would have got wrong.
+    await AttendancePunch.create({
+      orgId: ORG, userId: uid, type: 'in', at: hoursAgo(14), verdict: 'inside', createdBy: uid,
+    })
+    const body = await todayFor(uid)
+    expect(body.state).toBe('in')
+    expect(body.staleOpenSession).toBe(false)
+  })
+
+  it('…and IS stale once past their day plus a full shift', async () => {
+    const u = await makeUser(ORG)
+    const uid = u.get('firebaseUid')
+    await wageFor(uid, new Date().toISOString().slice(0, 7), { dailyHours: 12 })
+    await AttendancePunch.create({
+      orgId: ORG, userId: uid, type: 'in', at: hoursAgo(22), verdict: 'inside', createdBy: uid,
+    })
+    const body = await todayFor(uid)
+    expect(body.staleOpenSession).toBe(true)
+    expect(body.openSince).toBeTruthy()
+  })
+
+  it('the threshold scales with the worker — 8h staleness comes sooner than 12h', async () => {
+    const month = new Date().toISOString().slice(0, 7)
+    const short = await makeUser(ORG); const shortUid = short.get('firebaseUid')
+    const long = await makeUser(ORG); const longUid = long.get('firebaseUid')
+    await wageFor(shortUid, month, { dailyHours: 8 })    // stale after 8 + 9 = 17h
+    await wageFor(longUid, month, { dailyHours: 12 })    // stale after 12 + 9 = 21h
+    for (const uid of [shortUid, longUid]) {
+      await AttendancePunch.create({
+        orgId: ORG, userId: uid, type: 'in', at: hoursAgo(18), verdict: 'inside', createdBy: uid,
+      })
+    }
+    expect((await todayFor(shortUid)).staleOpenSession).toBe(true)
+    expect((await todayFor(longUid)).staleOpenSession).toBe(false)
+  })
+
+  it('a closed session is never stale', async () => {
+    const u = await makeUser(ORG)
+    const uid = u.get('firebaseUid')
+    await AttendancePunch.create([
+      { orgId: ORG, userId: uid, type: 'in', at: hoursAgo(30), verdict: 'inside', createdBy: uid },
+      { orgId: ORG, userId: uid, type: 'out', at: hoursAgo(22), verdict: 'inside', createdBy: uid },
+    ])
+    const body = await todayFor(uid)
+    expect(body.state).toBe('out')
+    expect(body.staleOpenSession).toBe(false)
+    expect(body.openSince).toBeNull()
+  })
+})
+
 describe('GET /api/payroll/me/wage', () => {
   const floor = (orgId: string, uid: string) => as({ uid, roles: ['packer'], orgId })
 

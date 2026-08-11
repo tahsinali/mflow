@@ -3,7 +3,7 @@ import AttendancePunch from '../models/AttendancePunch'
 import AttendanceDay from '../models/AttendanceDay'
 import User from '../models/User'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { attendanceSettings, classifyLocation, punchDecision, localDateKey, recomputeAround, recomputeDay } from '../services/attendance'
+import { attendanceSettings, classifyLocation, punchDecision, localDateKey, recomputeAround, recomputeDay, openSessionStaleAfterMs } from '../services/attendance'
 import { materializeQueueWindow, orgToday, shiftDate, QUEUE_LOOKBACK_DAYS } from '../services/attendanceCalendar'
 import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
 
@@ -147,8 +147,21 @@ router.get('/me/today', requireAuth, async (_req, res) => {
     const recent = await AttendancePunch.find({ orgId, userId: uid, rejected: { $ne: true }, at: { $gte: from } })
       .sort({ at: 1 }).lean() as any[]
     const day = await AttendanceDay.findOne({ orgId, userId: uid, date: today }).lean() as any
+
+    // A punch-in nobody ever closed. Computed server-side because it needs the worker's stipulated
+    // hours AND a trustworthy clock — a phone's is neither (see AttendancePunch). Surfaced so the
+    // nudge can still fire: without it, forgetting to punch out silently disables the reminder for
+    // that person from then on.
+    let staleOpenSession = false
+    if (last?.type === 'in') {
+      const staleAfterMs = await openSessionStaleAfterMs(orgId, uid, today, s)
+      staleOpenSession = Date.now() - new Date(last.at).getTime() > staleAfterMs
+    }
+
     res.json({
       state: last?.type === 'in' ? 'in' : 'out',
+      staleOpenSession,
+      openSince: last?.type === 'in' ? new Date(last.at).toISOString() : null,
       lastPunch: last ? serializePunch(last) : null,
       today,
       todayPunches: recent.filter(p => localDateKey(p.at, s.timezone) === today).map(serializePunch),

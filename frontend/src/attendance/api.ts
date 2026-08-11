@@ -20,6 +20,10 @@ export interface TodayState {
   today: string
   todayPunches: Punch[]
   workedMinutes: number
+  // An open punch-in old enough to be a forgotten punch-out rather than an ongoing shift.
+  // Server-computed against the worker's own stipulated hours — see openSessionStaleAfterMs.
+  staleOpenSession: boolean
+  openSince: string | null
   // Whether the org runs attendance at all — distinct from `fence.configured`, which only says a
   // geofence centre is set. The punch-in nudge uses this to stay away entirely in an org that
   // hasn't switched attendance on.
