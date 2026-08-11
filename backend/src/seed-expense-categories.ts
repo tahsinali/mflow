@@ -6,21 +6,31 @@ import Organization from './models/Organization'
 // to overwrite an existing chart unless --force is passed. Scope: a single org (arg 1, default the
 // live Bangalore org). Run: npx ts-node src/seed-expense-categories.ts [orgSlug] [--force]
 
-const CHART = [
+// `activity` = cash-flow statement section (services/cashFlowStatement.ts), orthogonal to costType.
+// US-GAAP classification: opex + taxes paid + INTEREST PAID → operating; capex → investing;
+// loan principal repayment + owner drawings → financing. (Interest paid is Operating under US GAAP —
+// only IFRS permits Financing.) The `excluded` costType on the finance/capex lines keeps them out of
+// the accrual EBITDA MIS; `activity` is what routes them in the cash report.
+export const CHART = [
   // Reimbursement categories (the pre-existing five; fuel/travel/misc also usable as direct expenses).
-  { key: 'travel',   label: 'Travel',   active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead' },
-  { key: 'fuel',     label: 'Fuel',     active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead' },
-  { key: 'supplies', label: 'Supplies', active: true, usableFor: ['reimbursement'],            costType: 'overhead' },
-  { key: 'food',     label: 'Food',     active: true, usableFor: ['reimbursement'],            costType: 'overhead' },
+  { key: 'travel',   label: 'Travel',   active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead', activity: 'operating' },
+  { key: 'fuel',     label: 'Fuel',     active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead', activity: 'operating' },
+  { key: 'supplies', label: 'Supplies', active: true, usableFor: ['reimbursement'],            costType: 'overhead', activity: 'operating' },
+  { key: 'food',     label: 'Food',     active: true, usableFor: ['reimbursement'],            costType: 'overhead', activity: 'operating' },
   // Operating-expense (opex) starter set.
-  { key: 'rent',                label: 'Rent',                  active: true, usableFor: ['expense'], costType: 'overhead' },
-  { key: 'salaries',            label: 'Salaries',              active: true, usableFor: ['expense'], costType: 'overhead' },
-  { key: 'utilities',           label: 'Utilities',             active: true, usableFor: ['expense'], costType: 'overhead' },
-  { key: 'freight',             label: 'Freight',               active: true, usableFor: ['expense'], costType: 'direct'   },
-  { key: 'bank_charges',        label: 'Bank charges',          active: true, usableFor: ['expense'], costType: 'overhead' },
-  { key: 'repairs_maintenance', label: 'Repairs & maintenance', active: true, usableFor: ['expense'], costType: 'overhead' },
-  { key: 'gst_taxes',           label: 'GST / Taxes',           active: true, usableFor: ['expense'], costType: 'excluded' },
-  { key: 'misc',                label: 'Misc',                  active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead' },
+  { key: 'rent',                label: 'Rent',                  active: true, usableFor: ['expense'], costType: 'overhead', activity: 'operating' },
+  { key: 'salaries',            label: 'Salaries',              active: true, usableFor: ['expense'], costType: 'overhead', activity: 'operating' },
+  { key: 'utilities',           label: 'Utilities',             active: true, usableFor: ['expense'], costType: 'overhead', activity: 'operating' },
+  { key: 'freight',             label: 'Freight',               active: true, usableFor: ['expense'], costType: 'direct',   activity: 'operating' },
+  { key: 'bank_charges',        label: 'Bank charges',          active: true, usableFor: ['expense'], costType: 'overhead', activity: 'operating' },
+  { key: 'repairs_maintenance', label: 'Repairs & maintenance', active: true, usableFor: ['expense'], costType: 'overhead', activity: 'operating' },
+  { key: 'gst_taxes',           label: 'GST / Taxes',           active: true, usableFor: ['expense'], costType: 'excluded', activity: 'operating' },
+  { key: 'misc',                label: 'Misc',                  active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead', activity: 'operating' },
+  // Cash-flow-only categories (below-EBITDA, so costType 'excluded'): investing + financing outflows.
+  { key: 'capex',          label: 'Capex',          active: true, usableFor: ['expense'], costType: 'excluded', activity: 'investing' },
+  { key: 'loan_repayment', label: 'Loan repayment', active: true, usableFor: ['expense'], costType: 'excluded', activity: 'financing' },
+  { key: 'interest_paid',  label: 'Interest paid',  active: true, usableFor: ['expense'], costType: 'excluded', activity: 'operating' },
+  { key: 'owner_drawings', label: 'Owner drawings', active: true, usableFor: ['expense'], costType: 'excluded', activity: 'financing' },
 ]
 
 async function run() {
@@ -39,4 +49,5 @@ async function run() {
   process.exit(0)
 }
 
-run()
+// Only run as a CLI (ts-node src/seed-expense-categories.ts …); importing for CHART is side-effect-free.
+if (require.main === module) run()
