@@ -10,6 +10,8 @@ const monthLabel = (m: string) => { const [y, mo] = m.split('-').map(Number); re
 type Mode = 'actuals' | 'whatif'
 type Edits = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹  ('__revenue__' = revenue row)
 const REV = '__revenue__'
+// A saved What-if snapshot: the headline figures at save time + the edits/channels so it can be reloaded.
+type Scenario = { id: string; name: string; rev: number; cm1: number; cm2: number; ebitda: number; edits: Edits; added: { key: string; name: string }[] }
 
 export default function ProfitLossPage() {
   const [month, setMonth] = useState(thisMonth())
@@ -27,6 +29,7 @@ export default function ProfitLossPage() {
   // since only one input can hold focus at a time. `focusKey` = `${lineKey}|${ch}|${kind}`.
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [buffer, setBuffer] = useState('')
+  const [scenarios, setScenarios] = useState<Scenario[]>([])
 
   const load = useCallback(async () => {
     try {
@@ -121,6 +124,16 @@ export default function ProfitLossPage() {
   }
   const removeChannel = (key: string) =>
     setAddedChannels(prev => prev.filter(c => c.key !== key))
+
+  // ── what-if scenario snapshots (compare) ──────────────────────────────────────
+  const saveScenario = () => setScenarios(prev => [...prev, {
+    id: `sc_${Date.now()}`, name: `Scenario ${prev.length + 1}`,
+    rev: combinedRev(), cm1: subCombined('cm1'), cm2: subCombined('cm2'), ebitda: subCombined('ebitda'),
+    edits: JSON.parse(JSON.stringify(edits)), added: addedChannels.map(c => ({ ...c })),
+  }])
+  const restoreScenario = (s: Scenario) => { setMode('whatif'); setAddedChannels(s.added.map(c => ({ ...c }))); setEdits(JSON.parse(JSON.stringify(s.edits))) }
+  const removeScenario = (id: string) => setScenarios(prev => prev.filter(s => s.id !== id))
+  const renameScenario = (id: string, name: string) => setScenarios(prev => prev.map(s => s.id === id ? { ...s, name } : s))
 
   const save = async () => {
     if (!report) return
@@ -230,7 +243,10 @@ export default function ProfitLossPage() {
               <button onClick={save} disabled={!dirty || saving} className="text-sm bg-emerald-700 text-white rounded px-3 py-1 disabled:opacity-40">{savedFlash ? 'Saved ✓' : 'Save figures'}</button>
             </>
           ) : (
-            <button onClick={() => { setEdits({}); setAddedChannels([]) }} disabled={!dirty && !addedChannels.length} className="text-sm border rounded px-3 py-1 disabled:opacity-40">Discard scenario</button>
+            <>
+              <button onClick={saveScenario} className="text-sm border border-emerald-600 text-emerald-700 rounded px-3 py-1">📌 Save scenario</button>
+              <button onClick={() => { setEdits({}); setAddedChannels([]) }} disabled={!dirty && !addedChannels.length} className="text-sm border rounded px-3 py-1 disabled:opacity-40">Discard scenario</button>
+            </>
           )}
         </div>
       </div>
@@ -247,6 +263,69 @@ export default function ProfitLossPage() {
           </span>
         </div>
       )}
+
+      {scenarios.length > 0 && report && (() => {
+        const base = {
+          rev: report.revenue.combined,
+          cm1: report.lines.find(l => l.key === 'cm1')?.combined ?? 0,
+          cm2: report.lines.find(l => l.key === 'cm2')?.combined ?? 0,
+          ebitda: report.lines.find(l => l.key === 'ebitda')?.combined ?? 0,
+        }
+        const cols = [
+          { id: 'actual', name: 'Actual', ...base, scenario: null as Scenario | null },
+          ...scenarios.map(s => ({ id: s.id, name: s.name, rev: s.rev, cm1: s.cm1, cm2: s.cm2, ebitda: s.ebitda, scenario: s as Scenario | null })),
+        ]
+        const pctOf = (v: number, r: number) => (r > 0 ? (v / r) * 100 : 0)
+        const metrics = [{ key: 'cm1' as const, label: 'CM1' }, { key: 'cm2' as const, label: 'CM2' }, { key: 'ebitda' as const, label: 'EBITDA' }]
+        const basePct = { cm1: pctOf(base.cm1, base.rev), cm2: pctOf(base.cm2, base.rev), ebitda: pctOf(base.ebitda, base.rev) }
+        return (
+          <div className="mb-4 rounded-lg border border-gray-200 overflow-x-auto">
+            <div className="px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-gray-500 bg-gray-50">◆ Scenario comparison — saved What-if snapshots vs Actual</div>
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-gray-500 text-[11px] uppercase align-bottom">
+                  <th className="text-left p-2">Metric</th>
+                  {cols.map(c => (
+                    <th key={c.id} className="text-right p-2">
+                      {!c.scenario
+                        ? <span className="font-semibold text-gray-700">Actual</span>
+                        : <div className="flex flex-col items-end gap-1">
+                            <input value={c.name} onChange={e => renameScenario(c.id, e.target.value)} className="w-28 text-right border rounded px-1 py-0.5 text-xs normal-case" />
+                            <div className="flex gap-1">
+                              <button onClick={() => restoreScenario(c.scenario!)} className="text-[10px] text-emerald-700 border border-emerald-300 rounded px-1.5 py-0.5 normal-case">Restore</button>
+                              <button onClick={() => removeScenario(c.id)} className="text-[10px] text-gray-400 hover:text-rose-600 border rounded px-1.5 py-0.5">✕</button>
+                            </div>
+                          </div>}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-t">
+                  <td className="p-2 text-gray-500">Revenue</td>
+                  {cols.map(c => <td key={c.id} className="text-right p-2 tabular-nums">{rupees(c.rev)}</td>)}
+                </tr>
+                {metrics.map(m => (
+                  <tr key={m.key} className="border-t">
+                    <td className="p-2 text-gray-500">{m.label}</td>
+                    {cols.map(c => {
+                      const val = c[m.key]
+                      const pct = pctOf(val, c.rev)
+                      const dBps = Math.round((pct - basePct[m.key]) * 100)
+                      return (
+                        <td key={c.id} className="text-right p-2 tabular-nums">
+                          <div className={m.key === 'ebitda' ? 'font-semibold text-gray-900' : 'text-gray-800'}>{rupees(val)}</div>
+                          <div className="text-[11px] text-gray-500">{pct.toFixed(1)}%{c.scenario && dBps !== 0 && <span className={dBps > 0 ? 'text-emerald-600' : 'text-rose-600'}> {dBps > 0 ? '+' : ''}{dBps}bps</span>}</div>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      })()}
 
       {report?.labourSource === 'estimate' && (
         <div className="mb-3 rounded border border-gray-200 bg-gray-50 p-2.5 text-xs text-gray-600">
