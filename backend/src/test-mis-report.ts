@@ -272,3 +272,27 @@ test('uncosted milled line (no RawMaterial/GrainLot/ProductConfig for its grain)
   expect(flag!.units).toBe(30)
   expect(flag!.netRevenue).toBe(30 * 70)
 })
+
+test('job-less dispatch line (jobId:null) is costed via the SKU mapping variety, not flagged uncosted', async () => {
+  // A GRN-reconciled / forgotten-dispatch-backfilled challan line carries NO jobId. Its variety is
+  // knowable from the confirmed SKU mapping (grainVariety), so it must cost off cfg.rawMaterialId
+  // rather than silently booking ₹0 / getting flagged 'uncosted' just because there is no job.
+  const sku = 'JOBLESS-5KG'
+  const rm = await RawMaterial.create({ orgId, varietyKey: 'sharbati2', name: 'sharbati2', unitCost: 40, createdBy: 'u' })
+  await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 1000, lotId: 'GL-JL', receivedBy: 'u' })
+  await ProductConfig.create({ orgId, productKey: 'sharbati2', rawMaterialId: rm._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
+  await ClientSkuMapping.create({ orgId, clientGstin: 'G5', clientSku: sku, productLabel: sku, nlc: 80, gstRate: 0.05, status: 'confirmed', grainVariety: 'sharbati2' })
+  // Job-less line: written through the raw collection exactly like grnDispatchRecognition does, because
+  // ChallanLine.jobId is `required` on the Mongoose schema (validation would reject jobId:null).
+  await Challan.collection.insertOne({
+    orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G5', clientName: 'BackfillCo', createdBy: 'u',
+    lines: [{ jobId: null, clientSku: sku, dispatchedUnits: 100, dispatchedWeightKg: 500 }],
+  } as any)
+
+  const rep = await computeMisReport(orgId, '2026-08')
+  expect(rep.costGapFlags?.find(f => f.sku === sku)).toBeUndefined()
+  const g5 = rep.channels.find(c => c.channel === 'G5')!
+  expect(g5).toBeTruthy()
+  expect(g5.netRevenue).toBe(100 * 80)     // priced from the mapping nlc
+  expect(g5.rawMaterial).toBe(500 * 40)    // 500kg × ₹40, yield 1.0 → costed, not ₹0
+})
