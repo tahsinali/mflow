@@ -33,7 +33,12 @@ export default function PunchNudge() {
   const [error, setError] = useState('')
 
   const load = useCallback(async () => {
-    try { setData(await fetchToday()) } catch { /* a failed probe must never break the shell */ }
+    // A failed probe must never break the app shell — a worker has to be able to reach their task
+    // list even if attendance is down. But it must not fail INVISIBLY either: without this warning,
+    // "the API errored" and "you have already punched" look identical from the outside, and the
+    // nudge simply never appears with nothing to diagnose. Warn, then stay silent on screen.
+    try { setData(await fetchToday()) }
+    catch (e) { console.warn('[PunchNudge] could not load punch state; nudge suppressed', e) }
   }, [])
 
   useEffect(() => { if (isFloor) void load() }, [isFloor, load])
@@ -41,7 +46,12 @@ export default function PunchNudge() {
   if (!isFloor || dismissed || !data) return null
   // Nothing to nudge about: attendance is off for the org, or they're already in, or they have
   // punched today at all (someone who punched in and out has finished — leave them alone).
-  if (!data.enabled) return null
+  //
+  // `=== false`, NOT `!data.enabled`. A backend that predates this field returns undefined, and the
+  // falsy test would silently hide the nudge for the whole org with nothing on screen or in the
+  // console to explain it. Only an explicit `false` — the org really has attendance switched off —
+  // suppresses it; anything unexpected fails VISIBLE.
+  if (data.enabled === false) return null
   if (done === null && (data.state === 'in' || data.todayPunches.length > 0)) return null
 
   async function doPunch() {
