@@ -1,6 +1,7 @@
 import AttendancePunch from '../models/AttendancePunch'
 import AttendanceDay from '../models/AttendanceDay'
 import Organization from '../models/Organization'
+import { wageForWorkerMonth } from './wages'
 
 // Geo-fenced attendance: the geometry, the local-time arithmetic, and the derivation of a day
 // from its raw punches. Everything here is server-side on purpose — see AttendancePunch for why
@@ -161,6 +162,30 @@ function scheduledMinutes(s: AttendanceSettings): number {
   return span > 0 ? span : span + 1440   // shift wrapping past midnight
 }
 
+/**
+ * How long this worker works before a minute counts as overtime.
+ *
+ * The rule (Shobhit, 2026-08-11): the monthly wage covers the worker's STIPULATED hours, and
+ * overtime starts after those. So the baseline is the worker's own `dailyHours`, not the org's
+ * shift window — the window is when the mill is open, which is a different question from how long
+ * any one person is paid to be there.
+ *
+ * Before this, the baseline was the org window for everybody while the OT *rate* was per-worker,
+ * which meant a 12-hour worker booked 3 hours of "overtime" every single day: ~90 h/month of
+ * approvals for hours that were simply their shift.
+ *
+ * The fallback is the ORG WINDOW, never a hardcoded 8. A row that never had `dailyHours` set is a
+ * row nobody has made a decision about, and defaulting it to 8 would hand those workers an hour of
+ * daily overtime as a side effect of a schema default. `dailyHoursExplicit` is what tells the two
+ * apart — see services/wages.ts.
+ */
+async function otBaselineMinutes(
+  orgId: string, userId: string, date: string, s: AttendanceSettings,
+): Promise<number> {
+  const wage = await wageForWorkerMonth(orgId, userId, date.slice(0, 7))
+  return wage?.dailyHoursExplicit ? wage.dailyHours * 60 : scheduledMinutes(s)
+}
+
 // Recompute one worker-day from its punches and upsert the AttendanceDay. Overwrites every
 // derived field; never touches `resolution` or `history`.
 //
@@ -219,8 +244,9 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   }
 
   // Overtime only counts past the threshold, so punching out seven minutes late does not create
-  // an approval task for two people.
-  const overBy = workedMinutes - scheduledMinutes(s)
+  // an approval task for two people. The baseline is the worker's own stipulated day — see
+  // otBaselineMinutes.
+  const overBy = workedMinutes - await otBaselineMinutes(orgId, userId, date, s)
   const otMinutes = overBy > s.otThresholdMinutes ? overBy : 0
 
   const existing = await AttendanceDay.findOne({ orgId, userId, date }).lean() as any

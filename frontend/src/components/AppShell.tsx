@@ -4,6 +4,7 @@ import { Menu } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import NavDrawer from './NavDrawer'
 import Logo from './Logo'
+import PunchNudge from '../attendance/PunchNudge'
 
 // Layout wrapper for every protected page: sticky top bar + role-filtered drawer
 // + page content via <Outlet/>. Wraps the protected routes as a layout route, so
@@ -32,6 +33,11 @@ export default function AppShell() {
       </header>
 
       <NavDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+
+      {/* Below the sticky header so it never covers the menu button, above the page so it is the
+          first thing read. Renders nothing — and makes no API call at all — for anyone who isn't
+          a floor worker, so the rest of the org never pays for it. */}
+      <PunchNudge />
 
       <Outlet />
     </div>

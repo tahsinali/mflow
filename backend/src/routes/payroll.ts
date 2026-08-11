@@ -4,7 +4,7 @@ import PayrollMonth from '../models/PayrollMonth'
 import WorkerAdvance from '../models/WorkerAdvance'
 import User from '../models/User'
 import { requireAuth, hasRole, hasMoneyAccess } from '../middleware/auth'
-import { materializeMonth, enrolledWorkers, eachDate, orgToday } from '../services/attendanceCalendar'
+import { materializeMonth, enrolledWorkers, eachDate, orgToday, calendarSettings, weekdayOf, shiftDate } from '../services/attendanceCalendar'
 import { monthBounds, openItems, hasBlockers, computeMonth, outstandingByWorker, applyRecoveries, reverseRecoveries, employedInRange } from '../services/payroll'
 
 // Payroll: the ops-manager surface over the supervisor's daily work.
@@ -66,6 +66,153 @@ const cell = (d: any) => ({
   otStatus: otStatus(d),
   otApprovedMinutes: d.otDecision?.action === 'approved' ? (d.otDecision.minutes ?? 0) : 0,
   reviewState: d.reviewState,
+})
+
+// ── my wage (the worker's own view) ──────────────────────────────────────────
+
+// Floor roles only. This is the one surface here that shows a wage to the person who earns it
+// rather than to someone managing them, so it is gated on doing the work, not on seniority.
+// Managers are on the wage register for unrelated reasons and have Payout for the same numbers.
+const FLOOR_ROLES = ['miller', 'siever', 'packer', 'housekeeping']
+const canSeeOwnWage = (res: Response) => FLOOR_ROLES.some(r => hasRole(res, r))
+
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+// GET /api/payroll/me/wage — the caller's OWN pay: last 3 closed months, plus this month projected.
+//
+// SELF-ONLY BY CONSTRUCTION. There is no userId parameter anywhere in this handler — every read is
+// keyed on res.locals.uid. Adding a parameter here would turn a worker's payslip into a directory
+// of everyone's pay, so the absence of one is the access control.
+//
+// The projection reuses computeMonth rather than re-deriving. Two different numbers for the same
+// month — one on the worker's screen, one on the payout sheet — is the worst outcome available
+// here, so both come from the same function even though this caller wants one line of it.
+router.get('/me/wage', requireAuth, async (_req, res) => {
+  if (!canSeeOwnWage(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  const uid = res.locals.uid as string
+
+  try {
+    // The org's local month, not the server's — a payslip must not roll over at UTC midnight.
+    const today = await orgToday(orgId)
+    const month = today.slice(0, 7)
+
+    // History: the last 3 FROZEN months. Deliberately PayrollMonth and not a recompute — this is
+    // what was actually paid, under the policy in force at the time, and recomputing it today
+    // under a changed divisor would quietly rewrite the worker's own record of their pay.
+    const closedMonths = await PayrollMonth.find({ orgId, month: { $lt: month } })
+      .sort({ month: -1 }).limit(3).lean() as any[]
+    const history = closedMonths.flatMap(m => {
+      const line = (m.lines ?? []).find((l: any) => l.userId === uid)
+      if (!line) return []          // not employed that month, or no wage row — simply absent
+      return [{
+        month: m.month,
+        earned: line.earned ?? 0,
+        deduction: line.deduction ?? 0,
+        otPay: line.otPay ?? 0,
+        otMinutes: line.approvedOtMinutes ?? 0,
+        advanceRecovered: line.advanceRecovered ?? 0,
+        netPayable: line.netPayable ?? 0,
+        payableDays: line.payableDays ?? 0,
+        unauthorisedDays: line.unauthorisedDays ?? 0,
+        paidOn: m.closedAt ?? null,
+      }]
+    })
+
+    // If this month is already closed there is nothing to project — show the frozen figure and say so.
+    const closedThis = await PayrollMonth.findOne({ orgId, month }).lean() as any
+    if (closedThis) {
+      const line = (closedThis.lines ?? []).find((l: any) => l.userId === uid) ?? null
+      res.json({
+        month, status: 'closed', history,
+        current: line && {
+          monthlyWage: line.monthlyWage ?? 0,
+          earned: line.earned ?? 0,
+          deduction: line.deduction ?? 0,
+          approvedOtPay: line.otPay ?? 0,
+          approvedOtMinutes: line.approvedOtMinutes ?? 0,
+          pendingOtMinutes: 0, pendingOtPay: 0,
+          advanceOutstanding: line.advanceRecovered ?? 0,
+          projectedEarned: line.earned ?? 0,
+          projectedTakeHome: line.netPayable ?? 0,
+          payableDays: line.payableDays ?? 0,
+          unauthorisedDays: line.unauthorisedDays ?? 0,
+          remainingWorkingDays: 0,
+          partialMonth: line.partialMonth ?? false,
+        },
+      })
+      return
+    }
+
+    await materializeMonth(orgId, month, uid)
+    const [computation, outstanding, cal] = await Promise.all([
+      computeMonth(orgId, month),
+      outstandingByWorker(orgId),
+      calendarSettings(orgId),
+    ])
+    const line = computation.lines.find(l => l.userId === uid)
+    // No wage row on file: they are not enrolled, so there is nothing honest to show. Say that
+    // rather than rendering ₹0, which reads as "you earned nothing".
+    if (!line) { res.json({ month, status: 'open', history, current: null }); return }
+
+    const policy = computation.policy
+    const dailyRate = policy.absenceDivisor > 0 ? line.monthlyWage / policy.absenceDivisor : 0
+
+    // "Assume the remaining days are worked." For a full-month worker computeMonth already says
+    // exactly that — `earned` is the whole monthly wage and only RECORDED absences deduct — so
+    // there is nothing to extend. A partial month is the real case: `earned` there is
+    // dailyRate × payable-days-SO-FAR, which under-projects a mid-month joiner badly.
+    const { last } = monthBounds(month)
+    const remainingWorkingDays = eachDate(shiftDate(today, 1), last)
+      .filter(d => !cal.holidays.has(d) && !cal.weeklyOffDays.includes(weekdayOf(d)))
+      .length
+    const projectedEarned = line.partialMonth
+      // Capped at the full wage: a month with more working days than the divisor must not project
+      // more than a month's pay.
+      ? Math.min(line.monthlyWage, round2(dailyRate * (line.payableDays + remainingWorkingDays)))
+      : line.earned
+
+    // Overtime, split. Approved OT is inside the headline — it is signed off and will be paid.
+    // Pending OT is called out separately so the headline can never FALL after the worker reads
+    // it; unapproved hours are a maybe, and showing them as money would make a rejection feel
+    // like a deduction.
+    const { first } = monthBounds(month)
+    const days = await AttendanceDay.find({ orgId, userId: uid, date: { $gte: first, $lte: last } })
+      .select('otMinutes otDecision').lean() as any[]
+    const pendingOtMinutes = days.reduce(
+      (sum, d) => sum + ((d.otMinutes > 0 && !d.otDecision?.at) ? d.otMinutes : 0), 0)
+    const otHourlyRate = line.dailyHours > 0 ? dailyRate / line.dailyHours : 0
+    const pendingOtPay = round2((pendingOtMinutes / 60) * otHourlyRate * policy.otMultiplier)
+
+    // Take-home net of everything, including advance recovery (decided 2026-08-11). The honest
+    // caveat, surfaced on the page rather than buried: the recovery amount is typed in by
+    // management at close against the outstanding balance — it is not a rule, so there is nothing
+    // to project. This assumes FULL recovery, which under-projects when recovery is partial.
+    const advanceOutstanding = outstanding.get(uid) ?? 0
+
+    res.json({
+      month, status: 'open', history,
+      current: {
+        monthlyWage: line.monthlyWage,
+        earned: line.earned,
+        deduction: line.deduction,
+        approvedOtPay: line.otPay,
+        approvedOtMinutes: line.approvedOtMinutes,
+        pendingOtMinutes,
+        pendingOtPay,
+        advanceOutstanding,
+        projectedEarned,
+        projectedTakeHome: Math.round(projectedEarned - line.deduction + line.otPay - advanceOutstanding),
+        payableDays: line.payableDays,
+        unauthorisedDays: line.unauthorisedDays,
+        remainingWorkingDays,
+        partialMonth: line.partialMonth,
+      },
+    })
+  } catch (err) {
+    console.error('[payroll] my wage load failed', err)
+    res.status(500).json({ error: 'my_wage_load_failed' })
+  }
 })
 
 // GET /api/payroll/:month/grid — workers × days for the month.

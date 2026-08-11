@@ -47,7 +47,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'Inventory' | 'Quality' | 'Money' | 'Tools' | 'Setup'
+export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'HR-Ops' | 'Inventory' | 'Quality' | 'Money' | 'Tools' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -113,6 +113,11 @@ const ATTENDANCE_REVIEW: Role[] = ['attendance_manager']
 //           server-side — it destroys a closed month — but has no nav entry of its own.)
 const PAYROLL_HOURS: Role[] = ['attendance_manager']
 const PAYROLL_MONEY: Role[] = ['plant_manager', 'accountant']
+// The people whose pay this app computes: they punch, their hours are confirmed, they get paid.
+// Gates My Wage and the punch-in nudge. Mirrors FLOOR_ROLES in backend/src/routes/payroll.ts.
+// Deliberately NOT managers — they hold a wage row for unrelated reasons, they have Payout for the
+// same figures, and a manager nagged to punch teaches everyone to ignore the nudge.
+const FLOOR_ROLES: Role[] = ['miller', 'siever', 'packer', 'housekeeping']
 // Mirrors PLANNER_ROLES in backend/src/routes/plan.ts — who can set the daily milling targets.
 const PLANNER_ROLES: Role[] = ['plant_manager', 'ops_manager', 'supervisor']
 
@@ -158,15 +163,38 @@ export const NAV: NavSectionDef[] = [
     entries: [
       // One personal upkeep queue (recurring maintenance / hygiene / pest + incidents assigned to me),
       // sectioned by type inside. A worker sees only the items assigned to them.
+      // Attendance used to live here; it moved wholesale to HR-Ops below.
+      { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
+      { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
+      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
+    ],
+  },
+  {
+    // One home for attendance and pay, replacing the old split between My Warehouse (punch,
+    // confirm, review) and Money (month grid, overtime, payout, advances, wages). Entries MOVED
+    // rather than being duplicated: a link that lives in two sections is a link whose home nobody
+    // can remember. Gating is unchanged — this is a reorganisation, not a permissions change.
+    //
+    // Role-adaptive by construction: a packer sees two entries here, a plant manager sees seven.
+    // Ordered worker-first, then the daily attendance work, then the monthly money.
+    section: 'HR-Ops',
+    entries: [
       // First in the section: the one thing every worker does twice a day, every day.
       { label: 'Punch In/Out', path: '/attendance', icon: Fingerprint, roles: ALL_ROLES },
+      // The worker's own pay — history, this month projected, overtime. Self-only; floor roles
+      // only. Managers have Payout for the same numbers across everyone.
+      { label: 'My Wage', path: '/my-wage', icon: Wallet, roles: FLOOR_ROLES },
       // The daily pay-disposition queue: every day a worker didn't punch, answered the next day
       // while it's still fresh. Sits above Attendance Review because it's the one that runs daily.
       { label: 'Attendance to Confirm', path: '/attendance/queue', icon: CalendarClock, roles: ATTENDANCE_REVIEW },
       { label: 'Attendance Review', path: '/attendance/review', icon: UserCheck, roles: ATTENDANCE_REVIEW },
-      { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
-      { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
-      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
+      { label: 'Attendance Month', path: '/payroll/month', icon: Grid3x3, roles: PAYROLL_HOURS },
+      { label: 'Overtime', path: '/payroll/overtime', icon: Timer, roles: ATTENDANCE_REVIEW },
+      { label: 'Payout', path: '/payroll/payout', icon: Wallet, roles: PAYROLL_MONEY },
+      { label: 'Worker Advances', path: '/payroll/advances', icon: HandCoins, roles: PAYROLL_MONEY },
+      // Where management fixes or adjusts a wage — an HR action that happens to carry a number,
+      // which is why it sits here rather than with the books.
+      { label: 'Worker Wages', path: '/reports/wages', icon: Wallet, roles: PAYROLL_MONEY },
     ],
   },
   {
@@ -244,11 +272,8 @@ export const NAV: NavSectionDef[] = [
       { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
       { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant'] },
-      { label: 'Worker Wages', path: '/reports/wages', icon: Wallet, roles: ['plant_manager', 'accountant'] },
-      { label: 'Attendance Month', path: '/payroll/month', icon: Grid3x3, roles: PAYROLL_HOURS },
-      { label: 'Overtime', path: '/payroll/overtime', icon: Timer, roles: ATTENDANCE_REVIEW },
-      { label: 'Payout', path: '/payroll/payout', icon: Wallet, roles: PAYROLL_MONEY },
-      { label: 'Worker Advances', path: '/payroll/advances', icon: HandCoins, roles: PAYROLL_MONEY },
+      // Worker Wages, Attendance Month, Overtime, Payout and Worker Advances moved to HR-Ops.
+      // Income Statement is gone entirely — the P&L refactor folded it into MIS above.
     ],
   },
   {

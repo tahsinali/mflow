@@ -153,6 +153,10 @@ router.get('/me/today', requireAuth, async (_req, res) => {
       today,
       todayPunches: recent.filter(p => localDateKey(p.at, s.timezone) === today).map(serializePunch),
       workedMinutes: day?.workedMinutes ?? 0,
+      // Whether the org runs attendance at all. The punch-in nudge needs this so it can stay away
+      // in an org that hasn't switched attendance on; `fence.configured` is a different question —
+      // attendance can be enabled with no geofence set.
+      enabled: s.enabled,
       fence: { configured: typeof s.lat === 'number' && typeof s.lng === 'number', radiusM: s.radiusM },
     })
   } catch (err) {

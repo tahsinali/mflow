@@ -20,6 +20,10 @@ export interface TodayState {
   today: string
   todayPunches: Punch[]
   workedMinutes: number
+  // Whether the org runs attendance at all — distinct from `fence.configured`, which only says a
+  // geofence centre is set. The punch-in nudge uses this to stay away entirely in an org that
+  // hasn't switched attendance on.
+  enabled: boolean
   fence: { configured: boolean; radiusM: number }
 }
 

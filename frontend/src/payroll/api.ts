@@ -149,3 +149,49 @@ export const CELL_ABBR: Record<string, string> = {
   unauthorised_leave: 'UL',
   unset: '?',
 }
+
+// ── my wage (the worker's own view) ──────────────────────────────────────────
+
+export interface MyWageMonth {
+  month: string
+  earned: number
+  deduction: number
+  otPay: number
+  otMinutes: number
+  advanceRecovered: number
+  netPayable: number
+  payableDays: number
+  unauthorisedDays: number
+  paidOn: string | null
+}
+
+export interface MyWageCurrent {
+  monthlyWage: number
+  earned: number
+  deduction: number
+  approvedOtPay: number
+  approvedOtMinutes: number
+  pendingOtMinutes: number
+  pendingOtPay: number
+  advanceOutstanding: number
+  projectedEarned: number
+  projectedTakeHome: number
+  payableDays: number
+  unauthorisedDays: number
+  remainingWorkingDays: number
+  partialMonth: boolean
+}
+
+export interface MyWage {
+  month: string
+  status: 'open' | 'closed'
+  history: MyWageMonth[]
+  // null when the caller has no wage row on file — they are not enrolled, which is a different
+  // thing from earning nothing.
+  current: MyWageCurrent | null
+}
+
+export const fetchMyWage = () => apiGet<MyWage>('/payroll/me/wage')
+
+export const fmtMonth = (m: string) =>
+  new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })

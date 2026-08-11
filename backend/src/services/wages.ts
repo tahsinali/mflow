@@ -17,9 +17,30 @@ export interface ResolvedWage {
   userName: string
   monthlyWage: number
   dailyHours: number
+  // Whether `dailyHours` was actually stored on the row, as opposed to defaulted just below.
+  //
+  // PRICING an overtime hour needs a number whatever happens, so `dailyHours` is normalised to 8
+  // when absent. DECIDING when overtime starts needs to know the difference: 5 of the 27 prod rows
+  // predate the field, and reading their missing value as "8" would move them from the org's 9h
+  // trigger to an 8h one — quietly granting an hour of daily overtime to people nobody made a
+  // decision about. Consumers that set the OT threshold must fall back to the org shift window when
+  // this is false. See otBaselineMinutes in services/attendance.ts.
+  dailyHoursExplicit: boolean
   active: boolean
   effectiveMonth: string
 }
+
+/** Normalise a raw WorkerWage document. One copy, because `dailyHours` and `dailyHoursExplicit`
+ *  have to agree — two hand-rolled mappings is how the pair silently drifts apart. */
+const toResolved = (r: any): ResolvedWage => ({
+  userId: r.userId ?? '',
+  userName: r.userName || r.workerName || '',
+  monthlyWage: Number(r.monthlyWage) || 0,
+  dailyHours: Number(r.dailyHours) || 8,
+  dailyHoursExplicit: Number.isFinite(Number(r.dailyHours)) && Number(r.dailyHours) > 0,
+  active: r.active !== false,
+  effectiveMonth: r.effectiveMonth,
+})
 
 /** Every wage row in force for `month`, one per worker, INCLUDING rows not yet keyed to a user.
  *  Internal — callers pick the view they need via wageForMonth or sumWagePool below. */
@@ -36,14 +57,7 @@ async function effectiveRows(orgId: string, month: string): Promise<ResolvedWage
     // counted exactly once rather than dropped or double-counted.
     const key = r.userId || `name:${String(r.workerName ?? '').trim().toLowerCase()}`
     if (!key || key === 'name:' || latest.has(key)) continue   // first hit per worker is the latest
-    latest.set(key, {
-      userId: r.userId ?? '',
-      userName: r.userName || r.workerName || '',
-      monthlyWage: Number(r.monthlyWage) || 0,
-      dailyHours: Number(r.dailyHours) || 8,
-      active: r.active !== false,
-      effectiveMonth: r.effectiveMonth,
-    })
+    latest.set(key, toResolved(r))
   }
   return [...latest.values()]
 }
@@ -62,6 +76,25 @@ export async function wageForMonth(orgId: string, month: string): Promise<Map<st
     if (w.userId) latest.set(w.userId, w)
   }
   return latest
+}
+
+/** ONE worker's effective wage for `month`, or null if they have no row in force yet.
+ *
+ *  Same effective-dating rule as everything else in this file, scoped to a single person so the
+ *  punch path doesn't read the whole org's wage table. recomputeDay runs on every punch, and
+ *  recomputeAround calls it for up to three dates, so this is a hot path by the standards of
+ *  anything that touches WorkerWage.
+ *
+ *  Deliberately here rather than a findOne in the caller: the "latest row at or before M" rule has
+ *  already been got wrong once (see the MIS bug above) and it only stays right while it lives in
+ *  one file. */
+export async function wageForWorkerMonth(
+  orgId: string, userId: string, month: string,
+): Promise<ResolvedWage | null> {
+  if (!userId) return null
+  const r = await WorkerWage.findOne({ orgId, userId, effectiveMonth: { $lte: month } })
+    .sort({ effectiveMonth: -1, _id: -1 }).lean() as any
+  return r ? toResolved(r) : null
 }
 
 /** The month's labour pool for MIS — Σ of every ACTIVE wage row, the COST view.
