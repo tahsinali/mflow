@@ -26,11 +26,11 @@ export const CHART = [
   { key: 'repairs_maintenance', label: 'Repairs & maintenance', active: true, usableFor: ['expense'], costType: 'overhead', activity: 'operating' },
   { key: 'gst_taxes',           label: 'GST / Taxes',           active: true, usableFor: ['expense'], costType: 'excluded', activity: 'operating' },
   { key: 'misc',                label: 'Misc',                  active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead', activity: 'operating' },
-  // Cash-flow-only categories (below-EBITDA, so costType 'excluded'): investing + financing outflows.
-  { key: 'capex',          label: 'Capex',          active: true, usableFor: ['expense'], costType: 'excluded', activity: 'investing' },
-  { key: 'loan_repayment', label: 'Loan repayment', active: true, usableFor: ['expense'], costType: 'excluded', activity: 'financing' },
-  { key: 'interest_paid',  label: 'Interest paid',  active: true, usableFor: ['expense'], costType: 'excluded', activity: 'operating' },
-  { key: 'owner_drawings', label: 'Owner drawings', active: true, usableFor: ['expense'], costType: 'excluded', activity: 'financing' },
+  // Cash-flow-only categories (below-EBITDA, so costType + misLine 'excluded'): investing + financing.
+  { key: 'capex',          label: 'Capex',          active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'investing' },
+  { key: 'loan_repayment', label: 'Loan repayment', active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'financing' },
+  { key: 'interest_paid',  label: 'Interest paid',  active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'operating' },
+  { key: 'owner_drawings', label: 'Owner drawings', active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'financing' },
 ]
 
 async function run() {
