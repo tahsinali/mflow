@@ -1,7 +1,8 @@
-// computePnlReport — the detailed, common-size, per-channel P&L behind GET /reports/pnl.
+// computePnlReport — the detailed, common-size, per-channel MIS behind GET /reports/pnl.
 //
-// A 3-tier waterfall (COGS → Gross Profit → OpEx → Operating Profit → SG&A → EBITDA), itemized by
-// the P&L taxonomy (pnlLines.ts) and reported PER REVENUE CHANNEL with a Combined = row-sum column.
+// A 3-tier contribution-margin waterfall (CM1 → CM2 → EBITDA), itemized by the line taxonomy
+// (pnlLines.ts) and reported PER REVENUE CHANNEL with a Combined = row-sum column. By-product Sales
+// is a `credit` line — it adds to the subtotal instead of subtracting (see pnlLines.ts).
 //
 // Sourcing per line (see PnlLineDef.source):
 //   computed raw/packing — per channel, from that channel's dispatched challans (reuses mis.ts).
@@ -34,7 +35,7 @@ const r0 = (n: number) => Math.round(n)
 export interface PnlChannel { key: string; name: string }
 export interface PnlLineOut {
   key: string; label: string; tier: PnlTier | 'subtotal'; kind: 'line' | 'subtotal'
-  manual: boolean; cells: Record<string, number>; combined: number; pct: number; bps: number
+  manual: boolean; credit: boolean; cells: Record<string, number>; combined: number; pct: number; bps: number
 }
 export interface PnlReport {
   month: string; compareMonth: string | null
@@ -176,15 +177,17 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
 function combinedPercents(pb: PnlBase, overrides: Record<string, Record<string, number>>): Map<string, number> {
   const cellVal = (line: string, ch: string): number => overrides[line]?.[ch] ?? pb.base.get(line)?.get(ch) ?? 0
   const combinedOf = (line: string) => pb.channels.reduce((s, c) => s + cellVal(line, c.key), 0)
-  const tierSum = (tier: PnlTier) => PNL_LINES.filter(l => l.tier === tier).reduce((s, l) => s + combinedOf(l.key), 0)
+  // Net cost of a tier: credit lines (By-product Sales) count negative — they reduce cost / add margin.
+  const tierCost = (tier: PnlTier) => PNL_LINES.filter(l => l.tier === tier)
+    .reduce((s, l) => s + (l.credit ? -combinedOf(l.key) : combinedOf(l.key)), 0)
   const rev = pb.totalRevenue
-  const gross = rev - tierSum('cogs')
-  const operating = gross - tierSum('opex')
-  const ebitda = operating - tierSum('sga')
+  const cm1 = rev - tierCost('cm1')
+  const cm2 = cm1 - tierCost('cm2')
+  const ebitda = cm2 - tierCost('overhead')
   const pct = new Map<string, number>()
   for (const l of PNL_LINES) pct.set(l.key, rev > 0 ? combinedOf(l.key) / rev * 100 : 0)
-  pct.set('gross_profit', rev > 0 ? gross / rev * 100 : 0)
-  pct.set('operating_profit', rev > 0 ? operating / rev * 100 : 0)
+  pct.set('cm1', rev > 0 ? cm1 / rev * 100 : 0)
+  pct.set('cm2', rev > 0 ? cm2 / rev * 100 : 0)
   pct.set('ebitda', rev > 0 ? ebitda / rev * 100 : 0)
   return pct
 }
@@ -212,26 +215,26 @@ export async function computePnlReport(orgId: string, month: string, compareMont
       for (const ch of pb.channels) cells[ch.key] = cellVal(def.key, ch.key)
       const combined = pb.channels.reduce((s, c) => s + cells[c.key], 0)
       const pct = rev > 0 ? combined / rev * 100 : 0
-      lines.push({ key: def.key, label: def.label, tier, kind: 'line', manual: def.manual, cells, combined, pct, bps: bps(pct, def.key) })
+      lines.push({ key: def.key, label: def.label, tier, kind: 'line', manual: def.manual, credit: !!def.credit, cells, combined, pct, bps: bps(pct, def.key) })
     }
   }
-  // running per-channel subtotal (revenue − Σcosts so far)
+  // running per-channel subtotal (revenue − Σcosts so far; credit lines ADD instead of subtract)
   const running: Record<string, number> = Object.fromEntries(pb.channels.map(c => [c.key, pb.revByChannel.get(c.key) ?? 0]))
-  const subtractTier = (tier: PnlTier) => {
+  const applyTier = (tier: PnlTier) => {
     for (const def of PNL_LINES.filter(l => l.tier === tier))
-      for (const ch of pb.channels) running[ch.key] -= cellVal(def.key, ch.key)
+      for (const ch of pb.channels) running[ch.key] += (def.credit ? 1 : -1) * cellVal(def.key, ch.key)
   }
   const emitSubtotal = (key: string, label: string) => {
     const cells: Record<string, number> = {}
     for (const ch of pb.channels) cells[ch.key] = r0(running[ch.key])
     const combined = pb.channels.reduce((s, c) => s + cells[c.key], 0)
     const pct = rev > 0 ? combined / rev * 100 : 0
-    lines.push({ key, label, tier: 'subtotal', kind: 'subtotal', manual: false, cells, combined, pct, bps: bps(pct, key) })
+    lines.push({ key, label, tier: 'subtotal', kind: 'subtotal', manual: false, credit: false, cells, combined, pct, bps: bps(pct, key) })
   }
 
-  emitTier('cogs'); subtractTier('cogs'); emitSubtotal('gross_profit', 'Gross Profit')
-  emitTier('opex'); subtractTier('opex'); emitSubtotal('operating_profit', 'Operating Profit')
-  emitTier('sga'); subtractTier('sga'); emitSubtotal('ebitda', 'EBITDA')
+  emitTier('cm1'); applyTier('cm1'); emitSubtotal('cm1', 'CM1')
+  emitTier('cm2'); applyTier('cm2'); emitSubtotal('cm2', 'CM2')
+  emitTier('overhead'); applyTier('overhead'); emitSubtotal('ebitda', 'EBITDA')
 
   const revenueCells: Record<string, number> = {}
   for (const ch of pb.channels) revenueCells[ch.key] = r0(pb.revByChannel.get(ch.key) ?? 0)

@@ -4,9 +4,10 @@ import { apiGet, apiPost, apiPatch, apiPut } from '../api/client'
 export interface PnlChannel { key: string; name: string }
 export interface PnlLineOut {
   key: string; label: string
-  tier: 'cogs' | 'opex' | 'sga' | 'subtotal'
+  tier: 'cm1' | 'cm2' | 'overhead' | 'subtotal'
   kind: 'line' | 'subtotal'
   manual: boolean
+  credit: boolean                 // income line (By-product Sales): adds instead of subtracts
   cells: Record<string, number>   // channelKey -> ₹
   combined: number                // Σ channels
   pct: number                     // combined / combined revenue

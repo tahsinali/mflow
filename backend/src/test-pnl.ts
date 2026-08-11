@@ -8,19 +8,20 @@ import { PNL_LINES, PNL_SUBTOTALS, MIS_LINE_KEYS, bucketForRoles } from './servi
 test('PNL_LINES has the expected 21 line keys in tier order', () => {
   const keys = PNL_LINES.map(l => l.key)
   expect(keys).toEqual([
-    'raw_material', 'raw_wastage', 'packing', 'inward_logistics', 'contract_wages', 'electricity', 'channel_margin',
-    'supervisor_qa', 'rent_utilities', 'repairs_maint', 'outward_logistics',
-    'brand_building', 'marketplace_ads', 'free_samples', 'perf_marketing', 'management_salary', 'consulting', 'office_expenses', 'testing_analysis', 'sga_others',
+    'by_product_sales', 'raw_material', 'raw_wastage', 'packing', 'contract_wages', 'electricity', 'inward_logistics',
+    'channel_margin', 'outward_logistics', 'marketplace_ads', 'perf_marketing', 'free_samples',
+    'supervisor_qa', 'rent_utilities', 'repairs_maint', 'brand_building', 'management_salary', 'consulting', 'office_expenses', 'testing_analysis', 'sga_others',
   ])
-  // tiers are contiguous cogs → opex → sga
+  // tiers are contiguous cm1 → cm2 → overhead
   const tiers = PNL_LINES.map(l => l.tier)
-  expect(tiers.indexOf('opex')).toBeGreaterThan(tiers.lastIndexOf('cogs'))
-  expect(tiers.indexOf('sga')).toBeGreaterThan(tiers.lastIndexOf('opex'))
-  expect(PNL_SUBTOTALS.map(s => s.key)).toEqual(['gross_profit', 'operating_profit', 'ebitda'])
+  expect(tiers.indexOf('cm2')).toBeGreaterThan(tiers.lastIndexOf('cm1'))
+  expect(tiers.indexOf('overhead')).toBeGreaterThan(tiers.lastIndexOf('cm2'))
+  expect(PNL_SUBTOTALS.map(s => s.key)).toEqual(['cm1', 'cm2', 'ebitda'])
 })
 
-test('manual lines are exactly the four no-source lines', () => {
-  expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['raw_wastage', 'channel_margin', 'free_samples', 'perf_marketing'])
+test('manual lines are exactly the five no-source lines; by-product is the only credit', () => {
+  expect(PNL_LINES.filter(l => l.manual).map(l => l.key)).toEqual(['by_product_sales', 'raw_wastage', 'channel_margin', 'perf_marketing', 'free_samples'])
+  expect(PNL_LINES.filter(l => l.credit).map(l => l.key)).toEqual(['by_product_sales'])
 })
 
 test('MIS_LINE_KEYS covers every expense-fed line + management_salary + excluded, not manual/payroll-only/computed', () => {
@@ -184,12 +185,12 @@ describe('computePnlReport', () => {
     // management_salary = payroll management (40000) + salary expense (5000)
     expect(line(rep, 'management_salary').combined).toBe(45000)
 
-    // EBITDA reconciles: revenue − Σ all 20 cost lines
-    const costSum = rep.lines.filter((l: any) => l.kind === 'line').reduce((s: number, l: any) => s + l.combined, 0)
-    expect(line(rep, 'ebitda').combined).toBe(rep.revenue.combined - costSum)
-    // gross profit = revenue − Σ cogs
-    const cogsSum = rep.lines.filter((l: any) => l.tier === 'cogs' && l.kind === 'line').reduce((s: number, l: any) => s + l.combined, 0)
-    expect(line(rep, 'gross_profit').combined).toBe(rep.revenue.combined - cogsSum)
+    // EBITDA reconciles: revenue − Σ cost lines + Σ credit lines (by-product adds)
+    const netCost = rep.lines.filter((l: any) => l.kind === 'line').reduce((s: number, l: any) => s + (l.credit ? -l.combined : l.combined), 0)
+    expect(line(rep, 'ebitda').combined).toBe(rep.revenue.combined - netCost)
+    // CM1 = revenue − Σ cm1 lines (net of the by-product credit)
+    const cm1Cost = rep.lines.filter((l: any) => l.tier === 'cm1' && l.kind === 'line').reduce((s: number, l: any) => s + (l.credit ? -l.combined : l.combined), 0)
+    expect(line(rep, 'cm1').combined).toBe(rep.revenue.combined - cm1Cost)
     // no compare month → bps 0
     expect(line(rep, 'ebitda').bps).toBe(0)
   })
@@ -204,8 +205,24 @@ describe('computePnlReport', () => {
     await setOverrides(orgId, '2026-08', { channel_margin: { G1: 3000, G2: 1500 } }, 'pm')
     const after = await computePnlReport(orgId, '2026-08', null)
     expect(line(after, 'channel_margin').combined).toBe(4500)
-    // channel_margin is a COGS cost → EBITDA drops by 4500
+    // channel_margin is a CM2 cost → EBITDA drops by 4500
     expect(line(after, 'ebitda').combined).toBe(ebitdaBefore - 4500)
+  })
+
+  test('by-product sales is a credit line — it raises CM1 and EBITDA', async () => {
+    await seedTwoChannel()
+    const { computePnlReport } = await import('./services/pnl')
+    const { setOverrides } = await import('./services/misOverride')
+    const before = await computePnlReport(orgId, '2026-08', null)
+    const cm1Before = line(before, 'cm1').combined
+    const ebitdaBefore = line(before, 'ebitda').combined
+
+    await setOverrides(orgId, '2026-08', { by_product_sales: { G1: 2000, G2: 1000 } }, 'pm')
+    const after = await computePnlReport(orgId, '2026-08', null)
+    expect(line(after, 'by_product_sales').combined).toBe(3000)
+    // a credit ADDS to the running subtotal → CM1 and EBITDA both rise by 3000
+    expect(line(after, 'cm1').combined).toBe(cm1Before + 3000)
+    expect(line(after, 'ebitda').combined).toBe(ebitdaBefore + 3000)
   })
 
   test('bps = (pct − comparePct) × 100 vs the comparison month', async () => {

@@ -65,13 +65,14 @@ export default function ProfitLossPage() {
   const lineDefs = useMemo(() => report ? report.lines.filter(l => l.kind === 'line') : [], [report])
   const combinedRev = () => channels.reduce((s, c) => s + cellVal(REV, c.key), 0)
   const combinedLine = (k: string) => channels.reduce((s, c) => s + cellVal(k, c.key), 0)
-  const tierSumCh = (tier: string, ch: string) => lineDefs.filter(l => l.tier === tier).reduce((s, l) => s + cellVal(l.key, ch), 0)
+  // credit lines (By-product Sales) count negative in a tier's cost sum — they add margin.
+  const tierSumCh = (tier: string, ch: string) => lineDefs.filter(l => l.tier === tier).reduce((s, l) => s + (l.credit ? -cellVal(l.key, ch) : cellVal(l.key, ch)), 0)
   const subCh = (key: string, ch: string) => {
-    const gp = cellVal(REV, ch) - tierSumCh('cogs', ch)
-    if (key === 'gross_profit') return gp
-    const op = gp - tierSumCh('opex', ch)
-    if (key === 'operating_profit') return op
-    return op - tierSumCh('sga', ch)
+    const cm1 = cellVal(REV, ch) - tierSumCh('cm1', ch)
+    if (key === 'cm1') return cm1
+    const cm2 = cm1 - tierSumCh('cm2', ch)
+    if (key === 'cm2') return cm2
+    return cm2 - tierSumCh('overhead', ch)
   }
   const subCombined = (key: string) => channels.reduce((s, c) => s + subCh(key, c.key), 0)
 
@@ -99,6 +100,12 @@ export default function ProfitLossPage() {
   const setCell = (lineKey: string, ch: string, raw: string) => {
     const n = raw.replace(/[^0-9]/g, '')
     setEdits(prev => ({ ...prev, [lineKey]: { ...(prev[lineKey] ?? {}), [ch]: n === '' ? 0 : parseInt(n, 10) } }))
+  }
+  // What-if: edit a cell as a % of that channel's revenue → back-solve ₹ = pct × channelRevenue.
+  const setPct = (lineKey: string, ch: string, raw: string) => {
+    const p = parseFloat(raw.replace(/[^0-9.]/g, '')) || 0
+    const chRev = cellVal(REV, ch)
+    setEdits(prev => ({ ...prev, [lineKey]: { ...(prev[lineKey] ?? {}), [ch]: Math.round(p / 100 * chRev) } }))
   }
   const addChannel = () => {
     const name = window.prompt('New channel name', `New client ${addedChannels.length + 1}`)
@@ -147,7 +154,7 @@ export default function ProfitLossPage() {
   }
 
   // ── render ────────────────────────────────────────────────────────────────────
-  const tierLabel: Record<string, string> = { cogs: 'Cost of Goods Sold', opex: 'Operating Expenses', sga: 'SG&A Expenses' }
+  const tierLabel: Record<string, string> = { cm1: 'CM1 · Variable Production', cm2: 'CM2 · Channel Costs', overhead: 'Overhead · Fixed Operating' }
   const rev = combinedRev()
 
   // Plain render helpers — NOT nested components. Defining a component inside the render body gives it
@@ -163,12 +170,21 @@ export default function ProfitLossPage() {
 
   const moneyCell = (lineKey: string, ch: string, editable: boolean) => {
     const v = cellVal(lineKey, ch)
-    if (!editable) return <td key={ch} className="text-right p-2 tabular-nums">{rupees(v)}</td>
+    const chRev = cellVal(REV, ch)
+    const pctVal = chRev > 0 ? (v / chRev) * 100 : 0
+    const showPct = lineKey !== REV                       // revenue is always 100% of itself
+    const pctEditable = mode === 'whatif' && editable     // % is editable only in what-if
     const isEdited = edits[lineKey]?.[ch] !== undefined
     return (
-      <td key={ch} className="text-right p-1">
-        <input value={Math.round(v)} inputMode="numeric" onChange={e => setCell(lineKey, ch, e.target.value)}
-          className={`w-24 text-right tabular-nums rounded border px-1.5 py-1 text-sm ${isEdited ? 'border-amber-400 bg-amber-50' : 'border-amber-300 bg-amber-50/60'} focus:outline focus:outline-2 focus:outline-emerald-600 focus:bg-white`} />
+      <td key={ch} className="text-right p-1 align-top">
+        {editable
+          ? <input value={Math.round(v)} inputMode="numeric" onChange={e => setCell(lineKey, ch, e.target.value)}
+              className={`w-24 text-right tabular-nums rounded border px-1.5 py-1 text-sm ${isEdited ? 'border-amber-400 bg-amber-50' : 'border-amber-300 bg-amber-50/60'} focus:outline focus:outline-2 focus:outline-emerald-600 focus:bg-white`} />
+          : <div className="p-1 tabular-nums">{rupees(v)}</div>}
+        {showPct && (pctEditable
+          ? <input value={pctVal.toFixed(1)} inputMode="decimal" onChange={e => setPct(lineKey, ch, e.target.value)}
+              className="mt-0.5 w-24 text-right tabular-nums rounded border border-sky-300 bg-sky-50/60 px-1.5 py-0.5 text-[11px] focus:outline focus:outline-2 focus:outline-sky-600 focus:bg-white" />
+          : <div className="mt-0.5 text-[10px] text-gray-400 tabular-nums">{pctVal.toFixed(1)}%</div>)}
       </td>
     )
   }
@@ -248,10 +264,10 @@ export default function ProfitLossPage() {
                 <td className="text-right p-2">{bpsEl(100, "__revenue__stub", true)}</td>
               </tr>
 
-              {(['cogs', 'opex', 'sga'] as const).map(tier => {
+              {(['cm1', 'cm2', 'overhead'] as const).map(tier => {
                 const defs = lineDefs.filter(l => l.tier === tier)
-                const subKey = tier === 'cogs' ? 'gross_profit' : tier === 'opex' ? 'operating_profit' : 'ebitda'
-                const subLabel = tier === 'cogs' ? 'Gross Profit' : tier === 'opex' ? 'Operating Profit' : 'EBITDA'
+                const subKey = tier === 'cm1' ? 'cm1' : tier === 'cm2' ? 'cm2' : 'ebitda'
+                const subLabel = tier === 'cm1' ? 'CM1' : tier === 'cm2' ? 'CM2' : 'EBITDA'
                 const subComb = subCombined(subKey)
                 const subPct = rev > 0 ? subComb / rev * 100 : 0
                 return (
@@ -264,7 +280,7 @@ export default function ProfitLossPage() {
                       const pct = rev > 0 ? comb / rev * 100 : 0
                       return (
                         <tr key={l.key}>
-                          <td className="p-2 sticky left-0 bg-white">{l.label}{l.manual && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 rounded px-1.5 py-0.5">Manual</span>}</td>
+                          <td className="p-2 sticky left-0 bg-white">{l.label}{l.credit && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 rounded px-1.5 py-0.5">+ income</span>}{l.manual && <span className="ml-2 text-[9px] font-semibold uppercase tracking-wide text-emerald-700 bg-emerald-50 rounded px-1.5 py-0.5">Manual</span>}</td>
                           {channels.map(c => moneyCell(l.key, c.key, canEdit(l.manual)))}
                           <td className="text-right p-2 border-l tabular-nums font-medium bg-emerald-50/40">{rupees(comb)}</td>
                           <td className="text-right p-2 text-gray-500 tabular-nums">{pct.toFixed(1)}%</td>
@@ -274,7 +290,14 @@ export default function ProfitLossPage() {
                     })}
                     <tr className={subKey === 'ebitda' ? 'bg-emerald-50 font-semibold' : 'bg-gray-50 font-semibold'}>
                       <td className={`p-2 sticky left-0 ${subKey === 'ebitda' ? 'bg-emerald-50 text-emerald-800' : 'bg-gray-50'}`}>{subLabel}</td>
-                      {channels.map(c => <td key={c.key} className="text-right p-2 tabular-nums">{rupees(subCh(subKey, c.key))}</td>)}
+                      {channels.map(c => {
+                        const sv = subCh(subKey, c.key), cr = cellVal(REV, c.key)
+                        return (
+                          <td key={c.key} className="text-right p-2 tabular-nums align-top">{rupees(sv)}
+                            <div className="text-[10px] text-gray-500">{cr > 0 ? (sv / cr * 100).toFixed(1) : '0.0'}%</div>
+                          </td>
+                        )
+                      })}
                       <td className={`text-right p-2 border-l tabular-nums ${subKey === 'ebitda' ? 'text-emerald-800' : ''}`}>{rupees(subComb)}</td>
                       <td className="text-right p-2 text-gray-500 tabular-nums">{subPct.toFixed(1)}%</td>
                       <td className="text-right p-2 tabular-nums">{bpsEl(subPct, subKey, true)}</td>
