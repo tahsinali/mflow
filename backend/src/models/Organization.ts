@@ -99,6 +99,9 @@ const OrgSchema = new mongoose.Schema({
         // silently books into a cost line. Independent of costType (which drives the older CM MIS).
         misLine: { type: String, default: 'excluded' },
         isTransfer: { type: Boolean, default: false },  // inter-account transfers — excluded from net
+        // Cash-flow statement section (services/cashFlowStatement.ts): Operating/Investing/Financing.
+        // Orthogonal to costType (accrual MIS) and misLine (detailed P&L) — this drives the CASH report.
+        activity: { type: String, enum: ['operating', 'investing', 'financing'], default: 'operating' },
       }, { _id: false })],
       default: [],
     },
@@ -111,6 +114,8 @@ const OrgSchema = new mongoose.Schema({
         label: String,
         active: { type: Boolean, default: true },
         isTransfer: { type: Boolean, default: false },  // inter-account transfers — excluded from net
+        // Cash-flow statement section (see expenseCategories.activity above).
+        activity: { type: String, enum: ['operating', 'investing', 'financing'], default: 'operating' },
       }, { _id: false })],
       default: [],
     },

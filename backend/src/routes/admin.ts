@@ -155,7 +155,8 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     }
     const seen = new Set<string>()
     const COST_TYPES = ['direct', 'overhead', 'excluded']
-    const cats: { key: string; label: string; active: boolean; usableFor: string[]; costType: string; misLine: string; isTransfer: boolean }[] = []
+    const ACTIVITIES = ['operating', 'investing', 'financing']
+    const cats: { key: string; label: string; active: boolean; usableFor: string[]; costType: string; misLine: string; isTransfer: boolean; activity: string }[] = []
     for (const c of body.expenseCategories as any[]) {
       const label = String(c?.label ?? '').trim().slice(0, 80)
       if (!label) return res.status(400).json({ error: 'invalid_categories' })
@@ -174,22 +175,26 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
       // of masquerading as an intentional exclusion. The editor requires a pick before creating one.
       const misLine = MIS_LINE_KEYS.includes(c?.misLine) ? c.misLine : ''
       const isTransfer = c?.isTransfer === true
-      cats.push({ key, label, active: c?.active !== false, usableFor: usableFor.length ? usableFor : ['expense'], costType, misLine, isTransfer })
+      // Cash-flow section — invalid/absent coerces to 'operating' (every non-transfer line lands somewhere).
+      const activity = ACTIVITIES.includes(c?.activity) ? c.activity : 'operating'
+      cats.push({ key, label, active: c?.active !== false, usableFor: usableFor.length ? usableFor : ['expense'], costType, misLine, isTransfer, activity })
     }
     set['settings.expenseCategories'] = cats
   }
   if (body.incomeCategories !== undefined) {
     if (!Array.isArray(body.incomeCategories) || body.incomeCategories.length > 100) return res.status(400).json({ error: 'invalid_categories' })
     const seenIncome = new Set<string>()
+    const INCOME_ACTIVITIES = ['operating', 'investing', 'financing']
     const slugIncome = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
-    const incomeCats: { key: string; label: string; active: boolean; isTransfer: boolean }[] = []
+    const incomeCats: { key: string; label: string; active: boolean; isTransfer: boolean; activity: string }[] = []
     for (const c of body.incomeCategories as any[]) {
       const label = String(c?.label ?? '').trim().slice(0, 80)
       if (!label) return res.status(400).json({ error: 'invalid_categories' })
       const key = slugIncome(String(c?.key ?? '')) || slugIncome(label)
       if (!key || seenIncome.has(key)) return res.status(400).json({ error: 'invalid_categories' })
       seenIncome.add(key)
-      incomeCats.push({ key, label, active: c?.active !== false, isTransfer: c?.isTransfer === true })
+      const activity = INCOME_ACTIVITIES.includes(c?.activity) ? c.activity : 'operating'
+      incomeCats.push({ key, label, active: c?.active !== false, isTransfer: c?.isTransfer === true, activity })
     }
     set['settings.incomeCategories'] = incomeCats
   }
