@@ -26,6 +26,7 @@ import { labourByRole } from './payroll'
 import { getOverrides } from './misOverride'
 import {
   getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit,
+  CostGapFlag, CostWarning,
 } from './mis'
 import { PNL_LINES, PnlTier } from './pnlLines'
 
@@ -44,6 +45,11 @@ export interface PnlReport {
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
   labourSource: 'actual' | 'estimate'
+  // Data-gap disclosure — mirrors mis.ts. costGapFlags: lines EXCLUDED from the waterfall (revenue AND
+  // cost) because price/raw-cost is missing and booking ₹0 would distort margin. costWarnings: lines
+  // still counted, but with a zero-packing-cost gap worth fixing. Absent when there are none.
+  costGapFlags?: CostGapFlag[]
+  costWarnings?: CostWarning[]
 }
 
 const prevMonth = (month: string): string => {
@@ -60,6 +66,8 @@ interface PnlBase {
   // lineKey -> channelKey -> ₹ base (direct + allocated), for the 20 non-subtotal lines
   base: Map<string, Map<string, number>>
   labourSource: 'actual' | 'estimate'
+  costGapFlags: CostGapFlag[]
+  costWarnings: CostWarning[]
 }
 
 async function computeBase(orgId: string, month: string): Promise<PnlBase> {
@@ -86,6 +94,10 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
   const directRaw = new Map<string, number>()      // channelKey -> ₹
   const directPacking = new Map<string, number>()
   let poolRaw = 0, poolPacking = 0
+  // Data-gap disclosure, same taxonomy as mis.ts (see PnlReport). Excluding lines rather than booking
+  // ₹0 keeps GP honest — the previous behaviour silently absorbed missing raw/price as free COGS.
+  const costGapByKey = new Map<string, CostGapFlag>()
+  const costWarnByKey = new Map<string, CostWarning>()
 
   for (const c of challans) {
     const gstin: string = c.clientGstin || ''
@@ -105,16 +117,41 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
         : isAssemblyBlend
           ? await blendCostForKg(orgId, cfg, cfgCache, costCache, rmCache, finishedKg)
           : await rawCostForKg(orgId, job, cfg, cfgCache, costCache, rmCache, finishedKg)
-      const packing = (await packingCostPerUnit(orgId, l.clientSku, bomCache)) * units
+      const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache)
+
+      // Exclude + flag lines that would silently distort margin (see mis.ts for the identical rule):
+      //  unpriced      — TAGGED line shipped units at ₹0 price (revenue understated). Untagged/internal
+      //                  production legitimately carries no price, so it is NEVER an 'unpriced' gap.
+      //  uncosted      — weight shipped but NO raw cost master found (COGS would silently book ₹0).
+      //  zero_raw_cost — a cost master was found but priced ₹0 (a shipped good is never truly ₹0 raw).
+      const unpriced = !!gstin && units > 0 && price === 0
+      const uncosted = finishedKg > 0 && !rawResult.found
+      const zeroRaw = finishedKg > 0 && rawResult.found && rawResult.cost === 0
+      if (unpriced || uncosted || zeroRaw) {
+        const reason: CostGapFlag['reason'] = unpriced ? 'unpriced' : uncosted ? 'uncosted' : 'zero_raw_cost'
+        const key = `${gstin || '__untagged__'}::${l.clientSku}`
+        const existing = costGapByKey.get(key)
+        if (existing) { existing.units += units; existing.netRevenue += units * price }
+        else costGapByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, units, netRevenue: units * price, reason })
+        continue
+      }
 
       if (gstin) {
         revByChannel.set(gstin, (revByChannel.get(gstin) ?? 0) + units * price)
         directRaw.set(gstin, (directRaw.get(gstin) ?? 0) + rawResult.cost)
-        directPacking.set(gstin, (directPacking.get(gstin) ?? 0) + packing)
+        directPacking.set(gstin, (directPacking.get(gstin) ?? 0) + packPerUnit * units)
       } else {
         // internal / untagged production: no revenue booked, costs go to the allocation pool
         poolRaw += rawResult.cost
-        poolPacking += packing
+        poolPacking += packPerUnit * units
+      }
+      // Non-excluding: zero packing cost (missing BOM / unpriced packing materials) — the line still
+      // counts (packing is small vs raw), this just flags the gap so someone wires up the SKU's BOM.
+      if (units > 0 && packPerUnit === 0) {
+        const key = `${gstin || '__untagged__'}::${l.clientSku}`
+        const existing = costWarnByKey.get(key)
+        if (existing) existing.units += units
+        else costWarnByKey.set(key, { channel: gstin || '__untagged__', clientName: c.clientName || gstin || '__untagged__', sku: l.clientSku, units, reason: 'zero_packing' })
       }
     }
   }
@@ -170,7 +207,7 @@ async function computeBase(orgId: string, month: string): Promise<PnlBase> {
     base.set(def.key, cells)
   }
 
-  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source }
+  return { channels, revByChannel, totalRevenue, base, labourSource: labour.source, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()] }
 }
 
 // Combined-level % of revenue for every line + subtotal of a base (used for bps comparison).
@@ -246,5 +283,7 @@ export async function computePnlReport(orgId: string, month: string, compareMont
     lines,
     savedOverrides: overrides,
     labourSource: pb.labourSource,
+    ...(pb.costGapFlags.length ? { costGapFlags: pb.costGapFlags } : {}),
+    ...(pb.costWarnings.length ? { costWarnings: pb.costWarnings } : {}),
   }
 }

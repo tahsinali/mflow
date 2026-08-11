@@ -20,6 +20,8 @@ export interface PnlReport {
   lines: PnlLineOut[]
   savedOverrides: Record<string, Record<string, number>>
   labourSource: 'actual' | 'estimate'
+  costGapFlags?: CostGapFlag[]
+  costWarnings?: CostWarning[]
 }
 export type PnlOverrides = Record<string, Record<string, number>>   // lineKey -> channelKey -> ₹
 

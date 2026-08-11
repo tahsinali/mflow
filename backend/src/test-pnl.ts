@@ -255,4 +255,61 @@ describe('computePnlReport', () => {
     const after = await as(pm).get('/api/reports/pnl?month=2026-08')
     expect(after.body.lines.find((l: any) => l.key === 'channel_margin').combined).toBe(2000)
   })
+
+  // ── cost-gap disclosure (parity with mis.ts) ─────────────────────────────────
+  test('job-less dispatch line is costed via the mapping variety, not silently ₹0 / flagged', async () => {
+    const RawMaterial = (await import('./models/RawMaterial')).default
+    const GrainLot = (await import('./models/GrainLot')).default
+    const ProductConfig = (await import('./models/ProductConfig')).default
+    const ClientSkuMapping = (await import('./models/ClientSkuMapping')).default
+    const Challan = (await import('./models/Challan')).default
+    const sku = 'JL-1KG', variety = 'ragi'
+    const rm = await RawMaterial.create({ orgId, varietyKey: variety, name: variety, unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL', receivedBy: 'u' })
+    await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
+    await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: sku, productLabel: sku, nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
+    // job-less line via raw collection (jobId is `required` on the schema — see grnDispatchRecognition)
+    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+      lines: [{ jobId: null, clientSku: sku, dispatchedUnits: 100, dispatchedWeightKg: 300, unitSellPrice: 60, gstRate: 0.05 }] } as any)
+
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null)
+    expect(rep.costGapFlags?.find(f => f.sku === sku)).toBeUndefined()   // not flagged
+    expect(rep.revenue.cells.G1).toBe(100 * 60)
+    expect(line(rep, 'raw_material').cells.G1).toBe(300 * 40)            // costed, not ₹0
+  })
+
+  test('tagged unpriced line is excluded + flagged; untagged production is NEVER flagged unpriced', async () => {
+    const RawMaterial = (await import('./models/RawMaterial')).default
+    const GrainLot = (await import('./models/GrainLot')).default
+    const ProductConfig = (await import('./models/ProductConfig')).default
+    const ClientSkuMapping = (await import('./models/ClientSkuMapping')).default
+    const ProductionJob = (await import('./models/ProductionJob')).default
+    const Challan = (await import('./models/Challan')).default
+    const variety = 'ragi'
+    const rm = await RawMaterial.create({ orgId, varietyKey: variety, name: variety, unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId, rawMaterialId: rm._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL', receivedBy: 'u' })
+    await ProductConfig.create({ orgId, productKey: variety, rawMaterialId: rm._id, yieldPct: 1, productType: 'milled', updatedBy: 'u' })
+    const job = await ProductionJob.create({ orgId, grainVariety: variety, clientSku: 'INT-1KG', product: 'Ragi', productCategory: 'flour', qty: 100, deliveryDeadline: new Date('2026-08-15'), createdBy: 'u' })
+    // (a) tagged line with NO confirmed mapping and no unitSellPrice → price 0 → unpriced, excluded
+    await ClientSkuMapping.create({ orgId, clientGstin: 'G1', clientSku: 'PRICED-1KG', productLabel: 'p', nlc: 60, gstRate: 0.05, status: 'confirmed', grainVariety: variety })
+    await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-10'), clientGstin: 'G1', clientName: 'Zomato', createdBy: 'u',
+      lines: [
+        { clientSku: 'PRICED-1KG', jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 100, unitSellPrice: 60, gstRate: 0.05 },
+        { clientSku: 'NOPRICE-1KG', jobId: job._id, dispatchedUnits: 50, dispatchedWeightKg: 50, gstRate: 0.05 },   // no price, no mapping
+      ] })
+    // (b) untagged production (no clientGstin) — legitimately has no price; must NOT be flagged unpriced.
+    // clientGstin is schema-required, so an untagged challan can only exist via a raw insert.
+    await Challan.collection.insertOne({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-11'), clientName: 'Internal', createdBy: 'u',
+      lines: [{ clientSku: 'INT-1KG', jobId: job._id, dispatchedUnits: 20, dispatchedWeightKg: 20, gstRate: 0.05 }] } as any)
+
+    const { computePnlReport } = await import('./services/pnl')
+    const rep = await computePnlReport(orgId, '2026-08', null)
+    const flagged = rep.costGapFlags ?? []
+    expect(flagged.find(f => f.sku === 'NOPRICE-1KG')?.reason).toBe('unpriced')  // tagged unpriced → flagged
+    expect(flagged.find(f => f.sku === 'INT-1KG')).toBeUndefined()               // untagged → NOT flagged
+    expect(rep.revenue.cells.G1).toBe(100 * 60)                                  // excludes the unpriced 50 units
+    // untagged production's raw cost still lands in the pool (allocated to G1, the only channel)
+    expect(line(rep, 'raw_material').cells.G1).toBe((100 + 20) * 40)             // PRICED direct + INT pooled
+  })
 })

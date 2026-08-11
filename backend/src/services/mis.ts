@@ -88,11 +88,16 @@ export async function rawCostForKg(
     }
     return { cost: total, found: allFound }
   }
-  if (!variety) return { cost: 0, found: false }
   // Resolve the raw material via the config's explicit FK first (authoritative); varietyKey === variety
   // is only a legacy fallback and is wrong for products whose key differs from their material's.
-  const { cost, found } = await latestGrainCost(
-    orgId, { rawMaterialId: cfg?.rawMaterialId ? String(cfg.rawMaterialId) : null, varietyKey: variety }, costCache)
+  // NOTE: `variety` here comes from the JOB, but the caller already resolved `cfg` via the job's OR the
+  // SKU mapping's variety. A job-less dispatch line (jobId:null — e.g. a GRN-reconciled or forgotten-
+  // dispatch-backfilled challan) has no job.grainVariety, yet its cfg (and cfg.rawMaterialId) is still
+  // resolved from the mapping. So cost off cfg.rawMaterialId when present; only bail to found:false when
+  // BOTH the FK and the legacy varietyKey fallback are missing — otherwise these lines silently book ₹0.
+  const rawMaterialId = cfg?.rawMaterialId ? String(cfg.rawMaterialId) : null
+  if (!rawMaterialId && !variety) return { cost: 0, found: false }
+  const { cost, found } = await latestGrainCost(orgId, { rawMaterialId, varietyKey: variety }, costCache)
   return { cost: finishedKg * grossUp(cfg?.yieldPct) * cost, found }
 }
 
