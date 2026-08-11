@@ -2,6 +2,7 @@ import { Router, Response } from 'express'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { computePnlReport } from '../services/pnl'
 import { sanitizeOverrides, setOverrides } from '../services/misOverride'
+import { computeCashFlowStatement } from '../services/cashFlowStatement'
 import { istMonth } from '../services/recurringExpenses'
 
 const router = Router()
@@ -33,6 +34,15 @@ router.put('/pnl/overrides', requireAuth, async (req, res) => {
     await setOverrides(res.locals.orgId, month, clean, res.locals.uid)
     res.json({ ok: true, overrides: clean })
   } catch (err) { console.error('[reports.pnl.overrides]', err); res.status(400).json({ error: 'pnl_overrides_failed' }) }
+})
+
+// ── Cash Flow Statement (direct method, bank-authoritative) ──────────────────
+router.get('/cash-flow', requireAuth, async (req, res) => {
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const report = await computeCashFlowStatement(res.locals.orgId, monthOf(req.query.month))
+    res.json(report) // month is set on the report by the wrapper
+  } catch (err) { console.error('[reports.cashflow]', err); res.status(400).json({ error: 'cash_flow_failed' }) }
 })
 
 export default router

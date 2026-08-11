@@ -58,3 +58,49 @@ export function computeCashFlow(inp: CashFlowInputs): CashFlowStatement {
     .map(l => ({ categoryLabel: l.categoryLabel || '(untagged)', direction: l.direction, amount: r2(l.amount), reason: 'untagged' as const }))
   return { operating, investing, financing, ocf, capex, fcf, netChange, balanceDelta, discrepancy: r2(netChange - balanceDelta), flags }
 }
+
+// ── DB wrapper ───────────────────────────────────────────────────────────────
+// Fetch the month's committed BankStatements for the org, resolve each line's `activity` by joining
+// its categoryKey back to the org category defs (out→expenseCategories, in→incomeCategories), exclude
+// transfers, default untagged→operating (flagged), and tie out to Σ(closing−opening). No accrual data.
+import BankStatement from '../models/BankStatement'
+import Organization from '../models/Organization'
+
+export async function computeCashFlowStatement(orgId: string, month: string): Promise<CashFlowStatement> {
+  const org = await Organization.findOne({ slug: orgId })
+    .select('settings.expenseCategories settings.incomeCategories settings.bankAccounts').lean() as any
+  const s = org?.settings ?? {}
+  const expAct = new Map<string, Activity>((s.expenseCategories || []).map((c: any) => [c.key, (c.activity || 'operating') as Activity]))
+  const incAct = new Map<string, Activity>((s.incomeCategories || []).map((c: any) => [c.key, (c.activity || 'operating') as Activity]))
+
+  const stmts = await BankStatement.find({ orgId, month, status: 'committed' })
+    .select('accountLabel openingBalance closingBalance lines').lean() as any[]
+
+  const lines: ResolvedCashLine[] = []
+  let balanceDelta = 0
+  for (const st of stmts) {
+    balanceDelta += (Number(st.closingBalance) || 0) - (Number(st.openingBalance) || 0)
+    for (const l of st.lines || []) {
+      if (l.isTransfer) continue
+      const dir = l.direction as 'in' | 'out'
+      const map = dir === 'out' ? expAct : incAct
+      const found = l.categoryKey ? map.get(l.categoryKey) : undefined
+      lines.push({
+        categoryKey: l.categoryKey ?? null,
+        categoryLabel: l.categoryLabel || l.categoryKey || '(untagged)',
+        activity: found ?? 'operating',
+        direction: dir,
+        amount: Number(l.amount) || 0,
+        tagged: !!found,
+      })
+    }
+  }
+
+  const report = computeCashFlow({ lines, balanceDelta })
+  const included = stmts.map(st => st.accountLabel)
+  const activeAccts = (s.bankAccounts || []).filter((a: any) => a.active).map((a: any) => a.label)
+  report.month = month
+  report.accountsIncluded = included
+  report.accountsMissing = activeAccts.filter((a: string) => !included.includes(a))
+  return report
+}
