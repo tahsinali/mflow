@@ -15,6 +15,17 @@ export const getStock = () => apiGet<StockResponse>('/stock')
 export const addAdjustment = (grainVariety: string, deltaKg: number, reason: string) =>
   apiPost('/stock/adjustments', { grainVariety, deltaKg, reason })
 
+// Manager reconciliation: write book on-hand down to a physical count, oldest lots first.
+export interface ReconcileWriteOff { subLotId: string; kg: number; expiresAt: string | null; expired: boolean }
+export interface ReconcilePlan {
+  variety: string; onHand: number; physicalKg: number; gap: number
+  writeOffs: ReconcileWriteOff[]; residual: number; resultingOnHand: number; shortfall: number
+}
+export const reconcilePreview = (variety: string, physicalKg: number) =>
+  apiPost<ReconcilePlan>('/stock/reconcile', { variety, physicalKg })
+export const reconcileCommit = (variety: string, physicalKg: number) =>
+  apiPost<ReconcilePlan>('/stock/reconcile/commit', { variety, physicalKg })
+
 // Floor: per-variety on-hand + low-stock alerts.
 export const getOnHand = () => apiGet<Record<string, number>>('/stock/on-hand')
 export interface StockAlert { grainVariety: string; shortfallDay: string | null; onHand: number }

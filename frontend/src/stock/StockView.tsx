@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getStock, addAdjustment, getFlags, resolveFlag, type StockResponse, type StockFlag } from './api'
+import { getStock, addAdjustment, getFlags, resolveFlag, reconcilePreview, reconcileCommit, type StockResponse, type StockFlag, type ReconcilePlan } from './api'
 import { getRawStock, adjustMaterial } from '../rawmaterials/api'
 import type { RawMaterialStock } from '../rawmaterials/api'
 import { ADJUST_REASONS } from '../lib/adjustReasons'
@@ -59,6 +59,75 @@ function MaterialAdjustForm({ title, materials, onDone }: { title: string; mater
           {ok && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {ok}</p>}
           <button onClick={submit} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Record adjustment</button>
         </>
+      )}
+    </div>
+  )
+}
+
+// Manager write-down to a physical count: preview the plan (oldest lots first), then a separate
+// explicit Commit applies it. Nothing writes until Commit is clicked.
+function ReconcilePanel({ varieties, onDone }: { varieties: string[]; onDone: () => void }) {
+  const [variety, setVariety] = useState('')
+  const [physical, setPhysical] = useState('')
+  const [plan, setPlan] = useState<ReconcilePlan | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
+
+  const preview = async () => {
+    setErr(null); setOk(null); setPlan(null)
+    const kg = Number(physical)
+    if (!variety || !Number.isFinite(kg) || kg < 0) { setErr('Pick a variety and a physical count (kg ≥ 0).'); return }
+    try { setPlan(await reconcilePreview(variety, kg)) }
+    catch { setErr("Couldn't preview — check your permissions.") }
+  }
+  const commit = async () => {
+    if (!plan || busy) return
+    setErr(null); setBusy(true)
+    try {
+      await reconcileCommit(plan.variety, plan.physicalKg)
+      setOk(`Wrote down ${kg1(plan.gap)} kg of ${plan.variety}. On-hand is now ${kg1(plan.resultingOnHand)} kg.`)
+      setPlan(null); setPhysical(''); onDone()
+    }
+    catch { setErr("Couldn't commit — check your permissions.") }
+    finally { setBusy(false) }
+  }
+
+  return (
+    <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
+      <p className="font-semibold text-sm">Reconcile to physical count</p>
+      <p className="text-xs text-gray-500">Count the flour in storage, enter it, and write the book down against the oldest lots. Never touches fresh stock.</p>
+      <div className="flex gap-2">
+        <select value={variety} onChange={e => { setVariety(e.target.value); setPlan(null) }} className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
+          <option value="">Select variety…</option>
+          {varieties.map(v => <option key={v} value={v}>{v}</option>)}
+        </select>
+        <input type="number" value={physical} onChange={e => { setPhysical(e.target.value); setPlan(null) }} placeholder="physical kg" className="w-32 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
+        <button onClick={preview} className="bg-gray-200 rounded-lg px-3 py-2 text-sm font-semibold">Preview</button>
+      </div>
+      {err && <p className="text-xs text-red-600">{err}</p>}
+      {ok && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {ok}</p>}
+      {plan && (
+        <div className="border border-gray-200 rounded-lg p-3 text-sm space-y-1">
+          <div className="flex justify-between"><span>Book on-hand</span><span className="tabular-nums">{kg1(plan.onHand)} kg</span></div>
+          <div className="flex justify-between"><span>Physical count</span><span className="tabular-nums">{kg1(plan.physicalKg)} kg</span></div>
+          {plan.gap > 0 ? (
+            <>
+              <p className="text-xs text-gray-500 pt-1">Writing off {kg1(plan.gap)} kg from {plan.writeOffs.length} lot(s), oldest first:</p>
+              {plan.writeOffs.map(w => (
+                <div key={w.subLotId} className="flex justify-between text-xs text-gray-600">
+                  <span>Lot …{w.subLotId.slice(-6)}{w.expired ? ' (expired)' : ''}</span>
+                  <span className="tabular-nums">−{kg1(w.kg)} kg</span>
+                </div>
+              ))}
+              {plan.residual > 0 && <p className="text-xs text-amber-600">{kg1(plan.residual)} kg couldn't be tied to a lot (adjust manually).</p>}
+              <div className="flex justify-between font-semibold pt-1"><span>Resulting on-hand</span><span className="tabular-nums">{kg1(plan.resultingOnHand)} kg</span></div>
+              <button onClick={commit} disabled={busy} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold mt-1 disabled:opacity-50">{busy ? 'Committing…' : 'Commit write-down'}</button>
+            </>
+          ) : (
+            <p className="text-xs text-gray-500 pt-1">Physical count is at/above book ({kg1(plan.shortfall)} kg higher). Nothing to write off — add stock via a manual adjustment if needed.</p>
+          )}
+        </div>
       )}
     </div>
   )
@@ -214,6 +283,8 @@ export default function StockView() {
         {ok && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {ok}</p>}
         <button onClick={submit} className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold">Record adjustment</button>
       </div>
+
+      <ReconcilePanel varieties={data.knownVarieties ?? varieties} onDone={load} />
 
       {/* ── Section 2: Repack items (non-additive intermediate materials) ── */}
       <hr className="border-t-2 border-gray-300 mt-2" />
