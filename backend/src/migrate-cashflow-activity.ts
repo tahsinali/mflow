@@ -10,11 +10,11 @@ import { INCOME } from './seed-income-categories'
 //   1. sets `activity` on every existing category — keeping an admin's explicit choice if already set,
 //      else the canonical default for that key (from the seeds), else 'operating';
 //   2. APPENDS only the cash-flow-ENGINE categories a normal chart structurally lacks — the
-//      investing/financing/interest lines (capex/loan_repayment/interest_paid/owner_drawings;
-//      capital_loan_in/asset_sale/owner_capital_in) — and ONLY those that are missing by key;
+//      investing/financing/interest/tax lines (capex/loan_repayment/interest_paid/owner_drawings/
+//      gst_taxes; capital_loan_in/asset_sale/owner_capital_in) — and ONLY those missing by key;
 //   3. preserves every other field (label/costType/misLine/usableFor/isTransfer/active) untouched.
 // It deliberately does NOT append the generic opex seeds (supplies/food/salaries/utilities/freight/
-// bank_charges/repairs_maintenance/gst_taxes) or client_receipts: an org with its own curated chart
+// bank_charges/repairs_maintenance) or client_receipts: an org with its own curated chart
 // (salary, building_repairs, channel income cats, …) already covers those, so adding generic
 // duplicates would only clutter it.
 // Dry-run by default — prints the plan. Pass --apply to write. Scope: ONE org (arg 1).
