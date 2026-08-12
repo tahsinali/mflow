@@ -64,11 +64,25 @@ export interface AtRiskOrder {
   lastMillableDay: string
 }
 
+// Every millable variety (each milled ProductConfig), with its current stock/production/committed
+// context. Lets the planner offer make-to-stock milling for varieties beyond current orders — the
+// ones fully covered by stock (proposedKg 0) and the ones with no open orders at all (hasDemand
+// false, absent from `campaigns`). Blends are excluded (they're assembled from milled components).
+export interface MillableVariety {
+  variety: string
+  poolKg: number
+  producedKg: number
+  committedKg: number | null
+  norm7Kg: number      // avg daily produced over the last 7 days (for the over-mill guardrail)
+  hasDemand: boolean   // true if this variety drives at least one in-horizon campaign
+}
+
 export interface MillingDemandResult {
   day: string
   horizonDays: number
   campaigns: VarietyCampaign[]
   atRisk: AtRiskOrder[]
+  millable: MillableVariety[]
   trend: { todayKg: number; yesterdayKg: number; avg7Kg: number }
 }
 
@@ -151,7 +165,8 @@ export function aggregateMillingDemand(input: MillAggInput): MillingDemandResult
     .map(l => ({ poNumber: l.poNumber, clientName: l.clientName, variety: l.variety, flourKg: l.flourKg, dueDate: l.dueDate, lastMillableDay: l.lastMillableDay }))
     .sort((a, b) => a.lastMillableDay.localeCompare(b.lastMillableDay))
 
-  return { day: input.today, horizonDays: input.horizonDays, campaigns, atRisk, trend: input.trend }
+  // millable is the full variety universe (needs the config list) — filled by the DB layer, not here.
+  return { day: input.today, horizonDays: input.horizonDays, campaigns, atRisk, millable: [], trend: input.trend }
 }
 
 // ── DB wiring ────────────────────────────────────────────────────────────────
@@ -272,9 +287,35 @@ export async function computeMillingPlan(orgId: string, now: Date, horizonOverri
   const committedByVariety: Record<string, number> = {}
   for (const l of (plan?.lines ?? []) as { variety: string; targetKg: number }[]) committedByVariety[l.variety] = l.targetKg
 
-  return aggregateMillingDemand({
+  const result = aggregateMillingDemand({
     today, horizonDays, lines, poolByVariety,
     producedTodayByVariety, committedByVariety, norm7ByVariety,
     trend: { todayKg, yesterdayKg, avg7Kg: last7Kg / 7 },
   })
+
+  // The full millable universe: one row per milled variety (blends are assembled, not milled). Lets
+  // the planner mill to stock beyond current orders — covered varieties and no-order varieties alike.
+  // Use `!== 'blend'` (not `=== 'milled'`) so legacy configs with a missing productType still count,
+  // matching GET /plan's `productType: { $ne: 'blend' }`.
+  const demandVarieties = new Set(result.campaigns.map(c => c.variety))
+  const seenVarieties = new Set<string>()
+  const millable: MillableVariety[] = []
+  for (const c of configs) {
+    if (c.productType === 'blend') continue
+    const variety = c.productKey as string
+    if (!variety || seenVarieties.has(variety)) continue
+    seenVarieties.add(variety)
+    const committed = committedByVariety[variety]
+    millable.push({
+      variety,
+      poolKg: poolByVariety[variety] ?? 0,
+      producedKg: producedTodayByVariety[variety] ?? 0,
+      committedKg: committed === undefined ? null : committed,
+      norm7Kg: norm7ByVariety[variety] ?? 0,
+      hasDemand: demandVarieties.has(variety),
+    })
+  }
+  millable.sort((a, b) => a.variety.localeCompare(b.variety))
+
+  return { ...result, millable }
 }

@@ -17,11 +17,16 @@ interface Campaign {
   drivers: Driver[]
 }
 interface AtRisk { poNumber: string; clientName: string; variety: string; flourKg: number; dueDate: string; lastMillableDay: string }
+// Every millable variety, for milling to stock beyond current orders (covered varieties + no-order ones).
+interface Millable { variety: string; poolKg: number; producedKg: number; committedKg: number | null; norm7Kg: number; hasDemand: boolean }
 interface DemandResponse {
   day: string; horizonDays: number
-  campaigns: Campaign[]; atRisk: AtRisk[]
+  campaigns: Campaign[]; atRisk: AtRisk[]; millable: Millable[]
   trend: { todayKg: number; yesterdayKg: number; avg7Kg: number }
 }
+// A row in the "Mill to stock" section: a millable variety not in an active campaign, enriched with
+// its campaign's order context (demand + drivers) when it has one.
+interface StockRow { variety: string; poolKg: number; producedKg: number; committedKg: number | null; demandKg: number; norm7Kg: number; drivers: Driver[]; hasDemand: boolean }
 
 const fmt = (n: number) => Math.round(n).toLocaleString('en-IN')
 const nowHM = () => new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
@@ -42,6 +47,15 @@ function evalWarn(c: Campaign, target: number, horizonDays: number): Warn | null
     return { level: 'crit', msg: `Below the must-mill floor of ${fmt(c.floorKg)} kg — an order due today would miss its dispatch.` }
   if (target > c.proposedKg * 1.5 && target - c.proposedKg >= 150)
     return { level: 'warn', msg: `Above what the ${horizonDays}-day window needs (${fmt(c.proposedKg)} kg). ~${fmt(target - c.proposedKg)} kg would sit unsold and start aging.` }
+  return null
+}
+
+// Mill-to-stock guardrail: no demand floor to enforce (this is discretionary), just the fat-finger
+// catch — a target that's a large multiple of the variety's recent daily average.
+function evalStockWarn(row: StockRow, target: number): Warn | null {
+  if (!(target > 0)) return null
+  if (row.norm7Kg > 0 && target >= row.norm7Kg * 4 && target >= 1000)
+    return { level: 'warn', msg: `That's ${(target / row.norm7Kg).toFixed(1)}× ${row.variety}'s recent daily average (${fmt(row.norm7Kg)} kg). Did you mean ${fmt(target / 10)} kg?` }
   return null
 }
 
@@ -72,15 +86,24 @@ export default function PlanBoard() {
   const [horizon, setHorizon] = useState<number | null>(null)
   const [showShare, setShowShare] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [extraAdded, setExtraAdded] = useState<string[]>([]) // no-order varieties picked for make-to-stock
+  const [picker, setPicker] = useState('')
 
   const load = async (h?: number) => {
     setError(null)
     try {
       const res = await apiGet<DemandResponse>(`/plan/demand${h != null ? `?horizon=${h}` : ''}`)
       setData(res)
-      // seed the editable targets from committed (manager's prior intent) else the proposal
-      setTargets(Object.fromEntries(res.campaigns.map(c => [c.variety, c.committedKg ?? Math.round(c.proposedKg)])))
+      // seed the editable targets from committed (manager's prior intent) else the proposal. Include
+      // every millable variety so a committed make-to-stock target survives a reload (those varieties
+      // may carry no campaign at all).
+      const seed: Record<string, number> = {}
+      for (const c of res.campaigns) seed[c.variety] = c.committedKg ?? Math.round(c.proposedKg)
+      for (const m of res.millable) if (seed[m.variety] === undefined) seed[m.variety] = m.committedKg ?? 0
+      setTargets(seed)
       setDismissedDrift({})
+      setExtraAdded([])
+      setPicker('')
       setHorizon(res.horizonDays) // reflect the server-clamped value in the stepper
       setAsOf(nowHM())
     } catch (e) {
@@ -99,15 +122,24 @@ export default function PlanBoard() {
 
   const setTarget = (variety: string, kg: number) => setTargets(prev => ({ ...prev, [variety]: kg }))
 
+  const addVariety = (v: string) => {
+    if (!v) return
+    setExtraAdded(prev => (prev.includes(v) ? prev : [...prev, v]))
+    setTargets(prev => (prev[v] === undefined ? { ...prev, [v]: 0 } : prev))
+    setPicker('')
+  }
+
   const save = async () => {
     if (!data) return
     setSaving(true); setError(null)
     try {
-      // Only persist meaningful targets — a 0-kg (or trivial) line just clutters the plan and the
-      // floor's variety picker. Skipping a variety = its absence from the plan.
-      const lines = data.campaigns
-        .map(c => ({ variety: c.variety, targetKg: targets[c.variety] ?? 0 }))
-        .filter(l => l.targetKg >= 1)
+      // Persist every meaningful target across the whole board — demand-driven campaigns AND
+      // mill-to-stock rows (targets is keyed by variety, so both live in one map). A 0-kg (or trivial)
+      // line just clutters the plan and the floor's variety picker, so skip it — its absence = not
+      // planned today.
+      const lines = Object.entries(targets)
+        .map(([variety, targetKg]) => ({ variety, targetKg: Number(targetKg) || 0 }))
+        .filter(l => l.variety && l.targetKg >= 1)
       await apiPut('/plan', { day: data.day, lines })
       await load()
     } catch (e) {
@@ -117,29 +149,53 @@ export default function PlanBoard() {
     }
   }
 
-  // Bucketing. Active = there's actually flour to mill (>=1 kg). Done = milled today, nothing left.
-  // Everything else (nothing to mill AND nothing milled today — stock covers the orders) is just
-  // "covered": never an active card (a 0-kg card is pure noise, even if a stale committed target
-  // exists for it) and never "done".
-  const { active, done, coveredCount } = useMemo(() => {
+  // Bucketing. Active = there's actually flour to mill for orders (>=1 kg). Done = milled today,
+  // nothing left. Everything else is a candidate for "mill to stock" (below): a 0-kg demand card is
+  // pure noise, but the manager may still choose to build stock.
+  const { active, done, stockRows, pickerOptions } = useMemo(() => {
     const a: Campaign[] = [], d: Campaign[] = []
-    let covered = 0
     for (const c of data?.campaigns ?? []) {
       if (c.proposedKg >= 1) a.push(c)
       else if (c.producedKg > 0) d.push(c)
-      else covered++
     }
-    return { active: a, done: d, coveredCount: covered }
-  }, [data])
+    const shown = new Set([...a, ...d].map(c => c.variety))
+    const campByVariety = new Map((data?.campaigns ?? []).map(c => [c.variety, c]))
+    const extra = new Set(extraAdded)
 
+    // Mill-to-stock rows: every millable variety NOT already in an active/done campaign that either
+    // (a) has orders fully covered by stock, (b) already has a committed/started make-to-stock target,
+    // or (c) was hand-picked this session. No-order varieties the manager hasn't touched stay hidden
+    // (offered in the picker) so the board doesn't list every product with a 0.
+    const rows: StockRow[] = []
+    for (const m of data?.millable ?? []) {
+      if (shown.has(m.variety)) continue
+      const include = m.hasDemand || m.committedKg != null || m.producedKg > 0 || extra.has(m.variety)
+      if (!include) continue
+      const c = campByVariety.get(m.variety)
+      rows.push({
+        variety: m.variety, poolKg: m.poolKg, producedKg: m.producedKg, committedKg: m.committedKg,
+        norm7Kg: m.norm7Kg, demandKg: c?.demandKg ?? 0, drivers: c?.drivers ?? [], hasDemand: m.hasDemand,
+      })
+    }
+    rows.sort((x, y) => Number(y.hasDemand) - Number(x.hasDemand) || x.variety.localeCompare(y.variety))
+
+    const inRows = new Set(rows.map(r => r.variety))
+    const options = (data?.millable ?? [])
+      .filter(m => !shown.has(m.variety) && !inRows.has(m.variety))
+      .map(m => m.variety)
+    return { active: a, done: d, stockRows: rows, pickerOptions: options }
+  }, [data, extraAdded])
+
+  const shareStockRows = stockRows.filter(r => (targets[r.variety] ?? 0) >= 1)
   const shareText = useMemo(() => {
     if (!data) return ''
     const lines = active.map((c, i) => {
       const tag = c.urgency === 'slipping' || c.urgency === 'run_now' ? '  (urgent)' : c.urgency === 'queue' ? '  (later)' : ''
       return `${i + 1}. ${c.variety} — ${fmt(targets[c.variety] ?? c.proposedKg)} kg${tag}`
     })
-    return `🌾 Milling — ${data.day}\n${lines.join('\n')}`
-  }, [data, active, targets])
+    const stock = shareStockRows.map(r => `• ${r.variety} — ${fmt(targets[r.variety] ?? 0)} kg  (to stock)`)
+    return `🌾 Milling — ${data.day}\n${[...lines, ...stock].join('\n')}`
+  }, [data, active, shareStockRows, targets])
 
   const copyShare = async () => {
     try { await navigator.clipboard.writeText(shareText); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { /* clipboard blocked; textarea is selectable */ }
@@ -246,9 +302,51 @@ export default function PlanBoard() {
         </details>
       )}
 
-      {coveredCount > 0 && (
-        <p className="text-xs text-gray-400 text-center">{coveredCount} {coveredCount === 1 ? 'variety' : 'varieties'} with orders fully covered by stock — nothing to mill.</p>
-      )}
+      {/* mill to stock — beyond current orders (covered varieties + no-order varieties) */}
+      {data && (stockRows.length > 0 || pickerOptions.length > 0) && (() => {
+        const coveredCount = stockRows.filter(r => r.hasDemand).length
+        const toStockCount = stockRows.length - coveredCount
+        const parts: string[] = []
+        if (coveredCount) parts.push(`${coveredCount} covered by stock`)
+        if (toStockCount) parts.push(`${toStockCount} milling to stock`)
+        const summary = parts.length ? parts.join(' · ') : 'build stock beyond current orders'
+        return (
+          <details className="bg-white rounded-lg shadow-sm">
+            <summary className="px-4 py-3 text-sm cursor-pointer flex items-center gap-2 list-none">
+              <span className="w-5 h-5 rounded-full bg-indigo-50 text-indigo-600 ring-1 ring-indigo-200 inline-flex items-center justify-center text-xs">＋</span>
+              <span className="text-gray-800 font-medium">Mill to stock</span>
+              <span className="text-gray-400 text-xs">— {summary}</span>
+              <span className="ml-auto text-gray-300">▾</span>
+            </summary>
+            <div className="px-4 pb-4">
+              <p className="text-[11px] text-indigo-700 bg-indigo-50 ring-1 ring-indigo-200 rounded-lg px-3 py-2 my-2 inline-block">
+                A target here mills fungible stock — it isn't tied to any order. The floor picks it up in the milling queue and it burns down like any other target.
+              </p>
+              {stockRows.length > 0 && (
+                <div className="divide-y divide-gray-100">
+                  {stockRows.map(r => (
+                    <StockRowView key={r.variety} row={r}
+                      target={targets[r.variety] ?? 0} setTarget={kg => setTarget(r.variety, kg)} />
+                  ))}
+                </div>
+              )}
+              {pickerOptions.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap pt-3 mt-1 border-t border-dashed border-gray-200">
+                  <span className="text-xs text-gray-500">Mill another variety to stock:</span>
+                  <select value={picker} onChange={e => setPicker(e.target.value)}
+                    className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white">
+                    <option value="">Choose a variety…</option>
+                    {pickerOptions.map(v => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                  <button onClick={() => addVariety(picker)} disabled={!picker}
+                    className="border border-gray-300 text-gray-700 rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">＋ Add</button>
+                  <span className="text-[11px] text-gray-400 ml-auto">milled varieties only · blends are assembled, not milled</span>
+                </div>
+              )}
+            </div>
+          </details>
+        )
+      })()}
 
       {/* share to miller */}
       {showShare && (
@@ -257,7 +355,7 @@ export default function PlanBoard() {
             <span className="text-sm font-semibold text-gray-800">Share to miller</span>
             <button onClick={() => setShowShare(false)} className="text-gray-400 hover:text-gray-600 text-lg leading-none">×</button>
           </div>
-          <textarea readOnly value={shareText} rows={Math.min(10, active.length + 1)}
+          <textarea readOnly value={shareText} rows={Math.min(12, active.length + shareStockRows.length + 1)}
             className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-mono text-gray-800 bg-gray-50" onFocus={e => e.currentTarget.select()} />
           <button onClick={copyShare} className="bg-gray-900 text-white rounded px-3 py-1.5 text-xs font-semibold">
             {copied ? 'Copied ✓' : 'Copy for WhatsApp'}
@@ -376,6 +474,11 @@ function PlanRow({ c, today, horizon, target, setTarget, drift, onUpdateDrift }:
             <span className={`w-1 h-6 rounded ${u.stripe}`} />
             <span className="font-medium text-gray-800">{c.variety}</span>
           </div>
+          {c.drivers.length > 0 && (
+            <button onClick={() => setOpen(o => !o)} className="mt-1 ml-3 text-xs text-indigo-600 font-medium">
+              {open ? '▾' : '▸'} {c.drivers.length} order{c.drivers.length > 1 ? 's' : ''} driving this
+            </button>
+          )}
         </td>
         <td className="px-4 py-3"><span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ring-1 ${u.chip}`}>{u.label}</span></td>
         <td className="px-4 py-3 text-gray-600">{lastMillableLabel(c.lastMillableDay, today)}</td>
@@ -390,7 +493,6 @@ function PlanRow({ c, today, horizon, target, setTarget, drift, onUpdateDrift }:
           </div>
           <div className="text-[11px] text-gray-400 mt-1">
             proposed {fmt(c.proposedKg)} · <button onClick={() => setTarget(0)} className="text-indigo-600">skip →0</button>
-            {c.drivers.length > 0 && <> · <button onClick={() => setOpen(o => !o)} className="text-indigo-600">{open ? 'hide' : 'orders'}</button></>}
           </div>
         </td>
       </tr>
@@ -416,6 +518,49 @@ function PlanRow({ c, today, horizon, target, setTarget, drift, onUpdateDrift }:
         </tr>
       )}
     </>
+  )
+}
+
+function StockRowView({ row, target, setTarget }: { row: StockRow; target: number; setTarget: (kg: number) => void }) {
+  const [open, setOpen] = useState(false)
+  const warn = evalStockWarn(row, target)
+  return (
+    <div className="py-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="font-medium text-gray-800">{row.variety}</span>
+        {row.hasDemand
+          ? <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full ring-1 bg-indigo-50 text-indigo-700 ring-indigo-200">covered</span>
+          : <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full ring-1 bg-gray-100 text-gray-500 ring-gray-200">no orders</span>}
+        <span className="text-xs text-gray-400">
+          {row.hasDemand
+            ? `${fmt(row.demandKg)} kg ordered · covered by ${fmt(row.poolKg)} kg stock`
+            : `making to stock · ${fmt(row.poolKg)} kg in stock`}
+        </span>
+        {row.drivers.length > 0 && (
+          <button onClick={() => setOpen(o => !o)} className="text-xs text-indigo-600">{open ? 'hide' : `${row.drivers.length} order${row.drivers.length > 1 ? 's' : ''}`}</button>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          <input type="number" min={0} step={50} value={target} onChange={e => setTarget(Number(e.target.value))}
+            className={`w-20 border rounded-lg px-2 py-1.5 text-sm text-right font-semibold tabular-nums ${warn ? 'border-amber-400' : 'border-gray-200'}`} />
+          <span className="text-[11px] text-gray-400">kg</span>
+        </div>
+      </div>
+      {warn && (
+        <div className="mt-2 text-xs rounded-lg px-3 py-2 bg-amber-50 text-gray-800 ring-1 ring-amber-200">
+          <span className="text-amber-600 font-bold">! </span>{warn.msg}
+        </div>
+      )}
+      {open && row.drivers.length > 0 && (
+        <div className="mt-2 text-xs text-gray-600 space-y-1">
+          {row.drivers.map((d, i) => (
+            <div key={i} className="flex justify-between gap-3">
+              <span>{d.clientName || d.poNumber}{d.fromBlend && <span className="ml-1 text-indigo-500">(blend)</span>} · due {d.dueDate}</span>
+              <span className="tabular-nums">{fmt(d.flourKg)} kg</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
