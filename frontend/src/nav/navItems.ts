@@ -43,6 +43,7 @@ import {
   UserCheck,
   Target,
   Wheat,
+  ListOrdered,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
@@ -124,6 +125,7 @@ export const NAV: NavSectionDef[] = [
     entries: [
       { label: 'Alarms', path: '/flags', icon: AlertTriangle, roles: [...MGRS, 'quality_manager'] },
       { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
+      { label: 'Demand', path: '/demand', icon: ListOrdered, roles: MGRS },
       { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },

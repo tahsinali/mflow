@@ -1,0 +1,234 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { apiGet, apiPost } from '../api/client'
+import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
+
+// The Demand Dashboard — every sales order with a short LLM-written fulfilment narrative. The numbers
+// are computed server-side (never by the model); the model only phrases them. Summaries are cached on
+// the PoDraft, so the page paints instantly from cache and only asks the server to (re)generate the
+// missing/stale ones after load.
+
+interface Line {
+  sku: string; orderedUnits: number; orderedKg: number; deliveredUnits: number; deliveredKg: number
+  fillPct: number; jobStatus: string | null; cancelled: boolean
+}
+interface MakeupChild { shortId: string | null; targetUnits: number; status: string }
+interface Row {
+  id: string; soCode: string; poNumbers: string[]; clientName: string | null
+  status: string; closeReason: 'all_dispatched' | 'expired' | null
+  closed: boolean; dueStatus: 'past' | 'today' | 'future' | 'undated'
+  dispatchTargetDate: string | null
+  orderedUnits: number; orderedKg: number; deliveredUnits: number; deliveredKg: number; deliveredPct: number
+  lines: Line[]; makeupChildren: MakeupChild[]
+  summary: string | null; summaryStale: boolean
+}
+interface Scope { total: number; open: number; closed: number; closedWithinDays: number | null }
+const WINDOW_LABELS: Record<string, string> = { '30': '30 days', '90': '90 days', '365': '1 year', all: 'all time' }
+
+const fmtDate = (s: string | null) => (s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—')
+const kg = (n: number) => `${n.toLocaleString('en-IN')} kg`
+const u = (n: number) => `${n.toLocaleString('en-IN')} u`
+
+// Delivered % → chip colour. A short-close reads red, a healthy fill green, partial amber.
+function pctTone(pct: number): string {
+  if (pct >= 90) return 'bg-green-100 text-green-700'
+  if (pct >= 50) return 'bg-amber-100 text-amber-700'
+  return 'bg-red-100 text-red-700'
+}
+function statusTone(status: string): string {
+  if (status === 'expired') return 'bg-red-100 text-red-700'
+  if (status === 'completed') return 'bg-gray-200 text-gray-700'
+  if (status === 'created') return 'bg-green-100 text-green-700'
+  return 'bg-blue-100 text-blue-700' // review
+}
+const statusLabel = (r: Row) =>
+  r.status === 'completed' ? 'delivered' : r.status === 'expired' ? 'short-closed' : r.status === 'created' ? 'in production' : 'in review'
+
+export default function DemandDashboardPage() {
+  const [rows, setRows] = useState<Row[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState<Set<string>>(new Set())     // ids whose summary is generating
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [clientFilter, setClientFilter] = useStickyState('demand.dashboard.client')
+  const [days, setDays] = useStickyState('demand.dashboard.days', '90')
+  const [scope, setScope] = useState<Scope | null>(null)
+  const generatedOnce = useRef(false)
+
+  const markBusy = (ids: string[], on: boolean) =>
+    setBusy(prev => { const n = new Set(prev); for (const id of ids) on ? n.add(id) : n.delete(id); return n })
+
+  // Ask the server to (re)generate summaries for the given SOs and patch the returned prose in.
+  async function generate(ids: string[], force = false) {
+    if (!ids.length) return
+    markBusy(ids, true)
+    try {
+      const { summaries } = await apiPost<{ summaries: Record<string, string> }>('/demand/summarize', { poIds: ids, force })
+      setRows(prev => prev.map(r => summaries[r.id] ? { ...r, summary: summaries[r.id], summaryStale: false } : r))
+    } catch (e) {
+      setErr(String((e as Error).message ?? e))
+    } finally {
+      markBusy(ids, false)
+    }
+  }
+
+  const load = async () => {
+    setLoading(true); setErr(null)
+    try {
+      const { rows, scope } = await apiGet<{ rows: Row[]; scope: Scope }>(`/demand/dashboard?days=${encodeURIComponent(days)}`)
+      setRows(rows); setScope(scope)
+      // Fill in the summaries that are missing or stale (crossing a due date makes a summary stale too).
+      const need = rows.filter(r => r.summary == null || r.summaryStale).map(r => r.id)
+      if (need.length) generate(need)
+      generatedOnce.current = true
+    } catch {
+      setErr('The Demand Dashboard is available to plant and ops managers only.')
+    } finally { setLoading(false); setLoaded(true) }
+  }
+  useEffect(() => { load() }, [days])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const clients = useMemo(() => {
+    const s = new Set<string>()
+    for (const r of rows) { const c = (r.clientName ?? '').trim(); if (c) s.add(c) }
+    return [...s].sort((a, b) => a.localeCompare(b))
+  }, [rows])
+  usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
+
+  const visible = rows.filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
+
+  return (
+    <div className="p-4 max-w-4xl mx-auto">
+      <div className="flex items-center justify-between mb-1">
+        <h1 className="text-lg font-semibold">Demand Dashboard</h1>
+        <button onClick={load} disabled={loading}
+          className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50">↻ Refresh</button>
+      </div>
+      <p className="text-xs text-gray-400 mb-2">Every sales order, with a short summary of how its fulfilment is going. Numbers are exact; the wording is AI-generated.</p>
+
+      {/* Scope — states exactly what's on screen: open orders are always shown; closed ones within the window. */}
+      <div className="flex items-center gap-2 flex-wrap mb-3">
+        {scope && (
+          <span className="text-xs text-gray-500">
+            <b className="text-gray-700">{scope.total}</b> sales order{scope.total === 1 ? '' : 's'}
+            {clientFilter && <> · filtered to {clientFilter}</>}
+            <span className="text-gray-400"> — {scope.open} open, {scope.closed} closed</span>
+          </span>
+        )}
+        <span className="text-gray-300">·</span>
+        <label className="flex items-center gap-1 text-xs text-gray-500">
+          Closed within
+          <select value={days} onChange={e => setDays(e.target.value)}
+            className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
+            {Object.entries(WINDOW_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+        {clients.length >= 2 && (
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            Client
+            <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[12rem]">
+              <option value="">All clients</option>
+              {clients.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      <p className="text-[11px] text-gray-400 mb-3 -mt-1">Open orders (in review / in production) are always shown; delivered and short-closed orders appear when their dispatch target falls within {WINDOW_LABELS[days] ?? days}.</p>
+
+      {err && <p className="text-sm text-red-600 mb-2">{err}</p>}
+      {loading && <p className="text-sm text-gray-500">Loading…</p>}
+
+      <div className="space-y-3">
+        {visible.map(r => {
+          const generating = busy.has(r.id)
+          const isOpen = !!open[r.id]
+          const cancelledLines = r.lines.filter(l => l.cancelled).length
+          const cancelledKids = r.makeupChildren.filter(c => c.status === 'cancelled').length
+          return (
+            <div key={r.id} className="border border-gray-200 rounded-lg overflow-hidden">
+              {/* Header — PO number(s), client, target, status + delivered% */}
+              <div className="flex items-start justify-between gap-3 px-4 pt-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-gray-900">{r.soCode}</span>
+                    <span className={`px-2 py-0.5 rounded text-[11px] ${statusTone(r.status)}`}>{statusLabel(r)}</span>
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${pctTone(r.deliveredPct)}`}>{r.deliveredPct}% {r.closed ? 'delivered' : 'shipped'}</span>
+                  </div>
+                  <div className="text-xs text-gray-500 mt-0.5">
+                    {r.poNumbers.length ? r.poNumbers.join(' + ') : '(no PO number)'} · {r.clientName ?? '—'} · target {fmtDate(r.dispatchTargetDate)}
+                  </div>
+                </div>
+                <div className="text-right text-xs text-gray-500 shrink-0">
+                  <div>{u(r.deliveredUnits)} / {u(r.orderedUnits)}</div>
+                  <div>{kg(r.deliveredKg)} / {kg(r.orderedKg)}</div>
+                </div>
+              </div>
+
+              {/* AI narrative */}
+              <div className="px-4 py-2">
+                {generating
+                  ? <p className="text-sm text-gray-400 italic">Generating summary…</p>
+                  : r.summary
+                    ? <p className="text-sm text-gray-800 leading-snug">{r.summary}{r.summaryStale && <span className="text-amber-500" title="Underlying numbers changed since this was written"> ·  stale</span>}</p>
+                    : <p className="text-sm text-gray-400 italic">No summary yet.</p>}
+              </div>
+
+              {/* Footer — expand + regenerate */}
+              <div className="flex items-center justify-between px-4 pb-2">
+                <button className="text-xs text-blue-600 hover:underline"
+                  onClick={() => setOpen(o => ({ ...o, [r.id]: !o[r.id] }))}>
+                  {isOpen ? '▾ Hide lines' : `▸ ${r.lines.length} line${r.lines.length === 1 ? '' : 's'}`}
+                  {cancelledLines > 0 && <span className="text-red-500"> · {cancelledLines} cancelled</span>}
+                  {cancelledKids > 0 && <span className="text-red-500"> · {cancelledKids} makeup cancelled</span>}
+                </button>
+                <button className="text-xs text-gray-400 hover:text-gray-700 disabled:opacity-40"
+                  disabled={generating} onClick={() => generate([r.id], true)}>↻ Reword</button>
+              </div>
+
+              {isOpen && (
+                <div className="border-t border-gray-100 bg-gray-50/60 px-4 py-2">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-[11px] text-gray-500">
+                        <th className="text-left font-medium py-1">SKU</th>
+                        <th className="text-right font-medium py-1">Ordered</th>
+                        <th className="text-right font-medium py-1">Delivered</th>
+                        <th className="text-right font-medium py-1">Fill</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {r.lines.map((l, i) => (
+                        <tr key={i} className={`border-t border-gray-100 ${l.cancelled ? 'text-red-600' : 'text-gray-800'}`}>
+                          <td className="py-1 pr-2">
+                            {l.sku}
+                            {l.cancelled && <span className="ml-1 text-[10px] uppercase tracking-wide">cancelled</span>}
+                          </td>
+                          <td className="py-1 text-right whitespace-nowrap">{l.orderedUnits} u · {l.orderedKg} kg</td>
+                          <td className="py-1 text-right whitespace-nowrap">{l.deliveredUnits} u · {l.deliveredKg} kg</td>
+                          <td className="py-1 text-right">{l.fillPct}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {r.makeupChildren.length > 0 && (
+                    <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] text-gray-500">Makeup jobs:</span>
+                      {r.makeupChildren.map((c, i) => (
+                        <span key={i} className={`px-1.5 py-0.5 rounded text-[11px] ${c.status === 'cancelled' ? 'bg-red-100 text-red-700' : c.status === 'superseded' ? 'bg-gray-200 text-gray-600' : 'bg-gray-100 text-gray-700'}`}>
+                          {c.shortId ?? '—'} · {c.targetUnits} u · {c.status}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {!loading && visible.length === 0 && (
+          <p className="text-sm text-gray-500">{rows.length === 0 ? 'No sales orders yet.' : 'No sales orders match the current filter.'}</p>
+        )}
+      </div>
+    </div>
+  )
+}
