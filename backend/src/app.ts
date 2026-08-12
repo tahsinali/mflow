@@ -54,6 +54,7 @@ import workerWagesRouter from './routes/workerWages'
 import attendanceRouter from './routes/attendance'
 import payrollRouter from './routes/payroll'
 import reportsRouter from './routes/reports'
+import fixedAssetsRouter from './routes/fixedAssets'
 import planRouter from './routes/plan'
 import productionRouter from './routes/production'
 
@@ -136,6 +137,7 @@ export function createApp() {
   app.use('/api/attendance', attendanceRouter)
   app.use('/api/payroll', payrollRouter)
   app.use('/api/reports', reportsRouter)
+  app.use('/api/fixed-assets', fixedAssetsRouter)
   app.use('/api/reports/wages', workerWagesRouter)
   app.use('/api/plan', planRouter)
   app.use('/api/production', productionRouter)
