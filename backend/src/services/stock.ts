@@ -6,6 +6,7 @@ import StockAdjustment from '../models/StockAdjustment'
 import Task from '../models/Task'
 import { subLotKg } from './subLotKg'
 import { splitRemaining, type LotInput } from './lotRemaining'
+import { computeNonMilledSet } from './milledVarieties'
 
 export interface VarietyStock {
   produced: number
@@ -79,7 +80,7 @@ export function walkProjection(onHand: number, days: DayPoint[], minKg = 0, toda
 // Derive current on-hand stock per grainVariety for an org, from existing primitives.
 export async function computeStock(orgId: string): Promise<Record<string, VarietyStock>> {
   const [jobs, subs, kgConfigs, adjustments, fills] = await Promise.all([
-    ProductionJob.find({ orgId }).select('_id grainVariety packSizeGrams packedTotalKg qty'),
+    ProductionJob.find({ orgId }).select('_id grainVariety productionMode packSizeGrams packedTotalKg qty'),
     // Reversed (corrected) lots are excluded from all pool math at the query level.
     SubLot.find({ orgId, reversedAt: { $exists: false } }).select('jobId variety drumCount kg qcPassed expiresAt createdAt writeOffKg'),
     ProductConfig.find({ orgId }).select('productKey kgPerDrum productType blendRecipe'),
@@ -183,8 +184,16 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
   // onHand total stays produced − consumed + adj. Override the expired/drawable split with a
   // lot-accurate FEFO net so already-drawn (incl. expired) lots stop showing as stock.
   const base = combineStock(produced, consumed, adj)
+  // Repack/outsourced varieties are never milled — their stock lives in the raw-material ledger, not
+  // the flour pool. Drop them so they can't surface as phantom "milled flour" (the Stock page, the
+  // adjustment datalist, and shortfall projection all derive from these keys).
+  const nonMilled = computeNonMilledSet(
+    jobs.map(j => ({ grainVariety: j.get('grainVariety'), productionMode: j.get('productionMode') })),
+    Object.keys(lotsByVariety),
+  )
   const out: Record<string, VarietyStock> = {}
   for (const v of Object.keys(base)) {
+    if (nonMilled.has(v)) continue
     const split = splitRemaining(lotsByVariety[v] ?? [], consumed[v] ?? 0, now)
     const onHand = base[v].onHand
     // Manual StockAdjustments (found-stock / reconciliation deltas) aren't tied to any lot — there's no
