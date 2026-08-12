@@ -541,7 +541,10 @@ to:
   for (const v of Object.keys(base)) {
     const split = splitRemaining(lotsByVariety[v] ?? [], consumed[v] ?? 0, now)
     const onHand = base[v].onHand
-    const qcPassedOnHand = Math.max(0, Math.min(onHand, split.qcPassedOnHand))
+    // Fold the variety-level adjustment into drawable — it has no lot to net against, so
+    // adjustment-only stock (a StockAdjustment with no SubLot, e.g. found/opening stock) stays
+    // drawable, matching the old `pq − c + a` formula. Clamp keeps it within [0, onHand].
+    const qcPassedOnHand = Math.max(0, Math.min(onHand, split.qcPassedOnHand + (adj[v] ?? 0)))
     const expiredKg = Math.max(0, Math.min(onHand - qcPassedOnHand, split.expiredKg))
     out[v] = { ...base[v], qcPassedOnHand, expiredKg }
   }
