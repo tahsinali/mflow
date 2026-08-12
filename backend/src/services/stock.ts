@@ -5,7 +5,7 @@ import ProductConfig from '../models/ProductConfig'
 import StockAdjustment from '../models/StockAdjustment'
 import Task from '../models/Task'
 import { subLotKg } from './subLotKg'
-import { isExpired } from './expiry'
+import { splitRemaining, type LotInput } from './lotRemaining'
 
 export interface VarietyStock {
   produced: number
@@ -81,7 +81,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
   const [jobs, subs, kgConfigs, adjustments, fills] = await Promise.all([
     ProductionJob.find({ orgId }).select('_id grainVariety packSizeGrams packedTotalKg qty'),
     // Reversed (corrected) lots are excluded from all pool math at the query level.
-    SubLot.find({ orgId, reversedAt: { $exists: false } }).select('jobId variety drumCount kg qcPassed expiresAt'),
+    SubLot.find({ orgId, reversedAt: { $exists: false } }).select('jobId variety drumCount kg qcPassed expiresAt createdAt writeOffKg'),
     ProductConfig.find({ orgId }).select('productKey kgPerDrum productType blendRecipe'),
     StockAdjustment.find({ orgId }).select('grainVariety deltaKg'),
     // W4: in-progress packed-units come from the fill tally (in-flight jobs) or the merged Pack card
@@ -99,8 +99,7 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
   )
 
   const produced: Record<string, number> = {}
-  const producedQcPassed: Record<string, number> = {}   // W2: only QC-passed (qcPassed !== false) lots
-  const producedExpired: Record<string, number> = {}    // lot-expiry: QC-passed but EXPIRED (not drawable)
+  const lotsByVariety: Record<string, LotInput[]> = {}  // per-variety lots for the FEFO expired/drawable split
   const consumed: Record<string, number> = {}
   const adj: Record<string, number> = {}
 
@@ -117,14 +116,17 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     const variety = (sl.get('variety') as string | undefined) ?? (job?.get('grainVariety') as string | undefined)
     if (!variety) continue
     const perDrum = kgPerDrum.get(variety) ?? 0
-    const kg = subLotKg(sl.get('kg'), sl.get('drumCount'), perDrum)
-    produced[variety] = (produced[variety] ?? 0) + kg
-    if (sl.get('qcPassed') !== false) {
-      if (isExpired(sl.get('expiresAt'), now)) producedExpired[variety] = (producedExpired[variety] ?? 0) + kg
-      else producedQcPassed[variety] = (producedQcPassed[variety] ?? 0) + kg
-    }
-    // Blend consumption below is keyed by job output; job-less lots have no job to attribute to.
-    if (job) producedByJob.set(String(job._id), (producedByJob.get(String(job._id)) ?? 0) + kg)
+    const grossKg = subLotKg(sl.get('kg'), sl.get('drumCount'), perDrum)
+    // Physical write-down (reconciliation) reduces the lot's effective produce. Blend math below stays
+    // GROSS — a write-down reconciles physical intermediate stock, not a blend job's recorded output.
+    const writeOffKg = (sl.get('writeOffKg') as number) ?? 0
+    const effectiveKg = Math.max(0, grossKg - writeOffKg)
+    produced[variety] = (produced[variety] ?? 0) + effectiveKg
+    ;(lotsByVariety[variety] ??= []).push({
+      _id: sl.get('_id'), expiresAt: sl.get('expiresAt'), createdAt: sl.get('createdAt'),
+      qcPassed: sl.get('qcPassed'), effectiveKg,
+    })
+    if (job) producedByJob.set(String(job._id), (producedByJob.get(String(job._id)) ?? 0) + grossKg)
   }
 
   // Blend consumption: each blend job draws its INTERMEDIATE components by recipe fraction × its output.
@@ -178,7 +180,22 @@ export async function computeStock(orgId: string): Promise<Record<string, Variet
     adj[v] = (adj[v] ?? 0) + (a.get('deltaKg') as number)
   }
 
-  return combineStock(produced, consumed, adj, producedQcPassed, producedExpired)
+  // onHand total stays produced − consumed + adj. Override the expired/drawable split with a
+  // lot-accurate FEFO net so already-drawn (incl. expired) lots stop showing as stock.
+  const base = combineStock(produced, consumed, adj)
+  const out: Record<string, VarietyStock> = {}
+  for (const v of Object.keys(base)) {
+    const split = splitRemaining(lotsByVariety[v] ?? [], consumed[v] ?? 0, now)
+    const onHand = base[v].onHand
+    // Manual StockAdjustments (found-stock / reconciliation deltas) aren't tied to any lot — there's no
+    // QC gate for them to clear, so fold them straight into the drawable bucket, same as the prior
+    // (pq - c + a) formula did. Without this, a variety whose stock is purely adjustment-sourced (no
+    // SubLot at all) would see splitRemaining([], ...) return 0 and lose all drawable stock.
+    const qcPassedOnHand = Math.max(0, Math.min(onHand, split.qcPassedOnHand + (adj[v] ?? 0)))
+    const expiredKg = Math.max(0, Math.min(onHand - qcPassedOnHand, split.expiredKg))
+    out[v] = { ...base[v], qcPassedOnHand, expiredKg }
+  }
+  return out
 }
 
 export interface VarietyProjection {
