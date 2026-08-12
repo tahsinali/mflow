@@ -9,15 +9,27 @@ import { INCOME } from './seed-income-categories'
 // misLine mappings set for the MIS), this:
 //   1. sets `activity` on every existing category — keeping an admin's explicit choice if already set,
 //      else the canonical default for that key (from the seeds), else 'operating';
-//   2. APPENDS any seed category missing by key (capex/loan_repayment/interest_paid/owner_drawings,
-//      asset_sale/owner_capital_in) so bank lines can be tagged to them;
+//   2. APPENDS only the cash-flow-ENGINE categories a normal chart structurally lacks — the
+//      investing/financing/interest lines (capex/loan_repayment/interest_paid/owner_drawings;
+//      capital_loan_in/asset_sale/owner_capital_in) — and ONLY those that are missing by key;
 //   3. preserves every other field (label/costType/misLine/usableFor/isTransfer/active) untouched.
+// It deliberately does NOT append the generic opex seeds (supplies/food/salaries/utilities/freight/
+// bank_charges/repairs_maintenance/gst_taxes) or client_receipts: an org with its own curated chart
+// (salary, building_repairs, channel income cats, …) already covers those, so adding generic
+// duplicates would only clutter it.
 // Dry-run by default — prints the plan. Pass --apply to write. Scope: ONE org (arg 1).
 // Run: npx ts-node src/migrate-cashflow-activity.ts <orgSlug> [--apply]
 
 const ACTIVITIES = ['operating', 'investing', 'financing']
 const expDefault = new Map(CHART.map(c => [c.key, (c as any).activity as string]))
 const incDefault = new Map(INCOME.map(c => [c.key, (c as any).activity as string]))
+
+// The only keys ever appended (if missing). Everything else in the seeds is opex an existing chart
+// already has an equivalent for. capex/capital_loan_in are usually already present → set, not added.
+const CF_EXPENSE = new Set(['capex', 'loan_repayment', 'interest_paid', 'owner_drawings'])
+const CF_INCOME = new Set(['capital_loan_in', 'asset_sale', 'owner_capital_in'])
+const cfExpenseSeed = CHART.filter(c => CF_EXPENSE.has(c.key))
+const cfIncomeSeed = INCOME.filter(c => CF_INCOME.has(c.key))
 
 function reconcile(existing: any[], seed: any[], defaults: Map<string, string>) {
   const byKey = new Map(existing.map(c => [c.key, c]))
@@ -42,8 +54,8 @@ async function run() {
   const org = await Organization.findOne({ slug: orgId }).lean() as any
   if (!org) { console.error('org not found:', orgId); process.exit(1) }
 
-  const exp = reconcile(org.settings?.expenseCategories ?? [], CHART, expDefault)
-  const inc = reconcile(org.settings?.incomeCategories ?? [], INCOME, incDefault)
+  const exp = reconcile(org.settings?.expenseCategories ?? [], cfExpenseSeed, expDefault)
+  const inc = reconcile(org.settings?.incomeCategories ?? [], cfIncomeSeed, incDefault)
 
   console.log(`\n[${orgId}] expense categories (${exp.out.length}):`)
   console.log(exp.changes.length ? exp.changes.join('\n') : '  (no changes)')
