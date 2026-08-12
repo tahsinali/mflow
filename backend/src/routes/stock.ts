@@ -13,6 +13,7 @@ import { computeOnHandByMaterial } from '../services/rawStock'
 import { evaluateStatus, computeOnHand } from '../services/materials'
 import { computeCoverage } from '../services/stockoutForecastDb'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
+import { planVarietyReconcile, commitVarietyReconcile } from '../services/reconcileStock'
 
 const router = Router()
 const STOCK_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
@@ -216,6 +217,36 @@ router.post('/adjustments', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[stock adjust]', err)
     res.status(400).json({ error: 'stock_adjust_failed' })
+  }
+})
+
+// Physical-count reconciliation — preview the per-lot write-down (dry-run, no writes). plant_manager only.
+router.post('/reconcile', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const variety = String(req.body?.variety ?? '').trim()
+  const physicalKg = Number(req.body?.physicalKg)
+  if (!variety) return res.status(400).json({ error: 'variety_required' })
+  if (!Number.isFinite(physicalKg) || physicalKg < 0) return res.status(400).json({ error: 'invalid_physical' })
+  try {
+    res.json(await planVarietyReconcile(res.locals.orgId, variety, physicalKg))
+  } catch (err) {
+    console.error('[stock reconcile preview]', err)
+    res.status(400).json({ error: 'reconcile_failed' })
+  }
+})
+
+// Commit the reconciliation — stamps writeOffKg on the oldest lots. plant_manager only.
+router.post('/reconcile/commit', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const variety = String(req.body?.variety ?? '').trim()
+  const physicalKg = Number(req.body?.physicalKg)
+  if (!variety) return res.status(400).json({ error: 'variety_required' })
+  if (!Number.isFinite(physicalKg) || physicalKg < 0) return res.status(400).json({ error: 'invalid_physical' })
+  try {
+    res.json(await commitVarietyReconcile(res.locals.orgId, variety, physicalKg, res.locals.uid))
+  } catch (err) {
+    console.error('[stock reconcile commit]', err)
+    res.status(400).json({ error: 'reconcile_failed' })
   }
 })
 
