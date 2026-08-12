@@ -268,6 +268,27 @@ router.patch('/:id/lines', requireAuth, async (req, res) => {
   } catch (err) { console.error('[bank-statement retag]', err); res.status(400).json({ error: 'statement_retag_failed' }) }
 })
 
+// Correct the opening/closing balance on a committed statement — for when the parser missed the
+// opening balance (which breaks the cash-flow tie-out with no other fix). Explicit + logged; balances
+// may be negative (overdraft). Lines/totals are untouched — only the balance fields move.
+router.patch('/:id/balances', requireAuth, async (req, res) => {
+  if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const opening = Number(req.body?.openingBalance)
+  const closing = Number(req.body?.closingBalance)
+  if (!Number.isFinite(opening) || !Number.isFinite(closing)) return res.status(400).json({ error: 'bad_balances' })
+  try {
+    const stmt = await BankStatement.findOneAndUpdate(
+      { _id: req.params.id, orgId: res.locals.orgId },
+      { $set: { openingBalance: r2(opening), closingBalance: r2(closing), balancesEditedBy: res.locals.uid, balancesEditedAt: new Date() } },
+      { new: true },
+    ).select('openingBalance closingBalance').lean() as any
+    if (!stmt) return res.status(404).json({ error: 'not_found' })
+    res.json({ ok: true, openingBalance: stmt.openingBalance, closingBalance: stmt.closingBalance })
+  } catch (err) { console.error('[bank-statement balances]', err); res.status(400).json({ error: 'statement_balances_failed' }) }
+})
+
 // Handshake: re-zero cash-on-hand to the summed closing balances for the month.
 router.post('/handshake', requireAuth, async (req, res) => {
   if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })

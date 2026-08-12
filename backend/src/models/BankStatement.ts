@@ -18,6 +18,10 @@ const BankStatementSchema = new Schema({
   lines: { type: [LineSchema], default: [] },
   totalsByCategory: { type: Schema.Types.Mixed, default: {} },  // { in: {catKey: amt}, out: {catKey: amt} }
   uploadedBy: { type: String, required: true },
+  // Audit trail for a manual opening/closing-balance correction (a parser miss on the opening balance
+  // otherwise breaks the cash-flow tie-out with no way to fix it). Explicit + logged, not silent.
+  balancesEditedAt: { type: Date, default: null },
+  balancesEditedBy: { type: String, default: null },
   isTest: { type: Boolean, default: false },
 }, { timestamps: true })
 

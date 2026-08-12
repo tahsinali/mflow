@@ -50,6 +50,9 @@ export const fetchMonthAggregate = (month: string) => apiGet<MonthAggregate>(`/b
 export const fetchStatement = (id: string) => apiGet<{ statement: CommittedStatement }>(`/bank-statements/${id}`)
 export const retagStatement = (id: string, lines: { index: number; categoryKey: string }[]) =>
   apiPatch(`/bank-statements/${id}/lines`, { lines })
+// Correct a committed statement's opening/closing balance (e.g. parser missed the opening balance).
+export const updateBalances = (id: string, openingBalance: number, closingBalance: number) =>
+  apiPatch<{ ok: boolean; openingBalance: number; closingBalance: number }>(`/bank-statements/${id}/balances`, { openingBalance, closingBalance })
 export const runHandshake = (month: string) => apiPost<{ ok: boolean; cashOnHand: number; asOf: string }>(`/bank-statements/handshake?month=${month}`)
 export const exportUrl = (month: string, kind: 'summary' | 'ledger', format: 'pdf' | 'csv') =>
   `/bank-statements/export?month=${month}&kind=${kind}&format=${format}`

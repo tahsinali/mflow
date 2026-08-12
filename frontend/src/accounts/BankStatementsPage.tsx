@@ -3,7 +3,7 @@ import { apiGetBlob, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { uploadBankStatementFile } from '../photos/uploadPhoto'
 import {
-  resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, retagStatement, fetchCategories, fetchBankAccounts, runHandshake, exportUrl,
+  resolveStatement, commitStatement, fetchMonthAggregate, fetchStatement, retagStatement, updateBalances, fetchCategories, fetchBankAccounts, runHandshake, exportUrl,
   type ResolveResult, type ResolvedLine, type MonthAggregate,
 } from './bankStatementApi'
 
@@ -685,9 +685,16 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState('')
   const [dirty, setDirty] = useState(false)
+  // Editable opening/closing balance — a parser miss on the opening balance breaks the cash-flow
+  // tie-out with no other way to fix it. Buffered as strings so the inputs type cleanly.
+  const [opening, setOpening] = useState('')
+  const [closing, setClosing] = useState('')
+  const [balBase, setBalBase] = useState({ opening: 0, closing: 0 })
+  const [savingBal, setSavingBal] = useState(false)
+  const [balMsg, setBalMsg] = useState('')
   useEffect(() => {
     let live = true
-    setLines(null); setErr(''); setMsg(''); setDirty(false)
+    setLines(null); setErr(''); setMsg(''); setDirty(false); setBalMsg('')
     fetchStatement(id)
       .then(r => {
         if (!live) return
@@ -696,10 +703,26 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
           index: i, date: l.date, description: l.description, counterparty: l.counterparty,
           direction: l.direction, amount: l.amount, categoryKey: l.categoryKey,
         })))
+        setOpening(String(r.statement.openingBalance))
+        setClosing(String(r.statement.closingBalance))
+        setBalBase({ opening: r.statement.openingBalance, closing: r.statement.closingBalance })
       })
       .catch(e => { if (live) setErr(apiErrorMessage(e)) })
     return () => { live = false }
   }, [id])
+
+  const balDirty = Number(opening) !== balBase.opening || Number(closing) !== balBase.closing
+  const balValid = opening.trim() !== '' && closing.trim() !== '' && Number.isFinite(Number(opening)) && Number.isFinite(Number(closing))
+  async function saveBalances() {
+    if (!balValid) return
+    setSavingBal(true); setBalMsg('')
+    try {
+      const r = await updateBalances(id, Number(opening), Number(closing))
+      setBalBase({ opening: r.openingBalance, closing: r.closingBalance })
+      setBalMsg('Balances updated — the cash-flow tie-out will use these.')
+      onSaved()
+    } catch (e) { setBalMsg(apiErrorMessage(e)) } finally { setSavingBal(false) }
+  }
 
   const applyTag = (indices: number[], categoryKey: string | null) => {
     setMsg(''); setDirty(true)
@@ -722,6 +745,23 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
   const untagged = lines.filter(l => !l.categoryKey).length
   return (
     <div className="bg-gray-50 border-t border-gray-200 p-3 space-y-3">
+      {/* Opening/closing balance correction — fixes a parser miss that breaks the cash-flow tie-out. */}
+      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
+        <label className="text-xs text-gray-500">Opening balance
+          <input type="number" inputMode="decimal" value={opening} onChange={e => setOpening(e.target.value)} disabled={savingBal}
+            className="mt-0.5 block w-36 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+        </label>
+        <label className="text-xs text-gray-500">Closing balance
+          <input type="number" inputMode="decimal" value={closing} onChange={e => setClosing(e.target.value)} disabled={savingBal}
+            className="mt-0.5 block w-36 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+        </label>
+        <button type="button" onClick={saveBalances} disabled={!balDirty || !balValid || savingBal}
+          className="border border-emerald-600 text-emerald-700 rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
+          {savingBal ? 'Saving…' : 'Save balances'}
+        </button>
+        {balMsg && <span className="text-xs text-emerald-700">{balMsg}</span>}
+        <span className="basis-full text-[11px] text-gray-400">Correct these if the upload mis-read them (e.g. opening balance parsed as ₹0). Only the balances change — transaction rows are untouched.</span>
+      </div>
       <LineGridEditor lines={lines} onTag={applyTag} incomeCats={incomeCats} expenseCats={expenseCats} />
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-xs text-gray-400">{untagged > 0 ? `${untagged} untagged` : 'All rows tagged'}</span>
