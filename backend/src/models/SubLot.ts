@@ -46,6 +46,14 @@ const SubLotSchema = new mongoose.Schema({
     visualOk: { type: Boolean },
     note: { type: String },
   },
+  // --- physical-count reconciliation (stopgap for the phantom-inventory adoption gap) ---
+  // Cumulative kg written down on THIS lot when a manager reconciles book on-hand to a physical count.
+  // Effective produced = subLotKg(...) − writeOffKg (floored at 0). Targets specific (oldest) lots so a
+  // write-down never zeroes the fresh pool. Reversible by clearing the field. See services/reconcileStock.ts.
+  writeOffKg: { type: Number, default: 0 },
+  writeOffReason: { type: String },
+  writeOffBy: { type: String },
+  writeOffAt: { type: Date },
   // --- append-only correction fields ---
   reversedAt: { type: Date },
   reversedBy: { type: String },
