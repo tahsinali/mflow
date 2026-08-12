@@ -5,6 +5,7 @@ import SubLot from '../models/SubLot'
 import SubLotLedger from '../models/SubLotLedger'
 import { emitFlag } from './flags'
 import { notExpiredMatch } from './expiry'
+import { byFefoKey } from './fefo'
 
 // kg produced by a single SubLot = drumCount × kgPerDrum(variety).
 async function kgPerDrumFor(orgId: string, variety: string): Promise<number> {
@@ -39,8 +40,11 @@ export async function drawIntermediateFefo(
   // missing) so existing stock isn't stranded; new lots are excluded until their moisture gate clears.
   // Lot-expiry: expired sub-lots are excluded (hard block). FEFO = first-EXPIRY-out — sort by expiresAt
   // first (null/legacy lots sort ahead, then fall back to createdAt) so soonest-expiry stock is drawn first.
-  const lots = await SubLot.find({ orgId, jobId: { $in: jobIds }, qcPassed: { $ne: false }, ...notExpiredMatch(new Date()) })
-    .sort({ expiresAt: 1, createdAt: 1, _id: 1 }).select('_id jobId drumCount kg createdAt expiresAt').lean()
+  const lotsRaw = await SubLot.find({ orgId, jobId: { $in: jobIds }, qcPassed: { $ne: false }, ...notExpiredMatch(new Date()) })
+    .select('_id jobId drumCount kg createdAt expiresAt').lean()
+  // FEFO = first-EXPIRY-out; null best-before drawn last. Shared comparator keeps this in lockstep
+  // with the stock page's expired/drawable split (services/lotRemaining.ts).
+  const lots = [...lotsRaw].sort(byFefoKey)
 
   if (!lots.length) {
     await emitFlag({ orgId, type: 'traceability_gap', severity: 'warning', audience: ['inventory_manager', 'supervisor', 'ops_manager', 'plant_manager'],
