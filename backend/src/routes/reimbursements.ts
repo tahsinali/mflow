@@ -16,6 +16,9 @@ import { notifyReimbursementEvent } from '../services/reimbursementNotify'
 
 const router = Router()
 const pm = (res: Response) => hasRole(res, 'plant_manager')
+// Who can READ every claim (the full register), not just their own: the plant_manager (who approves)
+// plus the accountant (books role — needs visibility for reconciliation, but NOT approval powers).
+const canReadAll = (res: Response) => pm(res) || hasRole(res, 'accountant')
 // Reimbursements are oversight-staff only — managers, supervisors, and accounting. Floor workers
 // (miller/siever/packer/dispatcher/housekeeping) and the money-blind analyst cannot raise or view
 // claims. Mirrors the nav-link visibility. Approval stays plant_manager-only (`pm`).
@@ -112,9 +115,10 @@ router.get('/mine', requireAuth, async (_req, res) => {
   res.json({ claims: claims.map(serialize) })
 })
 
-// Plant-manager approval queue + history. Optional ?status= & ?submitter= filters.
+// Full register — approval queue + history. plant_manager (approves) + accountant (read-only, books).
+// Optional ?status= & ?submitter= filters.
 router.get('/', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canReadAll(res)) return res.status(403).json({ error: 'forbidden' })
   const q: Record<string, unknown> = { orgId: res.locals.orgId }
   if (typeof req.query.status === 'string' && req.query.status) q.status = req.query.status
   if (typeof req.query.submitter === 'string' && req.query.submitter) q.submittedBy = req.query.submitter
@@ -126,7 +130,7 @@ router.get('/:id', requireAuth, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
   const claim = await ReimbursementClaim.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
   if (!claim) return res.status(404).json({ error: 'not_found' })
-  if (!pm(res) && claim.submittedBy !== res.locals.uid) return res.status(403).json({ error: 'forbidden' })
+  if (!canReadAll(res) && claim.submittedBy !== res.locals.uid) return res.status(403).json({ error: 'forbidden' })
   res.json({ claim: serialize(claim) })
 })
 
