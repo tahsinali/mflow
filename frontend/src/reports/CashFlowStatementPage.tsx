@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchCashFlow, type CashFlowStatement, type CashSection } from './api'
+import { fetchCashFlow, type CashFlowStatement, type CashSection, type CashSubtotalLine } from './api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const thisMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
@@ -15,15 +15,22 @@ function Signed({ n, bold }: { n: number; bold?: boolean }) {
 // One activity section: inflow lines (＋), an optional inflow-summary row, outflow lines (−), then the
 // section net. `inflowSummaryLabel` surfaces the gross cash-in total (used on Operating to answer "how
 // much came in"); `footnote` clarifies what that total is (and isn't).
+// Largest amount first; the catch-all untagged bucket always sinks to the bottom of its list.
+function byAmountUntaggedLast(a: CashSubtotalLine, b: CashSubtotalLine) {
+  const au = a.key === '__untagged__', bu = b.key === '__untagged__'
+  if (au !== bu) return au ? 1 : -1
+  return b.amount - a.amount
+}
+
 function Section({ title, section, netLabel, inflowSummaryLabel, footnote }: {
   title: string; section: CashSection; netLabel: string; inflowSummaryLabel?: string; footnote?: string
 }) {
-  const inflows = section.inflows
-  const outflows = section.outflows
+  const inflows = [...section.inflows].sort(byAmountUntaggedLast)
+  const outflows = [...section.outflows].sort(byAmountUntaggedLast)
   const empty = inflows.length === 0 && outflows.length === 0
   return (
     <div className="mb-4 rounded-lg border border-gray-200 overflow-hidden">
-      <div className="px-3 py-2 bg-gray-50 text-[11px] font-bold uppercase tracking-wide text-gray-500">{title}</div>
+      <div className="px-3 py-2 bg-gray-100 text-[11px] font-bold uppercase tracking-wide text-gray-800">{title}</div>
       <table className="min-w-full text-sm">
         <tbody>
           {empty && (
