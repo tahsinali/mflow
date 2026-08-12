@@ -213,7 +213,8 @@ export async function computeMillingPlan(orgId: string, now: Date, horizonOverri
       // wrong: it includes EXPIRED flour that can't fulfil an order (sharbati had 4760 kg on hand,
       // all of it expired → hid 3546 kg of real milling demand). Using onHand−expired (rather than
       // qcPassedOnHand) still counts today's fresh pending-QC runs, so the campaign burns down live
-      // as the miller records; if a run later fails QC or expires, the remaining pops back up.
+      // as the miller records; if a run later fails QC or expires, the remaining pops back up. expiredKg
+      // is now lot-accurate (FEFO-netted per computeStock), so already-drawn expired lots no longer inflate it.
       const pool: Record<string, number> = {}
       for (const [variety, v] of Object.entries(stock)) {
         const s = v as { onHand: number; expiredKg?: number }

@@ -8,6 +8,11 @@ export interface LotRemaining { _id: unknown; expiresAt: Date | null; expired: b
 // order. The aggregate `consumed` is the authoritative consumption total (packedTotalKg + fill tally +
 // blend draws); distributing it oldest-first mirrors how flour is physically drawn, so already-drawn
 // old lots net to ~0. Never negative — a lot contributes at most its own effectiveKg.
+//
+// Consumption is allocated across ALL lots including pending-QC (qcPassed===false) ones. This is benign:
+// pending-QC lots are newest (latest/no expiry) so under null-last FEFO they sort last and only absorb
+// consumption after qc-passed lots are exhausted. Any drawable over-statement is caught downstream
+// by the qc-passed-only draw path.
 export function walkLotRemaining(lots: LotInput[], consumedKg: number, now: Date): LotRemaining[] {
   const sorted = [...lots].sort(byFefoKey)
   let need = Math.max(0, consumedKg)

@@ -38,8 +38,8 @@ export async function drawIntermediateFefo(
   const jobIds = jobs.map(j => j._id)
   // W2: only draw QC-passed intermediate flour. `qcPassed !== false` includes pre-W2 lots (field
   // missing) so existing stock isn't stranded; new lots are excluded until their moisture gate clears.
-  // Lot-expiry: expired sub-lots are excluded (hard block). FEFO = first-EXPIRY-out — sort by expiresAt
-  // first (null/legacy lots sort ahead, then fall back to createdAt) so soonest-expiry stock is drawn first.
+  // Lot-expiry: expired sub-lots are excluded (hard block). FEFO by byFefoKey: soonest-expiry first,
+  // lots with NO best-before sort LAST (they keep longest).
   const lotsRaw = await SubLot.find({ orgId, jobId: { $in: jobIds }, qcPassed: { $ne: false }, ...notExpiredMatch(new Date()) })
     .select('_id jobId drumCount kg createdAt expiresAt').lean()
   // FEFO = first-EXPIRY-out; null best-before drawn last. Shared comparator keeps this in lockstep

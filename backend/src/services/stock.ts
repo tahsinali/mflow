@@ -5,7 +5,6 @@ import ProductConfig from '../models/ProductConfig'
 import StockAdjustment from '../models/StockAdjustment'
 import Task from '../models/Task'
 import { subLotKg } from './subLotKg'
-import { isExpired } from './expiry'
 import { splitRemaining, type LotInput } from './lotRemaining'
 
 export interface VarietyStock {
