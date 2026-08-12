@@ -9,7 +9,7 @@ const VIEW_ROLES = ['plant_manager', 'ops_manager']
 
 // Which closed-order window the ?days= param maps to. Open orders are always shown; this only bounds how
 // far back closed (delivered / short-closed) orders reach. 'all' removes the bound.
-const WINDOWS: Record<string, number | null> = { '30': 30, '90': 90, '365': 365, all: null }
+const WINDOWS: Record<string, number | null> = { '7': 7, '30': 30, '90': 90, '365': 365, all: null }
 
 // The dashboard payload — facts + whatever narrative is already cached (no LLM calls, paints instantly) —
 // plus a `scope` block so the page can state exactly what's shown (counts + the closed-order window).
