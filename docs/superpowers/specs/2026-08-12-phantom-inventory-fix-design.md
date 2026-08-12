@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-12
 **Branch/worktree:** `feat/phantom-inventory` / `~/code/mflow-phantom-inventory`
-**Status:** Design approved (Approach 1). Awaiting spec review → implementation plan.
+**Status:** Implemented on feat/phantom-inventory; awaiting deploy + operational physical-count reconciliation.
 **Related memory:** `mflow_phantom_inventory.md` (diagnosis, 2026-08-11).
 
 ## Problem
