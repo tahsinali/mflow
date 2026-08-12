@@ -83,6 +83,7 @@ import OvertimePage from './payroll/OvertimePage'
 import PayoutPage from './payroll/PayoutPage'
 import AdvancesPage from './payroll/AdvancesPage'
 import MyWagePage from './payroll/MyWagePage'
+import { MY_WAGE_ENABLED } from './nav/navItems'
 import PlanBoard from './pages/PlanBoard'
 import ProductionRun from './pages/ProductionRun'
 import FlourQcQueue from './pages/FlourQcQueue'
@@ -157,8 +158,11 @@ export default function App() {
             <Route path="/payroll/payout" element={<PayoutPage />} />
             <Route path="/payroll/advances" element={<AdvancesPage />} />
             {/* The worker's own pay. Self-only: the endpoint reads the caller's token and takes
-                no userId, so there is no route shape that shows anyone else's wage. */}
-            <Route path="/my-wage" element={<MyWagePage />} />
+                no userId, so there is no route shape that shows anyone else's wage.
+                Withheld while floor logins are shared — being the right token for the WRONG person
+                is the one thing self-only cannot defend against. Flip MY_WAGE_ENABLED (nav + the
+                backend gate in routes/payroll.ts) to restore. */}
+            {MY_WAGE_ENABLED && <Route path="/my-wage" element={<MyWagePage />} />}
             <Route path="/incidents" element={<IncidentsPage />} />
             <Route path="/incidents/report" element={<IncidentReportPage />} />
             <Route path="/reimbursements" element={<ReimbursementsPage />} />

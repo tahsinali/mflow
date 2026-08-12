@@ -74,7 +74,20 @@ const cell = (d: any) => ({
 // rather than to someone managing them, so it is gated on doing the work, not on seniority.
 // Managers are on the wage register for unrelated reasons and have Payout for the same numbers.
 const FLOOR_ROLES = ['miller', 'siever', 'packer', 'housekeeping']
-const canSeeOwnWage = (res: Response) => FLOOR_ROLES.some(r => hasRole(res, r))
+
+// TEMPORARILY OFF (Shobhit, 2026-08-12). Floor logins are known to be shared — one worker can sign
+// in as another — so a self-only wage screen still shows somebody their colleague's pay. Role
+// gating cannot fix that: the request IS authenticated, as the wrong person. Until login identity
+// is trustworthy, the honest answer is that this screen must not exist.
+//
+// Enforced HERE and not only by hiding the nav entry, because a hidden link is not access control —
+// the URL and the endpoint would both still answer.
+//
+// To re-enable: flip this to true AND flip MY_WAGE_ENABLED in frontend/src/nav/navItems.ts (which
+// also restores the route in App.tsx). Both, or the page ships unreachable or broken.
+export const MY_WAGE_ENABLED = false
+
+const canSeeOwnWage = (res: Response) => MY_WAGE_ENABLED && FLOOR_ROLES.some(r => hasRole(res, r))
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 

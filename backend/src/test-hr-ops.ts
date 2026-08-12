@@ -6,6 +6,7 @@ import WorkerWage from './models/WorkerWage'
 import Organization from './models/Organization'
 import { recomputeDay } from './services/attendance'
 import { as, makeOrg, makeUser } from './test/http'
+import { MY_WAGE_ENABLED } from './routes/payroll'
 
 // HR-Ops. Two things under test, both of which decide what someone is paid:
 //
@@ -186,8 +187,7 @@ describe('a forgotten punch-out goes stale, overnight overtime does not', () => 
   })
 })
 
-describe('GET /api/payroll/me/wage', () => {
-  const floor = (orgId: string, uid: string) => as({ uid, roles: ['packer'], orgId })
+describe('GET /api/payroll/me/wage — always enforced', () => {
 
   it('is refused to anyone who is not a floor worker', async () => {
     const res = await as({ uid: 'pm', roles: ['plant_manager'], orgId: ORG }).get('/api/payroll/me/wage')
@@ -195,6 +195,30 @@ describe('GET /api/payroll/me/wage', () => {
     const acct = await as({ uid: 'ac', roles: ['accountant'], orgId: ORG }).get('/api/payroll/me/wage')
     expect(acct.status).toBe(403)
   })
+
+  // WHILE MY_WAGE_ENABLED IS FALSE this is the behaviour that matters, and it supersedes every
+  // expectation below — those describe the screen as designed and start passing again when the flag
+  // is flipped back on. Withheld because floor logins are shared: the request is authenticated, just
+  // as the wrong person, which is precisely what a self-only endpoint cannot detect.
+  // If this test starts failing, someone re-enabled the endpoint — confirm logins are no longer
+  // shared before assuming that was intended.
+  it('is withheld from floor workers too while logins are shared', async () => {
+    const u = await makeUser(ORG, { joinedOn: new Date('2020-01-01') })
+    const uid = u.get('firebaseUid')
+    await wageFor(uid, new Date().toISOString().slice(0, 7), { monthlyWage: 21600, dailyHours: 12 })
+
+    const res = await as({ uid, roles: ['packer'], orgId: ORG }).get('/api/payroll/me/wage')
+    expect(res.status).toBe(403)
+    // And no wage figure leaks in the denial body.
+    expect(JSON.stringify(res.body)).not.toContain('21600')
+  })
+})
+
+// The screen AS DESIGNED. Skipped while MY_WAGE_ENABLED is false so the suite stays honest rather
+// than permanently red — and these come back automatically the moment the flag is flipped, so the
+// design is still pinned down and cannot rot while it is switched off.
+describe.skipIf(!MY_WAGE_ENABLED)('GET /api/payroll/me/wage — when enabled', () => {
+  const floor = (orgId: string, uid: string) => as({ uid, roles: ['packer'], orgId })
 
   it('reports no wage on file rather than ₹0 when the worker is not enrolled', async () => {
     const u = await makeUser(ORG)

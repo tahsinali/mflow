@@ -119,6 +119,12 @@ const PAYROLL_MONEY: Role[] = ['plant_manager', 'accountant']
 // Deliberately NOT managers — they hold a wage row for unrelated reasons, they have Payout for the
 // same figures, and a manager nagged to punch teaches everyone to ignore the nudge.
 const FLOOR_ROLES: Role[] = ['miller', 'siever', 'packer', 'housekeeping']
+
+// My Wage is TEMPORARILY OFF (Shobhit, 2026-08-12) — floor logins are shared, so a self-only wage
+// screen still shows one worker another's pay. Hiding the link is only half of it; the endpoint is
+// gated too (MY_WAGE_ENABLED in backend/src/routes/payroll.ts) and BOTH must be flipped to restore
+// it. Exported so App.tsx drops the route from the same switch rather than keeping a dead one.
+export const MY_WAGE_ENABLED = false
 // Mirrors PLANNER_ROLES in backend/src/routes/plan.ts — who can set the daily milling targets.
 const PLANNER_ROLES: Role[] = ['plant_manager', 'ops_manager', 'supervisor']
 
@@ -185,7 +191,10 @@ export const NAV: NavSectionDef[] = [
       { label: 'Punch In/Out', path: '/attendance', icon: Fingerprint, roles: ALL_ROLES },
       // The worker's own pay — history, this month projected, overtime. Self-only; floor roles
       // only. Managers have Payout for the same numbers across everyone.
-      { label: 'My Wage', path: '/my-wage', icon: Wallet, roles: FLOOR_ROLES },
+      // Withheld while floor logins are shared — see MY_WAGE_ENABLED above.
+      ...(MY_WAGE_ENABLED
+        ? [{ label: 'My Wage', path: '/my-wage', icon: Wallet, roles: FLOOR_ROLES }]
+        : []),
       // The daily pay-disposition queue: every day a worker didn't punch, answered the next day
       // while it's still fresh. Sits above Attendance Review because it's the one that runs daily.
       { label: 'Attendance to Confirm', path: '/attendance/queue', icon: CalendarClock, roles: ATTENDANCE_REVIEW },
