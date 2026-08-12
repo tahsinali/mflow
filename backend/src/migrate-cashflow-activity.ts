@@ -26,7 +26,9 @@ const incDefault = new Map(INCOME.map(c => [c.key, (c as any).activity as string
 
 // The only keys ever appended (if missing). Everything else in the seeds is opex an existing chart
 // already has an equivalent for. capex/capital_loan_in are usually already present → set, not added.
-const CF_EXPENSE = new Set(['capex', 'loan_repayment', 'interest_paid', 'owner_drawings'])
+// gst_taxes is included so tax payments have an Operating home — otherwise they fall to untagged
+// (a cash statement with GST-inclusive receipts needs the offsetting tax outflow to net correctly).
+const CF_EXPENSE = new Set(['capex', 'loan_repayment', 'interest_paid', 'owner_drawings', 'gst_taxes'])
 const CF_INCOME = new Set(['capital_loan_in', 'asset_sale', 'owner_capital_in'])
 const cfExpenseSeed = CHART.filter(c => CF_EXPENSE.has(c.key))
 const cfIncomeSeed = INCOME.filter(c => CF_INCOME.has(c.key))

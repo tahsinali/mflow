@@ -24,7 +24,7 @@ export const CHART = [
   { key: 'freight',             label: 'Freight',               active: true, usableFor: ['expense'], costType: 'direct',   activity: 'operating' },
   { key: 'bank_charges',        label: 'Bank charges',          active: true, usableFor: ['expense'], costType: 'overhead', activity: 'operating' },
   { key: 'repairs_maintenance', label: 'Repairs & maintenance', active: true, usableFor: ['expense'], costType: 'overhead', activity: 'operating' },
-  { key: 'gst_taxes',           label: 'GST / Taxes',           active: true, usableFor: ['expense'], costType: 'excluded', activity: 'operating' },
+  { key: 'gst_taxes',           label: 'GST / Taxes',           active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'operating' },
   { key: 'misc',                label: 'Misc',                  active: true, usableFor: ['reimbursement', 'expense'], costType: 'overhead', activity: 'operating' },
   // Cash-flow-only categories (below-EBITDA, so costType + misLine 'excluded'): investing + financing.
   { key: 'capex',          label: 'Capex',          active: true, usableFor: ['expense'], costType: 'excluded', misLine: 'excluded', activity: 'investing' },

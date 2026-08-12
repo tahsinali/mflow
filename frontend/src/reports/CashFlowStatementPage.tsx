@@ -113,7 +113,7 @@ export default function CashFlowStatementPage() {
         <>
           <Section title="Operating activities" section={rep.operating} netLabel="Net cash from operating"
             inflowSummaryLabel="Total cash received (incl. GST)"
-            footnote="Inflows are gross bank receipts — GST-inclusive, and cash actually banked. This is NOT accrual revenue and NOT net income; the GST collected in these receipts is remitted separately as a tax payment." />
+            footnote="Inflows are gross bank receipts — GST-inclusive, and cash actually banked. This is NOT accrual revenue and NOT net income. The GST collected isn't profit — it's remitted to the government, and those payments show as the GST / Taxes outflow above (also Operating), so the section nets to real cash." />
           <Subtotal label="Operating Cash Flow" amount={rep.ocf} tone="emerald" />
 
           <Section title="Investing activities" section={rep.investing} netLabel="Net cash from investing" />
