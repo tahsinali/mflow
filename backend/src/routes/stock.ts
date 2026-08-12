@@ -9,6 +9,7 @@ import MaterialLedger from '../models/MaterialLedger'
 import ProductConfig from '../models/ProductConfig'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
+import { nonMilledVarietySet } from '../services/milledVarieties'
 import { computeOnHandByMaterial } from '../services/rawStock'
 import { evaluateStatus, computeOnHand } from '../services/materials'
 import { computeCoverage } from '../services/stockoutForecastDb'
@@ -37,6 +38,11 @@ router.get('/', requireAuth, async (_req, res) => {
       if (c.productKey) known.add(c.productKey)
       for (const comp of c.blendRecipe ?? []) if ((comp.kind === 'grain' || comp.kind === 'intermediate') && comp.ref) known.add(comp.ref)
     }
+    // Repack/outsourced varieties belong in the raw-material ledger, not the flour pool — keep them out
+    // of the milled-flour adjustment picker (computeStock already omits them from `stock`; ProductConfig
+    // productKeys can still add them back to `known`, so strip them here too).
+    const nonMilled = await nonMilledVarietySet(res.locals.orgId)
+    for (const v of nonMilled) known.delete(v)
     res.json({ horizonDays, stock, projection, knownVarieties: [...known].sort() })
   } catch (err) {
     console.error('[stock get]', err)
@@ -208,6 +214,11 @@ router.post('/adjustments', requireAuth, async (req, res) => {
   if (!grainVariety) return res.status(400).json({ error: 'variety_required' })
   if (!Number.isFinite(deltaKg) || deltaKg === 0) return res.status(400).json({ error: 'invalid_delta' })
   if (!ADJUST_REASON_SET.has(reason)) return res.status(400).json({ error: 'invalid_reason' })
+  // Deny-by-default: a repack/outsourced variety's stock lives in the raw-material ledger. Adjust it via
+  // the "Repack Items Stock" form (POST /raw-materials/:id/adjust), never the milled-flour pool — else it
+  // creates a phantom balance the pack-gate never reads. Closes the free-text write hole at the ledger.
+  const nonMilled = await nonMilledVarietySet(res.locals.orgId)
+  if (nonMilled.has(grainVariety)) return res.status(400).json({ error: 'variety_not_milled' })
   try {
     const adj = await StockAdjustment.create({
       orgId: res.locals.orgId, grainVariety, deltaKg, reason,
