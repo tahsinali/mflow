@@ -37,6 +37,24 @@ test('dispatchedToPo attributes each line to its job PO — a consolidated (mult
   expect((await dispatchedToPo(ORG, 'PO-B', 'G1')).get('S1')).toBe(50)
 })
 
+test('dispatchedToPo tolerates a GRN-recognized job-less line (jobId: null) instead of crashing on ObjectId cast', async () => {
+  await connectDB()
+  await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  const job = await ProductionJob.create({ orgId: ORG, product: 'X', productCategory: 'flour', qty: 100, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-A', clientSku: 'S1', clientGstin: 'G1', status: 'completed', packedUnits: 100 })
+  // recognizeDispatchFromGrn books a late-recorded shipment as a job-LESS line (jobId: null), inserted via
+  // the raw driver to bypass the `required` validator. Mirror that here — .create() would reject it. Such a
+  // line must not crash dispatchedToPo when its "null" jobId reaches the ObjectId `$in` cast.
+  await Challan.collection.insertOne({
+    orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-A'], status: 'dispatched', createdBy: 'seed',
+    lines: [
+      { jobId: job._id, clientSku: 'S1', dispatchedUnits: 30 },
+      { jobId: null, clientSku: 'S1', dispatchedUnits: 20 },
+    ],
+  } as any)
+  const toPo = await dispatchedToPo(ORG, 'PO-A', 'G1')
+  expect(toPo.get('S1')).toBe(30)   // job-attributed line counts; the job-less line is skipped, no throw
+})
+
 test('refreshJobDispatchState: partial until cumulative reaches packed, then dispatched', async () => {
   await connectDB()
   await Promise.all([Challan.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])

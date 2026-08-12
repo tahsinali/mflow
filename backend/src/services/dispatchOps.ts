@@ -14,7 +14,10 @@ const DISPATCHED = ['dispatched', 'reconciled', 'discrepancy'] as const
 // units — a consolidated 5-PO challan made a makeup job look fully dispatched and vanish from dispatch.)
 export async function dispatchedToPo(orgId: string, poNumber: string, clientGstin: string): Promise<Map<string, number>> {
   const challans = await Challan.find({ orgId, clientGstin, poNumbers: poNumber, status: { $in: DISPATCHED } }).select('lines').lean()
-  const jobIds = [...new Set(challans.flatMap(c => (c.lines as any[]).map(l => String(l.jobId))))]
+  // Drop job-LESS lines (jobId: null) — GRN-recognized late shipments book a line with no production job
+  // (see grnDispatchRecognition). Leaving them in would feed "null" into the ObjectId `$in` below and throw
+  // a CastError (500). They carry no job, so they attribute to no PO and are correctly excluded here.
+  const jobIds = [...new Set(challans.flatMap(c => (c.lines as any[]).map(l => l.jobId).filter(Boolean).map(String)))]
   const jobs = jobIds.length ? await ProductionJob.find({ orgId, _id: { $in: jobIds } }).select('poNumber sourceAllocations').lean() : []
   const servesPo = new Set<string>()
   for (const j of jobs) {

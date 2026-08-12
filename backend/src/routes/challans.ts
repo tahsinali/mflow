@@ -527,7 +527,8 @@ router.post('/finalize', requireAuth, async (req, res) => {
   }
 
   // Build validation entries (both caps).
-  const jobIds = [...new Set(challans.flatMap(c => (c.get('lines') as any[]).map(l => String(l.jobId))))]
+  // filter(Boolean): skip job-less GRN-recognized lines (jobId: null) so "null" never reaches the ObjectId cast.
+  const jobIds = [...new Set(challans.flatMap(c => (c.get('lines') as any[]).map(l => l.jobId).filter(Boolean).map(String)))]
   const jobs = await ProductionJob.find({ orgId, _id: { $in: jobIds } }).select('packedUnits').lean()
   const packedByJob = new Map(jobs.map(j => [String(j._id), Number(j.packedUnits) || 0]))
   const alreadyByJob = await dispatchedTotalByJob(orgId, jobIds)
