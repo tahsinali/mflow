@@ -7,61 +7,82 @@
 
 ## Problem
 
-MFlow's flour inventory page overstates on-hand stock. It shows flour that has already
-been shipped or that may not physically exist. There are two distinct causes:
+MFlow's flour inventory page overstates on-hand stock — it shows flour that has already been
+dispatched. **The root cause is an adoption / data-entry gap, not physical loss.**
 
-### 1. Expired-ghost (display bug, ~4.9t sharbati)
+MFlow is in beta with partial adoption across teams. In real life, flour is milled, packed,
+and dispatched every day. Milling amounts are usually entered correctly. But the
+**consumption tasks (packing / dispatch) frequently are not *completed* in MFlow** — the work
+happened on the floor; the entry didn't. (Occasionally the reverse: packing/dispatch is done
+without the milling being logged.) Completion rules were deliberately **relaxed** so one team
+isn't blocked waiting on another team's data entry. The result: recorded consumption lags
+physical consumption, and book on-hand floats upward.
 
-`combineStock` (`backend/src/services/stock.ts`) computes
-`expiredKg = min(producedExpired, onHand − qcPassedOnHand)` where `producedExpired` is the
-**gross** kg of every QC-passed lot whose best-before date has passed — regardless of how
-much of that lot was already drawn/packed. So two fully-drawn, fully-shipped sharbati lots
-(SH-10 4000kg, SH-1 899.9kg) still display as ~4.9t of "expired" flour in storage. The
-batch is empty; the label is wrong.
+### One root cause, two symptoms
 
-### 2. On-hand overstatement (book-vs-physical gap, ~11.9t sharbati)
+Both `packedTotalKg` and the per-lot ledger draw (`drawIntermediateFefo`) are written **at
+task completion**. So an un-completed consumption task:
 
-`computeStock` derives on-hand as a **variety-level aggregate with no lot awareness**:
+- never sets `packedTotalKg` → `consumed` is understated → **phantom on-hand**, and
+- never fires the FEFO draw → **the per-lot ledger is understated** too.
 
-```
-onHand(variety) = Σ produced − Σ consumed + Σ adjustments
-```
+`computeStock` (`backend/src/services/stock.ts`) derives on-hand as a **variety-level
+aggregate**: `onHand = Σ produced − Σ consumed + Σ adjustments` (produced = Σ `subLotKg`;
+consumed = Σ `packedTotalKg` + in-progress fill-tally + blend draws). For sharbati: produced
+≈ 82,830kg, recorded-packed ≈ 70,901kg → book on-hand ≈ 11,929kg; recorded ledger draws ≈
+63,542kg. Because **real dispatch exceeds recorded-packed**, actual on-hand is *below* 11.9t —
+the phantom is worse than the headline number, and no code can infer the un-entered dispatch.
+Only a physical count can.
 
-where `produced = Σ subLotKg` over non-reversed SubLots, and `consumed = Σ packedTotalKg`
-(completed jobs) + fill-tally kg (in-progress) + blend recipe draws. For sharbati:
-produced ≈ 82,830kg, packed ≈ 70,901kg → on-hand ≈ 11,929kg. Whether that ~12t physically
-exists is a question the software **cannot** answer — the flour may have been lost, spilled,
-downgraded, or milling may have been over-counted. The system optimistically assumes it is
-in storage. This is the more dangerous ghost: production planning draws against it.
+### A smaller display bug layered on top
+
+`combineStock` computes `expiredKg = min(producedExpired, onHand − qcPassedOnHand)` from the
+**gross** kg of every QC-passed lot whose best-before has passed — it never subtracts what a
+lot already shipped. So old sharbati lots (e.g. SH-10 4000kg, SH-1 899.9kg) whose recorded
+draws already emptied them still display as ~4.9t of "expired" flour in storage. This is a
+distinct, smaller bug sitting on top of the adoption gap.
 
 ### Why the obvious fixes are wrong (documented traps)
 
 - **A blunt variety-level `StockAdjustment` (negative delta) is the WRONG tool.** A negative
   delta lands in the `p − c + a` numerator for *both* `onHand` *and* `qcPassedOnHand`, so it
   zeroes fresh drawable flour along with the ghost. Never use it to "remove expired."
-- **Switching on-hand to the lot ledger makes it WORSE.** A per-lot ledger (`SubLotLedger`)
-  already exists, but it is **consumption-only, traceability-only, written at task-completion
-  and wrapped non-fatally**, and its FEFO draw refuses to push a lot negative (raising a
-  `traceability_gap` flag instead). It therefore **under-records** draws: ledger draws ≈
-  63,542kg vs packed ≈ 70,901kg. `onHand = produced − ledgerDraws` would give ~19.3t —
-  *worse* than today's 11.9t. The ledger is a lower bound on consumption, not physical truth.
+- **The lot ledger cannot be the on-hand source.** It is understated for the *same* reason
+  on-hand is — un-completed consumption tasks skip it — and it was added partway through the
+  project, so older jobs have no rows at all. `onHand = produced − ledgerDraws` ≈ 19.3t,
+  *worse* than today's 11.9t. The ledger is an incomplete tally, not physical truth. (This
+  does not contradict the no-overdraw pack gate: that gate checks the **aggregate** pool, and
+  recorded-packed 70.9t never exceeded produced 82.8t. The ledger is simply a separate,
+  more-incomplete tally — it doesn't imply anyone packed past the block.)
 
 ## Goals
 
-1. Stop showing already-shipped/empty batches as "expired" stock (the display bug). Code-only.
-2. Give a manager a lot-targeted way to reconcile book on-hand down to a **physical count**,
-   writing off the ghost from the oldest/expired batches first — never the fresh pool.
+1. **Give a manager a lot-targeted way to reconcile book on-hand down to a physical count**,
+   writing off the gap from the oldest / expired batches first — never the fresh pool. This is
+   the **primary** fix and it is **recurring**: as long as adoption is partial, the gap
+   re-accumulates, so this is a periodic ritual (e.g. weekly / monthly count → reconcile), not
+   a one-shot. Oldest-first write-down is *correct* for this cause — un-logged dispatch really
+   did draw oldest-first, so the write-down mirrors what physically happened.
+2. **Stop showing already-shipped / empty batches as "expired" stock** (the display bug).
+   Code-only, but **secondary** — it only nets *recorded* consumption, so where the emptying
+   dispatch was never logged, the physical-count write-down (Goal 1) is what actually clears
+   the lot. It is still a free win for lots that are fully drawn in recorded data.
 3. As a bonus consistency fix, correct FEFO draw order so soon-to-expire flour is used first.
 
-**Non-goal:** rebuilding inventory on a single per-lot ledger (the real fix — the separate
-"Kova" project — is weeks out). This spec is a targeted stopgap.
+**Non-goal:** rebuilding inventory on a single per-lot ledger, or forcing full data-entry
+adoption. The real fix (the separate "Kova" project + adoption) is weeks out. This spec is a
+targeted stopgap that lets a manager keep the books honest against reality in the meantime.
 
 ## Approach (Approach 1: aggregate total + FEFO split + lot-targeted write-down)
 
-Keep the trustworthy aggregate `onHand` **total**, but make the expired/drawable **split**
-lot-accurate; and add a lot-level write-down driven by a physical count for the total gap.
+The primary fix is **Part B** — the physical-count reconciliation tool, which is the only
+thing that can correct the adoption gap. **Part A** (netting) and **Part C** (FEFO order) are
+supporting code fixes that ship alongside it. Together: keep the aggregate `onHand` **total**,
+make the expired/drawable **split** lot-accurate, and let a manager write the total down to a
+real physical count against the oldest lots first. (Parts A/C are presented first below only
+because Part B builds on the `writeOffKg` field they read.)
 
-### Part A — Netting refactor (`services/stock.ts`)
+### Part A — Netting refactor (`services/stock.ts`) — *supporting*
 
 The `VarietyStock` interface (`{ produced, consumed, adjustments, onHand, qcPassedOnHand,
 expiredKg }`) and `combineStock`'s external contract are **unchanged**, so none of the ~13
@@ -94,10 +115,11 @@ Change only how the expired/drawable split is derived inside `computeStock`:
 - Blend and in-progress fill consumption already roll into `consumed`; the helper treats
   all of it as generic oldest-first draw — no special casing.
 
-**Note:** Part A alone does not remove the ~11.9t — it stops the ~4.9t mislabel and shifts
-the remainder from "expired" to "drawable." Removing the ~11.9t is Part B.
+**Note:** Part A alone does not remove the ~11.9t — it only nets *recorded* consumption. It
+stops the ~4.9t mislabel and shifts the recorded remainder from "expired" to "drawable." The
+un-recorded dispatch (the bulk of the gap) is removed by Part B's physical-count write-down.
 
-### Part B — Lot-targeted reconciliation tool
+### Part B — Lot-targeted reconciliation tool — *primary fix, recurring*
 
 **Model (`SubLot`, additive — no migration):**
 
@@ -188,10 +210,14 @@ pool, not lot order); ledger idempotency is keyed on `consumingJob`, not order.
 ## Rollout
 
 1. Ship code (Parts A + C together — they share `fefoKey`; Part B model+tool alongside).
-2. Verify netting on the live stock page: the ~4.9t sharbati "expired" ghost should vanish
-   immediately with no data change.
-3. Operationally: obtain physical counts per variety, run Preview → Commit per variety to
-   write down the book-vs-physical gaps (starting with the ~11.9t sharbati).
+2. Verify netting on the live stock page: the ~4.9t sharbati "expired" ghost should shrink
+   immediately with no data change (fully removed only where recorded draws already emptied
+   the lot).
+3. Operationally — **the main event**: obtain a physical count per variety, run Preview →
+   Commit to write the book-vs-physical gap against the oldest lots (starting with sharbati).
+4. **Make it recurring.** Because the adoption gap keeps re-opening, schedule this as a
+   periodic stock-take (e.g. weekly/monthly) rather than a one-time cleanup — until adoption
+   improves and/or the Kova rebuild lands.
 
 ## Out of scope
 
