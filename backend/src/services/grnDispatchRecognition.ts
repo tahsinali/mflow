@@ -1,4 +1,5 @@
 import Challan from '../models/Challan'
+import ProductionJob from '../models/ProductionJob'
 import GrnReceipt from '../models/GrnReceipt'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import Organization from '../models/Organization'
@@ -20,7 +21,7 @@ import { draftForMemberPo, closeMemberPo, isPoClosed } from './dispatchOps'
 //
 // Dispatched qty = the PO's ORDERED qty (our best record of what shipped); reconcile then still surfaces a
 // genuine short/over delivery against the GRN as a discrepancy rather than silently forcing a match.
-export type RecognizeError = 'no_grn' | 'already_dispatched' | 'po_closed' | 'no_order' | 'already_recognised'
+export type RecognizeError = 'no_grn' | 'already_dispatched' | 'po_closed' | 'no_order' | 'already_recognised' | 'has_production_job'
 export interface RecognizeResult {
   ok: boolean
   error?: RecognizeError
@@ -48,6 +49,16 @@ export async function recognizeDispatchFromGrn(
   if (attributed.reduce((s, l) => s + l.dispatchedUnits, 0) > 0) return { ok: false, error: 'already_dispatched' }
   if (await Challan.exists({ orgId, externalInvoiceNo: REF(poNumber) })) return { ok: false, error: 'already_recognised' }
   if (await isPoClosed(orgId, poNumber, clientGstin)) return { ok: false, error: 'po_closed' }
+
+  // 2b. A GRN-recognised dispatch is JOB-LESS by design — correct ONLY when no production job stands behind
+  //     the shipment. If a real job for this PO was actually packed but just never dispatched, a job-less
+  //     line would orphan it at "packed" AND leave its finished-goods lot un-deducted (phantom FG). Refuse
+  //     and route the manager to normal dispatch (/dispatch/new), which dispatches that job and deducts FG.
+  const packedJob = await ProductionJob.exists({
+    orgId, status: 'completed', packedUnits: { $gt: 0 }, dispatchState: { $ne: 'dispatched' },
+    $or: [{ poNumber }, { 'sourceAllocations.poNumber': poNumber }],
+  })
+  if (packedJob) return { ok: false, error: 'has_production_job' }
 
   // 3. The PO's own order lines say what to dispatch (qty + ex-GST price + HSN).
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)

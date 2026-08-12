@@ -5,6 +5,7 @@ import PoDraft from './models/PoDraft'
 import GrnReceipt from './models/GrnReceipt'
 import Challan from './models/Challan'
 import PoCloseout from './models/PoCloseout'
+import ProductionJob from './models/ProductionJob'
 
 const mgr = (org: string) => ({ roles: ['plant_manager'], orgId: org })
 const operator = (org: string) => ({ roles: ['supervisor'], orgId: org })
@@ -59,6 +60,19 @@ describe('POST /api/challans/grn-overview/record-dispatch', () => {
     const res2 = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-B', clientGstin: 'G1' })
     expect(res2.status).toBe(409)
     expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-B' })).toBe(1)   // no double challan
+  })
+
+  it('refuses (409 has_production_job) when a real packed job for the PO was never dispatched — dispatch that job, not a job-less line', async () => {
+    const org = await makeOrg()
+    await seedForgottenDispatch(org, 'PO-E')
+    // A real production job for this PO got packed but never dispatched. A job-less GRN dispatch would orphan
+    // it at "packed" AND leave its finished-goods lot un-deducted (phantom FG). The flow must refuse and route
+    // the manager to normal dispatch (/dispatch/new) for that job instead.
+    await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed', poNumber: 'PO-E', clientSku: 'S1', clientGstin: 'G1', status: 'completed', packedUnits: 10 })
+    const res = await as(mgr(org)).post('/api/challans/grn-overview/record-dispatch').send({ poNumber: 'PO-E', clientGstin: 'G1' })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('has_production_job')
+    expect(await Challan.countDocuments({ orgId: org, poNumbers: 'PO-E' })).toBe(0)   // no job-less challan created
   })
 
   it('refuses (400 no_grn) when the PO has no GRN — never fabricate a dispatch', async () => {

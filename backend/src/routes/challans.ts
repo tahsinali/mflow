@@ -442,7 +442,7 @@ router.post('/grn-overview/record-dispatch', requireAuth, async (req, res) => {
   }
   try {
     const r = await recognizeDispatchFromGrn(res.locals.orgId, poNumber, clientGstin, res.locals.uid, { externalInvoiceNo, dispatchedAt })
-    if (!r.ok) return res.status(r.error === 'already_dispatched' || r.error === 'already_recognised' || r.error === 'po_closed' ? 409 : 400).json({ error: r.error })
+    if (!r.ok) return res.status(r.error === 'already_dispatched' || r.error === 'already_recognised' || r.error === 'po_closed' || r.error === 'has_production_job' ? 409 : 400).json({ error: r.error })
     res.json(r)
   } catch (err) {
     console.error('[grn record-dispatch]', err)

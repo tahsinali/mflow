@@ -156,7 +156,19 @@ export default function GrnUploadPage() {
     try {
       await apiPost('/challans/grn-overview/record-dispatch', { poNumber: r.poNumber, clientGstin: r.clientGstin })
       await loadOverview()
-    } catch (e) { setListErr(String((e as Error).message ?? e)) } finally { setRecording(null) }
+    } catch (e) {
+      let msg = String((e as Error).message ?? e)
+      try {
+        const j = JSON.parse(msg)
+        if (j.error === 'has_production_job') msg = `${r.poNumber} has a completed production job that wasn't dispatched. Dispatch it from Prepare Dispatch (Dispatch → New) instead — recording it from the GRN here would leave phantom finished-goods stock.`
+        else if (j.error === 'po_closed') msg = `PO ${r.poNumber} is already closed.`
+        else if (j.error === 'already_dispatched' || j.error === 'already_recognised') msg = `${r.poNumber} already has a dispatch recorded.`
+        else if (j.error === 'no_grn') msg = `${r.poNumber} has no received GRN — nothing to record a dispatch from.`
+        else if (j.error === 'no_order') msg = `${r.poNumber} has no order lines in MFlow — add the PO order first.`
+        else if (j.error) msg = j.error
+      } catch { /* raw */ }
+      setListErr(msg)
+    } finally { setRecording(null) }
   }
 
   // Re-commit ONE upload row past the content-duplicate warning (operator confirms a genuine reship).
