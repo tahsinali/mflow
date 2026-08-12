@@ -32,11 +32,12 @@ test('flour sieve setup folded into Sieve Run; sample print+photo merged into on
     'nothing depends on the moisture gate — it feeds the pool')
   // The upload-photo task was folded into print-sample.
   assert.ok(!types.includes('packer_upload_sample_photo'), 'upload-photo task should be merged away')
-  // W3: the QM photo-REVIEW task is folded away too — Apply Batch Code follows the sample print
-  // directly (QM sign-off is now a required checkbox on that card).
+  // The QM photo-REVIEW task AND the packer sample-PRINT task are both folded into Apply Batch Code —
+  // coding follows batch-code release directly (QM sign-off is now a required checkbox on that card).
   assert.ok(!types.includes('qm_review_batch_code_photo'), 'photo-review task should be folded away')
+  assert.ok(!types.includes('packer_print_sample_pouches'), 'sample-print task folded into Apply Batch Code')
   const code = flourWorkflow.find(t => t.taskType === 'packer_code_all_pouches')!
-  assert.deepEqual(code.dependsOn, ['packer_print_sample_pouches'])
+  assert.deepEqual(code.dependsOn, ['qm_release_batch_code'])
 })
 
 test('#7 metal detection merged into QC Gate; W4 QC Gate is a parallel, non-blocking stop', () => {
@@ -66,8 +67,7 @@ test('repack = incoming QC (root) + full packing line (merged Pack card); no inv
     [
       'qm_incoming_goods_check',
       'qm_release_batch_code',
-      'packer_print_sample_pouches',
-      'packer_code_all_pouches', 'packer_apply_labels',
+      'packer_code_all_pouches', 'packer_apply_labels',  // sample-print folded into Apply Batch Code
       'packer_box_and_carton',   // W4: fill+seal+carton merged into the terminal Pack card
       'qm_qc_gate_2',            // W4: QC Gate is now a parallel, non-blocking stop after the Pack card
     ],

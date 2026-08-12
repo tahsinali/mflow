@@ -132,7 +132,7 @@ export async function seedDemoData() {
     createdBy: 'seed-demo',
   })
   await createTasksForJob(String(d2._id), DEMO_ORG, 'flour')
-  await stageJobToStep(String(d2._id), 'packer_print_sample_pouches', 'ready')   // PACKING stage (sample print)
+  await stageJobToStep(String(d2._id), 'packer_code_all_pouches', 'ready')   // PACKING stage (Apply Batch Code — sample-print folded in)
 
   // SH-D3: Acme · Besan 500g · packing — merged Pack card ready (W4: fill/seal/carton in one step)
   const d3 = await ProductionJob.create({

@@ -46,13 +46,12 @@ export const flourWorkflow: TaskTemplate[] = [
   // flour is. Filling (below) is the convergence point that waits on both coding-done and flour-ready.
   { taskType: 'qm_release_batch_code', roleRequired: 'quality_manager', sequence: 18, dependsOn: [], displayName: 'Release Batch Code', stage: 'packing' },
   // Batch coding + packing.
-  // Print the sample pouch AND photograph it for QM review — one packer step (the upload-photo task
-  // was merged in: same packer, back-to-back, both were tap-done with no data between them).
-  { taskType: 'packer_print_sample_pouches', roleRequired: 'packer', sequence: 19, dependsOn: ['qm_release_batch_code'], displayName: 'Print & Photograph Sample', stage: 'packing' },
-  // W3: the separate QM photo-review task (qm_review_batch_code_photo) is REMOVED — its sign-off is now
-  // a required "QM approved" checkbox on the Apply Batch Code card. So coding follows the sample print
-  // directly. (In-flight jobs created before this keep their own review task; its handler stays registered.)
-  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['packer_print_sample_pouches'], displayName: 'Apply Batch Code', stage: 'packing' },
+  // The sample-print + QM-review steps are FOLDED into Apply Batch Code: the "QM approved the
+  // batch-code sample" sign-off is now a required checkbox on the coding card itself, so coding follows
+  // batch-code release directly (no separate packer_print_sample_pouches / qm_review_batch_code_photo
+  // tasks). In-flight jobs created before this keep their own sample-print + photo-review tasks; those
+  // forms/handlers stay registered for them.
+  { taskType: 'packer_code_all_pouches', roleRequired: 'packer', sequence: 22, dependsOn: ['qm_release_batch_code'], displayName: 'Apply Batch Code', stage: 'packing' },
   // Stickering: apply product labels to the pouches. CONDITIONAL — included for every job EXCEPT
   // printed-pouch jobs (those are pre-printed; the code goes straight on them). createTasksForJob
   // drops this task when the SKU's BOM uses a printed_pouch; fill's dep on it is then silently

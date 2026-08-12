@@ -146,23 +146,10 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
   const job = task.jobId
   const vs = varietyStyle(job?.grainVariety)
 
-  // WS-6 status colour system. Two independent signals on separate channels so they don't collide:
-  // variety stays on the left border; STATE is the pill; LATENESS is a subtle full-card background
-  // tint (completed overrides — a done task is blue regardless of former lateness).
-  // Lateness is measured against the job's DISPATCH date (the "Ship by" date shown below), the same
-  // date every role sees — NOT the per-stage backward-scheduled task.dueDate (that differs by stage,
-  // so the same job looked "late" to the miller a day before the QM). dueDate is only a legacy fallback.
-  const dueIso = job?.deliveryDeadline ?? task.dueDate ?? job?.expiryDate
-  const overdueMs = dueIso ? Date.now() - Date.parse(dueIso) : -Infinity
-  const lateness: 'none' | 'late' | 'very_late' =
-    overdueMs >= 864e5 ? 'very_late' : overdueMs > 0 ? 'late' : 'none'
-  const overdueDays = overdueMs > 0 ? Math.floor(overdueMs / 864e5) : 0
-  // Completed/completing cards stay blue (terminal) even if the task was overdue — but the OVERDUE
-  // pill below still shows, so the lateness history isn't lost.
-  const bgColor = reopenable || phase !== 'idle' ? '#dbeafe'   // blue-100: completed / completing (#3: darker, easier to spot)
-    : lateness === 'very_late' ? '#fef2f2'                     // red-50: very late
-    : lateness === 'late' ? '#fffbeb'                          // amber-50: late
-    : '#fff'                                                   // white: not started / on-time
+  // Card background: only completion STATE tints the card now — blue when done/completing, else white.
+  // Urgency signalling (the lateness tint + RUSH/OVERDUE badges) was removed: workers act on what the
+  // supervisor assigns, not on a card's urgency. Variety stays on the left border; STATE stays a pill.
+  const bgColor = reopenable || phase !== 'idle' ? '#dbeafe' : '#fff'
   const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
   const fmtDateTime = (d?: string) => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
   // Packing/dispatch tasks are unit-based (pouches/jars), not kg — show "N units of <product> · <size> g".
@@ -319,9 +306,6 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
               <span className="text-sm font-bold text-emerald-800 leading-tight">📦 {producedLabel}</span>
             </span>
           )}
-          {job?.rushClamped && (
-            <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-red-600 text-white">RUSH</span>
-          )}
           {(job?.productionMode === 'outsourced' || (!job?.productionMode && job?.outsourced)) && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">OUTSOURCED</span>
           )}
@@ -331,14 +315,6 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
           {/* #15: a makeup/backorder child produced for a PO's unfulfilled remainder. */}
           {job?.parentJobId && (
             <span className="inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">PARTIAL ORDER MAKEUP</span>
-          )}
-          {/* OVERDUE persists on completed cards too — the lateness history shouldn't vanish. */}
-          {lateness !== 'none' && (
-            <span className={`inline-block mt-1 mr-1 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full ${
-              lateness === 'very_late' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
-            }`}>
-              {overdueDays >= 1 ? `OVERDUE ${overdueDays}d` : 'OVERDUE'}
-            </span>
           )}
           {reopenable ? (
             <>
