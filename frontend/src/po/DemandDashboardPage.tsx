@@ -22,7 +22,7 @@ interface Row {
   summary: string | null; summaryStale: boolean
 }
 interface Scope { total: number; open: number; closed: number; closedWithinDays: number | null }
-const WINDOW_LABELS: Record<string, string> = { '30': '30 days', '90': '90 days', '365': '1 year', all: 'all time' }
+const WINDOW_LABELS: Record<string, string> = { '7': '7 days', '30': '30 days', '90': '90 days', '365': '1 year', all: 'all time' }
 
 const fmtDate = (s: string | null) => (s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—')
 const kg = (n: number) => `${n.toLocaleString('en-IN')} kg`
