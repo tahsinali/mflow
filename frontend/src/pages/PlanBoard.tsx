@@ -67,14 +67,6 @@ function driftFor(c: Campaign): { dir: 'up' | 'down'; to: number } | null {
   return { dir: gap > 0 ? 'up' : 'down', to: c.proposedKg }
 }
 
-const lastMillableLabel = (iso: string, today: string) => {
-  const diff = Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000)
-  if (diff < 0) return 'last-millable passed'
-  if (diff === 0) return 'last-millable today'
-  if (diff === 1) return 'last-millable tomorrow'
-  return `last-millable in ${diff} days`
-}
-
 export default function PlanBoard() {
   const [data, setData] = useState<DemandResponse | null>(null)
   const [targets, setTargets] = useState<Record<string, number>>({})
@@ -189,10 +181,7 @@ export default function PlanBoard() {
   const shareStockRows = stockRows.filter(r => (targets[r.variety] ?? 0) >= 1)
   const shareText = useMemo(() => {
     if (!data) return ''
-    const lines = active.map((c, i) => {
-      const tag = c.urgency === 'slipping' || c.urgency === 'run_now' ? '  (urgent)' : c.urgency === 'queue' ? '  (later)' : ''
-      return `${i + 1}. ${c.variety} — ${fmt(targets[c.variety] ?? c.proposedKg)} kg${tag}`
-    })
+    const lines = active.map((c, i) => `${i + 1}. ${c.variety} — ${fmt(targets[c.variety] ?? c.proposedKg)} kg`)
     const stock = shareStockRows.map(r => `• ${r.variety} — ${fmt(targets[r.variety] ?? 0)} kg  (to stock)`)
     return `🌾 Milling — ${data.day}\n${[...lines, ...stock].join('\n')}`
   }, [data, active, shareStockRows, targets])
@@ -250,7 +239,7 @@ export default function PlanBoard() {
       {/* cards (mobile) */}
       <div className="md:hidden space-y-3">
         {active.map(c => (
-          <CampaignCard key={c.variety} c={c} today={data!.day} horizon={data!.horizonDays}
+          <CampaignCard key={c.variety} c={c} horizon={data!.horizonDays}
             target={targets[c.variety] ?? 0} setTarget={kg => setTarget(c.variety, kg)}
             drift={dismissedDrift[c.variety] ? null : driftFor(c)} onUpdateDrift={to => { setTarget(c.variety, to); setDismissedDrift(p => ({ ...p, [c.variety]: true })) }} />
         ))}
@@ -264,7 +253,6 @@ export default function PlanBoard() {
               <tr className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-400">
                 <th className="text-left font-semibold px-4 py-3">Variety</th>
                 <th className="text-left font-semibold px-4 py-3">Status</th>
-                <th className="text-left font-semibold px-4 py-3">Timing</th>
                 <th className="text-right font-semibold px-4 py-3">To mill</th>
                 <th className="text-right font-semibold px-4 py-3">Milled</th>
                 <th className="text-right font-semibold px-4 py-3">Stock</th>
@@ -273,7 +261,7 @@ export default function PlanBoard() {
             </thead>
             <tbody>
               {active.map(c => (
-                <PlanRow key={c.variety} c={c} today={data!.day} horizon={data!.horizonDays}
+                <PlanRow key={c.variety} c={c} horizon={data!.horizonDays}
                   target={targets[c.variety] ?? 0} setTarget={kg => setTarget(c.variety, kg)}
                   drift={dismissedDrift[c.variety] ? null : driftFor(c)} onUpdateDrift={to => { setTarget(c.variety, to); setDismissedDrift(p => ({ ...p, [c.variety]: true })) }} />
               ))}
@@ -394,12 +382,12 @@ function Trend({ k, v, sub }: { k: string; v: string; sub?: string }) {
 }
 
 interface RowProps {
-  c: Campaign; today: string; horizon: number
+  c: Campaign; horizon: number
   target: number; setTarget: (kg: number) => void
   drift: { dir: 'up' | 'down'; to: number } | null; onUpdateDrift: (to: number) => void
 }
 
-function CampaignCard({ c, today, horizon, target, setTarget, drift, onUpdateDrift }: RowProps) {
+function CampaignCard({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowProps) {
   const [open, setOpen] = useState(false)
   const u = URGENCY[c.urgency]
   const warn = evalWarn(c, target, horizon)
@@ -409,10 +397,7 @@ function CampaignCard({ c, today, horizon, target, setTarget, drift, onUpdateDri
       <div className={`w-1.5 ${u.stripe}`} />
       <div className="p-4 flex-1">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="font-semibold text-gray-900">{c.variety}</div>
-            <div className="text-xs text-gray-500 mt-0.5">{lastMillableLabel(c.lastMillableDay, today)}</div>
-          </div>
+          <div className="font-semibold text-gray-900">{c.variety}</div>
           <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ring-1 ${u.chip}`}>{u.label}</span>
         </div>
         <div className="flex gap-5 flex-wrap mt-3">
@@ -462,7 +447,7 @@ function CampaignCard({ c, today, horizon, target, setTarget, drift, onUpdateDri
   )
 }
 
-function PlanRow({ c, today, horizon, target, setTarget, drift, onUpdateDrift }: RowProps) {
+function PlanRow({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowProps) {
   const [open, setOpen] = useState(false)
   const u = URGENCY[c.urgency]
   const warn = evalWarn(c, target, horizon)
@@ -481,7 +466,6 @@ function PlanRow({ c, today, horizon, target, setTarget, drift, onUpdateDrift }:
           )}
         </td>
         <td className="px-4 py-3"><span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ring-1 ${u.chip}`}>{u.label}</span></td>
-        <td className="px-4 py-3 text-gray-600">{lastMillableLabel(c.lastMillableDay, today)}</td>
         <td className="px-4 py-3 text-right font-semibold tabular-nums">{fmt(c.proposedKg)}</td>
         <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.producedKg)}</td>
         <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.poolKg)}</td>
@@ -498,7 +482,7 @@ function PlanRow({ c, today, horizon, target, setTarget, drift, onUpdateDrift }:
       </tr>
       {(warn || drift || open) && (
         <tr className={warn?.level === 'crit' ? 'bg-red-50' : warn?.level === 'warn' ? 'bg-amber-50' : 'bg-gray-50'}>
-          <td colSpan={7} className="px-4 pb-3 pt-0">
+          <td colSpan={6} className="px-4 pb-3 pt-0">
             {warn && <div className="text-xs text-gray-800 mb-1"><span className={warn.level === 'crit' ? 'text-red-600 font-bold' : 'text-amber-600 font-bold'}>! </span>{warn.msg}</div>}
             {drift && (
               <div className="text-xs text-gray-800 mb-1 flex items-center gap-2">
