@@ -54,7 +54,7 @@ export interface WageWorker {
 // ── Cash Flow Statement (direct method, bank-authoritative) — mirrors backend CashFlowStatement ──
 export interface CashSubtotalLine { key: string; label: string; amount: number }
 export interface CashSection { inflows: CashSubtotalLine[]; outflows: CashSubtotalLine[]; totalIn: number; totalOut: number; net: number }
-export interface CashFlowFlag { categoryLabel: string; direction: 'in' | 'out'; amount: number; reason: string }
+export interface CashFlowFlag { categoryLabel: string; direction: 'in' | 'out'; amount: number; reason: string; description?: string; counterparty?: string }
 export interface CashFlowStatement {
   operating: CashSection; investing: CashSection; financing: CashSection
   ocf: number; capex: number; fcf: number

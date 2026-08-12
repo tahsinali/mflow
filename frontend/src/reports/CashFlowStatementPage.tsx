@@ -12,24 +12,39 @@ function Signed({ n, bold }: { n: number; bold?: boolean }) {
   </span>
 }
 
-// One activity section: inflow lines (＋), outflow lines (−), then the section net.
-function Section({ title, section, netLabel }: { title: string; section: CashSection; netLabel: string }) {
-  const rows = [
-    ...section.inflows.map(l => ({ ...l, sign: 1 })),
-    ...section.outflows.map(l => ({ ...l, sign: -1 })),
-  ]
+// One activity section: inflow lines (＋), an optional inflow-summary row, outflow lines (−), then the
+// section net. `inflowSummaryLabel` surfaces the gross cash-in total (used on Operating to answer "how
+// much came in"); `footnote` clarifies what that total is (and isn't).
+function Section({ title, section, netLabel, inflowSummaryLabel, footnote }: {
+  title: string; section: CashSection; netLabel: string; inflowSummaryLabel?: string; footnote?: string
+}) {
+  const inflows = section.inflows
+  const outflows = section.outflows
+  const empty = inflows.length === 0 && outflows.length === 0
   return (
     <div className="mb-4 rounded-lg border border-gray-200 overflow-hidden">
       <div className="px-3 py-2 bg-gray-50 text-[11px] font-bold uppercase tracking-wide text-gray-500">{title}</div>
       <table className="min-w-full text-sm">
         <tbody>
-          {rows.length === 0 && (
+          {empty && (
             <tr><td className="px-3 py-2 text-gray-400 italic" colSpan={2}>No cash movement this month.</td></tr>
           )}
-          {rows.map(l => (
-            <tr key={`${l.sign}-${l.key}`} className="border-t border-gray-100">
-              <td className="px-3 py-1.5">{l.sign > 0 ? '＋ ' : '− '}{l.label}</td>
-              <td className="px-3 py-1.5 text-right"><Signed n={l.sign * l.amount} /></td>
+          {inflows.map(l => (
+            <tr key={`in-${l.key}`} className="border-t border-gray-100">
+              <td className="px-3 py-1.5">＋ {l.label}</td>
+              <td className="px-3 py-1.5 text-right"><Signed n={l.amount} /></td>
+            </tr>
+          ))}
+          {inflowSummaryLabel && inflows.length > 0 && (
+            <tr className="border-t border-gray-200 bg-gray-50/40">
+              <td className="px-3 py-1.5 text-gray-600 font-medium">{inflowSummaryLabel}</td>
+              <td className="px-3 py-1.5 text-right text-gray-700"><Signed n={section.totalIn} /></td>
+            </tr>
+          )}
+          {outflows.map(l => (
+            <tr key={`out-${l.key}`} className="border-t border-gray-100">
+              <td className="px-3 py-1.5">− {l.label}</td>
+              <td className="px-3 py-1.5 text-right"><Signed n={-l.amount} /></td>
             </tr>
           ))}
           <tr className="border-t-2 border-gray-300 bg-gray-50/60">
@@ -38,6 +53,7 @@ function Section({ title, section, netLabel }: { title: string; section: CashSec
           </tr>
         </tbody>
       </table>
+      {footnote && <div className="px-3 py-2 text-[11.5px] leading-snug text-gray-500 border-t border-gray-100 bg-gray-50/30">{footnote}</div>}
     </div>
   )
 }
@@ -95,7 +111,9 @@ export default function CashFlowStatementPage() {
 
       {rep && (
         <>
-          <Section title="Operating activities" section={rep.operating} netLabel="Net cash from operating" />
+          <Section title="Operating activities" section={rep.operating} netLabel="Net cash from operating"
+            inflowSummaryLabel="Total cash received (incl. GST)"
+            footnote="Inflows are gross bank receipts — GST-inclusive, and cash actually banked. This is NOT accrual revenue and NOT net income; the GST collected in these receipts is remitted separately as a tax payment." />
           <Subtotal label="Operating Cash Flow" amount={rep.ocf} tone="emerald" />
 
           <Section title="Investing activities" section={rep.investing} netLabel="Net cash from investing" />
@@ -120,15 +138,27 @@ export default function CashFlowStatementPage() {
           {/* No silent drops — untagged lines are counted in Operating but surfaced here to be classified. */}
           {rep.flags.length > 0 && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 mb-3">
-              <div className="text-sm font-semibold text-amber-800 mb-1">⚠ Untagged bank lines counted as Operating</div>
-              <div className="text-xs text-amber-700 mb-2">Categorize these in their bank statement so they land in the right activity.</div>
-              <ul className="text-sm space-y-0.5">
-                {rep.flags.map((f, i) => (
-                  <li key={i} className="flex justify-between">
-                    <span>{f.categoryLabel} <span className="text-gray-400">({f.direction})</span></span>
-                    <span className="tabular-nums">{rupees(f.amount)}</span>
-                  </li>
-                ))}
+              <div className="flex items-baseline justify-between gap-3">
+                <div className="text-sm font-semibold text-amber-800">⚠ Untagged bank lines counted as Operating</div>
+                <div className="text-sm font-semibold text-amber-900 tabular-nums whitespace-nowrap">{rupees(rep.flags.reduce((s, f) => s + f.amount, 0))}</div>
+              </div>
+              <div className="text-xs text-amber-700 mb-2">
+                {rep.flags.length} line{rep.flags.length > 1 ? 's' : ''} with no category — tag them in the bank statement so they land in the right activity. Shown with the bank's own narration to help identify them.
+              </div>
+              <ul className="text-sm space-y-1">
+                {rep.flags.map((f, i) => {
+                  const primary = f.description || f.counterparty || (f.categoryLabel && f.categoryLabel !== '(untagged)' ? f.categoryLabel : '') || '(no narration on statement)'
+                  return (
+                    <li key={i} className="flex justify-between gap-3">
+                      <span className="text-gray-800 break-words">
+                        {primary}
+                        {f.counterparty && f.description ? <span className="text-gray-400"> · {f.counterparty}</span> : null}
+                        <span className="text-gray-400"> ({f.direction})</span>
+                      </span>
+                      <span className="tabular-nums whitespace-nowrap">{rupees(f.amount)}</span>
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           )}

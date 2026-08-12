@@ -29,7 +29,7 @@ async function seed() {
       { direction: 'out', amount: 3000, categoryKey: 'rent', categoryLabel: 'Rent' },
       { direction: 'out', amount: 2000, categoryKey: 'capex', categoryLabel: 'Capex' },
       { direction: 'out', amount: 1000, categoryKey: 'loan_repayment', categoryLabel: 'Loan repayment' },
-      { direction: 'out', amount: 500, categoryKey: null, categoryLabel: '' },        // untagged → operating + flag
+      { direction: 'out', amount: 500, categoryKey: null, categoryLabel: '', description: 'UPI/9876/UNKNOWN', counterparty: 'PhonePe' }, // untagged → operating + flag (carries narration)
       { direction: 'in', amount: 999, categoryKey: 'xfer', categoryLabel: 'Xfer', isTransfer: true }, // excluded
     ],
   })
@@ -51,6 +51,8 @@ test('builds OCF/FCF/sections, excludes transfers, flags untagged, ties out', as
   expect(rep.balanceDelta).toBe(4000)        // 4000 - 0
   expect(rep.discrepancy).toBe(-500)         // 3500 - 4000 (the untagged/misc gap is visible)
   expect(rep.flags).toHaveLength(1)
+  expect(rep.flags[0].description).toBe('UPI/9876/UNKNOWN')   // bank narration carried through
+  expect(rep.flags[0].counterparty).toBe('PhonePe')
   expect(rep.accountsMissing).toContain('ICICI')
 })
 

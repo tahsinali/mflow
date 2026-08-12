@@ -10,11 +10,12 @@ export interface ResolvedCashLine {
   categoryKey: string | null; categoryLabel: string
   activity: Activity; direction: 'in' | 'out'; amount: number
   tagged: boolean   // false = categoryKey null or category had no activity → defaulted to operating
+  description?: string; counterparty?: string   // bank narration — carried so untagged flags are legible
 }
 export interface CashFlowInputs { lines: ResolvedCashLine[]; balanceDelta: number } // transfers already excluded upstream
 export interface CashSubtotalLine { key: string; label: string; amount: number }
 export interface CashSection { inflows: CashSubtotalLine[]; outflows: CashSubtotalLine[]; totalIn: number; totalOut: number; net: number }
-export interface CashFlowFlag { categoryLabel: string; direction: 'in' | 'out'; amount: number; reason: 'untagged' }
+export interface CashFlowFlag { categoryLabel: string; direction: 'in' | 'out'; amount: number; reason: 'untagged'; description?: string; counterparty?: string }
 export interface CashFlowStatement {
   operating: CashSection; investing: CashSection; financing: CashSection
   ocf: number; capex: number; fcf: number
@@ -55,7 +56,7 @@ export function computeCashFlow(inp: CashFlowInputs): CashFlowStatement {
   const netChange = r2(operating.net + investing.net + financing.net)
   const balanceDelta = r2(inp.balanceDelta)
   const flags: CashFlowFlag[] = inp.lines.filter(l => !l.tagged)
-    .map(l => ({ categoryLabel: l.categoryLabel || '(untagged)', direction: l.direction, amount: r2(l.amount), reason: 'untagged' as const }))
+    .map(l => ({ categoryLabel: l.categoryLabel || '(untagged)', direction: l.direction, amount: r2(l.amount), reason: 'untagged' as const, description: l.description, counterparty: l.counterparty }))
   return { operating, investing, financing, ocf, capex, fcf, netChange, balanceDelta, discrepancy: r2(netChange - balanceDelta), flags }
 }
 
@@ -92,6 +93,8 @@ export async function computeCashFlowStatement(orgId: string, month: string): Pr
         direction: dir,
         amount: Number(l.amount) || 0,
         tagged: !!found,
+        description: l.description || undefined,
+        counterparty: l.counterparty || undefined,
       })
     }
   }
