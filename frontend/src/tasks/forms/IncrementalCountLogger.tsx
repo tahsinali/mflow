@@ -58,10 +58,6 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const [materialsUsed, setMaterialsUsed] = useState<MaterialUsed[]>([])
   const [materialCatalog, setMaterialCatalog] = useState<Material[]>([])
   const [subbing, setSubbing] = useState<Set<number>>(new Set()) // BOM rows currently being substituted
-  const [scrapMaterialId, setScrapMaterialId] = useState('')
-  const [scrapQty, setScrapQty] = useState<number | ''>('')
-  const [scrapBusy, setScrapBusy] = useState(false)
-  const [wasteChanging, setWasteChanging] = useState(false) // waste material picker revealed
 
   const load = () => apiGet<Tally[]>(`/pack-tally?jobId=${jobId}&taskType=${taskType}`).then(setTallies).catch(() => {})
   useEffect(() => {
@@ -98,16 +94,6 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
     : target
   const cappedByUpstream = upstreamTotal != null && effTarget != null && (target == null || effTarget < target)
   useEffect(() => { onTargetChange?.(effTarget) }, [effTarget]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Default the waste target to this SKU's back label (then front label, then first BOM item).
-  useEffect(() => {
-    if (scrapMaterialId || materialsUsed.length === 0 || materialCatalog.length === 0) return
-    const catOf = (id: string) => materialCatalog.find(m => m._id === id)?.category
-    const pick = materialsUsed.find(mu => catOf(mu.materialId) === 'back_label')
-      ?? materialsUsed.find(mu => catOf(mu.materialId) === 'front_label')
-      ?? materialsUsed[0]
-    if (pick) setScrapMaterialId(pick.materialId)
-  }, [materialsUsed, materialCatalog]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // explicitCount lets the one-tap "Log all remaining" path bypass the count input and log exactly
   // the to-target remainder in a single tap (the common "I packed the whole order" case).
@@ -156,18 +142,8 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
     try { await apiDelete(`/pack-tally/${id}`); await load() } catch (e) { console.error(e) } finally { setBusy(false) }
   }
 
-  const scrap = async () => {
-    if (!scrapMaterialId || scrapQty === '' || Number(scrapQty) <= 0) return
-    setScrapBusy(true)
-    try {
-      await apiPost('/materials/scrap', { materialId: scrapMaterialId, qty: Number(scrapQty), jobId })
-      setScrapQty('')
-    } catch (e) { console.error(e) } finally { setScrapBusy(false) }
-  }
-
   const over = effTarget != null && total > effTarget
   const targetMet = effTarget != null && total >= effTarget
-  const remaining = effTarget != null ? Math.max(0, effTarget - total) : 0
   const barPct = effTarget && effTarget > 0 ? Math.min(100, (total / effTarget) * 100) : 0
 
   return (
@@ -262,18 +238,8 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         </div>
       ) : (
       <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-        {/* One-tap fast path: log the whole remaining order at once. Falls back to the manual
-            count entry below for partial rounds, over-runs, or per-worker incremental logging. */}
-        {remaining > 0 && (
-          <>
-            <button type="button" onClick={() => add(user?.displayName || 'Unknown', remaining)}
-              disabled={busy}
-              className="w-full bg-green-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
-              Log all {remaining.toLocaleString()} remaining
-            </button>
-            <p className="text-[11px] text-gray-400 text-center">— or log a partial amount —</p>
-          </>
-        )}
+        {/* Single entry path: log this round's count. Packing the whole order at once? Type the full
+            amount here. (The one-tap "log all remaining" shortcut was removed — one way to enter.) */}
         <label className="block text-xs font-medium text-gray-600">Add count
           <input type="number" min="1" value={count} placeholder="new this round"
             onChange={e => setCount(e.target.value === '' ? '' : Number(e.target.value))}
@@ -327,51 +293,6 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           Add count
         </button>
       </div>
-      )}
-
-      {productSku && materialCatalog.length > 0 && (
-        <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-600">Any packing material wasted? Add here</p>
-          <div className="flex items-end gap-2">
-            <div className="flex-1 space-y-1">
-              <label className="text-[11px] text-gray-500">Material</label>
-              {wasteChanging ? (
-                <select
-                  value={scrapMaterialId}
-                  onChange={e => { setScrapMaterialId(e.target.value); setWasteChanging(false) }}
-                  className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs text-gray-700"
-                >
-                  {materialCatalog.map(m => (
-                    <option key={m._id} value={m._id}>{m.name}</option>
-                  ))}
-                </select>
-              ) : (
-                <div className="flex items-center gap-2 py-1.5">
-                  <span className="text-xs text-gray-700">
-                    {materialCatalog.find(m => m._id === scrapMaterialId)?.name ?? 'Select material'}
-                  </span>
-                  <button type="button" onClick={() => setWasteChanging(true)}
-                    className="text-[11px] text-blue-600 underline whitespace-nowrap">change</button>
-                </div>
-              )}
-            </div>
-            <div className="w-20 space-y-1">
-              <label className="text-[11px] text-gray-500">Qty</label>
-              <input
-                type="number" min="1" value={scrapQty}
-                onChange={e => setScrapQty(e.target.value === '' ? '' : Number(e.target.value))}
-                className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs"
-              />
-            </div>
-            <button
-              type="button" onClick={scrap}
-              disabled={scrapBusy || !scrapMaterialId || scrapQty === '' || Number(scrapQty) <= 0}
-              className="px-3 py-1.5 text-xs border border-red-200 text-red-600 rounded-lg disabled:opacity-40"
-            >
-              {scrapBusy ? '…' : 'Waste'}
-            </button>
-          </div>
-        </div>
       )}
     </div>
   )

@@ -124,11 +124,12 @@ async function seed() {
   const printedJob = await jobAtBatchcode('RAGI-500-PRINTED', 'RG-260619-P',
     [{ materialId: printed, qty: 1 }])
 
-  // Sample-photo approval step (WS-3 #7): parked at Print Sample Pouches so the packer can confirm
-  // the released code + label details (Packed / Expiry / MRP) show on the FIRST batch-code step.
+  // Sample-photo approval is now folded into Apply Batch Code (the "QM approved the sample" checkbox),
+  // so this job parks at the coding card where the released code + label details (Packed / Expiry / MRP)
+  // show alongside the sign-off.
   const sampleJob = await jobAtBatchcode('RAGI-500-STICKER', 'RG-260619-X',
     [{ materialId: front, qty: 1 }, { materialId: back, qty: 1 }, { materialId: blank, qty: 1 }],
-    'packer_print_sample_pouches')
+    'packer_code_all_pouches')
 
   console.log('Batch-coding test jobs ready (login as packer@millstory.in → /tasks):')
   console.log(`  STICKER  job ${stickerJob}  (SKU RAGI-500-STICKER, batch RG-260619-S) — at "Batchcode all labels/pouches"`)
