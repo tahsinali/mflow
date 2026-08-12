@@ -17,6 +17,7 @@ import stockRouter from './routes/stock'
 import flagsRouter from './routes/flags'
 import skuCatalogRouter from './routes/skuCatalog'
 import poRouter from './routes/po'
+import demandRouter from './routes/demand'
 import materialsRouter from './routes/materials'
 import rawMaterialsRouter from './routes/rawMaterials'
 import orgRouter from './routes/org'
@@ -93,6 +94,7 @@ export function createApp() {
   app.use('/api/flags', flagsRouter)
   app.use('/api/sku-catalog', skuCatalogRouter)
   app.use('/api/po', poRouter)
+  app.use('/api/demand', demandRouter)
   app.use('/api/sublots', subLotsRouter)
   app.use('/api/mill-runs', millRunsRouter)
   app.use('/api/pack-tally', packTallyRouter)

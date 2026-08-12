@@ -67,6 +67,11 @@ const PoDraftSchema = new mongoose.Schema({
     summary: String,
     actions: [{ text: String, urgency: String }],
   },
+  demandSummary: {             // cached Demand Dashboard narrative; stale when factSignature drifts
+    generatedAt: Date,
+    factSignature: String,
+    text: String,
+  },
   lines: { type: [PoLineSchema], default: [] },
   createdJobIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ProductionJob' }],
   createdBy: { type: String, required: true },

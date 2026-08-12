@@ -41,6 +41,7 @@ import PackingInvoiceReviewPage from './materials/PackingInvoiceReviewPage'
 import ExpiredPosPage from './po/ExpiredPosPage'
 import PoMonitorPage from './po/PoMonitorPage'
 import PoProgressPage from './po/PoProgressPage'
+import DemandDashboardPage from './po/DemandDashboardPage'
 import FinishedGoodsStockPage from './finishedgoods/FinishedGoodsStockPage'
 import FinishedGoodsValuePage from './finishedgoods/FinishedGoodsValuePage'
 import CompanyProfilePage from './company/CompanyProfilePage'
@@ -140,6 +141,7 @@ export default function App() {
             <Route path="/po/expired" element={<ExpiredPosPage />} />
             <Route path="/po/monitor" element={<PoMonitorPage />} />
             <Route path="/po/progress" element={<PoProgressPage />} />
+            <Route path="/demand" element={<DemandDashboardPage />} />
             <Route path="/materials" element={<MaterialsView />} />
             <Route path="/materials/config" element={<MaterialsConfigPage />} />
             <Route path="/purchasing" element={<RaiseApprovePoPage />} />

@@ -1,0 +1,157 @@
+import { test, expect } from 'vitest'
+import { connectDB } from './db'
+import PoDraft from './models/PoDraft'
+import ProductionJob from './models/ProductionJob'
+import Challan from './models/Challan'
+import { buildDemandFacts, factSignature } from './services/demandDashboard'
+
+const ORG = 'demand-dash-test'
+const NOW = new Date('2026-08-11T12:00:00Z')
+
+async function wipe() {
+  await Promise.all([
+    PoDraft.deleteMany({ orgId: ORG }),
+    ProductionJob.deleteMany({ orgId: ORG }),
+    Challan.deleteMany({ orgId: ORG }),
+  ])
+}
+
+function job(extra: Record<string, any>) {
+  return ProductionJob.create({
+    orgId: ORG, product: 'X', productCategory: 'flour', qty: 1, unit: 'kg',
+    deliveryDeadline: new Date('2026-08-05'), createdBy: 'seed', ...extra,
+  })
+}
+function dispatched(jobId: any, units: number) {
+  return Challan.create({
+    orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-136039'], status: 'dispatched', gstMode: 'inter',
+    createdBy: 'seed', dispatchedAt: new Date('2026-08-04'),
+    lines: [{ jobId, clientSku: 'SKU1', dispatchedUnits: units, unitSellPrice: 50, gstRate: 5 }],
+  })
+}
+
+test('buildDemandFacts: short-close with cancelled makeup children (PO-136039 shape)', async () => {
+  await connectDB(); await wipe()
+  // 800 units of 1kg Sharbati; only 100 shipped; two makeup children cancelled.
+  const root = await job({ status: 'completed', shortId: 'SH-16', packSizeGrams: 1000, targetUnits: 800, poNumber: 'PO-136039' })
+  const c1 = await job({ status: 'cancelled', shortId: 'SH-16a', packSizeGrams: 1000, targetUnits: 650, parentJobId: root._id })
+  const c2 = await job({ status: 'cancelled', shortId: 'SH-16b', packSizeGrams: 1000, targetUnits: 650, parentJobId: root._id })
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-136039', clientName: 'Firstclub', clientGstin: 'G1', createdBy: 'seed',
+    status: 'expired', dispatchTargetDate: new Date('2026-08-05'),
+    lines: [{ clientSku: 'SKU1', qty: 800, packSizeGrams: 1000, productLabel: 'Sharbati Atta', jobId: root._id }],
+    createdJobIds: [root._id, c1._id, c2._id],
+  })
+  await dispatched(root._id, 100)
+
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const f = facts.find(x => x.poNumbers.includes('PO-136039'))!
+  expect(f.status).toBe('expired')
+  expect(f.closeReason).toBe('expired')
+  expect(f.closed).toBe(true)
+  expect(f.dueStatus).toBe('past')       // target 05 Aug, now 11 Aug
+  expect(f.soCode).toBe('FIH05')         // Firstclub → "FI", Aug (H), day 05
+  expect(f.orderedUnits).toBe(800)
+  expect(f.orderedKg).toBe(800)          // 800 * 1000g / 1000
+  expect(f.deliveredUnits).toBe(100)
+  expect(f.deliveredKg).toBe(100)
+  expect(f.deliveredPct).toBe(13)        // round(100/800) = 12.5 → 13
+  expect(f.lines).toHaveLength(1)
+  expect(f.lines[0].fillPct).toBe(13)
+  // Both makeup children present and cancelled.
+  expect(f.makeupChildren.map(c => c.shortId).sort()).toEqual(['SH-16a', 'SH-16b'])
+  expect(f.makeupChildren.every(c => c.status === 'cancelled')).toBe(true)
+})
+
+test('buildDemandFacts: multi-line with whole-SKU cancellations (PO-134688 shape)', async () => {
+  await connectDB(); await wipe()
+  const delivered1 = await job({ status: 'dispatched', packSizeGrams: 500, targetUnits: 200 })
+  const delivered2 = await job({ status: 'dispatched', packSizeGrams: 1000, targetUnits: 120 })
+  const cancelled1 = await job({ status: 'cancelled', packSizeGrams: 500, targetUnits: 100 })
+  const cancelled2 = await job({ status: 'cancelled', packSizeGrams: 1000, targetUnits: 80 })
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-134688', clientName: 'Firstclub', clientGstin: 'G1', createdBy: 'seed',
+    status: 'expired', dispatchTargetDate: new Date('2026-08-05'),
+    lines: [
+      { clientSku: 'MP1', qty: 200, packSizeGrams: 500, productLabel: 'Poha', jobId: delivered1._id },
+      { clientSku: 'MP2', qty: 120, packSizeGrams: 1000, productLabel: 'Besan', jobId: delivered2._id },
+      { clientSku: 'MP3', qty: 100, packSizeGrams: 500, productLabel: 'MP Atta', jobId: cancelled1._id },
+      { clientSku: 'MP4', qty: 80, packSizeGrams: 1000, productLabel: 'Kashmiri Chili', jobId: cancelled2._id },
+    ],
+    createdJobIds: [delivered1._id, delivered2._id, cancelled1._id, cancelled2._id],
+  })
+  // Deliver the two live lines (slightly short of order), nothing on the cancelled ones.
+  await Challan.create({ orgId: ORG, clientGstin: 'G1', poNumbers: ['PO-134688'], status: 'dispatched', gstMode: 'inter', createdBy: 'seed', dispatchedAt: new Date('2026-08-04'),
+    lines: [
+      { jobId: delivered1._id, clientSku: 'MP1', dispatchedUnits: 190, unitSellPrice: 50, gstRate: 5 },
+      { jobId: delivered2._id, clientSku: 'MP2', dispatchedUnits: 110, unitSellPrice: 50, gstRate: 5 },
+    ] })
+
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const f = facts.find(x => x.poNumbers.includes('PO-134688'))!
+  const bySku = Object.fromEntries(f.lines.map(l => [l.sku, l]))
+  // Cancelled lines flagged, live lines not.
+  expect(f.lines.filter(l => l.cancelled)).toHaveLength(2)
+  expect(bySku['MP Atta 500g'].cancelled).toBe(true)
+  expect(bySku['Kashmiri Chili 1kg'].cancelled).toBe(true)
+  // Live lines delivered slightly short.
+  expect(bySku['Poha 500g'].deliveredUnits).toBe(190)
+  expect(bySku['Poha 500g'].cancelled).toBe(false)
+  expect(f.orderedUnits).toBe(500)
+  expect(f.deliveredUnits).toBe(300)   // 190 + 110
+})
+
+test('buildDemandFacts: delivered rolls a made-up line across its makeup subtree', async () => {
+  await connectDB(); await wipe()
+  const root = await job({ status: 'completed', shortId: 'SH-20', packSizeGrams: 1000, targetUnits: 300 })
+  const child = await job({ status: 'dispatched', shortId: 'SH-20a', packSizeGrams: 1000, targetUnits: 200, parentJobId: root._id })
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-ROLL', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+    dispatchTargetDate: new Date('2026-08-05'),
+    lines: [{ clientSku: 'SKU1', qty: 300, packSizeGrams: 1000, productLabel: 'Ragi', jobId: root._id }],
+    createdJobIds: [root._id, child._id],
+  })
+  await dispatched(root._id, 100)     // 100 on the original job
+  await dispatched(child._id, 200)    // 200 on the makeup child
+
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const f = facts.find(x => x.poNumbers.includes('PO-ROLL'))!
+  expect(f.lines[0].deliveredUnits).toBe(300)   // 100 + 200 rolled onto the line
+  expect(f.deliveredPct).toBe(100)
+  // The dispatched makeup child is listed but not counted as a cancelled line.
+  expect(f.makeupChildren).toHaveLength(1)
+  expect(f.makeupChildren[0].status).toBe('dispatched')
+})
+
+test('buildDemandFacts: closed orders honour the age window; open orders always show', async () => {
+  await connectDB(); await wipe()
+  // An OLD closed order (target 100 days before NOW) and a live open one.
+  await PoDraft.create({ orgId: ORG, poNumber: 'PO-OLD', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed',
+    status: 'expired', dispatchTargetDate: new Date(NOW.getTime() - 100 * 864e5), lines: [], createdJobIds: [] })
+  await PoDraft.create({ orgId: ORG, poNumber: 'PO-LIVE', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed',
+    status: 'created', dispatchTargetDate: new Date(NOW.getTime() - 100 * 864e5), lines: [], createdJobIds: [] })
+
+  // 90-day window drops the old closed order but keeps the open one (open is always shown).
+  const within90 = (await buildDemandFacts(ORG, NOW, { closedWithinDays: 90 })).facts.map(f => f.poNumbers[0])
+  expect(within90).toContain('PO-LIVE')
+  expect(within90).not.toContain('PO-OLD')
+  // No bound → both present.
+  const all = (await buildDemandFacts(ORG, NOW, { closedWithinDays: null })).facts.map(f => f.poNumbers[0])
+  expect(all).toEqual(expect.arrayContaining(['PO-OLD', 'PO-LIVE']))
+})
+
+test('factSignature: stable to labels, sensitive to delivered / status / due-date changes', async () => {
+  const base = {
+    id: 'x', soCode: 'AXH05', poNumbers: ['P1'], clientName: 'Acme', status: 'created', closeReason: null,
+    closed: false, dueStatus: 'future', dispatchTargetDate: '2026-08-05',
+    orderedUnits: 100, orderedKg: 100, deliveredUnits: 50, deliveredKg: 50,
+    deliveredPct: 50, lines: [{ sku: 'A 1kg', orderedUnits: 100, orderedKg: 100, deliveredUnits: 50, deliveredKg: 50, fillPct: 50, jobStatus: 'in_progress', cancelled: false }],
+    makeupChildren: [],
+  } as any
+  const sig = factSignature(base)
+  // Cosmetic-only changes (client name, SO code) do not move the signature.
+  expect(factSignature({ ...base, clientName: 'Renamed', soCode: 'ZZH01' })).toBe(sig)
+  // Real changes do: more delivered, or the order crossing its due date (future → past).
+  expect(factSignature({ ...base, deliveredUnits: 80 })).not.toBe(sig)
+  expect(factSignature({ ...base, dueStatus: 'past' })).not.toBe(sig)
+})
