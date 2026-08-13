@@ -160,22 +160,161 @@ test('POST /production/qc/release and /qc/hold are role-gated to quality_manager
   expect(hold.status).toBe(403)
 })
 
-test('GET /production/qc-queue lists pending groups with correct lotCount/totalKg', async () => {
+test('GET /production/qc-queue lists pending groups with correct lotCount/totalKg/status', async () => {
   const orgId = 'test-qc-org6'
   const day = '2026-08-09'
   await seedProductionLot(orgId, 'sharbati', { flourKg: 500, plannedForDay: day })
   await seedProductionLot(orgId, 'sharbati', { flourKg: 480, plannedForDay: day })
   await seedProductionLot(orgId, 'ragi', { flourKg: 300, plannedForDay: day })
-  // A released lot must not show up in the pending queue.
+  // A released-not-expired lot shows up too (status:'released') — see the PSD-backfill test below —
+  // but never as status:'pending'.
   const released = await seedProductionLot(orgId, 'maize', { flourKg: 100, plannedForDay: day })
   await SubLot.findByIdAndUpdate(released._id, { status: 'released', qcPassed: true })
 
   const res = await qm(orgId).get(`/api/production/qc-queue?day=${day}`)
   expect(res.status).toBe(200)
   const byVariety = Object.fromEntries(res.body.map((g: any) => [g.variety, g]))
-  expect(byVariety['sharbati']).toMatchObject({ variety: 'sharbati', day, lotCount: 2, totalKg: 980 })
-  expect(byVariety['ragi']).toMatchObject({ variety: 'ragi', day, lotCount: 1, totalKg: 300 })
-  expect(byVariety['maize']).toBeUndefined()
+  expect(byVariety['sharbati']).toMatchObject({ variety: 'sharbati', day, lotCount: 2, totalKg: 980, status: 'pending' })
+  expect(byVariety['ragi']).toMatchObject({ variety: 'ragi', day, lotCount: 1, totalKg: 300, status: 'pending' })
+  expect(byVariety['maize']).toMatchObject({ variety: 'maize', day, lotCount: 1, totalKg: 100, status: 'released' })
+})
+
+// Phase 3: PSD on the Flour QC Queue. PSD is optional, per {variety, day} group, enterable any time up
+// to the group's best-before (SubLot.expiresAt) — whether the group is still pending or already
+// released. A fail is the QM's call, not an auto-hold (mirrors moisturePct's non-gating design).
+
+const psdFractions = { m425: 0.05, m300: 0.6, m212: 7, m150: 11, m118: 13.5, passedThrough: 67.85 }
+
+test('POST /production/qc/psd sets PSD on a pending group without touching release state', async () => {
+  const orgId = 'test-psd-org1'
+  const day = '2026-08-12'
+  await seedProductionLot(orgId, 'sharbati', { flourKg: 500, plannedForDay: day })
+  await seedProductionLot(orgId, 'sharbati', { flourKg: 200, plannedForDay: day })
+
+  const res = await qm(orgId).post('/api/production/qc/psd')
+    .send({ variety: 'sharbati', day, psdResult: 'pass', fractions: psdFractions, totalRecovery: 100 })
+  expect(res.status).toBe(200)
+
+  const lots = await SubLot.find({ orgId, variety: 'sharbati' }).lean()
+  expect(lots.every(l => l.status === 'pending')).toBe(true) // PSD write doesn't release/hold
+  expect(lots.every(l => l.psd?.psdResult === 'pass')).toBe(true)
+  expect(lots.every(l => l.psd?.fractions?.m212 === 7)).toBe(true)
+  expect(lots.every(l => l.psd?.totalRecovery === 100)).toBe(true)
+  expect(lots.every(l => l.psd?.enteredBy === 'u-quality_manager')).toBe(true)
+  expect(lots.every(l => l.psd?.enteredAt instanceof Date)).toBe(true)
+})
+
+test('POST /production/qc/psd can back-fill a group that is already released', async () => {
+  const orgId = 'test-psd-org2'
+  const day = '2026-08-12'
+  await seedProductionLot(orgId, 'ragi', { flourKg: 300, plannedForDay: day })
+  const releaseRes = await qm(orgId).post('/api/production/qc/release').send({ variety: 'ragi', day })
+  expect(releaseRes.status).toBe(200)
+
+  const res = await qm(orgId).post('/api/production/qc/psd')
+    .send({ variety: 'ragi', day, psdResult: 'fail', fractions: psdFractions, totalRecovery: 100 })
+  expect(res.status).toBe(200)
+
+  const lots = await SubLot.find({ orgId, variety: 'ragi' }).lean()
+  expect(lots.every(l => l.status === 'released')).toBe(true) // still released — PSD fail is not auto-hold
+  expect(lots.every(l => l.psd?.psdResult === 'fail')).toBe(true)
+})
+
+test('POST /production/qc/psd "proceed without test" records not_tested with an optional reason', async () => {
+  const orgId = 'test-psd-org3'
+  const day = '2026-08-12'
+  await seedProductionLot(orgId, 'bajra', { flourKg: 100, plannedForDay: day })
+
+  const noReason = await qm(orgId).post('/api/production/qc/psd')
+    .send({ variety: 'bajra', day, psdResult: 'not_tested' })
+  expect(noReason.status).toBe(200)
+  let lots = await SubLot.find({ orgId, variety: 'bajra' }).lean()
+  expect(lots.every(l => l.psd?.psdResult === 'not_tested')).toBe(true)
+  expect(lots.every(l => l.psd?.reason === undefined)).toBe(true)
+
+  const withReason = await qm(orgId).post('/api/production/qc/psd')
+    .send({ variety: 'bajra', day, psdResult: 'not_tested', reason: 'QM short-staffed today' })
+  expect(withReason.status).toBe(200)
+  lots = await SubLot.find({ orgId, variety: 'bajra' }).lean()
+  expect(lots.every(l => l.psd?.reason === 'QM short-staffed today')).toBe(true)
+})
+
+test('POST /production/qc/psd is blocked once the group is past best-before', async () => {
+  const orgId = 'test-psd-org4'
+  const day = '2026-08-01'
+  const lot = await seedProductionLot(orgId, 'jowar', { flourKg: 100, plannedForDay: day })
+  await SubLot.findByIdAndUpdate(lot._id, { expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000) })
+
+  const res = await qm(orgId).post('/api/production/qc/psd')
+    .send({ variety: 'jowar', day, psdResult: 'pass', fractions: psdFractions, totalRecovery: 100 })
+  expect(res.status).toBe(400)
+  expect(res.body.error).toBe('psd_after_expiry')
+
+  const after = await SubLot.findById(lot._id).lean()
+  expect(after?.psd).toBeUndefined()
+})
+
+test('POST /production/qc/psd validates fraction shape (missing key, non-numeric)', async () => {
+  const orgId = 'test-psd-org5'
+  const day = '2026-08-12'
+  await seedProductionLot(orgId, 'oats', { flourKg: 100, plannedForDay: day })
+
+  const missingKey = await qm(orgId).post('/api/production/qc/psd')
+    .send({ variety: 'oats', day, psdResult: 'pass', fractions: { m425: 0.05 }, totalRecovery: 100 })
+  expect(missingKey.status).toBe(400)
+  expect(missingKey.body.error).toBe('invalid_value')
+
+  const badResult = await qm(orgId).post('/api/production/qc/psd')
+    .send({ variety: 'oats', day, psdResult: 'maybe' })
+  expect(badResult.status).toBe(400)
+  expect(badResult.body.error).toBe('invalid_value')
+})
+
+test('POST /production/qc/psd is role-gated to quality_manager', async () => {
+  const orgId = 'test-psd-org6'
+  const day = '2026-08-12'
+  await seedProductionLot(orgId, 'wheat', { flourKg: 100, plannedForDay: day })
+
+  const res = await as({ roles: ['siever'], orgId }).post('/api/production/qc/psd')
+    .send({ variety: 'wheat', day, psdResult: 'not_tested' })
+  expect(res.status).toBe(403)
+})
+
+test('POST /production/qc/release accepts an optional psd reading inline', async () => {
+  const orgId = 'test-psd-org7'
+  const day = '2026-08-12'
+  await seedProductionLot(orgId, 'maize', { flourKg: 100, plannedForDay: day })
+
+  const res = await qm(orgId).post('/api/production/qc/release')
+    .send({ variety: 'maize', day, psd: { psdResult: 'pass', fractions: psdFractions, totalRecovery: 100 } })
+  expect(res.status).toBe(200)
+
+  const lots = await SubLot.find({ orgId, variety: 'maize' }).lean()
+  expect(lots.every(l => l.status === 'released')).toBe(true)
+  expect(lots.every(l => l.psd?.psdResult === 'pass')).toBe(true)
+})
+
+test('GET /production/qc-queue surfaces released-not-expired groups for PSD backfill, hides expired groups', async () => {
+  const orgId = 'test-psd-org8'
+  const day = '2026-08-12'
+  const future = new Date(Date.now() + 24 * 60 * 60 * 1000)
+  const past = new Date(Date.now() - 24 * 60 * 60 * 1000)
+
+  const releasedFresh = await seedProductionLot(orgId, 'sharbati', { flourKg: 200, plannedForDay: day })
+  await SubLot.findByIdAndUpdate(releasedFresh._id, { status: 'released', qcPassed: true, expiresAt: future })
+
+  const releasedExpired = await seedProductionLot(orgId, 'ragi', { flourKg: 150, plannedForDay: day })
+  await SubLot.findByIdAndUpdate(releasedExpired._id, { status: 'released', qcPassed: true, expiresAt: past })
+
+  const pendingExpired = await seedProductionLot(orgId, 'bajra', { flourKg: 90, plannedForDay: day })
+  await SubLot.findByIdAndUpdate(pendingExpired._id, { expiresAt: past })
+
+  const res = await qm(orgId).get(`/api/production/qc-queue?day=${day}`)
+  expect(res.status).toBe(200)
+  const byVariety = Object.fromEntries(res.body.map((g: any) => [g.variety, g]))
+  expect(byVariety['sharbati']).toMatchObject({ status: 'released' })
+  expect(byVariety['ragi']).toBeUndefined() // expired — hidden regardless of status
+  expect(byVariety['bajra']).toBeUndefined() // expired — hidden regardless of status
 })
 
 test('GET /production/qc-queue is role-gated to quality_manager', async () => {

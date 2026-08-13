@@ -331,10 +331,30 @@ export async function correctProductionRun(
 // that's already been released, held, or superseded by a correction — the atomic updateMany only ever
 // touches lots still sitting in the queue.
 
+// Phase 3: PSD (particle-size distribution) reading for a day-variety group, written either inline at
+// release time (below) or independently via setGroupPsd (any time up to best-before). `fractions` is
+// the 6-key PSD_KEYS map; absent for `psdResult:'not_tested'`, where `reason` is the QM's optional note
+// on why they proceeded without testing.
+export interface PsdWriteInput {
+  psdResult: 'pass' | 'fail' | 'not_tested'
+  fractions?: Record<string, number>
+  totalRecovery?: number
+  reason?: string
+}
+
+function buildPsdSet(uid: string, psd: PsdWriteInput, now: Date) {
+  const set: Record<string, unknown> = { psdResult: psd.psdResult, enteredBy: uid, enteredAt: now }
+  if (psd.fractions) set.fractions = psd.fractions
+  if (psd.totalRecovery !== undefined) set.totalRecovery = psd.totalRecovery
+  if (psd.reason) set.reason = psd.reason
+  return set
+}
+
 export interface ReleaseFlourGroupInput {
   variety: string
   day: string
   moisturePct?: number
+  psd?: PsdWriteInput
 }
 
 export async function releaseFlourGroup(orgId: string, uid: string, input: ReleaseFlourGroupInput) {
@@ -342,10 +362,36 @@ export async function releaseFlourGroup(orgId: string, uid: string, input: Relea
     qcPassed: true, status: 'released', releasedBy: uid, releasedAt: new Date(),
   }
   if (input.moisturePct !== undefined) set.moisturePct = input.moisturePct
+  if (input.psd) set.psd = buildPsdSet(uid, input.psd, new Date())
   return SubLot.updateMany(
     { orgId, variety: input.variety, plannedForDay: input.day, status: 'pending', reversedAt: { $exists: false } },
     { $set: set },
   )
+}
+
+export interface SetGroupPsdInput {
+  variety: string
+  day: string
+  psd: PsdWriteInput
+}
+
+// The "any time until best-before" PSD path (Phase 3): unlike releaseFlourGroup/holdFlourGroup, this
+// targets a group regardless of status (pending OR released) — only reversed lots are excluded. Blocked
+// once the group's representative (earliest) expiresAt has passed, matching the rule that no QC data is
+// recorded against flour past its best-before. Throws 'not_found' (no matching lots) or
+// 'psd_after_expiry' (past best-before) for the route to translate to HTTP status.
+export async function setGroupPsd(orgId: string, uid: string, input: SetGroupPsdInput) {
+  const match = { orgId, variety: input.variety, plannedForDay: input.day, reversedAt: { $exists: false } }
+  const lots = await SubLot.find(match).select('expiresAt').lean()
+  if (lots.length === 0) throw new Error('not_found')
+  const now = new Date()
+  const representativeExpiry = lots.reduce<Date | undefined>((earliest, l) => {
+    const exp = l.expiresAt as Date | undefined
+    if (!exp) return earliest
+    return !earliest || exp < earliest ? exp : earliest
+  }, undefined)
+  if (isExpired(representativeExpiry, now)) throw new Error('psd_after_expiry')
+  return SubLot.updateMany(match, { $set: { psd: buildPsdSet(uid, input.psd, now) } })
 }
 
 export interface HoldFlourGroupInput {
@@ -471,32 +517,50 @@ export async function heldFlourGroups(orgId: string, day?: string): Promise<Held
   return [...byGroup.values()].sort((a, b) => a.variety.localeCompare(b.variety) || a.day.localeCompare(b.day))
 }
 
-export interface PendingFlourGroup {
+export interface FlourQcQueueGroup {
   variety: string
   day: string
+  status: 'pending' | 'released'
   lotCount: number
   totalKg: number
+  moisturePct?: number
+  psd?: PsdWriteInput & { enteredBy?: string; enteredAt?: Date }
+  expiresAt?: Date
 }
 
-// Groups still-pending job-less production lots by (variety, plannedForDay) for the QM queue.
-// `day` narrows to one day when given; omitted, every pending day-group is returned. Mirrors
-// routes/plan.ts's `progressForLines` in reading `kg` directly off the sub-lot (job-less lots always
-// carry it — set by recordProductionRun), not the legacy drumCount×kgPerDrum fallback `computeStock`
-// uses for job-attached lots.
-export async function pendingFlourGroups(orgId: string, day?: string): Promise<PendingFlourGroup[]> {
-  const match: Record<string, unknown> = { orgId, status: 'pending', reversedAt: { $exists: false } }
+// Groups job-less production lots by (variety, plannedForDay) for the QM queue — every group the QM
+// can currently act on: pending (awaiting release/hold) PLUS released-but-not-yet-expired (Phase 3:
+// PSD can be back-filled any time up to best-before, even after release). Expired groups are dropped
+// entirely regardless of status. `day` narrows to one day when given; omitted, every day is returned.
+// Mirrors routes/plan.ts's `progressForLines` in reading `kg` directly off the sub-lot (job-less lots
+// always carry it — set by recordProductionRun), not the legacy drumCount×kgPerDrum fallback
+// `computeStock` uses for job-attached lots.
+export async function flourQcQueueGroups(orgId: string, day?: string): Promise<FlourQcQueueGroup[]> {
+  const now = new Date()
+  const match: Record<string, unknown> = {
+    orgId, status: { $in: ['pending', 'released'] }, reversedAt: { $exists: false }, ...notExpiredMatch(now),
+  }
   if (day) match.plannedForDay = day
-  const lots = await SubLot.find(match).select('variety plannedForDay kg').lean()
-  const byGroup = new Map<string, PendingFlourGroup>()
+  const lots = await SubLot.find(match).select('variety plannedForDay kg status moisturePct psd expiresAt').lean()
+  const byGroup = new Map<string, FlourQcQueueGroup>()
   for (const l of lots) {
     const variety = l.variety as string | undefined
     const lotDay = l.plannedForDay as string | undefined
     if (!variety || !lotDay) continue
     const key = `${variety}::${lotDay}`
     const kg = (l.kg as number) ?? 0
-    const existing = byGroup.get(key)
-    if (existing) { existing.lotCount += 1; existing.totalKg += kg }
-    else byGroup.set(key, { variety, day: lotDay, lotCount: 1, totalKg: kg })
+    let g = byGroup.get(key)
+    if (!g) {
+      g = { variety, day: lotDay, status: l.status as 'pending' | 'released', lotCount: 0, totalKg: 0 }
+      byGroup.set(key, g)
+    }
+    g.lotCount += 1
+    g.totalKg += kg
+    if (l.status === 'pending') g.status = 'pending' // any outstanding pending lot puts the whole group there
+    if (l.moisturePct != null && g.moisturePct == null) g.moisturePct = l.moisturePct as number
+    if (l.psd && !g.psd) g.psd = l.psd as FlourQcQueueGroup['psd']
+    const exp = l.expiresAt as Date | undefined
+    if (exp && (!g.expiresAt || exp < g.expiresAt)) g.expiresAt = exp
   }
   return [...byGroup.values()].sort((a, b) => a.variety.localeCompare(b.variety) || a.day.localeCompare(b.day))
 }

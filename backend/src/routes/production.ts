@@ -3,11 +3,12 @@ import mongoose from 'mongoose'
 import { requireAuth, hasRole } from '../middleware/auth'
 import {
   recordProductionRun, openGrainLotsForVariety, correctProductionRun,
-  releaseFlourGroup, holdFlourGroup, pendingFlourGroups,
+  releaseFlourGroup, holdFlourGroup, flourQcQueueGroups, setGroupPsd,
   releaseHeldWithCorrection, discardHeldAsWaste, heldFlourGroups,
-  CorrectionCollisionError, type GrainConditionInput,
+  CorrectionCollisionError, type GrainConditionInput, type PsdWriteInput,
 } from '../services/production'
 import { FLOOR_READ_ROLES } from './rawMaterials'
+import { PSD_KEYS } from '../constants/psd'
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 const QC_ROLE = 'quality_manager'
@@ -168,6 +169,34 @@ function parseMoisturePct(raw: unknown): { ok: true; value?: number } | { ok: fa
   return { ok: true, value: n }
 }
 
+const PSD_RESULTS = ['pass', 'fail', 'not_tested']
+
+// Shared PSD payload parser (Phase 3): `source` is either the whole request body (POST /qc/psd, where
+// a reading is mandatory) or `body.psd` (POST /qc/release, where it's an optional add-on alongside
+// moisturePct) — `source == null` means "no reading given", which is valid in the optional case and
+// rejected by the caller in the mandatory case. `not_tested` skips fraction validation entirely; any
+// other result requires every PSD_KEYS fraction to parse as a finite number, plus totalRecovery.
+function validatePsdFields(source: unknown): { ok: true; value?: PsdWriteInput } | { ok: false } {
+  if (source == null) return { ok: true, value: undefined }
+  const b = source as Record<string, unknown>
+  const psdResult = typeof b.psdResult === 'string' ? b.psdResult : ''
+  if (!PSD_RESULTS.includes(psdResult)) return { ok: false }
+  if (psdResult === 'not_tested') {
+    const reason = typeof b.reason === 'string' ? b.reason.trim() : ''
+    return { ok: true, value: { psdResult: 'not_tested', reason: reason || undefined } }
+  }
+  const fractionsRaw = (b.fractions ?? {}) as Record<string, unknown>
+  const fractions: Record<string, number> = {}
+  for (const k of PSD_KEYS) {
+    const n = Number(fractionsRaw[k])
+    if (!Number.isFinite(n)) return { ok: false }
+    fractions[k] = n
+  }
+  const totalRecovery = Number(b.totalRecovery)
+  if (!Number.isFinite(totalRecovery)) return { ok: false }
+  return { ok: true, value: { psdResult: psdResult as 'pass' | 'fail', fractions, totalRecovery } }
+}
+
 // Pending QC queue: job-less production runs (siever POST /runs) sit `status:'pending'` until a QM
 // releases or holds their whole {variety, plannedForDay} group. `day` narrows the queue to one day;
 // omitted, every pending group across all days is returned.
@@ -176,7 +205,7 @@ router.get('/qc-queue', requireAuth, async (req, res) => {
   const day = typeof req.query.day === 'string' ? req.query.day.trim() : ''
   if (day && !DAY_RE.test(day)) return res.status(400).json({ error: 'bad_day' })
   try {
-    const groups = await pendingFlourGroups(res.locals.orgId, day || undefined)
+    const groups = await flourQcQueueGroups(res.locals.orgId, day || undefined)
     res.json(groups)
   } catch (err) {
     console.error('[production qc-queue]', err)
@@ -194,12 +223,36 @@ router.post('/qc/release', requireAuth, async (req, res) => {
   const b = (req.body ?? {}) as Record<string, unknown>
   const parsedMoisture = parseMoisturePct(b.moisturePct)
   if (!parsedMoisture.ok) return res.status(400).json({ error: 'invalid_value' })
+  const parsedPsd = validatePsdFields(b.psd)
+  if (!parsedPsd.ok) return res.status(400).json({ error: 'invalid_value' })
   try {
-    const result = await releaseFlourGroup(res.locals.orgId, res.locals.uid, { ...fields, moisturePct: parsedMoisture.value })
+    const result = await releaseFlourGroup(res.locals.orgId, res.locals.uid, {
+      ...fields, moisturePct: parsedMoisture.value, psd: parsedPsd.value,
+    })
     res.json({ matched: result.matchedCount, released: result.modifiedCount })
   } catch (err) {
     console.error('[production qc release]', err)
     res.status(400).json({ error: 'qc_release_failed' })
+  }
+})
+
+// Phase 3: "any time until best-before" PSD entry, independent of release/hold state — see
+// services/production.ts's setGroupPsd for the pending-vs-released-vs-expired semantics.
+router.post('/qc/psd', requireAuth, async (req, res) => {
+  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  const fields = validateQcGroup(req.body)
+  if (!fields) return res.status(400).json({ error: 'invalid_value' })
+  const parsedPsd = validatePsdFields(req.body)
+  if (!parsedPsd.ok || !parsedPsd.value) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const result = await setGroupPsd(res.locals.orgId, res.locals.uid, { ...fields, psd: parsedPsd.value })
+    res.json({ matched: result.matchedCount, updated: result.modifiedCount })
+  } catch (err) {
+    const code = err instanceof Error ? err.message : ''
+    if (code === 'psd_after_expiry') return res.status(400).json({ error: 'psd_after_expiry' })
+    if (code === 'not_found') return res.status(404).json({ error: 'not_found' })
+    console.error('[production qc psd]', err)
+    res.status(400).json({ error: 'qc_psd_failed' })
   }
 })
 

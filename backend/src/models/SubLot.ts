@@ -39,6 +39,17 @@ const SubLotSchema = new mongoose.Schema({
   releasedAt: { type: Date },
   heldBy: { type: String },
   heldAt: { type: Date },
+  // PSD (particle-size distribution) reading for this day-variety group (Phase 3): entered any time up
+  // to expiresAt, independent of release/hold state — see services/production.ts setGroupPsd. A stray
+  // fraction fail is the QM's call (like moisturePct), not an auto-hold.
+  psd: {
+    psdResult: { type: String, enum: ['pass', 'fail', 'not_tested'] },
+    fractions: { type: mongoose.Schema.Types.Mixed },
+    totalRecovery: { type: Number },
+    reason: { type: String },
+    enteredBy: { type: String },
+    enteredAt: { type: Date },
+  },
   // Consumption-time grain check (flagged, not a hard gate): the siever's odour/visual read on the
   // grain actually milled for THIS run, distinct from the lot-level receipt inspection on GrainLot.
   grainCondition: {
