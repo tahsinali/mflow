@@ -289,7 +289,7 @@ export default function UsersAdminPage() {
                   <span className="text-[11px] text-gray-400 mr-1">skills:</span>
                   {(u.skills ?? []).length === 0 && <span className="text-xs text-gray-400">none</span>}
                   {(u.skills ?? []).map(s => <span key={s} className="text-xs rounded-full px-2 py-0.5 bg-teal-50 text-teal-700">{s}</span>)}
-                  <button onClick={() => { setEditingSkills(u.id); setSkillDraft(u.skills ?? []); setMsg(null) }} className="text-xs text-blue-600 ml-1">edit</button>
+                  <button onClick={() => { setEditingSkills(u.id); setSkillDraft((u.skills ?? []).filter(s => (SKILLS as readonly string[]).includes(s))); setMsg(null) }} className="text-xs text-blue-600 ml-1">edit</button>
                 </div>
               )}
             </div>
