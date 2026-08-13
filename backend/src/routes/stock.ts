@@ -15,6 +15,7 @@ import { evaluateStatus, computeOnHand } from '../services/materials'
 import { computeCoverage } from '../services/stockoutForecastDb'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 import { planVarietyReconcile, commitVarietyReconcile } from '../services/reconcileStock'
+import { reconcileAdapter } from '../services/reconcile'
 
 const router = Router()
 const STOCK_ROLES = ['plant_manager', 'ops_manager', 'supervisor', 'inventory_manager']
@@ -259,6 +260,38 @@ router.post('/reconcile/commit', requireAuth, async (req, res) => {
     console.error('[stock reconcile commit]', err)
     res.status(400).json({ error: 'reconcile_failed' })
   }
+})
+
+// Generic physical-count reconciliation across inventory types (flour|raw|finished_goods|packing).
+// plant_manager or inventory_manager. Body: { itemId, physicalQty }. Preview is a dry-run; commit applies.
+const RECONCILE_ROLES = ['plant_manager', 'inventory_manager']
+function reconcileBody(req: import('express').Request):
+  { itemId: string; physicalQty: number; adapter: ReturnType<typeof reconcileAdapter> } | { error: string } {
+  const adapter = reconcileAdapter(String(req.params.category))
+  if (!adapter) return { error: 'invalid_category' }
+  const itemId = String(req.body?.itemId ?? '').trim()
+  const physicalQty = Number(req.body?.physicalQty)
+  if (!itemId) return { error: 'item_required' }
+  if (!Number.isFinite(physicalQty) || physicalQty < 0) return { error: 'invalid_physical' }
+  return { itemId, physicalQty, adapter }
+}
+
+router.post('/reconcile/:category/preview', requireAuth, async (req, res) => {
+  if (!RECONCILE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const p = reconcileBody(req)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  try {
+    res.json(await p.adapter!.plan(res.locals.orgId, p.itemId, p.physicalQty))
+  } catch (err) { console.error('[reconcile preview]', req.params.category, err); res.status(400).json({ error: 'reconcile_failed' }) }
+})
+
+router.post('/reconcile/:category/commit', requireAuth, async (req, res) => {
+  if (!RECONCILE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  const p = reconcileBody(req)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  try {
+    res.json(await p.adapter!.commit(res.locals.orgId, p.itemId, p.physicalQty, res.locals.uid))
+  } catch (err) { console.error('[reconcile commit]', req.params.category, err); res.status(400).json({ error: 'reconcile_failed' }) }
 })
 
 export default router
