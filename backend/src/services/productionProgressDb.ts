@@ -101,7 +101,15 @@ export async function computeThroughput(orgId: string, from: Date, to: Date): Pr
   }
   const lastAtIso = (stage: string) => lastAt.has(stage) ? new Date(lastAt.get(stage)!).toISOString() : null
 
-  // milled — kg of grain actually put through the mill, by hopper-load time
+  // milled — kg of grain actually put through the mill. Two paths feed it, one number:
+  //   (1) legacy task-card milling → MillRun.hopperLoads[].kg, by hopper-load time.
+  //   (2) plan-driven Milling Production page (services/production.ts) → a job-less SubLot carrying
+  //       grainUsedKg (grain in), by createdAt. It writes NO MillRun, so without this read the tile
+  //       reads zero for every plan-driven run.
+  // The two never overlap: legacy runs are MillRun-only (their sieve SubLots carry no grainUsedKg and
+  // are job-stamped anyway); plan-driven runs are job-less SubLots with no MillRun. Reversed job-less
+  // lots (a superseded correction — correctProductionRun stamps reversedAt) are excluded so a corrected
+  // run's grain isn't counted twice, matching the authoritative pool math in stock.ts.
   {
     const runs = await MillRun.find({ orgId, 'hopperLoads.at': { $gte: prevFrom, $lt: to } })
       .select('hopperLoads jobId').lean()
@@ -115,12 +123,25 @@ export async function computeThroughput(orgId: string, from: Date, to: Date): Pr
         else if (inPrev(at)) prev += kg
       }
     }
+    const planLots = await SubLot.find({
+      orgId, jobId: { $exists: false }, reversedAt: { $exists: false },
+      createdAt: { $gte: prevFrom, $lt: to },
+    }).select('grainUsedKg createdAt').lean()
+    for (const l of planLots) {
+      const at = (l as any).createdAt as Date
+      const kg = Number((l as any).grainUsedKg) || 0
+      if (kg <= 0) continue
+      if (inCur(at)) { cur += kg; curRuns.add(String((l as any)._id)); touch('milled', at) }
+      else if (inPrev(at)) prev += kg
+    }
     tiles.push({ stage: 'milled', value: cur, unit: 'kg', count: curRuns.size, countLabel: `${curRuns.size} runs`, deltaPct: deltaPct(cur, prev), lastAt: lastAtIso('milled'), breakdown: [] })
   }
 
-  // sieved — kg of flour actually logged into sub-lots, by creation time
+  // sieved — kg of flour actually logged into sub-lots, by creation time. Reversed lots (superseded
+  // corrections) are excluded so a corrected run's flour isn't double-counted — same guard as milled
+  // above and as stock.ts's pool math.
   {
-    const lots = await SubLot.find({ orgId, createdAt: { $gte: prevFrom, $lt: to } })
+    const lots = await SubLot.find({ orgId, reversedAt: { $exists: false }, createdAt: { $gte: prevFrom, $lt: to } })
       .select('kg jobId createdAt').lean()
     let cur = 0, prev = 0
     const curJobs = new Set<string>()

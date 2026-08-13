@@ -31,19 +31,27 @@ export async function computeProductivity(orgId: string, from: Date, to: Date): 
   const inWin = (d?: Date | null) => !!d && d >= from && d < to
   const stages: StageProductivity[] = []
 
-  // milled — kg of grain through the mill, by hopper-load time (no per-load worker attribution)
+  // milled — kg of grain through the mill (no per-load worker attribution). Legacy task-card milling
+  // logs it as MillRun.hopperLoads[].kg; the plan-driven Milling Production page (services/production.ts)
+  // logs it as grainUsedKg on a job-less SubLot with no MillRun, so both are summed here. Reversed
+  // job-less lots (superseded corrections) are excluded — same guard the throughput tile and stock.ts use.
   {
     const runs = await MillRun.find({ orgId, 'hopperLoads.at': { $gte: from, $lt: to } }).select('hopperLoads').lean()
     let kg = 0
     for (const r of runs) for (const l of (((r as any).hopperLoads ?? []) as Array<{ kg?: number; at?: Date }>)) {
       if (inWin(l.at ? new Date(l.at) : null)) kg += Number(l.kg) || 0
     }
+    const planLots = await SubLot.find({
+      orgId, jobId: { $exists: false }, reversedAt: { $exists: false }, createdAt: { $gte: from, $lt: to },
+    }).select('grainUsedKg').lean()
+    for (const l of planLots) kg += Number((l as any).grainUsedKg) || 0
     stages.push({ stage: 'milled', unit: 'kg', actual: Math.round(kg), perHour: rate(kg), workers: [] })
   }
 
-  // sieved — kg of flour logged into sub-lots, by creation time
+  // sieved — kg of flour logged into sub-lots, by creation time. Reversed lots (superseded corrections)
+  // excluded so a corrected run's flour isn't counted twice.
   {
-    const lots = await SubLot.find({ orgId, createdAt: { $gte: from, $lt: to } }).select('kg').lean()
+    const lots = await SubLot.find({ orgId, reversedAt: { $exists: false }, createdAt: { $gte: from, $lt: to } }).select('kg').lean()
     let kg = 0
     for (const l of lots) kg += Number((l as any).kg) || 0
     stages.push({ stage: 'sieved', unit: 'kg', actual: Math.round(kg), perHour: rate(kg), workers: [] })

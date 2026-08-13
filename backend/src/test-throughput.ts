@@ -29,6 +29,18 @@ async function seedSubLot(orgId: string, kg: number, createdAt: Date) {
   await SubLot.collection.updateOne({ _id: sl._id }, { $set: { createdAt } })
 }
 
+// A plan-driven (job-less) run: recordProductionRun writes a SubLot with grainUsedKg (grain in) and
+// kg (flour out) and NO jobId — the shape the Milling Production page produces. `reversed` marks a
+// corrected/superseded lot (correctProductionRun stamps reversedAt) that pool math must ignore.
+async function seedPlanRun(
+  orgId: string, grainUsedKg: number, flourKg: number, createdAt: Date, reversed = false,
+) {
+  const sl = await SubLot.create({ orgId, index: 0, quality: 'normal', createdBy: 'u', grainUsedKg, kg: flourKg })
+  const set: Record<string, unknown> = { createdAt }
+  if (reversed) set.reversedAt = createdAt
+  await SubLot.collection.updateOne({ _id: sl._id }, { $set: set })
+}
+
 test('sums production over the rolling last-24h window, delta vs the prior 24h', async () => {
   await connectDB()
   const orgId = 'tp-1'
@@ -83,6 +95,42 @@ test('each tile carries lastAt = the newest in-window event time for that stage'
   // a stage with no events reports null, not a bogus timestamp
   const packed = tiles.find(t => t.stage === 'packed')!
   assert.equal(packed.lastAt, null)
+})
+
+test('plan-driven runs feed the milled tile (grain in) and the sieved tile (flour out)', async () => {
+  await connectDB()
+  const orgId = 'tp-plan'
+  // legacy hopper-load milling in the window
+  await seedMillLoad(orgId, 200, new Date('2026-07-11T20:00:00Z'))
+  // plan-driven (job-less) run in the window: 250 kg grain in → 180 kg flour out
+  await seedPlanRun(orgId, 250, 180, new Date('2026-07-12T02:00:00Z'))
+  // a plan-driven run in the PRIOR span, for the delta baseline: 300 kg grain
+  await seedPlanRun(orgId, 300, 210, new Date('2026-07-10T20:00:00Z'))
+
+  const tiles = await computeThroughput24h(orgId, now)
+  const milled = tiles.find(t => t.stage === 'milled')!
+  assert.equal(milled.value, 200 + 250) // legacy hopper load + plan-driven grain in
+  assert.equal(milled.count, 2)          // one MillRun + one plan-driven lot
+  assert.equal(milled.deltaPct, 50)      // cur 450 vs prior 300 → +50%
+  const sieved = tiles.find(t => t.stage === 'sieved')!
+  assert.equal(sieved.value, 180)        // plan-driven flour out (job-less sub-lot)
+})
+
+test('a corrected (reversed) plan-driven run is not double-counted in milled or sieved', async () => {
+  await connectDB()
+  const orgId = 'tp-plan-corrected'
+  const at = new Date('2026-07-12T02:00:00Z')
+  // original run, later reversed by a correction — must be excluded from both tiles
+  await seedPlanRun(orgId, 100, 70, at, true)
+  // the corrected successor that supersedes it — the only one that should count
+  await seedPlanRun(orgId, 120, 90, at)
+
+  const tiles = await computeThroughput24h(orgId, now)
+  const milled = tiles.find(t => t.stage === 'milled')!
+  assert.equal(milled.value, 120) // reversed original's 100 kg grain excluded
+  assert.equal(milled.count, 1)
+  const sieved = tiles.find(t => t.stage === 'sieved')!
+  assert.equal(sieved.value, 90)  // reversed original's 70 kg flour excluded
 })
 
 test('the rolling window drops events older than 24h and keeps newer ones', async () => {
