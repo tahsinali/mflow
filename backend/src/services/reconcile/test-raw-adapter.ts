@@ -46,3 +46,16 @@ test('rawAdapter overage: books a positive adjustment on the seed lot', async ()
   const seed0 = await GrainLot.findOne({ orgId, rawMaterialId: mat._id, qtyReceived: 0 }).lean() as any
   assert.ok(seed0, 'a seed adjustment lot was minted')
 })
+
+test('rawAdapter shrink: resultingOnHand equals physicalQty and matches post-commit state', async () => {
+  await connectDB()
+  const orgId = 'raw-shrink-result'
+  const mat = await seed(orgId)
+  // seed creates book = 1000kg (300 + 700)
+  // Reconcile to 250kg physical: gap = 1000 - 250 = 750kg
+  const preview = await rawAdapter.plan(orgId, String(mat._id), 250)
+  assert.equal(preview.resultingOnHand, 250, 'plan.resultingOnHand must equal physicalQty')
+  await rawAdapter.commit(orgId, String(mat._id), 250, 'pm-1')
+  const postCommitOnHand = await onHand(orgId, String(mat._id))
+  assert.equal(postCommitOnHand, 250, 'post-commit on-hand must equal physicalQty, confirming resultingOnHand formula is correct')
+})

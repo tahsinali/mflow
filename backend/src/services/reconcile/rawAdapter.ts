@@ -4,6 +4,7 @@ import RawMaterialLedger from '../../models/RawMaterialLedger'
 import { byFefoKey } from '../fefo'
 import { isExpired } from '../expiry'
 import { varietyCode, assignLotId } from '../shortId'
+import { computeRemainingByLot } from '../rawStock'
 import { allocateShrink, type FefoLot } from './allocate'
 import type { ReconcileAdapter, ReconcilePlan } from './types'
 
@@ -18,8 +19,7 @@ async function bookOnHand(orgId: string, rawMaterialId: string): Promise<number>
 async function lotsFefo(orgId: string, rawMaterialId: string): Promise<FefoLot[]> {
   const lots = await GrainLot.find({ orgId, rawMaterialId }).select('lotId expiresAt createdAt').lean()
   const ledger = await RawMaterialLedger.find({ orgId, rawMaterialId }).select('lotId delta').lean()
-  const remaining: Record<string, number> = {}
-  for (const r of ledger) remaining[String(r.lotId)] = (remaining[String(r.lotId)] ?? 0) + Number(r.delta)
+  const remaining = computeRemainingByLot(ledger.map(r => ({ lotId: String(r.lotId), delta: Number(r.delta) })))
   const now = new Date()
   return lots
     .map(l => ({ _id: String(l.lotId), lotId: String(l.lotId), expiresAt: (l.expiresAt as Date) ?? null,
@@ -50,7 +50,7 @@ async function buildPlan(orgId: string, itemId: string, physicalQty: number): Pr
   if (gap > 0) {
     const { writeOffs, residual } = allocateShrink(gap, await lotsFefo(orgId, itemId))
     return { category: 'raw', itemId, label, unit, bookOnHand: round3(book), physicalQty: round3(physicalQty),
-      gap, writeOffs, correction: residual > 0 ? -residual : 0, residual, resultingOnHand: round3(physicalQty + residual) }
+      gap, writeOffs, correction: residual > 0 ? -residual : 0, residual, resultingOnHand: round3(physicalQty) }
   }
   const overage = gap < 0 ? -gap : 0
   return { category: 'raw', itemId, label, unit, bookOnHand: round3(book), physicalQty: round3(physicalQty),
