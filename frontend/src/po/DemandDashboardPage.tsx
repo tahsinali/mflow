@@ -8,7 +8,9 @@ import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 // missing/stale ones after load.
 
 interface Line {
-  sku: string; orderedUnits: number; orderedKg: number; deliveredUnits: number; deliveredKg: number
+  sku: string; orderedUnits: number; orderedKg: number
+  codedUnits: number; packedUnits: number
+  deliveredUnits: number; deliveredKg: number
   fillPct: number; jobStatus: string | null; cancelled: boolean
 }
 interface MakeupChild { shortId: string | null; targetUnits: number; status: string }
@@ -17,7 +19,9 @@ interface Row {
   status: string; closeReason: 'all_dispatched' | 'expired' | null
   closed: boolean; dueStatus: 'past' | 'today' | 'future' | 'undated'
   dispatchTargetDate: string | null
-  orderedUnits: number; orderedKg: number; deliveredUnits: number; deliveredKg: number; deliveredPct: number
+  orderedUnits: number; orderedKg: number
+  codedUnits: number; packedUnits: number
+  deliveredUnits: number; deliveredKg: number; deliveredPct: number
   lines: Line[]; makeupChildren: MakeupChild[]
   summary: string | null; summaryStale: boolean
 }
@@ -153,9 +157,12 @@ export default function DemandDashboardPage() {
                     <span className="font-semibold text-gray-900">{r.soCode}</span>
                     <span className={`px-2 py-0.5 rounded text-[11px] ${statusTone(r.status)}`}>{statusLabel(r)}</span>
                     <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${pctTone(r.deliveredPct)}`}>{r.deliveredPct}% {r.closed ? 'delivered' : 'shipped'}</span>
+                    <span className={`text-xs font-medium ${r.dueStatus === 'past' && !r.closed ? 'text-red-600' : 'text-gray-600'}`}>
+                      {r.closed ? 'target' : 'due'} {fmtDate(r.dispatchTargetDate)}
+                    </span>
                   </div>
                   <div className="text-xs text-gray-500 mt-0.5">
-                    {r.poNumbers.length ? r.poNumbers.join(' + ') : '(no PO number)'} · {r.clientName ?? '—'} · target {fmtDate(r.dispatchTargetDate)}
+                    {r.poNumbers.length ? r.poNumbers.join(' + ') : '(no PO number)'} · {r.clientName ?? '—'}
                   </div>
                 </div>
                 <div className="text-right text-xs text-gray-500 shrink-0">
@@ -210,6 +217,19 @@ export default function DemandDashboardPage() {
                       ))}
                     </tbody>
                   </table>
+                  {/* Packing funnel — where in-flight production stands, ahead of dispatch. */}
+                  {(r.codedUnits > 0 || r.packedUnits > 0) && (
+                    <div className="mt-2 flex items-center gap-1.5 flex-wrap text-[11px]">
+                      <span className="text-gray-500">Funnel:</span>
+                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">{u(r.orderedUnits)} ordered</span>
+                      <span className="text-gray-400">→</span>
+                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">{u(r.codedUnits)} batch-coded</span>
+                      <span className="text-gray-400">→</span>
+                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">{u(r.packedUnits)} packed</span>
+                      <span className="text-gray-400">→</span>
+                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">{u(r.deliveredUnits)} delivered</span>
+                    </div>
+                  )}
                   {r.makeupChildren.length > 0 && (
                     <div className="mt-2 flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] text-gray-500">Makeup jobs:</span>

@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import Anthropic from '@anthropic-ai/sdk'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
+import PackTally from '../models/PackTally'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import { buildChildrenIndex, subtreeIds } from './productionProgressDb'
 import { skuName, soCode } from './productionProgress'
@@ -22,6 +23,10 @@ export interface DemandLine {
   sku: string
   orderedUnits: number
   orderedKg: number
+  // Packing-funnel progress (pouches given a batch code, packets fully packed) rolled over the line's
+  // makeup subtree — the in-flight production signal for an order that hasn't shipped in full yet.
+  codedUnits: number
+  packedUnits: number
   deliveredUnits: number
   deliveredKg: number
   fillPct: number
@@ -49,6 +54,9 @@ export interface DemandFacts {
   dispatchTargetDate: string | null
   orderedUnits: number
   orderedKg: number
+  // SO-level packing-funnel totals (sum of the line figures) — batch codes applied, packets packed.
+  codedUnits: number
+  packedUnits: number
   deliveredUnits: number
   deliveredKg: number
   deliveredPct: number
@@ -77,6 +85,16 @@ async function shippedUnitsByJob(orgId: string, jobIds: any[]): Promise<Map<stri
     const k = String(l.jobId)
     m.set(k, (m.get(k) ?? 0) + (Number(l.dispatchedUnits) || 0))
   }
+  return m
+}
+
+// Units logged per job for one pack stage (batch-code / fill-seal-carton), summed across its tallies.
+// Same shape as shippedUnitsByJob so the caller rolls it over each line's makeup subtree identically.
+async function packTallyUnitsByJob(orgId: string, jobIds: any[], taskType: string): Promise<Map<string, number>> {
+  if (!jobIds.length) return new Map()
+  const rows = await PackTally.find({ orgId, jobId: { $in: jobIds }, taskType }).select('jobId count').lean()
+  const m = new Map<string, number>()
+  for (const r of rows as any[]) { const k = String(r.jobId); m.set(k, (m.get(k) ?? 0) + (Number(r.count) || 0)) }
   return m
 }
 
@@ -109,6 +127,8 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
   const childrenByParent = buildChildrenIndex(jobs as any[])
   const shippedByJob = await shippedUnitsByJob(orgId, jobIds)
+  const codedByJob = await packTallyUnitsByJob(orgId, jobIds, 'packer_code_all_pouches')
+  const packedByJob = await packTallyUnitsByJob(orgId, jobIds, 'packer_box_and_carton')
 
   const facts: DemandFacts[] = []
   const drafts = new Map<string, any>()
@@ -133,14 +153,21 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
       const job = rootId ? jobById.get(rootId) : undefined
       const packG = Number(l.packSizeGrams ?? (job as any)?.packSizeGrams ?? 0)
       const orderedUnits = Number(l.qty) || 0
-      // Delivered rolls the line job + its makeup subtree; the line's demand (target) is counted once.
-      let deliveredUnits = 0
-      if (rootId) for (const id of subtreeIds(rootId, childrenByParent)) deliveredUnits += shippedByJob.get(id) ?? 0
+      // Delivered + packing-funnel progress all roll the line job + its makeup subtree; the line's
+      // demand (target) is counted once.
+      let deliveredUnits = 0, codedUnits = 0, packedUnits = 0
+      if (rootId) for (const id of subtreeIds(rootId, childrenByParent)) {
+        deliveredUnits += shippedByJob.get(id) ?? 0
+        codedUnits += codedByJob.get(id) ?? 0
+        packedUnits += packedByJob.get(id) ?? 0
+      }
       const jobStatus = (job as any)?.status ?? null
       return {
         sku: skuName(l.productLabel, l.clientSku, Number(l.packSizeGrams ?? 0)),
         orderedUnits,
         orderedKg: round1((orderedUnits * packG) / 1000),
+        codedUnits,
+        packedUnits,
         deliveredUnits,
         deliveredKg: round1((deliveredUnits * packG) / 1000),
         fillPct: orderedUnits > 0 ? Math.round((deliveredUnits / orderedUnits) * 100) : 0,
@@ -165,6 +192,8 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
 
     const orderedUnits = lines.reduce((s, l) => s + l.orderedUnits, 0)
     const orderedKg = round1(lines.reduce((s, l) => s + l.orderedKg, 0))
+    const codedUnits = lines.reduce((s, l) => s + l.codedUnits, 0)
+    const packedUnits = lines.reduce((s, l) => s + l.packedUnits, 0)
     const deliveredUnits = lines.reduce((s, l) => s + l.deliveredUnits, 0)
     const deliveredKg = round1(lines.reduce((s, l) => s + l.deliveredKg, 0))
 
@@ -181,7 +210,7 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
       clientName: (po.get('clientName') as string | null) ?? null,
       status, closeReason, closed, dueStatus,
       dispatchTargetDate: istDay(targetDate),
-      orderedUnits, orderedKg, deliveredUnits, deliveredKg,
+      orderedUnits, orderedKg, codedUnits, packedUnits, deliveredUnits, deliveredKg,
       deliveredPct: orderedUnits > 0 ? Math.round((deliveredUnits / orderedUnits) * 100) : 0,
       lines, makeupChildren,
     })
@@ -194,7 +223,8 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
 export function factSignature(f: DemandFacts): string {
   const norm = {
     s: f.status, o: f.orderedUnits, d: f.deliveredUnits, p: f.deliveredPct, due: f.dueStatus,
-    l: f.lines.map(l => [l.sku, l.orderedUnits, l.deliveredUnits, l.jobStatus]),
+    c: f.codedUnits, pk: f.packedUnits,
+    l: f.lines.map(l => [l.sku, l.orderedUnits, l.codedUnits, l.packedUnits, l.deliveredUnits, l.jobStatus]),
     m: f.makeupChildren.map(c => [c.shortId, c.targetUnits, c.status]),
   }
   return crypto.createHash('sha1').update(JSON.stringify(norm)).digest('hex')
@@ -210,6 +240,10 @@ function templateFallback(f: DemandFacts): string {
   const openInProgress = !f.closed && (f.dueStatus === 'future' || f.dueStatus === 'today')
   const verb = openInProgress ? 'shipped so far' : 'delivered'
   const bits = [`${po} — ordered ${f.orderedUnits} u (${f.orderedKg} kg); ${verb} ${f.deliveredUnits} u (${f.deliveredKg} kg) = ${f.deliveredPct}%.`]
+  // For a still-open order, surface in-flight packing progress that dispatch hasn't caught up to yet.
+  if (openInProgress && (f.codedUnits > f.deliveredUnits || f.packedUnits > f.deliveredUnits)) {
+    bits.push(`${f.codedUnits} u batch-coded, ${f.packedUnits} u packed.`)
+  }
   if (cancelledLines) bits.push(`${cancelledLines} line${cancelledLines > 1 ? 's' : ''} cancelled.`)
   if (cancelledKids) bits.push(`${cancelledKids} makeup job${cancelledKids > 1 ? 's' : ''} cancelled.`)
   return bits.join(' ')
@@ -222,6 +256,8 @@ TENSE — this is important, match the order's state so you never imply a still-
 - closed=true (status "completed" or "expired"): the order is done. Use past tense. If short of order, "short-closed at N%" is correct.
 - closed=false and dueStatus "future" or "today": the order is STILL OPEN and its dispatch deadline has NOT passed. Use present/in-progress language — "has shipped N so far", "the balance is in production", "on track for its <date> target". Do NOT say it "went out", "missed", "fell short", or "short-closed"; undelivered units are simply not shipped YET.
 - closed=false and dueStatus "past": open but the deadline has already passed — flag it as at risk / running late / still owed, not as a completed miss.
+
+PRODUCTION PROGRESS — each SO and each line carries packing-funnel counts: codedUnits (pouches given a batch code) and packedUnits (packets fully filled/sealed/cartoned). For an OPEN order still being worked, add a short concrete note on where production stands (e.g. "1,200 pouches batch-coded and 1,150 packed, awaiting dispatch") — this is most useful when packedUnits exceeds the delivered/shipped figure, i.e. stock is packed and waiting to ship. Omit these counts for a CLOSED order unless they explain a shortfall. Never present coded/packed as delivered — they are production stages, not dispatch.
 
 Return ONLY the summary text.
 FACTS:

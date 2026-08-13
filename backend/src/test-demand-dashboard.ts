@@ -3,6 +3,7 @@ import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
+import PackTally from './models/PackTally'
 import { buildDemandFacts, factSignature } from './services/demandDashboard'
 
 const ORG = 'demand-dash-test'
@@ -13,7 +14,12 @@ async function wipe() {
     PoDraft.deleteMany({ orgId: ORG }),
     ProductionJob.deleteMany({ orgId: ORG }),
     Challan.deleteMany({ orgId: ORG }),
+    PackTally.deleteMany({ orgId: ORG }),
   ])
+}
+
+function tally(jobId: any, taskType: string, count: number) {
+  return PackTally.create({ orgId: ORG, jobId, taskType, count, addedBy: 'seed' })
 }
 
 function job(extra: Record<string, any>) {
@@ -123,6 +129,30 @@ test('buildDemandFacts: delivered rolls a made-up line across its makeup subtree
   expect(f.makeupChildren[0].status).toBe('dispatched')
 })
 
+test('buildDemandFacts: packing funnel (coded/packed) rolls the makeup subtree, ahead of dispatch', async () => {
+  await connectDB(); await wipe()
+  const root = await job({ status: 'in_progress', shortId: 'SH-30', packSizeGrams: 1000, targetUnits: 500 })
+  const child = await job({ status: 'in_progress', shortId: 'SH-30a', packSizeGrams: 1000, targetUnits: 100, parentJobId: root._id })
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-PACK', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+    dispatchTargetDate: new Date('2026-08-20'),
+    lines: [{ clientSku: 'SKU1', qty: 500, packSizeGrams: 1000, productLabel: 'Ragi', jobId: root._id }],
+    createdJobIds: [root._id, child._id],
+  })
+  await tally(root._id, 'packer_code_all_pouches', 400)
+  await tally(child._id, 'packer_code_all_pouches', 50)   // rolls onto the line
+  await tally(root._id, 'packer_box_and_carton', 300)
+  await dispatched(root._id, 120)
+
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const f = facts.find(x => x.poNumbers.includes('PO-PACK'))!
+  expect(f.codedUnits).toBe(450)      // 400 + 50 across the subtree
+  expect(f.packedUnits).toBe(300)
+  expect(f.deliveredUnits).toBe(120)  // packing runs ahead of dispatch
+  expect(f.lines[0].codedUnits).toBe(450)
+  expect(f.lines[0].packedUnits).toBe(300)
+})
+
 test('buildDemandFacts: closed orders honour the age window; open orders always show', async () => {
   await connectDB(); await wipe()
   // An OLD closed order (target 100 days before NOW) and a live open one.
@@ -144,14 +174,15 @@ test('factSignature: stable to labels, sensitive to delivered / status / due-dat
   const base = {
     id: 'x', soCode: 'AXH05', poNumbers: ['P1'], clientName: 'Acme', status: 'created', closeReason: null,
     closed: false, dueStatus: 'future', dispatchTargetDate: '2026-08-05',
-    orderedUnits: 100, orderedKg: 100, deliveredUnits: 50, deliveredKg: 50,
-    deliveredPct: 50, lines: [{ sku: 'A 1kg', orderedUnits: 100, orderedKg: 100, deliveredUnits: 50, deliveredKg: 50, fillPct: 50, jobStatus: 'in_progress', cancelled: false }],
+    orderedUnits: 100, orderedKg: 100, codedUnits: 60, packedUnits: 55, deliveredUnits: 50, deliveredKg: 50,
+    deliveredPct: 50, lines: [{ sku: 'A 1kg', orderedUnits: 100, orderedKg: 100, codedUnits: 60, packedUnits: 55, deliveredUnits: 50, deliveredKg: 50, fillPct: 50, jobStatus: 'in_progress', cancelled: false }],
     makeupChildren: [],
   } as any
   const sig = factSignature(base)
   // Cosmetic-only changes (client name, SO code) do not move the signature.
   expect(factSignature({ ...base, clientName: 'Renamed', soCode: 'ZZH01' })).toBe(sig)
-  // Real changes do: more delivered, or the order crossing its due date (future → past).
+  // Real changes do: more delivered, packing progressing, or the order crossing its due date.
   expect(factSignature({ ...base, deliveredUnits: 80 })).not.toBe(sig)
+  expect(factSignature({ ...base, packedUnits: 90 })).not.toBe(sig)
   expect(factSignature({ ...base, dueStatus: 'past' })).not.toBe(sig)
 })
