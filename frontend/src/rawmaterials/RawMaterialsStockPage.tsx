@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import {
-  getRawStock, getLots, closeLot, adjustLot, adjustMaterial,
+  getRawStock, getLots, closeLot,
   type RawMaterialStock, type GrainLot, type StockStatus, type LotStatus,
 } from './api'
-import { ADJUST_REASONS } from '../lib/adjustReasons'
 import { useAuth } from '../auth/AuthContext'
 import { LotInspection } from './LotInspection'
 import { toCsv, downloadCsv, csvStamp, kg2, CsvButton } from '../lib/csv'
 import { expiryLevel, expiryLabel, EXPIRY_PILL } from '../lib/expiry'
+import { ReconcilePanel } from '../stock/ReconcilePanel'
+import type { ReconcileItem } from '../stock/reconcile'
 
 function StatusPill({ status }: { status: StockStatus }) {
   const map: Record<StockStatus, string> = {
@@ -32,13 +33,6 @@ export default function RawMaterialsStockPage() {
   const [warnDays, setWarnDays] = useState(14)
   const [err, setErr] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  // One adjust form. Target is either an existing lot ("lot:<lotId>") or a grain with no lot to seed ("mat:<materialId>").
-  const [adjTarget, setAdjTarget] = useState('')
-  const [adjDelta, setAdjDelta] = useState('')
-  const [adjReason, setAdjReason] = useState(ADJUST_REASONS[0].key as string)
-  // Optional ₹/unit for seeded opening stock. Blank ⇒ valuation falls back to the master price.
-  const [adjCost, setAdjCost] = useState('')
-  const [okAdj, setOkAdj] = useState<string | null>(null)
 
   const load = async () => {
     try {
@@ -50,29 +44,6 @@ export default function RawMaterialsStockPage() {
   }
   useEffect(() => { load() }, [])
 
-  // One handler. An existing-lot target adjusts that lot; a grain-with-no-lot target seeds it via the
-  // material endpoint, which mints a fresh "lot 0" for the grain.
-  const submitAdjust = async () => {
-    setErr(null); setOkAdj(null)
-    const d = Number(adjDelta)
-    if (!adjTarget || !Number.isFinite(d) || d === 0) { setErr('Pick a lot or grain and a non-zero ± qty.'); return }
-    setSaving(true)
-    try {
-      if (adjTarget.startsWith('mat:')) {
-        const materialId = adjTarget.slice(4)
-        const name = materials.find(m => m._id === materialId)?.name ?? 'grain'
-        const c = Number(adjCost)
-        await adjustMaterial(materialId, d, adjReason, Number.isFinite(c) && c > 0 ? c : undefined)
-        setOkAdj(`Recorded ${d > 0 ? '+' : ''}${kg2(d)} to ${name} (new lot 0).`)
-      } else {
-        const lotId = adjTarget.slice(4)
-        await adjustLot(lotId, d, adjReason)
-        setOkAdj(`Recorded ${d > 0 ? '+' : ''}${kg2(d)} to lot ${lotId}.`)
-      }
-      setAdjTarget(''); setAdjDelta(''); setAdjCost(''); setAdjReason(ADJUST_REASONS[0].key)
-      await load()
-    } catch { setErr("Couldn't adjust — check your permissions.") } finally { setSaving(false) }
-  }
   const onClose = async (id: string) => {
     setErr(null)
     setSaving(true)
@@ -184,62 +155,9 @@ export default function RawMaterialsStockPage() {
         })}
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="font-semibold text-sm">Adjust stock</p>
-        <p className="text-[11px] text-gray-400">Add or deduct against an existing lot, or seed a grain that has no stock yet (a fresh “lot 0” is created for it).</p>
-        <select value={adjTarget} onChange={e => { setAdjTarget(e.target.value); setOkAdj(null) }}
-          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <option value="">Select lot or grain…</option>
-          {/* open + exhausted lots are adjustable (an over-drawn lot goes exhausted, may be negative, and
-              must stay correctable). Grouped by grain so same-grain lots cluster — avoids the wrong-grain slip.
-              Grains with no adjustable lot get a single "new lot (0)" entry that seeds them. */}
-          {(() => {
-            const adjustable = lots.filter(l => l.status === 'open' || l.status === 'exhausted')
-            const groups = new Map<string, { name: string; lots: GrainLot[] }>()
-            for (const l of adjustable) {
-              const key = l.rawMaterialId || l.varietyKey || l.materialName
-              if (!groups.has(key)) groups.set(key, { name: l.materialName, lots: [] })
-              groups.get(key)!.lots.push(l)
-            }
-            const withLots = new Set(adjustable.map(l => l.rawMaterialId))
-            const noLot = materials.filter(m => !withLots.has(m._id)).sort((a, b) => a.name.localeCompare(b.name))
-            return (
-              <>
-                {[...groups.values()].sort((a, b) => a.name.localeCompare(b.name)).map(g => (
-                  <optgroup key={g.name} label={g.name}>
-                    {[...g.lots].sort((a, b) => a.lotId.localeCompare(b.lotId)).map(l => (
-                      <option key={l._id} value={`lot:${l.lotId}`}>{l.lotId} (rem {Math.round(l.remaining)}{l.status === 'exhausted' ? ', empty' : ''})</option>
-                    ))}
-                  </optgroup>
-                ))}
-                {noLot.length > 0 && (
-                  <optgroup label="Grains with no lot — seed a new lot 0">
-                    {noLot.map(m => <option key={m._id} value={`mat:${m._id}`}>{m.name} — new lot 0</option>)}
-                  </optgroup>
-                )}
-              </>
-            )
-          })()}
-        </select>
-        <div className="flex gap-2">
-          <input type="number" value={adjDelta} onChange={e => { setAdjDelta(e.target.value); setOkAdj(null) }}
-            placeholder="± qty" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          {/* Cost applies only when seeding a grain's lot 0 — an existing lot already carries its own. */}
-          {adjTarget.startsWith('mat:') && (
-            <input type="number" min={0} step="0.01" value={adjCost} onChange={e => setAdjCost(e.target.value)}
-              placeholder="₹/unit" title="What this stock cost. Blank uses the material's set price."
-              className="w-28 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums" />
-          )}
-          <select value={adjReason} onChange={e => setAdjReason(e.target.value)}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
-            {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
-          </select>
-        </div>
-        {okAdj && <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-2 py-1.5">✓ {okAdj}</p>}
-        <button onClick={submitAdjust} disabled={saving}
-          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
-          {saving ? 'Saving…' : 'Record adjustment'}</button>
-      </div>
+      <ReconcilePanel category="raw" title="Reconcile grain to physical count"
+        items={materials.map((m): ReconcileItem => ({ itemId: m._id, label: m.name, unit: m.unit ?? 'kg', bookOnHand: m.onHand }))}
+        onDone={load} />
     </div>
   )
 }

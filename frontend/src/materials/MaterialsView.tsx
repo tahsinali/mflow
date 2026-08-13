@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { MaterialCombobox } from './MaterialCombobox'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 import { packCatLabel } from '../lib/packingCategory'
+import { ReconcilePanel } from '../stock/ReconcilePanel'
+import type { ReconcileItem } from '../stock/reconcile'
 
 interface Material {
   _id: string
@@ -54,14 +55,6 @@ function StatusPill({ status }: { status: Material['status'] }) {
   )
 }
 
-interface AdjustForm {
-  materialId: string
-  qty: string
-  note: string
-}
-
-const EMPTY_FORM: AdjustForm = { materialId: '', qty: '', note: '' }
-
 export default function MaterialsView() {
   const { user } = useAuth()
   const isInv = !!user?.roles.includes('inventory_manager') || !!user?.roles.includes('plant_manager')
@@ -71,11 +64,6 @@ export default function MaterialsView() {
   const [err, setErr] = useState<string | null>(null)
   const [flagging, setFlagging] = useState<string | null>(null)
   const [alerts, setAlerts] = useState<AlertsResponse | null>(null)
-
-  // Update-stock (stock-in) form state
-  const [stockInForm, setStockInForm] = useState<AdjustForm>(EMPTY_FORM)
-  const [stockInBusy, setStockInBusy] = useState(false)
-  const [stockInErr, setStockInErr] = useState<string | null>(null)
 
   const load = async () => {
     try {
@@ -126,30 +114,6 @@ export default function MaterialsView() {
       // no-op until Task 9
     } finally {
       setFlagging(null)
-    }
-  }
-
-  const submitStockIn = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setStockInErr(null)
-    const qty = Number(stockInForm.qty)
-    if (!stockInForm.materialId || !Number.isFinite(qty) || qty === 0) {
-      setStockInErr('Select a material and enter a non-zero qty (use a negative to reduce stock).')
-      return
-    }
-    setStockInBusy(true)
-    try {
-      await apiPost('/materials/stock-in', {
-        materialId: stockInForm.materialId,
-        qty,
-        note: stockInForm.note || undefined,
-      })
-      setStockInForm(EMPTY_FORM)
-      await load()
-    } catch (e: unknown) {
-      setStockInErr(e instanceof Error ? e.message : 'Stock-in failed.')
-    } finally {
-      setStockInBusy(false)
     }
   }
 
@@ -275,43 +239,10 @@ export default function MaterialsView() {
         </div>
       )}
 
-      {/* Update stock (stock-in) form */}
       {isInv && (
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
-        <p className="text-sm font-semibold text-gray-700">Update stock</p>
-        <form onSubmit={submitStockIn} className="space-y-2">
-          <MaterialCombobox
-            items={items}
-            value={stockInForm.materialId}
-            onChange={id => setStockInForm(f => ({ ...f, materialId: id }))}
-          />
-          <div className="flex gap-2">
-            <input
-              type="number"
-              step="any"
-              placeholder="Qty (− to reduce)"
-              value={stockInForm.qty}
-              onChange={e => setStockInForm(f => ({ ...f, qty: e.target.value }))}
-              className="w-32 border border-gray-200 rounded-lg px-3 py-2 text-sm text-right tabular-nums"
-            />
-            <input
-              type="text"
-              placeholder="Note (optional)"
-              value={stockInForm.note}
-              onChange={e => setStockInForm(f => ({ ...f, note: e.target.value }))}
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm"
-            />
-          </div>
-          {stockInErr && <p className="text-xs text-red-600">{stockInErr}</p>}
-          <button
-            type="submit"
-            disabled={stockInBusy}
-            className="w-full bg-teal-600 text-white rounded-lg py-2 text-sm font-semibold disabled:opacity-40"
-          >
-            {stockInBusy ? 'Saving…' : 'Update stock'}
-          </button>
-        </form>
-      </div>
+        <ReconcilePanel category="packing" title="Reconcile packing materials to physical count"
+          items={items.map((m): ReconcileItem => ({ itemId: m._id, label: m.name, unit: m.unit ?? 'pcs', bookOnHand: m.onHand }))}
+          onDone={load} />
       )}
     </div>
   )

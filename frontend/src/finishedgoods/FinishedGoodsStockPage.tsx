@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { getFinishedGoods, adjustFinishedGoodsLot, type FinishedGoodsLot } from './api'
-import { ADJUST_REASONS } from '../lib/adjustReasons'
+import { getFinishedGoods, type FinishedGoodsLot } from './api'
 import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
+import { ReconcilePanel } from '../stock/ReconcilePanel'
+import type { ReconcileItem } from '../stock/reconcile'
 
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
 const dateVal = (d?: string | null) => (d ? d.slice(0, 10) : '—')
@@ -16,26 +17,12 @@ export default function FinishedGoodsStockPage() {
   const [items, setItems] = useState<FinishedGoodsLot[]>([])
   const [inStock, setInStock] = useState(true)
   const [err, setErr] = useState<string | null>(null)
-  const [adj, setAdj] = useState({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key as string })
-  const [saving, setSaving] = useState(false)
 
   const load = async () => {
     try { setItems((await getFinishedGoods(inStock)).items) }
     catch { setErr("Couldn't load finished-goods stock.") }
   }
   useEffect(() => { load() }, [inStock])
-
-  const submitAdjust = async () => {
-    setErr(null)
-    const d = Number(adj.delta)
-    if (!adj.lotId || !Number.isFinite(d) || d === 0) { setErr('Pick a lot and a non-zero ± qty.'); return }
-    setSaving(true)
-    try {
-      await adjustFinishedGoodsLot(adj.lotId, d, adj.reason)
-      setAdj({ lotId: '', delta: '', reason: ADJUST_REASONS[0].key })
-      await load()
-    } catch { setErr("Couldn't adjust — check your permissions.") } finally { setSaving(false) }
-  }
 
   const totalUnits = items.reduce((s, i) => s + i.onHand, 0)
   const totalValue = items.reduce((s, i) => s + i.value, 0)
@@ -148,27 +135,9 @@ export default function FinishedGoodsStockPage() {
         ))}
       </div>
 
-      <div className="bg-white rounded-lg p-4 shadow-sm space-y-2">
-        <p className="font-semibold text-sm">Adjust finished-goods stock</p>
-        <select value={adj.lotId} onChange={e => setAdj(a => ({ ...a, lotId: e.target.value }))}
-          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm">
-          <option value="">Select lot…</option>
-          {items.filter(i => i.onHand > 0).map(l => (
-            <option key={l._id} value={l._id}>{l.productLabel || l.clientSku}{l.batchCode ? ` · ${l.batchCode}` : ''} (on-hand {l.onHand})</option>
-          ))}
-        </select>
-        <div className="flex gap-2">
-          <input type="number" value={adj.delta} onChange={e => setAdj(a => ({ ...a, delta: e.target.value }))}
-            placeholder="± units" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-          <select value={adj.reason} onChange={e => setAdj(a => ({ ...a, reason: e.target.value }))}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm">
-            {ADJUST_REASONS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
-          </select>
-        </div>
-        <button onClick={submitAdjust} disabled={saving}
-          className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-40">
-          {saving ? 'Saving…' : 'Record adjustment'}</button>
-      </div>
+      <ReconcilePanel category="finished_goods" title="Reconcile finished goods to physical count"
+        items={items.filter(i => i.onHand > 0).map((l): ReconcileItem => ({ itemId: l._id, label: `${l.productLabel ?? l.clientSku ?? ''}${l.batchCode ? ` · ${l.batchCode}` : ''}`, unit: 'units', bookOnHand: l.onHand }))}
+        onDone={load} />
     </div>
   )
 }
