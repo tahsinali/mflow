@@ -9,6 +9,11 @@ const LineSchema = new Schema({
   // The source's own Chq/Ref No / UTR / transaction ID, when it has one — a reliable identity for
   // matching this transaction against a future re-upload, independent of counterparty text or index.
   referenceNo: { type: String, default: null },
+  // The source's own running/ledger balance after this row, when it has one. Persisted (not just kept
+  // in the short-lived parse cache) so that reopening an already-committed file — which skips the AI
+  // parse to avoid burning tokens on an identical re-upload — can still correctly re-derive per-month
+  // opening/closing balances instead of silently carrying forward whatever was computed the first time.
+  balanceAfter: { type: Number, default: null },
 }, { _id: false })
 
 const BankStatementSchema = new Schema({

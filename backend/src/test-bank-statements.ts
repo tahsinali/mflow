@@ -524,6 +524,38 @@ test('re-upload of an already-committed file reopens from stored data — no re-
   expect(docs).toHaveLength(1)
 })
 
+test('re-committing a reopened (not re-parsed) file still derives correct balances — balanceAfter survives the round trip', async () => {
+  // Root-cause regression: balanceAfter used to live only in the short-lived parse cache. Re-opening
+  // an already-committed file (identical bytes → skip the AI re-parse) rebuilt lines WITHOUT it, so a
+  // re-commit silently carried forward whatever balance had been computed the first time — including
+  // a wrong one — with no way to self-correct short of uploading genuinely different bytes.
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.bankAccounts': [{ label: 'HDFC', active: true }] } })
+  ;(parseBankStatement as any).mockResolvedValueOnce({
+    month: '2026-07', accountLabel: 'HDFC', openingBalance: null, closingBalance: null,
+    lines: [{ date: '2026-07-05', description: 'rent', counterparty: 'Landlord', direction: 'out', amount: 300, balanceAfter: 700, referenceNo: 'R1' }],
+  })
+  const RB_CSV = Buffer.from('reopen-balance-test').toString('base64')
+  const r1 = await acc().post('/api/bank-statements/resolve').send({ dataBase64: RB_CSV, mediaType: 'text/csv' })
+  await acc().post('/api/bank-statements/commit').send({ fileHash: r1.body.fileHash, accountLabel: 'HDFC', lines: [{ index: 0, categoryKey: '' }] })
+  expect((await BankStatement.findOne({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any).openingBalance).toBe(1000)
+
+  // Re-upload the SAME bytes: parse cache was deleted by commit, so this reopens from the committed
+  // doc (no AI call) — must still carry balanceAfter forward so a re-commit re-derives the same
+  // correct balance, not a silently-degraded one.
+  ;(parseBankStatement as any).mockClear?.()
+  const r2 = await acc().post('/api/bank-statements/resolve').send({ dataBase64: RB_CSV, mediaType: 'text/csv' })
+  expect(r2.body.cached).toBe(true)
+  expect((parseBankStatement as any).mock.calls).toHaveLength(0)
+  const c2 = await acc().post('/api/bank-statements/commit').send({
+    fileHash: r2.body.fileHash, accountLabel: 'HDFC', lines: [{ index: 0, categoryKey: '' }],
+  })
+  expect(c2.status).toBe(200)
+  const stmt = await BankStatement.findOne({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any
+  expect(stmt.openingBalance).toBe(1000) // still correctly derived, not silently lost/defaulted
+  expect(stmt.closingBalance).toBe(700)
+  expect(stmt.lines[0].balanceAfter).toBe(700) // persisted on the committed line itself
+})
+
 test('GET /accounts returns active declared accounts (inactive excluded); miller 403', async () => {
   await Organization.updateOne({ slug: orgId }, {
     $set: { 'settings.bankAccounts': [

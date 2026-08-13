@@ -3,7 +3,7 @@ import mongoose from 'mongoose'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { pdfHash } from '../services/poDedup'
 import { parseBankStatement } from '../services/bankStatementParse'
-import { transactionKey, deriveMonthlyBalances } from '../services/bankStatementSplit'
+import { transactionKey, deriveMonthlyBalances, sortChronologically } from '../services/bankStatementSplit'
 import { computeMonthAggregate } from '../services/bankStatementAggregate'
 import { buildSummaryCsv, buildLedgerCsv, streamSummaryPdf, streamLedgerPdf } from '../services/bankStatementExport'
 import BankStatement from '../models/BankStatement'
@@ -58,14 +58,13 @@ router.post('/resolve', requireAuth, async (req, res) => {
     if (cached) {
       parsed = { month: cached.month, accountLabel: cached.accountLabel, openingBalance: cached.openingBalance, closingBalance: cached.closingBalance, lines: cached.parsedLines ?? [] }
     } else if (committedDocs.length) {
-      const allLines = committedDocs.flatMap(d => (d.lines ?? []) as any[])
-      allLines.sort((a, b) => new Date(a.date ?? 0).getTime() - new Date(b.date ?? 0).getTime())
+      const allLines = sortChronologically(committedDocs.flatMap(d => (d.lines ?? []) as any[]).map(l => ({ ...l, date: l.date ? new Date(l.date).toISOString() : null })))
       parsed = {
         month: committedDocs[0].month, accountLabel: committedDocs[0].accountLabel,
         openingBalance: committedDocs[0].openingBalance, closingBalance: committedDocs[0].closingBalance,
         lines: allLines.map(l => ({
           date: l.date ? new Date(l.date).toISOString() : null, description: l.description ?? '', counterparty: l.counterparty ?? null,
-          direction: l.direction, amount: l.amount, referenceNo: l.referenceNo ?? null,
+          direction: l.direction, amount: l.amount, referenceNo: l.referenceNo ?? null, balanceAfter: l.balanceAfter ?? null,
         })),
       }
       for (const l of allLines) {
@@ -213,7 +212,7 @@ router.post('/commit', requireAuth, async (req, res) => {
           date: p.date ? new Date(p.date) : null, description: p.description ?? '',
           counterparty: p.counterparty ?? null, direction: p.direction, amount: p.amount,
           categoryKey, categoryLabel: cat?.label ?? null, isTransfer: cat?.isTransfer ?? false, source: 'parsed',
-          referenceNo: p.referenceNo ?? null,
+          referenceNo: p.referenceNo ?? null, balanceAfter: p.balanceAfter ?? null,
         }
       })
       const totalsByCategory: any = { in: {}, out: {} }
