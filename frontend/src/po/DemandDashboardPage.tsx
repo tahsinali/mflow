@@ -137,12 +137,12 @@ export default function DemandDashboardPage() {
           <span className="text-xs text-gray-500">
             <b className="text-gray-700">{scope.total}</b> sales order{scope.total === 1 ? '' : 's'}
             {clientFilter && <> · filtered to {clientFilter}</>}
-            <span className="text-gray-400"> — {scope.open} open, {scope.closed} closed</span>
+            <span className="text-gray-400"> — {scope.open} open (all dates) · {scope.closed} closed in {(RANGE_LABELS[scope.range] ?? '').toLowerCase()}</span>
           </span>
         )}
         <span className="text-gray-300">·</span>
         <label className="flex items-center gap-1 text-xs text-gray-500">
-          Dispatch target
+          Closed orders
           <select value={range} onChange={e => setRange(e.target.value)}
             className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
             {(Object.keys(RANGE_LABELS) as RangeKey[]).map(k => <option key={k} value={k}>{RANGE_LABELS[k]}</option>)}
@@ -169,7 +169,7 @@ export default function DemandDashboardPage() {
         )}
       </div>
       <p className="text-[11px] text-gray-400 mb-3 -mt-1">
-        Open orders (in review / in production) are always shown; delivered and short-closed orders appear when their dispatch target falls within the selected window
+        Open orders (in review / in production) are always shown regardless of date. The window only sets how much history to include: delivered and short-closed orders appear when their dispatch target falls within it
         {scope && scope.range !== 'custom' && <> ({fmtDate(scope.from)} – {fmtDate(scope.to)})</>}.
         {range === 'custom' && !customReady && <span className="text-amber-500"> Pick both dates.</span>}
       </p>
