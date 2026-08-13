@@ -146,7 +146,7 @@ test('release does not re-flip an already-held or reversed lot', async () => {
   expect(reversedAfter?.status).toBe('pending') // untouched — reversedAt excludes it from the filter
 })
 
-test('POST /production/qc/release and /qc/hold are role-gated to quality_manager', async () => {
+test('POST /production/qc/release and /qc/hold reject non-QC-queue roles like siever', async () => {
   const orgId = 'test-qc-org5'
   const day = '2026-08-09'
   await seedProductionLot(orgId, 'wheat', { flourKg: 100, plannedForDay: day })
@@ -158,6 +158,45 @@ test('POST /production/qc/release and /qc/hold are role-gated to quality_manager
   const hold = await as({ roles: ['siever'], orgId }).post('/api/production/qc/hold')
     .send({ variety: 'wheat', day, reason: 'x' })
   expect(hold.status).toBe(403)
+})
+
+// The Flour QC Queue page (qc-queue/release/hold/psd) is also open to plant_manager, ops_manager and
+// supervisor, not just quality_manager — a food-safety call any manager on shift may need to make.
+// Held-flour disposition (GET/POST /held/*, a separate page) stays quality_manager-only.
+for (const role of ['plant_manager', 'ops_manager', 'supervisor']) {
+  test(`Flour QC Queue actions are open to ${role}, not just quality_manager`, async () => {
+    const orgId = `test-qc-role-${role}`
+    const day = '2026-08-09'
+    const actor = as({ roles: [role], orgId })
+
+    await seedProductionLot(orgId, 'wheat', { flourKg: 100, plannedForDay: day })
+    const queue = await actor.get(`/api/production/qc-queue?day=${day}`)
+    expect(queue.status).toBe(200)
+
+    const psd = await actor.post('/api/production/qc/psd').send({ variety: 'wheat', day, psdResult: 'not_tested' })
+    expect(psd.status).toBe(200)
+
+    const release = await actor.post('/api/production/qc/release').send({ variety: 'wheat', day })
+    expect(release.status).toBe(200)
+
+    await seedProductionLot(orgId, 'bajra', { flourKg: 50, plannedForDay: day })
+    const hold = await actor.post('/api/production/qc/hold').send({ variety: 'bajra', day, reason: 'x' })
+    expect(hold.status).toBe(200)
+  })
+}
+
+test('Held-flour disposition stays quality_manager-only (not widened with the QC queue)', async () => {
+  const orgId = 'test-qc-held-scope'
+  const day = '2026-08-09'
+  await seedProductionLot(orgId, 'jowar', { flourKg: 100, plannedForDay: day })
+  await qm(orgId).post('/api/production/qc/hold').send({ variety: 'jowar', day, reason: 'x' })
+
+  const getHeld = await as({ roles: ['plant_manager'], orgId }).get('/api/production/held')
+  expect(getHeld.status).toBe(403)
+
+  const release = await as({ roles: ['ops_manager'], orgId }).post('/api/production/held/release')
+    .send({ variety: 'jowar', day, note: 'ok' })
+  expect(release.status).toBe(403)
 })
 
 test('GET /production/qc-queue lists pending groups with correct lotCount/totalKg/status', async () => {

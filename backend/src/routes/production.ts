@@ -12,6 +12,12 @@ import { PSD_KEYS } from '../constants/psd'
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 const QC_ROLE = 'quality_manager'
+// The Flour QC Queue page (queue read + release/hold/PSD) is open to any manager on shift, not just
+// the quality_manager — a food-safety call that can't wait on one specific role being logged in. Held-
+// flour disposition (a separate page) stays quality_manager-only — see the /held/* routes below, which
+// still gate on QC_ROLE alone.
+const QC_QUEUE_ROLES = ['quality_manager', 'plant_manager', 'ops_manager', 'supervisor']
+const canActQcQueue = (res: import('express').Response) => QC_QUEUE_ROLES.some(r => hasRole(res, r))
 
 // Plan-driven milling (Task 6): siever records a production run — grain in, flour + choker out —
 // directly against the variety pool (no ProductionJob). Thin route: validate shape, role-gate, pull
@@ -201,7 +207,7 @@ function validatePsdFields(source: unknown): { ok: true; value?: PsdWriteInput }
 // releases or holds their whole {variety, plannedForDay} group. `day` narrows the queue to one day;
 // omitted, every pending group across all days is returned.
 router.get('/qc-queue', requireAuth, async (req, res) => {
-  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  if (!canActQcQueue(res)) return res.status(403).json({ error: 'forbidden' })
   const day = typeof req.query.day === 'string' ? req.query.day.trim() : ''
   if (day && !DAY_RE.test(day)) return res.status(400).json({ error: 'bad_day' })
   try {
@@ -217,7 +223,7 @@ router.get('/qc-queue', requireAuth, async (req, res) => {
 // distinct from the legacy job-keyed flip in taskEngine.ts's qm_flour_moisture_test handler (left
 // untouched for in-flight legacy jobs — see services/production.ts's releaseFlourGroup comment).
 router.post('/qc/release', requireAuth, async (req, res) => {
-  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  if (!canActQcQueue(res)) return res.status(403).json({ error: 'forbidden' })
   const fields = validateQcGroup(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   const b = (req.body ?? {}) as Record<string, unknown>
@@ -239,7 +245,7 @@ router.post('/qc/release', requireAuth, async (req, res) => {
 // Phase 3: "any time until best-before" PSD entry, independent of release/hold state — see
 // services/production.ts's setGroupPsd for the pending-vs-released-vs-expired semantics.
 router.post('/qc/psd', requireAuth, async (req, res) => {
-  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  if (!canActQcQueue(res)) return res.status(403).json({ error: 'forbidden' })
   const fields = validateQcGroup(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   const parsedPsd = validatePsdFields(req.body)
@@ -259,7 +265,7 @@ router.post('/qc/psd', requireAuth, async (req, res) => {
 // Holds an entire day-variety group of job-less flour lots back from the pool (Task 9 — see
 // POST /qc/release above for the group-vs-legacy-job-flip distinction).
 router.post('/qc/hold', requireAuth, async (req, res) => {
-  if (!hasRole(res, QC_ROLE)) return res.status(403).json({ error: 'forbidden' })
+  if (!canActQcQueue(res)) return res.status(403).json({ error: 'forbidden' })
   const fields = validateQcGroup(req.body)
   if (!fields) return res.status(400).json({ error: 'invalid_value' })
   const b = (req.body ?? {}) as Record<string, unknown>
