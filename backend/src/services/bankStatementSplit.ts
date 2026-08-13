@@ -23,6 +23,19 @@ export interface MonthlyBalance { opening: number | null; closing: number | null
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 
+// Sort by full date+time (falls back to the source's own row order for ties — Array.sort is stable).
+// A busy statement can list a dozen+ transactions on one day; without the time component every
+// same-day row is a tie, and since most bank exports list rows newest-first, a naive date-only sort
+// (or worse, no sort at all) picks the WRONG row as "the day's first/last transaction" for balance
+// derivation. Shared here so every balance-derivation path (file-level and per-month) agrees.
+export function sortChronologically<T extends { date: string | null }>(lines: T[]): T[] {
+  return lines.slice().sort((a, b) => {
+    const ta = a.date ? new Date(a.date).getTime() : 0
+    const tb = b.date ? new Date(b.date).getTime() : 0
+    return ta - tb
+  })
+}
+
 // For each calendar month a dated line falls in, work out that month's opening/closing balance from
 // the per-row running balance (`balanceAfter`) rather than assuming the whole file's parsed opening/
 // closing belongs to one arbitrary month. A month's opening = the running balance right after the
@@ -35,10 +48,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 export function deriveMonthlyBalances(
   lines: BalanceLine[], fileOpening: number | null, fileClosing: number | null,
 ): Map<string, MonthlyBalance> {
-  const dated = lines
-    .filter((l): l is BalanceLine & { date: string } => !!l.date)
-    .slice()
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+  const dated = sortChronologically(lines.filter((l): l is BalanceLine & { date: string } => !!l.date))
   const result = new Map<string, MonthlyBalance>()
   for (let i = 0; i < dated.length; i++) {
     const l = dated[i]

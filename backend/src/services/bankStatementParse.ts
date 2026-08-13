@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { sortChronologically } from './bankStatementSplit'
 
 // The org's income/expense category chart, passed into the parse so Claude can assign a real
 // categoryKey per line instead of a free-text guess. Income keys are valid on credits ('in'),
@@ -81,10 +82,12 @@ export function normalizeParsedStatement(raw: any, chart?: CategoryChart): Parse
 
   // Derive the file-level opening/closing balance from the per-row running balance when Claude
   // didn't find an explicit opening/closing line to transcribe — computed deterministically here
-  // rather than trusting the AI's own arithmetic over a long list of rows.
+  // rather than trusting the AI's own arithmetic over a long list of rows. Sorted chronologically
+  // first (NOT raw parse order — many bank exports list rows newest-first, which would otherwise
+  // hand "opening balance" derivation the file's most RECENT transaction instead of its earliest).
   let openingBalance = num(raw?.openingBalance)
   let closingBalance = num(raw?.closingBalance)
-  const withBalance = lines.filter(l => l.balanceAfter !== null)
+  const withBalance = sortChronologically(lines.filter(l => l.balanceAfter !== null))
   if (openingBalance === null && withBalance.length) {
     const first = withBalance[0]
     openingBalance = r2(first.balanceAfter! - (first.direction === 'in' ? first.amount : -first.amount))
@@ -101,7 +104,7 @@ const BASE_INSTRUCTION = `Extract this bank statement. Return ONLY a JSON object
  "accountLabel": string|null,           // bank + account type if shown, e.g. "HDFC Current"
  "openingBalance": number|null,         // ONLY if the statement literally prints an opening/brought-forward balance line — null otherwise, do not compute it
  "closingBalance": number|null,         // ONLY if the statement literally prints a closing/carried-forward balance line — null otherwise, do not compute it
- "lines": [{"date": "YYYY-MM-DD"|null,
+ "lines": [{"date": "YYYY-MM-DD"|"YYYY-MM-DDTHH:MM:SS"|null,  // include the time-of-day EXACTLY as the source shows it whenever it has one (e.g. a "Transaction Date" column with a timestamp) — a busy day can have a dozen+ transactions, and the time is what lets balance derivation tell them apart. Date-only is fine ONLY when the source truly has no time component.
             "description": string,        // raw narration
             "counterparty": string|null,  // normalized payer/payee name, e.g. "ACME FOODS", "Landlord"
             "direction": "in"|"out",       // credit=in, debit=out

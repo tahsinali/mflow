@@ -85,6 +85,21 @@ test('normalizeParsedStatement keeps a genuine null openingBalance as null, not 
   expect(out.closingBalance).toBe(466000)
 })
 
+test('normalizeParsedStatement derives opening/closing from the true earliest/latest row, not raw parse order', () => {
+  // Newest-first input (as a real bank export lists), including same-day ties with distinct times —
+  // the file-level derivation must sort chronologically before picking "first"/"last", the same as
+  // deriveMonthlyBalances, or the two disagree (the actual bug: upload preview vs. what gets saved).
+  const out = normalizeParsedStatement({
+    lines: [
+      { date: '2026-08-13T20:52:00', description: 'x', direction: 'out', amount: 500, balanceAfter: 9000 },
+      { date: '2026-08-01T18:51:00', description: 'x', direction: 'in', amount: 200, balanceAfter: 9500 },
+      { date: '2026-08-01T08:36:00', description: 'x', direction: 'in', amount: 300, balanceAfter: 9300 }, // true first
+    ],
+  })
+  expect(out.openingBalance).toBe(9000) // 9300 balanceAfter - 300 credit = balance before the true first row
+  expect(out.closingBalance).toBe(9000) // the true last (latest-timestamped) row's own balanceAfter
+})
+
 test('normalizeParsedStatement validates categoryKey against the chart + direction', () => {
   const chart = {
     income: [{ key: 'client_receipts', label: 'Client receipts' }],
@@ -556,6 +571,21 @@ test('deriveMonthlyBalances computes per-month opening/closing from the balanceA
   const result = deriveMonthlyBalances(lines, null, null)
   expect(result.get('2026-07')).toEqual({ opening: 1000, closing: 1100 })
   expect(result.get('2026-08')).toEqual({ opening: 1100, closing: 1250 })
+})
+
+test('deriveMonthlyBalances uses time-of-day, not array position, to find a busy day\'s true first/last row', () => {
+  // Mimics a real bank export: rows for the SAME day, listed NEWEST-FIRST (as Kotak does), each with
+  // a full timestamp. The day's true first transaction (08:36) is last in this array, and its true
+  // last transaction (20:52) is first — a date-only sort would tie every row and (being stable) keep
+  // this newest-first order, handing "opening" to the wrong row entirely.
+  const lines = [
+    { date: '2026-08-01T20:52:00', direction: 'out' as const, amount: 500, balanceAfter: 9000 },
+    { date: '2026-08-01T18:51:00', direction: 'in' as const, amount: 200, balanceAfter: 9500 },
+    { date: '2026-08-01T08:36:00', direction: 'in' as const, amount: 300, balanceAfter: 9300 }, // true first row of the day
+  ]
+  const result = deriveMonthlyBalances(lines, null, null)
+  // Opening = the true-earliest row's balanceAfter (9300) minus its credit (300) = 9000.
+  expect(result.get('2026-08')).toEqual({ opening: 9000, closing: 9000 })
 })
 
 test('deriveMonthlyBalances falls back to the file-level balances when no row has a running balance', () => {
