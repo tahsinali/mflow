@@ -8,6 +8,10 @@ import { emitFlag } from './flags'
 export const QC_TEST_TASK_TYPES = [
   'qm_grain_inspection', 'qm_incoming_goods_check', 'qm_flour_moisture_test',
   'qm_metal_detection', 'qm_qc_gate_1', 'qm_qc_gate_2', 'qm_trial_psd_check',
+  // Phase 2B: the metal-detection CCP is folded onto the Pack card for new jobs. A pack card only
+  // counts as a testing task once it actually carried that CCP (see the metalDetection filter below);
+  // legacy in-flight pack cards get their CCP via a separate qm_qc_gate_2/qm_metal_detection task.
+  'packer_box_and_carton',
 ]
 
 // Today's window in IST (the floor runs on IST), returned as a UTC [start, end) + a YYYY-MM-DD key.
@@ -30,10 +34,21 @@ export async function qcNotTestedDigest(orgId: string, now = new Date()): Promis
   const { start, end, day } = istDayWindow(now)
   const tasks = await Task.find({
     orgId, taskType: { $in: QC_TEST_TASK_TYPES }, status: 'done', completedAt: { $gte: start, $lt: end },
-  }).select('completionData').lean()
+  }).select('taskType completionData').lean()
 
-  const tested = tasks.length
-  const notTested = tasks.filter(t => (t as any).completionData?.result === 'not_tested').length
+  // A Pack card is a "testing task" only when it carried the folded metal-detection CCP (new jobs);
+  // legacy in-flight pack cards (no metalDetection) are excluded so they don't inflate the denominator.
+  const relevant = tasks.filter(t => {
+    const cd = (t as any).completionData ?? {}
+    return (t as any).taskType === 'packer_box_and_carton' ? cd.metalDetection != null : true
+  })
+  const tested = relevant.length
+  // The folded Pack-card gate records the metal-detection CCP in `metalDetection` (its `result` is only
+  // pass/fail), so a skipped CCP there shows as metalDetection==='not_tested', not result==='not_tested'.
+  const notTested = relevant.filter(t => {
+    const cd = (t as any).completionData ?? {}
+    return cd.result === 'not_tested' || cd.metalDetection === 'not_tested'
+  }).length
 
   let flagged = false
   const existing = await SystemFlag.findOne({ orgId, type: 'qc_not_tested_digest', 'payload.day': day })

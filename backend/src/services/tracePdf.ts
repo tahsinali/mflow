@@ -300,8 +300,40 @@ function qcRecordsPage(doc: PDFKit.PDFDocument, t: TraceResult, L: number, W: nu
   // 3) Quality gate — the final QC gate + metal detection CCP.
   subHeader(doc, 'Quality Gate', L, W, R)
   const gate = byType(/qm_qc_gate|qm_metal_detection|qm_final/)
-  if (!gate.length) note(doc, 'No quality-gate check recorded for this batch.', L, W)
+  // Phase 2B: new jobs run the release checks + metal-detection CCP INLINE on the terminal Pack card
+  // instead of a separate QM gate. Pull that folded record so the CCP stays in the audit trail. A pack
+  // card only counts here once it actually carried the QC (new-graph jobs); legacy in-flight pack cards
+  // (no folded QC data) are covered by their own qm_qc_gate_2 above.
+  const foldedGate = byType(/packer_box_and_carton/)
+    .filter(s => s.completionData?.metalDetection != null || s.completionData?.checks != null)
+  if (!gate.length && !foldedGate.length) note(doc, 'No quality-gate check recorded for this batch.', L, W)
   gate.forEach(s => qcStepCard(doc, s, L, W, R))
+  foldedGate.forEach(s => foldedQcGateCard(doc, s, L, W, R))
+}
+
+// Phase 2B folded QC gate: the metal-detection CCP + release checks recorded on the Pack card. Rendered
+// as a dedicated card (not qcStepCard) so only the QC fields surface — not the packing quantities that
+// share the same completionData. Reads HOLD/RELEASE from completionData.result (a failed gate leaves the
+// task `done`, so status alone would misreport it as a pass).
+function foldedQcGateCard(doc: PDFKit.PDFDocument, s: any, L: number, W: number, R: number): void {
+  const cd = (s.completionData ?? {}) as Record<string, any>
+  const md = cd.metalDetection
+  const mdText = md === 'pass' ? 'PASS' : md === 'fail' ? 'FAIL' : md === 'not_tested' ? 'NOT TESTED' : '—'
+  const held = cd.result === 'fail'
+  const passedChecks = cd.checks && typeof cd.checks === 'object'
+    ? Object.entries(cd.checks).filter(([, v]) => v).map(([k]) => k)
+    : []
+  qcCard(doc, {
+    title: 'Quality Gate',
+    status: held ? { text: 'HOLD', color: RED } : { text: 'RELEASE', color: GREEN },
+    lines: [
+      `Performed by ${pretty(s.roleRequired)}${s.assignedToName ? ` · ${s.assignedToName}` : ''} (inline at packing)`,
+      `${s.completedAt ? `Completed ${dt(s.completedAt)}` : ''}` || PH,
+      passedChecks.length ? `Release checks: ${passedChecks.join(', ')}` : 'Release checks: none recorded',
+      ...(cd.note ? [`Note: ${cd.note}`] : []),
+    ].filter(Boolean),
+    readings: [{ label: 'Metal detection (CCP)', value: mdText }],
+  }, L, W, R)
 }
 
 // ── independent laboratory testing ────────────────────────────────────────────────────────────────

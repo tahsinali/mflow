@@ -1,7 +1,17 @@
 # Task-Card Simplification — Plan for Approval
 
 **Date:** 2026-08-12 · **Branch:** `feat/simplify-task-cards`
-**Status:** Awaiting Tahsin's approval — no code beyond the waste-logger removal yet.
+**Status:** APPROVED + BUILT. Phases 1+2A LIVE 2026-08-13 (waste-logger #6, "log all" #4, badges/tint
+#5, sample→coding fold #1). **Phase 2B built 2026-08-13** (this branch, pre-deploy): QC→Pack fold #2
+(release checks + Metal-Detection CCP folded onto the terminal Pack card; a fail now quarantines the job
+via `qc_hold` without booking FG — `packer_box_and_carton` added to `GATING_TASK_TYPES`, FG rollup
+guarded on `result!=='fail'`; outsourced graph rewired to end at the Pack card; `qm_qc_gate_2` +
+`QCGate2Form` kept for in-flight jobs) and units-only #3 (carton input dropped from the new Pack
+wizard). **Decision on the legacy card (#3):** `BoxCartonForm` (the carton-based card in-flight jobs
+still render) was left as-is on purpose — converting it would change cards for already-created jobs,
+which this whole change deliberately avoids. New-job Pack card is units-only; in-flight jobs keep their
+carton card until they drain. New backend test: `test-pack-folded-qc-gate.ts` (fail→hold/no-FG,
+pass→FG, legacy-no-`result`→FG).
 
 ## Why
 

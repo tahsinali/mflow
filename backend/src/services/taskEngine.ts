@@ -32,6 +32,10 @@ const GATING_TASK_TYPES = new Set([
   // Packing-line quality gates: a fail quarantines the job (qc_hold).
   'qm_metal_detection',
   'qm_qc_gate_2',
+  // Phase 2B: the QC Gate + Metal-Detection CCP are folded onto the terminal Pack card. It is now BOTH
+  // terminal (books FG on pass) AND gating (a fail quarantines the job). The FG-rollup branch below is
+  // guarded on result!=='fail' so a fail sets qc_hold here without booking finished goods.
+  'packer_box_and_carton',
 ])
 
 // Task types that participate in a consolidated per-variety run (miller host + siever sequence).
@@ -318,8 +322,9 @@ async function applyCompletionEffects(
     catch (err) { console.error('[consumeBlend] non-fatal:', err) }
   }
 
-  // Box & Carton: finished-goods rollup from this job's Pack-card tally entries.
-  if (task.taskType === 'packer_box_and_carton') {
+  // Box & Carton: finished-goods rollup from this job's Pack-card tally entries. Skipped on a folded-QC
+  // FAIL (result==='fail') — the gating block below quarantines the job (qc_hold) instead of booking FG.
+  if (task.taskType === 'packer_box_and_carton' && completionData.result !== 'fail') {
     const tallies = await PackTally.find({ orgId: task.orgId, jobId: task.jobId, taskType: 'packer_box_and_carton' })
     const packedUnits = tallies.reduce((s, t) => s + (t.get('count') as number), 0)
     // W4: the merged Pack card enters SEALED POUCHES as `count` and TOTAL CARTONS as a single figure
@@ -583,7 +588,11 @@ async function applyCompletionEffects(
     // Standing alarm so a quarantined job can't silently fall off the floor: it leaves every task
     // queue (its next step stays `locked`), so without this it's invisible outside the Held Jobs
     // page. Lands on the managers' Live Alarms board; cleared when the job is released or closed.
-    const gateLabel = task.taskType.replace(/^qm_/, '').replace(/_/g, ' ')
+    // packer_box_and_carton now carries the folded QC gate — read it as "QC / metal detection" in the
+    // alarm rather than the raw "packer box and carton", so the reason reads as a quality hold.
+    const gateLabel = task.taskType === 'packer_box_and_carton'
+      ? 'QC / metal detection'
+      : task.taskType.replace(/^qm_/, '').replace(/_/g, ' ')
     try {
       await emitFlag({
         orgId: task.orgId, type: 'qc_hold', severity: 'critical', source: 'quality_gate',

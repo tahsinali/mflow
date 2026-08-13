@@ -44,8 +44,8 @@ export const TASK_DISPLAY: Record<string, string> = {
   packer_fill_pouches: 'Fill Pouches/Jars',
   packer_seal_pouches: 'Seal Pouches',
   qm_metal_detection: 'Metal Detection',  // legacy: only on in-flight jobs created before the QC-Gate merge
-  qm_qc_gate_2: 'QC Gate',  // #8: renamed from "QC Gate 2"; now also covers metal detection (#7)
-  packer_box_and_carton: 'Pack & Carton',
+  qm_qc_gate_2: 'QC Gate',  // #8: renamed from "QC Gate 2"; now also covers metal detection (#7). In-flight jobs only.
+  packer_box_and_carton: 'Pack & QC',  // Phase 2B: terminal Pack card now folds in the release checks + metal-detection CCP
   dispatcher_dispatch: 'Dispatch',
 }
 
@@ -133,9 +133,10 @@ export default function TaskCard({ task, onComplete, onStart, onRelease, merged 
 
   const product = task.jobId?.product || 'Unknown Product'
   const displayName = TASK_DISPLAY[task.taskType] || task.taskType
-  // QC Gate is the last step in the workflow (it runs after Pack marks the job complete), so its
-  // completion is where we prompt the floor to get the Challan from the supervisor to dispatch.
-  const showChallanHandoff = task.taskType === 'qm_qc_gate_2'
+  // The terminal step is where we prompt the floor to get the Challan from the supervisor to dispatch.
+  // Phase 2B: the folded Pack card (packer_box_and_carton) is now that step for new jobs; in-flight jobs
+  // still trail a separate qm_qc_gate_2, so both surface the handoff.
+  const showChallanHandoff = task.taskType === 'packer_box_and_carton' || task.taskType === 'qm_qc_gate_2'
   // Distinct POs on this job (consolidated jobs carry several), shown on the card's second line.
   const poText = (() => {
     const allocs = (task.jobId as any)?.sourceAllocations as { poNumber?: string }[] | undefined

@@ -85,6 +85,40 @@ isolate branches, merges, or deploys.
 - **Firebase RTDB:** Used for real-time features (mill check timers). Timer path: `/timers/{orgId}/{taskId}`
 - **MongoDB:** All persistent business data (jobs, tasks, users, equipment, org)
 
+## Workflow-Change Checklist (run EVERY time you touch the task graph or a task's terminal/gating behavior)
+
+Editing `workflows/flour.ts` (the graph) or a task's completion side-effects ripples into many silent
+wirings. Walk this list every time — most breakages are things that go *quiet*, not things that crash.
+
+1. **Module load / derived graphs.** `repack`/`blend`/`outsourced` build from shared arrays and grab
+   tasks by name (`flourWorkflow.find(t => …)!`). Removing a task turns those into `undefined!` and
+   crashes at import. Rebuild each derived graph; run the graph-shape tests (`test-workflow`,
+   `test-ws2-workflow-restructure`, `test-fill-parallel`).
+2. **All four modes.** Trace the change through in_house/packing-only, `repack`, `blend`, `outsourced`.
+   Shared `PACKING_AND_DISPATCH` propagates automatically; outsourced/blend usually need manual rewire.
+3. **New-jobs-only drain.** Every simplification is new-jobs-only — in-flight jobs keep their old tasks.
+   Keep the removed taskType registered: `GATING_TASK_TYPES`, frontend `taskForms`, `durations.ts`,
+   `TaskCard` display maps + `PACK_TASK_TYPES`, `skills.ts`. Gate new behavior on a field only the new
+   form sends (e.g. `completionData.result`) so legacy completions are untouched.
+4. **Terminal / gating behavior.** If a task became gating or terminal: guard FG/rollup side-effects on
+   `result !== 'fail'`; a fail must set `qc_hold` and return early (no FG, no downstream unlock); confirm
+   `releaseHeldJob` reopens the right `heldByTask`.
+5. **Alarms / flags.** (a) Does the `qc_hold`/shortfall/reconcile flag still emit from the *new* owner?
+   (b) Are any flags now firing on a path they shouldn't (suppress on fail)? (c) Any escalation/sweep
+   that alarmed on the removed task now orphaned/stale? (d) Does the `flagEmail` alarm→email bridge still
+   cover it?
+6. **Reporting / analytics (read-by-taskType goes blind when a record moves).** Traceability PDF +
+   on-screen trace (`tracePdf.ts`, `trace/traceLabels`), QM dashboard (`qualityDashboard` CHECKPOINTS —
+   and keep packer tasks OUT of the quality-team perf set), QC digest (`qcDigest`), `poTracer`/`poMonitor`
+   stage maps, `productionProgressDb`/`productivityDb` stage maps, `dailyReview`, challan/dispatch
+   fields.
+7. **Route validation (`routes/tasks.ts` /complete).** Zero-output (`OUTPUT_PRODUCING_TASKS`), flour gate
+   (`FLOUR_GATED`), skill gate, sensory/photo/override checks — do they still apply to the moved task?
+8. **Seeds / demos.** `stageJobToStep(…)` calls and demo seeds referencing the removed taskType break at
+   runtime — repoint or delete.
+9. **Verify.** Backend `npx tsc --noEmit`; frontend `npm run build`; the targeted test set + a new test
+   for the new behavior; `verifier-ui` for the worker flow.
+
 ## Roles & Users (seeded)
 
 | Email | Role | 

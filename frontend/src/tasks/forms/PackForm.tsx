@@ -4,14 +4,20 @@ import { apiGet } from '../../api/client'
 import IncrementalCountLogger from './IncrementalCountLogger'
 import BatchCodeInfo from './BatchCodeInfo'
 import BoxCartonForm from './BoxCartonForm'
+import ChecklistField from '../fields/ChecklistField'
+import PassFailToggle from '../fields/PassFailToggle'
 
-// The Pack card is a 3-step process (one task): Verify batch code → Fill Pouches/Jars (with a Machine
-// option) → Cartoning (number of cartons). The fill step is capped to what was actually coded (#3),
-// and the cartons are checked against the pack size's carton config on completion.
-const inp = 'mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm'
+// The Pack card is a 3-step process (one task): Verify batch code → Fill & Seal → Final QC.
+// Phase 2B: the old separate QM QC Gate is FOLDED IN as step 3 — the packer runs the release checks +
+// Metal-Detection CCP inline, so no QM floor visit. Units only (cartons dropped) — the fill step is
+// capped to what was actually coded/labelled (#3). A metal-detection/QC fail quarantines the job
+// (result:'fail' → qc_hold, no finished goods booked); a pass books FG and completes the job.
 
 interface Tally { count: number }
-interface CartonCfg { items: { packSizeGrams: number; packsPerCarton: number }[] }
+
+// Release checks the packer confirms at the gate. Seal integrity is captured in step 2 (sealOk) and
+// merged into the recorded `checks` on submit, so the QC record stays parallel to the old QM gate's.
+const RELEASE_CHECKS = ['Correct label & batch code', 'Fill weight in spec', 'No foreign matter']
 
 export default function PackForm(props: TaskFormProps) {
   const jobId = props.task.jobId?._id ?? ''
@@ -39,13 +45,16 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
   const packG = task.jobId?.packSizeGrams ?? 0
   const productSku = task.jobId?.clientSku ?? undefined
 
-  const [step, setStep] = useState(1)           // 1 Verify · 2 Fill · 3 Carton
+  const [step, setStep] = useState(1)           // 1 Verify · 2 Fill · 3 QC
   const [machine, setMachine] = useState(false)
   const [sealOk, setSealOk] = useState(false)
   const [filled, setFilled] = useState(0)
-  const [cartons, setCartons] = useState<number | ''>('')
-  const [perCarton, setPerCarton] = useState<number | null>(null)
   const [hasMachineSkill, setHasMachineSkill] = useState(true)
+
+  // Folded QC gate (step 3): release checks + the Metal-Detection CCP + a hold reason.
+  const [checks, setChecks] = useState<Record<string, boolean>>({})
+  const [metalDetection, setMetalDetection] = useState<'pass' | 'fail' | 'not_tested' | null>(null)
+  const [note, setNote] = useState('')
 
   // The packer's own skills gate the Machine option (also re-checked server-side on completion).
   useEffect(() => {
@@ -53,26 +62,30 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
       .then(r => setHasMachineSkill(r.skills.includes('machine_fill'))).catch(() => {})
   }, [])
 
-  // Packs-per-carton for this pack size drives the accommodation check (null = no config).
-  useEffect(() => {
-    if (!packG) return
-    apiGet<CartonCfg>('/carton-config')
-      .then(({ items }) => setPerCarton(items.find(i => i.packSizeGrams === packG)?.packsPerCarton ?? null))
-      .catch(() => {})
-  }, [packG])
-
-  const cartonsN = cartons === '' ? 0 : Number(cartons)
-  const needed = perCarton && perCarton > 0 ? Math.ceil(filled / perCarton) : null
   const totalKg = packG ? (filled * packG) / 1000 : 0
 
-  // The packer enters units and cartons independently; the configured units/carton is only a background
-  // sanity check that WARNS (never blocks). Too few cartons to hold the packets, or clearly more cartons
-  // than the packets need, each raise an advisory — the packer can still complete.
-  const cartonsShort = needed != null && cartonsN > 0 && cartonsN < needed
-  const cartonsExcess = needed != null && cartonsN > needed
+  // A metal-detection fail can never release: the effective gate result is a hold (qc_hold on the
+  // backend). Anything else (pass or proceed-without-test) releases and books finished goods.
+  const willHold = metalDetection === 'fail'
+  const effectiveResult: 'pass' | 'fail' = willHold ? 'fail' : 'pass'
+  const mdChosen = metalDetection !== null
+  const releaseAllChecked = RELEASE_CHECKS.every(c => checks[c])
+  const canComplete = willHold
+    ? note.trim().length > 0                       // a quarantine needs a reason for the QM who releases it
+    : mdChosen && releaseAllChecked               // a release needs an explicit MD verdict + all checks
+
   const complete = () => {
-    if (cartonsN <= 0) return
-    onSubmit({ cartonCount: cartonsN, fillMethod: machine ? 'machine' : 'manual', filledUnits: filled, sealOk, method: 'pack' })
+    if (!canComplete) return
+    onSubmit({
+      fillMethod: machine ? 'machine' : 'manual',
+      filledUnits: filled,
+      sealOk,
+      checks: { ...checks, 'Seal integrity': sealOk },
+      metalDetection,
+      result: effectiveResult,
+      note: note.trim(),
+      method: 'pack',
+    })
   }
 
   const chip = (n: number, label: string) =>
@@ -83,7 +96,7 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
   return (
     <div className="space-y-3 mt-2">
       <BatchCodeInfo job={task.jobId} />
-      <div className="flex gap-1.5 text-[11px] font-medium">{chip(1, '1 Verify')}{chip(2, '2 Fill')}{chip(3, '3 Carton')}</div>
+      <div className="flex gap-1.5 text-[11px] font-medium">{chip(1, '1 Verify')}{chip(2, '2 Fill')}{chip(3, '3 QC')}</div>
 
       {step === 1 && (
         <div className="bg-white rounded-lg p-3 shadow-sm space-y-3">
@@ -111,7 +124,7 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
           </label>
           <button onClick={() => setStep(3)} disabled={filled <= 0 || !sealOk}
             className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
-            Continue to cartoning
+            Continue to QC
           </button>
           {filled > 0 && !sealOk && <p className="text-[11px] text-amber-600">Confirm the seal integrity check to continue.</p>}
           <button onClick={() => setStep(1)} className="w-full text-xs text-gray-500 py-1">← Back to verify</button>
@@ -119,23 +132,27 @@ function PackWizard({ task, onSubmit, loading }: TaskFormProps) {
       )}
 
       {step === 3 && (
-        <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
-          <p className="text-xs font-medium text-gray-500">Cartoning — {filled.toLocaleString()} packets · {totalKg.toFixed(0)} kg</p>
-          <label className="block text-xs font-medium text-gray-600">Number of cartons
-            <input type="number" min="1" value={cartons} onChange={e => setCartons(e.target.value === '' ? '' : Number(e.target.value))} className={inp} />
-          </label>
-          {perCarton == null
-            ? <p className="text-[11px] text-gray-400">No carton config for {packG} g — the count isn’t sanity-checked.</p>
-            : cartonsN > 0 && (
-              cartonsShort
-                ? <p className="text-[11px] font-medium text-amber-600">⚠ {cartonsN} carton(s) may not hold {filled} packet(s) — about {needed} needed at {perCarton}/carton. Double-check, or continue.</p>
-                : cartonsExcess
-                  ? <p className="text-[11px] font-medium text-amber-600">⚠ {cartonsN} cartons looks high for {filled} packet(s) — about {needed} would hold them at {perCarton}/carton. Double-check, or continue.</p>
-                  : <p className="text-[11px] text-gray-500">Fits — {cartonsN} carton(s) hold {filled} at {perCarton}/carton.</p>
-            )}
-          <button onClick={complete} disabled={loading || cartonsN <= 0}
-            className="w-full bg-green-600 text-white rounded-lg py-2.5 font-medium disabled:opacity-50">
-            {loading ? 'Saving…' : 'Complete Pack & Carton'}
+        <div className="bg-white rounded-lg p-3 shadow-sm space-y-3">
+          <p className="text-xs font-medium text-gray-500">Final QC — {filled.toLocaleString()} packets · {totalKg.toFixed(0)} kg</p>
+          <p className="text-sm text-gray-700">Confirm the release checks, then run metal detection.</p>
+          <ChecklistField items={RELEASE_CHECKS} checked={checks} onChange={setChecks} />
+          {/* Metal detection — discrete HACCP CCP. A fail quarantines the job. */}
+          <div className="border-t border-gray-100 pt-2">
+            <p className="text-xs font-medium text-gray-600 mb-1">Metal detection <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded-full">CCP</span></p>
+            <PassFailToggle value={metalDetection} onChange={setMetalDetection} passLabel="✓ Pass" failLabel="✕ Fail" />
+            {willHold && <p className="text-xs text-red-600 mt-1">A metal-detection fail will quarantine the job (qc_hold) — no finished goods are booked.</p>}
+          </div>
+          {willHold && (
+            <label className="block text-xs text-amber-700">Reason (required)
+              <input value={note} onChange={e => setNote(e.target.value)}
+                className="mt-1 w-full border border-amber-300 rounded-lg px-3 py-2 text-sm" />
+            </label>
+          )}
+          {mdChosen && !willHold && !releaseAllChecked && <p className="text-[11px] text-amber-600">Tick all release checks to complete.</p>}
+          {!mdChosen && <p className="text-[11px] text-gray-400">Record the metal-detection result to finish.</p>}
+          <button onClick={complete} disabled={loading || !canComplete}
+            className={`w-full text-white rounded-lg py-2.5 font-medium disabled:opacity-50 ${willHold ? 'bg-red-600' : 'bg-green-600'}`}>
+            {loading ? 'Saving…' : willHold ? 'Hold — quarantine job' : 'Complete Pack'}
           </button>
           <button onClick={() => setStep(2)} className="w-full text-xs text-gray-500 py-1">← Back to fill</button>
         </div>

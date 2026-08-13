@@ -69,12 +69,13 @@ export const flourWorkflow: TaskTemplate[] = [
   // packer_seal_pouches tasks are dropped from the new-job graph; their forms + handlers + the fill
   // consumption trigger stay registered for in-flight jobs. `packer_box_and_carton` keeps its taskType
   // (terminal: marks the job `completed` + books FG) and now depends on the coding/label track directly.
-  { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'packer_apply_labels'], displayName: 'Pack — Fill, Seal & Carton', stage: 'packing' },
-  // #7/#8: Metal Detection is merged INTO the QC Gate as a discrete logged CCP checkbox. W4: QC Gate is
-  // now a PARALLEL, NON-BLOCKING stop — it depends on the Pack card (surfaces once packed) but NOTHING
-  // depends on it, so it never holds the packer or dispatch. A fail still quarantines the job (qc_hold),
-  // so QC catches issues without blocking the line. (In-flight jobs keep their own qm_metal_detection.)
-  { taskType: 'qm_qc_gate_2', roleRequired: 'quality_manager', sequence: 26, dependsOn: ['packer_box_and_carton'], displayName: 'QC Gate', stage: 'packing' },
+  // Phase 2B: the QC Gate + Metal-Detection CCP are FOLDED INTO this Pack card — the packer runs the
+  // release checks + metal detection inline as the final step, so there is no separate qm_qc_gate_2 QM
+  // task on new jobs. The card is now terminal AND gating: a metal-detection/QC fail quarantines the job
+  // (qc_hold) instead of booking FG (packer_box_and_carton is in GATING_TASK_TYPES; taskEngine skips the
+  // FG rollup on result==='fail'). In-flight jobs created before this keep their own qm_qc_gate_2 card
+  // (QCGate2Form + the taskType stay registered), and it stays in GATING_TASK_TYPES for them.
+  { taskType: 'packer_box_and_carton', roleRequired: 'packer', sequence: 23, dependsOn: ['packer_code_all_pouches', 'packer_apply_labels'], displayName: 'Pack — Fill, Seal, Carton & QC', stage: 'packing' },
 ]
 
 // Milling-only (make-to-stock): the milling + sieving stages of the flour workflow, terminating after
@@ -116,17 +117,17 @@ export const repackWorkflow: TaskTemplate[] = [
 ]
 
 // Outsourced: vendor delivers already-packed, sealed FINISHED goods (e.g. makhana) that are only
-// QC'd and resold. Receive + incoming QC at intake, then the final QC Gate 2, then carton. No
-// packing line (goods arrive filled & sealed). QC Gate 2 is rewired to follow the incoming check;
-// carton (terminal) follows QC Gate 2. Outsourced variety stock is drawn down at the Challan
-// dispatch action (WS-2 #10 removed the dispatch task; flow-through re-homed to challan finalize).
-const QC_GATE_2 = flourWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
+// QC'd and resold. Receive + incoming QC at intake, then the terminal Pack card. No packing line
+// (goods arrive filled & sealed). Phase 2B: the separate QC Gate 2 task is gone — its release checks
+// + Metal-Detection CCP are folded onto the Pack card (which is now gating), so the Pack card follows
+// the incoming check directly. (Pre-packed goods are still MD-screened; the CCP lands on the Pack card
+// like every other mode.) Outsourced variety stock is drawn down at the Challan dispatch action
+// (WS-2 #10 removed the dispatch task; flow-through re-homed to challan finalize).
 const BOX_CARTON = flourWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
 
 export const outsourcedWorkflow: TaskTemplate[] = [
   ...INBOUND_STEPS,
-  { ...QC_GATE_2, dependsOn: ['qm_incoming_goods_check'] },
-  { ...BOX_CARTON, dependsOn: ['qm_qc_gate_2'] },
+  { ...BOX_CARTON, dependsOn: ['qm_incoming_goods_check'] },
 ]
 
 // Assembly-blend (Option A2): a finished SKU mixed from existing intermediate flours + non-milled

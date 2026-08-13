@@ -38,10 +38,10 @@ test('W4: blend Pack card re-couples to the mix/moisture gate (no shared pool to
   assert.ok(!flourPack.dependsOn.includes('qm_flour_moisture_test'), 'flour Pack must stay parallelized (unaffected by the blend fix)')
 })
 
-test('W4: QC Gate is parallel + non-blocking — depends on the Pack card, nothing depends on it', () => {
-  const qc = flourWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
-  assert.ok(qc, 'QC gate exists')
-  assert.ok(qc.dependsOn.includes('packer_box_and_carton'), 'QC surfaces after the Pack card')
-  const dependents = flourWorkflow.filter(t => t.dependsOn.includes('qm_qc_gate_2'))
-  assert.equal(dependents.length, 0, 'nothing depends on QC — it never blocks the line or dispatch')
+test('Phase 2B: QC is folded onto the terminal Pack card — no separate QC-gate task, nothing trails Pack', () => {
+  assert.ok(!flourWorkflow.some(t => t.taskType === 'qm_qc_gate_2'), 'no separate QC-gate task on new jobs')
+  const pack = flourWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
+  assert.ok(pack, 'Pack card exists')
+  const dependents = flourWorkflow.filter(t => t.dependsOn.includes('packer_box_and_carton'))
+  assert.equal(dependents.length, 0, 'nothing depends on the Pack card — it is the terminal step')
 })

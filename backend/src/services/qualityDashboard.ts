@@ -23,6 +23,11 @@ export const CHECKPOINTS: { taskType: string; label: string; note?: string }[] =
   { taskType: 'qm_qc_gate_2', label: 'QC gate', note: 'finished goods' },
 ]
 const CHECKPOINT_TYPES = CHECKPOINTS.map(c => c.taskType)
+// Phase 2B: new jobs run the finished-goods QC (release checks + metal-detection CCP) INLINE on the
+// terminal Pack card, so there is no separate qm_qc_gate_2 task. The batch view falls back to the Pack
+// card for the "QC gate" checkpoint (see batchFor), so it must be loaded — but it is a PACKER task, so
+// it is deliberately kept OUT of CHECKPOINT_TYPES, which drives the quality-TEAM performance report.
+const BATCH_QC_TYPES = [...CHECKPOINT_TYPES, 'packer_box_and_carton']
 
 export interface CheckpointView {
   taskType: string; label: string; note?: string
@@ -71,7 +76,7 @@ export async function orderQuality(orgId: string, since: Date): Promise<OrderVie
 
   const jobIds = jobs.map(j => j._id)
   const tasks = await Task.find({
-    orgId, jobId: { $in: jobIds }, taskType: { $in: CHECKPOINT_TYPES },
+    orgId, jobId: { $in: jobIds }, taskType: { $in: BATCH_QC_TYPES },
   }).sort({ sequence: 1 }).lean() as any[]
   const specs = await specsFor(orgId)
 
@@ -85,7 +90,11 @@ export async function orderQuality(orgId: string, since: Date): Promise<OrderVie
     const own = tasksByJob.get(String(job._id)) ?? []
     const checkpoints: CheckpointView[] = []
     for (const def of CHECKPOINTS) {
-      const t = own.find(x => x.taskType === def.taskType)
+      let t = own.find(x => x.taskType === def.taskType)
+      // Phase 2B: for the finished-goods QC gate, fall back to the folded Pack card when there is no
+      // separate qm_qc_gate_2 task (new jobs). In-flight jobs keep qm_qc_gate_2, so this only triggers
+      // when the standalone gate is absent — no double-counting.
+      if (!t && def.taskType === 'qm_qc_gate_2') t = own.find(x => x.taskType === 'packer_box_and_carton')
       if (!t) continue                                     // graph doesn't contain it (repack/outsourced)
       const cd = (t.completionData ?? {}) as Record<string, unknown>
       const subject = specSubjectForTask(def.taskType, job, cd)

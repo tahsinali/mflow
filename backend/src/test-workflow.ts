@@ -40,14 +40,14 @@ test('flour sieve setup folded into Sieve Run; sample print+photo merged into on
   assert.deepEqual(code.dependsOn, ['qm_release_batch_code'])
 })
 
-test('#7 metal detection merged into QC Gate; W4 QC Gate is a parallel, non-blocking stop', () => {
+test('Phase 2B: QC Gate + metal-detection CCP folded into the terminal Pack card (no separate QM gate)', () => {
   const types = flourWorkflow.map(t => t.taskType)
   assert.ok(!types.includes('qm_metal_detection'), 'standalone metal-detection task should be merged away')
-  const gate = flourWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
-  // W4: QC Gate depends on the merged Pack card and NOTHING depends on it — parallel, never blocks.
-  assert.deepEqual(gate.dependsOn, ['packer_box_and_carton'], 'QC Gate follows the Pack card')
-  assert.ok(!flourWorkflow.some(t => t.dependsOn.includes('qm_qc_gate_2')), 'nothing depends on the QC gate')
-  assert.strictEqual(gate.displayName, 'QC Gate')
+  assert.ok(!types.includes('qm_qc_gate_2'), 'the separate QC Gate task is folded into the Pack card on new jobs')
+  // The Pack card is the terminal packer step and now carries the folded QC — nothing trails it.
+  const pack = flourWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
+  assert.ok(!flourWorkflow.some(t => t.dependsOn.includes('packer_box_and_carton')), 'nothing depends on the Pack card')
+  assert.strictEqual(pack.roleRequired, 'packer')
 })
 
 test('W4: fill + seal + carton merged into one terminal Pack card', () => {
@@ -68,8 +68,7 @@ test('repack = incoming QC (root) + full packing line (merged Pack card); no inv
       'qm_incoming_goods_check',
       'qm_release_batch_code',
       'packer_code_all_pouches', 'packer_apply_labels',  // sample-print folded into Apply Batch Code
-      'packer_box_and_carton',   // W4: fill+seal+carton merged into the terminal Pack card
-      'qm_qc_gate_2',            // W4: QC Gate is now a parallel, non-blocking stop after the Pack card
+      'packer_box_and_carton',   // W4 fill+seal+carton + Phase 2B folded QC gate — terminal card
     ],
   )
   // inventory_receive_goods step retired — lots are pre-inwarded and declared at inspection.
@@ -77,10 +76,8 @@ test('repack = incoming QC (root) + full packing line (merged Pack card); no inv
   // qm_incoming_goods_check is the root (no dependsOn).
   const insp = repackWorkflow.find(t => t.taskType === 'qm_incoming_goods_check')!
   assert.deepEqual(insp.dependsOn, [])
-  // W4: QC Gate is a parallel, non-blocking stop after the merged Pack card (metal detection folded
-  // in as a discrete CCP check).
-  const gate = repackWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
-  assert.deepEqual(gate.dependsOn, ['packer_box_and_carton'])
+  // Phase 2B: no separate QC gate / metal-detection task — both folded onto the Pack card.
+  assert.ok(!repackWorkflow.some(t => t.taskType === 'qm_qc_gate_2'))
   assert.ok(!repackWorkflow.some(t => t.taskType === 'qm_metal_detection'))
   // W4: fill/seal are folded into the terminal Pack card (the fill point for repack — raw draw fires
   // there); no standalone fill/seal tasks. Batch code follows the incoming-goods check.
@@ -94,24 +91,23 @@ test('repack = incoming QC (root) + full packing line (merged Pack card); no inv
   assert.deepEqual(pack.dependsOn, ['packer_code_all_pouches', 'packer_apply_labels'])
 })
 
-test('outsourced = incoming QC (root) → QC Gate 2 → carton (terminal); no inventory_receive_goods', () => {
+test('outsourced = incoming QC (root) → Pack card (terminal, folded QC); no inventory_receive_goods', () => {
   // Incoming-goods inspection is the root (lots declared at inspection; drawn at challan dispatch).
-  // Then final QC Gate 2, then carton (terminal). No packing line (goods arrive filled & sealed).
-  // Dispatch is the Challan action (WS-2 #10).
+  // Phase 2B: the separate QC Gate 2 task is gone — its release checks + metal-detection CCP are folded
+  // onto the terminal Pack card, which now follows the incoming check directly. No packing line (goods
+  // arrive filled & sealed). Dispatch is the Challan action (WS-2 #10).
   assert.deepEqual(
     outsourcedWorkflow.map(t => t.taskType),
-    ['qm_incoming_goods_check', 'qm_qc_gate_2', 'packer_box_and_carton'],
+    ['qm_incoming_goods_check', 'packer_box_and_carton'],
   )
   // inventory_receive_goods step retired.
   assert.ok(!outsourcedWorkflow.some(t => t.taskType === 'inventory_receive_goods'))
   // qm_incoming_goods_check is the root (no dependsOn).
   const insp = outsourcedWorkflow.find(t => t.taskType === 'qm_incoming_goods_check')!
   assert.deepEqual(insp.dependsOn, [])
-  // No filling/milling/sieving on already-finished goods.
-  assert.ok(!outsourcedWorkflow.some(t => ['packer_fill_pouches', 'miller_milling', 'siever_sieve_run'].includes(t.taskType)))
-  // QC Gate 2 rewired to follow the incoming check; carton follows QC Gate 2.
-  const gate2 = outsourcedWorkflow.find(t => t.taskType === 'qm_qc_gate_2')!
-  assert.deepEqual(gate2.dependsOn, ['qm_incoming_goods_check'])
+  // No filling/milling/sieving on already-finished goods; no separate QC-gate task.
+  assert.ok(!outsourcedWorkflow.some(t => ['packer_fill_pouches', 'miller_milling', 'siever_sieve_run', 'qm_qc_gate_2'].includes(t.taskType)))
+  // The Pack card (now carrying the folded QC + metal-detection CCP) follows the incoming check directly.
   const carton = outsourcedWorkflow.find(t => t.taskType === 'packer_box_and_carton')!
-  assert.deepEqual(carton.dependsOn, ['qm_qc_gate_2'])
+  assert.deepEqual(carton.dependsOn, ['qm_incoming_goods_check'])
 })

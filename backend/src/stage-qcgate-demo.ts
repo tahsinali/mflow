@@ -7,8 +7,10 @@ import { assignShortId } from './services/shortId'
 
 dotenv.config()
 
-// One-off: stage a throwaway job parked at the QC Gate (qm_qc_gate_2) so the QM can see/test the
-// merged Metal-Detection + QC-Gate card. Delete the job after testing (PO delete / reset-org).
+// One-off: stage a throwaway job parked at the terminal Pack card (packer_box_and_carton) so a PACKER
+// can see/test the folded QC gate — release checks + Metal-Detection CCP live on the Pack card now
+// (Phase 2B; no separate QM QC-Gate task on new jobs). Delete the job after testing (PO delete /
+// reset-org).
 //   npx ts-node src/stage-qcgate-demo.ts <orgSlug> [variety]
 const ORG = process.argv[2] || 'millstory-demo'
 const VARIETY = process.argv[3] || 'sharbati'
@@ -24,8 +26,8 @@ async function main() {
     poNumber: 'QC-TEST', clientName: 'QC Gate Test', createdBy: 'stage-qcgate',
   })
   await createTasksForJob(job._id.toString(), ORG, 'flour')
-  await stageJobToStep(job._id.toString(), 'qm_qc_gate_2', 'ready')
-  console.log(`Staged ${shortId} (${VARIETY}) at QC Gate in org ${ORG}. Log in as quality_manager → My Tasks.`)
+  await stageJobToStep(job._id.toString(), 'packer_box_and_carton', 'ready')
+  console.log(`Staged ${shortId} (${VARIETY}) at the Pack card (folded QC) in org ${ORG}. Log in as packer → My Tasks.`)
   console.log(`Job id: ${job._id} — delete after testing.`)
   await mongoose.disconnect()
 }
