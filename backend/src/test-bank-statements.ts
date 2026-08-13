@@ -686,3 +686,30 @@ test('resolve reopening a file whose lines were split across multiple committed 
   expect(old.categoryKey).toBe('rent')
   expect(emp.categoryKey).toBe('client_receipts')
 })
+
+test('commit falls back to the same account\'s previous month closing balance when this file has no derivable opening', async () => {
+  await Organization.updateOne({ slug: orgId }, { $set: { 'settings.bankAccounts': [{ label: 'HDFC', active: true }] } })
+
+  // July: a normal single-month file with an explicit closing balance but no running-balance column.
+  ;(parseBankStatement as any).mockResolvedValueOnce({
+    month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 700,
+    lines: [{ date: '2026-07-05', description: 'rent', counterparty: 'Landlord', direction: 'out', amount: 300, balanceAfter: null, referenceNo: null }],
+  })
+  const JULY_CSV = Buffer.from('july-file').toString('base64')
+  const rJuly = await acc().post('/api/bank-statements/resolve').send({ dataBase64: JULY_CSV, mediaType: 'text/csv' })
+  await acc().post('/api/bank-statements/commit').send({ fileHash: rJuly.body.fileHash, accountLabel: 'HDFC', lines: [{ index: 0, categoryKey: '' }] })
+  expect((await BankStatement.findOne({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any).closingBalance).toBe(700)
+
+  // August: a file with NEITHER an explicit opening balance NOR a running-balance column to derive
+  // one from — must fall back to July's committed closing (700), not silently default to 0.
+  ;(parseBankStatement as any).mockResolvedValueOnce({
+    month: '2026-08', accountLabel: 'HDFC', openingBalance: null, closingBalance: 900,
+    lines: [{ date: '2026-08-05', description: 'sale', counterparty: 'Customer', direction: 'in', amount: 200, balanceAfter: null, referenceNo: null }],
+  })
+  const AUG_CSV = Buffer.from('august-file').toString('base64')
+  const rAug = await acc().post('/api/bank-statements/resolve').send({ dataBase64: AUG_CSV, mediaType: 'text/csv' })
+  await acc().post('/api/bank-statements/commit').send({ fileHash: rAug.body.fileHash, accountLabel: 'HDFC', lines: [{ index: 0, categoryKey: '' }] })
+  const august = await BankStatement.findOne({ orgId, month: '2026-08', accountLabel: 'HDFC' }).lean() as any
+  expect(august.openingBalance).toBe(700) // inherited from July's closing, not 0
+  expect(august.closingBalance).toBe(900)
+})

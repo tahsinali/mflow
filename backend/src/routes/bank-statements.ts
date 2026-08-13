@@ -184,6 +184,19 @@ router.post('/commit', requireAuth, async (req, res) => {
       }
     }
 
+    // When a month's opening balance can't be derived from THIS file (no explicit statement figure,
+    // no running-balance column to walk), fall back to this same account's own most recently
+    // committed month's closing balance before defaulting to 0 — money doesn't reset between months.
+    const prevMonthOf = (m: string) => {
+      const [y, mo] = m.split('-').map(Number)
+      const d = new Date(Date.UTC(y, mo - 2, 1))
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+    }
+    const prevMonths = [...new Set([...byMonth.keys()].map(prevMonthOf))]
+    const prevDocs = await BankStatement.find({ orgId, accountLabel: canonicalLabel, month: { $in: prevMonths } })
+      .select('month closingBalance').lean() as any[]
+    const prevClosingByMonth = new Map(prevDocs.map(d => [d.month, d.closingBalance]))
+
     const results: { id: string; month: string; lineCount: number }[] = []
     const allLinesForLearning: any[] = []
     for (const [month, entries] of byMonth) {
@@ -210,7 +223,8 @@ router.post('/commit', requireAuth, async (req, res) => {
         side[l.categoryKey] = Math.round(((side[l.categoryKey] ?? 0) + l.amount) * 100) / 100
       }
       const bal = monthlyBalances.get(month)
-      const opening = Number(bal?.opening) || 0, closing = Number(bal?.closing) || 0
+      const derivedOpening = bal?.opening ?? prevClosingByMonth.get(prevMonthOf(month)) ?? null
+      const opening = Number(derivedOpening) || 0, closing = Number(bal?.closing) || 0
       const stmt = await BankStatement.findOneAndUpdate(
         { orgId, month, accountLabel: canonicalLabel },
         { $set: { openingBalance: opening, closingBalance: closing, status: 'committed',
