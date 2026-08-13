@@ -3,7 +3,7 @@ import { apiGet, apiPost, apiPatch, apiPostLong } from '../api/client'
 export interface ResolvedLine {
   index: number; date: string | null; description: string; counterparty: string | null
   direction: 'in' | 'out'; amount: number; sourceCategory: string | null
-  categoryKey: string | null; categoryLabel: string | null
+  categoryKey: string | null; categoryLabel: string | null; referenceNo: string | null
 }
 export interface ResolveResult {
   fileHash: string; fileUrl: string | null; month: string | null; accountLabel: string | null
@@ -27,6 +27,7 @@ export interface CommittedLine {
   date: string | null; description: string; counterparty: string | null
   direction: 'in' | 'out'; amount: number
   categoryKey: string | null; categoryLabel: string | null; isTransfer: boolean; source: 'parsed' | 'manual'
+  referenceNo: string | null
 }
 export interface CommittedStatement {
   _id: string; month: string; accountLabel: string
@@ -44,8 +45,10 @@ export const fetchBankAccounts = () =>
 // Cloud Run via apiPostLong — the same-origin path would be killed by Firebase Hosting's 60s cap.
 export const resolveStatement = (dataBase64: string, mediaType: string, fileUrl?: string | null) =>
   apiPostLong<ResolveResult>('/bank-statements/resolve', { dataBase64, mediaType, fileUrl })
-export const commitStatement = (body: { fileHash: string; month: string; accountLabel: string; openingBalance: number; closingBalance: number; lines: { index: number; categoryKey: string }[] }) =>
-  apiPost<{ ok: boolean; id: string }>('/bank-statements/commit', body)
+// No "month" in the request — the server files each line under its OWN transaction date, which can
+// split one upload across several months (returned in `statements`).
+export const commitStatement = (body: { fileHash: string; accountLabel: string; lines: { index: number; categoryKey: string }[] }) =>
+  apiPost<{ ok: boolean; statements: { id: string; month: string; lineCount: number }[] }>('/bank-statements/commit', body)
 export const fetchMonthAggregate = (month: string) => apiGet<MonthAggregate>(`/bank-statements?month=${month}`)
 export const fetchStatement = (id: string) => apiGet<{ statement: CommittedStatement }>(`/bank-statements/${id}`)
 export const retagStatement = (id: string, lines: { index: number; categoryKey: string }[]) =>

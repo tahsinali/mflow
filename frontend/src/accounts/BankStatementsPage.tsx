@@ -97,8 +97,8 @@ export default function BankStatementsPage() {
       <UploadReview
         orgId={orgId}
         declaredAccounts={declaredAccounts}
-        onCommitted={(month) => {
-          setViewMonth(month)
+        onCommitted={(months) => {
+          if (months.length) setViewMonth(months[months.length - 1])
           setRefreshKey(k => k + 1)
         }}
       />
@@ -312,7 +312,7 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
 
 function UploadReview({ orgId, declaredAccounts, onCommitted }: {
   orgId: string; declaredAccounts: string[]
-  onCommitted: (month: string, accountLabel: string) => void
+  onCommitted: (months: string[], accountLabel: string) => void
 }) {
   // Restore an in-progress upload (parsed lines + taggings) after a refresh so the expensive Claude
   // parse never has to re-run and no tokens are spent again. Persisted in localStorage per org,
@@ -320,7 +320,7 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
   // draft couldn't be committed anyway.
   const draftKey = `bankStmtDraft:${orgId}`
   const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000
-  const loadDraft = (): { resolved: ResolveResult; lines: ResolvedLine[]; month: string; accountLabel: string; savedAt: number } | null => {
+  const loadDraft = (): { resolved: ResolveResult; lines: ResolvedLine[]; accountLabel: string; savedAt: number } | null => {
     try {
       const raw = localStorage.getItem(draftKey)
       if (!raw) return null
@@ -346,35 +346,34 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
     const id = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000)
     return () => clearInterval(id)
   }, [busy])
-  const [month, setMonth] = useState(initialDraft?.month ?? '')
   const [accountLabel, setAccountLabel] = useState(initialDraft?.accountLabel ?? '')
   // The account name the parser read off the statement — shown only as a hint for picking the
   // declared account from the dropdown (it is NOT used as the stored label).
   const [detectedLabel, setDetectedLabel] = useState(initialDraft?.accountLabel ?? '')
   const [lines, setLines] = useState<ResolvedLine[]>(initialDraft?.lines ?? [])
   const [committing, setCommitting] = useState(false)
+  const [committed, setCommitted] = useState(false)
   const [commitMsg, setCommitMsg] = useState('')
 
   // Persist the working draft on every change so a refresh restores it. It lives until the user
-  // Discards it or uploads a different file — NOT cleared on commit, since committing is just
-  // "save progress" (idempotent upsert) and the operator often commits repeatedly while tagging.
+  // Discards it or uploads a different file.
   useEffect(() => {
     try {
       if (resolved)
-        localStorage.setItem(draftKey, JSON.stringify({ resolved, lines, month, accountLabel, savedAt: Date.now() }))
+        localStorage.setItem(draftKey, JSON.stringify({ resolved, lines, accountLabel, savedAt: Date.now() }))
       else localStorage.removeItem(draftKey)
     } catch { /* storage full/disabled — non-fatal, just loses refresh-safety */ }
-  }, [resolved, lines, month, accountLabel, draftKey])
+  }, [resolved, lines, accountLabel, draftKey])
 
   const discardDraft = () => {
     if (!confirm('Discard this upload and its tagging? Anything you already committed stays saved — this only clears the in-progress upload.')) return
-    setResolved(null); setLines([]); setMonth(''); setAccountLabel(''); setDetectedLabel(''); setRestored(false); setCommitMsg('')
+    setResolved(null); setLines([]); setAccountLabel(''); setDetectedLabel(''); setRestored(false); setCommitMsg(''); setCommitted(false)
     try { localStorage.removeItem(draftKey) } catch { /* noop */ }
   }
 
   async function onFile(f: File | null) {
     if (!f) return
-    setBusy(true); setErr(''); setCommitMsg(''); setResolved(null); setLines([]); setRestored(false)
+    setBusy(true); setErr(''); setCommitMsg(''); setResolved(null); setLines([]); setRestored(false); setCommitted(false)
     try {
       const [fileUrl, dataBase64] = await Promise.all([
         uploadBankStatementFile(f, orgId),
@@ -382,8 +381,6 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
       ])
       const r = await resolveStatement(dataBase64, f.type || 'text/csv', fileUrl)
       setResolved(r)
-      // Fill the month from the parse only if the operator hasn't already chosen one above.
-      if (r.month) setMonth(prev => prev || r.month!)
       // Show the account name read off the statement only as a hint — we deliberately do NOT
       // auto-select it. The operator must pick the declared account by hand so the CSV lands in
       // the right bank account (a wrong auto-match caused same-month double-counting before).
@@ -396,23 +393,37 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
     }
   }
 
-  const canCommit = !!resolved && !!month.trim() && !!accountLabel.trim() && !committing
+  // Rows grouped by the calendar month their OWN date falls in — not a single month the operator
+  // picks. Surfaced before commit so a file with stray out-of-period rows (a misfiled statement, a
+  // bank export quirk) is visible up front instead of silently landing under the wrong month.
+  const monthCounts = (() => {
+    const m = new Map<string, number>()
+    for (const l of lines) {
+      const key = l.date ? l.date.slice(0, 7) : (resolved?.month ?? 'unknown date')
+      m.set(key, (m.get(key) ?? 0) + 1)
+    }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+  })()
+
+  const canCommit = !!resolved && !!accountLabel.trim() && !committing && !committed
 
   async function commit() {
     if (!resolved) return
     setCommitting(true); setErr(''); setCommitMsg('')
     try {
-      await commitStatement({
+      const r = await commitStatement({
         fileHash: resolved.fileHash,
-        month: month.trim(),
         accountLabel: accountLabel.trim(),
-        openingBalance: resolved.openingBalance ?? 0,
-        closingBalance: resolved.closingBalance ?? 0,
         lines: lines.map(l => ({ index: l.index, categoryKey: l.categoryKey ?? '' })),
       })
-      setRestored(false)
-      setCommitMsg('Saved. Find this statement in “View and Tag Records” below to tag its rows. Use “Discard” when you’re done here.')
-      onCommitted(month.trim(), accountLabel.trim())
+      setRestored(false); setCommitted(true)
+      const months = r.statements.map(s => s.month)
+      setCommitMsg(
+        months.length > 1
+          ? `Saved across ${months.length} months (${months.join(', ')}) — find them in “View and Tag Records” below to tag rows.`
+          : 'Saved. Find this statement in “View and Tag Records” below to tag its rows. Upload a new file or Discard to start another.',
+      )
+      onCommitted(months, accountLabel.trim())
     } catch (e) {
       setErr(apiErrorMessage(e))
     } finally {
@@ -424,36 +435,29 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
     <div className="bg-white rounded-lg shadow-sm p-4 space-y-3">
       <p className="text-sm font-medium text-gray-700">Upload a Bank Statement</p>
 
-      {/* Month + account are chosen FIRST, above the file picker — the operator picks the account
-          deliberately (default empty) so each CSV lands in the right bank account. Tagging is not
-          done here: rows commit untagged (except what the system has already learned) and are
-          tagged in the "View and Tag Records" section below. */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <label className="block text-sm">
-          <span className="text-gray-600">Month</span>
-          <input type="month" value={month} onChange={e => { setMonth(e.target.value); setCommitMsg('') }}
-            className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-        </label>
-        <label className="block text-sm">
-          <span className="text-gray-600">Bank account</span>
-          {declaredAccounts.length === 0 ? (
-            <p className="mt-1 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-2">
-              No bank accounts declared yet. Add them under System Admin → Bank accounts, then reload this page.
-            </p>
-          ) : (
-            <>
-              <select value={accountLabel} onChange={e => { setAccountLabel(e.target.value); setCommitMsg('') }}
-                className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
-                <option value="">Select account…</option>
-                {declaredAccounts.map(l => <option key={l} value={l}>{l}</option>)}
-              </select>
-              {detectedLabel && !accountLabel && (
-                <span className="mt-1 block text-xs text-gray-400">Detected on statement: "{detectedLabel}"</span>
-              )}
-            </>
-          )}
-        </label>
-      </div>
+      {/* Account is chosen FIRST, above the file picker — the operator picks it deliberately (default
+          empty) so each CSV lands in the right bank account. Tagging is not done here: rows commit
+          untagged (except what the system has already learned) and are tagged in the "View and Tag
+          Records" section below. There's no Month field — each row is filed under its own date. */}
+      <label className="block text-sm max-w-sm">
+        <span className="text-gray-600">Bank account</span>
+        {declaredAccounts.length === 0 ? (
+          <p className="mt-1 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-2">
+            No bank accounts declared yet. Add them under System Admin → Bank accounts, then reload this page.
+          </p>
+        ) : (
+          <>
+            <select value={accountLabel} onChange={e => { setAccountLabel(e.target.value); setCommitMsg('') }}
+              className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
+              <option value="">Select account…</option>
+              {declaredAccounts.map(l => <option key={l} value={l}>{l}</option>)}
+            </select>
+            {detectedLabel && !accountLabel && (
+              <span className="mt-1 block text-xs text-gray-400">Detected on statement: "{detectedLabel}"</span>
+            )}
+          </>
+        )}
+      </label>
 
       <label className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-900 text-white text-sm font-medium ${busy ? 'opacity-60' : 'cursor-pointer'}`}>
         {busy ? `Reading… ${elapsed}s` : 'Upload CSV'}
@@ -471,7 +475,7 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
 
       {restored && resolved && (
         <div className="flex items-center justify-between gap-2 text-sm bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-          <span className="text-blue-800">Restored your in-progress upload — no re-parse needed. Confirm the month &amp; account and Commit, or discard to start over.</span>
+          <span className="text-blue-800">Restored your in-progress upload — no re-parse needed. Confirm the account and Commit, or discard to start over.</span>
           <button type="button" onClick={discardDraft} className="text-xs text-blue-700 underline hover:text-blue-900 whitespace-nowrap">Discard</button>
         </div>
       )}
@@ -498,18 +502,36 @@ function UploadReview({ orgId, declaredAccounts, onCommitted }: {
             </div>
           </div>
 
+          {monthCounts.length > 0 && (
+            <div className="text-xs">
+              <span className="text-gray-500">Rows by month: </span>
+              {monthCounts.map(([m, c]) => (
+                <span key={m} className={`inline-block mr-1.5 mb-1 px-1.5 py-0.5 rounded ${monthCounts.length > 1 ? 'bg-amber-50 text-amber-700' : 'bg-gray-50 text-gray-600'}`}>
+                  {m}: {c}
+                </span>
+              ))}
+              {monthCounts.length > 1 && (
+                <span className="block mt-0.5 text-amber-600">
+                  ⚠ This file spans multiple months — each row is filed under its own month automatically. If a month here looks wrong, check the file before committing.
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex items-center justify-between pt-1 gap-3">
             <button type="button" onClick={discardDraft}
               className="text-xs text-gray-400 hover:text-red-600 underline whitespace-nowrap">Discard upload</button>
             <div className="flex items-center gap-3">
               <span className="text-xs">
-                {(!month.trim() || !accountLabel.trim())
-                  ? <span className="text-amber-600 font-medium">Pick Month &amp; Bank account above to enable Commit</span>
-                  : <span className="text-gray-400">{lines.length === 0 ? 'No lines parsed.' : 'Commit to save, then tag below.'}</span>}
+                {committed
+                  ? <span className="text-emerald-600 font-medium">Committed — upload a new file or Discard to start another</span>
+                  : !accountLabel.trim()
+                    ? <span className="text-amber-600 font-medium">Pick Bank account above to enable Commit</span>
+                    : <span className="text-gray-400">{lines.length === 0 ? 'No lines parsed.' : 'Commit to save, then tag below.'}</span>}
               </span>
               <button onClick={commit} disabled={!canCommit}
                 className="bg-emerald-600 text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-40 whitespace-nowrap">
-                {committing ? 'Committing…' : 'Commit'}
+                {committing ? 'Committing…' : committed ? 'Committed ✓' : 'Commit'}
               </button>
             </div>
           </div>
@@ -711,9 +733,12 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
   const [balBase, setBalBase] = useState({ opening: 0, closing: 0 })
   const [savingBal, setSavingBal] = useState(false)
   const [balMsg, setBalMsg] = useState('')
+  // Read-only by default — these are meant to come from the parse, not from the operator. The
+  // editable form is a rare-case fallback (a genuine parser miss), not a step every statement needs.
+  const [editingBal, setEditingBal] = useState(false)
   useEffect(() => {
     let live = true
-    setLines(null); setErr(''); setMsg(''); setDirty(false); setBalMsg('')
+    setLines(null); setErr(''); setMsg(''); setDirty(false); setBalMsg(''); setEditingBal(false)
     fetchStatement(id)
       .then(r => {
         if (!live) return
@@ -764,23 +789,35 @@ function CommittedStatementEditor({ id, incomeCats, expenseCats, onSaved }: {
   const untagged = lines.filter(l => !l.categoryKey).length
   return (
     <div className="bg-gray-50 border-t border-gray-200 p-3 space-y-3">
-      {/* Opening/closing balance correction — fixes a parser miss that breaks the cash-flow tie-out. */}
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
-        <label className="text-xs text-gray-500">Opening balance
-          <input type="number" inputMode="decimal" value={opening} onChange={e => setOpening(e.target.value)} disabled={savingBal}
-            className="mt-0.5 block w-36 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
-        </label>
-        <label className="text-xs text-gray-500">Closing balance
-          <input type="number" inputMode="decimal" value={closing} onChange={e => setClosing(e.target.value)} disabled={savingBal}
-            className="mt-0.5 block w-36 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
-        </label>
-        <button type="button" onClick={saveBalances} disabled={!balDirty || !balValid || savingBal}
-          className="border border-emerald-600 text-emerald-700 rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
-          {savingBal ? 'Saving…' : 'Save balances'}
-        </button>
-        {balMsg && <span className="text-xs text-emerald-700">{balMsg}</span>}
-        <span className="basis-full text-[11px] text-gray-400">Correct these if the upload mis-read them (e.g. opening balance parsed as ₹0). Only the balances change — transaction rows are untouched.</span>
-      </div>
+      {/* Opening/closing balance — read from the upload by default. The editable form is a fallback
+          for a genuine parser miss, not a step every statement needs, so it stays collapsed. */}
+      {editingBal ? (
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
+          <label className="text-xs text-gray-500">Opening balance
+            <input type="number" inputMode="decimal" value={opening} onChange={e => setOpening(e.target.value)} disabled={savingBal}
+              className="mt-0.5 block w-36 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+          </label>
+          <label className="text-xs text-gray-500">Closing balance
+            <input type="number" inputMode="decimal" value={closing} onChange={e => setClosing(e.target.value)} disabled={savingBal}
+              className="mt-0.5 block w-36 border border-gray-200 rounded px-2 py-1 text-sm text-right tabular-nums" />
+          </label>
+          <button type="button" onClick={saveBalances} disabled={!balDirty || !balValid || savingBal}
+            className="border border-emerald-600 text-emerald-700 rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40">
+            {savingBal ? 'Saving…' : 'Save balances'}
+          </button>
+          <button type="button" onClick={() => { setOpening(String(balBase.opening)); setClosing(String(balBase.closing)); setBalMsg(''); setEditingBal(false) }}
+            className="text-xs text-gray-400 hover:text-gray-600">Cancel</button>
+          {balMsg && <span className="text-xs text-emerald-700">{balMsg}</span>}
+          <span className="basis-full text-[11px] text-gray-400">Correct these if the upload mis-read them (e.g. opening balance parsed as ₹0). Only the balances change — transaction rows are untouched.</span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm">
+          <span className="text-gray-500">Opening <span className="font-semibold text-gray-800 tabular-nums">{rupees(balBase.opening)}</span></span>
+          <span className="text-gray-500">Closing <span className="font-semibold text-gray-800 tabular-nums">{rupees(balBase.closing)}</span></span>
+          <button type="button" onClick={() => setEditingBal(true)} className="ml-auto text-xs text-blue-600 hover:text-blue-800">Correct this</button>
+          {balMsg && <span className="text-xs text-emerald-700">{balMsg}</span>}
+        </div>
+      )}
       <LineGridEditor lines={lines} onTag={applyTag} incomeCats={incomeCats} expenseCats={expenseCats} />
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-xs text-gray-400">{untagged > 0 ? `${untagged} untagged` : 'All rows tagged'}</span>

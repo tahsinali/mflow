@@ -6,6 +6,9 @@ const LineSchema = new Schema({
   categoryKey: { type: String, default: null }, categoryLabel: { type: String, default: null },
   isTransfer: { type: Boolean, default: false },
   source: { type: String, enum: ['parsed', 'manual'], default: 'parsed' },
+  // The source's own Chq/Ref No / UTR / transaction ID, when it has one — a reliable identity for
+  // matching this transaction against a future re-upload, independent of counterparty text or index.
+  referenceNo: { type: String, default: null },
 }, { _id: false })
 
 const BankStatementSchema = new Schema({

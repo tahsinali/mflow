@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import { pdfHash } from '../services/poDedup'
 import { parseBankStatement } from '../services/bankStatementParse'
+import { transactionKey, deriveMonthlyBalances } from '../services/bankStatementSplit'
 import { computeMonthAggregate } from '../services/bankStatementAggregate'
 import { buildSummaryCsv, buildLedgerCsv, streamSummaryPdf, streamLedgerPdf } from '../services/bankStatementExport'
 import BankStatement from '../models/BankStatement'
@@ -40,27 +41,37 @@ router.post('/resolve', requireAuth, async (req, res) => {
     // before, from either source — and still let the upload proceed (re-uploading to replace/re-review
     // a statement is legitimate; we never hard-block it):
     //   (a) a still-cached uncommitted parse (within the 7d TTL), or
-    //   (b) an already-committed statement → rebuild the parse from its stored rows AND carry its
-    //       existing tags forward, so re-committing overwrites in place without losing tagging.
+    //   (b) already-committed statement(s) → rebuild the parse from stored rows AND carry existing tags
+    //       forward, so re-committing overwrites in place without losing tagging. A single file can now
+    //       span several committed docs (one per month its lines fell in), so this is a find(), not a
+    //       findOne() — and tags are carried by transaction identity (ref no / content), not position,
+    //       since there's no single original row order to index into once a file's been split.
     // Only a genuinely-new file falls through to parseBankStatement.
     const cached = await BankStatementParseCache.findOne({ orgId, fileHash }).lean() as any
-    const committed = cached ? null : await BankStatement.findOne({ orgId, fileHash })
-      .select('month accountLabel openingBalance closingBalance lines').lean() as any
-    const fromStored = !!(cached || committed)
-    // Tags to preserve by line index when reopening a committed statement (null otherwise → tag from
-    // learned mappings below, same as a fresh parse).
-    let committedTags: (string | null)[] | null = null
+    const committedDocs = cached ? [] : await BankStatement.find({ orgId, fileHash })
+      .select('month accountLabel openingBalance closingBalance lines').lean() as any[]
+    const fromStored = !!(cached || committedDocs.length)
+    // Tags to preserve by transaction identity when reopening committed statement(s) (empty otherwise
+    // → tag from learned mappings below, same as a fresh parse).
+    const committedTagsByKey = new Map<string, string>()
     let parsed: { month: any; accountLabel: any; openingBalance: any; closingBalance: any; lines: any[] }
     if (cached) {
       parsed = { month: cached.month, accountLabel: cached.accountLabel, openingBalance: cached.openingBalance, closingBalance: cached.closingBalance, lines: cached.parsedLines ?? [] }
-    } else if (committed) {
-      const cl = (committed.lines ?? []) as any[]
+    } else if (committedDocs.length) {
+      const allLines = committedDocs.flatMap(d => (d.lines ?? []) as any[])
+      allLines.sort((a, b) => new Date(a.date ?? 0).getTime() - new Date(b.date ?? 0).getTime())
       parsed = {
-        month: committed.month, accountLabel: committed.accountLabel,
-        openingBalance: committed.openingBalance, closingBalance: committed.closingBalance,
-        lines: cl.map(l => ({ date: l.date ? new Date(l.date).toISOString() : null, description: l.description ?? '', counterparty: l.counterparty ?? null, direction: l.direction, amount: l.amount })),
+        month: committedDocs[0].month, accountLabel: committedDocs[0].accountLabel,
+        openingBalance: committedDocs[0].openingBalance, closingBalance: committedDocs[0].closingBalance,
+        lines: allLines.map(l => ({
+          date: l.date ? new Date(l.date).toISOString() : null, description: l.description ?? '', counterparty: l.counterparty ?? null,
+          direction: l.direction, amount: l.amount, referenceNo: l.referenceNo ?? null,
+        })),
       }
-      committedTags = cl.map(l => l.categoryKey ?? null)
+      for (const l of allLines) {
+        if (!l.categoryKey) continue
+        committedTagsByKey.set(transactionKey({ date: l.date ? new Date(l.date).toISOString() : null, direction: l.direction, amount: l.amount, counterparty: l.counterparty, description: l.description, referenceNo: l.referenceNo }), l.categoryKey)
+      }
     } else {
       parsed = await parseBankStatement(dataBase64, mediaType)
     }
@@ -71,14 +82,15 @@ router.post('/resolve', requireAuth, async (req, res) => {
       openingBalance: parsed.openingBalance, closingBalance: parsed.closingBalance,
       parsedLines: parsed.lines, createdAt: new Date(),
     } }, { upsert: true })
-    // Tag each line: a reopened committed statement keeps its OWN reviewed tags; otherwise pre-apply
-    // ONLY a remembered (counterparty, direction) mapping learned from past human tagging. No AI/
-    // source-column auto-tagging — unmatched lines stay untagged for the human to tag.
+    // Tag each line: a reopened committed statement keeps its OWN reviewed tags (matched by reference
+    // number / content, not position); otherwise pre-apply ONLY a remembered (counterparty, direction)
+    // mapping learned from past human tagging. No AI/source-column auto-tagging — unmatched lines stay
+    // untagged for the human to tag.
     const maps = await CounterpartyMapping.find({ orgId }).lean() as any[]
     const byKey = new Map(maps.map(m => [`${m.counterpartyKey}|${m.direction}`, m]))
     const lines = (parsed.lines as any[]).map((l: any, index: number) => {
-      const categoryKey = committedTags
-        ? (committedTags[index] ?? null)
+      const categoryKey = committedTagsByKey.size
+        ? (committedTagsByKey.get(transactionKey(l)) ?? null)
         : (byKey.get(`${cpKey(l.counterparty)}|${l.direction}`)?.categoryKey ?? null)
       const categoryLabel = categoryKey ? (labelByKey.get(categoryKey) ?? null) : null
       return { index, ...l, categoryKey, categoryLabel }
@@ -103,13 +115,16 @@ function classifyParseError(err: unknown): string {
 }
 
 // Phase 2: commit reviewed rows. Amounts/dates come from the CACHE (not body) → tamper-proof.
+// No "month" is taken from the client: each line is filed under the calendar month its OWN date
+// falls in, not whatever the operator typed at upload — a file with stray rows outside its nominal
+// period (a misfiled statement, a bank export quirk) used to silently dump those rows into whichever
+// month the operator picked. One upload can therefore create/update several BankStatement docs.
 router.post('/commit', requireAuth, async (req, res) => {
   if (!hasMoneyAccess(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
   const fileHash = String(req.body?.fileHash ?? '')
-  const month = /^\d{4}-\d{2}$/.test(String(req.body?.month)) ? String(req.body.month) : ''
   const accountLabel = String(req.body?.accountLabel ?? '').trim().slice(0, 120)
-  if (!fileHash || !month || !accountLabel) return res.status(400).json({ error: 'bad_request' })
+  if (!fileHash || !accountLabel) return res.status(400).json({ error: 'bad_request' })
   try {
     const cached = await BankStatementParseCache.findOne({ orgId, fileHash }).lean() as any
     if (!cached) return res.status(409).json({ error: 'parse_expired' })
@@ -131,34 +146,83 @@ router.post('/commit', requireAuth, async (req, res) => {
     for (const t of (Array.isArray(req.body?.lines) ? req.body.lines : [])) {
       if (Number.isInteger(t?.index) && typeof t?.categoryKey === 'string') tagByIndex.set(t.index, t.categoryKey)
     }
-    // Build lines from CACHE; only the category comes from the body.
-    const lines = (cached.parsedLines as any[]).map((p, index) => {
-      const rawKey = tagByIndex.get(index) ?? null
-      const cat = rawKey ? cats.get(rawKey) : undefined
-      // An unrecognized categoryKey is treated as untagged — never stored or learned.
-      const categoryKey = cat ? rawKey : null
-      return {
-        date: p.date ? new Date(p.date) : null, description: p.description ?? '',
-        counterparty: p.counterparty ?? null, direction: p.direction, amount: p.amount,
-        categoryKey, categoryLabel: cat?.label ?? null, isTransfer: cat?.isTransfer ?? false, source: 'parsed',
-      }
-    })
-    // Server-recomputed per-category totals.
-    const totalsByCategory: any = { in: {}, out: {} }
-    for (const l of lines) {
-      if (!l.categoryKey) continue
-      const side = totalsByCategory[l.direction]
-      side[l.categoryKey] = Math.round(((side[l.categoryKey] ?? 0) + l.amount) * 100) / 100
-    }
-    const opening = Number(cached.openingBalance) || 0, closing = Number(cached.closingBalance) || 0
-    const stmt = await BankStatement.findOneAndUpdate(
-      { orgId, month, accountLabel: canonicalLabel },
-      { $set: { openingBalance: opening, closingBalance: closing, status: 'committed',
-        fileUrl: cached.fileUrl ?? null, fileHash, lines, totalsByCategory, uploadedBy: res.locals.uid, isTest } },
-      { upsert: true, new: true },
+    const parsedLines = cached.parsedLines as any[]
+
+    // Group every parsed row by the calendar month its OWN date falls in. A row with no date at all
+    // (rare — a parse miss) falls back to the file's overall detected month; if that's unknown too
+    // there's nowhere safe to file it, so the whole commit is rejected rather than guessing.
+    const monthOf = (p: any): string | null => (p.date ? String(p.date).slice(0, 7) : (cached.month ?? null))
+    const undatedWithNoFallback = parsedLines.some(p => !monthOf(p))
+    if (undatedWithNoFallback) return res.status(400).json({ error: 'undated_rows' })
+
+    // Per-month opening/closing, derived from each row's own running balance rather than assuming
+    // the whole file's parsed opening/closing belongs to one arbitrary month.
+    const monthlyBalances = deriveMonthlyBalances(
+      parsedLines.map(p => ({ date: p.date, direction: p.direction, amount: p.amount, balanceAfter: p.balanceAfter ?? null })),
+      cached.openingBalance ?? null, cached.closingBalance ?? null,
     )
-    // Learn mappings from the confirmed tags.
-    for (const l of lines) {
+
+    const byMonth = new Map<string, any[]>()
+    for (let index = 0; index < parsedLines.length; index++) {
+      const p = parsedLines[index]
+      const month = monthOf(p)!
+      if (!byMonth.has(month)) byMonth.set(month, [])
+      byMonth.get(month)!.push({ p, index })
+    }
+
+    // Existing docs for this account across every month this file touches — used to inherit a tag
+    // for a row that has neither a body-provided tag nor a learned counterparty mapping, matched by
+    // reference number (or content) rather than position, so a re-upload (even a non-identical file
+    // covering the same transactions) doesn't silently lose tagging a human already did.
+    const existingDocs = await BankStatement.find({ orgId, accountLabel: canonicalLabel, month: { $in: [...byMonth.keys()] } })
+      .select('month lines').lean() as any[]
+    const inheritedTagByKey = new Map<string, string>()
+    for (const doc of existingDocs) {
+      for (const l of (doc.lines ?? [])) {
+        if (!l.categoryKey) continue
+        inheritedTagByKey.set(transactionKey({ date: l.date ? new Date(l.date).toISOString() : null, direction: l.direction, amount: l.amount, counterparty: l.counterparty, description: l.description, referenceNo: l.referenceNo }), l.categoryKey)
+      }
+    }
+
+    const results: { id: string; month: string; lineCount: number }[] = []
+    const allLinesForLearning: any[] = []
+    for (const [month, entries] of byMonth) {
+      const lines = entries.map(({ p, index }) => {
+        // '' means "no tag chosen" on the wire (same as absent) — treat it as falsy, not as an
+        // explicit empty tag, or it would always win over ?? and silently defeat inheritance below.
+        const bodyKey = tagByIndex.get(index) || null
+        const inheritedKey = !bodyKey ? (inheritedTagByKey.get(transactionKey({ date: p.date, direction: p.direction, amount: p.amount, counterparty: p.counterparty, description: p.description, referenceNo: p.referenceNo ?? null })) ?? null) : null
+        const rawKey = bodyKey ?? inheritedKey
+        const cat = rawKey ? cats.get(rawKey) : undefined
+        // An unrecognized categoryKey is treated as untagged — never stored or learned.
+        const categoryKey = cat ? rawKey : null
+        return {
+          date: p.date ? new Date(p.date) : null, description: p.description ?? '',
+          counterparty: p.counterparty ?? null, direction: p.direction, amount: p.amount,
+          categoryKey, categoryLabel: cat?.label ?? null, isTransfer: cat?.isTransfer ?? false, source: 'parsed',
+          referenceNo: p.referenceNo ?? null,
+        }
+      })
+      const totalsByCategory: any = { in: {}, out: {} }
+      for (const l of lines) {
+        if (!l.categoryKey) continue
+        const side = totalsByCategory[l.direction]
+        side[l.categoryKey] = Math.round(((side[l.categoryKey] ?? 0) + l.amount) * 100) / 100
+      }
+      const bal = monthlyBalances.get(month)
+      const opening = Number(bal?.opening) || 0, closing = Number(bal?.closing) || 0
+      const stmt = await BankStatement.findOneAndUpdate(
+        { orgId, month, accountLabel: canonicalLabel },
+        { $set: { openingBalance: opening, closingBalance: closing, status: 'committed',
+          fileUrl: cached.fileUrl ?? null, fileHash, lines, totalsByCategory, uploadedBy: res.locals.uid, isTest } },
+        { upsert: true, new: true },
+      )
+      results.push({ id: String(stmt._id), month, lineCount: lines.length })
+      allLinesForLearning.push(...lines)
+    }
+
+    // Learn mappings from the confirmed tags, across every month this commit touched.
+    for (const l of allLinesForLearning) {
       if (!l.categoryKey || !l.counterparty) continue
       await CounterpartyMapping.updateOne(
         { orgId, counterpartyKey: cpKey(l.counterparty), direction: l.direction },
@@ -167,7 +231,8 @@ router.post('/commit', requireAuth, async (req, res) => {
       )
     }
     await BankStatementParseCache.deleteOne({ orgId, fileHash })
-    res.json({ ok: true, id: stmt._id })
+    results.sort((a, b) => a.month.localeCompare(b.month))
+    res.json({ ok: true, statements: results })
   } catch (err) {
     console.error('[bank-statement commit]', err)
     res.status(400).json({ error: 'statement_commit_failed' })

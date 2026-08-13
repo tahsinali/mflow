@@ -15,6 +15,7 @@ import { connectDB } from './db'
 import Organization from './models/Organization'
 import { as, makeOrg } from './test/http'
 import { normalizeParsedStatement, parseBankStatement } from './services/bankStatementParse'
+import { transactionKey, deriveMonthlyBalances } from './services/bankStatementSplit'
 import BankStatement from './models/BankStatement'
 import CounterpartyMapping from './models/CounterpartyMapping'
 import BankStatementParseCache from './models/BankStatementParseCache'
@@ -544,4 +545,144 @@ test('admin persists + dedupes bankAccounts; accountant blocked', async () => {
   // Accountant may not edit org settings.
   const denied = await acc().patch('/api/admin/scheduling-config').send({ bankAccounts: [] })
   expect(denied.status).toBe(403)
+})
+
+test('deriveMonthlyBalances computes per-month opening/closing from the balanceAfter chain', () => {
+  const lines = [
+    { date: '2026-07-30', direction: 'in' as const, amount: 100, balanceAfter: 1100 },   // July: opening = 1100 - 100 = 1000
+    { date: '2026-08-02', direction: 'out' as const, amount: 50, balanceAfter: 1050 },   // Aug opening inherits July's last balanceAfter (1100)
+    { date: '2026-08-05', direction: 'in' as const, amount: 200, balanceAfter: 1250 },   // Aug closing = its own last balanceAfter
+  ]
+  const result = deriveMonthlyBalances(lines, null, null)
+  expect(result.get('2026-07')).toEqual({ opening: 1000, closing: 1100 })
+  expect(result.get('2026-08')).toEqual({ opening: 1100, closing: 1250 })
+})
+
+test('deriveMonthlyBalances falls back to the file-level balances when no row has a running balance', () => {
+  const lines = [
+    { date: '2026-07-05', direction: 'in' as const, amount: 100, balanceAfter: null },
+    { date: '2026-07-07', direction: 'out' as const, amount: 50, balanceAfter: null },
+  ]
+  const result = deriveMonthlyBalances(lines, 1000, 1050)
+  expect(result.get('2026-07')).toEqual({ opening: 1000, closing: 1050 })
+})
+
+test('transactionKey prefers referenceNo over content, so counterparty-text drift does not break matching', () => {
+  const withRef = { date: '2026-07-05', direction: 'in', amount: 100, counterparty: 'Acme', referenceNo: 'UTR123' }
+  const differentTextSameRef = { date: '2026-07-05', direction: 'in', amount: 100, counterparty: 'Acme Corp Pvt Ltd', referenceNo: 'utr123' }
+  const noRef = { date: '2026-07-05', direction: 'in', amount: 100, counterparty: 'Acme', referenceNo: null }
+  expect(transactionKey(withRef)).toBe(transactionKey(differentTextSameRef)) // same ref (case-insensitive) → same key despite different counterparty text
+  expect(transactionKey(withRef)).not.toBe(transactionKey(noRef))            // no ref → falls back to content key, which differs
+})
+
+test('commit splits one file across the months each line\'s own date falls in, with per-month balances', async () => {
+  await Organization.updateOne({ slug: orgId }, {
+    $set: {
+      'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
+      'settings.expenseCategories': [{ key: 'rent', label: 'Rent', active: true, isTransfer: false }],
+      'settings.bankAccounts': [{ label: 'HDFC', active: true }],
+    },
+  })
+  ;(parseBankStatement as any).mockResolvedValueOnce({
+    month: '2026-08', accountLabel: 'HDFC', openingBalance: null, closingBalance: null,
+    lines: [
+      { date: '2026-07-30', description: 'stray row', counterparty: 'Old Vendor', direction: 'out', amount: 100, balanceAfter: 900, referenceNo: 'R1' },
+      { date: '2026-08-01', description: 'salary', counterparty: 'Employer', direction: 'in', amount: 500, balanceAfter: 1400, referenceNo: 'R2' },
+      { date: '2026-08-03', description: 'rent', counterparty: 'Landlord', direction: 'out', amount: 200, balanceAfter: 1200, referenceNo: 'R3' },
+    ],
+  })
+  const SPLIT_CSV = Buffer.from('split-test-1').toString('base64')
+  const r = await acc().post('/api/bank-statements/resolve').send({ dataBase64: SPLIT_CSV, mediaType: 'text/csv' })
+  expect(r.status).toBe(200)
+
+  // No "month" in the request at all — the server derives it per line.
+  const c = await acc().post('/api/bank-statements/commit').send({
+    fileHash: r.body.fileHash, accountLabel: 'HDFC',
+    lines: r.body.lines.map((l: any) => ({ index: l.index, categoryKey: '' })),
+  })
+  expect(c.status).toBe(200)
+  expect(c.body.statements.map((s: any) => s.month)).toEqual(['2026-07', '2026-08'])
+  expect(c.body.statements.map((s: any) => s.lineCount)).toEqual([1, 2])
+
+  const july = await BankStatement.findOne({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any
+  expect(july.lines).toHaveLength(1)
+  expect(july.openingBalance).toBe(1000) // derived: 900 balanceAfter + 100 (this row was a debit)
+  expect(july.closingBalance).toBe(900)
+
+  const august = await BankStatement.findOne({ orgId, month: '2026-08', accountLabel: 'HDFC' }).lean() as any
+  expect(august.lines).toHaveLength(2)
+  expect(august.openingBalance).toBe(900)   // inherited from July's last running balance
+  expect(august.closingBalance).toBe(1200)  // August's own last row's running balance
+})
+
+test('commit inherits a tag by referenceNo from an existing statement when a re-upload has a different file hash', async () => {
+  await Organization.updateOne({ slug: orgId }, {
+    $set: {
+      'settings.expenseCategories': [{ key: 'rent', label: 'Rent', active: true, isTransfer: false }],
+      'settings.bankAccounts': [{ label: 'HDFC', active: true }],
+    },
+  })
+  ;(parseBankStatement as any).mockResolvedValueOnce({
+    month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 800,
+    lines: [{ date: '2026-07-07', description: 'RENT', counterparty: 'Landlord', direction: 'out', amount: 200, balanceAfter: 800, referenceNo: 'REF-99' }],
+  })
+  const FIRST_CSV = Buffer.from('first-upload').toString('base64')
+  const r1 = await acc().post('/api/bank-statements/resolve').send({ dataBase64: FIRST_CSV, mediaType: 'text/csv' })
+  await acc().post('/api/bank-statements/commit').send({
+    fileHash: r1.body.fileHash, accountLabel: 'HDFC', lines: [{ index: 0, categoryKey: 'rent' }],
+  })
+  expect((await BankStatement.findOne({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any).lines[0].categoryKey).toBe('rent')
+
+  // A DIFFERENT file (different hash — e.g. a re-export) carrying the SAME reference number but
+  // slightly different counterparty text, as a fresh AI transcription might produce.
+  ;(parseBankStatement as any).mockResolvedValueOnce({
+    month: '2026-07', accountLabel: 'HDFC', openingBalance: 1000, closingBalance: 800,
+    lines: [{ date: '2026-07-07', description: 'RENT', counterparty: 'Landlord Pvt Ltd', direction: 'out', amount: 200, balanceAfter: 800, referenceNo: 'REF-99' }],
+  })
+  const SECOND_CSV = Buffer.from('second-upload-different-bytes').toString('base64')
+  const r2 = await acc().post('/api/bank-statements/resolve').send({ dataBase64: SECOND_CSV, mediaType: 'text/csv' })
+  expect(r2.body.fileHash).not.toBe(r1.body.fileHash)
+  // Committed WITHOUT re-tagging — must inherit the rent tag via referenceNo, not lose it.
+  const c2 = await acc().post('/api/bank-statements/commit').send({
+    fileHash: r2.body.fileHash, accountLabel: 'HDFC', lines: [{ index: 0, categoryKey: '' }],
+  })
+  expect(c2.status).toBe(200)
+  const secondDoc = await BankStatement.findOne({ orgId, month: '2026-07', accountLabel: 'HDFC' }).lean() as any
+  expect(secondDoc.lines[0].categoryKey).toBe('rent')
+})
+
+test('resolve reopening a file whose lines were split across multiple committed months preserves every tag', async () => {
+  await Organization.updateOne({ slug: orgId }, {
+    $set: {
+      'settings.incomeCategories': [{ key: 'client_receipts', label: 'Client receipts', active: true, isTransfer: false }],
+      'settings.expenseCategories': [{ key: 'rent', label: 'Rent', active: true, isTransfer: false }],
+      'settings.bankAccounts': [{ label: 'HDFC', active: true }],
+    },
+  })
+  ;(parseBankStatement as any).mockResolvedValueOnce({
+    month: '2026-08', accountLabel: 'HDFC', openingBalance: null, closingBalance: null,
+    lines: [
+      { date: '2026-07-30', description: 'old', counterparty: 'Old Vendor', direction: 'out', amount: 100, balanceAfter: 900, referenceNo: 'X1' },
+      { date: '2026-08-01', description: 'salary', counterparty: 'Employer', direction: 'in', amount: 500, balanceAfter: 1400, referenceNo: 'X2' },
+    ],
+  })
+  const SPLIT_CSV2 = Buffer.from('split-test-2').toString('base64')
+  const r1 = await acc().post('/api/bank-statements/resolve').send({ dataBase64: SPLIT_CSV2, mediaType: 'text/csv' })
+  await acc().post('/api/bank-statements/commit').send({
+    fileHash: r1.body.fileHash, accountLabel: 'HDFC',
+    lines: [{ index: 0, categoryKey: 'rent' }, { index: 1, categoryKey: 'client_receipts' }],
+  })
+  expect(await BankStatement.countDocuments({ orgId, fileHash: r1.body.fileHash })).toBe(2)
+
+  // Re-resolve the identical bytes — must find BOTH split docs and preserve both tags, no re-parse.
+  ;(parseBankStatement as any).mockClear?.()
+  const r2 = await acc().post('/api/bank-statements/resolve').send({ dataBase64: SPLIT_CSV2, mediaType: 'text/csv' })
+  expect(r2.status).toBe(200)
+  expect(r2.body.cached).toBe(true)
+  expect((parseBankStatement as any).mock.calls).toHaveLength(0)
+  expect(r2.body.lines).toHaveLength(2)
+  const old = r2.body.lines.find((l: any) => l.counterparty === 'Old Vendor')
+  const emp = r2.body.lines.find((l: any) => l.counterparty === 'Employer')
+  expect(old.categoryKey).toBe('rent')
+  expect(emp.categoryKey).toBe('client_receipts')
 })

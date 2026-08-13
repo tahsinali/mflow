@@ -4,6 +4,10 @@ const ParsedLineSchema = new Schema({
   date: { type: String, default: null }, description: { type: String, default: '' },
   counterparty: { type: String, default: null }, direction: String, amount: Number,
   suggestedCategory: { type: String, default: null },
+  referenceNo: { type: String, default: null },
+  // The source's own running/ledger balance for this row, when present — used to derive per-month
+  // opening/closing balances deterministically when a file's lines split across several months.
+  balanceAfter: { type: Number, default: null },
 }, { _id: false })
 
 // Short-lived tamper-proof home for a parsed statement between /resolve and /commit. Commit reads

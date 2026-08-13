@@ -17,6 +17,14 @@ export interface ParsedStatementLine {
   // when the source had no category column. Used to surface "unrecognized category" labels — the
   // ones the user tagged locally that don't yet exist in the MFlow chart.
   sourceCategory: string | null
+  // The source's own Chq/Ref No, UTR, or transaction ID for this row, if it has one. A far more
+  // reliable identity for "is this the same transaction I saw before" than counterparty text, which
+  // the AI can transcribe slightly differently across separate parses of the same underlying data.
+  referenceNo: string | null
+  // The running/ledger balance the source printed for THIS row (after the transaction posted), if it
+  // has such a column. Lets commit-time code derive per-month opening/closing balances deterministically
+  // instead of trusting the AI to do running arithmetic over dozens of rows.
+  balanceAfter: number | null
 }
 export interface ParsedStatement {
   month: string | null; accountLabel: string | null
@@ -39,6 +47,8 @@ const dir = (v: any): 'in' | 'out' | null => {
   if (s === 'out' || s === 'debit' || s === 'dr') return 'out'
   return null
 }
+
+const r2 = (n: number) => Math.round(n * 100) / 100
 
 // Pure: shape + clean whatever Claude returned. Extracted so it's testable without a network call.
 // When a chart is provided, categoryKey is validated against it AND against the row's direction
@@ -63,28 +73,44 @@ export function normalizeParsedStatement(raw: any, chart?: CategoryChart): Parse
         amount: Math.abs(Math.round(amount * 100) / 100),
         categoryKey,
         sourceCategory: str(l?.sourceCategory),
+        referenceNo: str(l?.referenceNo),
+        balanceAfter: num(l?.balanceAfter),
       }
     })
     .filter((l: ParsedStatementLine | null): l is ParsedStatementLine => l !== null)
-  return { month, accountLabel: str(raw?.accountLabel), openingBalance: num(raw?.openingBalance), closingBalance: num(raw?.closingBalance), lines }
+
+  // Derive the file-level opening/closing balance from the per-row running balance when Claude
+  // didn't find an explicit opening/closing line to transcribe — computed deterministically here
+  // rather than trusting the AI's own arithmetic over a long list of rows.
+  let openingBalance = num(raw?.openingBalance)
+  let closingBalance = num(raw?.closingBalance)
+  const withBalance = lines.filter(l => l.balanceAfter !== null)
+  if (openingBalance === null && withBalance.length) {
+    const first = withBalance[0]
+    openingBalance = r2(first.balanceAfter! - (first.direction === 'in' ? first.amount : -first.amount))
+  }
+  if (closingBalance === null && withBalance.length) {
+    closingBalance = withBalance[withBalance.length - 1].balanceAfter
+  }
+
+  return { month, accountLabel: str(raw?.accountLabel), openingBalance, closingBalance, lines }
 }
 
 const BASE_INSTRUCTION = `Extract this bank statement. Return ONLY a JSON object, no prose:
 {"month": "YYYY-MM"|null,               // the statement period
  "accountLabel": string|null,           // bank + account type if shown, e.g. "HDFC Current"
- "openingBalance": number|null,
- "closingBalance": number|null,
+ "openingBalance": number|null,         // ONLY if the statement literally prints an opening/brought-forward balance line — null otherwise, do not compute it
+ "closingBalance": number|null,         // ONLY if the statement literally prints a closing/carried-forward balance line — null otherwise, do not compute it
  "lines": [{"date": "YYYY-MM-DD"|null,
             "description": string,        // raw narration
             "counterparty": string|null,  // normalized payer/payee name, e.g. "ACME FOODS", "Landlord"
             "direction": "in"|"out",       // credit=in, debit=out
             "amount": number,              // positive rupees
+            "referenceNo": string|null,    // the source's own Chq/Ref No, UTR, or transaction ID for this row, if it has one
+            "balanceAfter": number|null,   // the running/ledger balance the source printed for this row (after this transaction), if it has such a column
             "sourceCategory": string|null, // the value from the source's OWN category/tag column for this row, or null if the source has no such column
             "categoryKey": string|null}]}  // see category instructions below
-Amounts are positive. Ignore running-balance columns for the amount. If a field is absent, use null.
-For "openingBalance": if the statement doesn't print an explicit opening/brought-forward balance line,
-derive it from the first transaction row's running balance minus (or plus, if it's a debit) that row's
-amount. Only use null if there is no running-balance column at all to derive it from.`
+Amounts are positive. "amount" is always the transaction amount, never the running balance. If a field is absent, use null — never invent or compute a value yourself, including for openingBalance/closingBalance (that's derived downstream from balanceAfter).`
 
 // Append the category chart so Claude can assign a real key. It's told to (a) honor a category
 // column when the source has one, mapping it to the closest chart key, and (b) otherwise infer
