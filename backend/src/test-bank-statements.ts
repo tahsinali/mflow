@@ -78,6 +78,12 @@ test('normalizeParsedStatement shapes and cleans raw Claude output', () => {
   expect(out.lines[2].amount).toBe(22000)    // abs
 })
 
+test('normalizeParsedStatement keeps a genuine null openingBalance as null, not 0', () => {
+  const out = normalizeParsedStatement({ month: '2026-07', openingBalance: null, closingBalance: 466000, lines: [] })
+  expect(out.openingBalance).toBeNull()
+  expect(out.closingBalance).toBe(466000)
+})
+
 test('normalizeParsedStatement validates categoryKey against the chart + direction', () => {
   const chart = {
     income: [{ key: 'client_receipts', label: 'Client receipts' }],

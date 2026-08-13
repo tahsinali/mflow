@@ -25,7 +25,13 @@ export interface ParsedStatement {
 }
 
 const str = (v: any): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
-const num = (v: any): number | null => { const n = Number(v); return Number.isFinite(n) ? n : null }
+// Number(null) is 0 (finite) — guard explicitly so a genuine null from Claude doesn't get
+// coerced into a false "opening balance of zero".
+const num = (v: any): number | null => {
+  if (v === null || v === undefined) return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
 // Map a raw direction/credit-debit token to our 'in'|'out'. Credit = money in.
 const dir = (v: any): 'in' | 'out' | null => {
   const s = String(v ?? '').toLowerCase()
@@ -75,7 +81,10 @@ const BASE_INSTRUCTION = `Extract this bank statement. Return ONLY a JSON object
             "amount": number,              // positive rupees
             "sourceCategory": string|null, // the value from the source's OWN category/tag column for this row, or null if the source has no such column
             "categoryKey": string|null}]}  // see category instructions below
-Amounts are positive. Ignore running-balance columns for the amount. If a field is absent, use null.`
+Amounts are positive. Ignore running-balance columns for the amount. If a field is absent, use null.
+For "openingBalance": if the statement doesn't print an explicit opening/brought-forward balance line,
+derive it from the first transaction row's running balance minus (or plus, if it's a debit) that row's
+amount. Only use null if there is no running-balance column at all to derive it from.`
 
 // Append the category chart so Claude can assign a real key. It's told to (a) honor a category
 // column when the source has one, mapping it to the closest chart key, and (b) otherwise infer
