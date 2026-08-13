@@ -6,9 +6,12 @@ import Challan from './models/Challan'
 import PackTally from './models/PackTally'
 import Task from './models/Task'
 import { buildDemandFacts, factSignature } from './services/demandDashboard'
+import { resolveRange } from './routes/demand'
+import { startOfTodayIST, startOfMonthIST } from './services/poExpiry'
 
 const ORG = 'demand-dash-test'
 const NOW = new Date('2026-08-11T12:00:00Z')
+const DAY = 864e5
 
 async function wipe() {
   await Promise.all([
@@ -55,7 +58,7 @@ test('buildDemandFacts: short-close with cancelled makeup children (PO-136039 sh
   })
   await dispatched(root._id, 100)
 
-  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })
   const f = facts.find(x => x.poNumbers.includes('PO-136039'))!
   expect(f.status).toBe('expired')
   expect(f.closeReason).toBe('expired')
@@ -98,7 +101,7 @@ test('buildDemandFacts: multi-line with whole-SKU cancellations (PO-134688 shape
       { jobId: delivered2._id, clientSku: 'MP2', dispatchedUnits: 110, unitSellPrice: 50, gstRate: 5 },
     ] })
 
-  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })
   const f = facts.find(x => x.poNumbers.includes('PO-134688'))!
   const bySku = Object.fromEntries(f.lines.map(l => [l.sku, l]))
   // Cancelled lines flagged, live lines not.
@@ -125,7 +128,7 @@ test('buildDemandFacts: delivered rolls a made-up line across its makeup subtree
   await dispatched(root._id, 100)     // 100 on the original job
   await dispatched(child._id, 200)    // 200 on the makeup child
 
-  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })
   const f = facts.find(x => x.poNumbers.includes('PO-ROLL'))!
   expect(f.lines[0].deliveredUnits).toBe(300)   // 100 + 200 rolled onto the line
   expect(f.deliveredPct).toBe(100)
@@ -149,7 +152,7 @@ test('buildDemandFacts: packing funnel (coded/packed) rolls the makeup subtree, 
   await tally(root._id, 'packer_box_and_carton', 300)
   await dispatched(root._id, 120)
 
-  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })
   const f = facts.find(x => x.poNumbers.includes('PO-PACK'))!
   expect(f.codedUnits).toBe(450)      // 400 + 50 across the subtree
   expect(f.packedUnits).toBe(300)
@@ -174,7 +177,7 @@ test('completionPct: clamps over-count to target and backfills an under-recorded
   await tally(root._id, 'packer_box_and_carton', 820)
   await dispatched(root._id, 120)
 
-  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })
   const f = facts.find(x => x.poNumbers.includes('PO-CLAMP'))!
   // packed clamps 820→800; coded backfills 300→800 (can't pack what wasn't coded); dispatched 120.
   // (800 + 800 + 120) / (800 × 3) = 1720/2400 = 72% (round(71.6)).
@@ -199,7 +202,7 @@ test('buildDemandFacts: QC status — held (qc_hold) outranks pending (open gate
     createdJobIds: [held._id, pending._id, clean._id],
   })
 
-  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })
   const f = facts.find(x => x.poNumbers.includes('PO-QC'))!
   const bySku = Object.fromEntries(f.lines.map(l => [l.sku, l]))
   expect(bySku['Held 1kg'].qcStatus).toBe('held')
@@ -209,21 +212,27 @@ test('buildDemandFacts: QC status — held (qc_hold) outranks pending (open gate
   expect(f.qcPendingLines).toBe(1)
 })
 
-test('buildDemandFacts: closed orders honour the age window; open orders always show', async () => {
+test('buildDemandFacts: closed orders honour the dispatch-target window; open orders always show', async () => {
   await connectDB(); await wipe()
-  // An OLD closed order (target 100 days before NOW) and a live open one.
+  // Two closed orders — one targeted inside a recent window, one 100 days before NOW — plus a live open
+  // one whose target is old (to prove open ignores the window).
   await PoDraft.create({ orgId: ORG, poNumber: 'PO-OLD', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed',
     status: 'expired', dispatchTargetDate: new Date(NOW.getTime() - 100 * 864e5), lines: [], createdJobIds: [] })
+  await PoDraft.create({ orgId: ORG, poNumber: 'PO-RECENT', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed',
+    status: 'completed', dispatchTargetDate: new Date(NOW.getTime() - 3 * 864e5), lines: [], createdJobIds: [] })
   await PoDraft.create({ orgId: ORG, poNumber: 'PO-LIVE', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed',
     status: 'created', dispatchTargetDate: new Date(NOW.getTime() - 100 * 864e5), lines: [], createdJobIds: [] })
 
-  // 90-day window drops the old closed order but keeps the open one (open is always shown).
-  const within90 = (await buildDemandFacts(ORG, NOW, { closedWithinDays: 90 })).facts.map(f => f.poNumbers[0])
-  expect(within90).toContain('PO-LIVE')
-  expect(within90).not.toContain('PO-OLD')
-  // No bound → both present.
-  const all = (await buildDemandFacts(ORG, NOW, { closedWithinDays: null })).facts.map(f => f.poNumbers[0])
-  expect(all).toEqual(expect.arrayContaining(['PO-OLD', 'PO-LIVE']))
+  // A [NOW-7d, NOW+1d) window keeps the recent closed order + the open one, drops the 100-day-old closed.
+  const from = new Date(NOW.getTime() - 7 * 864e5)
+  const to = new Date(NOW.getTime() + 864e5)
+  const windowed = (await buildDemandFacts(ORG, NOW, { closedFrom: from, closedTo: to })).facts.map(f => f.poNumbers[0])
+  expect(windowed).toContain('PO-LIVE')
+  expect(windowed).toContain('PO-RECENT')
+  expect(windowed).not.toContain('PO-OLD')
+  // No bound → all three present.
+  const all = (await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })).facts.map(f => f.poNumbers[0])
+  expect(all).toEqual(expect.arrayContaining(['PO-OLD', 'PO-RECENT', 'PO-LIVE']))
 })
 
 test('factSignature: stable to labels, sensitive to delivered / status / due-date changes', async () => {
@@ -244,4 +253,34 @@ test('factSignature: stable to labels, sensitive to delivered / status / due-dat
   expect(factSignature({ ...base, completionPct: 70 })).not.toBe(sig)
   expect(factSignature({ ...base, qcHeldLines: 1 })).not.toBe(sig)
   expect(factSignature({ ...base, dueStatus: 'past' })).not.toBe(sig)
+})
+
+test('resolveRange: presets map to IST dispatch-target windows; custom is inclusive; bad input falls back', () => {
+  const sot = startOfTodayIST(NOW)   // 00:00 IST of NOW's IST day
+
+  const today = resolveRange('today', null, null, NOW)
+  expect(today.range).toBe('today')
+  expect(today.from.getTime()).toBe(sot.getTime())
+  expect(today.to.getTime()).toBe(sot.getTime() + DAY)
+
+  const yest = resolveRange('yesterday', null, null, NOW)
+  expect(yest.from.getTime()).toBe(sot.getTime() - DAY)
+  expect(yest.to.getTime()).toBe(sot.getTime())
+
+  const last7 = resolveRange('last7', null, null, NOW)
+  expect(last7.from.getTime()).toBe(sot.getTime() - 6 * DAY)  // 7 inclusive IST days ending today
+  expect(last7.to.getTime()).toBe(sot.getTime() + DAY)
+
+  const mtd = resolveRange('mtd', null, null, NOW)
+  expect(mtd.from.getTime()).toBe(startOfMonthIST(NOW).getTime())
+  expect(mtd.to.getTime()).toBe(sot.getTime() + DAY)
+
+  // custom is inclusive of both endpoints: Aug 1..Aug 5 = 5 IST days.
+  const custom = resolveRange('custom', '2026-08-01', '2026-08-05', NOW)
+  expect(custom.range).toBe('custom')
+  expect(custom.to.getTime() - custom.from.getTime()).toBe(5 * DAY)
+
+  // malformed custom / unknown preset → default (last7)
+  expect(resolveRange('custom', 'garbage', null, NOW).range).toBe('last7')
+  expect(resolveRange('whatever', null, null, NOW).range).toBe('last7')
 })

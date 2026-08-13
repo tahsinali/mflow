@@ -27,8 +27,9 @@ interface Row {
   lines: Line[]; makeupChildren: MakeupChild[]
   summary: string | null; summaryStale: boolean
 }
-interface Scope { total: number; open: number; closed: number; closedWithinDays: number | null }
-const WINDOW_LABELS: Record<string, string> = { '7': '7 days', '30': '30 days', '90': '90 days', '365': '1 year', all: 'all time' }
+type RangeKey = 'today' | 'yesterday' | 'last7' | 'mtd' | 'custom'
+interface Scope { total: number; open: number; closed: number; range: RangeKey; from: string; to: string }
+const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', yesterday: 'Yesterday', last7: 'Last 7 days', mtd: 'Month to date', custom: 'Custom' }
 
 const fmtDate = (s: string | null) => (s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—')
 const kg = (n: number) => `${n.toLocaleString('en-IN')} kg`
@@ -69,8 +70,12 @@ export default function DemandDashboardPage() {
   const [busy, setBusy] = useState<Set<string>>(new Set())     // ids whose summary is generating
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [clientFilter, setClientFilter] = useStickyState('demand.dashboard.client')
-  const [days, setDays] = useStickyState('demand.dashboard.days', '90')
+  const [range, setRange] = useStickyState('demand.dashboard.range', 'last7')
+  const [customFrom, setCustomFrom] = useStickyState('demand.dashboard.from', '')
+  const [customTo, setCustomTo] = useStickyState('demand.dashboard.to', '')
   const [scope, setScope] = useState<Scope | null>(null)
+  // A custom range is only actionable once both ends are picked; otherwise the server falls back.
+  const customReady = range !== 'custom' || (!!customFrom && !!customTo)
   const generatedOnce = useRef(false)
 
   const markBusy = (ids: string[], on: boolean) =>
@@ -93,7 +98,9 @@ export default function DemandDashboardPage() {
   const load = async () => {
     setLoading(true); setErr(null)
     try {
-      const { rows, scope } = await apiGet<{ rows: Row[]; scope: Scope }>(`/demand/dashboard?days=${encodeURIComponent(days)}`)
+      const q = new URLSearchParams({ range })
+      if (range === 'custom' && customFrom && customTo) { q.set('from', customFrom); q.set('to', customTo) }
+      const { rows, scope } = await apiGet<{ rows: Row[]; scope: Scope }>(`/demand/dashboard?${q.toString()}`)
       setRows(rows); setScope(scope)
       // Fill in the summaries that are missing or stale (crossing a due date makes a summary stale too).
       const need = rows.filter(r => r.summary == null || r.summaryStale).map(r => r.id)
@@ -103,7 +110,8 @@ export default function DemandDashboardPage() {
       setErr('The Demand Dashboard is available to plant and ops managers only.')
     } finally { setLoading(false); setLoaded(true) }
   }
-  useEffect(() => { load() }, [days])   // eslint-disable-line react-hooks/exhaustive-deps
+  // Reload on preset change; for custom, only once both dates are set (avoids a pointless fallback fetch).
+  useEffect(() => { if (customReady) load() }, [range, customFrom, customTo])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const clients = useMemo(() => {
     const s = new Set<string>()
@@ -134,12 +142,21 @@ export default function DemandDashboardPage() {
         )}
         <span className="text-gray-300">·</span>
         <label className="flex items-center gap-1 text-xs text-gray-500">
-          Closed within
-          <select value={days} onChange={e => setDays(e.target.value)}
+          Dispatch target
+          <select value={range} onChange={e => setRange(e.target.value)}
             className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
-            {Object.entries(WINDOW_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            {(Object.keys(RANGE_LABELS) as RangeKey[]).map(k => <option key={k} value={k}>{RANGE_LABELS[k]}</option>)}
           </select>
         </label>
+        {range === 'custom' && (
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            <input type="date" value={customFrom} max={customTo || undefined} onChange={e => setCustomFrom(e.target.value)}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
+            <span className="text-gray-400">→</span>
+            <input type="date" value={customTo} min={customFrom || undefined} onChange={e => setCustomTo(e.target.value)}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
+          </label>
+        )}
         {clients.length >= 2 && (
           <label className="flex items-center gap-1 text-xs text-gray-500">
             Client
@@ -151,7 +168,11 @@ export default function DemandDashboardPage() {
           </label>
         )}
       </div>
-      <p className="text-[11px] text-gray-400 mb-3 -mt-1">Open orders (in review / in production) are always shown; delivered and short-closed orders appear when their dispatch target falls within {WINDOW_LABELS[days] ?? days}.</p>
+      <p className="text-[11px] text-gray-400 mb-3 -mt-1">
+        Open orders (in review / in production) are always shown; delivered and short-closed orders appear when their dispatch target falls within the selected window
+        {scope && scope.range !== 'custom' && <> ({fmtDate(scope.from)} – {fmtDate(scope.to)})</>}.
+        {range === 'custom' && !customReady && <span className="text-amber-500"> Pick both dates.</span>}
+      </p>
 
       {err && <p className="text-sm text-red-600 mb-2">{err}</p>}
       {loading && <p className="text-sm text-gray-500">Loading…</p>}

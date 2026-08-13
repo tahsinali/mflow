@@ -148,18 +148,23 @@ async function jobsAwaitingQc(orgId: string, jobIds: any[]): Promise<Set<string>
 }
 
 // Scope: OPEN orders (in review / in production) are always shown; CLOSED ones (delivered / short-closed)
-// only when their dispatch target falls within `closedWithinDays` of now — keeps the list from growing
-// without bound as history accumulates. Pass null to include all closed orders regardless of age.
-export interface DemandScope { closedWithinDays: number | null }
+// only when their dispatch target falls in the [closedFrom, closedTo) window — keeps the list from
+// growing without bound as history accumulates. A null bound removes that side (both null = all closed).
+export interface DemandScope { closedFrom: Date | null; closedTo: Date | null }
 const OPEN_STATUSES = ['review', 'created']
 const CLOSED_STATUSES = ['expired', 'completed']
 
 // Assemble the deterministic per-SO fulfilment facts. One row per PoDraft run. Ordered comes from the
 // run's determined production lines (which carry the target job); delivered rolls each line job's whole
 // makeup subtree so a made-up line reads by its true shipped total, not just the original job's.
-export async function buildDemandFacts(orgId: string, now: Date = new Date(), scope: DemandScope = { closedWithinDays: 90 }): Promise<{ facts: DemandFacts[]; drafts: Map<string, any> }> {
+export async function buildDemandFacts(orgId: string, now: Date = new Date(), scope: DemandScope = { closedFrom: null, closedTo: null }): Promise<{ facts: DemandFacts[]; drafts: Map<string, any> }> {
   const closedFilter: Record<string, unknown> = { status: { $in: CLOSED_STATUSES } }
-  if (scope.closedWithinDays != null) closedFilter.dispatchTargetDate = { $gte: new Date(now.getTime() - scope.closedWithinDays * 864e5) }
+  if (scope.closedFrom || scope.closedTo) {
+    const range: Record<string, Date> = {}
+    if (scope.closedFrom) range.$gte = scope.closedFrom
+    if (scope.closedTo) range.$lt = scope.closedTo
+    closedFilter.dispatchTargetDate = range
+  }
   // `as any` on the filter only: the $or of two differently-shaped status filters defeats mongoose's
   // strict FilterQuery inference, but PoDraft.find still returns hydrated docs (the .get(...) path below).
   const pos = await PoDraft.find({ orgId, $or: [{ status: { $in: OPEN_STATUSES } }, closedFilter] } as any).sort({ dispatchTargetDate: -1 })
@@ -359,7 +364,7 @@ export async function summarizeDemand(draft: any, facts: DemandFacts, now: Date 
 
 // Dashboard payload — facts + whatever summary is CACHED (no LLM calls here, so the page paints
 // instantly). Rows whose cached signature drifted are flagged stale; the client asks to (re)generate.
-export async function buildDemandDashboard(orgId: string, now: Date = new Date(), scope: DemandScope = { closedWithinDays: 90 }): Promise<DemandRow[]> {
+export async function buildDemandDashboard(orgId: string, now: Date = new Date(), scope: DemandScope = { closedFrom: null, closedTo: null }): Promise<DemandRow[]> {
   const { facts, drafts } = await buildDemandFacts(orgId, now, scope)
   return facts.map(f => {
     const cached = drafts.get(f.id)?.get('demandSummary')
@@ -377,7 +382,7 @@ export async function buildDemandDashboard(orgId: string, now: Date = new Date()
 export async function generateSummaries(orgId: string, poIds: string[], now: Date = new Date(), force = false): Promise<Record<string, string>> {
   // No scope bound here: the client passes explicit ids, so any requested SO (even an older closed one)
   // must resolve, not be filtered out by the dashboard's default window.
-  const { facts, drafts } = await buildDemandFacts(orgId, now, { closedWithinDays: null })
+  const { facts, drafts } = await buildDemandFacts(orgId, now, { closedFrom: null, closedTo: null })
   const factsById = new Map(facts.map(f => [f.id, f]))
   const targets = poIds.filter(id => factsById.has(id) && drafts.has(id))
   const out: Record<string, string> = {}
