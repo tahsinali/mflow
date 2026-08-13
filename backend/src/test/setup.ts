@@ -1,6 +1,5 @@
-import { afterAll, afterEach, beforeAll, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, inject, vi } from 'vitest'
 import mongoose from 'mongoose'
-import { MongoMemoryServer } from 'mongodb-memory-server'
 
 // L2 route-contract seam (global). `requireAuth` is attached per-route across every router, so the
 // single place to inject identity without real Firebase is `firebase-admin/auth`'s `verifyIdToken`.
@@ -24,12 +23,11 @@ vi.mock('firebase-admin/auth', () => ({
   }),
 }))
 
-let mongod: MongoMemoryServer
-
 beforeAll(async () => {
   process.env.NODE_ENV = 'test'
-  mongod = await MongoMemoryServer.create()
-  process.env.MONGODB_URI = mongod.getUri() // mongodb://127.0.0.1:.../...
+  // Point mongoose at the ONE shared mongod started in globalSetup (URI passed via provide/inject).
+  // No per-file server boot here — that per-file boot was the suite's dominant cost.
+  process.env.MONGODB_URI = inject('mongoUri') // mongodb://127.0.0.1:.../...
 })
 
 afterEach(async () => {
@@ -43,8 +41,8 @@ afterEach(async () => {
 })
 
 afterAll(async () => {
+  // Disconnect this file's mongoose client; the shared mongod is stopped once in globalSetup teardown.
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect()
   }
-  await mongod.stop()
 })
