@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import PackTally from '../models/PackTally'
+import Task from '../models/Task'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
 import { buildChildrenIndex, subtreeIds } from './productionProgressDb'
 import { skuName, soCode } from './productionProgress'
@@ -32,6 +33,10 @@ export interface DemandLine {
   fillPct: number
   jobStatus: string | null   // the line's root job status (null = no job created yet)
   cancelled: boolean          // line was cancelled/expired with nothing delivered
+  // Quality state of the line (rolled over its makeup subtree): 'held' = a job failed a quality gate
+  // and is quarantined (qc_hold, blocks dispatch); 'pending' = packed and sitting on an open QC gate
+  // awaiting sign-off; null = no quality block.
+  qcStatus: 'held' | 'pending' | null
 }
 
 export interface DemandMakeupChild {
@@ -60,6 +65,13 @@ export interface DemandFacts {
   deliveredUnits: number
   deliveredKg: number
   deliveredPct: number
+  // Packing-completion score (0-100): unit-steps done ÷ unit-steps total over the three packing stages
+  // (batch-code → pack → dispatch), across non-cancelled lines. Unlike deliveredPct (dispatch only),
+  // this credits produced-but-not-yet-shipped work. Milling/sieving are excluded — those stages are no
+  // longer attributable to a sales order.
+  completionPct: number
+  qcHeldLines: number      // # lines quarantined on a failed quality gate (dispatch-blocking)
+  qcPendingLines: number   // # lines packed and awaiting QC sign-off
   lines: DemandLine[]
   makeupChildren: DemandMakeupChild[]
 }
@@ -71,6 +83,28 @@ export interface DemandRow extends DemandFacts {
 
 const round1 = (n: number) => Math.round(n * 10) / 10
 const istDay = (d?: Date | null) => (d ? new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10) : null)
+
+// Packing-completion score over the three packing stages every SKU shares: batch-code → pack → dispatch
+// (milling/sieving excluded — no longer attributable to an SO). Each unit must clear all three, so total
+// work = orderedUnits × 3 and done work = Σ units that reached each stage. Two guards keep it honest and
+// in [0,100]: clamp each stage to the line target (over-packing / makeup rollup can't exceed 100%), and
+// backfill each stage up to its downstream stage (a unit that shipped was necessarily packed & coded, so
+// an under-recorded upstream count inherits the reliable downstream floor). Cancelled lines drop out —
+// their units are no longer "to be dispatched". Returns 0 when there is no live demand to score.
+const PACKING_STAGES = 3
+function completionScore(lines: DemandLine[]): number {
+  let done = 0, total = 0
+  for (const l of lines) {
+    if (l.cancelled || l.orderedUnits <= 0) continue
+    const t = l.orderedUnits
+    const d = Math.min(l.deliveredUnits, t)
+    const p = Math.min(Math.max(l.packedUnits, d), t)
+    const c = Math.min(Math.max(l.codedUnits, p), t)
+    done += c + p + d
+    total += t * PACKING_STAGES
+  }
+  return total > 0 ? Math.round((done / total) * 100) : 0
+}
 
 // Dispatched units per job across every DISPATCHED_STATUS challan (dispatched / reconciled / discrepancy —
 // a GRN'd shipment must still count). Keyed by the challan line's jobId; a makeup child's dispatches are
@@ -96,6 +130,21 @@ async function packTallyUnitsByJob(orgId: string, jobIds: any[], taskType: strin
   const m = new Map<string, number>()
   for (const r of rows as any[]) { const k = String(r.jobId); m.set(k, (m.get(k) ?? 0) + (Number(r.count) || 0)) }
   return m
+}
+
+// The packing-line quality gates. New jobs fold these into the terminal Pack card, but in-flight jobs
+// carry them as their own QM task; an OPEN one (ready/in_progress) means the job is packed and waiting
+// on quality sign-off before it can ship.
+const QC_GATE_TASK_TYPES = ['qm_qc_gate_2', 'qm_metal_detection']
+
+// jobIds that have an open (ready/in_progress) QC gate task — i.e. sitting in the QC queue.
+async function jobsAwaitingQc(orgId: string, jobIds: any[]): Promise<Set<string>> {
+  if (!jobIds.length) return new Set()
+  const rows = await Task.find({
+    orgId, jobId: { $in: jobIds },
+    taskType: { $in: QC_GATE_TASK_TYPES }, status: { $in: ['ready', 'in_progress'] },
+  }).select('jobId').lean()
+  return new Set(rows.map((r: any) => String(r.jobId)))
 }
 
 // Scope: OPEN orders (in review / in production) are always shown; CLOSED ones (delivered / short-closed)
@@ -129,6 +178,7 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
   const shippedByJob = await shippedUnitsByJob(orgId, jobIds)
   const codedByJob = await packTallyUnitsByJob(orgId, jobIds, 'packer_code_all_pouches')
   const packedByJob = await packTallyUnitsByJob(orgId, jobIds, 'packer_box_and_carton')
+  const awaitingQc = await jobsAwaitingQc(orgId, jobIds)
 
   const facts: DemandFacts[] = []
   const drafts = new Map<string, any>()
@@ -154,12 +204,15 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
       const packG = Number(l.packSizeGrams ?? (job as any)?.packSizeGrams ?? 0)
       const orderedUnits = Number(l.qty) || 0
       // Delivered + packing-funnel progress all roll the line job + its makeup subtree; the line's
-      // demand (target) is counted once.
-      let deliveredUnits = 0, codedUnits = 0, packedUnits = 0
+      // demand (target) is counted once. Quality state also rolls the subtree: a held/awaiting-QC child
+      // makes the whole line held/pending.
+      let deliveredUnits = 0, codedUnits = 0, packedUnits = 0, qcHold = false, qcPending = false
       if (rootId) for (const id of subtreeIds(rootId, childrenByParent)) {
         deliveredUnits += shippedByJob.get(id) ?? 0
         codedUnits += codedByJob.get(id) ?? 0
         packedUnits += packedByJob.get(id) ?? 0
+        if ((jobById.get(id) as any)?.status === 'qc_hold') qcHold = true
+        if (awaitingQc.has(id)) qcPending = true
       }
       const jobStatus = (job as any)?.status ?? null
       return {
@@ -173,6 +226,8 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
         fillPct: orderedUnits > 0 ? Math.round((deliveredUnits / orderedUnits) * 100) : 0,
         jobStatus,
         cancelled: (jobStatus === 'cancelled' || jobStatus === 'expired') && deliveredUnits === 0,
+        // Held (failed gate) outranks pending (awaiting sign-off) when both appear in the subtree.
+        qcStatus: qcHold ? 'held' as const : qcPending ? 'pending' as const : null,
       }
     })
 
@@ -212,6 +267,9 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
       dispatchTargetDate: istDay(targetDate),
       orderedUnits, orderedKg, codedUnits, packedUnits, deliveredUnits, deliveredKg,
       deliveredPct: orderedUnits > 0 ? Math.round((deliveredUnits / orderedUnits) * 100) : 0,
+      completionPct: completionScore(lines),
+      qcHeldLines: lines.filter(l => l.qcStatus === 'held').length,
+      qcPendingLines: lines.filter(l => l.qcStatus === 'pending').length,
       lines, makeupChildren,
     })
   }
@@ -223,15 +281,16 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
 export function factSignature(f: DemandFacts): string {
   const norm = {
     s: f.status, o: f.orderedUnits, d: f.deliveredUnits, p: f.deliveredPct, due: f.dueStatus,
-    c: f.codedUnits, pk: f.packedUnits,
-    l: f.lines.map(l => [l.sku, l.orderedUnits, l.codedUnits, l.packedUnits, l.deliveredUnits, l.jobStatus]),
+    c: f.codedUnits, pk: f.packedUnits, comp: f.completionPct, qh: f.qcHeldLines, qp: f.qcPendingLines,
+    l: f.lines.map(l => [l.sku, l.orderedUnits, l.codedUnits, l.packedUnits, l.deliveredUnits, l.jobStatus, l.qcStatus]),
     m: f.makeupChildren.map(c => [c.shortId, c.targetUnits, c.status]),
   }
   return crypto.createHash('sha1').update(JSON.stringify(norm)).digest('hex')
 }
 
-// Deterministic one-liner used when the LLM is unavailable (no API key / error), so the dashboard is
-// never blank. Plain, not pretty — the LLM prose is the intended surface.
+// Deterministic bullet list used when the LLM is unavailable (no API key / error), so the dashboard is
+// never blank. Plain, not pretty — the LLM prose is the intended surface. Format matches the LLM output:
+// one bullet per line, each prefixed "- " (the frontend splits on newlines and renders a list).
 function templateFallback(f: DemandFacts): string {
   const po = f.poNumbers[0] ?? 'PO'
   const cancelledLines = f.lines.filter(l => l.cancelled).length
@@ -239,27 +298,34 @@ function templateFallback(f: DemandFacts): string {
   // Verb matches state: a closed order "delivered"; an open one (deadline not yet past) "shipped so far".
   const openInProgress = !f.closed && (f.dueStatus === 'future' || f.dueStatus === 'today')
   const verb = openInProgress ? 'shipped so far' : 'delivered'
-  const bits = [`${po} — ordered ${f.orderedUnits} u (${f.orderedKg} kg); ${verb} ${f.deliveredUnits} u (${f.deliveredKg} kg) = ${f.deliveredPct}%.`]
+  const bullets: string[] = [`${po}: ordered ${f.orderedUnits} u (${f.orderedKg} kg); ${verb} ${f.deliveredUnits} u (${f.deliveredKg} kg) = ${f.deliveredPct}%.`]
+  if (!f.closed) bullets.push(`Packing ${f.completionPct}% complete (batch-code → pack → dispatch).`)
   // For a still-open order, surface in-flight packing progress that dispatch hasn't caught up to yet.
   if (openInProgress && (f.codedUnits > f.deliveredUnits || f.packedUnits > f.deliveredUnits)) {
-    bits.push(`${f.codedUnits} u batch-coded, ${f.packedUnits} u packed.`)
+    bullets.push(`${f.codedUnits} u batch-coded, ${f.packedUnits} u packed — ahead of dispatch.`)
   }
-  if (cancelledLines) bits.push(`${cancelledLines} line${cancelledLines > 1 ? 's' : ''} cancelled.`)
-  if (cancelledKids) bits.push(`${cancelledKids} makeup job${cancelledKids > 1 ? 's' : ''} cancelled.`)
-  return bits.join(' ')
+  if (f.qcHeldLines) bullets.push(`${f.qcHeldLines} line${f.qcHeldLines > 1 ? 's' : ''} on QC hold — blocking dispatch.`)
+  if (f.qcPendingLines) bullets.push(`${f.qcPendingLines} line${f.qcPendingLines > 1 ? 's' : ''} awaiting QC sign-off.`)
+  if (cancelledLines) bullets.push(`${cancelledLines} line${cancelledLines > 1 ? 's' : ''} cancelled.`)
+  if (cancelledKids) bullets.push(`${cancelledKids} makeup job${cancelledKids > 1 ? 's' : ''} cancelled.`)
+  return bullets.map(b => `- ${b}`).join('\n')
 }
 
-const PROMPT_HEAD = `You are an operations analyst for a flour mill. In 1-3 short sentences of plain prose (no bullets, no markdown, no ₹/money), summarise this sales order's fulfilment.
-Lead with the PO number, then the headline: how much was ordered vs delivered (give units and kg) and the effective delivered %. Call out cancelled SKUs/lines by name and cancelled makeup child-jobs by their short id (e.g. SH-16a). Be concrete with the numbers you're given; do not invent any.
+const PROMPT_HEAD = `You are an operations analyst for a flour mill. Summarise this sales order's fulfilment as 2-5 short bullet points. Output ONLY the bullets: each on its own line, starting with "- ", one clause each, no headers, no markdown bold, no ₹/money. Be concrete with the numbers you're given; never invent any.
 
-TENSE — this is important, match the order's state so you never imply a still-open order is finished or missed:
-- closed=true (status "completed" or "expired"): the order is done. Use past tense. If short of order, "short-closed at N%" is correct.
-- closed=false and dueStatus "future" or "today": the order is STILL OPEN and its dispatch deadline has NOT passed. Use present/in-progress language — "has shipped N so far", "the balance is in production", "on track for its <date> target". Do NOT say it "went out", "missed", "fell short", or "short-closed"; undelivered units are simply not shipped YET.
-- closed=false and dueStatus "past": open but the deadline has already passed — flag it as at risk / running late / still owed, not as a completed miss.
+Cover, in order, only the bullets that apply:
+1. Headline (always): lead with the PO number — ordered vs delivered in units and kg, and the effective delivered %.
+2. Packing completion (open orders): completionPct is how far the order is through the three packing stages (batch-code → pack → dispatch), crediting produced-but-not-yet-shipped work — e.g. "Packing 78% complete". Do not conflate this with the delivered %.
+3. Production progress (open orders, when useful): codedUnits (pouches batch-coded) and packedUnits (packets filled/sealed/cartoned); most worth noting when packedUnits exceeds delivered, i.e. stock is packed and waiting to ship. Never present coded/packed as delivered — they are production stages, not dispatch.
+4. Quality (when present): qcHeldLines = lines quarantined on a failed quality gate — call these out as blocking dispatch; qcPendingLines = lines packed and awaiting QC sign-off. Name the affected SKUs from the lines (line.qcStatus is 'held' or 'pending').
+5. Exceptions (when present): cancelled SKUs/lines by name, and cancelled makeup child-jobs by short id (e.g. SH-16a).
 
-PRODUCTION PROGRESS — each SO and each line carries packing-funnel counts: codedUnits (pouches given a batch code) and packedUnits (packets fully filled/sealed/cartoned). For an OPEN order still being worked, add a short concrete note on where production stands (e.g. "1,200 pouches batch-coded and 1,150 packed, awaiting dispatch") — this is most useful when packedUnits exceeds the delivered/shipped figure, i.e. stock is packed and waiting to ship. Omit these counts for a CLOSED order unless they explain a shortfall. Never present coded/packed as delivered — they are production stages, not dispatch.
+TENSE — match the order's state so you never imply a still-open order is finished or missed:
+- closed=true (status "completed" or "expired"): the order is done. Past tense. If short of order, "short-closed at N%" is correct.
+- closed=false and dueStatus "future"/"today": STILL OPEN, deadline NOT passed. Present/in-progress language — "shipped N so far", "balance in production", "on track for its <date> target". Do NOT say it "went out", "missed", "fell short", or "short-closed"; undelivered units are simply not shipped YET.
+- closed=false and dueStatus "past": open but deadline already passed — flag as at risk / running late / still owed, not a completed miss.
 
-Return ONLY the summary text.
+Return ONLY the bullet lines.
 FACTS:
 `
 
@@ -277,11 +343,11 @@ export async function summarizeDemand(draft: any, facts: DemandFacts, now: Date 
     try {
       const client = new Anthropic({ apiKey })
       const resp = await client.messages.create({
-        model: 'claude-haiku-4-5', max_tokens: 400,
+        model: 'claude-haiku-4-5', max_tokens: 500,
         messages: [{ role: 'user', content: PROMPT_HEAD + JSON.stringify(facts) }],
       })
       const out = resp.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('').trim()
-      if (out) text = out.slice(0, 600)
+      if (out) text = out.slice(0, 900)
     } catch (e) {
       console.error('[demand summary] LLM failed, using template', e)
     }

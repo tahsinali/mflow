@@ -12,6 +12,7 @@ interface Line {
   codedUnits: number; packedUnits: number
   deliveredUnits: number; deliveredKg: number
   fillPct: number; jobStatus: string | null; cancelled: boolean
+  qcStatus: 'held' | 'pending' | null
 }
 interface MakeupChild { shortId: string | null; targetUnits: number; status: string }
 interface Row {
@@ -22,6 +23,7 @@ interface Row {
   orderedUnits: number; orderedKg: number
   codedUnits: number; packedUnits: number
   deliveredUnits: number; deliveredKg: number; deliveredPct: number
+  completionPct: number; qcHeldLines: number; qcPendingLines: number
   lines: Line[]; makeupChildren: MakeupChild[]
   summary: string | null; summaryStale: boolean
 }
@@ -43,6 +45,18 @@ function statusTone(status: string): string {
   if (status === 'completed') return 'bg-gray-200 text-gray-700'
   if (status === 'created') return 'bg-green-100 text-green-700'
   return 'bg-blue-100 text-blue-700' // review
+}
+
+// The AI summary is a bullet list ("- " per line). Render it as a real list; fall back to a paragraph
+// for any single-line (or legacy prose) summary. Leading "- "/"• " markers are stripped.
+function SummaryBullets({ text }: { text: string }) {
+  const items = text.split('\n').map(l => l.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean)
+  if (items.length <= 1) return <p className="text-sm text-gray-800 leading-snug">{items[0] ?? text}</p>
+  return (
+    <ul className="text-sm text-gray-800 leading-snug list-disc pl-4 space-y-0.5">
+      {items.map((it, i) => <li key={i}>{it}</li>)}
+    </ul>
+  )
 }
 const statusLabel = (r: Row) =>
   r.status === 'completed' ? 'delivered' : r.status === 'expired' ? 'short-closed' : r.status === 'created' ? 'in production' : 'in review'
@@ -157,6 +171,26 @@ export default function DemandDashboardPage() {
                     <span className="font-semibold text-gray-900">{r.soCode}</span>
                     <span className={`px-2 py-0.5 rounded text-[11px] ${statusTone(r.status)}`}>{statusLabel(r)}</span>
                     <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${pctTone(r.deliveredPct)}`}>{r.deliveredPct}% {r.closed ? 'delivered' : 'shipped'}</span>
+                    {/* Packing-completion score — production progress (batch-code→pack→dispatch), distinct
+                        from delivered%. Only meaningful while open; a closed order is done by definition. */}
+                    {!r.closed && (
+                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-indigo-50 text-indigo-700"
+                        title="Packing completion: batch-code → pack → dispatch, weighted by units. Credits packed-but-not-yet-shipped work.">
+                        {r.completionPct}% complete
+                      </span>
+                    )}
+                    {r.qcHeldLines > 0 && (
+                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-red-100 text-red-700"
+                        title="Line(s) quarantined on a failed quality gate — blocking dispatch">
+                        ⚠ {r.qcHeldLines} QC hold
+                      </span>
+                    )}
+                    {r.qcPendingLines > 0 && (
+                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-700"
+                        title="Line(s) packed and awaiting QC sign-off">
+                        {r.qcPendingLines} awaiting QC
+                      </span>
+                    )}
                     <span className={`text-xs font-medium ${r.dueStatus === 'past' && !r.closed ? 'text-red-600' : 'text-gray-600'}`}>
                       {r.closed ? 'target' : 'due'} {fmtDate(r.dispatchTargetDate)}
                     </span>
@@ -176,7 +210,10 @@ export default function DemandDashboardPage() {
                 {generating
                   ? <p className="text-sm text-gray-400 italic">Generating summary…</p>
                   : r.summary
-                    ? <p className="text-sm text-gray-800 leading-snug">{r.summary}{r.summaryStale && <span className="text-amber-500" title="Underlying numbers changed since this was written"> ·  stale</span>}</p>
+                    ? <div>
+                        <SummaryBullets text={r.summary} />
+                        {r.summaryStale && <span className="text-amber-500 text-xs" title="Underlying numbers changed since this was written">· stale</span>}
+                      </div>
                     : <p className="text-sm text-gray-400 italic">No summary yet.</p>}
               </div>
 
@@ -209,6 +246,8 @@ export default function DemandDashboardPage() {
                           <td className="py-1 pr-2">
                             {l.sku}
                             {l.cancelled && <span className="ml-1 text-[10px] uppercase tracking-wide">cancelled</span>}
+                            {l.qcStatus === 'held' && <span className="ml-1 px-1 py-0.5 rounded text-[10px] bg-red-100 text-red-700">QC hold</span>}
+                            {l.qcStatus === 'pending' && <span className="ml-1 px-1 py-0.5 rounded text-[10px] bg-amber-100 text-amber-700">awaiting QC</span>}
                           </td>
                           <td className="py-1 text-right whitespace-nowrap">{l.orderedUnits} u · {l.orderedKg} kg</td>
                           <td className="py-1 text-right whitespace-nowrap">{l.deliveredUnits} u · {l.deliveredKg} kg</td>

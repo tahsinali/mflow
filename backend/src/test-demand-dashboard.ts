@@ -4,6 +4,7 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
 import PackTally from './models/PackTally'
+import Task from './models/Task'
 import { buildDemandFacts, factSignature } from './services/demandDashboard'
 
 const ORG = 'demand-dash-test'
@@ -15,11 +16,15 @@ async function wipe() {
     ProductionJob.deleteMany({ orgId: ORG }),
     Challan.deleteMany({ orgId: ORG }),
     PackTally.deleteMany({ orgId: ORG }),
+    Task.deleteMany({ orgId: ORG }),
   ])
 }
 
 function tally(jobId: any, taskType: string, count: number) {
   return PackTally.create({ orgId: ORG, jobId, taskType, count, addedBy: 'seed' })
+}
+function gateTask(jobId: any, taskType: string, status: string) {
+  return Task.create({ orgId: ORG, jobId, taskType, roleRequired: 'quality_manager', status, sequence: 26 })
 }
 
 function job(extra: Record<string, any>) {
@@ -151,6 +156,57 @@ test('buildDemandFacts: packing funnel (coded/packed) rolls the makeup subtree, 
   expect(f.deliveredUnits).toBe(120)  // packing runs ahead of dispatch
   expect(f.lines[0].codedUnits).toBe(450)
   expect(f.lines[0].packedUnits).toBe(300)
+  // completion = (coded 450 + packed 300 + dispatched 120) / (target 500 × 3 stages) = 870/1500 = 58%
+  expect(f.completionPct).toBe(58)
+})
+
+test('completionPct: clamps over-count to target and backfills an under-recorded upstream stage', async () => {
+  await connectDB(); await wipe()
+  const root = await job({ status: 'in_progress', shortId: 'SH-31', packSizeGrams: 1000, targetUnits: 800 })
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-CLAMP', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+    dispatchTargetDate: new Date('2026-08-20'),
+    lines: [{ clientSku: 'SKU1', qty: 800, packSizeGrams: 1000, productLabel: 'Ragi', jobId: root._id }],
+    createdJobIds: [root._id],
+  })
+  // Data gap: coded under-recorded (300) though packed is 820 (>target, over-packed); 120 shipped.
+  await tally(root._id, 'packer_code_all_pouches', 300)
+  await tally(root._id, 'packer_box_and_carton', 820)
+  await dispatched(root._id, 120)
+
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const f = facts.find(x => x.poNumbers.includes('PO-CLAMP'))!
+  // packed clamps 820→800; coded backfills 300→800 (can't pack what wasn't coded); dispatched 120.
+  // (800 + 800 + 120) / (800 × 3) = 1720/2400 = 72% (round(71.6)).
+  expect(f.completionPct).toBe(72)
+})
+
+test('buildDemandFacts: QC status — held (qc_hold) outranks pending (open gate task)', async () => {
+  await connectDB(); await wipe()
+  const held = await job({ status: 'qc_hold', packSizeGrams: 1000, targetUnits: 100 })
+  const pending = await job({ status: 'in_progress', packSizeGrams: 1000, targetUnits: 100 })
+  const clean = await job({ status: 'in_progress', packSizeGrams: 1000, targetUnits: 100 })
+  await gateTask(pending._id, 'qm_qc_gate_2', 'ready')      // awaiting sign-off
+  await gateTask(clean._id, 'qm_qc_gate_2', 'done')          // already passed → not pending
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-QC', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+    dispatchTargetDate: new Date('2026-08-20'),
+    lines: [
+      { clientSku: 'A', qty: 100, packSizeGrams: 1000, productLabel: 'Held', jobId: held._id },
+      { clientSku: 'B', qty: 100, packSizeGrams: 1000, productLabel: 'Pending', jobId: pending._id },
+      { clientSku: 'C', qty: 100, packSizeGrams: 1000, productLabel: 'Clean', jobId: clean._id },
+    ],
+    createdJobIds: [held._id, pending._id, clean._id],
+  })
+
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedWithinDays: null })
+  const f = facts.find(x => x.poNumbers.includes('PO-QC'))!
+  const bySku = Object.fromEntries(f.lines.map(l => [l.sku, l]))
+  expect(bySku['Held 1kg'].qcStatus).toBe('held')
+  expect(bySku['Pending 1kg'].qcStatus).toBe('pending')
+  expect(bySku['Clean 1kg'].qcStatus).toBe(null)
+  expect(f.qcHeldLines).toBe(1)
+  expect(f.qcPendingLines).toBe(1)
 })
 
 test('buildDemandFacts: closed orders honour the age window; open orders always show', async () => {
@@ -175,14 +231,17 @@ test('factSignature: stable to labels, sensitive to delivered / status / due-dat
     id: 'x', soCode: 'AXH05', poNumbers: ['P1'], clientName: 'Acme', status: 'created', closeReason: null,
     closed: false, dueStatus: 'future', dispatchTargetDate: '2026-08-05',
     orderedUnits: 100, orderedKg: 100, codedUnits: 60, packedUnits: 55, deliveredUnits: 50, deliveredKg: 50,
-    deliveredPct: 50, lines: [{ sku: 'A 1kg', orderedUnits: 100, orderedKg: 100, codedUnits: 60, packedUnits: 55, deliveredUnits: 50, deliveredKg: 50, fillPct: 50, jobStatus: 'in_progress', cancelled: false }],
+    deliveredPct: 50, completionPct: 55, qcHeldLines: 0, qcPendingLines: 0,
+    lines: [{ sku: 'A 1kg', orderedUnits: 100, orderedKg: 100, codedUnits: 60, packedUnits: 55, deliveredUnits: 50, deliveredKg: 50, fillPct: 50, jobStatus: 'in_progress', cancelled: false, qcStatus: null }],
     makeupChildren: [],
   } as any
   const sig = factSignature(base)
   // Cosmetic-only changes (client name, SO code) do not move the signature.
   expect(factSignature({ ...base, clientName: 'Renamed', soCode: 'ZZH01' })).toBe(sig)
-  // Real changes do: more delivered, packing progressing, or the order crossing its due date.
+  // Real changes do: more delivered, packing progressing, QC state, or crossing the due date.
   expect(factSignature({ ...base, deliveredUnits: 80 })).not.toBe(sig)
   expect(factSignature({ ...base, packedUnits: 90 })).not.toBe(sig)
+  expect(factSignature({ ...base, completionPct: 70 })).not.toBe(sig)
+  expect(factSignature({ ...base, qcHeldLines: 1 })).not.toBe(sig)
   expect(factSignature({ ...base, dueStatus: 'past' })).not.toBe(sig)
 })
