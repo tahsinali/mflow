@@ -23,7 +23,7 @@ async function wipe() {
 function tally(jobId: any, taskType: string, count: number) {
   return PackTally.create({ orgId: ORG, jobId, taskType, count, addedBy: 'seed' })
 }
-function gateTask(jobId: any, taskType: string, status: string) {
+function gateTask(jobId: any, taskType: string, status: 'ready' | 'in_progress' | 'done') {
   return Task.create({ orgId: ORG, jobId, taskType, roleRequired: 'quality_manager', status, sequence: 26 })
 }
 
