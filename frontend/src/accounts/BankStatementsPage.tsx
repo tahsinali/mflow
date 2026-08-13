@@ -191,21 +191,29 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
     onTag(lines.filter(l => selected.has(l.index) && l.direction === dir).map(l => l.index), categoryKey)
     setSelected(new Set())
   }
+  // Group by counterparty when there is one; many rows (generic bank charges, fees) have a blank
+  // counterparty but a distinctive, repeated description — fall back to that instead of losing the
+  // bulk-tag opportunity entirely (mirrors the backend's own transactionKey() fallback).
+  const groupKeyOf = (l: GridLine) => (l.counterparty || l.description || '').toLowerCase().trim()
+  const groupLabelOf = (l: GridLine) => l.counterparty || l.description
   const tagAllFromCounterparty = (line: GridLine) => {
-    if (!line.counterparty || !line.categoryKey) return
-    onTag(lines.filter(l => l.counterparty === line.counterparty && l.direction === line.direction).map(l => l.index), line.categoryKey)
+    const key = groupKeyOf(line)
+    if (!key || !line.categoryKey) return
+    onTag(lines.filter(l => groupKeyOf(l) === key && l.direction === line.direction).map(l => l.index), line.categoryKey)
   }
   // For a still-untagged row, look across ALL lines (not just the filtered/visible ones) for a sibling
-  // with the same counterparty+direction that's already tagged — so the bulk-tag opportunity survives
+  // with the same group key + direction that's already tagged — so the bulk-tag opportunity survives
   // the "Show untagged only" filter instead of depending on a row that vanishes the moment it's tagged.
   const suggestedTagFor = (line: GridLine): { key: string; label: string } | null => {
-    if (!line.counterparty || line.categoryKey) return null
-    const sibling = lines.find(l => l.counterparty === line.counterparty && l.direction === line.direction && l.categoryKey)
+    const key = groupKeyOf(line)
+    if (!key || line.categoryKey) return null
+    const sibling = lines.find(l => groupKeyOf(l) === key && l.direction === line.direction && l.categoryKey)
     if (!sibling?.categoryKey) return null
     return { key: sibling.categoryKey, label: catsFor(line.direction).find(c => c.key === sibling.categoryKey)?.label ?? sibling.categoryKey }
   }
   const tagAllAsSuggested = (line: GridLine, categoryKey: string) => {
-    onTag(lines.filter(l => l.counterparty === line.counterparty && l.direction === line.direction && !l.categoryKey).map(l => l.index), categoryKey)
+    const key = groupKeyOf(line)
+    onTag(lines.filter(l => groupKeyOf(l) === key && l.direction === line.direction && !l.categoryKey).map(l => l.index), categoryKey)
   }
 
   return (
@@ -282,13 +290,13 @@ function LineGridEditor({ lines, onTag, incomeCats, expenseCats }: {
                     {catsFor(l.direction).map(c => <option key={c.key} value={c.key}>{c.label}{c.isTransfer ? ' (transfer)' : ''}</option>)}
                   </select></td>
                 <td className="px-2 py-1.5 whitespace-nowrap">
-                  {l.counterparty && l.categoryKey && (
-                    <button type="button" onClick={() => tagAllFromCounterparty(l)} className="text-[11px] text-blue-600 hover:text-blue-800">tag all "{l.counterparty}"</button>)}
+                  {groupKeyOf(l) && l.categoryKey && (
+                    <button type="button" onClick={() => tagAllFromCounterparty(l)} className="text-[11px] text-blue-600 hover:text-blue-800">tag all "{groupLabelOf(l)}"</button>)}
                   {(() => {
                     const s = suggestedTagFor(l)
                     return s && (
                       <button type="button" onClick={() => tagAllAsSuggested(l, s.key)} className="text-[11px] text-blue-600 hover:text-blue-800">
-                        tag all "{l.counterparty}" as {s.label}</button>
+                        tag all "{groupLabelOf(l)}" as {s.label}</button>
                     )
                   })()}
                 </td>

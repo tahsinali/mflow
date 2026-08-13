@@ -143,7 +143,7 @@ export default function CashFlowPage() {
       const [c, r, p] = await Promise.all([fetchCashflow(8), fetchReceivables(), fetchPayables()])
       setCf(c); setReceivables(r.entries); setPayables(p.entries); setBalInput(String(c.openingBalance ?? 0))
     } catch (e: unknown) {
-      setErr(e instanceof Error && /403|forbidden/i.test(e.message) ? "Cash Flow is visible to the plant manager only." : 'Failed to load.')
+      setErr(e instanceof Error && /403|forbidden/i.test(e.message) ? "Ledger is visible to the plant manager only." : 'Failed to load.')
     } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -156,11 +156,11 @@ export default function CashFlowPage() {
   const switchTab = (t: 'receivable' | 'payable') => { setTab(t); setParty('') }
 
   if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
-  if (err) return <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto"><h1 className="font-semibold text-gray-900">Cash Flow</h1><p className="mt-3 text-sm text-red-600">{err}</p></div>
+  if (err) return <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto"><h1 className="font-semibold text-gray-900">Ledger</h1><p className="mt-3 text-sm text-red-600">{err}</p></div>
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-4">
-      <h1 className="font-semibold text-gray-900">Cash Flow</h1>
+      <h1 className="font-semibold text-gray-900">Ledger</h1>
 
       {/* Snapshot */}
       {cf && (

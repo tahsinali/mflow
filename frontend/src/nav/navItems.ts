@@ -280,7 +280,7 @@ export const NAV: NavSectionDef[] = [
       // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter
       // owed-later bills. Accountant is the dedicated books role.
       { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
-      { label: 'Cash Flow', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Ledger', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
       { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant'] },
