@@ -1,6 +1,7 @@
 import SubLot from '../models/SubLot'
 import ProductConfig from '../models/ProductConfig'
 import ProductionJob from '../models/ProductionJob'
+import StockAdjustment from '../models/StockAdjustment'
 import { subLotKg } from './subLotKg'
 import { walkLotRemaining, type LotInput } from './lotRemaining'
 import { computeStock } from './stock'
@@ -42,15 +43,24 @@ export async function planVarietyReconcile(orgId: string, variety: string, physi
   }
 }
 
-// Apply the plan: $inc writeOffKg per lot (atomic per lot), stamped with reason/by/at.
+// Apply the plan: $inc writeOffKg per lot (atomic per lot), stamped with reason/by/at. When the
+// physical count exceeds book on-hand (overage), book a positive found-stock StockAdjustment instead —
+// computeStock sums StockAdjustment deltas into onHand, so this brings book up to match the count.
 export async function commitVarietyReconcile(orgId: string, variety: string, physicalKg: number, userId: string): Promise<ReconcilePlan> {
   const plan = await planVarietyReconcile(orgId, variety, physicalKg)
   const reason = `physical reconciliation ${new Date().toISOString().slice(0, 10)}`
-  for (const w of plan.writeOffs) {
-    await SubLot.findOneAndUpdate(
-      { _id: w.subLotId, orgId },
-      { $inc: { writeOffKg: w.kg }, $set: { writeOffReason: reason, writeOffBy: userId, writeOffAt: new Date() } },
-    )
+  if (plan.gap > 0) {
+    for (const w of plan.writeOffs) {
+      await SubLot.findOneAndUpdate(
+        { _id: w.subLotId, orgId },
+        { $inc: { writeOffKg: w.kg }, $set: { writeOffReason: reason, writeOffBy: userId, writeOffAt: new Date() } },
+      )
+    }
+  } else if (plan.shortfall > 0) {
+    // Overage: physical exceeds book → book a positive found-stock adjustment (computeStock sums StockAdjustment).
+    await StockAdjustment.create({
+      orgId, grainVariety: variety, deltaKg: plan.shortfall, reason: 'found_stock', source: 'reconcile', createdBy: userId,
+    })
   }
   return plan
 }
