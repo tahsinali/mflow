@@ -19,6 +19,7 @@ export const CRITICAL_ALERT_ROLES: Record<string, string[]> = {
   fg_dispatch_no_stock: ['plant_manager', 'ops_manager', 'supervisor'],
   rush_po:              ['plant_manager', 'ops_manager', 'supervisor'],
   production_shortfall: ['plant_manager', 'ops_manager', 'supervisor'],
+  milling_variance:     ['plant_manager', 'ops_manager'],
 }
 
 // Subject-line label per alert (the flag `message` carries the specifics).
@@ -29,6 +30,7 @@ const ALERT_LABEL: Record<string, string> = {
   fg_dispatch_no_stock: 'Dispatch beyond stock',
   rush_po:              'Rush PO',
   production_shortfall: 'Production shortfall',
+  milling_variance:     'Milling target variance',
 }
 
 // Pure: which roles (if any) this flag should page right now. Returns null when the type isn't a

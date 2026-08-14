@@ -5,6 +5,9 @@ import SubLot from '../models/SubLot'
 import ProductConfig from '../models/ProductConfig'
 import { istDayKey } from '../services/coverageDigest'
 import { computeMillingPlan } from '../services/millingDemand'
+import { millingSnapshotSweep, millingSnapshotSweepAllOrgs } from '../services/millingSnapshot'
+import { buildHistoryReport, DEFAULT_PLAN_RANGE } from '../services/planHistory'
+import { computeYieldReport } from '../services/millingYield'
 
 // Plan-driven milling (Task 4): the manager's daily [variety, target kg] intent, with per-variety
 // progress derived LIVE from SubLot (never stored — always recomputed from the current pool so a
@@ -106,6 +109,58 @@ router.put('/', requireAuth, async (req, res) => {
     console.error('[plan put]', err)
     res.status(400).json({ error: 'plan_save_failed' })
   }
+})
+
+// History tab: date-filtered plan-vs-actual. Same read gate as /plan/demand (PLANNER_ROLES) — siever
+// keeps live-Plan-only access, no history/yield (see plan doc's role decision).
+router.get('/history', requireAuth, async (req, res) => {
+  if (!PLANNER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const report = await buildHistoryReport(
+      res.locals.orgId, String(req.query.range ?? DEFAULT_PLAN_RANGE), req.query.from, req.query.to, new Date(),
+    )
+    res.json(report)
+  } catch (err) {
+    console.error('[plan history]', err)
+    res.status(400).json({ error: 'plan_history_failed' })
+  }
+})
+
+// Yield tab: grain-level + aggregate byproduct/extraction-yield over a date range. Default 'last7' —
+// a single day is too noisy for a yield% trend read (see plan doc).
+router.get('/yield', requireAuth, async (req, res) => {
+  if (!PLANNER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const report = await computeYieldReport(
+      res.locals.orgId, String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date(),
+    )
+    res.json(report)
+  } catch (err) {
+    console.error('[plan yield]', err)
+    res.status(400).json({ error: 'plan_yield_failed' })
+  }
+})
+
+// ── EOD snapshot + variance sweep (cron + manual) ────────────────────────────────
+// Mirrors /compliance/sweep: a cron secret runs every org (fired by Cloud Scheduler ~23:55 IST); a
+// manager can run it for their own org on demand (e.g. to backfill today's snapshot before a
+// mid-evening History check).
+router.post('/eod-sweep', async (req, res) => {
+  const cronSecret = process.env.CRON_SECRET
+  if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
+    const result = await millingSnapshotSweepAllOrgs()
+    res.json(result)
+    return
+  }
+  requireAuth(req, res, async () => {
+    if (!PLANNER_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+    try {
+      res.json(await millingSnapshotSweep(res.locals.orgId))
+    } catch (err) {
+      console.error('[plan eod-sweep]', err)
+      res.status(400).json({ error: 'eod_sweep_failed' })
+    }
+  })
 })
 
 export default router

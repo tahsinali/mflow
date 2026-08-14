@@ -21,7 +21,7 @@ const MIS_LINE_OPTIONS: { key: string; label: string }[] = [
   { key: 'excluded', label: 'Excluded — not in P&L (intentional)' },
 ]
 
-type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number; expiryWarnDays: number }
+type Sched = { leadTimeOffsetDays: { milling: number; sieving: number; packing: number; dispatch: number; inbound: number }; weeklyOffDays: number[]; holidays: string[]; runHorizonDays: number; expiryWarnDays: number; millingVarianceThresholdPct: number }
 type Carton = { packSizeGrams: number; packsPerCarton: number }
 type Attendance = {
   enabled: boolean; lat: number | null; lng: number | null; radiusM: number; minAccuracyM: number
@@ -360,6 +360,19 @@ export default function SystemAdminPage() {
                 onChange={(e) => setSched({ ...sched, expiryWarnDays: Number(e.target.value) })}
                 className="w-14 border border-gray-200 rounded text-center py-1" />
               <span className="text-xs text-gray-500">days</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 border border-gray-200 rounded-lg p-2 mb-4">
+            <div className="flex-1">
+              <span className="block text-xs font-medium">Milling variance alert threshold</span>
+              <span className="text-[11px] text-gray-500">When a day's actual milled output misses its committed target by at least this % (and at least 100kg), plant/ops managers get emailed.</span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <input type="number" min={1} max={100} value={sched.millingVarianceThresholdPct}
+                onChange={(e) => setSched({ ...sched, millingVarianceThresholdPct: Number(e.target.value) })}
+                className="w-14 border border-gray-200 rounded text-center py-1" />
+              <span className="text-xs text-gray-500">%</span>
             </div>
           </div>
 

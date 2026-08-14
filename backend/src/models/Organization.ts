@@ -47,6 +47,14 @@ const OrgSchema = new mongoose.Schema({
     // proposals (don't mill too far ahead). Effectively clamped >= leadTimeOffsetDays.milling at read
     // time, so an order never enters the window already past its last-millable day.
     millingHorizonDays: { type: Number, default: 5 },
+    // Milling Plan variance alert: a day's committed target vs actual milled that misses by at least
+    // this % (AND at least 100kg — a fixed floor, not admin-configurable, so a trivial target doesn't
+    // page anyone) emails plant_manager/ops_manager. See services/millingSnapshot.ts.
+    millingVarianceThresholdPct: { type: Number, default: 10 },
+    // IST day-key of the last EOD snapshot+variance sweep that actually evaluated variance for this org
+    // (mirrors lastComplianceDigestOn's once-per-day claim) — set only once flags for the day have been
+    // decided, so a retried/duplicate cron fire the same day can't double-email.
+    lastMillingVarianceCheckOn: String,
     // Lot-expiry "expiring soon" window (days). One org-level default; a lot within this many
     // days of its expiresAt shows amber on stock pages. Hard-block happens at expiry, not here.
     expiryWarnDays: { type: Number, default: 14 },

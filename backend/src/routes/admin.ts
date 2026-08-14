@@ -37,6 +37,7 @@ router.get('/scheduling-config', requireAuth, async (_req, res) => {
     stockHorizonDays: s?.stockHorizonDays ?? 3,
     runHorizonDays: s?.runHorizonDays ?? 3,
     expiryWarnDays: s?.expiryWarnDays ?? 14,
+    millingVarianceThresholdPct: s?.millingVarianceThresholdPct ?? 10,
     poNotifyEmails: s?.poNotifyEmails ?? [],
     financeNotifyEmails: s?.financeNotifyEmails ?? [],
     payableAlertEmails: s?.payableAlertEmails ?? [],
@@ -125,6 +126,11 @@ router.patch('/scheduling-config', requireAuth, async (req, res) => {
     const d = Number(body.expiryWarnDays)
     if (!Number.isInteger(d) || d < 1 || d > 365) return res.status(400).json({ error: 'invalid_expiry_warn' })
     set['settings.expiryWarnDays'] = d
+  }
+  if (body.millingVarianceThresholdPct !== undefined) {
+    const p = Number(body.millingVarianceThresholdPct)
+    if (!Number.isInteger(p) || p < 1 || p > 100) return res.status(400).json({ error: 'invalid_variance_threshold' })
+    set['settings.millingVarianceThresholdPct'] = p
   }
   if (body.poNotifyEmails !== undefined) {
     if (!Array.isArray(body.poNotifyEmails)) return res.status(400).json({ error: 'invalid_emails' })

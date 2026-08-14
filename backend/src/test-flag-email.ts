@@ -1,14 +1,15 @@
 import { test, expect } from 'vitest'
 import { rolesForCriticalAlert, criticalAlertContent, CRITICAL_ALERT_ROLES } from './services/flagEmail'
 
-test('the six paging alerts route to the agreed roles', () => {
+test('the seven paging alerts route to the agreed roles', () => {
   expect(rolesForCriticalAlert('help_request', 'critical')).toEqual(['supervisor', 'plant_manager', 'ops_manager'])
   expect(rolesForCriticalAlert('compliance_incident', 'critical')).toEqual(['quality_manager', 'plant_manager', 'ops_manager'])
   expect(rolesForCriticalAlert('qc_hold', 'critical')).toEqual(['quality_manager', 'plant_manager', 'ops_manager'])
   expect(rolesForCriticalAlert('fg_dispatch_no_stock', 'critical')).toEqual(['plant_manager', 'ops_manager', 'supervisor'])
   expect(rolesForCriticalAlert('rush_po', 'critical')).toEqual(['plant_manager', 'ops_manager', 'supervisor'])
   expect(rolesForCriticalAlert('production_shortfall', 'critical')).toEqual(['plant_manager', 'ops_manager', 'supervisor'])
-  expect(Object.keys(CRITICAL_ALERT_ROLES).length).toBe(6)
+  expect(rolesForCriticalAlert('milling_variance', 'critical')).toEqual(['plant_manager', 'ops_manager'])
+  expect(Object.keys(CRITICAL_ALERT_ROLES).length).toBe(7)
 })
 
 test('production_shortfall only pages on the critical (zero-output) variant, not the partial warning', () => {
