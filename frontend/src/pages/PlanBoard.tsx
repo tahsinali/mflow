@@ -80,6 +80,11 @@ export default function PlanBoard() {
   const [copied, setCopied] = useState(false)
   const [extraAdded, setExtraAdded] = useState<string[]>([]) // no-order varieties picked for make-to-stock
   const [picker, setPicker] = useState('')
+  // Varieties the user has explicitly edited THIS session (via setTarget) — distinct from `targets`,
+  // which is pre-seeded for every campaign/millable variety on load. Without this, save() can't tell
+  // "user explicitly set 0" apart from "never touched, still following the live system proposal" — both
+  // look identical in `targets` (a 0). See save() below.
+  const [touched, setTouched] = useState<Set<string>>(new Set())
 
   const load = async (h?: number) => {
     setError(null)
@@ -93,6 +98,7 @@ export default function PlanBoard() {
       for (const c of res.campaigns) seed[c.variety] = c.committedKg ?? Math.round(c.proposedKg)
       for (const m of res.millable) if (seed[m.variety] === undefined) seed[m.variety] = m.committedKg ?? 0
       setTargets(seed)
+      setTouched(new Set())
       setDismissedDrift({})
       setExtraAdded([])
       setPicker('')
@@ -112,7 +118,20 @@ export default function PlanBoard() {
     load(next)
   }
 
-  const setTarget = (variety: string, kg: number) => setTargets(prev => ({ ...prev, [variety]: kg }))
+  const setTarget = (variety: string, kg: number) => {
+    setTargets(prev => ({ ...prev, [variety]: kg }))
+    setTouched(prev => (prev.has(variety) ? prev : new Set(prev).add(variety)))
+  }
+
+  // True if this variety already carries an explicit committed target from a PRIOR session (as opposed
+  // to just following the live system proposal) — used by save() to preserve it even if the user didn't
+  // touch it in the current session.
+  const wasCommitted = (variety: string): boolean => {
+    const c = data?.campaigns.find(x => x.variety === variety)
+    if (c) return c.committedKg != null
+    const m = data?.millable.find(x => x.variety === variety)
+    return m ? m.committedKg != null : false
+  }
 
   const addVariety = (v: string) => {
     if (!v) return
@@ -126,12 +145,17 @@ export default function PlanBoard() {
     setSaving(true); setError(null)
     try {
       // Persist every meaningful target across the whole board — demand-driven campaigns AND
-      // mill-to-stock rows (targets is keyed by variety, so both live in one map). A 0-kg (or trivial)
-      // line just clutters the plan and the floor's variety picker, so skip it — its absence = not
-      // planned today.
+      // mill-to-stock rows (targets is keyed by variety, so both live in one map). Only send a line for
+      // a variety the user actually acted on this session, or one that already carries a commitment from
+      // before — everything else stays absent so the floor's variety picker doesn't fill up with 0-kg
+      // rows for varieties nobody touched. Filtering by VALUE (old behavior: drop targetKg < 1) instead
+      // of by intent silently discarded an explicit "skip → 0", since a 0 and an untouched default are
+      // indistinguishable by value alone — that's what made "set to 0, commit" revert to the system
+      // proposal on reload.
       const lines = Object.entries(targets)
+        .filter(([variety]) => touched.has(variety) || wasCommitted(variety))
         .map(([variety, targetKg]) => ({ variety, targetKg: Number(targetKg) || 0 }))
-        .filter(l => l.variety && l.targetKg >= 1)
+        .filter(l => l.variety && l.targetKg >= 0)
       await apiPut('/plan', { day: data.day, lines })
       await load()
     } catch (e) {
