@@ -205,7 +205,12 @@ export default function PlanBoard() {
   const shareStockRows = stockRows.filter(r => (targets[r.variety] ?? 0) >= 1)
   const shareText = useMemo(() => {
     if (!data) return ''
-    const lines = active.map((c, i) => `${i + 1}. ${c.variety} — ${fmt(targets[c.variety] ?? c.proposedKg)} kg`)
+    // `active` is bucketed by the system-PROPOSED kg (see the useMemo above), which doesn't reflect a
+    // target the user has since edited down to 0 (e.g. "skip -> 0") — filter on the live edited value so
+    // a zeroed-out variety doesn't show up as "X - 0 kg" in the message sent to the miller.
+    const lines = active
+      .filter(c => (targets[c.variety] ?? c.proposedKg) >= 1)
+      .map((c, i) => `${i + 1}. ${c.variety} — ${fmt(targets[c.variety] ?? c.proposedKg)} kg`)
     const stock = shareStockRows.map(r => `• ${r.variety} — ${fmt(targets[r.variety] ?? 0)} kg  (to stock)`)
     return `🌾 Milling — ${data.day}\n${[...lines, ...stock].join('\n')}`
   }, [data, active, shareStockRows, targets])
