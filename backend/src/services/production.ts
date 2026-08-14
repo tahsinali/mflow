@@ -488,6 +488,55 @@ export async function discardHeldAsWaste(orgId: string, uid: string, input: Held
   )
 }
 
+export interface ProductionRunListItem {
+  _id: string
+  variety: string
+  lotCode?: string
+  grainUsedKg: number
+  flourKg: number
+  chokerKg: number
+  quality: string
+  status: string
+  plannedForDay: string
+  createdBy: string
+  createdAt: Date
+  reversedAt?: Date
+  reversedBy?: string
+  correctionOf?: string
+}
+
+// Every job-less production run recorded for a given day (Task 6's recordProductionRun/
+// correctProductionRun), reversed ones included — this feeds the correction UI, which needs to show
+// the full append-only history (a corrected entry and the run it replaced), not just what's currently
+// live. Ordered newest-first within the day so a just-made mistake is easy to find.
+export async function listProductionRuns(orgId: string, day: string): Promise<ProductionRunListItem[]> {
+  const lots = await SubLot.find({ orgId, plannedForDay: day, jobId: { $exists: false } })
+    .sort({ createdAt: -1 })
+    .select('variety grainLotId grainUsedKg kg chokerKg quality status plannedForDay createdBy createdAt reversedAt reversedBy correctionOf')
+    .lean()
+  const grainLotIds = [...new Set(lots.map(l => String(l.grainLotId)).filter(Boolean))]
+  const grainLots = grainLotIds.length
+    ? await GrainLot.find({ orgId, _id: { $in: grainLotIds } }).select('_id lotId').lean()
+    : []
+  const lotCodeById = new Map(grainLots.map(g => [String(g._id), g.lotId as string]))
+  return lots.map(l => ({
+    _id: String(l._id),
+    variety: (l.variety as string) ?? '',
+    lotCode: l.grainLotId ? lotCodeById.get(String(l.grainLotId)) : undefined,
+    grainUsedKg: (l.grainUsedKg as number) ?? 0,
+    flourKg: (l.kg as number) ?? 0,
+    chokerKg: (l.chokerKg as number) ?? 0,
+    quality: (l.quality as string) ?? 'normal',
+    status: (l.status as string) ?? 'pending',
+    plannedForDay: (l.plannedForDay as string) ?? day,
+    createdBy: (l.createdBy as string) ?? '',
+    createdAt: l.createdAt as Date,
+    reversedAt: l.reversedAt as Date | undefined,
+    reversedBy: l.reversedBy as string | undefined,
+    correctionOf: l.correctionOf ? String(l.correctionOf) : undefined,
+  }))
+}
+
 export interface HeldFlourGroup {
   variety: string
   day: string

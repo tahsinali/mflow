@@ -2,7 +2,7 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import { requireAuth, hasRole } from '../middleware/auth'
 import {
-  recordProductionRun, openGrainLotsForVariety, correctProductionRun,
+  recordProductionRun, openGrainLotsForVariety, correctProductionRun, listProductionRuns,
   releaseFlourGroup, holdFlourGroup, flourQcQueueGroups, setGroupPsd,
   releaseHeldWithCorrection, discardHeldAsWaste, heldFlourGroups,
   CorrectionCollisionError, type GrainConditionInput, type PsdWriteInput,
@@ -137,6 +137,22 @@ router.post('/runs/:id/correct', requireAuth, async (req, res) => {
     const status = ERROR_STATUS[code]
     if (!status) console.error('[production correct]', err)
     res.status(status ?? 400).json({ error: status ? code : 'production_correct_failed' })
+  }
+})
+
+// Lists every job-less run logged for a day (reversed ones included) — feeds the correction UI. Same
+// role gate as recording/correcting a run: whoever may log a run may look back and fix one, on anyone's
+// behalf (not scoped to the logged-in user), matching correctProductionRun's own role-not-user gating.
+router.get('/runs', requireAuth, async (req, res) => {
+  if (!canRecord(res)) return res.status(403).json({ error: 'forbidden' })
+  const day = typeof req.query.day === 'string' ? req.query.day.trim() : ''
+  if (!DAY_RE.test(day)) return res.status(400).json({ error: 'bad_day' })
+  try {
+    const runs = await listProductionRuns(res.locals.orgId, day)
+    res.json(runs)
+  } catch (err) {
+    console.error('[production runs list]', err)
+    res.status(400).json({ error: 'runs_read_failed' })
   }
 })
 

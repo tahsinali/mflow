@@ -272,3 +272,63 @@ test('GET /production/grain-lots is refused to a non-floor role and never leaks 
   expect(item).toMatchObject({ lotId, qtyReceived: 150, status: 'open' })
   expect(item.remaining).toBe(150)
 })
+
+test('GET /production/runs lists a day\'s job-less runs across varieties, reversed ones included', async () => {
+  const orgId = 'test-prod-org9'
+  const day = '2026-08-14'
+  const lotA = await seedOpenGrainLot(orgId, 'ragi', 1000)
+  const lotB = await seedOpenGrainLot(orgId, 'wheat', 1000)
+
+  const runA = await siever(orgId).post('/api/production/runs').send({
+    variety: 'ragi', grainLotId: String(lotA._id),
+    grainUsedKg: 500, flourKg: 420, chokerKg: 60, plannedForDay: day,
+  })
+  expect(runA.status).toBe(200)
+  const runB = await siever(orgId).post('/api/production/runs').send({
+    variety: 'wheat', grainLotId: String(lotB._id),
+    grainUsedKg: 300, flourKg: 260, chokerKg: 30, plannedForDay: day,
+  })
+  expect(runB.status).toBe(200)
+
+  // A run logged for a DIFFERENT day must not leak into this day's list.
+  const otherDayRes = await siever(orgId).post('/api/production/runs').send({
+    variety: 'ragi', grainLotId: String(lotA._id),
+    grainUsedKg: 100, flourKg: 90, chokerKg: 5, plannedForDay: '2026-08-13',
+  })
+  expect(otherDayRes.status).toBe(200)
+
+  // Correct runA — the original should still appear (reversed) alongside its successor.
+  const correctRes = await siever(orgId).post(`/api/production/runs/${runA.body._id}/correct`)
+    .send({ grainUsedKg: 480, flourKg: 400, chokerKg: 55 })
+  expect(correctRes.status).toBe(200)
+
+  const res = await siever(orgId).get(`/api/production/runs?day=${day}`)
+  expect(res.status).toBe(200)
+  expect(res.body.length).toBe(3) // runA (reversed) + its corrected successor + runB
+
+  const original = res.body.find((r: any) => r._id === runA.body._id)
+  expect(original).toBeTruthy()
+  expect(original.reversedAt).toBeTruthy()
+  expect(original.flourKg).toBe(420) // append-only — original values untouched
+
+  const successor = res.body.find((r: any) => r.correctionOf === runA.body._id)
+  expect(successor).toBeTruthy()
+  expect(successor.flourKg).toBe(400)
+  expect(successor.reversedAt).toBeFalsy()
+
+  const untouchedB = res.body.find((r: any) => r._id === runB.body._id)
+  expect(untouchedB.grainUsedKg).toBe(300)
+  expect(untouchedB.lotCode).toBeTruthy() // grain lot code resolved for display
+
+  expect(res.body.every((r: any) => r.plannedForDay === day)).toBe(true)
+})
+
+test('GET /production/runs is refused to a non-record role and rejects a malformed day', async () => {
+  const orgId = 'test-prod-org10'
+  const denied = await as({ roles: ['dispatcher'], orgId }).get('/api/production/runs?day=2026-08-14')
+  expect(denied.status).toBe(403)
+
+  const badDay = await siever(orgId).get('/api/production/runs?day=not-a-day')
+  expect(badDay.status).toBe(400)
+  expect(badDay.body.error).toBe('bad_day')
+})

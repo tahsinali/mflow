@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiGet, apiPost, apiErrorMessage } from '../api/client'
+import { apiGet, apiPost, apiErrorMessage, apiErrorDetail } from '../api/client'
 
 // Plan-driven milling (Task 7): siever's per-grain-lot production card. Records ONE run per
 // physical grain lot — grain in, flour + choker out — directly against the variety pool (Task 6's
@@ -28,6 +28,23 @@ interface GrainLot {
 }
 
 interface Condition { odourOk: boolean; visualOk: boolean; note: string }
+
+interface RunItem {
+  _id: string
+  variety: string
+  lotCode?: string
+  grainUsedKg: number
+  flourKg: number
+  chokerKg: number
+  quality: string
+  status: string
+  plannedForDay: string
+  createdBy: string
+  createdAt: string
+  reversedAt?: string
+  reversedBy?: string
+  correctionOf?: string
+}
 
 // IST day key, matching the convention used elsewhere on the frontend (PlanBoard, AllTasksPage).
 const todayIST = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
@@ -143,6 +160,73 @@ export default function ProductionRun() {
       setError(apiErrorMessage(e))
     } finally {
       setSaving(false)
+    }
+  }
+
+  // --- Correct an earlier entry ---
+  // Independent of the entry form above: a bad entry may be discovered on a different day than it was
+  // made, so this has its own date picker rather than reusing `day`. Shows everyone's entries (not just
+  // the logged-in user's) — RECORD_ROLES is role-gated, not user-gated, matching the backend, so a
+  // supervisor can fix a miller's mistake without the original person present.
+  const [historyDay, setHistoryDay] = useState(day)
+  const [runs, setRuns] = useState<RunItem[]>([])
+  const [loadingRuns, setLoadingRuns] = useState(false)
+  const [runsError, setRunsError] = useState<string | null>(null)
+  const [correctingId, setCorrectingId] = useState<string | null>(null)
+  const [correctionEntry, setCorrectionEntry] = useState({ grainUsedKg: '', flourKg: '', chokerKg: '' })
+  const [correctionSaving, setCorrectionSaving] = useState(false)
+  const [correctionError, setCorrectionError] = useState<string | null>(null)
+
+  const loadRuns = async (d: string) => {
+    setLoadingRuns(true)
+    setRunsError(null)
+    try {
+      setRuns(await apiGet<RunItem[]>(`/production/runs?day=${encodeURIComponent(d)}`))
+    } catch (e) {
+      setRunsError(apiErrorMessage(e))
+    } finally {
+      setLoadingRuns(false)
+    }
+  }
+  useEffect(() => { loadRuns(historyDay) }, [historyDay])
+
+  const startCorrection = (run: RunItem) => {
+    setCorrectingId(run._id)
+    setCorrectionEntry({ grainUsedKg: String(run.grainUsedKg), flourKg: String(run.flourKg), chokerKg: String(run.chokerKg) })
+    setCorrectionError(null)
+  }
+  const cancelCorrection = () => { setCorrectingId(null); setCorrectionError(null) }
+
+  const submitCorrection = async () => {
+    if (!correctingId) return
+    const grainUsedKg = Number(correctionEntry.grainUsedKg)
+    const flourKg = Number(correctionEntry.flourKg)
+    const chokerKg = correctionEntry.chokerKg === '' ? 0 : Number(correctionEntry.chokerKg)
+    if (!(grainUsedKg > 0)) { setCorrectionError('Enter grain used (kg).'); return }
+    if (!(flourKg > 0)) { setCorrectionError('Enter flour out (kg).'); return }
+    setCorrectionSaving(true)
+    setCorrectionError(null)
+    try {
+      await apiPost(`/production/runs/${correctingId}/correct`, { grainUsedKg, flourKg, chokerKg })
+      setCorrectingId(null)
+      await loadRuns(historyDay)
+      // The correction may have changed today's numbers (progress, remaining lot kg) — refresh both
+      // if the corrected entry was for today; a past day's correction doesn't touch either.
+      if (historyDay === day) {
+        const planRes = await apiGet<PlanResponse>(`/plan?day=${encodeURIComponent(day)}`)
+        setLines(planRes.lines)
+        setProgress(planRes.progress)
+        await loadLots(variety)
+      }
+    } catch (e) {
+      const detail = apiErrorDetail(e)
+      if (detail.error === 'correction_collision') {
+        setCorrectionError(`Packing has already drawn ${detail.drawnKg}kg from this run — you can only correct flour output to ${detail.drawnKg}kg or more (you entered ${detail.requested}kg).`)
+      } else {
+        setCorrectionError(apiErrorMessage(e))
+      }
+    } finally {
+      setCorrectionSaving(false)
     }
   }
 
@@ -279,6 +363,84 @@ export default function ProductionRun() {
           className="bg-white border border-gray-300 text-gray-700 rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
           New grain lot
         </button>
+      </div>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-gray-800">Correct an earlier entry</h2>
+          <input type="date" value={historyDay} onChange={e => setHistoryDay(e.target.value)}
+            className="border border-gray-200 rounded px-2 py-1.5 text-sm" />
+        </div>
+
+        {runsError && <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2">{runsError}</div>}
+        {loadingRuns && <p className="text-sm text-gray-400">Loading…</p>}
+        {!loadingRuns && !runsError && runs.length === 0 && (
+          <p className="text-sm text-gray-400">No entries for this day.</p>
+        )}
+
+        <div className="divide-y divide-gray-100">
+          {runs.map(r => {
+            const isReversed = Boolean(r.reversedAt)
+            const isCorrecting = correctingId === r._id
+            return (
+              <div key={r._id} className={`py-2.5 ${isReversed ? 'opacity-50' : ''}`}>
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="text-sm">
+                    <span className={`font-medium text-gray-800 ${isReversed ? 'line-through' : ''}`}>{r.variety}</span>
+                    {r.lotCode && <span className="text-gray-400"> · {r.lotCode}</span>}
+                    <span className={`ml-2 text-gray-600 tabular-nums ${isReversed ? 'line-through' : ''}`}>
+                      {r.grainUsedKg} kg grain → {r.flourKg} kg flour + {r.chokerKg} kg choker
+                    </span>
+                    {isReversed && <span className="ml-2 text-[11px] text-amber-600 font-medium">corrected → see below</span>}
+                    {r.correctionOf && <span className="ml-2 text-[11px] text-indigo-600 font-medium">correction</span>}
+                  </div>
+                  {!isReversed && !isCorrecting && (
+                    <button onClick={() => startCorrection(r)}
+                      className="text-xs text-indigo-600 font-semibold border border-indigo-200 rounded px-2 py-1">
+                      Correct
+                    </button>
+                  )}
+                </div>
+
+                {isCorrecting && (
+                  <div className="mt-2 bg-gray-50 rounded-lg p-3 space-y-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="text-xs text-gray-500">
+                        Grain used (kg)
+                        <input type="number" min={0} step="0.1" value={correctionEntry.grainUsedKg}
+                          onChange={e => setCorrectionEntry(prev => ({ ...prev, grainUsedKg: e.target.value }))}
+                          className="mt-1 w-full border border-gray-200 rounded px-2 py-1.5 text-sm text-right tabular-nums" />
+                      </label>
+                      <label className="text-xs text-gray-500">
+                        Flour out (kg)
+                        <input type="number" min={0} step="0.1" value={correctionEntry.flourKg}
+                          onChange={e => setCorrectionEntry(prev => ({ ...prev, flourKg: e.target.value }))}
+                          className="mt-1 w-full border border-gray-200 rounded px-2 py-1.5 text-sm text-right tabular-nums" />
+                      </label>
+                      <label className="text-xs text-gray-500">
+                        Choker (kg)
+                        <input type="number" min={0} step="0.1" value={correctionEntry.chokerKg}
+                          onChange={e => setCorrectionEntry(prev => ({ ...prev, chokerKg: e.target.value }))}
+                          className="mt-1 w-full border border-gray-200 rounded px-2 py-1.5 text-sm text-right tabular-nums" />
+                      </label>
+                    </div>
+                    {correctionError && <div className="bg-red-50 text-red-700 text-xs rounded-lg px-3 py-2">{correctionError}</div>}
+                    <div className="flex gap-2">
+                      <button onClick={submitCorrection} disabled={correctionSaving}
+                        className="bg-gray-900 text-white rounded px-3 py-1.5 text-xs font-semibold disabled:opacity-40">
+                        {correctionSaving ? 'Saving…' : 'Save correction'}
+                      </button>
+                      <button onClick={cancelCorrection} disabled={correctionSaving}
+                        className="bg-white border border-gray-300 text-gray-700 rounded px-3 py-1.5 text-xs font-semibold">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
       </div>
     </div>
   )

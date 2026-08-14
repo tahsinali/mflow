@@ -122,6 +122,17 @@ const ERR_MESSAGES: Record<string, string> = {
   invalid_value: 'Enter a weight greater than 0.',
   job_not_found: 'This job could not be found — try reloading.',
   not_found: 'This job could not be found — try reloading.',
+  // production-run correction
+  bad_day: 'Pick a valid date.',
+  already_corrected: 'This entry was already corrected — reload to see the current version.',
+  not_a_production_run: 'This entry cannot be corrected here.',
+  variety_mismatch: 'That grain lot does not match this variety.',
+  grain_lot_not_grain: 'That lot is not a grain lot.',
+  invalid_grain_used: 'Enter grain used greater than 0.',
+  invalid_flour_kg: 'Enter flour out greater than 0.',
+  invalid_choker_kg: 'Choker cannot be negative.',
+  grain_insufficient: 'Not enough grain remaining in that lot for this correction.',
+  runs_read_failed: 'Could not load entries — reload and try again.',
   not_found_or_locked: 'This item was already completed or removed — reload to see the latest.',
   // produce-remainder
   job_not_completed: "Can't make a remainder yet — this job isn't finished (still in production or on QC hold). Release/finish it first.",
@@ -178,6 +189,14 @@ export function apiErrorCode(e: unknown): string {
 }
 export function apiErrorMessage(e: unknown): string {
   return ERR_MESSAGES[apiErrorCode(e)] ?? 'Could not save — please try again. If it keeps failing, tell the office.'
+}
+
+// Full parsed error body (not just the `error` code) — for endpoints whose 4xx response carries extra
+// detail a caller wants to surface (e.g. production-run correction's `correction_collision`, which
+// carries `drawnKg`/`requested` alongside the code).
+export function apiErrorDetail(e: unknown): Record<string, unknown> {
+  const raw = e instanceof Error ? e.message : String(e)
+  try { return JSON.parse(raw) } catch { return { error: raw } }
 }
 
 // Fetch an authenticated binary endpoint (e.g. a generated PDF) and open it in a new tab.
