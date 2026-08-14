@@ -282,10 +282,11 @@ export default function PlanBoard() {
               <tr className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-400">
                 <th className="text-left font-semibold px-4 py-3">Variety</th>
                 <th className="text-left font-semibold px-4 py-3">Status</th>
-                <th className="text-right font-semibold px-4 py-3">To mill</th>
-                <th className="text-right font-semibold px-4 py-3">Milled</th>
+                <th className="text-right font-semibold px-4 py-3">Demand</th>
                 <th className="text-right font-semibold px-4 py-3">Stock</th>
-                <th className="text-right font-semibold px-4 py-3">Today's target</th>
+                <th className="text-right font-semibold px-4 py-3">To Mill Total</th>
+                <th className="text-right font-semibold px-4 py-3">Today's Target</th>
+                <th className="text-right font-semibold px-4 py-3">Milled</th>
               </tr>
             </thead>
             <tbody>
@@ -430,20 +431,22 @@ function CampaignCard({ c, horizon, target, setTarget, drift, onUpdateDrift }: R
           <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ring-1 ${u.chip}`}>{u.label}</span>
         </div>
         <div className="flex gap-5 flex-wrap mt-3">
-          <Metric k="To mill" v={`${fmt(c.proposedKg)} kg`} big />
-          <Metric k="Milled today" v={`${fmt(c.producedKg)} kg`} />
-          <Metric k="In stock" v={`${fmt(c.poolKg)} kg`} />
+          <Metric k="Demand" v={`${fmt(c.demandKg)} kg`} />
+          <Metric k="Stock" v={`${fmt(c.poolKg)} kg`} />
+          <Metric k="To Mill Total" v={`${fmt(c.proposedKg)} kg`} big />
         </div>
         <div className="h-1.5 bg-gray-100 rounded mt-3 overflow-hidden"><div className="h-full bg-gray-800" style={{ width: `${pct}%` }} /></div>
 
         <div className="flex items-center gap-2 flex-wrap mt-3 pt-3 border-t border-dashed border-gray-200">
-          <span className="text-[11px] uppercase tracking-wide text-gray-400">Target</span>
+          <span className="text-[11px] uppercase tracking-wide text-gray-400">Today's Target</span>
           <input type="number" min={0} step={50} value={target} onChange={e => setTarget(Number(e.target.value))}
             className={`w-24 border rounded-lg px-2 py-1.5 text-sm text-right font-semibold tabular-nums ${warn ? (warn.level === 'crit' ? 'border-red-400' : 'border-amber-400') : 'border-gray-200'}`} /> <span className="text-xs text-gray-400">kg</span>
           <span className="text-xs text-gray-400">proposed {fmt(c.proposedKg)}</span>
           <div className="flex-1" />
           <button onClick={() => setTarget(0)} className="text-xs text-gray-500 border border-gray-200 rounded px-2 py-1 hover:text-gray-800">Not milling today → 0</button>
         </div>
+
+        <div className="mt-3"><Metric k="Milled" v={`${fmt(c.producedKg)} kg`} /></div>
 
         {warn && (
           <div className={`mt-2 text-xs rounded-lg px-3 py-2 flex gap-2 ${warn.level === 'crit' ? 'bg-red-50 text-gray-800 ring-1 ring-red-200' : 'bg-amber-50 text-gray-800 ring-1 ring-amber-200'}`}>
@@ -495,9 +498,9 @@ function PlanRow({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowPro
           )}
         </td>
         <td className="px-4 py-3"><span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ring-1 ${u.chip}`}>{u.label}</span></td>
-        <td className="px-4 py-3 text-right font-semibold tabular-nums">{fmt(c.proposedKg)}</td>
-        <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.producedKg)}</td>
+        <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.demandKg)}</td>
         <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.poolKg)}</td>
+        <td className="px-4 py-3 text-right font-semibold tabular-nums">{fmt(c.proposedKg)}</td>
         <td className="px-4 py-3 text-right">
           <div className="inline-flex items-center gap-1">
             <input type="number" min={0} step={50} value={target} onChange={e => setTarget(Number(e.target.value))}
@@ -508,10 +511,11 @@ function PlanRow({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowPro
             proposed {fmt(c.proposedKg)} · <button onClick={() => setTarget(0)} className="text-indigo-600">skip →0</button>
           </div>
         </td>
+        <td className="px-4 py-3 text-right tabular-nums text-gray-600">{fmt(c.producedKg)}</td>
       </tr>
       {(warn || drift || open) && (
         <tr className={warn?.level === 'crit' ? 'bg-red-50' : warn?.level === 'warn' ? 'bg-amber-50' : 'bg-gray-50'}>
-          <td colSpan={6} className="px-4 pb-3 pt-0">
+          <td colSpan={7} className="px-4 pb-3 pt-0">
             {warn && <div className="text-xs text-gray-800 mb-1"><span className={warn.level === 'crit' ? 'text-red-600 font-bold' : 'text-amber-600 font-bold'}>! </span>{warn.msg}</div>}
             {drift && (
               <div className="text-xs text-gray-800 mb-1 flex items-center gap-2">

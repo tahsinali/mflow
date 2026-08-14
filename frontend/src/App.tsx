@@ -84,7 +84,7 @@ import PayoutPage from './payroll/PayoutPage'
 import AdvancesPage from './payroll/AdvancesPage'
 import MyWagePage from './payroll/MyWagePage'
 import { MY_WAGE_ENABLED } from './nav/navItems'
-import PlanBoard from './pages/PlanBoard'
+import MillingPlanPage from './pages/MillingPlanPage'
 import ProductionRun from './pages/ProductionRun'
 import FlourQcQueue from './pages/FlourQcQueue'
 import FlourHeld from './pages/FlourHeld'
@@ -205,7 +205,7 @@ export default function App() {
             <Route path="/reports/mis" element={<ProfitLossPage />} />
             <Route path="/reports/cash-flow" element={<CashFlowStatementPage />} />
             <Route path="/reports/wages" element={<WagesPage />} />
-            <Route path="/plan" element={<PlanBoard />} />
+            <Route path="/plan" element={<MillingPlanPage />} />
             <Route path="/production/run" element={<ProductionRun />} />
             <Route path="/production/qc-queue" element={<FlourQcQueue />} />
             <Route path="/production/held" element={<FlourHeld />} />
