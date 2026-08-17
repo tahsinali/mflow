@@ -9,11 +9,16 @@ let ravi: any
 let sita: any
 const pm = () => as({ roles: ['plant_manager'], orgId })
 
+// The employment pivot (Phase 1/4): the wage pick-list and copy-last-month both resolve the
+// roster off `User.joinedOn`/`leftOn`, not `isActive`. Every worker made here needs a `joinedOn`
+// or they simply don't exist for those routes — exactly the prod footgun the pivot fixes.
+const JOINED = new Date('2026-01-01')
+
 beforeEach(async () => {
   await connectDB()
   orgId = await makeOrg()
-  ravi = await makeUser(orgId, { displayName: 'Ravi' })
-  sita = await makeUser(orgId, { displayName: 'Sita' })
+  ravi = await makeUser(orgId, { displayName: 'Ravi', joinedOn: JOINED })
+  sita = await makeUser(orgId, { displayName: 'Sita', joinedOn: JOINED })
 })
 
 const setWage = (userId: string, monthlyWage: number, effectiveMonth: string, dailyHours = 8) =>
@@ -70,9 +75,7 @@ test('re-posting the same worker+month corrects that row rather than duplicating
   expect(res.body.pool).toBe(19000)
 })
 
-test('inactive wage excluded from pool; other org excluded', async () => {
-  const r = await setWage(ravi.firebaseUid, 18000, '2026-08')
-  await pm().patch(`/api/reports/wages/${r.body._id}`).send({ active: false })
+test('a wage set in another org is excluded from this org\'s pool', async () => {
   const other = await makeOrg()
   const otherUser = await makeUser(other, { displayName: 'Z' })
   await as({ roles: ['plant_manager'], orgId: other }).post('/api/reports/wages')
@@ -97,11 +100,12 @@ test('bad effectiveMonth rejected on POST', async () => {
   expect(listRes.body.wages).toHaveLength(0)
 })
 
-test('negative monthlyWage rejected on POST and PATCH; pool unchanged', async () => {
+test('negative monthlyWage rejected on POST; pool unchanged and the existing row unhurt', async () => {
   expect((await setWage(ravi.firebaseUid, -1, '2026-08')).status).toBe(400)
-  const r = await setWage(ravi.firebaseUid, 18000, '2026-08')
-  const patchRes = await pm().patch(`/api/reports/wages/${r.body._id}`).send({ monthlyWage: -18000 })
-  expect(patchRes.status).not.toBe(200)
+  await setWage(ravi.firebaseUid, 18000, '2026-08')
+  // Re-POSTing the same (worker, month) with a negative value is rejected before it upserts —
+  // the earlier positive row must not be clobbered by a failed correction attempt.
+  expect((await setWage(ravi.firebaseUid, -18000, '2026-08')).status).toBe(400)
   const listRes = await pm().get('/api/reports/wages?month=2026-08')
   expect(listRes.body.pool).toBe(18000)
   expect(listRes.body.wages[0].monthlyWage).toBe(18000)
@@ -193,43 +197,91 @@ test('POST clears the opposite rate field — a daily worker`s row never carries
   expect(doc?.monthlyWage).toBeUndefined()
 })
 
-test('PATCH rejects a monthlyWage correction on a daily row, and a dailyRate correction on a monthly one', async () => {
-  const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily' })
-  const dailyRow = await setDailyWage(dev.firebaseUid, 500, '2026-08')
-  const wrongOnDaily = await pm().patch(`/api/reports/wages/${dailyRow.body._id}`).send({ monthlyWage: 20000 })
-  expect(wrongOnDaily.status).toBe(400)
-  expect(wrongOnDaily.body.error).toBe('wages_invalid')
-  // Rejected — nothing was written.
-  expect((await mongoose.connection.collection('workerwages').findOne({ orgId, userId: dev.firebaseUid }))?.dailyRate).toBe(500)
+// ── Phase 4: rate book simplified — no deactivate, no history-rewriting edit, copy-last-month ──
 
-  const monthlyRow = await setWage(ravi.firebaseUid, 18000, '2026-08')
-  const wrongOnMonthly = await pm().patch(`/api/reports/wages/${monthlyRow.body._id}`).send({ dailyRate: 500 })
-  expect(wrongOnMonthly.status).toBe(400)
-  expect(wrongOnMonthly.body.error).toBe('wages_invalid')
+test('the deactivate route is gone — PATCH /:id no longer exists', async () => {
+  const r = await setWage(ravi.firebaseUid, 18000, '2026-08')
+  const res = await pm().patch(`/api/reports/wages/${r.body._id}`).send({ active: false })
+  expect(res.status).toBe(404)
+  // And the row is genuinely untouched — active still defaults true.
+  const list = await pm().get('/api/reports/wages?month=2026-08')
+  expect(list.body.wages[0].active).toBe(true)
 })
 
-// The bug this guards: a worker's wageType can change (Employees page, Phase 2/4) after their
-// WorkerWage row was created. PATCH must not let a correction under the NEW type leave the OLD
-// type's rate still sitting on the row — a monthly-priced payslip must never freeze a leftover
-// dailyRate (services/payroll.ts computeMonth gates the freeze by `type`, but the ROW itself must
-// stay clean too, since it's what every future month's resolution reads from).
-test('PATCH clears the opposite rate field when the worker`s wageType has since changed', async () => {
-  const flip = await makeUser(orgId, { displayName: 'Flip', wageType: 'daily' })
-  const created = await setDailyWage(flip.firebaseUid, 500, '2026-08')
-  expect(created.body.dailyRate).toBe(500)
+test('an edit writes an effective-this-month row and never mutates a prior row', async () => {
+  await setWage(ravi.firebaseUid, 18000, '2026-06')          // June: the only row so far
+  await setWage(ravi.firebaseUid, 21000, '2026-08')          // "editing" the August (inherited) view
 
-  // Flipped to monthly on the Employees page (Phase 2 UI, not exercised here) — then this row is
-  // corrected under the new type.
+  const june = await mongoose.connection.collection('workerwages')
+    .findOne({ orgId, userId: ravi.firebaseUid, effectiveMonth: '2026-06' })
+  expect(june?.monthlyWage).toBe(18000)                       // untouched by the August edit
+
+  const august = await pm().get('/api/reports/wages?month=2026-08')
+  expect(august.body.wages[0].monthlyWage).toBe(21000)
+  expect(august.body.wages[0].inherited).toBe(false)          // August now has its OWN row
+  expect(august.body.wages[0].effectiveMonth).toBe('2026-08')
+
+  // July sits between the two rows and still resolves to the original June rate — the edit did
+  // not retroactively change what July (already "paid") looks like either.
+  expect(await sumWagePool(orgId, '2026-07')).toBe(18000)
+})
+
+// ── copy-last-month ─────────────────────────────────────────────────────────────────────────
+
+test('copy-last-month fills in only workers missing a row for the viewed month', async () => {
+  await setWage(ravi.firebaseUid, 18000, '2026-07')           // Ravi: nothing for August yet
+  await setWage(sita.firebaseUid, 16000, '2026-08')            // Sita: already has an August row
+
+  const res = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
+  expect(res.status).toBe(200)
+  expect(res.body.copied).toBe(1)                              // only Ravi was missing
+
+  const list = await pm().get('/api/reports/wages?month=2026-08')
+  const raviRow = list.body.wages.find((w: any) => w.userId === ravi.firebaseUid)
+  expect(raviRow.monthlyWage).toBe(18000)
+  expect(raviRow.inherited).toBe(false)                        // a real August row now exists
+  expect(raviRow.effectiveMonth).toBe('2026-08')
+  const sitaRow = list.body.wages.find((w: any) => w.userId === sita.firebaseUid)
+  expect(sitaRow.monthlyWage).toBe(16000)                      // Sita's own row is untouched
+})
+
+test('copy-last-month is idempotent on a second run', async () => {
+  await setWage(ravi.firebaseUid, 18000, '2026-07')
+  const first = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
+  expect(first.body.copied).toBe(1)
+  const second = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
+  expect(second.body.copied).toBe(0)                           // already has an August row now
+  const list = await pm().get('/api/reports/wages?month=2026-08')
+  expect(list.body.wages).toHaveLength(1)                      // not duplicated
+})
+
+test('copy-last-month skips a departed worker', async () => {
+  await setWage(ravi.firebaseUid, 18000, '2026-06')
   await mongoose.connection.collection('users').updateOne(
-    { firebaseUid: flip.firebaseUid }, { $set: { wageType: 'monthly' } },
+    { firebaseUid: ravi.firebaseUid }, { $set: { leftOn: new Date('2026-07-15') } },
   )
-  const patched = await pm().patch(`/api/reports/wages/${created.body._id}`).send({ monthlyWage: 20000 })
-  expect(patched.status).toBe(200)
-  expect(patched.body.monthlyWage).toBe(20000)
-  expect(patched.body.dailyRate == null).toBe(true)
+  const res = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
+  expect(res.body.copied).toBe(0)
+  const augustRow = await mongoose.connection.collection('workerwages')
+    .findOne({ orgId, userId: ravi.firebaseUid, effectiveMonth: '2026-08' })
+  expect(augustRow).toBeNull()                                 // nothing stamped for August
+})
+
+test('copy-last-month copies forward whatever field the prior row actually had, even if wageType has since changed', async () => {
+  const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily', joinedOn: JOINED })
+  await setDailyWage(dev.firebaseUid, 500, '2026-07')
+  // Flipped to monthly on the Employees page since — the July row is still a dailyRate row.
+  await mongoose.connection.collection('users').updateOne({ firebaseUid: dev.firebaseUid }, { $set: { wageType: 'monthly' } })
+
+  const res = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
+  expect(res.body.copied).toBe(1)                              // ravi/sita have no prior rate to copy
 
   const doc = await mongoose.connection.collection('workerwages')
-    .findOne({ _id: new mongoose.Types.ObjectId(created.body._id) })
-  expect(doc?.monthlyWage).toBe(20000)
-  expect(doc?.dailyRate).toBeUndefined()   // the stale daily rate was cleared, not left stacked
+    .findOne({ orgId, userId: dev.firebaseUid, effectiveMonth: '2026-08' })
+  expect(doc?.dailyRate).toBe(500)                              // literal carry-forward, not reconciled
+  expect(doc?.monthlyWage).toBeUndefined()
+})
+
+test('copy-last-month is money-gated', async () => {
+  expectDenied(await as({ roles: ['packer'], orgId }).post('/api/reports/wages/copy-last-month?month=2026-08'))
 })

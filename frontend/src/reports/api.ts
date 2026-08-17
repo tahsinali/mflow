@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPatch, apiPut } from '../api/client'
+import { apiGet, apiPost, apiPut } from '../api/client'
 
 // ── Detailed common-size MIS (per-channel P&L waterfall) ─────────────────────
 export interface PnlChannel { key: string; name: string }
@@ -40,16 +40,18 @@ export const savePnlOverrides = (month: string, overrides: PnlOverrides) =>
   apiPut<{ ok: boolean; overrides: PnlOverrides }>('/reports/pnl/overrides', { month, overrides })
 
 // A wage row is keyed on a worker (userId), not a typed name. `inherited` means the effective rate
-// for the viewed month comes from an EARLIER month's row — editing it should add a row for this
-// month rather than rewriting the older one, which governs months that may already be paid.
+// for the viewed month comes from an EARLIER month's row — editing it ALWAYS adds/corrects the row
+// for the VIEWED month (never rewrites the older one, which may govern months already paid). There
+// is no deactivate/activate — `active` is a dormant field, never written by this page.
+export type WageType = 'daily' | 'monthly'
 export interface WageRow {
   _id: string; userId: string; userName: string
-  monthlyWage: number; dailyHours: number
-  effectiveMonth: string; active: boolean; inherited: boolean
+  monthlyWage?: number; dailyRate?: number; dailyHours: number
+  effectiveMonth: string; active: boolean; inherited: boolean; wageType: WageType
 }
 export interface WageWorker {
   userId: string; name: string; roles: string[]
-  joinedOn: string | null; leftOn: string | null; hasWage: boolean
+  joinedOn: string | null; leftOn: string | null; hasWage: boolean; wageType: WageType
 }
 // ── Cash Flow Statement (direct method, bank-authoritative) — mirrors backend CashFlowStatement ──
 export interface CashSubtotalLine { key: string; label: string; amount: number }
@@ -65,6 +67,10 @@ export const fetchCashFlow = (month: string) => apiGet<CashFlowStatement>(`/repo
 
 export const fetchWages = (month: string) => apiGet<{ wages: WageRow[]; pool: number }>(`/reports/wages?month=${month}`)
 export const fetchWageWorkers = () => apiGet<{ workers: WageWorker[] }>('/reports/wages/workers')
-export const addWage = (userId: string, monthlyWage: number, effectiveMonth: string, dailyHours: number) =>
-  apiPost('/reports/wages', { userId, monthlyWage, effectiveMonth, dailyHours })
-export const updateWage = (id: string, patch: Partial<Pick<WageRow, 'monthlyWage' | 'active' | 'dailyHours'>>) => apiPatch(`/reports/wages/${id}`, patch)
+// `rate` carries exactly the field the worker's wageType calls for — the route rejects the wrong
+// one. Upserts by (userId, effectiveMonth): this is ALSO how an edit is saved, inherited row or
+// not — there is no separate "correct an existing row" call anymore (PATCH /:id is gone).
+export const addWage = (userId: string, rate: { monthlyWage?: number; dailyRate?: number }, effectiveMonth: string, dailyHours: number) =>
+  apiPost('/reports/wages', { userId, ...rate, effectiveMonth, dailyHours })
+export const copyLastMonth = (month: string) =>
+  apiPost<{ copied: number }>(`/reports/wages/copy-last-month?month=${month}`, {})

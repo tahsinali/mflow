@@ -139,7 +139,7 @@ export default function EmployeesPage() {
                         // "/mo" suffix would be actively wrong, not just outdated, so show neither.
                         <span className="text-gray-400 font-normal italic">rate not tracked yet</span>
                       ) : rate ? (
-                        `${rupees(rate.monthlyWage)}/mo`
+                        `${rupees(rate.monthlyWage ?? 0)}/mo`
                       ) : (
                         <span className="text-gray-400 font-normal italic">no rate</span>
                       )}
