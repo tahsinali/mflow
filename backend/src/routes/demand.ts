@@ -12,7 +12,7 @@ const DAY = 864e5
 const RANGE_KEYS = ['today', 'yesterday', 'last7', 'mtd', 'custom'] as const
 type RangeKey = (typeof RANGE_KEYS)[number]
 const DEFAULT_RANGE: RangeKey = 'last7'
-const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
+export const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
 // A YYYY-MM-DD (an IST calendar day) → 00:00 IST of that day. Noon-UTC lands mid-IST-day so the day
 // resolves regardless of the ±5:30 shift.
 const istMidnightFromYmd = (ymd: string) => startOfTodayIST(new Date(`${ymd}T12:00:00Z`))

@@ -68,3 +68,24 @@ export const fetchWageWorkers = () => apiGet<{ workers: WageWorker[] }>('/report
 export const addWage = (userId: string, monthlyWage: number, effectiveMonth: string, dailyHours: number) =>
   apiPost('/reports/wages', { userId, monthlyWage, effectiveMonth, dailyHours })
 export const updateWage = (id: string, patch: Partial<Pick<WageRow, 'monthlyWage' | 'active' | 'dailyHours'>>) => apiPatch(`/reports/wages/${id}`, patch)
+
+// ── SKU Profit Opportunity (demand-based, per-SKU ranked) ────────────────────
+export interface SkuProfitClientRow {
+  clientGstin: string; clientName: string
+  units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
+}
+export interface SkuProfitRow {
+  clientSku: string; productLabel: string
+  units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
+  clients: SkuProfitClientRow[]
+}
+export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
+export interface SkuProfitReport {
+  range: string; from: string; to: string
+  skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]
+}
+export const fetchSkuProfit = (range: string, from?: string, to?: string) => {
+  const q = new URLSearchParams({ range })
+  if (range === 'custom' && from && to) { q.set('from', from); q.set('to', to) }
+  return apiGet<SkuProfitReport>(`/reports/sku-profit?${q.toString()}`)
+}

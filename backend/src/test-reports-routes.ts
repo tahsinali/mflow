@@ -39,3 +39,23 @@ test('month fallback uses current IST month when omitted or malformed', async ()
   expect(Array.isArray(resBadMonth.body.channels)).toBe(true)
   expect(resBadMonth.body.month).toMatch(/^\d{4}-(0[1-9]|1[0-2])$/)
 })
+
+test('sku-profit is money-gated and returns a zeroed shape with no demand', async () => {
+  const res = await as({ roles: ['packer'], orgId }).get('/api/reports/sku-profit')
+  expect(res.status).toBe(403)
+  expect(res.body.error).toBe('forbidden')
+
+  const ok = await pm().get('/api/reports/sku-profit?range=last7')
+  expect(ok.status).toBe(200)
+  expect(ok.body.skus).toEqual([])
+  expect(ok.body.totals.profit).toBe(0)
+  expect(ok.body.range).toBe('last7')
+  expect(typeof ok.body.from).toBe('string')
+  expect(typeof ok.body.to).toBe('string')
+})
+
+test('sku-profit defaults to last7 when range is omitted', async () => {
+  const res = await pm().get('/api/reports/sku-profit')
+  expect(res.status).toBe(200)
+  expect(res.body.range).toBe('last7')
+})
