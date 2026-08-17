@@ -265,8 +265,11 @@ router.post('/reconcile/commit', requireAuth, async (req, res) => {
 })
 
 // Generic physical-count reconciliation across inventory types (flour|raw|finished_goods|packing).
-// plant_manager or inventory_manager. Body: { itemId, physicalQty }. Preview is a dry-run; commit applies.
-const RECONCILE_ROLES = ['plant_manager', 'inventory_manager']
+// plant_manager, inventory_manager, or supervisor across all four categories — widened from the
+// per-category manual-adjust gates it replaces (flour's was STOCK_ROLES; raw/FG/packing's were
+// plant_manager/inventory_manager only) so supervisor keeps/gains one uniform correction capability.
+// Body: { itemId, physicalQty }. Preview is a dry-run; commit applies.
+const RECONCILE_ROLES = ['plant_manager', 'inventory_manager', 'supervisor']
 function reconcileBody(req: import('express').Request):
   { itemId: string; physicalQty: number; adapter: ReturnType<typeof reconcileAdapter> } | { error: string } {
   const adapter = reconcileAdapter(String(req.params.category))

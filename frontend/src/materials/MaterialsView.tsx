@@ -58,6 +58,9 @@ function StatusPill({ status }: { status: Material['status'] }) {
 export default function MaterialsView() {
   const { user } = useAuth()
   const isInv = !!user?.roles.includes('inventory_manager') || !!user?.roles.includes('plant_manager')
+  // Reconcile is gated wider on the backend (plant_manager/inventory_manager/supervisor, uniform across
+  // categories) than isInv above, which also guards unrelated config/leftovers capabilities on this page.
+  const canReconcile = isInv || !!user?.roles.includes('supervisor')
 
   const [items, setItems] = useState<Material[]>([])
   const [loading, setLoading] = useState(true)
@@ -239,7 +242,7 @@ export default function MaterialsView() {
         </div>
       )}
 
-      {isInv && (
+      {canReconcile && (
         <ReconcilePanel category="packing" title="Reconcile packing materials to physical count"
           items={items.map((m): ReconcileItem => ({ itemId: m._id, label: m.name, unit: m.unit ?? 'pcs', bookOnHand: m.onHand }))}
           onDone={load} />
