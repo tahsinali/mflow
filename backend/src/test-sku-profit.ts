@@ -38,6 +38,18 @@ describe('computeSkuProfitReport', () => {
     await ProductConfig.create({ orgId: ORG, productKey: 'besan', rawMaterialId: besan._id, productType: 'milled', updatedBy: 'u' })
     // 'ghost' has no RawMaterial/ProductConfig at all — deliberately uncosted.
 
+    // Pancake Mix: a blend SKU with one repack component (besan at 1.0 fraction).
+    await ProductConfig.create({ orgId: ORG, productKey: 'pancake-mix', productType: 'blend', blendRecipe: [{ kind: 'repack', ref: String(besan._id), fraction: 1 }], updatedBy: 'u' })
+    const pancakeMix = await PackingMaterial.create({ orgId: ORG, productSku: 'PANCAKE-500G', unitCost: 8, size: '500g', category: 'blank_pouch', name: 'pouch', tracking: 'manual', createdBy: 'u' })
+    await MaterialBom.create({ orgId: ORG, productSku: 'PANCAKE-500G', lines: [{ materialId: pancakeMix._id, qty: 1 }], updatedBy: 'u' })
+
+    // Zero-cost raw material: deliberately ₹0, should be flagged.
+    const zeroCost = await RawMaterial.create({ orgId: ORG, varietyKey: 'zero-cost-flour', name: 'Zero Cost Flour', unitCost: 0, createdBy: 'u' })
+    await GrainLot.create({ orgId: ORG, rawMaterialId: zeroCost._id, unitCost: 0, receivedAt: new Date('2026-08-01'), qtyReceived: 1000, lotId: 'GL3', receivedBy: 'u' })
+    await ProductConfig.create({ orgId: ORG, productKey: 'zero-cost-atta', rawMaterialId: zeroCost._id, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
+    const zeroCostPouch = await PackingMaterial.create({ orgId: ORG, productSku: 'ZERO-1KG', unitCost: 5, size: '1kg', category: 'blank_pouch', name: 'pouch', tracking: 'manual', createdBy: 'u' })
+    await MaterialBom.create({ orgId: ORG, productSku: 'ZERO-1KG', lines: [{ materialId: zeroCostPouch._id, qty: 1 }], updatedBy: 'u' })
+
     await PoDraft.create({
       orgId: ORG, poNumber: 'PO-1', clientName: 'Zomato', clientGstin: 'G1', createdBy: 'u',
       status: 'created', dispatchTargetDate: new Date('2026-08-10'),
@@ -46,6 +58,8 @@ describe('computeSkuProfitReport', () => {
         { clientSku: 'BESAN-1KG', productLabel: 'Besan', qty: 50, unitPrice: 55, packSizeGrams: 1000, grainVariety: 'besan', productionMode: 'repack' },
         { clientSku: 'GHOST-1KG', productLabel: 'Ghost', qty: 10, unitPrice: 30, packSizeGrams: 1000, grainVariety: 'ghost', productionMode: 'in_house' },
         { clientSku: 'FREE-1KG', productLabel: 'Free Sample', qty: 5, unitPrice: null, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' },
+        { clientSku: 'PANCAKE-500G', productLabel: 'Pancake Mix', qty: 40, unitPrice: 80, packSizeGrams: 500, grainVariety: 'pancake-mix', productionMode: 'in_house' },
+        { clientSku: 'ZERO-1KG', productLabel: 'Zero Cost Atta', qty: 30, unitPrice: 50, packSizeGrams: 1000, grainVariety: 'zero-cost-flour', productionMode: 'in_house' },
       ],
     })
     // Same SKU, different client, worse negotiated price — tests the per-client drilldown + SKU rollup.
@@ -86,15 +100,24 @@ describe('computeSkuProfitReport', () => {
     expect(besanRow.rawCost).toBe(50 * 50)
     expect(besanRow.revenue).toBe(50 * 55)
 
-    // Ghost (no cost master) and Free (null price) are excluded from totals and flagged.
+    // Pancake Mix (blend): 40u@₹80, 500g each = 20kg total. Blend component (besan) at 1.0 fraction, ₹50/kg → 20 * 50 = ₹1000. Packing ₹8/unit.
+    const pancakeRow = report.skus.find(r => r.clientSku === 'PANCAKE-500G')!
+    expect(pancakeRow.units).toBe(40)
+    expect(pancakeRow.revenue).toBe(40 * 80)
+    expect(pancakeRow.rawCost).toBeCloseTo(20 * 50, 5)  // 20kg * ₹50/kg
+    expect(pancakeRow.packingCost).toBe(40 * 8)
+    expect(pancakeRow.profit).toBeCloseTo(pancakeRow.revenue - pancakeRow.rawCost - pancakeRow.packingCost, 5)
+
+    // Ghost (no cost master), Free (null price), and Zero (zero raw cost) are excluded from totals and flagged.
     expect(report.skus.find(r => r.clientSku === 'GHOST-1KG')).toBeUndefined()
     expect(report.skus.find(r => r.clientSku === 'FREE-1KG')).toBeUndefined()
+    expect(report.skus.find(r => r.clientSku === 'ZERO-1KG')).toBeUndefined()
     const reasons = report.costGapFlags.map(f => `${f.sku}:${f.reason}`).sort()
-    expect(reasons).toEqual(['FREE-1KG:unpriced', 'GHOST-1KG:uncosted'])
+    expect(reasons).toEqual(['FREE-1KG:unpriced', 'GHOST-1KG:uncosted', 'ZERO-1KG:zero_raw_cost'])
 
     // Totals reconcile to the sum of SKU rows.
     const sumProfit = report.skus.reduce((s, r) => s + r.profit, 0)
     expect(report.totals.profit).toBeCloseTo(sumProfit, 5)
-    expect(report.totals.units).toBe(ragiRow.units + besanRow.units)
+    expect(report.totals.units).toBe(ragiRow.units + besanRow.units + pancakeRow.units)
   })
 })
