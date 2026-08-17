@@ -74,10 +74,13 @@ router.get('/', requireAuth, async (_req, res) => {
   // pinHash is select:false; ask for it only to derive the boolean `hasPin` (the hash never ships).
   const users = await User.find({ orgId: res.locals.orgId }).select('+pinHash').sort({ displayName: 1 })
   res.json(users.map(u => ({
-    id: String(u._id), email: u.get('email'), notifyEmail: u.get('notifyEmail') ?? '',
+    id: String(u._id), firebaseUid: u.get('firebaseUid'), email: u.get('email'), notifyEmail: u.get('notifyEmail') ?? '',
     displayName: u.get('displayName'),
     roles: u.get('roles') ?? [], skills: u.get('skills') ?? [], isActive: u.get('isActive') !== false,
     joinedOn: u.get('joinedOn') ?? null, leftOn: u.get('leftOn') ?? null,
+    // phone + wageType surface here (employee-master summary for the Employees list); bank is
+    // deliberately NOT selected/returned by this bulk endpoint — see GET /:id/profile below.
+    phone: u.get('phone') ?? '', wageType: u.get('wageType') ?? null,
     loginCode: u.get('loginCode') ?? null, hasPin: !!u.get('pinHash'),
   })))
 })
@@ -178,6 +181,92 @@ router.patch('/:id/employment', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[users employment]', err)
     res.status(400).json({ error: 'employment_update_failed' })
+  }
+})
+
+// Single-employee detail INCLUDING bank — plant-manager gated, deliberately separate from the list
+// endpoint above (GET /) so bank details never ship in a bulk response by accident. Read one
+// employee at a time, to prefill the Employees page edit form.
+router.get('/:id/profile', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+      .select('+bank.accountNumber +bank.ifsc +bank.holderName')
+    if (!user) return res.status(404).json({ error: 'not_found' })
+    const bank = user.get('bank') as { accountNumber?: string; ifsc?: string; holderName?: string } | undefined
+    res.json({
+      id: String(user._id),
+      phone: user.get('phone') ?? '',
+      address: user.get('address') ?? '',
+      wageType: user.get('wageType') ?? null,
+      joinedOn: user.get('joinedOn') ?? null,
+      leftOn: user.get('leftOn') ?? null,
+      bank: { accountNumber: bank?.accountNumber ?? '', ifsc: bank?.ifsc ?? '', holderName: bank?.holderName ?? '' },
+    })
+  } catch (err) {
+    console.error('[users GET profile]', err)
+    res.status(400).json({ error: 'profile_load_failed' })
+  }
+})
+
+// PATCH /api/users/:id/profile  { phone?, address?, bank?: { accountNumber?, ifsc?, holderName? } | null, wageType? }
+// Employee-master fields: contact + bank details + pay type (the daily-vs-monthly checkbox — see
+// docs/superpowers/specs/2026-08-12-attendance-wages-employees-design.md §1/§3). Plant-manager gated
+// because it carries bank details and a field (wageType) that steers payroll's computation branch.
+// Explicit allowlist — never spreads req.body. A string value sets; '' or null clears (unset).
+router.patch('/:id/profile', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  const body = req.body ?? {}
+  const set: Record<string, unknown> = {}
+  const unset: Record<string, ''> = {}
+
+  if (body.phone !== undefined) {
+    if (body.phone !== null && typeof body.phone !== 'string') return res.status(400).json({ error: 'invalid_phone' })
+    const phone = typeof body.phone === 'string' ? body.phone.trim() : ''
+    if (phone) set.phone = phone; else unset.phone = ''
+  }
+  if (body.address !== undefined) {
+    if (body.address !== null && typeof body.address !== 'string') return res.status(400).json({ error: 'invalid_address' })
+    const address = typeof body.address === 'string' ? body.address.trim() : ''
+    if (address) set.address = address; else unset.address = ''
+  }
+  if (body.wageType !== undefined) {
+    if (body.wageType !== null && !['daily', 'hourly', 'monthly'].includes(body.wageType)) {
+      return res.status(400).json({ error: 'invalid_wage_type' })
+    }
+    if (body.wageType === null) unset.wageType = ''; else set.wageType = body.wageType
+  }
+  if (body.bank !== undefined) {
+    if (body.bank === null) {
+      unset.bank = ''
+    } else if (typeof body.bank !== 'object' || Array.isArray(body.bank)) {
+      return res.status(400).json({ error: 'invalid_bank' })
+    } else {
+      const { accountNumber, ifsc, holderName } = body.bank
+      if (accountNumber !== undefined && typeof accountNumber !== 'string') return res.status(400).json({ error: 'invalid_bank' })
+      if (ifsc !== undefined && typeof ifsc !== 'string') return res.status(400).json({ error: 'invalid_bank' })
+      if (holderName !== undefined && typeof holderName !== 'string') return res.status(400).json({ error: 'invalid_bank' })
+      set.bank = {
+        accountNumber: (typeof accountNumber === 'string' ? accountNumber : '').trim(),
+        ifsc: (typeof ifsc === 'string' ? ifsc : '').trim().toUpperCase(),
+        holderName: (typeof holderName === 'string' ? holderName : '').trim(),
+      }
+    }
+  }
+
+  if (!Object.keys(set).length && !Object.keys(unset).length) return res.status(400).json({ error: 'nothing_to_update' })
+
+  try {
+    const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
+    if (!user) return res.status(404).json({ error: 'not_found' })
+    const update: Record<string, unknown> = {}
+    if (Object.keys(set).length) update.$set = set
+    if (Object.keys(unset).length) update.$unset = unset
+    await User.updateOne({ _id: user._id }, update)
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[users PATCH profile]', err)
+    res.status(400).json({ error: 'profile_update_failed' })
   }
 })
 
