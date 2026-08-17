@@ -27,6 +27,8 @@ We want the same reconcile UX for all of them.
    - **Overage** (physical > book): book a positive correction. This is a **behavior change for flour**, which today only writes down.
 3. **Unify all five into the engine**, including refactoring the live flour path to route through it. The existing flour service (`planVarietyReconcile`/`commitVarietyReconcile`) and its routes (`/stock/reconcile[/commit]`) are **kept working** (the deployed frontend and old cached bundles call them), extended for bidirectional overage, and **wrapped** by the flour adapter — least-risk unification.
 4. **No new persistence model.** The existing ledgers/adjustments ARE the audit trail. Every reconcile write carries a `physical reconciliation YYYY-MM-DD` note (or `adjustReason`). A dedicated `StockReconciliation` batch/undo record is a deliberate **non-goal** (future work if undo is ever needed).
+5. **Remove the manual ± adjustment forms from all four stock pages.** Reconcile is strictly more general — any manual delta is expressible as `physical = book ± delta`, so the manual forms are now redundant surface area, not a distinct capability. The forms (flour's "Adjust Milled Flour Stock", additive/repack's `MaterialAdjustForm` ×2, raw materials', finished goods', and packing's "Update stock") are **deleted from the frontend**, replaced entirely by `ReconcilePanel`. **Backend adjust endpoints are kept** (`POST /stock/adjustments`, `/raw-materials/:id/adjust`, `/raw-materials/lots/:lotId/adjust`, `/materials/stock-in`, `/finished-goods/lots/:lotId/adjust`) — out of caution, since other flows/scripts may call them directly; only their UI entry points are removed.
+6. **Reconcile routes widened to `plant_manager` OR `inventory_manager`.** The manual forms being removed were gated `INV_ROLES` (plant_manager + inventory_manager) on raw/FG/packing, and the wider `STOCK_ROLES` (+ops_manager +supervisor) on flour. Deleting those forms without widening reconcile would strip inventory_manager of all UI stock-correction ability — a real capability regression, confirmed with Tahsin. The **new generic** `/stock/reconcile/:category/*` routes (Task 6) check `plant_manager` OR `inventory_manager`. The **pre-existing legacy** flour routes (`POST /stock/reconcile`, `POST /stock/reconcile/commit`, already live pre-plan) are left `plant_manager`-only — they are a pure back-compat shim for old cached bundles; the rebuilt frontend never calls them (StockView's flour section now uses the generic `category="flour"` panel).
 
 ## Persistence per category (necessarily differs; the interface hides it)
 
@@ -102,7 +104,7 @@ const ADAPTERS: Record<ReconcileCategory, ReconcileAdapter> = {
 export function reconcileAdapter(category: string): ReconcileAdapter | null
 ```
 
-### Routes (`backend/src/routes/stock.ts`, generic; plant_manager only)
+### Routes (`backend/src/routes/stock.ts`, generic; `plant_manager` OR `inventory_manager`)
 
 - `POST /stock/reconcile/:category/preview` body `{ itemId, physicalQty }` → `ReconcilePlan` (dry-run).
 - `POST /stock/reconcile/:category/commit` body `{ itemId, physicalQty }` → `ReconcilePlan` (applies).
@@ -123,14 +125,14 @@ Validation: unknown category → 400 `invalid_category`; missing itemId → 400 
 - **Overage** always books a single grouping-level positive correction (never a lot write-off). For `raw`, this reuses the existing seed-adjustment-lot path (`GRN-…-000`). For `flour`, a `StockAdjustment` row.
 - **Raw shrink residual** is structurally ~0 (book = Σ lot remaining). If a race leaves a tiny residual, it surfaces in `residual` and the panel tells the manager to adjust manually (matches flour's existing residual copy).
 - **FG/packing** never use FEFO — a single signed `adjustment` row. `writeOffs` is `[]`; the panel shows the single correction line.
-- **Role gate:** all reconcile routes are `plant_manager` only (matches the existing flour reconcile), stricter than the `INV_ROLES` manual-adjust forms. Deliberate: reconcile is a bulk truth-up.
+- **Role gate:** the new generic reconcile routes are `plant_manager` OR `inventory_manager` (Decision 6) — since the manual forms they replace are gone, reconcile must remain reachable by whoever previously used those forms.
 - **Test-data:** reconcile writes ledger/adjustment rows scoped by `orgId`; no `isTest` tagging (these are corrections to real stock, same as the existing adjust paths).
 
 ## Non-goals
 
 - No date-range/period reconciliation, no reconciliation snapshot/history model, no multi-row undo.
 - No change to how on-hand is computed or displayed.
-- No change to the manual ± adjustment forms (they stay as the fine-grained tool; reconcile is the count-to-truth tool).
+- No removal of the backend adjust endpoints themselves (Decision 5) — only their frontend forms.
 - Packing gains no lot dimension.
 
 ## Testing

@@ -14,7 +14,8 @@
 
 - `orgId` from `res.locals.orgId`, `createdBy`/`userId` from `res.locals.uid` — never from `req.body`.
 - Explicit field allowlists on all `Model.create()`; no `...req.body` spreads.
-- Reconcile routes are **`plant_manager` only** (`hasRole(res, 'plant_manager')`), matching the existing flour reconcile.
+- The **new generic** reconcile routes (`/stock/reconcile/:category/*`, Task 6) are **`plant_manager` OR `inventory_manager`** (`hasRole(res, 'plant_manager') || hasRole(res, 'inventory_manager')`). This widened from the original plant_manager-only design after Task 8 was expanded to delete the manual ± adjustment forms (which were reachable by inventory_manager) — see spec Decision 6. The **pre-existing legacy** flour routes (`POST /stock/reconcile`, `POST /stock/reconcile/commit`, already live pre-plan, untouched by Task 2) stay `plant_manager`-only — pure back-compat shim for old cached bundles, never called by the rebuilt frontend.
+- **The manual ± adjustment forms are deleted from all four stock pages** (Task 8, expanded per spec Decision 5) — reconcile is strictly more general (`physical = book ± delta` expresses any manual delta), so keeping both is redundant surface area. Backend adjust endpoints stay (other flows may call them); only the frontend forms + their now-dead handlers/state go.
 - Ledger reconcile rows use row-kind `reason: 'adjustment'`; the human audit note is `physical reconciliation YYYY-MM-DD`. Flour overage uses `StockAdjustment.reason: 'found_stock'`.
 - Errors logged server-side only; opaque codes to client (`reconcile_failed`, `invalid_category`, `item_required`, `invalid_physical`).
 - Backend TS: `npx tsc --noEmit` before every commit. Frontend: `npm run build` (`tsc -b && vite build`), NOT `tsc --noEmit`.
@@ -727,6 +728,7 @@ import { as, expectDenied } from './test/http'
 
 const ORG = 'rec-generic'
 const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-1' }
+const inv = { roles: ['inventory_manager'], orgId: ORG, uid: 'inv-1' }
 const sup = { roles: ['supervisor'], orgId: ORG, uid: 'sup-1' }
 
 async function seedPacking() {
@@ -742,6 +744,12 @@ describe('generic reconcile routes — auth + contract', () => {
     const mat = await seedPacking()
     const res = await as(sup).post('/api/stock/reconcile/packing/preview').send({ itemId: String(mat._id), physicalQty: 4800 })
     expectDenied(res, [403])
+  })
+
+  it('allows inventory_manager to preview (matches the deleted manual-adjust forms it replaces)', async () => {
+    const mat = await seedPacking()
+    const res = await as(inv).post('/api/stock/reconcile/packing/preview').send({ itemId: String(mat._id), physicalQty: 4800 })
+    expect(res.status).toBe(200)
   })
 
   it('400s an unknown category', async () => {
@@ -787,7 +795,8 @@ import { reconcileAdapter } from '../services/reconcile'
 Immediately BEFORE `export default router` (after the existing `/reconcile/commit` route), add:
 ```ts
 // Generic physical-count reconciliation across inventory types (flour|raw|finished_goods|packing).
-// plant_manager only. Body: { itemId, physicalQty }. Preview is a dry-run; commit applies.
+// plant_manager or inventory_manager. Body: { itemId, physicalQty }. Preview is a dry-run; commit applies.
+const RECONCILE_ROLES = ['plant_manager', 'inventory_manager']
 function reconcileBody(req: import('express').Request):
   { itemId: string; physicalQty: number; adapter: ReturnType<typeof reconcileAdapter> } | { error: string } {
   const adapter = reconcileAdapter(String(req.params.category))
@@ -800,7 +809,7 @@ function reconcileBody(req: import('express').Request):
 }
 
 router.post('/reconcile/:category/preview', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!RECONCILE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const p = reconcileBody(req)
   if ('error' in p) return res.status(400).json({ error: p.error })
   try {
@@ -809,7 +818,7 @@ router.post('/reconcile/:category/preview', requireAuth, async (req, res) => {
 })
 
 router.post('/reconcile/:category/commit', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!RECONCILE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const p = reconcileBody(req)
   if ('error' in p) return res.status(400).json({ error: p.error })
   try {
@@ -823,7 +832,7 @@ router.post('/reconcile/:category/commit', requireAuth, async (req, res) => {
 - [ ] **Step 5: Run test — verify it passes**
 
 Run: `cd backend && npx vitest run src/test-reconcile-generic-routes.ts`
-Expected: PASS (4 tests).
+Expected: PASS (5 tests).
 
 - [ ] **Step 6: `tsc` + full reconcile suite + commit**
 
@@ -986,13 +995,15 @@ git commit -m "feat(reconcile): generic frontend reconcile API + ReconcilePanel"
 
 ---
 
-### Task 8: Wire `ReconcilePanel` into all four pages
+### Task 8: Replace the manual ± adjustment forms with `ReconcilePanel` on all four pages
+
+**Scope note (post-planning change):** reconcile is strictly more general than a manual signed delta — any delta is expressible as `physical = book ± delta` — so this task **deletes** each page's manual ± adjustment form (JSX, handler, and now-dead state/imports) and puts `ReconcilePanel` in its place, rather than adding the panel alongside the old form. The route role gate was widened to `plant_manager` OR `inventory_manager` (Task 6) specifically so this deletion doesn't strip inventory_manager of stock-correction ability. **Backend adjust endpoints are NOT touched** — only the frontend forms and their call sites go; the routes stay for any other caller.
 
 **Files:**
-- Modify: `frontend/src/stock/StockView.tsx` (flour section: replace old panel with generic `category="flour"`; add `category="raw"` panels to the Repack + Additives sections)
-- Modify: `frontend/src/rawmaterials/RawMaterialsStockPage.tsx` (add `category="raw"` panel for grain)
-- Modify: `frontend/src/finishedgoods/FinishedGoodsStockPage.tsx` (add `category="finished_goods"` panel)
-- Modify: `frontend/src/materials/MaterialsView.tsx` (add `category="packing"` panel, gated `isInv`/manager)
+- Modify: `frontend/src/stock/StockView.tsx` (flour section: replace old flour panel + its manual adjust form with generic `category="flour"` panel; Repack + Additives sections: replace `MaterialAdjustForm` with `category="raw"` panels, keep `MaterialList` — that's read-only display, not a form)
+- Modify: `frontend/src/rawmaterials/RawMaterialsStockPage.tsx` (replace the manual adjust form with `category="raw"` panel for grain)
+- Modify: `frontend/src/finishedgoods/FinishedGoodsStockPage.tsx` (replace the manual adjust form with `category="finished_goods"` panel)
+- Modify: `frontend/src/materials/MaterialsView.tsx` (replace the "Update stock" form with `category="packing"` panel)
 
 **Interfaces:**
 - Consumes: `<ReconcilePanel>` + `ReconcileItem` (Task 7). Each parent maps its already-loaded rows to `ReconcileItem[]` (`{ itemId, label, unit, bookOnHand }`).
@@ -1004,12 +1015,15 @@ git commit -m "feat(reconcile): generic frontend reconcile API + ReconcilePanel"
 - **finished goods** (FinishedGoodsStockPage): `items = items.filter(i => i.onHand > 0).map(l => ({ itemId: l._id, label: \`${l.productLabel} · ${l.batchCode ?? ''}\`, unit: 'units', bookOnHand: l.onHand }))`.
 - **packing** (MaterialsView): `items = items.map(m => ({ itemId: m._id, label: m.name, unit: m.unit ?? 'pcs', bookOnHand: m.onHand }))`.
 
-- [ ] **Step 1: StockView — replace the flour panel, drop the old flour API**
+**Before editing each file:** read its current content first — do not rely on line numbers from prior investigation, which may have drifted. Locate each block by its identifying text (the heading/label named below, or the handler/state-variable name) rather than a line number.
 
-In `frontend/src/stock/StockView.tsx`:
-1. Remove the local `ReconcilePanel` component (old lines ~67-134) and its import of `reconcilePreview, reconcileCommit, type ReconcilePlan` from `./api`.
-2. Add: `import { ReconcilePanel } from './ReconcilePanel'` and `import type { ReconcileItem } from './reconcile'`.
-3. In the milled-flour section, replace `<ReconcilePanel varieties={data.knownVarieties ?? varieties} onDone={load} />` with:
+- [ ] **Step 1: StockView — flour section: delete the manual adjust form + old panel, add the generic one**
+
+In `frontend/src/stock/StockView.tsx`, in the milled-flour section:
+1. Delete the manual "Adjust Milled Flour Stock (Physical Count)" form entirely — its JSX block, its submit handler, and any state (input values, error/success message state) that exists ONLY to support that form. It posts to `/stock/adjustments` — find that call site to locate the handler.
+2. Remove the local `ReconcilePanel` component definition and its import of `reconcilePreview, reconcileCommit, type ReconcilePlan` from `./api`.
+3. Add: `import { ReconcilePanel } from './ReconcilePanel'` and `import type { ReconcileItem } from './reconcile'`.
+4. Where the manual form and the old `<ReconcilePanel varieties={...} onDone={load} />` used to render, put ONLY:
 ```tsx
 <ReconcilePanel category="flour" title="Reconcile milled flour to physical count"
   items={(data.knownVarieties ?? varieties).map(v => ({ itemId: v, label: v, unit: 'kg', bookOnHand: milledOnHand(v) }))}
@@ -1017,9 +1031,12 @@ In `frontend/src/stock/StockView.tsx`:
 ```
 where `milledOnHand(v)` returns the per-variety on-hand already computed for the milled cards (define a tiny lookup from the same data source the cards use; if unavailable, pass `0`).
 
-- [ ] **Step 2: StockView — add reconcile to Repack + Additives sections**
+- [ ] **Step 2: StockView — Repack + Additives sections: delete `MaterialAdjustForm` usage, add reconcile**
 
-After each of `MaterialAdjustForm` in Section 2 (Repack) and Section 3 (Additives), add:
+In Section 2 (Repack) and Section 3 (Additives): replace each `<MaterialAdjustForm .../>` render with the corresponding `<ReconcilePanel category="raw" .../>` below. KEEP the `<MaterialList items={...} />` render in both sections — it's read-only display, not an adjustment mechanism, and stays as-is.
+
+If `MaterialAdjustForm` (the component definition) and its `adjustMaterial` import (from `../rawmaterials/api`) become unused anywhere else in the file after both replacements, delete the component definition and the now-unused import too — don't leave dead code.
+
 ```tsx
 {/* Repack */}
 <ReconcilePanel category="raw" title="Reconcile repack items to physical count"
@@ -1033,46 +1050,49 @@ After each of `MaterialAdjustForm` in Section 2 (Repack) and Section 3 (Additive
   onDone={load} />
 ```
 
-- [ ] **Step 3: RawMaterialsStockPage — add grain reconcile**
+- [ ] **Step 3: RawMaterialsStockPage — delete the manual adjust form, add grain reconcile**
 
-In `frontend/src/rawmaterials/RawMaterialsStockPage.tsx`, add the imports and render `<ReconcilePanel>` after the manual adjust form:
+In `frontend/src/rawmaterials/RawMaterialsStockPage.tsx`: delete the manual adjust form JSX (the `<select>`-driven form whose target is either `mat:<materialId>` or `lot:<lotId>`), its `submitAdjust` handler, and its supporting state (`adjTarget`, `adjDelta`, `adjCost`, `adjReason` or equivalent). Remove the `adjustLot`/`adjustMaterial` imports if they become unused. **Do NOT touch** any separate lot-closing feature (e.g. `closeLot` and its UI) — that's a distinct capability, not a stock adjustment, and stays.
+
 ```tsx
 import { ReconcilePanel } from '../stock/ReconcilePanel'
-// …
+// … where the deleted form used to render:
 <ReconcilePanel category="raw" title="Reconcile grain to physical count"
   items={materials.map(m => ({ itemId: m._id, label: m.name, unit: m.unit ?? 'kg', bookOnHand: m.onHand }))}
   onDone={load} />
 ```
 
-- [ ] **Step 4: FinishedGoodsStockPage — add FG reconcile**
+- [ ] **Step 4: FinishedGoodsStockPage — delete the manual adjust form, add FG reconcile**
 
-In `frontend/src/finishedgoods/FinishedGoodsStockPage.tsx`, after the manual adjust form:
+In `frontend/src/finishedgoods/FinishedGoodsStockPage.tsx`: delete the manual adjust form JSX, its `submitAdjust` handler, and its supporting state (the `adj: {lotId, delta, reason}` object or equivalent). Remove the `adjustFinishedGoodsLot` import if it becomes unused elsewhere in the file.
+
 ```tsx
 import { ReconcilePanel } from '../stock/ReconcilePanel'
-// …
+// … where the deleted form used to render:
 <ReconcilePanel category="finished_goods" title="Reconcile finished goods to physical count"
   items={items.filter(i => i.onHand > 0).map(l => ({ itemId: l._id, label: `${l.productLabel}${l.batchCode ? ` · ${l.batchCode}` : ''}`, unit: 'units', bookOnHand: l.onHand }))}
   onDone={load} />
 ```
 
-- [ ] **Step 5: MaterialsView — add packing reconcile (manager-gated)**
+- [ ] **Step 5: MaterialsView — delete "Update stock", add packing reconcile**
 
-In `frontend/src/materials/MaterialsView.tsx`, after the "Update stock" form (inside the `isInv` block):
+In `frontend/src/materials/MaterialsView.tsx`: delete the "Update stock" form JSX, its `submitStockIn` handler, and its supporting state (`stockInForm`, `stockInBusy`, `stockInErr`, `EMPTY_FORM` or equivalent). The `isInv` gate variable (role check for showing manager-only controls) is very likely used elsewhere on this page too (e.g. gating other manager-only sections) — keep computing it, and reuse it to gate the reconcile panel:
+
 ```tsx
 import { ReconcilePanel } from '../stock/ReconcilePanel'
-// …
+// … where the deleted "Update stock" form used to render:
 {isInv && (
   <ReconcilePanel category="packing" title="Reconcile packing materials to physical count"
     items={items.map(m => ({ itemId: m._id, label: m.name, unit: m.unit ?? 'pcs', bookOnHand: m.onHand }))}
     onDone={load} />
 )}
 ```
-Note: the reconcile ROUTE is `plant_manager` only; a non-PM inventory_manager will see the panel but get a permission error on commit. If that is undesirable, gate the panel on plant_manager instead of `isInv` (decide during implementation — the safe default is to show it only to plant_manager to match the route). Apply the same PM-only gate consideration to the other three pages if their manual-adjust forms are visible to inventory_manager.
+`isInv` was already `plant_manager || inventory_manager` (matching the route gate widened in Task 6), so this stays consistent — no separate role decision needed here.
 
 - [ ] **Step 6: Build**
 
 Run: `cd frontend && npm run build`
-Expected: build succeeds. Fix any type mismatches (e.g. the FG/raw/material row types missing `unit` — cast/derive as shown).
+Expected: build succeeds — zero references remain to any deleted handler/state/import (a leftover reference would be a build error, not a silent bug). Fix any type mismatches (e.g. the FG/raw/material row types missing `unit` — cast/derive as shown).
 
 - [ ] **Step 7: Commit**
 
