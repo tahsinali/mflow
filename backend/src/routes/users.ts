@@ -29,9 +29,13 @@ export const canDeactivate = (isSelf: boolean): boolean => !isSelf
 
 // Employment dates. `joinedOn` is load-bearing for pay, not decoration: payroll materializes one
 // attendance day per calendar date within [joinedOn, leftOn], and prorates a partial month against
-// it. Left unset it falls back to the account's createdAt — so a worker who has been on the floor
-// for months but whose LOGIN is created today reads as a mid-month joiner and is silently underpaid.
-// Always set it to when they actually started, not when you got round to making the account.
+// it. It is ALSO what puts someone on the roster at all — enrolment is "a User employed in the
+// window who is on the wage register" (services/attendanceCalendar.ts enrolledWorkers), so leaving
+// `joinedOn` unset, or clearing it through this route, takes the worker OFF payroll entirely: no
+// attendance days, no payslip, and no "missing wage" warning either, because they are not enrolled
+// to warn about. There is no createdAt fallback — an employment start inferred from an account's
+// age is a fact nobody entered. Always set it to when they actually started working, not when you
+// got round to making the login.
 const parseDate = (v: unknown): Date | null | undefined => {
   if (v === undefined) return undefined            // not supplied — leave as is
   if (v === null || v === '') return null          // explicitly cleared
