@@ -246,10 +246,20 @@ router.patch('/:id/profile', requireAuth, async (req, res) => {
       if (accountNumber !== undefined && typeof accountNumber !== 'string') return res.status(400).json({ error: 'invalid_bank' })
       if (ifsc !== undefined && typeof ifsc !== 'string') return res.status(400).json({ error: 'invalid_bank' })
       if (holderName !== undefined && typeof holderName !== 'string') return res.status(400).json({ error: 'invalid_bank' })
-      set.bank = {
-        accountNumber: (typeof accountNumber === 'string' ? accountNumber : '').trim(),
-        ifsc: (typeof ifsc === 'string' ? ifsc : '').trim().toUpperCase(),
-        holderName: (typeof holderName === 'string' ? holderName : '').trim(),
+      // Per-subfield "leave as is" semantics, matching phone/address above: an OMITTED subfield is
+      // untouched (dot-path $set/$unset, never a whole-object replace, so it can't clobber a sibling
+      // subfield that wasn't sent). An empty string clears just that subfield; a non-empty string sets it.
+      if (accountNumber !== undefined) {
+        const v = accountNumber.trim()
+        if (v) set['bank.accountNumber'] = v; else unset['bank.accountNumber'] = ''
+      }
+      if (ifsc !== undefined) {
+        const v = ifsc.trim().toUpperCase()
+        if (v) set['bank.ifsc'] = v; else unset['bank.ifsc'] = ''
+      }
+      if (holderName !== undefined) {
+        const v = holderName.trim()
+        if (v) set['bank.holderName'] = v; else unset['bank.holderName'] = ''
       }
     }
   }

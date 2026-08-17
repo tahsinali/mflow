@@ -78,6 +78,15 @@ describe('PATCH /users/:id/profile — employee master allowlist', () => {
     expect(doc.bank).toEqual({ accountNumber: '1234567890', ifsc: 'HDFC0001234', holderName: 'Worker Zero' })
   })
 
+  it('updates one bank subfield without clobbering the others when they are omitted from the body', async () => {
+    const u = await mkUser({ bank: { accountNumber: '1111111111', ifsc: 'HDFC0001234', holderName: 'Original Holder' } })
+    // Only accountNumber sent — ifsc/holderName are OMITTED, not sent as '', so they must survive.
+    const res = await as(pm).patch(`/api/users/${u._id}/profile`).send({ bank: { accountNumber: '2222222222' } })
+    expect(res.status).toBe(200)
+    const doc = await User.findById(u._id).select('+bank.accountNumber +bank.ifsc +bank.holderName').lean() as any
+    expect(doc.bank).toEqual({ accountNumber: '2222222222', ifsc: 'HDFC0001234', holderName: 'Original Holder' })
+  })
+
   it('404s a user in another org', async () => {
     const otherOrgUser = await User.create({
       orgId: 'org-employee-master-other', firebaseUid: `fb-other-${Date.now()}`,
@@ -89,9 +98,10 @@ describe('PATCH /users/:id/profile — employee master allowlist', () => {
 })
 
 describe('GET /users/:id/profile — single-employee detail (includes bank)', () => {
-  it('is refused to a non-plant-manager', async () => {
+  it('is refused to a non-plant-manager (including accountant, which passes the general money gate)', async () => {
     const u = await mkUser()
     expect((await as(ops).get(`/api/users/${u._id}/profile`)).status).toBe(403)
+    expect((await as(accountant).get(`/api/users/${u._id}/profile`)).status).toBe(403)
   })
 
   it('returns bank + phone + address + wageType + employment window for one employee', async () => {

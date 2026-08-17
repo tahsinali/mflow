@@ -28,6 +28,10 @@ export default function EmployeesPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft>(emptyDraft)
   const [draftLoading, setDraftLoading] = useState(false)
+  // True only once fetchEmployeeProfile has actually resolved for the row being edited. Save must
+  // never fire while this is false — the draft is still `emptyDraft` (blank bank/phone/address), and
+  // sending it would silently overwrite the worker's real bank details with empty strings.
+  const [draftLoaded, setDraftLoaded] = useState(false)
 
   const load = useCallback(async () => {
     setErr(null)
@@ -43,7 +47,7 @@ export default function EmployeesPage() {
   useEffect(() => { setLoading(true); load() }, [load])
 
   const startEdit = async (row: EmployeeRow) => {
-    setEditingId(row.id); setMsg(null); setDraftLoading(true)
+    setEditingId(row.id); setMsg(null); setDraftLoading(true); setDraftLoaded(false)
     setDraft({ ...emptyDraft, joinedOn: asDateInput(row.joinedOn), leftOn: asDateInput(row.leftOn), daily: row.wageType === 'daily' })
     try {
       const p = await fetchEmployeeProfile(row.id)
@@ -53,13 +57,17 @@ export default function EmployeesPage() {
         joinedOn: asDateInput(p.joinedOn), leftOn: asDateInput(p.leftOn),
         daily: p.wageType === 'daily',
       })
+      setDraftLoaded(true)
     } catch {
-      setMsg({ ok: false, text: 'Could not load full profile — bank details may be stale in the form.' })
+      // draftLoaded stays false — the form below renders a retry state instead of editable fields,
+      // so Save can never fire against the blank placeholder draft set above.
+      setDraftLoaded(false)
     } finally { setDraftLoading(false) }
   }
-  const cancelEdit = () => { setEditingId(null); setDraft(emptyDraft) }
+  const cancelEdit = () => { setEditingId(null); setDraft(emptyDraft); setDraftLoaded(false) }
 
   const save = async (row: EmployeeRow) => {
+    if (!draftLoaded) return   // belt-and-braces: the Save button is not rendered in this state either
     setBusy(row.id)
     try {
       const wageType: WageType = draft.daily ? 'daily' : 'monthly'
@@ -125,7 +133,16 @@ export default function EmployeesPage() {
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="text-xs font-medium tabular-nums text-gray-800">
-                      {rate ? `${rupees(rate.monthlyWage)}/mo` : <span className="text-gray-400 font-normal italic">no rate</span>}
+                      {row.wageType === 'daily' ? (
+                        // WorkerWage has no dailyRate field yet (Phase 3) — whatever `monthlyWage` a
+                        // stale/leftover row carries is not a real daily figure. Showing it with a
+                        // "/mo" suffix would be actively wrong, not just outdated, so show neither.
+                        <span className="text-gray-400 font-normal italic">rate not tracked yet</span>
+                      ) : rate ? (
+                        `${rupees(rate.monthlyWage)}/mo`
+                      ) : (
+                        <span className="text-gray-400 font-normal italic">no rate</span>
+                      )}
                     </p>
                     {!isEditing && (
                       <button onClick={() => startEdit(row)} disabled={busy === row.id}
@@ -138,6 +155,20 @@ export default function EmployeesPage() {
                   <div className="mt-3 border-t border-gray-100 pt-3 space-y-2">
                     {draftLoading ? (
                       <p className="text-xs text-gray-400">Loading full profile…</p>
+                    ) : !draftLoaded ? (
+                      // The profile fetch failed. Do NOT show the (blank) draft fields — that's the
+                      // shape of the data-loss bug this guards against: a blank bank/phone/address
+                      // field next to a live Save button. Retry or back out instead.
+                      <div className="space-y-2">
+                        <p className="text-xs text-red-600">
+                          Could not load {row.displayName}’s full profile — editing is disabled so a failed
+                          load can’t overwrite their real bank/contact details with blanks.
+                        </p>
+                        <div className="flex gap-2">
+                          <button onClick={() => startEdit(row)} className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 text-gray-600">Retry</button>
+                          <button onClick={cancelEdit} className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 text-gray-600">Cancel</button>
+                        </div>
+                      </div>
                     ) : (
                       <>
                         <div className="grid grid-cols-2 gap-2">
