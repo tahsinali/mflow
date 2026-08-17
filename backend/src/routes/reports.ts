@@ -4,6 +4,8 @@ import { computePnlReport } from '../services/pnl'
 import { sanitizeOverrides, setOverrides } from '../services/misOverride'
 import { computeCashFlowStatement } from '../services/cashFlowStatement'
 import { istMonth } from '../services/recurringExpenses'
+import { computeSkuProfitReport } from '../services/skuProfit'
+import { resolveRange, istDay } from './demand'
 
 const router = Router()
 const money = (res: Response) => hasMoneyAccess(res)
@@ -43,6 +45,16 @@ router.get('/cash-flow', requireAuth, async (req, res) => {
     const report = await computeCashFlowStatement(res.locals.orgId, monthOf(req.query.month))
     res.json(report) // month is set on the report by the wrapper
   } catch (err) { console.error('[reports.cashflow]', err); res.status(400).json({ error: 'cash_flow_failed' }) }
+})
+
+// ── SKU profit opportunity (demand-based, per-SKU ranked) ────────────────────
+router.get('/sku-profit', requireAuth, async (req, res) => {
+  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
+  try {
+    const { range, from, to } = resolveRange(String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date())
+    const { skus, totals, costGapFlags } = await computeSkuProfitReport(res.locals.orgId, from, to)
+    res.json({ range, from: istDay(from), to: istDay(new Date(to.getTime() - 864e5)), skus, totals, costGapFlags })
+  } catch (err) { console.error('[reports.sku-profit]', err); res.status(400).json({ error: 'sku_profit_failed' }) }
 })
 
 export default router
