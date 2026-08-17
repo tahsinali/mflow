@@ -150,17 +150,20 @@ router.patch('/:id', requireAuth, async (req, res) => {
     const isDaily = worker?.wageType === 'daily'
 
     const set: Record<string, unknown> = {}
+    let rateTouched = false
     if (req.body?.monthlyWage != null) {
       if (isDaily) { res.status(400).json({ error: 'wages_invalid' }); return }
       const wage = Number(req.body.monthlyWage)
       if (!Number.isFinite(wage) || wage < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
       set.monthlyWage = wage
+      rateTouched = true
     }
     if (req.body?.dailyRate != null) {
       if (!isDaily) { res.status(400).json({ error: 'wages_invalid' }); return }
       const rate = Number(req.body.dailyRate)
       if (!Number.isFinite(rate) || rate < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
       set.dailyRate = rate
+      rateTouched = true
     }
     if (req.body?.dailyHours != null) {
       const hours = Number(req.body.dailyHours)
@@ -170,7 +173,13 @@ router.patch('/:id', requireAuth, async (req, res) => {
     if (req.body?.active != null) set.active = !!req.body.active
     if (!Object.keys(set).length) { res.status(400).json({ error: 'wages_invalid' }); return }
 
-    const doc = await WorkerWage.findOneAndUpdate({ _id: req.params.id, orgId }, { $set: set }, { new: true, runValidators: true })
+    // Mirror POST: whenever a rate is actually written, clear the OTHER type's field too, so a row
+    // can never end up carrying both — e.g. a worker flipped daily→monthly on the Employees page,
+    // then corrected here, must not keep a stale `dailyRate` sitting on what is now a monthly row.
+    const update: Record<string, unknown> = { $set: set }
+    if (rateTouched) update.$unset = { [isDaily ? 'monthlyWage' : 'dailyRate']: 1 }
+
+    const doc = await WorkerWage.findOneAndUpdate({ _id: req.params.id, orgId }, update, { new: true, runValidators: true })
     if (!doc) { res.status(404).json({ error: 'not_found' }); return }
     res.json(serialize(doc))
   } catch (err) { console.error('[wages.patch]', err); res.status(400).json({ error: 'wages_patch_failed' }) }

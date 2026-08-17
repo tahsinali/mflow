@@ -19,6 +19,9 @@ beforeEach(async () => {
 const setWage = (userId: string, monthlyWage: number, effectiveMonth: string, dailyHours = 8) =>
   pm().post('/api/reports/wages').send({ userId, monthlyWage, effectiveMonth, dailyHours })
 
+const setDailyWage = (userId: string, dailyRate: number, effectiveMonth: string, dailyHours = 8) =>
+  pm().post('/api/reports/wages').send({ userId, dailyRate, effectiveMonth, dailyHours })
+
 test('wages are money-gated', async () => {
   expectDenied(await as({ roles: ['packer'], orgId }).get('/api/reports/wages?month=2026-08'))
   expectDenied(await as({ roles: ['packer'], orgId }).post('/api/reports/wages').send({ userId: ravi.firebaseUid, monthlyWage: 100, effectiveMonth: '2026-08' }))
@@ -156,4 +159,77 @@ test('workers pick-list flags who has no wage on file', async () => {
   const byName = Object.fromEntries(res.body.workers.map((w: any) => [w.name, w.hasWage]))
   expect(byName['Ravi']).toBe(true)
   expect(byName['Sita']).toBe(false)
+})
+
+// ── daily wageType: route-level validation (Phase 3) ─────────────────────────
+// Which rate field a row may carry is chosen by the WORKER's User.wageType, not by whichever field
+// the caller happens to send — this is the one part of Phase 3 that runs on operator input.
+
+test('POST rejects a daily worker`s row missing dailyRate, and rejects monthlyWage for one', async () => {
+  const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily' })
+
+  const missing = await pm().post('/api/reports/wages').send({ userId: dev.firebaseUid, effectiveMonth: '2026-08' })
+  expect(missing.status).toBe(400)
+  expect(missing.body.error).toBe('wages_invalid')
+
+  // Sending the wrong field entirely (monthlyWage for a daily worker) is rejected the same way —
+  // the field is chosen by wageType, not by what the caller happened to populate.
+  const wrongField = await pm().post('/api/reports/wages')
+    .send({ userId: dev.firebaseUid, monthlyWage: 500, effectiveMonth: '2026-08' })
+  expect(wrongField.status).toBe(400)
+  expect(wrongField.body.error).toBe('wages_invalid')
+})
+
+test('POST clears the opposite rate field — a daily worker`s row never carries a stray monthlyWage', async () => {
+  const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily' })
+  const res = await setDailyWage(dev.firebaseUid, 500, '2026-08')
+  expect(res.status).toBe(201)
+  expect(res.body.dailyRate).toBe(500)
+  expect(res.body.monthlyWage == null).toBe(true)
+
+  // Not just the API response shape — the stored document itself has no stray monthlyWage.
+  const doc = await mongoose.connection.collection('workerwages').findOne({ orgId, userId: dev.firebaseUid })
+  expect(doc?.dailyRate).toBe(500)
+  expect(doc?.monthlyWage).toBeUndefined()
+})
+
+test('PATCH rejects a monthlyWage correction on a daily row, and a dailyRate correction on a monthly one', async () => {
+  const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily' })
+  const dailyRow = await setDailyWage(dev.firebaseUid, 500, '2026-08')
+  const wrongOnDaily = await pm().patch(`/api/reports/wages/${dailyRow.body._id}`).send({ monthlyWage: 20000 })
+  expect(wrongOnDaily.status).toBe(400)
+  expect(wrongOnDaily.body.error).toBe('wages_invalid')
+  // Rejected — nothing was written.
+  expect((await mongoose.connection.collection('workerwages').findOne({ orgId, userId: dev.firebaseUid }))?.dailyRate).toBe(500)
+
+  const monthlyRow = await setWage(ravi.firebaseUid, 18000, '2026-08')
+  const wrongOnMonthly = await pm().patch(`/api/reports/wages/${monthlyRow.body._id}`).send({ dailyRate: 500 })
+  expect(wrongOnMonthly.status).toBe(400)
+  expect(wrongOnMonthly.body.error).toBe('wages_invalid')
+})
+
+// The bug this guards: a worker's wageType can change (Employees page, Phase 2/4) after their
+// WorkerWage row was created. PATCH must not let a correction under the NEW type leave the OLD
+// type's rate still sitting on the row — a monthly-priced payslip must never freeze a leftover
+// dailyRate (services/payroll.ts computeMonth gates the freeze by `type`, but the ROW itself must
+// stay clean too, since it's what every future month's resolution reads from).
+test('PATCH clears the opposite rate field when the worker`s wageType has since changed', async () => {
+  const flip = await makeUser(orgId, { displayName: 'Flip', wageType: 'daily' })
+  const created = await setDailyWage(flip.firebaseUid, 500, '2026-08')
+  expect(created.body.dailyRate).toBe(500)
+
+  // Flipped to monthly on the Employees page (Phase 2 UI, not exercised here) — then this row is
+  // corrected under the new type.
+  await mongoose.connection.collection('users').updateOne(
+    { firebaseUid: flip.firebaseUid }, { $set: { wageType: 'monthly' } },
+  )
+  const patched = await pm().patch(`/api/reports/wages/${created.body._id}`).send({ monthlyWage: 20000 })
+  expect(patched.status).toBe(200)
+  expect(patched.body.monthlyWage).toBe(20000)
+  expect(patched.body.dailyRate == null).toBe(true)
+
+  const doc = await mongoose.connection.collection('workerwages')
+    .findOne({ _id: new mongoose.Types.ObjectId(created.body._id) })
+  expect(doc?.monthlyWage).toBe(20000)
+  expect(doc?.dailyRate).toBeUndefined()   // the stale daily rate was cleared, not left stacked
 })

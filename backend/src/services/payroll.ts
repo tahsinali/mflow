@@ -193,7 +193,10 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       userId: w.userId,
       userName: w.userName,
       wageType: type,
-      monthlyWage, dailyRate: wage?.dailyRate, dailyHours,
+      // Frozen strictly by `type`, not by "whatever fields happen to exist on the row" — a row can
+      // (rarely, via a wageType flip + a since-loosened PATCH) carry a stale opposite-type rate;
+      // the freeze must never let that leak into a payslip it doesn't belong to.
+      monthlyWage, dailyRate: type === 'daily' ? wage?.dailyRate : undefined, dailyHours,
       payableDays, unauthorisedDays, approvedOtMinutes,
       earned, deduction, otPay,
       netPayable: rupee(earned - deduction + otPay),

@@ -277,6 +277,27 @@ test('close freezes wageType and dailyRate for both models', async () => {
   expect(frozenRavi.wageType).toBe('monthly')
 })
 
+// Defense in depth for the route-level "never both fields" guarantee: even if a WorkerWage row
+// somehow carries a stray dailyRate alongside its monthlyWage (route validation should prevent
+// this, but the freeze must not trust the row's field shape either), computeMonth must gate the
+// frozen `dailyRate` by `type`, not by whatever happens to be present on the row.
+test('a monthly worker`s frozen line never carries a stray dailyRate, even if the row does', async () => {
+  await enrol(ravi)
+  // Bypass the route entirely — simulate a row left over from before a wageType flip, or any other
+  // way a stray field could land on disk.
+  await WorkerWage.updateOne({ orgId, userId: ravi.firebaseUid }, { $set: { dailyRate: 999 } })
+  await cleanMonth()
+
+  const line = await lineFor(ravi.firebaseUid)
+  expect(line.wageType).toBe('monthly')
+  expect(line.dailyRate).toBeUndefined()   // the stray value must not leak into the computed line
+
+  const res = await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  expect(res.status).toBe(201)
+  const frozen = res.body.lines.find((l: any) => l.userId === ravi.firebaseUid)
+  expect(frozen.dailyRate == null).toBe(true)   // nor into the frozen payslip
+})
+
 // ── blockers ─────────────────────────────────────────────────────────────────
 
 test('unresolved days, pending overtime and open irregularities all block close', async () => {
