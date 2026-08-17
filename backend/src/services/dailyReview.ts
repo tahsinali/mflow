@@ -83,24 +83,36 @@ export async function computeDailyReview(
     intermediateStock: [],
     risks: { coverage: [], uncoverablePos: [], notReadySoon: [], overdueBacklog: [], producedNotDispatched: [], shortfallExpiring: [] },
   }
-  const coverage = await computeCoverage(orgId, now)
+  // Each section reads its own independent slice of data (only orgId/now in, no cross-section
+  // dependency) — run concurrently instead of one-await-at-a-time. A sequential chain of 7-8
+  // DB-heavy computations is exactly the shape that blew past Firebase Hosting's proxy timeout
+  // and surfaced as a Varnish 503 on this page (2026-08-17).
+  const [coverage, intermediateStock, throughput24h, orders, allOpenByProduct, outcome7d, cw, cash] = await Promise.all([
+    computeCoverage(orgId, now),
+    computeIntermediateStock(orgId),
+    computeThroughput24h(orgId, now),
+    computeOrders(orgId, now),
+    computeProductFill(orgId),
+    computeOutcome7d(orgId, now),
+    // Trailing-24h window to match the throughput tiles above, so "compliance" reads as "since
+    // yesterday's standup" like everything else on this page.
+    complianceSummary(orgId, new Date(now.getTime() - 24 * 3600 * 1000), new Date(now.getTime() + 3600 * 1000)),
+    opts.includeValue ? computeCashTile(orgId, now) : Promise.resolve(null),
+  ])
   payload.risks.coverage = coverage.materials
   payload.risks.uncoverablePos = coverage.pos.filter(p => !p.fulfillable)
-  payload.intermediateStock = await computeIntermediateStock(orgId)
-  payload.production.throughput24h = await computeThroughput24h(orgId, now)
-  payload.production.orders = await computeOrders(orgId, now)
-  payload.production.allOpenByProduct = await computeProductFill(orgId)
-  payload.outcome7d = await computeOutcome7d(orgId, now)
-  // Trailing-24h window to match the throughput tiles above, so "compliance" reads as "since
-  // yesterday's standup" like everything else on this page.
-  const cw = await complianceSummary(orgId, new Date(now.getTime() - 24 * 3600 * 1000), new Date(now.getTime() + 3600 * 1000))
+  payload.intermediateStock = intermediateStock
+  payload.production.throughput24h = throughput24h
+  payload.production.orders = orders
+  payload.production.allOpenByProduct = allOpenByProduct
+  payload.outcome7d = outcome7d
   payload.compliance = {
     notDone: cw.notDone, awaiting: cw.awaiting, awaitingStale: cw.awaitingStale,
     failed: cw.failed, incidents: cw.incidents.total,
   }
   if (opts.includeValue) {
     payload.value = { currency: 'INR' }
-    payload.cash = await computeCashTile(orgId, now)
+    payload.cash = cash!
   }
   return payload
 }

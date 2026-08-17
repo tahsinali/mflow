@@ -111,10 +111,12 @@ router.get('/availability', requireAuth, async (req, res) => {
     ? await ProductionJob.find({ _id: { $in: jobIds } }).select('clientSku targetUnits grainVariety packSizeGrams productionMode qty').lean()
     : []
   const jobById = new Map(jobs.map(j => [String(j._id), j]))
-  const out: Record<string, { maxUnits: number; remaining: number; blocked: boolean; shortages: unknown[] }> = {}
-  for (const t of tasks) {
+  // Evaluated independently per task (read-only stock math, no shared state) — run concurrently so
+  // one slow evaluation doesn't serialize the whole batch. A stuck sequential loop here (24 tasks ×
+  // one round-trip each) is what starved Cloud Run capacity and produced site-wide 503s on 2026-08-17.
+  const entries = await Promise.all(tasks.map(async t => {
     const job = jobById.get(String(t.jobId))
-    if (!job) continue
+    if (!job) return null
     let a: { maxUnits: number; remaining: number; shortages: unknown[] }
     if (t.taskType === 'blender_blend_mix') {
       const b = await evaluateBlend(res.locals.orgId, {
@@ -131,8 +133,10 @@ router.get('/availability', requireAuth, async (req, res) => {
     // Only flour-drawing steps (and the blend) hard-block, so only they surface as "Waiting on
     // materials". Coding / apply-labels are probed for their running count but never flagged blocked.
     const gated = FLOUR_GATED.has(t.taskType as string) || t.taskType === 'blender_blend_mix'
-    out[String(t._id)] = { maxUnits: a.maxUnits, remaining: a.remaining, blocked: gated && a.maxUnits <= 0 && a.remaining > 0, shortages: a.shortages }
-  }
+    return [String(t._id), { maxUnits: a.maxUnits, remaining: a.remaining, blocked: gated && a.maxUnits <= 0 && a.remaining > 0, shortages: a.shortages }] as const
+  }))
+  const out: Record<string, { maxUnits: number; remaining: number; blocked: boolean; shortages: unknown[] }> = {}
+  for (const e of entries) if (e) out[e[0]] = e[1]
   res.json(out)
 })
 
