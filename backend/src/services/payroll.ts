@@ -3,7 +3,7 @@ import AttendanceDay from '../models/AttendanceDay'
 import WorkerAdvance from '../models/WorkerAdvance'
 import PayrollMonth from '../models/PayrollMonth'
 import { attendanceSettings } from './attendance'
-import { enrolledWorkers } from './attendanceCalendar'
+import { enrolledWorkers, employedInRange } from './attendanceCalendar'
 import { wageForMonth, sumWagePool } from './wages'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
@@ -70,15 +70,6 @@ export interface OpenItems {
   openIrregularities: number
   workersWithoutWage: string[]
 }
-
-/** Was this worker employed at any point in [first, last]? Someone who left in March has no
- *  business appearing on June's payout as a ₹0 line — they are not owed nothing, they are not on
- *  the payroll at all. */
-export const employedInRange = (
-  w: { joinedOn?: string; leftOn?: string },
-  first: string,
-  last: string,
-): boolean => !(w.joinedOn && w.joinedOn > last) && !(w.leftOn && w.leftOn < first)
 
 export async function openItems(orgId: string, month: string): Promise<OpenItems> {
   const { first, last } = monthBounds(month)
