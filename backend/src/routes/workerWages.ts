@@ -89,6 +89,13 @@ router.get('/', requireAuth, async (req, res) => {
 // so the UI can steer to the ones without one. NOT `isActive` — that is app-login access, not
 // employment (see services/attendanceCalendar.ts). Not month-scoped: this picker isn't viewed
 // against a particular month in the UI, so "employed" means "employed right now".
+//
+// SHARED ROUTE: also the "who can I record a new advance for" picker on
+// frontend/src/payroll/AdvancesPage.tsx (`fetchWageWorkers`). The isActive→employment switch below
+// is intentional there too, not a side effect — an advance is money paid AGAINST future wages, so
+// it should only be offered for someone actually on the roster, exactly like a wage row. It does
+// NOT affect the advances list itself or recovering an existing advance (both come from
+// GET /advances, independent of this endpoint), only who a brand-new advance can be recorded for.
 router.get('/workers', requireAuth, async (_req, res) => {
   if (!money(res)) { res.status(403).json({ error: 'forbidden' }); return }
   try {
