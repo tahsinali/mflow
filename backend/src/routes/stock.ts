@@ -242,6 +242,7 @@ router.post('/reconcile', requireAuth, async (req, res) => {
   try {
     res.json(await planVarietyReconcile(res.locals.orgId, variety, physicalKg))
   } catch (err) {
+    if (err instanceof Error && err.message === 'variety_not_milled') return res.status(400).json({ error: 'variety_not_milled' })
     console.error('[stock reconcile preview]', err)
     res.status(400).json({ error: 'reconcile_failed' })
   }
@@ -257,6 +258,7 @@ router.post('/reconcile/commit', requireAuth, async (req, res) => {
   try {
     res.json(await commitVarietyReconcile(res.locals.orgId, variety, physicalKg, res.locals.uid))
   } catch (err) {
+    if (err instanceof Error && err.message === 'variety_not_milled') return res.status(400).json({ error: 'variety_not_milled' })
     console.error('[stock reconcile commit]', err)
     res.status(400).json({ error: 'reconcile_failed' })
   }
@@ -282,7 +284,10 @@ router.post('/reconcile/:category/preview', requireAuth, async (req, res) => {
   if ('error' in p) return res.status(400).json({ error: p.error })
   try {
     res.json(await p.adapter!.plan(res.locals.orgId, p.itemId, p.physicalQty))
-  } catch (err) { console.error('[reconcile preview]', req.params.category, err); res.status(400).json({ error: 'reconcile_failed' }) }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'variety_not_milled') return res.status(400).json({ error: 'variety_not_milled' })
+    console.error('[reconcile preview]', req.params.category, err); res.status(400).json({ error: 'reconcile_failed' })
+  }
 })
 
 router.post('/reconcile/:category/commit', requireAuth, async (req, res) => {
@@ -291,7 +296,10 @@ router.post('/reconcile/:category/commit', requireAuth, async (req, res) => {
   if ('error' in p) return res.status(400).json({ error: p.error })
   try {
     res.json(await p.adapter!.commit(res.locals.orgId, p.itemId, p.physicalQty, res.locals.uid))
-  } catch (err) { console.error('[reconcile commit]', req.params.category, err); res.status(400).json({ error: 'reconcile_failed' }) }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'variety_not_milled') return res.status(400).json({ error: 'variety_not_milled' })
+    console.error('[reconcile commit]', req.params.category, err); res.status(400).json({ error: 'reconcile_failed' })
+  }
 })
 
 export default router

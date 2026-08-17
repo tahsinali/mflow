@@ -5,6 +5,7 @@ import StockAdjustment from '../models/StockAdjustment'
 import { subLotKg } from './subLotKg'
 import { walkLotRemaining, type LotInput } from './lotRemaining'
 import { computeStock } from './stock'
+import { nonMilledVarietySet } from './milledVarieties'
 
 export interface WriteOffLine { subLotId: string; kg: number; expiresAt: Date | null; expired: boolean }
 export interface ReconcilePlan {
@@ -18,6 +19,12 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000
 // against per-lot REMAINING (post recorded-consumption) in FEFO order — oldest/expired first — so a
 // write-down never drives an already-drawn lot negative. Dry-run: performs no writes.
 export async function planVarietyReconcile(orgId: string, variety: string, physicalKg: number): Promise<ReconcilePlan> {
+  // A repack/outsourced variety's stock lives in the raw-material ledger, not the milled-flour pool —
+  // reconciling it here would book a phantom StockAdjustment the pack-gate never reads. Same deny-by-default
+  // guard as POST /stock/adjustments; re-checked here since both legacy and generic reconcile routes call
+  // straight into this function.
+  const nonMilled = await nonMilledVarietySet(orgId)
+  if (nonMilled.has(variety)) throw new Error('variety_not_milled')
   const stock = await computeStock(orgId)
   const onHand = stock[variety]?.onHand ?? 0
   const consumed = stock[variety]?.consumed ?? 0

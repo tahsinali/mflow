@@ -24,8 +24,9 @@ export function ReconcilePanel(
 
   const preview = async () => {
     setErr(null); setOk(null); setPlan(null)
+    if (!itemId || physical.trim() === '') { setErr('Pick an item and a physical count (≥ 0).'); return }
     const q = Number(physical)
-    if (!itemId || !Number.isFinite(q) || q < 0) { setErr('Pick an item and a physical count (≥ 0).'); return }
+    if (!Number.isFinite(q) || q < 0) { setErr('Pick an item and a physical count (≥ 0).'); return }
     try { setPlan(await reconcilePreview(category, itemId, q)) }
     catch { setErr("Couldn't preview — check your permissions.") }
   }

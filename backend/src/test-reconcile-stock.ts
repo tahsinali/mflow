@@ -4,6 +4,7 @@ import { connectDB } from './db'
 import ProductConfig from './models/ProductConfig'
 import ProductionJob from './models/ProductionJob'
 import SubLot from './models/SubLot'
+import StockAdjustment from './models/StockAdjustment'
 import { computeStock } from './services/stock'
 import { planVarietyReconcile, commitVarietyReconcile } from './services/reconcileStock'
 
@@ -61,4 +62,20 @@ test('planVarietyReconcile: physical >= book → no write-off, shortfall surface
   assert.equal(plan.gap, -2000)
   assert.equal(plan.writeOffs.length, 0, 'never auto-inflate stock')
   assert.equal(plan.shortfall, 2000)
+})
+
+test('planVarietyReconcile: rejects a repack/outsourced variety (belongs to raw-material ledger, not the flour pool)', async () => {
+  await connectDB()
+  const orgId = 'rec-nonmilled'
+  await mkJob(orgId, 'RPK', 'makhana', undefined).then(j => ProductionJob.updateOne({ _id: j._id }, { productionMode: 'repack' }))
+  await assert.rejects(planVarietyReconcile(orgId, 'makhana', 100), /variety_not_milled/)
+})
+
+test('commitVarietyReconcile: rejects a repack/outsourced variety before any StockAdjustment write (closes the overage-path phantom-balance hole)', async () => {
+  await connectDB()
+  const orgId = 'rec-nonmilled-commit'
+  await mkJob(orgId, 'RPK2', 'makhana', undefined).then(j => ProductionJob.updateOne({ _id: j._id }, { productionMode: 'repack' }))
+  await assert.rejects(commitVarietyReconcile(orgId, 'makhana', 100, 'pm-1'), /variety_not_milled/)
+  const adj = await StockAdjustment.find({ orgId, grainVariety: 'makhana' }).lean()
+  assert.equal(adj.length, 0, 'must not book a found-stock adjustment for a non-milled variety')
 })
