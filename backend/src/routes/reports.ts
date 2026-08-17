@@ -52,8 +52,8 @@ router.get('/sku-profit', requireAuth, async (req, res) => {
   if (!money(res)) return res.status(403).json({ error: 'forbidden' })
   try {
     const { range, from, to } = resolveRange(String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date())
-    const { skus, totals, costGapFlags } = await computeSkuProfitReport(res.locals.orgId, from, to)
-    res.json({ range, from: istDay(from), to: istDay(new Date(to.getTime() - 864e5)), skus, totals, costGapFlags })
+    const { skus, totals, costGapFlags, costWarnings } = await computeSkuProfitReport(res.locals.orgId, from, to)
+    res.json({ range, from: istDay(from), to: istDay(new Date(to.getTime() - 864e5)), skus, totals, costGapFlags, costWarnings })
   } catch (err) { console.error('[reports.sku-profit]', err); res.status(400).json({ error: 'sku_profit_failed' }) }
 })
 

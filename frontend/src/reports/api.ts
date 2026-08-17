@@ -82,7 +82,7 @@ export interface SkuProfitRow {
 export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
 export interface SkuProfitReport {
   range: string; from: string; to: string
-  skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]
+  skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]
 }
 export const fetchSkuProfit = (range: string, from?: string, to?: string) => {
   const q = new URLSearchParams({ range })

@@ -60,6 +60,12 @@ describe('computeSkuProfitReport', () => {
         { clientSku: 'FREE-1KG', productLabel: 'Free Sample', qty: 5, unitPrice: null, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' },
         { clientSku: 'PANCAKE-500G', productLabel: 'Pancake Mix', qty: 40, unitPrice: 80, packSizeGrams: 500, grainVariety: 'pancake-mix', productionMode: 'in_house' },
         { clientSku: 'ZERO-1KG', productLabel: 'Zero Cost Atta', qty: 30, unitPrice: 50, packSizeGrams: 1000, grainVariety: 'zero-cost-flour', productionMode: 'in_house' },
+        // Real price, real cost master, but NO packSizeGrams (demand-review-stage line) — finishedKg
+        // computes to 0, which must NOT silently book ₹0 raw cost; it's an 'uncosted' gap, not a SKU.
+        { clientSku: 'NOWEIGHT-1KG', productLabel: 'No Weight Atta', qty: 15, unitPrice: 60, grainVariety: 'ragi', productionMode: 'in_house' },
+        // Costable (real raw cost master) but NO MaterialBom for this SKU — packing cost resolves to
+        // ₹0. Unlike NOWEIGHT-1KG, this line DOES count (packing gaps don't exclude) but is flagged.
+        { clientSku: 'BESAN-NOBOM-1KG', productLabel: 'Besan (no BOM)', qty: 25, unitPrice: 55, packSizeGrams: 1000, grainVariety: 'besan', productionMode: 'repack' },
       ],
     })
     // Same SKU, different client, worse negotiated price — tests the per-client drilldown + SKU rollup.
@@ -108,16 +114,27 @@ describe('computeSkuProfitReport', () => {
     expect(pancakeRow.packingCost).toBe(40 * 8)
     expect(pancakeRow.profit).toBeCloseTo(pancakeRow.revenue - pancakeRow.rawCost - pancakeRow.packingCost, 5)
 
-    // Ghost (no cost master), Free (null price), and Zero (zero raw cost) are excluded from totals and flagged.
+    // Ghost (no cost master), Free (null price), Zero (zero raw cost), and NoWeight (missing
+    // packSizeGrams → finishedKg 0) are excluded from totals and flagged.
     expect(report.skus.find(r => r.clientSku === 'GHOST-1KG')).toBeUndefined()
     expect(report.skus.find(r => r.clientSku === 'FREE-1KG')).toBeUndefined()
     expect(report.skus.find(r => r.clientSku === 'ZERO-1KG')).toBeUndefined()
+    expect(report.skus.find(r => r.clientSku === 'NOWEIGHT-1KG')).toBeUndefined()
     const reasons = report.costGapFlags.map(f => `${f.sku}:${f.reason}`).sort()
-    expect(reasons).toEqual(['FREE-1KG:unpriced', 'GHOST-1KG:uncosted', 'ZERO-1KG:zero_raw_cost'])
+    expect(reasons).toEqual(['FREE-1KG:unpriced', 'GHOST-1KG:uncosted', 'NOWEIGHT-1KG:uncosted', 'ZERO-1KG:zero_raw_cost'])
+
+    // Besan (no BOM) still counts as a SKU (packing gaps don't exclude) but is flagged as a cost warning.
+    const besanNoBomRow = report.skus.find(r => r.clientSku === 'BESAN-NOBOM-1KG')!
+    expect(besanNoBomRow).toBeDefined()
+    expect(besanNoBomRow.packingCost).toBe(0)
+    const warning = report.costWarnings.find(w => w.sku === 'BESAN-NOBOM-1KG')
+    expect(warning).toBeDefined()
+    expect(warning!.reason).toBe('zero_packing')
+    expect(warning!.units).toBe(25)
 
     // Totals reconcile to the sum of SKU rows.
     const sumProfit = report.skus.reduce((s, r) => s + r.profit, 0)
     expect(report.totals.profit).toBeCloseTo(sumProfit, 5)
-    expect(report.totals.units).toBe(ragiRow.units + besanRow.units + pancakeRow.units)
+    expect(report.totals.units).toBe(ragiRow.units + besanRow.units + pancakeRow.units + besanNoBomRow.units)
   })
 })

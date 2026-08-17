@@ -46,7 +46,7 @@ export default function SkuProfitPage() {
         <button onClick={load} disabled={loading} className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50">↻ Refresh</button>
       </div>
       <p className="text-xs text-gray-400 mb-3">
-        Profit ₹ each SKU represents across your current order book (revenue − raw material − packing) — demand, not yet-dispatched actuals. Use this to decide what to drop or promote.
+        Profit ₹ each SKU represents from client orders with a dispatch target in this window (revenue − raw material − packing) — order-book demand, not yet-dispatched actuals. Use this to decide what to drop or promote.
       </p>
 
       <div className="flex items-center gap-2 flex-wrap mb-3">
@@ -82,6 +82,12 @@ export default function SkuProfitPage() {
       {report && report.costGapFlags.length > 0 && (
         <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
           ⚠ {report.costGapFlags.length} line{report.costGapFlags.length === 1 ? '' : 's'} excluded — missing price or cost master ({[...new Set(report.costGapFlags.map(f => f.sku))].join(', ')}).
+        </p>
+      )}
+
+      {report && report.costWarnings.length > 0 && (
+        <p className="text-xs text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2 mb-3">
+          ⓘ {report.costWarnings.length} SKU{report.costWarnings.length === 1 ? '' : 's'} show ₹0 packing cost — no packing-material BOM mapped ({[...new Set(report.costWarnings.map(f => f.sku))].join(', ')}).
         </p>
       )}
 

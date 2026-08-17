@@ -14,7 +14,7 @@
 
 import PoDraft from '../models/PoDraft'
 import {
-  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, CostGapFlag,
+  getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, CostGapFlag, CostWarning,
 } from './mis'
 
 const DEMAND_STATUSES = ['review', 'created', 'completed'] as const
@@ -29,7 +29,7 @@ export interface SkuProfitRow {
   clients: SkuProfitClientRow[]
 }
 export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
-export interface SkuProfitReport { skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[] }
+export interface SkuProfitReport { skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[] }
 
 const margin = (revenue: number, cost: number) => (revenue > 0 ? (revenue - cost) / revenue : 0)
 
@@ -45,6 +45,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   const bomCache = new Map<string, number>()
   const cells = new Map<string, Cell>()
   const costGapByKey = new Map<string, CostGapFlag>()
+  const costWarnByKey = new Map<string, CostWarning>()
 
   for (const d of drafts) {
     const gstin: string = d.clientGstin || ''
@@ -65,7 +66,8 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
       const packPerUnit = await packingCostPerUnit(orgId, l.clientSku, bomCache)
 
       const unpriced = price === null || price === 0
-      const uncosted = finishedKg > 0 && !rawResult.found
+      const zeroWeight = units > 0 && finishedKg <= 0
+      const uncosted = zeroWeight || (finishedKg > 0 && !rawResult.found)
       const zeroRaw = finishedKg > 0 && rawResult.found && rawResult.cost === 0
       const key = `${gstin}::${l.clientSku}`
       if (unpriced || uncosted || zeroRaw) {
@@ -75,6 +77,14 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
         if (existing) { existing.units += units; existing.netRevenue += netRevenue }
         else costGapByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, netRevenue, reason })
         continue
+      }
+
+      // Non-excluding: zero packing cost (missing/unpriced BOM) — the line still counts, this just
+      // flags the gap so someone wires up the SKU's BOM. Mirrors pnl.ts's identical costWarnByKey rule.
+      if (units > 0 && packPerUnit === 0) {
+        const existing = costWarnByKey.get(key)
+        if (existing) existing.units += units
+        else costWarnByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, reason: 'zero_packing' })
       }
 
       const cell = cells.get(key) ?? { clientGstin: gstin, clientName, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, units: 0, revenue: 0, rawCost: 0, packingCost: 0 }
@@ -105,5 +115,5 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   totals.profit = totals.revenue - totals.rawCost - totals.packingCost
   totals.marginPct = margin(totals.revenue, totals.rawCost + totals.packingCost)
 
-  return { skus, totals, costGapFlags: [...costGapByKey.values()] }
+  return { skus, totals, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()] }
 }
