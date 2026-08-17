@@ -40,6 +40,16 @@ async function enrol(user: any, monthlyWage = WAGE, dailyHours = 8, effectiveMon
   })
 }
 
+// A daily worker's row carries `dailyRate` instead of `monthlyWage` — see WorkerWage.ts. The user
+// itself must also be tagged `wageType: 'daily'`, since that (not the wage row) is what
+// services/wages.ts resolves `type` from.
+async function enrolDaily(user: any, dailyRate: number, dailyHours = 8, effectiveMonth = '2026-01') {
+  await WorkerWage.create({
+    orgId, userId: user.firebaseUid, userName: user.displayName,
+    dailyRate, dailyHours, effectiveMonth, createdBy: 'seed',
+  })
+}
+
 /** Materialize the month and mark every undecided day present — a clean, closeable month. */
 async function cleanMonth() {
   await materializeMonth(orgId, MONTH, 'seed')
@@ -51,6 +61,9 @@ async function cleanMonth() {
 
 const setDays = (dates: string[], set: Record<string, unknown>) =>
   AttendanceDay.updateMany({ orgId, userId: ravi.firebaseUid, date: { $in: dates } }, { $set: set })
+
+const setDaysFor = (user: any, dates: string[], set: Record<string, unknown>) =>
+  AttendanceDay.updateMany({ orgId, userId: user.firebaseUid, date: { $in: dates } }, { $set: set })
 
 const lineFor = async (userId: string) =>
   (await computeMonth(orgId, MONTH)).lines.find(l => l.userId === userId)!
@@ -160,6 +173,110 @@ test('a mid-month joiner earns per payable day, and no earlier day is an absence
   expect(early).toBe(0)
 })
 
+// ── daily wage (Phase 3) ─────────────────────────────────────────────────────
+
+test('an unset wageType resolves to monthly — byte-identical to the existing monthly math', async () => {
+  // ravi carries no wageType (makeUser's default), which is the whole point: absence of the field
+  // must still produce the exact monthly line every currently-monthly worker already gets.
+  await enrol(ravi)
+  await cleanMonth()
+  await setDays(['2026-06-02', '2026-06-03'], { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
+
+  const line = await lineFor(ravi.firebaseUid)
+  expect(line.wageType).toBe('monthly')
+  expect(line.earned).toBe(WAGE)
+  expect(line.deduction).toBe(2 * (WAGE / DIVISOR))
+  expect(line.netPayable).toBe(WAGE - 2000)
+  expect(line.partialMonth).toBe(false)
+  expect(line.dailyRate).toBeUndefined()
+})
+
+test('a daily worker earns dailyRate × present days only — unauthorised leave deducts nothing', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Dave', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(daily, 500)
+  await cleanMonth()
+  await setDaysFor(daily, ['2026-06-02'], { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
+  await setDaysFor(daily, ['2026-06-04'], { disposition: 'approved_leave', unauthorisedReason: null })
+
+  const presentDays = await AttendanceDay.countDocuments({ orgId, userId: daily.firebaseUid, disposition: 'present' })
+  const line = await lineFor(daily.firebaseUid)
+  expect(line.wageType).toBe('daily')
+  expect(line.dailyRate).toBe(500)
+  expect(line.earned).toBe(500 * presentDays)
+  expect(line.deduction).toBe(0)                          // no absence math for a daily worker
+  expect(line.netPayable).toBe(500 * presentDays)
+  expect(line.monthlyWage).toBe(0)
+})
+
+test('a daily worker who joins mid-month is not prorated — presentDays alone drives pay', async () => {
+  const joiner = await makeUser(orgId, { displayName: 'Daily Joiner', wageType: 'daily', joinedOn: new Date('2026-06-16') })
+  await enrolDaily(joiner, 500)
+  await cleanMonth()
+
+  const line = await lineFor(joiner.firebaseUid)
+  expect(line.partialMonth).toBe(false)     // no proration concept for a daily worker
+  const presentDays = await AttendanceDay.countDocuments({ orgId, userId: joiner.firebaseUid, disposition: 'present' })
+  expect(presentDays).toBeGreaterThan(0)
+  expect(line.earned).toBe(500 * presentDays)
+  // No day before the join date exists at all — proration falls out of materialization, not math.
+  const early = await AttendanceDay.countDocuments({ orgId, userId: joiner.firebaseUid, date: { $lt: '2026-06-16' } })
+  expect(early).toBe(0)
+})
+
+test('overtime prices the same way for a daily worker, off the stored dailyRate', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily OT', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(daily, 800, 8)     // dailyRate 800, 8h day → hourly = 100
+  await cleanMonth()
+  await setDaysFor(daily, ['2026-06-02'], { otMinutes: 120, otDecision: { action: 'approved', minutes: 60, at: new Date() } })
+
+  const line = await lineFor(daily.firebaseUid)
+  expect(line.approvedOtMinutes).toBe(60)
+  expect(line.otPay).toBe(1 * 100 * 1.5)    // 1h × ₹100 × 1.5 = ₹150
+})
+
+test('a daily worker whose rate row has not taken effect yet falls to the monthly path at zero', async () => {
+  // Mirrors the pre-existing "no effective wage" scenario, now for a daily-typed worker: the
+  // WorkerWage row exists (so they're enrolled) but its effectiveMonth is after MONTH, so
+  // wageForMonth has nothing for them yet — `type` must default to 'monthly', not crash.
+  const late = await makeUser(orgId, { displayName: 'Late Daily', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(late, 500, 8, '2026-09')
+  await cleanMonth()
+
+  const line = await lineFor(late.firebaseUid)
+  expect(line.wageType).toBe('monthly')
+  expect(line.monthlyWage).toBe(0)
+  expect(line.earned).toBe(0)
+  expect(line.deduction).toBe(0)
+  expect(line.missingWage).toBe(true)
+
+  const blockers = await openItems(orgId, MONTH)
+  expect(blockers.workersWithoutWage).toContain('Late Daily')
+})
+
+test('close freezes wageType and dailyRate for both models', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Close', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrol(ravi)
+  await enrolDaily(daily, 500)
+  await cleanMonth()
+
+  const res = await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  expect(res.status).toBe(201)
+  const raviLine = res.body.lines.find((l: any) => l.userId === ravi.firebaseUid)
+  const dailyLine = res.body.lines.find((l: any) => l.userId === daily.firebaseUid)
+  expect(raviLine.wageType).toBe('monthly')
+  expect(raviLine.dailyRate ?? null).toBeFalsy()
+  expect(dailyLine.wageType).toBe('daily')
+  expect(dailyLine.dailyRate).toBe(500)
+
+  // And the frozen document, not just the response, actually carries it.
+  const doc = await PayrollMonth.findOne({ orgId, month: MONTH }).lean() as any
+  const frozen = doc.lines.find((l: any) => l.userId === daily.firebaseUid)
+  expect(frozen.wageType).toBe('daily')
+  expect(frozen.dailyRate).toBe(500)
+  const frozenRavi = doc.lines.find((l: any) => l.userId === ravi.firebaseUid)
+  expect(frozenRavi.wageType).toBe('monthly')
+})
+
 // ── blockers ─────────────────────────────────────────────────────────────────
 
 test('unresolved days, pending overtime and open irregularities all block close', async () => {
@@ -187,6 +304,16 @@ test('a worker with no effective wage for the month is flagged, not silently pai
   await cleanMonth()
   const b = await openItems(orgId, MONTH)
   expect(b.workersWithoutWage).toContain('Ravi')
+})
+
+test('a daily worker with a dailyRate on file is NOT flagged as missing a wage', async () => {
+  // Regression guard for the openItems fix this task made: checking `monthlyWage` alone would
+  // flag every correctly-configured daily worker forever, since their row never has one.
+  const daily = await makeUser(orgId, { displayName: 'Daily Fine', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(daily, 500)
+  await cleanMonth()
+  const b = await openItems(orgId, MONTH)
+  expect(b.workersWithoutWage).not.toContain('Daily Fine')
 })
 
 // ── close ────────────────────────────────────────────────────────────────────

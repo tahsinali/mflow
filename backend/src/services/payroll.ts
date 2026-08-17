@@ -4,7 +4,7 @@ import WorkerAdvance from '../models/WorkerAdvance'
 import PayrollMonth from '../models/PayrollMonth'
 import { attendanceSettings } from './attendance'
 import { enrolledWorkers, employedInRange } from './attendanceCalendar'
-import { wageForMonth, sumWagePool } from './wages'
+import { wageForMonth, sumWagePool, WageType } from './wages'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
 import { monthElapsed } from './misMonth'
@@ -37,7 +37,13 @@ const rupee = (n: number) => Math.round(n)
 export interface PayrollLine {
   userId: string
   userName: string
+  // Which model this line was priced under, and the rate the OTHER field type never carries — see
+  // services/wages.ts ResolvedWage. `monthlyWage` stays a required number (0 for a daily worker,
+  // same shape as before this field existed) so every existing monthlyWage consumer keeps working
+  // unchanged; `dailyRate` is the stored per-day rate, only meaningful when wageType === 'daily'.
+  wageType: WageType
   monthlyWage: number
+  dailyRate?: number
   dailyHours: number
   payableDays: number
   unauthorisedDays: number
@@ -90,9 +96,15 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     pendingOt,
     openIrregularities,
     // A worker materialized into the month with no effective wage would silently compute to ₹0.
+    // Which field counts as "has a wage" depends on their type — a daily worker's row correctly
+    // has NO monthlyWage, so checking that field alone would flag every daily worker forever.
     workersWithoutWage: workers
       .filter(w => employedInRange(w, first, last))
-      .filter(w => !wages.get(w.userId)?.monthlyWage)
+      .filter(w => {
+        const wage = wages.get(w.userId)
+        if (!wage) return true
+        return wage.type === 'daily' ? !wage.dailyRate : !wage.monthlyWage
+      })
       .map(w => w.userName || w.userId),
   }
 }
@@ -128,11 +140,15 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     // Someone who joined after this month, or left before it, is simply not on this payroll.
     if (!employedInRange(w, first, last)) continue
     const wage = wages.get(w.userId)
+    // No WorkerWage row at all falls back to the monthly path with a zero rate — exactly the
+    // existing behaviour, since `type` only ever comes off a resolved row.
+    const type: WageType = wage?.type ?? 'monthly'
     const monthlyWage = wage?.monthlyWage ?? 0
     const dailyHours = wage?.dailyHours ?? 8
     const rows = byUser.get(w.userId) ?? []
 
     // A day off is not a payable day — the divisor already assumes a month of ~26 working days.
+    // (Monthly-only concept: a daily worker's `earned` is driven by `presentDays` below instead.)
     const payableDays = rows.filter(r => r.disposition && r.disposition !== 'weekly_off' && r.disposition !== 'holiday').length
 
     // Whole days only — there is no half-day disposition (see AttendanceDay). Part of a day off is
@@ -142,24 +158,47 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     const approvedOtMinutes = rows.reduce(
       (sum, r) => sum + (r.otDecision?.action === 'approved' ? (r.otDecision.minutes ?? 0) : 0), 0)
 
-    // A worker employed for only part of the month earns per payable day at the same divisor that
-    // governs absence, so one rate explains the whole payslip and no pre-joining day is an absence.
-    const partialMonth = Boolean((w.joinedOn && w.joinedOn > first) || (w.leftOn && w.leftOn < last))
-    const dailyRate = policy.absenceDivisor > 0 ? monthlyWage / policy.absenceDivisor : 0
-    const earned = paise(partialMonth ? dailyRate * payableDays : monthlyWage)
-    const deduction = paise(unauthorisedDays * dailyRate)
-    const otHourlyRate = dailyHours > 0 ? dailyRate / dailyHours : 0
+    // `otRate` is "what one day is worth", the shared input to OT pricing for both models — derived
+    // for monthly (monthlyWage / absenceDivisor), the STORED rate for daily. It is NOT the frozen
+    // `dailyRate` field below: for a monthly worker there is nothing to freeze there, only a number
+    // derivable from monthlyWage + policySnapshot, both already frozen.
+    let earned: number, deduction: number, otRate: number, partialMonth: boolean, missingWage: boolean
+
+    if (type === 'daily') {
+      // Daily: you earn for days you actually worked. weekly_off / holiday / approved_leave /
+      // unauthorised_leave / unmarked absence are all simply unpaid — no absence math, no
+      // proration (a daily worker's `AttendanceDay` rows only exist inside [joinedOn, leftOn] to
+      // begin with, so a mid-month join/leave falls out for free — design doc §3).
+      otRate = wage?.dailyRate ?? 0
+      const presentDays = rows.filter(r => r.disposition === 'present').length
+      earned = paise(otRate * presentDays)
+      deduction = 0
+      partialMonth = false
+      missingWage = !wage?.dailyRate
+    } else {
+      // Monthly (unchanged): a worker employed for only part of the month earns per payable day at
+      // the same divisor that governs absence, so one rate explains the whole payslip and no
+      // pre-joining day is an absence.
+      partialMonth = Boolean((w.joinedOn && w.joinedOn > first) || (w.leftOn && w.leftOn < last))
+      otRate = policy.absenceDivisor > 0 ? monthlyWage / policy.absenceDivisor : 0
+      earned = paise(partialMonth ? otRate * payableDays : monthlyWage)
+      deduction = paise(unauthorisedDays * otRate)
+      missingWage = !wage?.monthlyWage
+    }
+
+    const otHourlyRate = dailyHours > 0 ? otRate / dailyHours : 0
     const otPay = paise((approvedOtMinutes / 60) * otHourlyRate * policy.otMultiplier)
 
     lines.push({
       userId: w.userId,
       userName: w.userName,
-      monthlyWage, dailyHours,
+      wageType: type,
+      monthlyWage, dailyRate: wage?.dailyRate, dailyHours,
       payableDays, unauthorisedDays, approvedOtMinutes,
       earned, deduction, otPay,
       netPayable: rupee(earned - deduction + otPay),
       partialMonth,
-      missingWage: !wage?.monthlyWage,
+      missingWage,
     })
   }
 
@@ -254,7 +293,10 @@ export async function labourByRole(orgId: string, month: string, now: Date = new
     // the expense-fed `contract_labour` line, already naturally MTD by expenseDate) so it's untouched.
     out.proRata = elapsed
     const wages = await wageForMonth(orgId, month)
-    for (const w of wages.values()) if (w.active && w.userId) add(w.userId, w.monthlyWage * elapsed.fraction)
+    // `w.monthlyWage` is unset for a daily worker's row (their rate is `dailyRate` instead) — the
+    // `?? 0` guard is the same not-Phase-6's-job undercount noted on sumWagePool above, just here
+    // so the multiply can't produce NaN.
+    for (const w of wages.values()) if (w.active && w.userId) add(w.userId, (w.monthlyWage ?? 0) * elapsed.fraction)
   }
   out.contract = paise(out.contract); out.supervisor_qa = paise(out.supervisor_qa); out.management = paise(out.management)
   return out

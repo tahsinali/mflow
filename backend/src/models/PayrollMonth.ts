@@ -15,8 +15,13 @@ import mongoose from 'mongoose'
 const LineSchema = new mongoose.Schema({
   userId: { type: String, required: true },
   userName: { type: String, default: '' },
-  // Frozen at close — the wage and shift length actually used, not whatever WorkerWage says today.
+  // Frozen at close — the wage model, rate(s) and shift length actually used, not whatever
+  // WorkerWage/User.wageType say today. `wageType` records which formula computed this line;
+  // `dailyRate` is only meaningful when wageType === 'daily' (monthlyWage stays 0 for those rows,
+  // same as it always has for a worker with no monthly figure).
+  wageType: { type: String, enum: ['daily', 'monthly'], default: 'monthly' },
   monthlyWage: { type: Number, default: 0 },
+  dailyRate: { type: Number },
   dailyHours: { type: Number, default: 8 },
 
   payableDays: { type: Number, default: 0 },

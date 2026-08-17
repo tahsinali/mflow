@@ -26,6 +26,7 @@ const serialize = (w: any) => ({
   userId: w.userId,
   userName: w.userName ?? '',
   monthlyWage: w.monthlyWage,
+  dailyRate: w.dailyRate,
   dailyHours: w.dailyHours ?? 8,
   effectiveMonth: w.effectiveMonth,
   active: w.active !== false,
@@ -81,31 +82,51 @@ router.get('/workers', requireAuth, async (_req, res) => {
   } catch (err) { console.error('[wages.workers]', err); res.status(400).json({ error: 'wages_list_failed' }) }
 })
 
-// POST /api/reports/wages  { userId, monthlyWage, dailyHours?, effectiveMonth }
+// POST /api/reports/wages  { userId, monthlyWage?, dailyRate?, dailyHours?, effectiveMonth }
 // Upserts the (worker, month) rate — re-submitting the same month corrects that month's row rather
 // than colliding on the unique index.
+//
+// Which rate field is required is decided by the worker's User.wageType, not by which the caller
+// happened to send — a daily worker's row takes `dailyRate`, everyone else's (monthly, and
+// 'hourly' which stays unused — see design doc §3) takes `monthlyWage`. The row's other rate field
+// is explicitly cleared so a row never carries both, which is what `services/wages.ts` and
+// `computeMonth` branch on.
 router.post('/', requireAuth, async (req, res) => {
   if (!money(res)) { res.status(403).json({ error: 'forbidden' }); return }
   try {
     const orgId = res.locals.orgId as string
-    const { userId, monthlyWage, effectiveMonth, dailyHours } = req.body ?? {}
-    if (!userId || !effectiveMonth || monthlyWage == null) { res.status(400).json({ error: 'wages_invalid' }); return }
+    const { userId, monthlyWage, dailyRate, effectiveMonth, dailyHours } = req.body ?? {}
+    if (!userId || !effectiveMonth) { res.status(400).json({ error: 'wages_invalid' }); return }
     if (typeof effectiveMonth !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(effectiveMonth)) {
       res.status(400).json({ error: 'wages_invalid' }); return
     }
-    const wage = Number(monthlyWage)
-    if (!Number.isFinite(wage) || wage < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
     const hours = dailyHours == null ? 8 : Number(dailyHours)
     if (!Number.isFinite(hours) || hours < 1 || hours > 24) { res.status(400).json({ error: 'wages_invalid' }); return }
 
     // The worker must exist in THIS org — otherwise a uid from another tenant could be paid here.
-    const worker = await User.findOne({ orgId, firebaseUid: String(userId) }).select('displayName').lean() as any
+    const worker = await User.findOne({ orgId, firebaseUid: String(userId) })
+      .select('displayName wageType').lean() as any
     if (!worker) { res.status(400).json({ error: 'unknown_worker' }); return }
+
+    const isDaily = worker.wageType === 'daily'
+    const set: Record<string, unknown> = { dailyHours: hours, userName: worker.displayName }
+    if (isDaily) {
+      if (dailyRate == null) { res.status(400).json({ error: 'wages_invalid' }); return }
+      const rate = Number(dailyRate)
+      if (!Number.isFinite(rate) || rate < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
+      set.dailyRate = rate
+    } else {
+      if (monthlyWage == null) { res.status(400).json({ error: 'wages_invalid' }); return }
+      const wage = Number(monthlyWage)
+      if (!Number.isFinite(wage) || wage < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
+      set.monthlyWage = wage
+    }
 
     const doc = await WorkerWage.findOneAndUpdate(
       { orgId, userId: String(userId), effectiveMonth: String(effectiveMonth) },
       {
-        $set: { monthlyWage: wage, dailyHours: hours, userName: worker.displayName },
+        $set: set,
+        $unset: { [isDaily ? 'monthlyWage' : 'dailyRate']: 1 },
         $setOnInsert: { orgId, userId: String(userId), effectiveMonth: String(effectiveMonth), createdBy: res.locals.uid },
       },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
@@ -120,11 +141,26 @@ router.patch('/:id', requireAuth, async (req, res) => {
   if (!money(res)) { res.status(403).json({ error: 'forbidden' }); return }
   try {
     const orgId = res.locals.orgId as string
+    const existing = await WorkerWage.findOne({ _id: req.params.id, orgId }).select('userId').lean() as any
+    if (!existing) { res.status(404).json({ error: 'not_found' }); return }
+    // Which rate field a correction may touch is still decided by the worker's CURRENT wageType —
+    // a monthlyWage correction on a now-daily worker's row (or vice versa) is rejected rather than
+    // silently populating the wrong field.
+    const worker = await User.findOne({ orgId, firebaseUid: existing.userId }).select('wageType').lean() as any
+    const isDaily = worker?.wageType === 'daily'
+
     const set: Record<string, unknown> = {}
     if (req.body?.monthlyWage != null) {
+      if (isDaily) { res.status(400).json({ error: 'wages_invalid' }); return }
       const wage = Number(req.body.monthlyWage)
       if (!Number.isFinite(wage) || wage < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
       set.monthlyWage = wage
+    }
+    if (req.body?.dailyRate != null) {
+      if (!isDaily) { res.status(400).json({ error: 'wages_invalid' }); return }
+      const rate = Number(req.body.dailyRate)
+      if (!Number.isFinite(rate) || rate < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
+      set.dailyRate = rate
     }
     if (req.body?.dailyHours != null) {
       const hours = Number(req.body.dailyHours)
