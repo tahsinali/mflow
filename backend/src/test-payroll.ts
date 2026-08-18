@@ -530,16 +530,50 @@ test('a worker who has not joined yet is excluded from the open-month estimate',
   expect(cost).toEqual({ amount: WAGE, source: 'estimate' })
 })
 
-// Design §5's resolved treatment: a mid-month joiner is included or excluded WHOLESALE by
-// `employedInRange` (they overlap the month at all), not prorated to their own join date within it
-// — the caller's `monthElapsed.fraction` already scales the WHOLE pool to month-to-date in aggregate,
-// so prorating this one worker's window on top of that would double-discount them.
-test('a mid-month joiner is counted at their full monthly-equivalent, not prorated to their join date', async () => {
+// Controller ruling (2026-08-18 review of this task): design §5 says a mid-month joiner/leaver is
+// "included only for the part of the month they are employed" — a flat org-wide elapsed fraction
+// applied to a mid-month joiner's FULL monthly-equivalent overstates them (verified below with the
+// reviewer's own concrete numbers). The fix weights each worker by their OWN employed-elapsed-days
+// fraction (workerElapsedFraction, services/wages.ts), not the org-wide one.
+test('a mid-month joiner in a fully-elapsed month is weighted by their OWN employed fraction of it', async () => {
   const joiner = await makeUser(orgId, { displayName: 'Joiner', joinedOn: new Date('2026-06-16') })
   await enrol(joiner)   // WAGE, no ravi enrolled — isolates the joiner's own contribution
 
+  // June has 30 days; joined on the 16th → employed days 16..30 inclusive = 15 of 30 days, i.e. half
+  // a month — NOT the full WAGE a flat org-wide fraction-of-1 (fully elapsed) would have credited.
   const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
-  expect(cost).toEqual({ amount: WAGE, source: 'estimate' })   // full WAGE, not half for joining on the 16th
+  expect(cost).toEqual({ amount: WAGE / 2, source: 'estimate' })
+})
+
+// The reviewer's own concrete example, verified: month is 2026-06, worker joins on the 16th, "now"
+// is the 20th → org-wide elapsed.fraction = 20/30 ≈ 0.667 (a flat multiply would credit that much of
+// a full month's wage), but the worker has only been employed for 5 of those 20 elapsed days
+// (16,17,18,19,20) → their own fraction is 5/30, roughly a 4x smaller number.
+test('a mid-month joiner mid-elapsed-period is weighted by their own days-employed, not the org-wide elapsed fraction', async () => {
+  const joiner = await makeUser(orgId, { displayName: 'Joiner', joinedOn: new Date('2026-06-16') })
+  await enrol(joiner)   // WAGE = 26000, no ravi enrolled — isolates the joiner's own contribution
+
+  const now = new Date('2026-06-20T04:30:00Z')   // IST day 20 of 30 → org-wide elapsed.fraction = 2/3
+  const cost = await labourCostForMonth(orgId, MONTH, now)
+
+  const expected = Math.round((WAGE * 5 / 30) * 100) / 100   // 5 employed days (16..20) of 30
+  expect(cost).toEqual({ amount: expected, source: 'estimate' })
+  expect(expected).toBeCloseTo(4333.33, 2)
+  // Sanity check against the bug: the org-wide fraction alone would have credited far more.
+  expect(cost.amount).toBeLessThan(WAGE * 20 / 30)
+})
+
+test('a worker who leaves mid-month is weighted by their own employed days, not the full elapsed fraction', async () => {
+  const leaver = await makeUser(orgId, {
+    displayName: 'Mid Leaver', joinedOn: new Date('2026-01-01'), leftOn: new Date('2026-06-10'),
+  })
+  await enrol(leaver)   // WAGE, no ravi enrolled — isolates the leaver's own contribution
+
+  // Fully-elapsed June (day 30 of 30): employed days 1..10 inclusive = 10 of 30 days.
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  const expected = Math.round((WAGE * 10 / 30) * 100) / 100
+  expect(cost).toEqual({ amount: expected, source: 'estimate' })
+  expect(cost.amount).toBeLessThan(WAGE)   // materially less than a flat fraction-1 credit would give
 })
 
 test('a daily worker prices into the estimate as dailyRate × workingDaysInMonth × elapsed fraction', async () => {
@@ -550,6 +584,15 @@ test('a daily worker prices into the estimate as dailyRate × workingDaysInMonth
 
   const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
   expect(cost).toEqual({ amount: 26000, source: 'estimate' })   // 1000 × 26 working days × fraction 1
+})
+
+test('a mid-month-joining daily worker is also weighted by their own employed fraction, not the flat elapsed one', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Mid', wageType: 'daily', joinedOn: new Date('2026-06-16') })
+  await enrolDaily(daily, 1000)   // June: 26 working days → 26000 full monthly-equivalent
+
+  // Fully-elapsed June: employed days 16..30 inclusive = 15 of 30 days → half.
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: 13000, source: 'estimate' })
 })
 
 test('a departed daily worker is excluded from the open-month estimate the same as a monthly one', async () => {

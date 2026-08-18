@@ -69,22 +69,26 @@ export async function orgToday(orgId: string): Promise<string> {
   return localDateKey(new Date(), s.timezone)
 }
 
+/** First/last calendar date of a 'YYYY-MM'. THE single definition — services/payroll.ts re-exports
+ *  this (`export { monthBounds } from './attendanceCalendar'`) rather than keeping its own copy, and
+ *  services/wages.ts imports it directly. Both already import other helpers from this file
+ *  (enrolledWorkers, employedInRange, ...), so this adds no new import edge; defining it in
+ *  payroll.ts instead and importing it back here would be the cycle to avoid, not this direction. */
+export function monthBounds(month: string): { first: string; last: string } {
+  const first = `${month}-01`
+  const d = new Date(Date.parse(`${first}T00:00:00Z`))
+  d.setUTCMonth(d.getUTCMonth() + 1)
+  return { first, last: new Date(d.getTime() - DAY_MS).toISOString().slice(0, 10) }
+}
+
 /** How many working days a calendar puts in a given 'YYYY-MM' — every date in the month that is
  *  neither a weekly-off weekday nor a named holiday. This backs the MIS open-month labour ESTIMATE
  *  for a daily worker's monthly-equivalent (`dailyRate × workingDaysInMonth`, services/wages.ts) —
  *  design doc §5. Deliberately calendar-only, never attendance: the closed-month ACTUAL instead
  *  counts real `present` days (services/payroll.ts computeMonth); the estimate stays cheap by not
- *  reading a single AttendanceDay row.
- *
- *  Month bounds are computed inline rather than importing services/payroll.ts's `monthBounds`:
- *  payroll.ts already imports this file (enrolledWorkers, employedInRange, ...), so importing back
- *  would be a cycle. Same first/last formula as monthBounds and materializeMonth, duplicated on
- *  purpose to keep the import graph one-directional. */
+ *  reading a single AttendanceDay row. */
 export function workingDaysInMonth(cal: Pick<CalendarSettings, 'weeklyOffDays' | 'holidays'>, month: string): number {
-  const first = `${month}-01`
-  const d = new Date(Date.parse(`${first}T00:00:00Z`))
-  d.setUTCMonth(d.getUTCMonth() + 1)
-  const last = new Date(d.getTime() - DAY_MS).toISOString().slice(0, 10)
+  const { first, last } = monthBounds(month)
   return eachDate(first, last).filter(date => !cal.weeklyOffDays.includes(weekdayOf(date)) && !cal.holidays.has(date)).length
 }
 

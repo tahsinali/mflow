@@ -1,6 +1,7 @@
 import WorkerWage from '../models/WorkerWage'
 import User from '../models/User'
-import { enrolledWorkers, employedInRange, calendarSettings, workingDaysInMonth } from './attendanceCalendar'
+import { enrolledWorkers, employedInRange, calendarSettings, workingDaysInMonth, monthBounds, EnrolledWorker } from './attendanceCalendar'
+import { monthElapsed } from './misMonth'
 
 // Wage resolution. Every consumer of "what does this worker earn in month M" goes through here so
 // the effective-dating rule lives in exactly one place.
@@ -137,50 +138,31 @@ export async function wageForWorkerMonth(
   return toResolved(r, resolveWageType(user?.wageType))
 }
 
-const DAY_MS = 86_400_000
-
-/** First/last calendar date of a 'YYYY-MM', duplicated from services/payroll.ts's `monthBounds`.
- *  payroll.ts imports THIS file (wageForMonth, sumWagePool, employmentBoundedWagePool), so importing
- *  its monthBounds back here would be a cycle — same formula, kept in both places on purpose. */
-function monthBoundsOf(month: string): { first: string; last: string } {
-  const first = `${month}-01`
-  const d = new Date(Date.parse(`${first}T00:00:00Z`))
-  d.setUTCMonth(d.getUTCMonth() + 1)
-  return { first, last: new Date(d.getTime() - DAY_MS).toISOString().slice(0, 10) }
-}
+interface BaseEmployedWage { worker: EnrolledWorker; amount: number }
 
 /** Per-worker monthly-equivalent wage for `month`, bounded by EMPLOYMENT — the roster is `Users
  *  employed at any point in the month` (enrolledWorkers + employedInRange, the single Phase 1
- *  definition — see attendanceCalendar.ts), not "every active WorkerWage row". Design doc §5: this
- *  is the open-month MIS ESTIMATE, and it is built once here so `sumWagePool` (labourCostForMonth,
- *  the CM figure) and `labourByRole` (the detailed P&L role split) can never disagree about who is
- *  in the labour pool — both are thin wrappers over this same resolution.
+ *  definition — see attendanceCalendar.ts), not "every active WorkerWage row". Design doc §5.
  *
  *  PRICING per worker, by type:
  *    - monthly → `monthlyWage`
  *    - daily   → `dailyRate × workingDaysInMonth(calendar)` — a monthly-equivalent, since the
  *      estimate deliberately does not read attendance (that is the closed-month ACTUAL's job,
- *      computeMonth's real `present` days). NOT yet scaled by `monthElapsed.fraction` — every
- *      caller applies that uniformly afterward, exactly as before this change.
+ *      computeMonth's real `present` days).
  *
- *  A mid-month joiner/leaver is included or excluded WHOLESALE by `employedInRange`, never prorated
- *  to their partial window here: the caller's elapsed-fraction multiply already scales the whole
- *  pool to month-to-date in aggregate, and prorating a single worker's window ON TOP of that would
- *  double-discount them — plus it would need attendance-shaped logic this estimate is explicitly
- *  kept free of, to stay cheap.
+ *  Returns each employed worker's FULL amount, UNSCALED by any elapsed-of-month fraction — this is
+ *  the shared foundation both `sumWagePool` (a flat, wall-clock-independent register total — see its
+ *  own docstring for why it must stay that way) and `employmentBoundedWagePool` (the time-weighted
+ *  MIS ESTIMATE, below) are built from, so the two never drift on WHO is in the pool or HOW MUCH they
+ *  are worth before any time-of-month weighting is applied.
  *
  *  A wage row with a `userId` that does NOT resolve to an employed User (no User doc, no
  *  `joinedOn`, or genuinely outside [joinedOn, leftOn] for this month) is excluded — that is exactly
  *  the bug this task fixes, not a case to special-case around.
  */
-export interface EmploymentBoundedPool {
-  /** userId -> monthly-equivalent wage, pre-elapsed-fraction. */
-  perWorker: Map<string, number>
-  /** Σ of active rows with NO userId — see the note on `unmigratedTotal` below. */
-  unmigratedTotal: number
-}
-
-export async function employmentBoundedWagePool(orgId: string, month: string): Promise<EmploymentBoundedPool> {
+async function baseEmployedWages(
+  orgId: string, month: string,
+): Promise<{ perWorker: Map<string, BaseEmployedWage>; unmigratedTotal: number }> {
   const rows = (await effectiveRows(orgId, month)).filter(w => w.active)
 
   // Rows with no userId at all (a legacy WorkerWage not yet migrated to a User account — see
@@ -191,9 +173,9 @@ export async function employmentBoundedWagePool(orgId: string, month: string): P
   const unmigratedTotal = rows.filter(w => !w.userId).reduce((s, w) => s + (w.monthlyWage ?? 0), 0)
   const userRows = rows.filter(w => w.userId)
 
-  const perWorker = new Map<string, number>()
+  const perWorker = new Map<string, BaseEmployedWage>()
   if (userRows.length) {
-    const { first, last } = monthBoundsOf(month)
+    const { first, last } = monthBounds(month)
     const [roster, cal] = await Promise.all([enrolledWorkers(orgId), calendarSettings(orgId)])
     const rosterByUid = new Map(roster.map(w => [w.userId, w]))
     const workingDays = workingDaysInMonth(cal, month)
@@ -201,22 +183,92 @@ export async function employmentBoundedWagePool(orgId: string, month: string): P
     for (const w of userRows) {
       const worker = rosterByUid.get(w.userId)
       if (!worker || !employedInRange(worker, first, last)) continue
-      perWorker.set(w.userId, w.type === 'daily' ? (w.dailyRate ?? 0) * workingDays : (w.monthlyWage ?? 0))
+      const amount = w.type === 'daily' ? (w.dailyRate ?? 0) * workingDays : (w.monthlyWage ?? 0)
+      perWorker.set(w.userId, { worker, amount })
     }
   }
   return { perWorker, unmigratedTotal }
 }
 
 /** The month's labour pool for MIS — Σ of every EMPLOYED worker's monthly-equivalent wage, the
- *  COST view. See `employmentBoundedWagePool` above for the roster/pricing rule this wraps.
+ *  COST view. Deliberately FLAT — no `now` parameter, no elapsed-of-month weighting — this is the
+ *  wage REGISTER total for `month`, a deterministic function of the wage rows and the roster alone.
+ *  (The time-weighted open-month MIS ESTIMATE is `employmentBoundedWagePool`/`labourCostForMonth`
+ *  below — a different question: "what does the register say" vs "how much of that is MTD cost".)
  *
  *  Once a month is closed MIS prefers the frozen PayrollMonth total over this estimate
  *  (services/payroll.ts labourCostForMonth), and this must never be double-counted against a
  *  payroll Expense posting — see the design doc's double-count hazard.
  */
 export async function sumWagePool(orgId: string, month: string): Promise<number> {
-  const { perWorker, unmigratedTotal } = await employmentBoundedWagePool(orgId, month)
+  const { perWorker, unmigratedTotal } = await baseEmployedWages(orgId, month)
   let total = unmigratedTotal
-  for (const v of perWorker.values()) total += v
+  for (const { amount } of perWorker.values()) total += amount
   return total
+}
+
+/** 1-based day-of-month for a 'YYYY-MM-DD' string, if it falls within `month` — else null (an
+ *  earlier or later month; the caller decides what that means for its own bound). */
+const dayOfMonth = (dateStr: string, month: string): number | null =>
+  dateStr.slice(0, 7) === month ? Number(dateStr.slice(8, 10)) : null
+
+/** How much of the MONTH-TO-DATE window this ONE worker was actually employed for — pure date
+ *  arithmetic against joinedOn/leftOn, never attendance (keeps the estimate cheap, per design §5).
+ *
+ *  Controller ruling 2026-08-18 (Task 6 review): a flat ORG-WIDE `elapsed.fraction` applied to every
+ *  employed worker's full monthly-equivalent overstates a mid-month joiner/leaver — e.g. joining on
+ *  the 16th with 20 of 30 days elapsed credited 20/30 of a month's wage for only 5 actually-employed
+ *  days, a ~4x overstatement. That reproduces, in miniature, the exact "visible month-to-month jump
+ *  for no real-world reason" bug this whole phase exists to eliminate.
+ *
+ *  Fix: clamp EACH worker's own employed window to [1, elapsed.day] (never past today, never before
+ *  the month starts) before dividing by elapsed.days. A worker employed for the whole elapsed period
+ *  gets exactly `elapsed.fraction` back — no regression for the common case (everyone who joined
+ *  before this month and hasn't left). A mid-month joiner/leaver gets proportionally less. */
+function workerElapsedFraction(
+  worker: { joinedOn: string; leftOn?: string },
+  month: string,
+  elapsed: { day: number; days: number; fraction: number },
+): number {
+  if (elapsed.day <= 0) return 0   // future month — nothing has elapsed for anyone yet
+  const joinedDay = dayOfMonth(worker.joinedOn, month)
+  // joinedOn falls in an EARLIER month (the common case) → employed since day 1 of this month.
+  // joinedOn can never fall in a LATER month here — employedInRange already excluded that worker.
+  const effectiveStart = joinedDay ?? 1
+  const leftDay = worker.leftOn ? dayOfMonth(worker.leftOn, month) : null
+  // leftOn unset, or falls in a LATER month → still employed through the elapsed portion.
+  // leftOn can never fall in an EARLIER month here — employedInRange already excluded that worker.
+  const effectiveEnd = leftDay != null ? Math.min(leftDay, elapsed.day) : elapsed.day
+  return Math.max(0, effectiveEnd - effectiveStart + 1) / elapsed.days
+}
+
+/** The open-month MIS ESTIMATE, per worker — `baseEmployedWages` (above) weighted by EACH worker's
+ *  OWN `workerElapsedFraction` (above), not a flat org-wide one. Built once here so `labourCostForMonth`
+ *  (the CM figure) and `labourByRole` (the detailed P&L role split) can never disagree about who is
+ *  in the labour pool or how much of their wage counts as month-to-date — both are thin wrappers over
+ *  this same resolution. Values here are FINAL — a caller must NOT multiply by `monthElapsed(...)
+ *  .fraction` again, that would double-apply the weighting this function already did per-worker.
+ *
+ *  Unmigrated rows (no `userId`, see `baseEmployedWages`) have no employment window to weight by, so
+ *  they fall back to the ORG-WIDE `elapsed.fraction` — the best available approximation when there is
+ *  no person to check dates against.
+ */
+export interface EmploymentBoundedPool {
+  /** userId -> monthly-equivalent wage, already weighted by THIS worker's own elapsed fraction. */
+  perWorker: Map<string, number>
+  /** Σ of active rows with NO userId, weighted by the org-wide elapsed fraction. */
+  unmigratedTotal: number
+}
+
+export async function employmentBoundedWagePool(
+  orgId: string, month: string, now: Date = new Date(),
+): Promise<EmploymentBoundedPool> {
+  const { perWorker: base, unmigratedTotal: unmigratedRaw } = await baseEmployedWages(orgId, month)
+  const elapsed = monthElapsed(month, now)
+
+  const perWorker = new Map<string, number>()
+  for (const [uid, { worker, amount }] of base) {
+    perWorker.set(uid, amount * workerElapsedFraction(worker, month, elapsed))
+  }
+  return { perWorker, unmigratedTotal: unmigratedRaw * elapsed.fraction }
 }
