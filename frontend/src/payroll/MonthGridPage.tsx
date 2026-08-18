@@ -2,7 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Grid3x3 } from 'lucide-react'
 import { apiErrorMessage } from '../api/client'
-import { setDisposition, DISPOSITION_LABELS, REASON_LABELS, type Disposition, type UnauthorisedReason } from '../attendance/api'
+import { useAuth, type Role } from '../auth/AuthContext'
+import {
+  setDisposition, markOvertime, DISPOSITION_LABELS, REASON_LABELS, OT_STATUS_LABELS, fmtDuration,
+  type Disposition, type UnauthorisedReason, type AttendanceDay,
+} from '../attendance/api'
 import { fetchGrid, bulkDisposition, CELL_STYLE, CELL_ABBR, type MonthGrid, type GridCell } from './api'
 
 // The ops-manager month grid: workers × days.
@@ -24,7 +28,16 @@ const dayNum = (d: string) => Number(d.slice(8, 10))
 const CHOICES: Disposition[] = ['present', 'approved_leave', 'unauthorised_leave', 'weekly_off', 'holiday']
 const REASONS = Object.keys(REASON_LABELS) as UnauthorisedReason[]
 
+// Mirrors backend OT_MARK_ROLES (services/otApprovalNotify.ts) — who may TYPE overtime in, as
+// distinct from who may approve it. This only decides whether the client shows the affordance; the
+// server route (POST /attendance/day/:id/ot) is the actual gate and 403s anyone else.
+const OT_MARK_ROLES: Role[] = ['attendance_manager', 'supervisor', 'ops_manager', 'plant_manager']
+
+const otUnsettled = (s: GridCell['otStatus']) => s === 'pending' || s === 'sent_back'
+
 export default function MonthGridPage() {
+  const { user } = useAuth()
+  const canMarkOt = OT_MARK_ROLES.some(r => (user?.roles ?? []).includes(r))
   const [month, setMonth] = useState(lastMonth())
   const [grid, setGrid] = useState<MonthGrid | null>(null)
   const [loading, setLoading] = useState(true)
@@ -130,11 +143,11 @@ export default function MonthGridPage() {
                       <td key={d} className="px-1 py-1.5">
                         <button
                           onClick={() => setSel({ cell: c, userName: row.userName })}
-                          title={`${d} · ${c.disposition ? DISPOSITION_LABELS[c.disposition] : 'Undecided'}${c.otStatus === 'pending' ? ' · OT pending' : ''}`}
+                          title={`${d} · ${c.disposition ? DISPOSITION_LABELS[c.disposition] : 'Undecided'}${otUnsettled(c.otStatus) ? ` · OT ${OT_STATUS_LABELS[c.otStatus].toLowerCase()}` : ''}`}
                           className={`relative h-6 w-6 rounded text-[10px] font-medium ${CELL_STYLE[key]}`}
                         >
                           {CELL_ABBR[key]}
-                          {c.otStatus === 'pending' && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                          {otUnsettled(c.otStatus) && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />}
                         </button>
                       </td>
                     )
@@ -155,13 +168,31 @@ export default function MonthGridPage() {
         ))}
       </div>
 
-      {/* Single-cell editor */}
+      {/* Single-cell editor. Overtime is a second, independent decision on the same day — shown below
+          the disposition choices, not merged with them, and only to roles the server would actually
+          let mark it (OT_MARK_ROLES). */}
       {sel && (
         <Picker
           title={`${sel.userName} · ${sel.cell.date}`}
           subtitle={sel.cell.dispositionSource === 'human' ? `Set by ${sel.cell.dispositionByName || 'a supervisor'}` : 'Set automatically'}
           onPick={applyOne}
           onClose={() => setSel(null)}
+          extra={canMarkOt ? (
+            <OtEditor
+              cell={sel.cell}
+              onChanged={day => {
+                setSel(s => s ? {
+                  ...s,
+                  cell: {
+                    ...s.cell,
+                    otMinutes: day.otMinutes, otSource: day.otSource, otStatus: day.otStatus,
+                    otApprovedMinutes: day.otApprovedMinutes,
+                  },
+                } : s)
+                void load()
+              }}
+            />
+          ) : undefined}
         />
       )}
 
@@ -179,11 +210,12 @@ export default function MonthGridPage() {
   )
 }
 
-function Picker({ title, subtitle, onPick, onClose }: {
+function Picker({ title, subtitle, onPick, onClose, extra }: {
   title: string
   subtitle: string
   onPick: (d: Disposition, reason?: UnauthorisedReason) => void
   onClose: () => void
+  extra?: React.ReactNode
 }) {
   const [pending, setPending] = useState<Disposition | null>(null)
 
@@ -217,8 +249,71 @@ function Picker({ title, subtitle, onPick, onClose }: {
           </div>
         )}
 
+        {extra}
+
         <button onClick={onClose} className="mt-4 text-xs text-gray-500 hover:underline">Cancel</button>
       </div>
+    </div>
+  )
+}
+
+// Types the day's overtime minutes by hand — including on a day with no punches at all (5.2: "HR, a
+// supervisor, or a manager can also mark or adjust OT on any day"). Marking is not approving: this
+// always lands as 'pending' for an approver to decide, never pays anything itself. 0 clears it.
+function OtEditor({ cell, onChanged }: { cell: GridCell; onChanged: (day: AttendanceDay) => void }) {
+  const [minutes, setMinutes] = useState(String(cell.otMinutes))
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  useEffect(() => { setMinutes(String(cell.otMinutes)); setNote('') }, [cell._id, cell.otMinutes])
+
+  async function save(value: number) {
+    setBusy(true); setErr('')
+    try {
+      const { day } = await markOvertime(cell._id, { minutes: value, note: note || undefined })
+      onChanged(day)
+      setNote('')
+    } catch (e) { setErr(apiErrorMessage(e)) }
+    finally { setBusy(false) }
+  }
+
+  const locked = cell.otStatus === 'approved'
+
+  return (
+    <div className="mt-4 border-t border-gray-100 pt-3">
+      <p className="text-xs font-medium text-gray-700">Overtime</p>
+      <p className="mt-0.5 text-[11px] text-gray-400">
+        {cell.otMinutes > 0
+          ? `${fmtDuration(cell.otMinutes)} recorded (${cell.otSource === 'human' ? 'typed in' : 'from punches'}) · ${OT_STATUS_LABELS[cell.otStatus]}`
+          : 'No overtime recorded'}
+      </p>
+
+      {locked ? (
+        <p className="mt-1 text-[11px] text-amber-700">Already approved — revisit from the overtime approval screen.</p>
+      ) : (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input type="number" min={0} value={minutes} onChange={e => setMinutes(e.target.value)}
+            className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-xs text-right tabular-nums" />
+          <span className="text-[11px] text-gray-400">minutes</span>
+          <input value={note} onChange={e => setNote(e.target.value)} placeholder="Note (optional)"
+            className="min-w-[8rem] flex-1 rounded-lg border border-gray-200 px-2 py-1 text-xs" />
+          <button
+            onClick={() => { const m = Number(minutes); if (Number.isFinite(m) && m >= 0) void save(m) }}
+            disabled={busy || !Number.isFinite(Number(minutes)) || Number(minutes) < 0}
+            className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+          >
+            Save
+          </button>
+          {cell.otMinutes > 0 && (
+            <button onClick={() => { setMinutes('0'); void save(0) }} disabled={busy}
+              className="text-[11px] text-gray-500 hover:underline disabled:opacity-40">
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+      {err && <p className="mt-1 text-[11px] text-red-600">{err}</p>}
     </div>
   )
 }

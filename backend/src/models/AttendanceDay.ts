@@ -29,7 +29,7 @@ const HistorySchema = new mongoose.Schema({
   event: {
     type: String,
     enum: ['resolved', 'corrected', 'marked_absent', 'reopened', 'dispositioned', 'disposition_changed',
-           'ot_approved', 'ot_rejected'],
+           'ot_submitted', 'ot_sent_back', 'ot_approved', 'ot_rejected', 'ot_cleared', 'ot_reopened'],
     required: true,
   },
   by: { type: String },
@@ -99,18 +99,42 @@ const AttendanceDaySchema = new mongoose.Schema({
   dispositionByName: { type: String, default: '' },
   dispositionAt: { type: Date },
 
-  // ── overtime decision ────────────────────────────────────────────────────
-  // `otMinutes` above is derived — what the punches say was worked beyond the shift. It is NOT what
-  // gets paid: only approved overtime reaches a payout. A day with otMinutes > 0 and no decision
-  // here is PENDING, and pending overtime blocks month close, so it can never be silently forfeited
-  // (the worker loses money) or silently paid (the mill does).
+  // ── overtime ─────────────────────────────────────────────────────────────
+  // `otMinutes` above has TWO sources, exactly like `disposition`:
+  //   'auto'  — derived by recomputeDay from the punches (worked beyond the worker's stipulated day).
+  //   'human' — typed in by HR / a supervisor / a manager, including on a day with no punches at
+  //             all. NEVER overwritten by a recompute — the same guarantee that protects a human
+  //             disposition. Without it, a hand-marked no-punch day would lose its minutes the
+  //             moment a stray punch landed on that date.
+  otSource: { type: String, enum: ['auto', 'human'], default: 'auto' },
+
+  // Neither source is auto-paid. Overtime — clocked or typed — enters an approval workflow and only
+  // `approved` minutes ever reach a payout (design §4). `pending` and `sent_back` block month close,
+  // so overtime can never be silently forfeited (the worker loses money) or silently paid (the mill
+  // does).
   //
-  // `minutes` is stored separately from `otMinutes` because approval is partial-able: a supervisor
+  //   pending   — submitted, waiting on an approver. Raised ONCE per day, settle-triggered.
+  //   sent_back — the approver wants it fixed and resubmitted (`sendBackReason` says why).
+  //   approved  — terminal, paid (partially or in full).
+  //   rejected  — terminal, pays nothing.
+  //
+  // `action` predates `state` and is kept in step with it for the two terminal outcomes, because
+  // rows written before this workflow existed carry an `action` and no `state`. Read state through
+  // services/otApproval.ts `otState()`, which falls back to `action` — never off `state` directly.
+  //
+  // `minutes` is stored separately from `otMinutes` because approval is partial-able: an approver
   // can approve 60 of 90 recorded minutes. It is never allowed to exceed otMinutes.
   otDecision: {
+    state: { type: String, enum: ['pending', 'sent_back', 'approved', 'rejected'] },
     action: { type: String, enum: ['approved', 'rejected'] },
     minutes: { type: Number, default: 0, min: 0 },
     note: { type: String, default: '' },
+    sendBackReason: { type: String, default: '' },
+    // Who put this day into the queue — the hand-marker, or blank when the punches did. The
+    // send-back email goes to them: they are the person who can fix the number and resubmit.
+    submittedBy: { type: String },
+    submittedByName: { type: String, default: '' },
+    submittedAt: { type: Date },
     by: { type: String },
     byName: { type: String, default: '' },
     at: { type: Date },

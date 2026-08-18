@@ -69,29 +69,89 @@ export async function orgToday(orgId: string): Promise<string> {
   return localDateKey(new Date(), s.timezone)
 }
 
+/** First/last calendar date of a 'YYYY-MM'. THE single definition — services/payroll.ts re-exports
+ *  this (`export { monthBounds } from './attendanceCalendar'`) rather than keeping its own copy, and
+ *  services/wages.ts imports it directly. Both already import other helpers from this file
+ *  (enrolledWorkers, employedInRange, ...), so this adds no new import edge; defining it in
+ *  payroll.ts instead and importing it back here would be the cycle to avoid, not this direction. */
+export function monthBounds(month: string): { first: string; last: string } {
+  const first = `${month}-01`
+  const d = new Date(Date.parse(`${first}T00:00:00Z`))
+  d.setUTCMonth(d.getUTCMonth() + 1)
+  return { first, last: new Date(d.getTime() - DAY_MS).toISOString().slice(0, 10) }
+}
+
+/** How many working days a calendar puts in a given 'YYYY-MM' — every date in the month that is
+ *  neither a weekly-off weekday nor a named holiday. This backs the MIS open-month labour ESTIMATE
+ *  for a daily worker's monthly-equivalent (`dailyRate × workingDaysInMonth`, services/wages.ts) —
+ *  design doc §5. Deliberately calendar-only, never attendance: the closed-month ACTUAL instead
+ *  counts real `present` days (services/payroll.ts computeMonth); the estimate stays cheap by not
+ *  reading a single AttendanceDay row. */
+export function workingDaysInMonth(cal: Pick<CalendarSettings, 'weeklyOffDays' | 'holidays'>, month: string): number {
+  const { first, last } = monthBounds(month)
+  return eachDate(first, last).filter(date => !cal.weeklyOffDays.includes(weekdayOf(date)) && !cal.holidays.has(date)).length
+}
+
 export interface EnrolledWorker {
   userId: string
   userName: string
-  joinedOn?: string   // 'YYYY-MM-DD'
+  /** 'YYYY-MM-DD'. NOT optional: an employment window with no start date cannot be reasoned about —
+   *  materialization would not know which day to begin at, and proration would not know how much of
+   *  the month this person was employed for. See enrolledWorkers for why a missing one excludes. */
+  joinedOn: string
   leftOn?: string
 }
 
-// Who payroll materializes days for. Enrolment is "has a wage on file", not "is an active user":
-// the wage row is the explicit, plant-manager-controlled marker that this person is paid through
-// payroll. Without that filter every salaried manager who never punches would generate an
-// unresolved day for the supervisor, every single day.
+/** Was this worker employed at any point in [first, last]? Someone who left in March has no
+ *  business appearing on June's payout as a ₹0 line — they are not owed nothing, they are not on
+ *  the payroll at all.
+ *
+ *  THE single definition of "employed in a window": the payout/close path (services/payroll.ts),
+ *  the month grid (routes/payroll.ts) and day materialization below all read this one. Two copies
+ *  of the rule is how a departed worker ends up off the payout but still generating queue days. */
+export const employedInRange = (
+  w: { joinedOn?: string; leftOn?: string },
+  first: string,
+  last: string,
+): boolean => !(w.joinedOn && w.joinedOn > last) && !(w.leftOn && w.leftOn < first)
+
+/** Employed ON a single date — the per-day form materialization needs. Checking the range as a
+ *  whole is not enough: a worker who joins or leaves mid-window is employed for only part of it. */
+export const employedOn = (w: { joinedOn?: string; leftOn?: string }, date: string): boolean =>
+  employedInRange(w, date, date)
+
+// Who payroll materializes days for. TWO conditions, answering two different questions:
+//
+//   1. EMPLOYED — a `User` carrying a `joinedOn`. Employment is the roster now, and it is
+//      deliberately NOT gated on `isActive`: that flag is app ACCESS (Firebase account disabled,
+//      refresh tokens revoked — see routes/users.ts), it carries no date, and a worker whose login
+//      was switched off is still owed the days they worked. Departure is `leftOn` on the person.
+//   2. ON THE WAGE REGISTER — has at least one WorkerWage row. That row is the explicit,
+//      plant-manager-controlled marker that this person is paid through payroll at all; without
+//      the filter every salaried manager who never punches generates an unresolved day for the
+//      supervisor, every single day. It is only "a row EXISTS" — whether the rate is in force for
+//      the month being computed is a separate WARNING (openItems → workersWithoutWage), never an
+//      exclusion, and `WorkerWage.active` is deliberately not read: a wage-row toggle is not a
+//      resignation.
+//
+// A user with NO joinedOn is not enrolled. There used to be a `createdAt` fallback here; it is gone
+// because it invented an employment start from an account-creation date, and an invented start
+// manufactures absences (and a payslip) for someone nobody actually entered as an employee. Every
+// prod worker's joinedOn was backfilled before this landed (see backfill-joinedon-2026-08.ts), so a
+// missing one now means "not set up as an employee yet" — which is exactly what should not be paid.
+//
+// Not month-scoped on purpose: callers narrow to their own window with employedInRange/employedOn,
+// so "the roster" and "the roster for August" stay one query and one rule.
 export async function enrolledWorkers(orgId: string): Promise<EnrolledWorker[]> {
   const paid = (await WorkerWage.distinct('userId', { orgId })).map(String)
   if (!paid.length) return []
-  const users = await User.find({ orgId, firebaseUid: { $in: paid }, isActive: true })
-    .select('firebaseUid displayName joinedOn leftOn createdAt').lean() as any[]
+  // `$ne: null` also excludes the field being absent — Mongo treats missing as null here.
+  const users = await User.find({ orgId, firebaseUid: { $in: paid }, joinedOn: { $ne: null } })
+    .select('firebaseUid displayName joinedOn leftOn').lean() as any[]
   return users.map(u => ({
     userId: u.firebaseUid,
     userName: u.displayName ?? '',
-    // A worker with no joinedOn is treated as employed since their account was created. That is the
-    // only defensible fallback — the alternative, treating them as employed forever, would
-    // manufacture absences stretching back before the mill used MFlow at all.
-    joinedOn: (u.joinedOn ?? u.createdAt) ? new Date(u.joinedOn ?? u.createdAt).toISOString().slice(0, 10) : undefined,
+    joinedOn: new Date(u.joinedOn).toISOString().slice(0, 10),
     leftOn: u.leftOn ? new Date(u.leftOn).toISOString().slice(0, 10) : undefined,
   }))
 }
@@ -154,9 +214,9 @@ export async function materializeRange(
   for (const w of workers) {
     for (const date of dates) {
       // Outside the employment window this person was not the mill's to account for. Materializing
-      // here is what would otherwise keep a resigned worker in the queue forever.
-      if (w.joinedOn && date < w.joinedOn) continue
-      if (w.leftOn && date > w.leftOn) continue
+      // here is what would otherwise keep a resigned worker in the queue forever. Per DATE, not per
+      // range: the lookback window straddles joins and departures.
+      if (!employedOn(w, date)) continue
 
       const row = byKey.get(`${w.userId}|${date}`)
       const auto = autoDisposition(cal, date, row)

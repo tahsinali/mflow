@@ -46,6 +46,7 @@ import FinishedGoodsStockPage from './finishedgoods/FinishedGoodsStockPage'
 import FinishedGoodsValuePage from './finishedgoods/FinishedGoodsValuePage'
 import CompanyProfilePage from './company/CompanyProfilePage'
 import UsersAdminPage from './admin/UsersAdminPage'
+import EmployeesPage from './hr/EmployeesPage'
 import VendorsPage from './vendors/VendorsPage'
 import CashFlowPage from './accounts/CashFlowPage'
 import BankStatementsPage from './accounts/BankStatementsPage'
@@ -207,6 +208,7 @@ export default function App() {
             <Route path="/reports/sku-profit" element={<SkuProfitPage />} />
             <Route path="/reports/cash-flow" element={<CashFlowStatementPage />} />
             <Route path="/reports/wages" element={<WagesPage />} />
+            <Route path="/hr/employees" element={<EmployeesPage />} />
             <Route path="/plan" element={<MillingPlanPage />} />
             <Route path="/production/run" element={<ProductionRun />} />
             <Route path="/production/qc-queue" element={<FlourQcQueue />} />

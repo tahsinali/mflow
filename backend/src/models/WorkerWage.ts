@@ -19,7 +19,13 @@ const WorkerWageSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   userId: { type: String, required: true, index: true },   // Firebase uid — see User.firebaseUid
   userName: { type: String, default: '' },                  // display snapshot; never matched on
-  monthlyWage: { type: Number, required: true, min: 0 },
+  // Exactly one of monthlyWage / dailyRate is populated per row, chosen by the worker's
+  // User.wageType (unset ⇒ monthly). Neither is `required` at the schema level — which one applies
+  // depends on the worker, so that check lives at the route (routes/workerWages.ts), not here; a
+  // schema-level `required: true` would also break every pre-existing monthly row that predates
+  // this field once Mongoose re-validates it on an unrelated update.
+  monthlyWage: { type: Number, min: 0 },
+  dailyRate: { type: Number, min: 0 },
   // The worker's standard shift length. This is the denominator that turns a daily rate into an
   // hourly one for overtime (monthlyWage / absenceDivisor / dailyHours), so it is per-worker and
   // not read off the org shift window: shift lengths vary between people, and an org-wide constant

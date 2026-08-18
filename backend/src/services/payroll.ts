@@ -3,11 +3,18 @@ import AttendanceDay from '../models/AttendanceDay'
 import WorkerAdvance from '../models/WorkerAdvance'
 import PayrollMonth from '../models/PayrollMonth'
 import { attendanceSettings } from './attendance'
-import { enrolledWorkers } from './attendanceCalendar'
-import { wageForMonth, sumWagePool } from './wages'
+import { enrolledWorkers, employedInRange, employedOn, EnrolledWorker, monthBounds } from './attendanceCalendar'
+import { OT_UNSETTLED_OR, approvedOtMinutes } from './otApproval'
+import { wageForMonth, employmentBoundedWagePool, WageType } from './wages'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
 import { monthElapsed } from './misMonth'
+
+// `monthBounds` now lives in attendanceCalendar.ts (the single definition — see its docstring) and
+// is re-exported here so every existing `import { monthBounds } from './services/payroll'` /
+// `'../services/payroll'` caller (routes/payroll.ts, services/payrollNudge.ts, test-payroll.ts) keeps
+// working unchanged.
+export { monthBounds }
 
 // Payroll computation. Turns a month of dispositioned attendance days into what each worker is owed.
 //
@@ -19,15 +26,6 @@ import { monthElapsed } from './misMonth'
 // worker's dailyHours. A closed month freezes the ones it used, so tuning a rate in October cannot
 // silently rewrite what was paid in August.
 
-const DAY_MS = 86_400_000
-
-export function monthBounds(month: string): { first: string; last: string } {
-  const first = `${month}-01`
-  const d = new Date(Date.parse(`${first}T00:00:00Z`))
-  d.setUTCMonth(d.getUTCMonth() + 1)
-  return { first, last: new Date(d.getTime() - DAY_MS).toISOString().slice(0, 10) }
-}
-
 // Money is rounded to paise per component, and the net to the rupee — Indian payrolls pay whole
 // rupees. Components are rounded BEFORE the net is summed so a payslip's lines always add up to its
 // total; deriving the net from unrounded values would leave slips that look like arithmetic errors.
@@ -37,9 +35,19 @@ const rupee = (n: number) => Math.round(n)
 export interface PayrollLine {
   userId: string
   userName: string
+  // Which model this line was priced under, and the rate the OTHER field type never carries — see
+  // services/wages.ts ResolvedWage. `monthlyWage` stays a required number (0 for a daily worker,
+  // same shape as before this field existed) so every existing monthlyWage consumer keeps working
+  // unchanged; `dailyRate` is the stored per-day rate, only meaningful when wageType === 'daily'.
+  wageType: WageType
   monthlyWage: number
+  dailyRate?: number
   dailyHours: number
   payableDays: number
+  // Only meaningful for a daily worker: the count of `present` days that actually produced `earned`
+  // (earned = dailyRate × presentDays). Unset for a monthly worker — `payableDays` is what explains
+  // their `earned` there, and presentDays has no distinct meaning for that model.
+  presentDays?: number
   unauthorisedDays: number
   approvedOtMinutes: number
   earned: number
@@ -71,26 +79,50 @@ export interface OpenItems {
   workersWithoutWage: string[]
 }
 
-/** Was this worker employed at any point in [first, last]? Someone who left in March has no
- *  business appearing on June's payout as a ₹0 line — they are not owed nothing, they are not on
- *  the payroll at all. */
-export const employedInRange = (
-  w: { joinedOn?: string; leftOn?: string },
-  first: string,
-  last: string,
-): boolean => !(w.joinedOn && w.joinedOn > last) && !(w.leftOn && w.leftOn < first)
+/**
+ * A Mongo filter matching only day-rows that fall inside their own worker's employment window,
+ * clamped to [first, last].
+ *
+ * Materialization already respects the window, but rows OUTLIVE it: a worker who departs mid-month
+ * has their `leftOn` set after their days were materialized, and those orphaned post-departure rows
+ * would otherwise keep blocking close and counting toward pay for a month they were not employed in.
+ * The payout path (computeMonth) filters them the same way, off the same `employedOn` helper, so a
+ * blocker and a payslip can never disagree about who was employed on a date.
+ *
+ * An empty roster yields a filter that matches nothing — never one that matches everything.
+ */
+function employedRowsFilter(workers: EnrolledWorker[], first: string, last: string): Record<string, any> {
+  const clauses = workers
+    .filter(w => employedInRange(w, first, last))
+    .map(w => ({
+      userId: w.userId,
+      date: {
+        $gte: w.joinedOn > first ? w.joinedOn : first,
+        $lte: w.leftOn && w.leftOn < last ? w.leftOn : last,
+      },
+    }))
+  return clauses.length ? { $or: clauses } : { userId: { $in: [] } }
+}
 
 export async function openItems(orgId: string, month: string): Promise<OpenItems> {
   const { first, last } = monthBounds(month)
-  const range = { orgId, date: { $gte: first, $lte: last } }
+  const workers = await enrolledWorkers(orgId)
+  // Deliberately not a plain date range: see employedRowsFilter. A row for somebody who is not on
+  // the roster at all no longer blocks either — the payout does not include them, so a blocker
+  // nobody could ever clear (they have no grid row to act on) is a deadlock, not a safeguard.
+  const range = { orgId, ...employedRowsFilter(workers, first, last) }
 
-  const [unresolvedDays, pendingOt, openIrregularities, workers, wages] = await Promise.all([
+  const [unresolvedDays, pendingOt, openIrregularities, wages] = await Promise.all([
     AttendanceDay.countDocuments({ ...range, disposition: null }),
-    // Recorded overtime nobody has decided on. Left alone it is either silently forfeited (the
-    // worker loses money) or silently paid (the mill does) — so it blocks.
-    AttendanceDay.countDocuments({ ...range, otMinutes: { $gt: 0 }, 'otDecision.at': { $exists: false } }),
+    // Overtime nobody has settled — `pending` or `sent_back`. Left alone it is either silently
+    // forfeited (the worker loses money) or silently paid (the mill does), so it blocks. `approved`
+    // and `rejected` are settled, INCLUDING a pre-workflow row that carries only an `action`.
+    // $and because `range` already spends the top-level `$or` on the employment windows.
+    AttendanceDay.countDocuments({
+      orgId, otMinutes: { $gt: 0 },
+      $and: [employedRowsFilter(workers, first, last), { $or: OT_UNSETTLED_OR }],
+    }),
     AttendanceDay.countDocuments({ ...range, reviewState: 'open' }),
-    enrolledWorkers(orgId),
     wageForMonth(orgId, month),
   ])
 
@@ -99,9 +131,15 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     pendingOt,
     openIrregularities,
     // A worker materialized into the month with no effective wage would silently compute to ₹0.
+    // Which field counts as "has a wage" depends on their type — a daily worker's row correctly
+    // has NO monthlyWage, so checking that field alone would flag every daily worker forever.
     workersWithoutWage: workers
       .filter(w => employedInRange(w, first, last))
-      .filter(w => !wages.get(w.userId)?.monthlyWage)
+      .filter(w => {
+        const wage = wages.get(w.userId)
+        if (!wage) return true
+        return wage.type === 'daily' ? !wage.dailyRate : !wage.monthlyWage
+      })
       .map(w => w.userName || w.userId),
   }
 }
@@ -120,7 +158,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     enrolledWorkers(orgId),
     wageForMonth(orgId, month),
     AttendanceDay.find({ orgId, date: { $gte: first, $lte: last } })
-      .select('userId date disposition otMinutes otDecision').lean() as any,
+      .select('userId date disposition otMinutes otDecision otSource').lean() as any,
   ])
 
   const policy: PolicySnapshot = {
@@ -137,38 +175,75 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     // Someone who joined after this month, or left before it, is simply not on this payroll.
     if (!employedInRange(w, first, last)) continue
     const wage = wages.get(w.userId)
+    // No WorkerWage row at all falls back to the monthly path with a zero rate — exactly the
+    // existing behaviour, since `type` only ever comes off a resolved row.
+    const type: WageType = wage?.type ?? 'monthly'
     const monthlyWage = wage?.monthlyWage ?? 0
     const dailyHours = wage?.dailyHours ?? 8
-    const rows = byUser.get(w.userId) ?? []
+    // Re-filtered by the employment window PER DATE, not just per month. Materialization respects
+    // the window, but a row outlives it: set someone's `leftOn` mid-month and their already-created
+    // post-departure days would still count as payable (or as absences) for a stretch they were not
+    // employed. openItems applies the same filter, so pay and blockers agree.
+    const rows = (byUser.get(w.userId) ?? []).filter((r: any) => employedOn(w, r.date))
 
     // A day off is not a payable day — the divisor already assumes a month of ~26 working days.
+    // (Monthly-only concept: a daily worker's `earned` is driven by `presentDays` below instead.)
     const payableDays = rows.filter(r => r.disposition && r.disposition !== 'weekly_off' && r.disposition !== 'holiday').length
 
     // Whole days only — there is no half-day disposition (see AttendanceDay). Part of a day off is
     // recorded as approved leave, which costs nothing, or as a full unauthorised absence.
     const unauthorisedDays = rows.filter(r => r.disposition === 'unauthorised_leave').length
 
-    const approvedOtMinutes = rows.reduce(
-      (sum, r) => sum + (r.otDecision?.action === 'approved' ? (r.otDecision.minutes ?? 0) : 0), 0)
+    // ONLY approved minutes reach a payout (design §4). pending / sent_back / rejected all pay
+    // nothing — and a pre-workflow row carrying only `action: 'approved'` still pays, which is what
+    // the state helper's migration fallback is for.
+    const otApproved = rows.reduce((sum: number, r: any) => sum + approvedOtMinutes(r), 0)
 
-    // A worker employed for only part of the month earns per payable day at the same divisor that
-    // governs absence, so one rate explains the whole payslip and no pre-joining day is an absence.
-    const partialMonth = Boolean((w.joinedOn && w.joinedOn > first) || (w.leftOn && w.leftOn < last))
-    const dailyRate = policy.absenceDivisor > 0 ? monthlyWage / policy.absenceDivisor : 0
-    const earned = paise(partialMonth ? dailyRate * payableDays : monthlyWage)
-    const deduction = paise(unauthorisedDays * dailyRate)
-    const otHourlyRate = dailyHours > 0 ? dailyRate / dailyHours : 0
-    const otPay = paise((approvedOtMinutes / 60) * otHourlyRate * policy.otMultiplier)
+    // `otRate` is "what one day is worth", the shared input to OT pricing for both models — derived
+    // for monthly (monthlyWage / absenceDivisor), the STORED rate for daily. It is NOT the frozen
+    // `dailyRate` field below: for a monthly worker there is nothing to freeze there, only a number
+    // derivable from monthlyWage + policySnapshot, both already frozen.
+    let earned: number, deduction: number, otRate: number, partialMonth: boolean, missingWage: boolean
+    let presentDays: number | undefined
+
+    if (type === 'daily') {
+      // Daily: you earn for days you actually worked. weekly_off / holiday / approved_leave /
+      // unauthorised_leave / unmarked absence are all simply unpaid — no absence math, no
+      // proration (a daily worker's `AttendanceDay` rows only exist inside [joinedOn, leftOn] to
+      // begin with, so a mid-month join/leave falls out for free — design doc §3).
+      otRate = wage?.dailyRate ?? 0
+      presentDays = rows.filter(r => r.disposition === 'present').length
+      earned = paise(otRate * presentDays)
+      deduction = 0
+      partialMonth = false
+      missingWage = !wage?.dailyRate
+    } else {
+      // Monthly (unchanged): a worker employed for only part of the month earns per payable day at
+      // the same divisor that governs absence, so one rate explains the whole payslip and no
+      // pre-joining day is an absence.
+      partialMonth = Boolean((w.joinedOn && w.joinedOn > first) || (w.leftOn && w.leftOn < last))
+      otRate = policy.absenceDivisor > 0 ? monthlyWage / policy.absenceDivisor : 0
+      earned = paise(partialMonth ? otRate * payableDays : monthlyWage)
+      deduction = paise(unauthorisedDays * otRate)
+      missingWage = !wage?.monthlyWage
+    }
+
+    const otHourlyRate = dailyHours > 0 ? otRate / dailyHours : 0
+    const otPay = paise((otApproved / 60) * otHourlyRate * policy.otMultiplier)
 
     lines.push({
       userId: w.userId,
       userName: w.userName,
-      monthlyWage, dailyHours,
-      payableDays, unauthorisedDays, approvedOtMinutes,
+      wageType: type,
+      // Frozen strictly by `type`, not by "whatever fields happen to exist on the row" — a row can
+      // (rarely, via a wageType flip + a since-loosened PATCH) carry a stale opposite-type rate;
+      // the freeze must never let that leak into a payslip it doesn't belong to.
+      monthlyWage, dailyRate: type === 'daily' ? wage?.dailyRate : undefined, dailyHours,
+      payableDays, presentDays, unauthorisedDays, approvedOtMinutes: otApproved,
       earned, deduction, otPay,
       netPayable: rupee(earned - deduction + otPay),
       partialMonth,
-      missingWage: !wage?.monthlyWage,
+      missingWage,
     })
   }
 
@@ -198,8 +273,11 @@ export interface LabourCost {
  * The month's labour cost for the MIS report.
  *
  * Once a month is CLOSED this is what was actually payable, computed from attendance; while it is
- * still open it falls back to the wage register (Σ every active worker's monthly wage), which is
- * the best estimate available before anyone knows who turned up.
+ * still open it falls back to `employmentBoundedWagePool` (services/wages.ts) — every EMPLOYED
+ * worker's monthly-equivalent wage, weighted by their OWN employed-elapsed-days fraction of the
+ * month (not a flat org-wide fraction — a mid-month joiner/leaver would otherwise be materially
+ * overstated, design doc §5 / Task 6 review) — the best estimate available before anyone knows who
+ * turned up.
  *
  * TWO THINGS THAT ARE DELIBERATELY NOT IN THIS NUMBER:
  *
@@ -219,9 +297,12 @@ export async function labourCostForMonth(orgId: string, month: string, now: Date
       source: 'actual',
     }
   }
-  // Open month: pro-rate the register estimate by the fraction of the month elapsed, so a mid-month
-  // MIS books MTD wages against MTD revenue. A fully-elapsed (past-but-unclosed) month → fraction 1.
-  return { amount: paise(await sumWagePool(orgId, month) * monthElapsed(month, now).fraction), source: 'estimate' }
+  // Open month: employmentBoundedWagePool already weights each worker (and the unmigrated total) by
+  // elapsed-of-month — no further multiply here, that would double-apply the weighting.
+  const { perWorker, unmigratedTotal } = await employmentBoundedWagePool(orgId, month, now)
+  let total = unmigratedTotal
+  for (const v of perWorker.values()) total += v
+  return { amount: paise(total), source: 'estimate' }
 }
 
 // ── labour split by role, for the detailed P&L ───────────────────────────────
@@ -243,8 +324,11 @@ export interface LabourByRole {
  * The month's wage bill split into three P&L buckets by each worker's ROLE (services/pnlLines.ts
  * bucketForRoles). Same money as labourCostForMonth — a closed month uses the frozen per-line
  * earned − deduction + otPay (advance recovery excluded, exactly as the aggregate does); an open
- * month uses the wage register (active monthly wage). A userId with no User doc falls to 'contract'.
- * This is why today's single "Direct labour" COGS line is wrong: it lumps manager/QA pay into COGS.
+ * month uses `employmentBoundedWagePool` (services/wages.ts) — the SAME employment-bounded,
+ * per-worker-elapsed-weighted pool `labourCostForMonth` reads, so the CM MIS and this detailed P&L
+ * can never disagree about who is in the labour pool or how much of their wage counts as
+ * month-to-date (design doc §5). A userId with no User doc falls to 'contract'. This is why today's
+ * single "Direct labour" COGS line is wrong: it lumps manager/QA pay into COGS.
  */
 export async function labourByRole(orgId: string, month: string, now: Date = new Date()): Promise<LabourByRole> {
   const users = await User.find({ orgId }).select('firebaseUid roles').lean() as any[]
@@ -258,12 +342,18 @@ export async function labourByRole(orgId: string, month: string, now: Date = new
     out.source = 'actual'   // closed month = the real full-month payable; never pro-rated
     for (const l of closed.lines) add(l.userId, (l.earned ?? 0) - (l.deduction ?? 0) + (l.otPay ?? 0))
   } else {
-    // Open month: pro-rate every register wage by the fraction of the month elapsed (all buckets —
-    // contract/supervisor_qa/management). Ad-hoc contract labour paid via EXPENSES is not here (it's
-    // the expense-fed `contract_labour` line, already naturally MTD by expenseDate) so it's untouched.
+    // Open month: every EMPLOYED worker's monthly-equivalent wage, already weighted per-worker by
+    // employmentBoundedWagePool (their OWN employed-elapsed-days fraction, not a flat org-wide one —
+    // no further multiply here). `proRata` still reports the org-wide elapsed figure for MIS
+    // disclosure (what most already-employed workers are scaled by), even though a mid-month
+    // joiner/leaver's own actual weighting can differ from it. A wage row with no userId (unmigrated)
+    // has no role to bucket into and is correctly excluded here — same gap `wageForMonth` already
+    // had; only `sumWagePool`'s aggregate cost view counts it. Ad-hoc contract labour paid via
+    // EXPENSES is not here (it's the expense-fed `contract_labour` line, already naturally MTD by
+    // expenseDate) so it's untouched.
     out.proRata = elapsed
-    const wages = await wageForMonth(orgId, month)
-    for (const w of wages.values()) if (w.active && w.userId) add(w.userId, w.monthlyWage * elapsed.fraction)
+    const { perWorker } = await employmentBoundedWagePool(orgId, month, now)
+    for (const [uid, amount] of perWorker) add(uid, amount)
   }
   out.contract = paise(out.contract); out.supervisor_qa = paise(out.supervisor_qa); out.management = paise(out.management)
   return out

@@ -40,6 +40,16 @@ async function enrol(user: any, monthlyWage = WAGE, dailyHours = 8, effectiveMon
   })
 }
 
+// A daily worker's row carries `dailyRate` instead of `monthlyWage` — see WorkerWage.ts. The user
+// itself must also be tagged `wageType: 'daily'`, since that (not the wage row) is what
+// services/wages.ts resolves `type` from.
+async function enrolDaily(user: any, dailyRate: number, dailyHours = 8, effectiveMonth = '2026-01') {
+  await WorkerWage.create({
+    orgId, userId: user.firebaseUid, userName: user.displayName,
+    dailyRate, dailyHours, effectiveMonth, createdBy: 'seed',
+  })
+}
+
 /** Materialize the month and mark every undecided day present — a clean, closeable month. */
 async function cleanMonth() {
   await materializeMonth(orgId, MONTH, 'seed')
@@ -51,6 +61,9 @@ async function cleanMonth() {
 
 const setDays = (dates: string[], set: Record<string, unknown>) =>
   AttendanceDay.updateMany({ orgId, userId: ravi.firebaseUid, date: { $in: dates } }, { $set: set })
+
+const setDaysFor = (user: any, dates: string[], set: Record<string, unknown>) =>
+  AttendanceDay.updateMany({ orgId, userId: user.firebaseUid, date: { $in: dates } }, { $set: set })
 
 const lineFor = async (userId: string) =>
   (await computeMonth(orgId, MONTH)).lines.find(l => l.userId === userId)!
@@ -160,6 +173,141 @@ test('a mid-month joiner earns per payable day, and no earlier day is an absence
   expect(early).toBe(0)
 })
 
+// ── daily wage (Phase 3) ─────────────────────────────────────────────────────
+
+test('an unset wageType resolves to monthly — byte-identical to the existing monthly math', async () => {
+  // ravi carries no wageType (makeUser's default), which is the whole point: absence of the field
+  // must still produce the exact monthly line every currently-monthly worker already gets.
+  await enrol(ravi)
+  await cleanMonth()
+  await setDays(['2026-06-02', '2026-06-03'], { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
+
+  const line = await lineFor(ravi.firebaseUid)
+  expect(line.wageType).toBe('monthly')
+  expect(line.earned).toBe(WAGE)
+  expect(line.deduction).toBe(2 * (WAGE / DIVISOR))
+  expect(line.netPayable).toBe(WAGE - 2000)
+  expect(line.partialMonth).toBe(false)
+  expect(line.dailyRate).toBeUndefined()
+  expect(line.presentDays).toBeUndefined()   // no meaning for a monthly line — payableDays is what explains `earned`
+})
+
+test('a daily worker earns dailyRate × present days only — unauthorised leave deducts nothing', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Dave', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(daily, 500)
+  await cleanMonth()
+  await setDaysFor(daily, ['2026-06-02'], { disposition: 'unauthorised_leave', unauthorisedReason: 'no_intimation' })
+  await setDaysFor(daily, ['2026-06-04'], { disposition: 'approved_leave', unauthorisedReason: null })
+
+  const presentDays = await AttendanceDay.countDocuments({ orgId, userId: daily.firebaseUid, disposition: 'present' })
+  const line = await lineFor(daily.firebaseUid)
+  expect(line.wageType).toBe('daily')
+  expect(line.dailyRate).toBe(500)
+  expect(line.earned).toBe(500 * presentDays)
+  expect(line.deduction).toBe(0)                          // no absence math for a daily worker
+  expect(line.netPayable).toBe(500 * presentDays)
+  expect(line.monthlyWage).toBe(0)
+  // The Payout sheet's Days column reads THIS for a daily worker, not payableDays — it's the number
+  // that actually produced `earned` (earned = dailyRate × presentDays).
+  expect(line.presentDays).toBe(presentDays)
+})
+
+test('a daily worker who joins mid-month is not prorated — presentDays alone drives pay', async () => {
+  const joiner = await makeUser(orgId, { displayName: 'Daily Joiner', wageType: 'daily', joinedOn: new Date('2026-06-16') })
+  await enrolDaily(joiner, 500)
+  await cleanMonth()
+
+  const line = await lineFor(joiner.firebaseUid)
+  expect(line.partialMonth).toBe(false)     // no proration concept for a daily worker
+  const presentDays = await AttendanceDay.countDocuments({ orgId, userId: joiner.firebaseUid, disposition: 'present' })
+  expect(presentDays).toBeGreaterThan(0)
+  expect(line.earned).toBe(500 * presentDays)
+  // No day before the join date exists at all — proration falls out of materialization, not math.
+  const early = await AttendanceDay.countDocuments({ orgId, userId: joiner.firebaseUid, date: { $lt: '2026-06-16' } })
+  expect(early).toBe(0)
+})
+
+test('overtime prices the same way for a daily worker, off the stored dailyRate', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily OT', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(daily, 800, 8)     // dailyRate 800, 8h day → hourly = 100
+  await cleanMonth()
+  await setDaysFor(daily, ['2026-06-02'], { otMinutes: 120, otDecision: { action: 'approved', minutes: 60, at: new Date() } })
+
+  const line = await lineFor(daily.firebaseUid)
+  expect(line.approvedOtMinutes).toBe(60)
+  expect(line.otPay).toBe(1 * 100 * 1.5)    // 1h × ₹100 × 1.5 = ₹150
+})
+
+test('a daily worker whose rate row has not taken effect yet falls to the monthly path at zero', async () => {
+  // Mirrors the pre-existing "no effective wage" scenario, now for a daily-typed worker: the
+  // WorkerWage row exists (so they're enrolled) but its effectiveMonth is after MONTH, so
+  // wageForMonth has nothing for them yet — `type` must default to 'monthly', not crash.
+  const late = await makeUser(orgId, { displayName: 'Late Daily', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(late, 500, 8, '2026-09')
+  await cleanMonth()
+
+  const line = await lineFor(late.firebaseUid)
+  expect(line.wageType).toBe('monthly')
+  expect(line.monthlyWage).toBe(0)
+  expect(line.earned).toBe(0)
+  expect(line.deduction).toBe(0)
+  expect(line.missingWage).toBe(true)
+
+  const blockers = await openItems(orgId, MONTH)
+  expect(blockers.workersWithoutWage).toContain('Late Daily')
+})
+
+test('close freezes wageType and dailyRate for both models', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Close', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrol(ravi)
+  await enrolDaily(daily, 500)
+  await cleanMonth()
+
+  const dailyPresentDays = await AttendanceDay.countDocuments({ orgId, userId: daily.firebaseUid, disposition: 'present' })
+
+  const res = await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  expect(res.status).toBe(201)
+  const raviLine = res.body.lines.find((l: any) => l.userId === ravi.firebaseUid)
+  const dailyLine = res.body.lines.find((l: any) => l.userId === daily.firebaseUid)
+  expect(raviLine.wageType).toBe('monthly')
+  expect(raviLine.dailyRate ?? null).toBeFalsy()
+  expect(raviLine.presentDays ?? null).toBeFalsy()
+  expect(dailyLine.wageType).toBe('daily')
+  expect(dailyLine.dailyRate).toBe(500)
+  expect(dailyLine.presentDays).toBe(dailyPresentDays)
+
+  // And the frozen document, not just the response, actually carries it.
+  const doc = await PayrollMonth.findOne({ orgId, month: MONTH }).lean() as any
+  const frozen = doc.lines.find((l: any) => l.userId === daily.firebaseUid)
+  expect(frozen.wageType).toBe('daily')
+  expect(frozen.dailyRate).toBe(500)
+  expect(frozen.presentDays).toBe(dailyPresentDays)
+  const frozenRavi = doc.lines.find((l: any) => l.userId === ravi.firebaseUid)
+  expect(frozenRavi.wageType).toBe('monthly')
+  expect(frozenRavi.presentDays ?? null).toBeFalsy()
+})
+
+// Defense in depth for the route-level "never both fields" guarantee: even if a WorkerWage row
+// somehow carries a stray dailyRate alongside its monthlyWage (route validation should prevent
+// this, but the freeze must not trust the row's field shape either), computeMonth must gate the
+// frozen `dailyRate` by `type`, not by whatever happens to be present on the row.
+test('a monthly worker`s frozen line never carries a stray dailyRate, even if the row does', async () => {
+  await enrol(ravi)
+  // Bypass the route entirely — simulate a row left over from before a wageType flip, or any other
+  // way a stray field could land on disk.
+  await WorkerWage.updateOne({ orgId, userId: ravi.firebaseUid }, { $set: { dailyRate: 999 } })
+  await cleanMonth()
+
+  const line = await lineFor(ravi.firebaseUid)
+  expect(line.wageType).toBe('monthly')
+  expect(line.dailyRate).toBeUndefined()   // the stray value must not leak into the computed line
+
+  const res = await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  expect(res.status).toBe(201)
+  const frozen = res.body.lines.find((l: any) => l.userId === ravi.firebaseUid)
+  expect(frozen.dailyRate == null).toBe(true)   // nor into the frozen payslip
+})
+
 // ── blockers ─────────────────────────────────────────────────────────────────
 
 test('unresolved days, pending overtime and open irregularities all block close', async () => {
@@ -187,6 +335,16 @@ test('a worker with no effective wage for the month is flagged, not silently pai
   await cleanMonth()
   const b = await openItems(orgId, MONTH)
   expect(b.workersWithoutWage).toContain('Ravi')
+})
+
+test('a daily worker with a dailyRate on file is NOT flagged as missing a wage', async () => {
+  // Regression guard for the openItems fix this task made: checking `monthlyWage` alone would
+  // flag every correctly-configured daily worker forever, since their row never has one.
+  const daily = await makeUser(orgId, { displayName: 'Daily Fine', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(daily, 500)
+  await cleanMonth()
+  const b = await openItems(orgId, MONTH)
+  expect(b.workersWithoutWage).not.toContain('Daily Fine')
 })
 
 // ── close ────────────────────────────────────────────────────────────────────
@@ -353,6 +511,131 @@ test('reopening a month puts MIS back on the estimate', async () => {
   await pm().post(`/api/payroll/${MONTH}/reopen`).send({ note: 'correction' })
   expect((await labourCostForMonth(orgId, MONTH)).source).toBe('estimate')
 })
+
+// ── Task 6: open-month estimate bounded by employment (design §5) ────────────
+// `now` is pinned well past MONTH (2026-06) throughout so `monthElapsed(MONTH, now).fraction` is
+// always exactly 1 — that isolates the EMPLOYMENT gate from the elapsed-fraction pro-rating, which
+// is already covered by the pre-existing "MIS labour is the register estimate..." tests above.
+const FULLY_ELAPSED = new Date('2026-07-05T00:00:00Z')
+
+test('a worker who left before the month is excluded from the open-month estimate', async () => {
+  const leaver = await makeUser(orgId, {
+    displayName: 'Leaver', joinedOn: new Date('2026-01-01'), leftOn: new Date('2026-05-31'),
+  })
+  await enrol(ravi)
+  await enrol(leaver)
+
+  // Before Phase 6 this would have summed BOTH active rows (2×WAGE) regardless of `leftOn` — the
+  // exact bug design §5 describes: a departed worker still counted at full wage until close.
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: WAGE, source: 'estimate' })
+})
+
+test('a worker who has not joined yet is excluded from the open-month estimate', async () => {
+  const notYet = await makeUser(orgId, { displayName: 'Not Yet', joinedOn: new Date('2026-07-01') })
+  await enrol(ravi)
+  await enrol(notYet)   // a wage row can predate the join date; the roster gate still excludes them
+
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: WAGE, source: 'estimate' })
+})
+
+// Controller ruling (2026-08-18 review of this task): design §5 says a mid-month joiner/leaver is
+// "included only for the part of the month they are employed" — a flat org-wide elapsed fraction
+// applied to a mid-month joiner's FULL monthly-equivalent overstates them (verified below with the
+// reviewer's own concrete numbers). The fix weights each worker by their OWN employed-elapsed-days
+// fraction (workerElapsedFraction, services/wages.ts), not the org-wide one.
+test('a mid-month joiner in a fully-elapsed month is weighted by their OWN employed fraction of it', async () => {
+  const joiner = await makeUser(orgId, { displayName: 'Joiner', joinedOn: new Date('2026-06-16') })
+  await enrol(joiner)   // WAGE, no ravi enrolled — isolates the joiner's own contribution
+
+  // June has 30 days; joined on the 16th → employed days 16..30 inclusive = 15 of 30 days, i.e. half
+  // a month — NOT the full WAGE a flat org-wide fraction-of-1 (fully elapsed) would have credited.
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: WAGE / 2, source: 'estimate' })
+})
+
+// The reviewer's own concrete example, verified: month is 2026-06, worker joins on the 16th, "now"
+// is the 20th → org-wide elapsed.fraction = 20/30 ≈ 0.667 (a flat multiply would credit that much of
+// a full month's wage), but the worker has only been employed for 5 of those 20 elapsed days
+// (16,17,18,19,20) → their own fraction is 5/30, roughly a 4x smaller number.
+test('a mid-month joiner mid-elapsed-period is weighted by their own days-employed, not the org-wide elapsed fraction', async () => {
+  const joiner = await makeUser(orgId, { displayName: 'Joiner', joinedOn: new Date('2026-06-16') })
+  await enrol(joiner)   // WAGE = 26000, no ravi enrolled — isolates the joiner's own contribution
+
+  const now = new Date('2026-06-20T04:30:00Z')   // IST day 20 of 30 → org-wide elapsed.fraction = 2/3
+  const cost = await labourCostForMonth(orgId, MONTH, now)
+
+  const expected = Math.round((WAGE * 5 / 30) * 100) / 100   // 5 employed days (16..20) of 30
+  expect(cost).toEqual({ amount: expected, source: 'estimate' })
+  expect(expected).toBeCloseTo(4333.33, 2)
+  // Sanity check against the bug: the org-wide fraction alone would have credited far more.
+  expect(cost.amount).toBeLessThan(WAGE * 20 / 30)
+})
+
+test('a worker who leaves mid-month is weighted by their own employed days, not the full elapsed fraction', async () => {
+  const leaver = await makeUser(orgId, {
+    displayName: 'Mid Leaver', joinedOn: new Date('2026-01-01'), leftOn: new Date('2026-06-10'),
+  })
+  await enrol(leaver)   // WAGE, no ravi enrolled — isolates the leaver's own contribution
+
+  // Fully-elapsed June (day 30 of 30): employed days 1..10 inclusive = 10 of 30 days.
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  const expected = Math.round((WAGE * 10 / 30) * 100) / 100
+  expect(cost).toEqual({ amount: expected, source: 'estimate' })
+  expect(cost.amount).toBeLessThan(WAGE)   // materially less than a flat fraction-1 credit would give
+})
+
+test('a daily worker prices into the estimate as dailyRate × workingDaysInMonth × elapsed fraction', async () => {
+  // June 2026, weeklyOffDays [0] (Sunday only), no holidays configured for this org → 26 working
+  // days — deliberately chosen to land on the same 26000 as WAGE/DIVISOR above for an easy compare.
+  const daily = await makeUser(orgId, { displayName: 'Daily Est', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(daily, 1000)
+
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: 26000, source: 'estimate' })   // 1000 × 26 working days × fraction 1
+})
+
+test('a mid-month-joining daily worker is also weighted by their own employed fraction, not the flat elapsed one', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Mid', wageType: 'daily', joinedOn: new Date('2026-06-16') })
+  await enrolDaily(daily, 1000)   // June: 26 working days → 26000 full monthly-equivalent
+
+  // Fully-elapsed June: employed days 16..30 inclusive = 15 of 30 days → half.
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: 13000, source: 'estimate' })
+})
+
+test('a departed daily worker is excluded from the open-month estimate the same as a monthly one', async () => {
+  const daily = await makeUser(orgId, {
+    displayName: 'Daily Left', wageType: 'daily', joinedOn: new Date('2026-01-01'), leftOn: new Date('2026-05-31'),
+  })
+  await enrolDaily(daily, 1000)
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: 0, source: 'estimate' })
+})
+
+// Regression guard: closed-month `actual` reads PayrollMonth.totals directly and never touches the
+// roster/pricing this task changed — a departed worker (excluded from the OPEN-month estimate above)
+// still shows up correctly in a CLOSED month they were genuinely employed for, unaffected.
+test('the closed-month actual is unaffected by the Phase 6 estimate change', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Close2', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrol(ravi)
+  await enrolDaily(daily, 1000)
+  await cleanMonth()
+
+  const before = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(before.source).toBe('estimate')
+
+  await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  const after = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(after.source).toBe('actual')
+  // The frozen actual is computeMonth's real `present`-day math — same as every other close test,
+  // completely untouched by this task, and NOT expected to equal the estimate above.
+  const closed = await PayrollMonth.findOne({ orgId, month: MONTH }).lean() as any
+  expect(after.amount).toBe(paiseRound((closed.totals.earned ?? 0) - (closed.totals.deduction ?? 0) + (closed.totals.otPay ?? 0)))
+})
+
+function paiseRound(n: number): number { return Math.round(n * 100) / 100 }
 
 // ── employment dates ─────────────────────────────────────────────────────────
 

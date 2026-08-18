@@ -25,6 +25,18 @@ const UserSchema = new mongoose.Schema({
   },
   wageType: { type: String, enum: ['daily','hourly','monthly'] },
   wageRate: Number,
+  // Employee master (attendance-wages phase 2). Contact + bank for the person, not their login.
+  // Editable only from the Employees page (routes/users.ts PATCH /:id/profile), plant-manager gated.
+  phone: { type: String },
+  address: { type: String },
+  // Bank details for payouts. `select: false` per field — precedent is `pinHash` below — so bank
+  // details never ship in the list endpoint (GET /) or any query that doesn't explicitly ask for
+  // them via `.select('+bank.accountNumber +bank.ifsc +bank.holderName')`.
+  bank: {
+    accountNumber: { type: String, select: false },
+    ifsc: { type: String, select: false },
+    holderName: { type: String, select: false },
+  },
   // Employment window. Payroll materializes one attendance day per calendar date per worker, so
   // both ends are load-bearing:
   //   joinedOn — a mid-month joiner earns (monthlyWage / absenceDivisor) × payable days worked,

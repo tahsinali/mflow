@@ -125,8 +125,9 @@ async function main() {
     }
   }
 
-  // enrolledWorkers() is driven off WorkerWage, so writing these rows is what actually enrols them
-  // in attendance — the User doc alone leaves them invisible to the queue, grid and payout.
+  // Enrolment takes BOTH: a User employed in the month (joinedOn, set above) and a WorkerWage row.
+  // Neither alone is enough — a User with no wage row is invisible to the queue, grid and payout,
+  // and a wage row for someone with no joinedOn is not on the roster either (enrolledWorkers()).
   const enrolled = await WorkerWage.countDocuments({ orgId: ORG_ID })
   console.log(`\nWorkerWage rows for ${ORG_ID}: ${enrolled}\n`)
   await mongoose.disconnect()

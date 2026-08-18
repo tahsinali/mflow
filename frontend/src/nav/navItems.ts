@@ -206,6 +206,10 @@ export const NAV: NavSectionDef[] = [
       // Where management fixes or adjusts a wage — an HR action that happens to carry a number,
       // which is why it sits here rather than with the books.
       { label: 'Worker Wages', path: '/reports/wages', icon: Wallet, roles: PAYROLL_MONEY },
+      // The employee master — phone/address/bank + employment window + pay type. Stricter than the
+      // general money gate (PAYROLL_MONEY): it carries bank details, so it is plant_manager only,
+      // NOT accountant. See docs/superpowers/specs/2026-08-12-attendance-wages-employees-design.md §1.
+      { label: 'Employees', path: '/hr/employees', icon: Contact, roles: ['plant_manager'] },
     ],
   },
   {

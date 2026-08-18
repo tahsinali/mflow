@@ -4,6 +4,7 @@ import { esc, dedupeEmails, resolveRoleRecipients, sendResendEmail } from './ema
 import { attendanceSettings } from './attendance'
 import { materializeQueueWindow, orgToday, shiftDate } from './attendanceCalendar'
 import { monthBounds } from './payroll'
+import { OT_UNSETTLED_OR } from './otApproval'
 
 // Payroll nudges — DELIVERY ONLY. Nothing here is load-bearing for correctness.
 //
@@ -105,9 +106,12 @@ export async function runPayrollNudge(orgId: string): Promise<NudgeResult> {
       ? shiftDate(`${today.slice(0, 8)}01`, -1).slice(0, 7)
       : today.slice(0, 7)
     const { first, last } = monthBounds(month)
+    // Unsettled = pending OR sent back (services/otApproval.ts). The old `'otDecision.at': absent`
+    // test would have missed a sent-back day entirely — it carries a decision timestamp but is not
+    // settled, and it blocks close just the same.
     const pending = await AttendanceDay.countDocuments({
       orgId, date: { $gte: first, $lte: last },
-      otMinutes: { $gt: 0 }, 'otDecision.at': { $exists: false },
+      otMinutes: { $gt: 0 }, $or: OT_UNSETTLED_OR,
     })
     if (pending > 0) {
       const to = await nudgeRecipients(orgId)

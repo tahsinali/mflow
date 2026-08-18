@@ -69,6 +69,12 @@ export interface AttendanceDay {
   lastOutAt: string | null
   workedMinutes: number
   otMinutes: number
+  // Overtime mirrors attendance: 'auto' is what the punches derived, 'human' is what somebody typed
+  // in (and a recompute may never overwrite). Neither is paid until an approver approves it.
+  otSource: 'auto' | 'human'
+  otStatus: OtStatus
+  otApprovedMinutes: number
+  otSendBackReason: string
   status: 'present' | 'absent' | 'half_day' | 'irregular'
   exceptions: DayException[]
   reviewState: 'clean' | 'open' | 'resolved'
@@ -80,6 +86,18 @@ export interface AttendanceDay {
   dispositionNote: string
   dispositionByName: string
   dispositionAt: string | null
+}
+
+// The overtime approval states (backend services/otApproval.ts). 'pending' and 'sent_back' are both
+// UNSETTLED and both block month close; only 'approved' minutes are ever paid.
+export type OtStatus = 'none' | 'pending' | 'sent_back' | 'approved' | 'rejected'
+
+export const OT_STATUS_LABELS: Record<OtStatus, string> = {
+  none: 'No overtime',
+  pending: 'Awaiting approval',
+  sent_back: 'Sent back for correction',
+  approved: 'Approved',
+  rejected: 'Rejected',
 }
 
 export interface Worker { userId: string; name: string; roles: string[] }
@@ -108,6 +126,12 @@ export const setDisposition = (
   id: string,
   body: { disposition: Disposition; unauthorisedReason?: UnauthorisedReason; note?: string },
 ) => apiPost<{ day: AttendanceDay }>(`/attendance/day/${id}/disposition`, body)
+
+// Record or adjust a day's overtime BY HAND — including on a day with no punches, where the minutes
+// are simply typed in. Marking is not approving: whatever is recorded here goes to the approvers
+// (plant/ops manager) as `pending` and is not paid until they sign it off. `minutes: 0` clears it.
+export const markOvertime = (id: string, body: { minutes: number; note?: string }) =>
+  apiPost<{ day: AttendanceDay }>(`/attendance/day/${id}/ot`, body)
 
 export const markAttendance = (body: { userId: string; inAt: string; outAt?: string; note?: string }) =>
   apiPost<{ ok: true }>('/attendance/mark', body)
