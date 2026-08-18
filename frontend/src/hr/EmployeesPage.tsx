@@ -5,6 +5,14 @@ import { fetchWages, addWage, type WageRow } from '../reports/api'
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const thisMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
 const asDateInput = (v: string | null) => (v ? String(v).slice(0, 10) : '')
+// Minutes-since-midnight ↔ "HH:MM" for the shift-start <input type="time">.
+const minutesToClock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+const clockToMinutes = (v: string): number | null => {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(v)
+  if (!match) return null
+  const h = Number(match[1]), m = Number(match[2])
+  return h >= 0 && h < 24 && m >= 0 && m < 60 ? h * 60 + m : null
+}
 
 type Draft = {
   phone: string; address: string
@@ -18,10 +26,13 @@ type Draft = {
   // is exactly the history-rewrite footgun the rate book was redesigned to prevent, and future-dating
   // doesn't need to reopen that.
   rate: string; dailyHours: string; effectiveMonth: string
+  // "HH:MM", or '' — this worker's fixed shift start (fixed per person, no rotation). Blank means
+  // no fixed shift assigned; late-arrival detection falls back to the org-wide shift window.
+  shiftStart: string
 }
 const emptyDraft: Draft = {
   phone: '', address: '', accountNumber: '', ifsc: '', holderName: '', joinedOn: '', leftOn: '', daily: false,
-  rate: '', dailyHours: '8', effectiveMonth: thisMonth(),
+  rate: '', dailyHours: '8', effectiveMonth: thisMonth(), shiftStart: '',
 }
 
 // The employee master — plant-manager gated (design doc §1: it carries bank details and pay-driving
@@ -74,6 +85,7 @@ export default function EmployeesPage() {
       // would look like a real answer and isn't one — leave it blank so it has to be typed in.
       rate: rate ? String(daily ? (rate.dailyRate ?? '') : (rate.monthlyWage ?? '')) : '',
       dailyHours: String(rate?.dailyHours ?? 8),
+      shiftStart: rate?.shiftStart != null ? minutesToClock(rate.shiftStart) : '',
     })
     try {
       const p = await fetchEmployeeProfile(row.id)
@@ -115,11 +127,19 @@ export default function EmployeesPage() {
       if (rateNum != null) {
         if (!Number.isFinite(rateNum) || rateNum < 0) throw new Error('invalid_rate')
         const hours = Number(draft.dailyHours) || 8
+        // Blank clears shift start back to the org-wide default; a filled box sets it. Both go on
+        // the SAME wage-row write — shift start lives on WorkerWage, right next to dailyHours.
+        let shiftStartMin: number | null = null
+        if (draft.shiftStart.trim() !== '') {
+          shiftStartMin = clockToMinutes(draft.shiftStart)
+          if (shiftStartMin == null) throw new Error('invalid_shift_start')
+        }
         writes.push(addWage(
           row.firebaseUid,
           draft.daily ? { dailyRate: rateNum } : { monthlyWage: rateNum },
           draft.effectiveMonth || thisMonth(),
           hours,
+          shiftStartMin,
         ))
       }
       await Promise.all(writes)
@@ -127,7 +147,7 @@ export default function EmployeesPage() {
       setEditingId(null); setDraft(emptyDraft)
       await load()
     } catch {
-      setMsg({ ok: false, text: `Could not save ${row.displayName} — check the employment dates aren't inverted, the rate is a valid number, and try again.` })
+      setMsg({ ok: false, text: `Could not save ${row.displayName} — check the employment dates aren't inverted, the rate and shift start are valid, and try again.` })
     } finally { setBusy(null) }
   }
 
@@ -275,9 +295,11 @@ export default function EmployeesPage() {
                           Daily wage (unchecked = monthly)
                         </label>
 
-                        {/* The rate book, folded in from the old Wages page. Blank = don't touch the
+                        {/* The rate book, folded in from the old Wages page. Blank rate = don't touch the
                             rate book this save; a number here always upserts a row for `effectiveMonth`
-                            (never rewrites an older, already-elapsed month). */}
+                            (never rewrites an older, already-elapsed month). Shift start rides the same
+                            row — it's a fixed per-person time, no rotation, so it lives right next to
+                            the hours it bounds. */}
                         <div className="grid grid-cols-3 gap-2 items-end rounded-lg bg-gray-50 p-2">
                           <label className="text-[11px] text-gray-500">{draft.daily ? 'Daily rate ₹' : 'Monthly wage ₹'}
                             <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" min="0"
@@ -292,6 +314,11 @@ export default function EmployeesPage() {
                             Effective from
                             <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm" type="month" min={thisMonth()}
                               value={draft.effectiveMonth} onChange={e => setDraft({ ...draft, effectiveMonth: e.target.value })} />
+                          </label>
+                          <label className="text-[11px] text-gray-500 col-span-3" title="Fixed shift start time — used for late-arrival detection. Blank = use the mill's default shift window">
+                            Shift start (blank = mill default)
+                            <input className="mt-0.5 w-40 border border-gray-200 rounded-lg p-1.5 text-sm" type="time"
+                              value={draft.shiftStart} onChange={e => setDraft({ ...draft, shiftStart: e.target.value })} />
                           </label>
                         </div>
 

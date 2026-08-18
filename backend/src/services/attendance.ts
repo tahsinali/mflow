@@ -188,6 +188,23 @@ async function otBaselineMinutes(
 }
 
 /**
+ * When THIS worker's fixed shift starts, in minutes since local midnight — for late-arrival
+ * detection only (`late_in`, below). `dailyHours` covers shift LENGTH and is already per-worker;
+ * this is the other half, WHEN it starts, which until now was a single org-wide clock time for
+ * everyone regardless of their actual fixed hours.
+ *
+ * Falls back to the org window (`s.shiftStartMinutes`) when unset — never a hardcoded time. A row
+ * with no `shiftStart` is one nobody has assigned a fixed shift to yet, and the org's default
+ * window is the best available answer, exactly as `otBaselineMinutes` falls back for shift length.
+ */
+async function shiftStartMinutesFor(
+  orgId: string, userId: string, date: string, s: AttendanceSettings,
+): Promise<number> {
+  const wage = await wageForWorkerMonth(orgId, userId, date.slice(0, 7))
+  return wage?.shiftStart ?? s.shiftStartMinutes
+}
+
+/**
  * How long an open punch-in has to run before we treat it as FORGOTTEN rather than ongoing.
  *
  * This exists because a worker who never punches out reads as `state: 'in'` forever, which
@@ -264,8 +281,11 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   const closed = mine.filter(x => x.outAt)
   const lastOutAt = closed.length ? closed[closed.length - 1].outAt : undefined
 
-  if (firstInAt && localMinutes(firstInAt, s.timezone) > s.shiftStartMinutes + s.arrivalGraceMinutes) {
-    exceptions.push({ code: 'late_in', detail: 'Arrived after the grace period.' })
+  if (firstInAt) {
+    const shiftStart = await shiftStartMinutesFor(orgId, userId, date, s)
+    if (localMinutes(firstInAt, s.timezone) > shiftStart + s.arrivalGraceMinutes) {
+      exceptions.push({ code: 'late_in', detail: 'Arrived after the grace period.' })
+    }
   }
 
   // Overtime only counts past the threshold, so punching out seven minutes late does not create

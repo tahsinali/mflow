@@ -39,6 +39,11 @@ export interface ResolvedWage {
   // decision about. Consumers that set the OT threshold must fall back to the org shift window when
   // this is false. See otBaselineMinutes in services/attendance.ts.
   dailyHoursExplicit: boolean
+  // Minutes since local midnight this worker's fixed shift starts, or undefined if never set — the
+  // caller (services/attendance.ts late-arrival check) falls back to the org-wide shift window.
+  // Unlike `dailyHours` there is no schema default to disambiguate from, so a raw `undefined` here
+  // already means exactly "not set".
+  shiftStart?: number
   active: boolean
   effectiveMonth: string
 }
@@ -56,6 +61,7 @@ const toResolved = (r: any, type: WageType): ResolvedWage => ({
   dailyRate: r.dailyRate != null ? Number(r.dailyRate) || 0 : undefined,
   dailyHours: Number(r.dailyHours) || 8,
   dailyHoursExplicit: Number.isFinite(Number(r.dailyHours)) && Number(r.dailyHours) > 0,
+  shiftStart: r.shiftStart != null && Number.isFinite(Number(r.shiftStart)) ? Number(r.shiftStart) : undefined,
   active: r.active !== false,
   effectiveMonth: r.effectiveMonth,
 })

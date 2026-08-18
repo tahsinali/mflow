@@ -37,6 +37,10 @@ const serialize = (w: any) => ({
   monthlyWage: w.monthlyWage,
   dailyRate: w.dailyRate,
   dailyHours: w.dailyHours ?? 8,
+  // Minutes since midnight, or undefined — no default to fall back on here, unlike dailyHours;
+  // the org-wide shift window is the fallback, resolved at read time by whoever needs it
+  // (services/attendance.ts shiftStartMinutesFor), not baked into every row.
+  shiftStart: w.shiftStart,
   effectiveMonth: w.effectiveMonth,
   active: w.active !== false,
 })
@@ -134,13 +138,26 @@ router.post('/', requireAuth, async (req, res) => {
   if (!money(res)) { res.status(403).json({ error: 'forbidden' }); return }
   try {
     const orgId = res.locals.orgId as string
-    const { userId, monthlyWage, dailyRate, effectiveMonth, dailyHours } = req.body ?? {}
+    const { userId, monthlyWage, dailyRate, effectiveMonth, dailyHours, shiftStart } = req.body ?? {}
     if (!userId || !effectiveMonth) { res.status(400).json({ error: 'wages_invalid' }); return }
     if (typeof effectiveMonth !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(effectiveMonth)) {
       res.status(400).json({ error: 'wages_invalid' }); return
     }
     const hours = dailyHours == null ? 8 : Number(dailyHours)
     if (!Number.isFinite(hours) || hours < 1 || hours > 24) { res.status(400).json({ error: 'wages_invalid' }); return }
+    // Three states, not two: omitted (key absent) leaves whatever shiftStart the row already has
+    // untouched; `null` explicitly clears it back to the org-wide default; a number sets it. There
+    // is no sensible default to fall back on the way `dailyHours` falls back to 8.
+    let shiftStartMinutes: number | undefined
+    let clearShiftStart = false
+    if (shiftStart === null) {
+      clearShiftStart = true
+    } else if (shiftStart !== undefined) {
+      shiftStartMinutes = Number(shiftStart)
+      if (!Number.isInteger(shiftStartMinutes) || shiftStartMinutes < 0 || shiftStartMinutes > 1439) {
+        res.status(400).json({ error: 'wages_invalid' }); return
+      }
+    }
 
     // The worker must exist in THIS org — otherwise a uid from another tenant could be paid here.
     const worker = await User.findOne({ orgId, firebaseUid: String(userId) })
@@ -160,12 +177,16 @@ router.post('/', requireAuth, async (req, res) => {
       if (!Number.isFinite(wage) || wage < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
       set.monthlyWage = wage
     }
+    if (shiftStartMinutes !== undefined) set.shiftStart = shiftStartMinutes
+
+    const unset: Record<string, 1> = { [isDaily ? 'monthlyWage' : 'dailyRate']: 1 }
+    if (clearShiftStart) unset.shiftStart = 1
 
     const doc = await WorkerWage.findOneAndUpdate(
       { orgId, userId: String(userId), effectiveMonth: String(effectiveMonth) },
       {
         $set: set,
-        $unset: { [isDaily ? 'monthlyWage' : 'dailyRate']: 1 },
+        $unset: unset,
         $setOnInsert: { orgId, userId: String(userId), effectiveMonth: String(effectiveMonth), createdBy: res.locals.uid },
       },
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },

@@ -47,6 +47,9 @@ export type WageType = 'daily' | 'monthly'
 export interface WageRow {
   _id: string; userId: string; userName: string
   monthlyWage?: number; dailyRate?: number; dailyHours: number
+  // Minutes since local midnight this worker's fixed shift starts, or undefined — falls back to
+  // the org-wide shift window for late-arrival detection when not set (no per-worker default).
+  shiftStart?: number
   effectiveMonth: string; active: boolean; inherited: boolean; wageType: WageType
 }
 export interface WageWorker {
@@ -72,8 +75,12 @@ export const fetchWageWorkers = () => apiGet<{ workers: WageWorker[] }>('/report
 // not — there is no separate "correct an existing row" call anymore (PATCH /:id is gone). Called
 // from the Employees page — the standalone Wages page was retired once the employee master could
 // hold the rate itself, so there's no reason to make a plant manager visit two pages for one answer.
-export const addWage = (userId: string, rate: { monthlyWage?: number; dailyRate?: number }, effectiveMonth: string, dailyHours: number) =>
-  apiPost('/reports/wages', { userId, ...rate, effectiveMonth, dailyHours })
+// `shiftStart` (minutes since midnight): omit to leave whatever the row already has untouched,
+// `null` to explicitly clear it back to the org-wide default, a number to set it.
+export const addWage = (
+  userId: string, rate: { monthlyWage?: number; dailyRate?: number }, effectiveMonth: string, dailyHours: number,
+  shiftStart?: number | null,
+) => apiPost('/reports/wages', { userId, ...rate, effectiveMonth, dailyHours, shiftStart })
 
 // ── SKU Profit Opportunity (demand-based, per-SKU ranked) ────────────────────
 export interface SkuProfitClientRow {

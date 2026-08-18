@@ -27,11 +27,20 @@ const WorkerWageSchema = new mongoose.Schema({
   monthlyWage: { type: Number, min: 0 },
   dailyRate: { type: Number, min: 0 },
   // The worker's standard shift length. This is the denominator that turns a daily rate into an
-  // hourly one for overtime (monthlyWage / absenceDivisor / dailyHours), so it is per-worker and
-  // not read off the org shift window: shift lengths vary between people, and an org-wide constant
-  // would misprice anyone off the standard shift. The org window still decides WHEN overtime
-  // starts accruing — this only decides what an overtime hour is worth.
+  // hourly one for overtime (monthlyWage / absenceDivisor / dailyHours), and it is also the
+  // baseline `workedMinutes` must clear before anything counts as overtime (services/attendance.ts
+  // otBaselineMinutes) — so it is per-worker, not read off the org shift window: shift lengths vary
+  // between people, and an org-wide constant would misprice (and mis-trigger OT for) anyone off the
+  // standard shift.
   dailyHours: { type: Number, default: 8, min: 1, max: 24 },
+  // When this worker's fixed shift starts, in minutes since local midnight (9:00 AM = 540). No
+  // default and NOT required: unset means "no fixed shift assigned yet", and falls back to the
+  // org-wide `settings.attendance.shiftStartMinutes` for late-arrival detection (services/attendance.ts)
+  // — never a schema default, which would silently start marking someone late the day this field
+  // shipped, for a decision nobody made about them. `dailyHours` covers shift LENGTH; this is the
+  // other half — WHEN it starts. No separate end time: end is always `shiftStart + dailyHours`
+  // (correctly wrapping past midnight for a night shift, e.g. 22:00 + 8h = 06:00).
+  shiftStart: { type: Number, min: 0, max: 1439 },
   effectiveMonth: { type: String, required: true },         // 'YYYY-MM' — applies from here onward
   active: { type: Boolean, default: true, index: true },
   isTest: { type: Boolean, default: false },
