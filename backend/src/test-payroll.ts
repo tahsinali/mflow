@@ -502,6 +502,88 @@ test('reopening a month puts MIS back on the estimate', async () => {
   expect((await labourCostForMonth(orgId, MONTH)).source).toBe('estimate')
 })
 
+// ── Task 6: open-month estimate bounded by employment (design §5) ────────────
+// `now` is pinned well past MONTH (2026-06) throughout so `monthElapsed(MONTH, now).fraction` is
+// always exactly 1 — that isolates the EMPLOYMENT gate from the elapsed-fraction pro-rating, which
+// is already covered by the pre-existing "MIS labour is the register estimate..." tests above.
+const FULLY_ELAPSED = new Date('2026-07-05T00:00:00Z')
+
+test('a worker who left before the month is excluded from the open-month estimate', async () => {
+  const leaver = await makeUser(orgId, {
+    displayName: 'Leaver', joinedOn: new Date('2026-01-01'), leftOn: new Date('2026-05-31'),
+  })
+  await enrol(ravi)
+  await enrol(leaver)
+
+  // Before Phase 6 this would have summed BOTH active rows (2×WAGE) regardless of `leftOn` — the
+  // exact bug design §5 describes: a departed worker still counted at full wage until close.
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: WAGE, source: 'estimate' })
+})
+
+test('a worker who has not joined yet is excluded from the open-month estimate', async () => {
+  const notYet = await makeUser(orgId, { displayName: 'Not Yet', joinedOn: new Date('2026-07-01') })
+  await enrol(ravi)
+  await enrol(notYet)   // a wage row can predate the join date; the roster gate still excludes them
+
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: WAGE, source: 'estimate' })
+})
+
+// Design §5's resolved treatment: a mid-month joiner is included or excluded WHOLESALE by
+// `employedInRange` (they overlap the month at all), not prorated to their own join date within it
+// — the caller's `monthElapsed.fraction` already scales the WHOLE pool to month-to-date in aggregate,
+// so prorating this one worker's window on top of that would double-discount them.
+test('a mid-month joiner is counted at their full monthly-equivalent, not prorated to their join date', async () => {
+  const joiner = await makeUser(orgId, { displayName: 'Joiner', joinedOn: new Date('2026-06-16') })
+  await enrol(joiner)   // WAGE, no ravi enrolled — isolates the joiner's own contribution
+
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: WAGE, source: 'estimate' })   // full WAGE, not half for joining on the 16th
+})
+
+test('a daily worker prices into the estimate as dailyRate × workingDaysInMonth × elapsed fraction', async () => {
+  // June 2026, weeklyOffDays [0] (Sunday only), no holidays configured for this org → 26 working
+  // days — deliberately chosen to land on the same 26000 as WAGE/DIVISOR above for an easy compare.
+  const daily = await makeUser(orgId, { displayName: 'Daily Est', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrolDaily(daily, 1000)
+
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: 26000, source: 'estimate' })   // 1000 × 26 working days × fraction 1
+})
+
+test('a departed daily worker is excluded from the open-month estimate the same as a monthly one', async () => {
+  const daily = await makeUser(orgId, {
+    displayName: 'Daily Left', wageType: 'daily', joinedOn: new Date('2026-01-01'), leftOn: new Date('2026-05-31'),
+  })
+  await enrolDaily(daily, 1000)
+  const cost = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(cost).toEqual({ amount: 0, source: 'estimate' })
+})
+
+// Regression guard: closed-month `actual` reads PayrollMonth.totals directly and never touches the
+// roster/pricing this task changed — a departed worker (excluded from the OPEN-month estimate above)
+// still shows up correctly in a CLOSED month they were genuinely employed for, unaffected.
+test('the closed-month actual is unaffected by the Phase 6 estimate change', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Close2', wageType: 'daily', joinedOn: new Date('2026-01-01') })
+  await enrol(ravi)
+  await enrolDaily(daily, 1000)
+  await cleanMonth()
+
+  const before = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(before.source).toBe('estimate')
+
+  await pm().post(`/api/payroll/${MONTH}/close`).send({})
+  const after = await labourCostForMonth(orgId, MONTH, FULLY_ELAPSED)
+  expect(after.source).toBe('actual')
+  // The frozen actual is computeMonth's real `present`-day math — same as every other close test,
+  // completely untouched by this task, and NOT expected to equal the estimate above.
+  const closed = await PayrollMonth.findOne({ orgId, month: MONTH }).lean() as any
+  expect(after.amount).toBe(paiseRound((closed.totals.earned ?? 0) - (closed.totals.deduction ?? 0) + (closed.totals.otPay ?? 0)))
+})
+
+function paiseRound(n: number): number { return Math.round(n * 100) / 100 }
+
 // ── employment dates ─────────────────────────────────────────────────────────
 
 // The trap this guards: joinedOn is read by payroll everywhere but was never WRITTEN by any route,

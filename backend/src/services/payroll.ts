@@ -5,7 +5,7 @@ import PayrollMonth from '../models/PayrollMonth'
 import { attendanceSettings } from './attendance'
 import { enrolledWorkers, employedInRange, employedOn, EnrolledWorker } from './attendanceCalendar'
 import { OT_UNSETTLED_OR, approvedOtMinutes } from './otApproval'
-import { wageForMonth, sumWagePool, WageType } from './wages'
+import { wageForMonth, sumWagePool, employmentBoundedWagePool, WageType } from './wages'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
 import { monthElapsed } from './misMonth'
@@ -316,8 +316,11 @@ export interface LabourByRole {
  * The month's wage bill split into three P&L buckets by each worker's ROLE (services/pnlLines.ts
  * bucketForRoles). Same money as labourCostForMonth — a closed month uses the frozen per-line
  * earned − deduction + otPay (advance recovery excluded, exactly as the aggregate does); an open
- * month uses the wage register (active monthly wage). A userId with no User doc falls to 'contract'.
- * This is why today's single "Direct labour" COGS line is wrong: it lumps manager/QA pay into COGS.
+ * month uses `employmentBoundedWagePool` (services/wages.ts) — the SAME employment-bounded,
+ * type-aware pool `sumWagePool`/`labourCostForMonth` reads, so the CM MIS and this detailed P&L can
+ * never disagree about who is in the labour pool (design doc §5). A userId with no User doc falls
+ * to 'contract'. This is why today's single "Direct labour" COGS line is wrong: it lumps
+ * manager/QA pay into COGS.
  */
 export async function labourByRole(orgId: string, month: string, now: Date = new Date()): Promise<LabourByRole> {
   const users = await User.find({ orgId }).select('firebaseUid roles').lean() as any[]
@@ -331,15 +334,15 @@ export async function labourByRole(orgId: string, month: string, now: Date = new
     out.source = 'actual'   // closed month = the real full-month payable; never pro-rated
     for (const l of closed.lines) add(l.userId, (l.earned ?? 0) - (l.deduction ?? 0) + (l.otPay ?? 0))
   } else {
-    // Open month: pro-rate every register wage by the fraction of the month elapsed (all buckets —
-    // contract/supervisor_qa/management). Ad-hoc contract labour paid via EXPENSES is not here (it's
-    // the expense-fed `contract_labour` line, already naturally MTD by expenseDate) so it's untouched.
+    // Open month: pro-rate every EMPLOYED worker's monthly-equivalent wage by the fraction of the
+    // month elapsed (all buckets — contract/supervisor_qa/management). A wage row with no userId
+    // (unmigrated) has no role to bucket into and is correctly excluded here — same gap
+    // `wageForMonth` already had; only `sumWagePool`'s aggregate cost view counts it. Ad-hoc contract
+    // labour paid via EXPENSES is not here (it's the expense-fed `contract_labour` line, already
+    // naturally MTD by expenseDate) so it's untouched.
     out.proRata = elapsed
-    const wages = await wageForMonth(orgId, month)
-    // `w.monthlyWage` is unset for a daily worker's row (their rate is `dailyRate` instead) — the
-    // `?? 0` guard is the same not-Phase-6's-job undercount noted on sumWagePool above, just here
-    // so the multiply can't produce NaN.
-    for (const w of wages.values()) if (w.active && w.userId) add(w.userId, (w.monthlyWage ?? 0) * elapsed.fraction)
+    const { perWorker } = await employmentBoundedWagePool(orgId, month)
+    for (const [uid, amount] of perWorker) add(uid, amount * elapsed.fraction)
   }
   out.contract = paise(out.contract); out.supervisor_qa = paise(out.supervisor_qa); out.management = paise(out.management)
   return out

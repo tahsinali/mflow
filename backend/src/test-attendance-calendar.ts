@@ -5,7 +5,7 @@ import AttendanceDay from './models/AttendanceDay'
 import AttendancePunch from './models/AttendancePunch'
 import WorkerWage from './models/WorkerWage'
 import Organization from './models/Organization'
-import { materializeRange, eachDate, weekdayOf, shiftDate } from './services/attendanceCalendar'
+import { materializeRange, eachDate, weekdayOf, shiftDate, workingDaysInMonth } from './services/attendanceCalendar'
 import { recomputeDay } from './services/attendance'
 
 // Day materialization: the piece Phase 1 could not provide. A worker who never punched produces no
@@ -220,4 +220,27 @@ test('a dispositioned day leaves the queue', async () => {
   const after = await sup().get('/api/attendance/queue')
   expect(after.body.days.map((d: any) => d._id)).not.toContain(target._id)
   expect(after.body.days).toHaveLength(before.body.days.length - 1)
+})
+
+// ── workingDaysInMonth (Phase 6 — MIS daily-worker estimate) ─────────────────
+// Calendar-only by design (design doc §5): never reads AttendanceDay, so this is a pure function of
+// the org's weeklyOffDays/holidays and the month string, tested directly against no DB fixture at all.
+
+test('workingDaysInMonth counts every date that is neither a weekly off nor a holiday', () => {
+  // August 2026: 31 days, 5 Sundays (2,9,16,23,30), + one Saturday holiday (15th, not a Sunday) → 25.
+  const cal = { weeklyOffDays: [0], holidays: new Set(['2026-08-15']) }
+  expect(workingDaysInMonth(cal, '2026-08')).toBe(25)
+})
+
+test('workingDaysInMonth with no weekly offs or holidays counts every day in the month', () => {
+  const cal = { weeklyOffDays: [], holidays: new Set<string>() }
+  expect(workingDaysInMonth(cal, '2026-02')).toBe(28)   // 2026 is not a leap year
+})
+
+test('a holiday that falls on an already-off weekday is not double-subtracted', () => {
+  // 2026-08-02 is itself a Sunday — already excluded by weeklyOffDays, so listing it as a holiday
+  // too must not push the count below the true number of non-working days.
+  const withoutDupe = { weeklyOffDays: [0], holidays: new Set<string>() }
+  const withDupe = { weeklyOffDays: [0], holidays: new Set(['2026-08-02']) }
+  expect(workingDaysInMonth(withDupe, '2026-08')).toBe(workingDaysInMonth(withoutDupe, '2026-08'))
 })

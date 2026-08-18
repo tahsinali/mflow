@@ -96,13 +96,18 @@ describe('labourByRole', () => {
   let orgId: string
   beforeEach(async () => { await connectDB(); orgId = await makeOrg() })
 
-  test('open month: active wages bucket by role, unknown uid → contract', async () => {
+  test('open month: active wages bucket by role, employment-gated (Phase 6)', async () => {
     const User = (await import('./models/User')).default
     const WorkerWage = (await import('./models/WorkerWage')).default
     const { labourByRole } = await import('./services/payroll')
-    await User.create({ orgId, firebaseUid: 'u-mill', email: 'm@x', displayName: 'Miller', roles: ['miller'] })
-    await User.create({ orgId, firebaseUid: 'u-qa', email: 'q@x', displayName: 'QA', roles: ['quality_manager'] })
-    await User.create({ orgId, firebaseUid: 'u-boss', email: 'b@x', displayName: 'Boss', roles: ['ops_manager', 'packer'] })
+    const JOINED = new Date('2026-01-01')
+    await User.create({ orgId, firebaseUid: 'u-mill', email: 'm@x', displayName: 'Miller', roles: ['miller'], joinedOn: JOINED })
+    await User.create({ orgId, firebaseUid: 'u-qa', email: 'q@x', displayName: 'QA', roles: ['quality_manager'], joinedOn: JOINED })
+    await User.create({ orgId, firebaseUid: 'u-boss', email: 'b@x', displayName: 'Boss', roles: ['ops_manager', 'packer'], joinedOn: JOINED })
+    // 'u-ghost' has a WorkerWage row but no User doc at all — under the Phase 6 employment pivot
+    // (design §5) there is no way to establish it is employed, so it is excluded from the pool,
+    // not defaulted into 'contract' the way it used to be. That is the fix, not a regression: an
+    // orphaned wage row should not cost the mill money forever with no way to ever resolve it.
     for (const [uid, w] of [['u-mill', 15000], ['u-qa', 30000], ['u-boss', 46000], ['u-ghost', 9000]] as [string, number][])
       await WorkerWage.create({ orgId, userId: uid, userName: uid, monthlyWage: w, effectiveMonth: '2026-08', createdBy: 'u' })
 
@@ -110,16 +115,39 @@ describe('labourByRole', () => {
     const r = await labourByRole(orgId, '2026-08', new Date('2026-09-05T00:00:00Z'))
     expect(r.source).toBe('estimate')
     expect(r.proRata.fraction).toBe(1)
-    expect(r.contract).toBe(15000 + 9000)   // miller + ghost(unknown→contract)
+    expect(r.contract).toBe(15000)           // miller only — 'u-ghost' has no User doc, excluded
     expect(r.supervisor_qa).toBe(30000)      // QA
     expect(r.management).toBe(46000)         // ops_manager wins over packer
 
     // Mid-month (day 12 of 31) → every register bucket pro-rated by 12/31.
     const mid = await labourByRole(orgId, '2026-08', new Date('2026-08-12T04:30:00Z'))
     expect(mid.proRata).toEqual({ day: 12, days: 31, fraction: 12 / 31 })
-    expect(mid.contract).toBeCloseTo((15000 + 9000) * 12 / 31, 2)
+    expect(mid.contract).toBeCloseTo(15000 * 12 / 31, 2)
     expect(mid.supervisor_qa).toBeCloseTo(30000 * 12 / 31, 2)
     expect(mid.management).toBeCloseTo(46000 * 12 / 31, 2)
+  })
+
+  // Design §5's whole point: the CM MIS figure (labourCostForMonth/sumWagePool) and the detailed
+  // P&L split (labourByRole) must never disagree about who is in the labour pool. Both now go
+  // through the SAME services/wages.ts employmentBoundedWagePool, so this asserts that by
+  // construction rather than by coincidentally-matching arithmetic.
+  test('a departed worker is excluded from BOTH labourByRole and labourCostForMonth identically', async () => {
+    const User = (await import('./models/User')).default
+    const WorkerWage = (await import('./models/WorkerWage')).default
+    const { labourByRole, labourCostForMonth } = await import('./services/payroll')
+    const JOINED = new Date('2026-01-01')
+    await User.create({ orgId, firebaseUid: 'u-mill', email: 'm@x', displayName: 'Miller', roles: ['miller'], joinedOn: JOINED })
+    await User.create({ orgId, firebaseUid: 'u-left', email: 'l@x', displayName: 'Left', roles: ['packer'], joinedOn: JOINED, leftOn: new Date('2026-07-31') })
+    await WorkerWage.create({ orgId, userId: 'u-mill', userName: 'Miller', monthlyWage: 15000, effectiveMonth: '2026-08', createdBy: 'u' })
+    await WorkerWage.create({ orgId, userId: 'u-left', userName: 'Left', monthlyWage: 9000, effectiveMonth: '2026-08', createdBy: 'u' })
+
+    const now = new Date('2026-09-05T00:00:00Z')   // fully-elapsed August
+    const role = await labourByRole(orgId, '2026-08', now)
+    const cm = await labourCostForMonth(orgId, '2026-08', now)
+
+    expect(role.contract).toBe(15000)                                          // 'u-left' departed before August
+    expect(cm).toEqual({ amount: 15000, source: 'estimate' })
+    expect(role.contract + role.supervisor_qa + role.management).toBe(cm.amount)
   })
 })
 
@@ -175,9 +203,11 @@ describe('computePnlReport', () => {
       lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 200, dispatchedWeightKg: 200, gstRate: 0.05, unitSellPrice: 60 }] })
     await Challan.create({ orgId, status: 'dispatched', dispatchedAt: new Date('2026-08-11'), clientGstin: 'G2', clientName: 'Firstclub', createdBy: 'u',
       lines: [{ clientSku: sku, jobId: job._id, dispatchedUnits: 100, dispatchedWeightKg: 100, gstRate: 0.05, unitSellPrice: 60 }] })
-    // labour: miller (contract) + ops_manager (management)
-    await User.create({ orgId, firebaseUid: 'u-mill', email: 'm@x', displayName: 'Miller', roles: ['miller'] })
-    await User.create({ orgId, firebaseUid: 'u-ops', email: 'o@x', displayName: 'Ops', roles: ['ops_manager'] })
+    // labour: miller (contract) + ops_manager (management). joinedOn is required for either to
+    // survive the Phase 6 employment gate (services/wages.ts employmentBoundedWagePool) — without
+    // it they'd silently vanish from labourByRole's open-month pool (design §5).
+    await User.create({ orgId, firebaseUid: 'u-mill', email: 'm@x', displayName: 'Miller', roles: ['miller'], joinedOn: new Date('2026-01-01') })
+    await User.create({ orgId, firebaseUid: 'u-ops', email: 'o@x', displayName: 'Ops', roles: ['ops_manager'], joinedOn: new Date('2026-01-01') })
     await WorkerWage.create({ orgId, userId: 'u-mill', userName: 'Miller', monthlyWage: 15000, effectiveMonth: '2026-08', createdBy: 'u' })
     await WorkerWage.create({ orgId, userId: 'u-ops', userName: 'Ops', monthlyWage: 40000, effectiveMonth: '2026-08', createdBy: 'u' })
     // expenses: electricity (→electricity), salary (→management_salary)

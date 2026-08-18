@@ -1,5 +1,6 @@
 import WorkerWage from '../models/WorkerWage'
 import User from '../models/User'
+import { enrolledWorkers, employedInRange, calendarSettings, workingDaysInMonth } from './attendanceCalendar'
 
 // Wage resolution. Every consumer of "what does this worker earn in month M" goes through here so
 // the effective-dating rule lives in exactly one place.
@@ -136,24 +137,86 @@ export async function wageForWorkerMonth(
   return toResolved(r, resolveWageType(user?.wageType))
 }
 
-/** The month's labour pool for MIS — Σ of every ACTIVE wage row, the COST view.
+const DAY_MS = 86_400_000
+
+/** First/last calendar date of a 'YYYY-MM', duplicated from services/payroll.ts's `monthBounds`.
+ *  payroll.ts imports THIS file (wageForMonth, sumWagePool, employmentBoundedWagePool), so importing
+ *  its monthBounds back here would be a cycle — same formula, kept in both places on purpose. */
+function monthBoundsOf(month: string): { first: string; last: string } {
+  const first = `${month}-01`
+  const d = new Date(Date.parse(`${first}T00:00:00Z`))
+  d.setUTCMonth(d.getUTCMonth() + 1)
+  return { first, last: new Date(d.getTime() - DAY_MS).toISOString().slice(0, 10) }
+}
+
+/** Per-worker monthly-equivalent wage for `month`, bounded by EMPLOYMENT — the roster is `Users
+ *  employed at any point in the month` (enrolledWorkers + employedInRange, the single Phase 1
+ *  definition — see attendanceCalendar.ts), not "every active WorkerWage row". Design doc §5: this
+ *  is the open-month MIS ESTIMATE, and it is built once here so `sumWagePool` (labourCostForMonth,
+ *  the CM figure) and `labourByRole` (the detailed P&L role split) can never disagree about who is
+ *  in the labour pool — both are thin wrappers over this same resolution.
  *
- *  Unlike wageForMonth this deliberately COUNTS rows with no userId. A worker whose MFlow account
- *  hasn't been created yet still costs the mill their wage every month; dropping them here would
- *  understate labour cost by exactly their pay and make the MIS labour line depend on how far along
- *  account creation happens to be. Payability and cost are different questions.
+ *  PRICING per worker, by type:
+ *    - monthly → `monthlyWage`
+ *    - daily   → `dailyRate × workingDaysInMonth(calendar)` — a monthly-equivalent, since the
+ *      estimate deliberately does not read attendance (that is the closed-month ACTUAL's job,
+ *      computeMonth's real `present` days). NOT yet scaled by `monthElapsed.fraction` — every
+ *      caller applies that uniformly afterward, exactly as before this change.
+ *
+ *  A mid-month joiner/leaver is included or excluded WHOLESALE by `employedInRange`, never prorated
+ *  to their partial window here: the caller's elapsed-fraction multiply already scales the whole
+ *  pool to month-to-date in aggregate, and prorating a single worker's window ON TOP of that would
+ *  double-discount them — plus it would need attendance-shaped logic this estimate is explicitly
+ *  kept free of, to stay cheap.
+ *
+ *  A wage row with a `userId` that does NOT resolve to an employed User (no User doc, no
+ *  `joinedOn`, or genuinely outside [joinedOn, leftOn] for this month) is excluded — that is exactly
+ *  the bug this task fixes, not a case to special-case around.
+ */
+export interface EmploymentBoundedPool {
+  /** userId -> monthly-equivalent wage, pre-elapsed-fraction. */
+  perWorker: Map<string, number>
+  /** Σ of active rows with NO userId — see the note on `unmigratedTotal` below. */
+  unmigratedTotal: number
+}
+
+export async function employmentBoundedWagePool(orgId: string, month: string): Promise<EmploymentBoundedPool> {
+  const rows = (await effectiveRows(orgId, month)).filter(w => w.active)
+
+  // Rows with no userId at all (a legacy WorkerWage not yet migrated to a User account — see
+  // migrate-worker-wages-to-users.ts) have no User to check employment against. They still cost the
+  // mill money every month regardless of migration progress, so they are kept unconditionally, same
+  // as sumWagePool always has — this is NOT the employment gate, it is a separate, deliberate
+  // exception to it (see wageForMonth's docstring for the payability-vs-cost distinction).
+  const unmigratedTotal = rows.filter(w => !w.userId).reduce((s, w) => s + (w.monthlyWage ?? 0), 0)
+  const userRows = rows.filter(w => w.userId)
+
+  const perWorker = new Map<string, number>()
+  if (userRows.length) {
+    const { first, last } = monthBoundsOf(month)
+    const [roster, cal] = await Promise.all([enrolledWorkers(orgId), calendarSettings(orgId)])
+    const rosterByUid = new Map(roster.map(w => [w.userId, w]))
+    const workingDays = workingDaysInMonth(cal, month)
+
+    for (const w of userRows) {
+      const worker = rosterByUid.get(w.userId)
+      if (!worker || !employedInRange(worker, first, last)) continue
+      perWorker.set(w.userId, w.type === 'daily' ? (w.dailyRate ?? 0) * workingDays : (w.monthlyWage ?? 0))
+    }
+  }
+  return { perWorker, unmigratedTotal }
+}
+
+/** The month's labour pool for MIS — Σ of every EMPLOYED worker's monthly-equivalent wage, the
+ *  COST view. See `employmentBoundedWagePool` above for the roster/pricing rule this wraps.
  *
  *  Once a month is closed MIS prefers the frozen PayrollMonth total over this estimate
  *  (services/payroll.ts labourCostForMonth), and this must never be double-counted against a
- *  payroll Expense posting — see the design doc's double-count hazard. */
-//
-//  NOTE: this still sums `monthlyWage` only. A daily worker's row has `monthlyWage` unset (their
-//  rate lives in `dailyRate`), so they contribute 0 here and the pool undercounts them — that is
-//  a known gap, not a crash: `w.monthlyWage ?? 0` guards the type change above from producing NaN.
-//  Pricing daily workers into this estimate (dailyRate × working days) is Phase 6's job, not this
-//  task's — see design doc §5.
+ *  payroll Expense posting — see the design doc's double-count hazard.
+ */
 export async function sumWagePool(orgId: string, month: string): Promise<number> {
-  let total = 0
-  for (const w of await effectiveRows(orgId, month)) if (w.active) total += w.monthlyWage ?? 0
+  const { perWorker, unmigratedTotal } = await employmentBoundedWagePool(orgId, month)
+  let total = unmigratedTotal
+  for (const v of perWorker.values()) total += v
   return total
 }
