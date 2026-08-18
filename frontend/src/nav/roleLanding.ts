@@ -14,10 +14,8 @@ export const ROLE_LANDING: Record<Role, string> = {
   analyst: '/tasks',
   quality_manager: '/tasks',
   inventory_manager: '/stock',
-  // Land straight on the daily queue — for anyone holding ONLY this role, confirming yesterday's
-  // attendance is the entire job. In practice every holder also has a higher-priority role, so
-  // ROLE_PRIORITY sends them elsewhere; this is the honest answer for the standalone case.
-  attendance_manager: '/attendance/queue',
+  // HR-Ops's employee master — the closest thing to "the whole job" for a pure HR seat.
+  hr: '/hr/employees',
   miller: '/tasks',
   siever: '/tasks',
   packer: '/tasks',

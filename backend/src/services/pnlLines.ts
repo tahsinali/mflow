@@ -110,9 +110,10 @@ export const MIS_LINE_LABELS: Record<string, string> = {
 // still resolves to management.
 const BUCKET_BY_ROLE: Record<string, PayrollBucket> = {
   plant_manager: 'management', ops_manager: 'management', accountant: 'management', analyst: 'management',
+  hr: 'management',
   supervisor: 'supervisor_qa', quality_manager: 'supervisor_qa',
   miller: 'contract', siever: 'contract', packer: 'contract', dispatcher: 'contract',
-  inventory_manager: 'contract', housekeeping: 'contract', attendance_manager: 'contract',
+  inventory_manager: 'contract', housekeeping: 'contract',
 }
 // Checked in order: a functional supervisor/QA role wins over a manager permission; management wins
 // over floor. (Purely CM1 floor workers fall through to 'contract'.)

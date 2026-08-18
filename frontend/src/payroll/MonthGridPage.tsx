@@ -28,10 +28,10 @@ const dayNum = (d: string) => Number(d.slice(8, 10))
 const CHOICES: Disposition[] = ['present', 'approved_leave', 'unauthorised_leave', 'weekly_off', 'holiday']
 const REASONS = Object.keys(REASON_LABELS) as UnauthorisedReason[]
 
-// Mirrors backend OT_MARK_ROLES (services/otApprovalNotify.ts) — who may TYPE overtime in, as
+// Mirrors backend ATTENDANCE_MANAGEMENT_ROLES (services/roles.ts) — who may TYPE overtime in, as
 // distinct from who may approve it. This only decides whether the client shows the affordance; the
 // server route (POST /attendance/day/:id/ot) is the actual gate and 403s anyone else.
-const OT_MARK_ROLES: Role[] = ['attendance_manager', 'supervisor', 'ops_manager', 'plant_manager']
+const OT_MARK_ROLES: Role[] = ['plant_manager', 'hr', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
 
 const otUnsettled = (s: GridCell['otStatus']) => s === 'pending' || s === 'sent_back'
 

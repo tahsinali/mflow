@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { Router, Response } from 'express'
 import { getAuth } from 'firebase-admin/auth'
 import User from '../models/User'
 import ConfigAuditLog from '../models/ConfigAuditLog'
@@ -6,7 +6,7 @@ import { verifyPassword } from '../services/passwordCheck'
 import { hashPin } from '../services/pinHash'
 import { generateLoginCode, isValidLoginCode } from '../services/loginCode'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { ROLES, primaryRole } from '../services/roles'
+import { ROLES, primaryRole, HR_WAGES_ROLES } from '../services/roles'
 import { validSkills } from '../services/skills'
 import { isTodoRole, TODO_ROLES } from '../lib/todoRoles'
 
@@ -26,6 +26,12 @@ const isValidPin = (v: unknown): v is string => typeof v === 'string' && /^\d{4,
 export const canEditOwnRoles = (isSelf: boolean, nextRoles: string[]): boolean =>
   !isSelf || nextRoles.includes('plant_manager')
 export const canDeactivate = (isSelf: boolean): boolean => !isSelf
+
+// The Employees page's own gate (employment window, profile, and the shared list it also reads
+// from) — plant_manager + hr, same HR-Ops "wages" audience as the rate book (services/roles.ts
+// HR_WAGES_ROLES). Everything else in this file (roles, credential resets, account activation) is
+// Users & Roles — access control, not HR-Ops — and stays plant_manager-only, untouched.
+const canHr = (res: Response) => HR_WAGES_ROLES.some(r => hasRole(res, r))
 
 // Employment dates. `joinedOn` is load-bearing for pay, not decoration: payroll materializes one
 // attendance day per calendar date within [joinedOn, leftOn], and prorates a partial month against
@@ -70,7 +76,10 @@ router.get('/me/skills', requireAuth, async (_req, res) => {
 })
 
 router.get('/', requireAuth, async (_req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  // Shared by Users & Roles AND Employees (frontend/src/hr/api.ts fetchEmployees) — the latter
+  // needs it, so this list route is HR_WAGES_ROLES, not plant_manager-only. No bank data ships
+  // here regardless of caller (User.bank is select:false; only /:id/profile below returns it).
+  if (!canHr(res)) return res.status(403).json({ error: 'forbidden' })
   // pinHash is select:false; ask for it only to derive the boolean `hasPin` (the hash never ships).
   const users = await User.find({ orgId: res.locals.orgId }).select('+pinHash').sort({ displayName: 1 })
   res.json(users.map(u => ({
@@ -156,7 +165,7 @@ router.patch('/:id/roles', requireAuth, async (req, res) => {
 // Correcting these AFTER a month has been closed does not change that month — a closed PayrollMonth
 // is frozen. It only affects months still open.
 router.patch('/:id/employment', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!canHr(res)) return res.status(403).json({ error: 'forbidden' })
   const joinedOn = parseDate(req.body?.joinedOn)
   const leftOn = parseDate(req.body?.leftOn)
   if (req.body?.joinedOn !== undefined && joinedOn === undefined) return res.status(400).json({ error: 'invalid_joined_on' })
@@ -188,7 +197,7 @@ router.patch('/:id/employment', requireAuth, async (req, res) => {
 // endpoint above (GET /) so bank details never ship in a bulk response by accident. Read one
 // employee at a time, to prefill the Employees page edit form.
 router.get('/:id/profile', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!canHr(res)) return res.status(403).json({ error: 'forbidden' })
   try {
     const user = await User.findOne({ _id: req.params.id, orgId: res.locals.orgId })
       .select('+bank.accountNumber +bank.ifsc +bank.holderName')
@@ -215,7 +224,7 @@ router.get('/:id/profile', requireAuth, async (req, res) => {
 // because it carries bank details and a field (wageType) that steers payroll's computation branch.
 // Explicit allowlist — never spreads req.body. A string value sets; '' or null clears (unset).
 router.patch('/:id/profile', requireAuth, async (req, res) => {
-  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
+  if (!canHr(res)) return res.status(403).json({ error: 'forbidden' })
   const body = req.body ?? {}
   const set: Record<string, unknown> = {}
   const unset: Record<string, ''> = {}

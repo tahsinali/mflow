@@ -1,12 +1,13 @@
 import User from '../models/User'
 import { dedupeEmails, resolveRoleRecipients, sendResendEmail, esc } from './email'
+import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES } from './roles'
 
 // Overtime approval notifications — the `ot_approval` email pipeline. Modelled directly on
 // services/reimbursementNotify.ts (same helpers, same best-effort contract); this is the simpler of
 // the two, with no accounting-mailbox leg.
 //
 // Recipients by event:
-//   submitted → the approvers (plant_manager + ops_manager)   — action needed
+//   submitted → the approvers (plant_manager + hr)   — action needed
 //   sent_back → the marker, plus the people who can adjust overtime — "fix it and resubmit"
 //   approved  → the worker whose overtime it is, plus the marker  — the outcome
 //   rejected  → same
@@ -17,17 +18,15 @@ import { dedupeEmails, resolveRoleRecipients, sendResendEmail, esc } from './ema
 
 export type OtEvent = 'submitted' | 'sent_back' | 'approved' | 'rejected'
 
-// The two audiences, defined here because this module is where "who hears about overtime" lives.
-// The routes gate on the same two lists, so the person a mail is addressed to is by construction a
-// person who can act on it.
+// The two audiences share the routes' own gates (services/roles.ts) — the person a mail is
+// addressed to is by construction a person who can act on it.
 //
-// MARK — "HR, a supervisor, or a manager can also mark or adjust OT" (design §4). `attendance_manager`
-//        is this org's HR seat. This is the SUBMIT side.
+// MARK    — same audience as confirming attendance (ATTENDANCE_MANAGEMENT_ROLES). This is the
+//           SUBMIT side.
 // APPROVE — deliberately NARROWER, and deliberately not the same list: the point of the workflow is
-//        that whoever records the minutes is not whoever authorises paying for them. Confirmed with
-//        Tahsin at plan pre-flight (plan §7.2): plant_manager + ops_manager.
-export const OT_MARK_ROLES = ['attendance_manager', 'supervisor', 'ops_manager', 'plant_manager']
-export const OT_APPROVER_ROLES = ['plant_manager', 'ops_manager']
+//           that whoever records the minutes is not whoever authorises paying for them.
+//           HR_WAGES_ROLES (plant_manager + hr) — Tahsin's explicit design call (2026-08-18):
+//           managers/supervisors get attendance access, not wages access.
 
 export interface OtDayLike {
   userId?: string
@@ -68,13 +67,13 @@ export async function notifyOtEvent(orgId: string, day: OtDayLike, event: OtEven
 
     let to: string[] = []
     if (event === 'submitted') {
-      to = await resolveRoleRecipients(orgId, OT_APPROVER_ROLES)
+      to = await resolveRoleRecipients(orgId, HR_WAGES_ROLES)
     } else if (event === 'sent_back') {
       // Back to whoever put it in the queue. Punch-derived overtime has no human submitter, so it
       // falls back to the roles that CAN change the minutes — otherwise a send-back on auto overtime
       // would be addressed to nobody and the day would sit blocking close in silence.
       const marker = await emailFor(orgId, dec.submittedBy)
-      to = marker.length ? marker : await resolveRoleRecipients(orgId, OT_MARK_ROLES)
+      to = marker.length ? marker : await resolveRoleRecipients(orgId, ATTENDANCE_MANAGEMENT_ROLES)
     } else {
       // The outcome goes to the person whose overtime it is, and to the marker if there was one.
       to = dedupeEmails([...(await emailFor(orgId, day.userId)), ...(await emailFor(orgId, dec.submittedBy))])

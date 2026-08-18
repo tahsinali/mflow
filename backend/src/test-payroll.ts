@@ -18,7 +18,7 @@ const DIVISOR = 26
 
 let orgId: string
 let ravi: any
-const ops = () => as({ roles: ['attendance_manager'], orgId })
+const ops = () => as({ roles: ['ops_manager'], orgId })
 const pm = () => as({ roles: ['plant_manager'], orgId })
 const acct = () => as({ roles: ['accountant'], orgId })
 
@@ -106,7 +106,7 @@ test('deductions are whole days — there is no half-day disposition', async () 
   await enrol(ravi)
   await cleanMonth()
   const day = await AttendanceDay.findOne({ orgId, userId: ravi.firebaseUid, date: '2026-06-02' })
-  const res = await as({ roles: ['attendance_manager'], orgId })
+  const res = await as({ roles: ['ops_manager'], orgId })
     .post(`/api/attendance/day/${day!._id}/disposition`).send({ disposition: 'half_day' })
   expect(res.status).toBe(400)
   expect(res.body.error).toBe('invalid_disposition')
@@ -698,8 +698,10 @@ test('leftOn stops a departed worker appearing on later payrolls', async () => {
 
 // ── access ───────────────────────────────────────────────────────────────────
 
-// The access split is the whole model: attendance_manager approves HOURS, the money roles see ₹.
-test('the attendance manager can review hours but sees no rupee', async () => {
+// The access split is the whole HR-Ops model (2026-08-18, Tahsin's design call — services/roles.ts
+// ATTENDANCE_MANAGEMENT_ROLES / HR_WAGES_ROLES): every manager role + supervisor gets HOURS, only
+// plant_manager + hr get ₹.
+test('an ops manager can review hours but sees no rupee', async () => {
   await enrol(ravi)
   await cleanMonth()
 
@@ -733,17 +735,18 @@ test('the plant manager owns everything with a rupee on it', async () => {
   expect((await pm().post(`/api/payroll/${MONTH}/reopen`).send({})).status).toBe(200)
 })
 
-// The accountant is the books role, so payroll uses the org's shared money surface rather than a
-// list of its own — a payroll-specific rule is how one screen ends up diverging from the rest.
-test('the accountant reaches the money surface, but not the hours grid', async () => {
+// HR-Ops's wage/bank surfaces are deliberately NARROWER than the app's shared money gate
+// (`hasMoneyAccess` = plant_manager | accountant) used elsewhere in the app (2026-08-18, Tahsin's
+// design call): plant_manager + hr only, here — accountant is not in HR_WAGES_ROLES. Accountant
+// also isn't in ATTENDANCE_MANAGEMENT_ROLES, so they reach neither half of HR-Ops.
+test('the accountant has no HR-Ops access at all — narrower than the shared app-wide money gate', async () => {
   await enrol(ravi)
   await cleanMonth()
-  expect((await acct().get(`/api/payroll/${MONTH}`)).status).toBe(200)
-  expect((await acct().get('/api/payroll/advances/list')).status).toBe(200)
-  expect((await acct().post('/api/payroll/advances')
-    .send({ userId: ravi.firebaseUid, amount: 500, paidOn: '2026-05-01' })).status).toBe(201)
-  expect((await acct().post(`/api/payroll/${MONTH}/close`).send({})).status).toBe(201)
-
+  expectDenied(await acct().get(`/api/payroll/${MONTH}`))
+  expectDenied(await acct().get('/api/payroll/advances/list'))
+  expectDenied(await acct().post('/api/payroll/advances')
+    .send({ userId: ravi.firebaseUid, amount: 500, paidOn: '2026-05-01' }))
+  expectDenied(await acct().post(`/api/payroll/${MONTH}/close`).send({}))
   expectDenied(await acct().get(`/api/payroll/${MONTH}/grid`))
 })
 
@@ -757,16 +760,21 @@ test('reopen stays with the plant manager alone', async () => {
   expect((await pm().post(`/api/payroll/${MONTH}/reopen`).send({})).status).toBe(200)
 })
 
-// Attendance is granted explicitly now, so neither seniority nor a supervisor title implies it.
-// ops_manager is the case that motivated the role: six people held it, most for unrelated reasons.
-test('attendance access is not inherited from any other role', async () => {
+// Reversed 2026-08-18 (Tahsin's design call): attendance management is now open to every manager
+// role + supervisor, not an explicitly-granted-only permission — the opposite of the old model
+// this test used to check. Only genuinely unrelated roles (floor roles, accountant/analyst) are
+// still denied.
+test('attendance management is open to every manager role + supervisor; denied to floor roles and accountant/analyst', async () => {
   await enrol(ravi)
   await cleanMonth()
-  for (const roles of [['supervisor'], ['ops_manager'], ['plant_manager'], ['quality_manager'], ['inventory_manager'], ['packer']]) {
+  for (const roles of [['plant_manager'], ['ops_manager'], ['quality_manager'], ['inventory_manager'], ['supervisor'], ['hr']]) {
+    expect((await as({ roles, orgId }).get(`/api/payroll/${MONTH}/grid`)).status).toBe(200)
+    expect((await as({ roles, orgId }).get('/api/attendance/queue')).status).toBe(200)
+  }
+  for (const roles of [['packer'], ['miller'], ['siever'], ['housekeeping'], ['accountant'], ['analyst']]) {
     expectDenied(await as({ roles, orgId }).get(`/api/payroll/${MONTH}/grid`))
     expectDenied(await as({ roles, orgId }).get('/api/attendance/queue'))
   }
-  expect((await as({ roles: ['attendance_manager'], orgId }).get(`/api/payroll/${MONTH}/grid`)).status).toBe(200)
 })
 
 test('another org cannot read or close this org`s payroll', async () => {

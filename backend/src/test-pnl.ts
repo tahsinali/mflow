@@ -56,10 +56,11 @@ test('bucketForRoles resolves by functional precedence (supervisor/QA beats gran
   expect(bucketForRoles(['packer', 'supervisor'])).toBe('supervisor_qa')
   expect(bucketForRoles(['quality_manager'])).toBe('supervisor_qa')
   // real MillStory rosters: supervisors/QA also carry ops_manager for app access — still supervisor_qa
-  expect(bucketForRoles(['supervisor', 'miller', 'ops_manager', 'attendance_manager'])).toBe('supervisor_qa')  // Sonu
+  expect(bucketForRoles(['supervisor', 'miller', 'ops_manager', 'inventory_manager', 'siever'])).toBe('supervisor_qa')  // Sonu
   expect(bucketForRoles(['quality_manager', 'inventory_manager', 'ops_manager'])).toBe('supervisor_qa')        // Vedika
   // true management (no supervisor/QA role) → management
-  expect(bucketForRoles(['ops_manager', 'plant_manager', 'attendance_manager'])).toBe('management')            // Shobhit
+  expect(bucketForRoles(['ops_manager', 'plant_manager'])).toBe('management')                                 // Shobhit
+  expect(bucketForRoles(['accountant', 'analyst', 'hr'])).toBe('management')                                   // Devi
   expect(bucketForRoles(['siever', 'ops_manager'])).toBe('management')
   expect(bucketForRoles(['accountant', 'analyst'])).toBe('management')
   expect(bucketForRoles([])).toBe('contract')

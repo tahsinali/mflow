@@ -38,8 +38,12 @@ let ravi: any
 let approver: any
 let marker: any
 
-// The three gates this phase splits apart.
-const hr = () => as({ uid: marker.firebaseUid, roles: ['attendance_manager'], orgId, displayName: 'Meena' })
+// The three gates this phase splits apart. `hr` here is the local name for the MARKER actor
+// (matches the `marker` doc below) — deliberately given a role that can mark OT but NOT approve
+// it (quality_manager, in ATTENDANCE_MANAGEMENT_ROLES but not HR_WAGES_ROLES), so the
+// mark-vs-approve tests below still prove the separation. Not the literal `hr` ROLE — the real
+// `hr` role is also an APPROVER now (HR_WAGES_ROLES), so using it here would defeat the point.
+const hr = () => as({ uid: marker.firebaseUid, roles: ['quality_manager'], orgId, displayName: 'Meena' })
 const supervisor = () => as({ roles: ['supervisor'], orgId, displayName: 'Sonu' })
 const pm = () => as({ uid: approver.firebaseUid, roles: ['plant_manager'], orgId, displayName: 'Tahsin' })
 const packer = () => as({ roles: ['packer'], orgId })
@@ -58,7 +62,7 @@ beforeEach(async () => {
     displayName: 'Tahsin', roles: ['plant_manager'], notifyEmail: 'pm@mill.test', joinedOn: new Date('2026-01-01'),
   })
   marker = await makeUser(orgId, {
-    displayName: 'Meena', roles: ['attendance_manager'], notifyEmail: 'hr@mill.test', joinedOn: new Date('2026-01-01'),
+    displayName: 'Meena', roles: ['quality_manager'], notifyEmail: 'hr@mill.test', joinedOn: new Date('2026-01-01'),
   })
   await WorkerWage.create({
     orgId, userId: ravi.firebaseUid, userName: 'Ravi',
@@ -152,7 +156,7 @@ describe('5.2 — overtime enters the queue from both routes', () => {
     expectDenied(await packer().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve' }))
   })
 
-  it('the attendance manager who marks it cannot also approve it', async () => {
+  it('the quality manager who marks it cannot also approve it', async () => {
     await cleanMonth()
     const day = await dayOn()
     await hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 60 })

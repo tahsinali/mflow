@@ -7,11 +7,13 @@ import { attendanceSettings, classifyLocation, punchDecision, localDateKey, reco
 import { materializeQueueWindow, orgToday, shiftDate, QUEUE_LOOKBACK_DAYS } from '../services/attendanceCalendar'
 import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
 import { otState, submitOt } from '../services/otApproval'
-import { OT_MARK_ROLES } from '../services/otApprovalNotify'
+import { ATTENDANCE_MANAGEMENT_ROLES } from '../services/roles'
 
 // Geo-fenced attendance. Punching is open to every authenticated user (everyone on the floor has
-// to be able to mark themselves in). Reviewing irregularities is ops work — supervisor and above —
-// with no `hr` role introduced: HR only enters for pay discussions, which is Phase 2.
+// to be able to mark themselves in). Reviewing/confirming attendance is management work, open to
+// every manager role + supervisor (services/roles.ts ATTENDANCE_MANAGEMENT_ROLES) — this used to
+// be gated on a dedicated `attendance_manager` role (retired 2026-08-18) now that a real `hr` role
+// exists and HR-Ops's actual wage/bank surfaces are gated separately and narrower.
 //
 // The governing rule of this file: a punch is NEVER rejected for where the worker is or isn't.
 // Location classifies the punch and anything odd becomes a review item. The only 4xx a punching
@@ -19,18 +21,13 @@ import { OT_MARK_ROLES } from '../services/otApprovalNotify'
 
 const router = Router()
 
-// Attendance is granted explicitly, not inherited from seniority. This was
-// [supervisor, ops_manager, plant_manager], which resolved to eight people — including the quality
-// manager and the inventory manager, who hold ops_manager for unrelated reasons. Note plant_manager
-// is NOT here either: holding the top role does not by itself mean you confirm attendance.
-const REVIEW_ROLES = ['attendance_manager']
-const canReview = (res: Response) => REVIEW_ROLES.some(r => hasRole(res, r))
+const canReview = (res: Response) => ATTENDANCE_MANAGEMENT_ROLES.some(r => hasRole(res, r))
 
-// Recording overtime is a WIDER permission than confirming attendance, and narrower than approving
-// it: "HR, a supervisor, or a manager can also mark or adjust OT" (design §4). It carries no ₹ and
-// authorises nothing — the approval gate (OT_APPROVER_ROLES, routes/payroll.ts) is separate and
-// smaller, which is the entire point of the workflow.
-const canMarkOt = (res: Response) => OT_MARK_ROLES.some(r => hasRole(res, r))
+// Recording overtime shares the same audience as confirming attendance, and is narrower than
+// APPROVING it: "HR, a supervisor, or a manager can also mark or adjust OT" (design §4). It
+// carries no ₹ and authorises nothing — the approval gate (HR_WAGES_ROLES, routes/payroll.ts) is
+// separate and smaller, which is the entire point of the workflow.
+const canMarkOt = (res: Response) => ATTENDANCE_MANAGEMENT_ROLES.some(r => hasRole(res, r))
 
 // A big touch target on a phone gets double-tapped. Two punches of the same type seconds apart are
 // one intent, so the second is answered with the first rather than creating a phantom session.

@@ -1,13 +1,17 @@
 import { Router, Response } from 'express'
-import { requireAuth, hasMoneyAccess } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import WorkerWage from '../models/WorkerWage'
 import User from '../models/User'
 import { wageForMonth, sumWagePool } from '../services/wages'
 import { employedOn, orgToday } from '../services/attendanceCalendar'
+import { HR_WAGES_ROLES } from '../services/roles'
 
-// The worker wage register — a pure RATE BOOK (design doc §2). Money-gated (plant_manager /
-// accountant) because it is pure ₹ — this is the base every payout is computed from, so who can
-// change it is who can change everyone's pay.
+// The worker wage register — a pure RATE BOOK (design doc §2). Gated on HR_WAGES_ROLES
+// (plant_manager + hr — services/roles.ts) because it is pure ₹ — this is the base every payout
+// is computed from, so who can change it is who can change everyone's pay. Deliberately NARROWER
+// than the app's general money surface (`hasMoneyAccess` = plant_manager | accountant):
+// accountant does not get this, an HR-Ops-specific gate, not the shared app-wide default
+// (Tahsin, 2026-08-18).
 //
 // Rows are keyed on a Firebase uid, never on a typed name: a wage has to join to the person whose
 // punches earn it. Adding a wage therefore picks from the org's users rather than free-texting a
@@ -19,7 +23,7 @@ import { employedOn, orgToday } from '../services/attendanceCalendar'
 // not a wage-row toggle (the roster pivot — see services/attendanceCalendar.ts employedOn).
 
 const router = Router()
-const money = (res: Response) => hasMoneyAccess(res)
+const money = (res: Response) => HR_WAGES_ROLES.some(r => hasRole(res, r))
 
 // Re-exported so the historical import path keeps working; the implementation now lives in the
 // service alongside the effective-dating rule it depends on.

@@ -3,11 +3,12 @@ import AttendanceDay, { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/Att
 import PayrollMonth from '../models/PayrollMonth'
 import WorkerAdvance from '../models/WorkerAdvance'
 import User from '../models/User'
-import { requireAuth, hasRole, hasMoneyAccess } from '../middleware/auth'
+import { requireAuth, hasRole } from '../middleware/auth'
 import { materializeMonth, enrolledWorkers, employedInRange, eachDate, orgToday, calendarSettings, weekdayOf, shiftDate } from '../services/attendanceCalendar'
 import { monthBounds, openItems, hasBlockers, computeMonth, outstandingByWorker, applyRecoveries, reverseRecoveries } from '../services/payroll'
 import { otState, approvedOtMinutes, OT_UNSETTLED_OR } from '../services/otApproval'
-import { notifyOtEvent, OT_MARK_ROLES, OT_APPROVER_ROLES } from '../services/otApprovalNotify'
+import { notifyOtEvent } from '../services/otApprovalNotify'
+import { ATTENDANCE_MANAGEMENT_ROLES, HR_WAGES_ROLES } from '../services/roles'
 
 // Payroll: the ops-manager surface over the supervisor's daily work.
 //
@@ -18,40 +19,39 @@ import { notifyOtEvent, OT_MARK_ROLES, OT_APPROVER_ROLES } from '../services/otA
 
 const router = Router()
 
-// Two distinct surfaces here, and the split is the whole access model (revised 2026-08-06):
+// Two distinct surfaces here, and the split is the whole HR-Ops access model (revised 2026-08-18,
+// Tahsin's explicit design call — see services/roles.ts for the shared lists):
 //
-//   HOURS  — the month grid: who worked which days. Carries no ₹ at all. Gated on the explicit
-//            `attendance_manager` role: gating on ops_manager handed this to six people, most of
-//            whom hold that role for unrelated reasons and never look at attendance.
+//   HOURS  — the month grid: who worked which days. Carries no ₹ at all. Open to every manager
+//            role + supervisor (ATTENDANCE_MANAGEMENT_ROLES) — the people actually confirming who
+//            was on the floor, not just HR.
 //   MONEY  — the payout sheet, month close, advances. Every one of these either shows or produces a
-//            wage figure, so it is the org's standard money surface (`hasMoneyAccess` =
-//            plant_manager | accountant) and NOT ops. Closing IS producing the payout, which is why
-//            it sits on the money side.
+//            wage figure, so it is gated on HR_WAGES_ROLES (plant_manager + hr) — deliberately
+//            NARROWER than the app's general money surface (`hasMoneyAccess` = plant_manager |
+//            accountant): accountant does not get HR-Ops's wage/bank surfaces, a stricter,
+//            HR-Ops-specific gate, not the shared app-wide default.
 //
 // Keep anything that renders a rupee behind `canMoney`. If a new route on the hours side ever needs
 // to show an amount, it belongs on the money side instead — do not widen `canHours`.
-const HOURS_ROLES = ['attendance_manager']
-const canHours = (res: Response) => HOURS_ROLES.some(r => hasRole(res, r))
-
-// Deliberately the shared helper rather than a payroll-specific list: payroll is ₹ like every other
-// money surface in the app, and diverging here is how one screen quietly ends up with its own rules.
-const canMoney = (res: Response) => hasMoneyAccess(res)
+const canHours = (res: Response) => ATTENDANCE_MANAGEMENT_ROLES.some(r => hasRole(res, r))
+const canMoney = (res: Response) => HR_WAGES_ROLES.some(r => hasRole(res, r))
 
 // Reopen is the exception — it deletes a closed month and reverses its advance recoveries, so it
 // stays with the plant manager. Reading and producing a payout is bookkeeping; destroying one that
 // has been paid against is not.
 const canReopen = (res: Response) => hasRole(res, 'plant_manager')
 
-// Overtime splits the same way a claim does, and for the same reason: whoever RECORDS the hours is
-// not whoever AUTHORISES paying for them (design §4).
+// Overtime splits the same way HOURS/MONEY does above, and for the same reason: whoever RECORDS
+// the hours is not whoever AUTHORISES paying for them (design §4).
 //
-//   MARK    — record or adjust the minutes, and see the queue. HR / supervisor / manager. No ₹.
-//   APPROVE — approve (partially), send back, or reject. plant_manager + ops_manager only.
-//
-// Before this there was one `OT_ROLES = ['attendance_manager']` gating both, which made the marker
-// their own approver — a workflow with no second pair of eyes in it.
-const canMarkOt = (res: Response) => OT_MARK_ROLES.some(r => hasRole(res, r))
-const canApproveOt = (res: Response) => OT_APPROVER_ROLES.some(r => hasRole(res, r))
+//   MARK    — record or adjust the minutes, and see the queue. Same audience as confirming
+//             attendance (ATTENDANCE_MANAGEMENT_ROLES). No ₹.
+//   APPROVE — approve (partially), send back, or reject. HR_WAGES_ROLES (plant_manager + hr) only —
+//             narrowed from [plant_manager, ops_manager] to match "managers/supervisors get
+//             attendance, not wages" (Tahsin, 2026-08-18): ops_manager can mark OT but no longer
+//             signs off on paying it.
+const canMarkOt = (res: Response) => ATTENDANCE_MANAGEMENT_ROLES.some(r => hasRole(res, r))
+const canApproveOt = (res: Response) => HR_WAGES_ROLES.some(r => hasRole(res, r))
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 

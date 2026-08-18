@@ -14,7 +14,7 @@ import { recomputeDay } from './services/attendance'
 
 let orgId: string
 let ravi: any
-const sup = () => as({ roles: ['attendance_manager'], orgId })
+const sup = () => as({ roles: ['supervisor'], orgId })
 
 async function enrol(user: any, monthlyWage = 26000) {
   await WorkerWage.create({
@@ -150,7 +150,7 @@ test('dispositioning is gated to supervisor and above', async () => {
   await materializeRange(orgId, '2026-08-10', '2026-08-11', 'actor')
   const day = await AttendanceDay.findOne({ orgId, userId: ravi.firebaseUid })
   expectDenied(await as({ roles: ['packer'], orgId }).post(`/api/attendance/day/${day!._id}/disposition`).send({ disposition: 'present' }))
-  expectDenied(await as({ roles: ['attendance_manager'], orgId: await makeOrg() }).post(`/api/attendance/day/${day!._id}/disposition`).send({ disposition: 'present' }))
+  expectDenied(await as({ roles: ['supervisor'], orgId: await makeOrg() }).post(`/api/attendance/day/${day!._id}/disposition`).send({ disposition: 'present' }))
 })
 
 test('unauthorised leave requires a reason; other dispositions refuse one', async () => {

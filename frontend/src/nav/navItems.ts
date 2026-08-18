@@ -82,13 +82,13 @@ export function isGroup(entry: NavEntry): entry is NavGroup {
 const ALL_ROLES: Role[] = [
   'plant_manager', 'ops_manager', 'analyst', 'quality_manager', 'supervisor',
   'inventory_manager', 'accountant', 'miller', 'siever', 'packer', 'housekeeping',
-  'attendance_manager',
+  'hr',
 ]
 
 // Roles that participate in the production task workflow. Housekeeping deliberately excluded —
 // it has no production tasks and no stock duties, so those nav items would only ever be empty.
-// attendance_manager likewise: it is a permission to confirm attendance, not a job on the floor.
-const WORKFLOW_ROLES: Role[] = ALL_ROLES.filter(r => r !== 'housekeeping' && r !== 'attendance_manager')
+// hr likewise: it is an HR-Ops access permission, not a job on the floor.
+const WORKFLOW_ROLES: Role[] = ALL_ROLES.filter(r => r !== 'housekeeping' && r !== 'hr')
 
 const MGRS: Role[] = ['plant_manager', 'ops_manager']
 const TODO_ROLES: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', 'supervisor', 'analyst', 'quality_manager', 'accountant']
@@ -104,16 +104,14 @@ const PO_RAISE: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', '
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 // Roles that can appear as a verifier in the ladder (services/complianceVerify.ts LADDER values).
 const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
-// Attendance irregularities are resolved by ops, not HR — no `hr` role exists and none is needed
-// until payroll (Phase 2). Mirrors REVIEW_ROLES in backend/src/routes/attendance.ts.
-const ATTENDANCE_REVIEW: Role[] = ['attendance_manager']
-// Payroll splits in two (mirrors HOURS_ROLES / canMoney in backend/src/routes/payroll.ts):
-//   HOURS — the month grid. Days and hours, no ₹. The ops manager approves the hours worked.
-//   MONEY — payout, close, advances. Every one shows or produces a wage, so this is the org's
-//           standard money surface. (Reopen is plant_manager-only server-side — it destroys a
-//           closed month — but has no nav entry of its own.)
-const PAYROLL_HOURS: Role[] = ['attendance_manager']
-const PAYROLL_MONEY: Role[] = ['plant_manager', 'accountant']
+// HR-Ops splits into two audiences (2026-08-18, Tahsin's explicit design call — mirrors
+// ATTENDANCE_MANAGEMENT_ROLES / HR_WAGES_ROLES in backend/src/services/roles.ts):
+//   ATTENDANCE — confirming/reviewing attendance, the month grid, marking (not approving)
+//                overtime. No ₹, no bank data. Every manager role + supervisor, not just HR.
+//   WAGES      — Payout, Worker Advances, Employees (bank + rate), the rate book. plant_manager +
+//                hr ONLY — narrower than the general money surface; accountant does not get this.
+const ATTENDANCE_MANAGEMENT_ROLES: Role[] = ['plant_manager', 'hr', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor']
+const HR_WAGES_ROLES: Role[] = ['plant_manager', 'hr']
 // The people whose pay this app computes: they punch, their hours are confirmed, they get paid.
 // Gates My Wage and the punch-in nudge. Mirrors FLOOR_ROLES in backend/src/routes/payroll.ts.
 // Deliberately NOT managers — they hold a wage row for unrelated reasons, they have Payout for the
@@ -197,18 +195,18 @@ export const NAV: NavSectionDef[] = [
         : []),
       // The daily pay-disposition queue: every day a worker didn't punch, answered the next day
       // while it's still fresh. Sits above Attendance Review because it's the one that runs daily.
-      { label: 'Attendance to Confirm', path: '/attendance/queue', icon: CalendarClock, roles: ATTENDANCE_REVIEW },
-      { label: 'Attendance Review', path: '/attendance/review', icon: UserCheck, roles: ATTENDANCE_REVIEW },
-      { label: 'Attendance Month', path: '/payroll/month', icon: Grid3x3, roles: PAYROLL_HOURS },
-      { label: 'Overtime', path: '/payroll/overtime', icon: Timer, roles: ATTENDANCE_REVIEW },
-      { label: 'Payout', path: '/payroll/payout', icon: Wallet, roles: PAYROLL_MONEY },
-      { label: 'Worker Advances', path: '/payroll/advances', icon: HandCoins, roles: PAYROLL_MONEY },
+      { label: 'Attendance to Confirm', path: '/attendance/queue', icon: CalendarClock, roles: ATTENDANCE_MANAGEMENT_ROLES },
+      { label: 'Attendance Review', path: '/attendance/review', icon: UserCheck, roles: ATTENDANCE_MANAGEMENT_ROLES },
+      { label: 'Attendance Month', path: '/payroll/month', icon: Grid3x3, roles: ATTENDANCE_MANAGEMENT_ROLES },
+      { label: 'Overtime', path: '/payroll/overtime', icon: Timer, roles: ATTENDANCE_MANAGEMENT_ROLES },
+      { label: 'Payout', path: '/payroll/payout', icon: Wallet, roles: HR_WAGES_ROLES },
+      { label: 'Worker Advances', path: '/payroll/advances', icon: HandCoins, roles: HR_WAGES_ROLES },
       // The employee master — phone/address/bank + employment window + pay type + RATE. Absorbed
       // the standalone Wages page (retired — it predated this page and had nothing left to do once
-      // this page could hold the rate itself). Stricter than the general money gate (PAYROLL_MONEY):
-      // it carries bank details AND rate-editing, so it is plant_manager only, NOT accountant.
+      // this page could hold the rate itself). Same HR-Ops "wages" audience as the rest of this
+      // block — plant_manager + hr, NOT accountant.
       // See docs/superpowers/specs/2026-08-12-attendance-wages-employees-design.md §1.
-      { label: 'Employees', path: '/hr/employees', icon: Contact, roles: ['plant_manager'] },
+      { label: 'Employees', path: '/hr/employees', icon: Contact, roles: HR_WAGES_ROLES },
     ],
   },
   {
