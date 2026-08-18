@@ -136,5 +136,43 @@ describe('computeSkuProfitReport', () => {
     const sumProfit = report.skus.reduce((s, r) => s + r.profit, 0)
     expect(report.totals.profit).toBeCloseTo(sumProfit, 5)
     expect(report.totals.units).toBe(ragiRow.units + besanRow.units + pancakeRow.units + besanNoBomRow.units)
+
+    // clients: both PO clients from the window, regardless of any clientGstin filter applied.
+    expect(report.clients.map(c => c.clientGstin).sort()).toEqual(['G1', 'G2'])
+  })
+
+  test('clientGstin scopes cells + gap/warning flags to one client, but not the clients option list', async () => {
+    await connectDB(); await wipe()
+
+    const ragi = await RawMaterial.create({ orgId: ORG, varietyKey: 'ragi', name: 'Ragi', unitCost: 40, createdBy: 'u' })
+    await GrainLot.create({ orgId: ORG, rawMaterialId: ragi._id, unitCost: 40, receivedAt: new Date('2026-08-01'), qtyReceived: 5000, lotId: 'GL1', receivedBy: 'u' })
+    await ProductConfig.create({ orgId: ORG, productKey: 'ragi', rawMaterialId: ragi._id, yieldPct: 0.9, productType: 'milled', updatedBy: 'u' })
+    const pouch = await PackingMaterial.create({ orgId: ORG, productSku: 'RAGI-1KG', unitCost: 5, size: '1kg', category: 'blank_pouch', name: 'pouch', tracking: 'manual', createdBy: 'u' })
+    await MaterialBom.create({ orgId: ORG, productSku: 'RAGI-1KG', lines: [{ materialId: pouch._id, qty: 1 }], updatedBy: 'u' })
+
+    await PoDraft.create({
+      orgId: ORG, poNumber: 'PO-1', clientName: 'Zomato', clientGstin: 'G1', createdBy: 'u',
+      status: 'created', dispatchTargetDate: new Date('2026-08-10'),
+      lines: [
+        { clientSku: 'RAGI-1KG', productLabel: 'Ragi Atta', qty: 100, unitPrice: 60, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' },
+        { clientSku: 'FREE-1KG', productLabel: 'Free Sample', qty: 5, unitPrice: null, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' },
+      ],
+    })
+    await PoDraft.create({
+      orgId: ORG, poNumber: 'PO-2', clientName: 'Firstclub', clientGstin: 'G2', createdBy: 'u',
+      status: 'review', dispatchTargetDate: new Date('2026-08-11'),
+      lines: [{ clientSku: 'RAGI-1KG', productLabel: 'Ragi Atta', qty: 20, unitPrice: 45, packSizeGrams: 1000, grainVariety: 'ragi', productionMode: 'in_house' }],
+    })
+
+    const g1Only = await computeSkuProfitReport(ORG, new Date('2026-08-01'), new Date('2026-08-31'), 'G1')
+    expect(g1Only.skus).toHaveLength(1)
+    expect(g1Only.skus[0].units).toBe(100)
+    expect(g1Only.skus[0].clients).toHaveLength(1)
+    expect(g1Only.skus[0].clients[0].clientGstin).toBe('G1')
+    // FREE-1KG (unpriced) belongs to G1 — the gap flag stays scoped to the filtered client too.
+    expect(g1Only.costGapFlags).toHaveLength(1)
+    expect(g1Only.costGapFlags[0].channel).toBe('G1')
+    // The option list is unfiltered — both clients still selectable from this window.
+    expect(g1Only.clients.map(c => c.clientGstin).sort()).toEqual(['G1', 'G2'])
   })
 })

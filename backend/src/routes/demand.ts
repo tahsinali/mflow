@@ -9,7 +9,7 @@ const router = Router()
 const VIEW_ROLES = ['plant_manager', 'ops_manager']
 
 const DAY = 864e5
-const RANGE_KEYS = ['today', 'yesterday', 'last7', 'mtd', 'custom'] as const
+const RANGE_KEYS = ['today', 'yesterday', 'last7', 'last30', 'last90', 'mtd', 'custom'] as const
 type RangeKey = (typeof RANGE_KEYS)[number]
 const DEFAULT_RANGE: RangeKey = 'last7'
 export const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10)
@@ -27,6 +27,8 @@ export function resolveRange(rangeParam: string, fromYmd: unknown, toYmd: unknow
     case 'today': return { range: 'today', from: sot, to: tomorrow }
     case 'yesterday': return { range: 'yesterday', from: new Date(sot.getTime() - DAY), to: sot }
     case 'mtd': return { range: 'mtd', from: startOfMonthIST(now), to: tomorrow }
+    case 'last30': return { range: 'last30', from: new Date(sot.getTime() - 29 * DAY), to: tomorrow }
+    case 'last90': return { range: 'last90', from: new Date(sot.getTime() - 89 * DAY), to: tomorrow }
     case 'custom':
       if (isYmd(fromYmd) && isYmd(toYmd)) {
         const from = istMidnightFromYmd(fromYmd)

@@ -29,15 +29,27 @@ export interface SkuProfitRow {
   clients: SkuProfitClientRow[]
 }
 export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
-export interface SkuProfitReport { skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[] }
+export interface SkuProfitClientOption { clientGstin: string; clientName: string }
+export interface SkuProfitReport { skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]; clients: SkuProfitClientOption[] }
 
 const margin = (revenue: number, cost: number) => (revenue > 0 ? (revenue - cost) / revenue : 0)
 
 interface Cell { clientGstin: string; clientName: string; clientSku: string; productLabel: string; units: number; revenue: number; rawCost: number; packingCost: number }
 
-export async function computeSkuProfitReport(orgId: string, from: Date, to: Date): Promise<SkuProfitReport> {
-  const drafts = await PoDraft.find({ orgId, status: { $in: DEMAND_STATUSES }, dispatchTargetDate: { $gte: from, $lt: to } })
+// clientGstin, when given, scopes the whole report (cells + gap/warning flags) to that one client —
+// but the `clients` option list is always built from the UNFILTERED window, so the dropdown never
+// loses entries the user could pick next.
+export async function computeSkuProfitReport(orgId: string, from: Date, to: Date, clientGstin?: string): Promise<SkuProfitReport> {
+  const allDrafts = await PoDraft.find({ orgId, status: { $in: DEMAND_STATUSES }, dispatchTargetDate: { $gte: from, $lt: to } })
     .select('clientGstin clientName lines').lean() as any[]
+
+  const clientOptions = new Map<string, string>()
+  for (const d of allDrafts) clientOptions.set(d.clientGstin || '', d.clientName || d.clientGstin || '')
+  const clients: SkuProfitClientOption[] = [...clientOptions.entries()]
+    .map(([gstin, name]) => ({ clientGstin: gstin, clientName: name }))
+    .sort((a, b) => a.clientName.localeCompare(b.clientName))
+
+  const drafts = clientGstin ? allDrafts.filter(d => (d.clientGstin || '') === clientGstin) : allDrafts
 
   const cfgCache = new Map<string, any>()
   const costCache = new Map<string, { cost: number; found: boolean }>()
@@ -115,5 +127,5 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
   totals.profit = totals.revenue - totals.rawCost - totals.packingCost
   totals.marginPct = margin(totals.revenue, totals.rawCost + totals.packingCost)
 
-  return { skus, totals, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()] }
+  return { skus, totals, costGapFlags: [...costGapByKey.values()], costWarnings: [...costWarnByKey.values()], clients }
 }

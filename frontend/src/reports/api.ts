@@ -80,12 +80,15 @@ export interface SkuProfitRow {
   clients: SkuProfitClientRow[]
 }
 export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
+export interface SkuProfitClientOption { clientGstin: string; clientName: string }
 export interface SkuProfitReport {
   range: string; from: string; to: string
   skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]
+  clients: SkuProfitClientOption[]
 }
-export const fetchSkuProfit = (range: string, from?: string, to?: string) => {
+export const fetchSkuProfit = (range: string, from?: string, to?: string, clientGstin?: string) => {
   const q = new URLSearchParams({ range })
   if (range === 'custom' && from && to) { q.set('from', from); q.set('to', to) }
+  if (clientGstin) q.set('clientGstin', clientGstin)
   return apiGet<SkuProfitReport>(`/reports/sku-profit?${q.toString()}`)
 }

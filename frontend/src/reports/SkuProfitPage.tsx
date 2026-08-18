@@ -1,41 +1,55 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchSkuProfit, type SkuProfitReport } from './api'
-import { useStickyState } from '../hooks/useStickyState'
+import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 
-type RangeKey = 'today' | 'yesterday' | 'last7' | 'mtd' | 'custom'
-const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', yesterday: 'Yesterday', last7: 'Last 7 days', mtd: 'Month to date', custom: 'Custom' }
-type SortKey = 'profit' | 'marginPct' | 'units'
+type RangeKey = 'today' | 'last7' | 'last30' | 'mtd' | 'last90' | 'custom'
+const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', last7: 'Last 7 days', last30: 'Last 30 days', mtd: 'Month to date', last90: 'Last 90 days', custom: 'Custom' }
+type SortKey = 'units' | 'revenue' | 'marginPct' | 'profit'
+const SORT_LABELS: Record<SortKey, string> = { units: 'Units', revenue: 'Revenue', marginPct: 'Margin', profit: 'Profit' }
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const pct = (n: number) => `${(Number(n) * 100).toFixed(1)}%`
 const fmtDate = (s: string) => new Date(`${s}T12:00:00Z`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
+const namesOf = (clients: { clientName: string }[]) => {
+  const names = clients.map(c => c.clientName)
+  return names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3} more` : names.join(', ')
+}
 
 export default function SkuProfitPage() {
   const [range, setRange] = useStickyState('sku-profit.range', 'last7')
   const [customFrom, setCustomFrom] = useStickyState('sku-profit.from', '')
   const [customTo, setCustomTo] = useStickyState('sku-profit.to', '')
+  const [clientGstin, setClientGstin] = useStickyState('sku-profit.client', '')
   const [report, setReport] = useState<SkuProfitReport | null>(null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
   const [sortKey, setSortKey] = useState<SortKey>('profit')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const customReady = range !== 'custom' || (!!customFrom && !!customTo)
 
   const load = async () => {
     setLoading(true); setErr('')
     try {
-      const r = await fetchSkuProfit(range, range === 'custom' ? customFrom : undefined, range === 'custom' ? customTo : undefined)
+      const r = await fetchSkuProfit(range, range === 'custom' ? customFrom : undefined, range === 'custom' ? customTo : undefined, clientGstin || undefined)
       setReport(r)
     } catch (e: any) {
       setErr(/403|forbidden/i.test(e.message) ? 'Visible to the plant manager / accountant only.' : 'Failed to load.')
     } finally { setLoading(false) }
   }
-  useEffect(() => { if (customReady) load() }, [range, customFrom, customTo])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (customReady) load() }, [range, customFrom, customTo, clientGstin])   // eslint-disable-line react-hooks/exhaustive-deps
+  usePruneStaleFilter(clientGstin, setClientGstin, (report?.clients ?? []).map(c => c.clientGstin), !loading)
 
   const sortedSkus = useMemo(() => {
     if (!report) return []
-    return [...report.skus].sort((a, b) => b[sortKey] - a[sortKey])
-  }, [report, sortKey])
+    const dir = sortDir === 'asc' ? 1 : -1
+    return [...report.skus].sort((a, b) => dir * (a[sortKey] - b[sortKey]))
+  }, [report, sortKey, sortDir])
+
+  const sortBy = (key: SortKey) => {
+    if (key === sortKey) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
+    else { setSortKey(key); setSortDir('desc') }
+  }
 
   const toggle = (sku: string) => setExpanded(prev => ({ ...prev, [sku]: !prev[sku] }))
 
@@ -66,11 +80,10 @@ export default function SkuProfitPage() {
         {range === 'custom' && !customReady && <span className="text-xs text-amber-500">Pick both dates.</span>}
         <span className="text-gray-300">·</span>
         <label className="flex items-center gap-1 text-xs text-gray-500">
-          Sort by
-          <select value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
-            <option value="profit">Profit ₹</option>
-            <option value="marginPct">Margin %</option>
-            <option value="units">Units</option>
+          Client
+          <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[12rem]">
+            <option value="">All clients</option>
+            {(report?.clients ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
           </select>
         </label>
         {report && <span className="text-xs text-gray-400">{fmtDate(report.from)} – {fmtDate(report.to)}</span>}
@@ -94,13 +107,18 @@ export default function SkuProfitPage() {
       {report && (
         <div className="border border-gray-200 rounded-lg overflow-hidden">
           <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem] gap-2 px-3 py-2 bg-gray-50 text-[11px] font-medium text-gray-500 uppercase">
-            <span>SKU</span><span className="text-right">Units</span><span className="text-right">Revenue</span><span className="text-right">Margin</span><span className="text-right">Profit</span>
+            <span>SKU</span>
+            {(['units', 'revenue', 'marginPct', 'profit'] as SortKey[]).map(k => (
+              <button key={k} onClick={() => sortBy(k)} className="text-right hover:text-gray-800">
+                {SORT_LABELS[k]}{sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+              </button>
+            ))}
           </div>
           {sortedSkus.map(row => (
             <div key={row.clientSku} className="border-t border-gray-100">
               <button onClick={() => toggle(row.clientSku)}
                 className="w-full grid grid-cols-[1fr_5rem_6rem_5rem_6rem] gap-2 px-3 py-2 text-sm text-left hover:bg-gray-50">
-                <span className="truncate">{row.productLabel} <span className="text-gray-400">({row.clients.length} client{row.clients.length === 1 ? '' : 's'})</span></span>
+                <span className="truncate">{row.productLabel} <span className="text-gray-400">— {namesOf(row.clients)}</span></span>
                 <span className="text-right">{row.units.toLocaleString('en-IN')}</span>
                 <span className="text-right">{rupees(row.revenue)}</span>
                 <span className={`text-right ${row.marginPct < 0 ? 'text-red-600' : 'text-gray-700'}`}>{pct(row.marginPct)}</span>
