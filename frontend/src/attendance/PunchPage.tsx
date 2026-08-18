@@ -3,7 +3,7 @@ import { Fingerprint, MapPin, MapPinOff, CheckCircle2, AlertCircle } from 'lucid
 import { useAuth } from '../auth/AuthContext'
 import { apiErrorMessage } from '../api/client'
 import {
-  fetchToday, punch, getPositionSafe, punchRefusal, fmtTime, fmtDuration,
+  fetchToday, punch, getPositionSafe, punchRefusal, fmtTime,
   type TodayState, type Punch, type PunchType,
 } from './api'
 
@@ -105,9 +105,6 @@ export default function PunchPage() {
         <div className={`text-base font-semibold ${isIn ? 'text-green-800' : 'text-gray-700'}`}>
           {isIn ? `Punched in since ${since}` : 'Not punched in'}
         </div>
-        {(data?.workedMinutes ?? 0) > 0 && (
-          <div className="mt-1 text-sm text-gray-600">Today: {fmtDuration(data!.workedMinutes)}</div>
-        )}
       </div>
 
       <button
