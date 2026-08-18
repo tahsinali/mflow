@@ -65,6 +65,9 @@ export interface CashFlowStatement {
   ocf: number; capex: number; fcf: number
   netChange: number; balanceDelta: number; discrepancy: number
   flags: CashFlowFlag[]; month: string; accountsIncluded: string[]; accountsMissing: string[]
+  // set only for the analyst view — income or in-mixed figures were stripped server-side, never
+  // trust ocf/fcf/netChange/balanceDelta/discrepancy or any section's inflows/totalIn/net when true.
+  redacted?: boolean
 }
 export const fetchCashFlow = (month: string) => apiGet<CashFlowStatement>(`/reports/cash-flow?month=${month}`)
 

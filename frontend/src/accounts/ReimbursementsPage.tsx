@@ -55,7 +55,8 @@ const CLAIM_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'invento
 export default function ReimbursementsPage() {
   const { user } = useAuth()
   const roles = user?.roles ?? []
-  if (!roles.some(r => CLAIM_ROLES.includes(r))) {
+  const isAnalyst = roles.includes('analyst')
+  if (!roles.some(r => CLAIM_ROLES.includes(r)) && !isAnalyst) {
     return (
       <div className="max-w-lg mx-auto px-4 py-16 text-center text-gray-400">
         <Receipt className="w-10 h-10 mx-auto mb-3 opacity-40" />
@@ -63,10 +64,11 @@ export default function ReimbursementsPage() {
       </div>
     )
   }
-  // plant_manager approves; accountant sees the full register read-only (books/reconciliation);
-  // everyone else files + tracks only their own.
+  // plant_manager approves; accountant AND analyst see the full register read-only (books/
+  // reconciliation for accountant; analyst's income/expense split shows expenses, and a
+  // reimbursement is money OUT); everyone else files + tracks only their own.
   const isPm = roles.includes('plant_manager')
-  const canSeeAll = isPm || roles.includes('accountant')
+  const canSeeAll = isPm || roles.includes('accountant') || isAnalyst
   return canSeeAll ? <ApprovalQueueView canManage={isPm} /> : <MyRequestsView />
 }
 

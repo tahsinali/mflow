@@ -16,12 +16,15 @@ import { notifyReimbursementEvent } from '../services/reimbursementNotify'
 
 const router = Router()
 const pm = (res: Response) => hasRole(res, 'plant_manager')
-// Who can READ every claim (the full register), not just their own: the plant_manager (who approves)
-// plus the accountant (books role — needs visibility for reconciliation, but NOT approval powers).
-const canReadAll = (res: Response) => pm(res) || hasRole(res, 'accountant')
+// Who can READ every claim (the full register), not just their own: the plant_manager (who approves),
+// the accountant (books role — needs visibility for reconciliation, but NOT approval powers), and
+// analyst (2026-08-19, Tahsin's call: reimbursements are money OUT — an expense — so the money-blind
+// analyst's income/expense split shows it read-only, same as accountant).
+const canReadAll = (res: Response) => pm(res) || hasRole(res, 'accountant') || hasRole(res, 'analyst')
 // Reimbursements are oversight-staff only — managers, supervisors, and accounting. Floor workers
-// (miller/siever/packer/dispatcher/housekeeping) and the money-blind analyst cannot raise or view
-// claims. Mirrors the nav-link visibility. Approval stays plant_manager-only (`pm`).
+// (miller/siever/packer/dispatcher/housekeeping) cannot raise claims; analyst can READ (canReadAll
+// above) but never claims one — deliberately excluded from CLAIM_ROLES. Approval stays
+// plant_manager-only (`pm`).
 const CLAIM_ROLES = ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant']
 const canClaim = (res: Response) => CLAIM_ROLES.some(r => hasRole(res, r))
 const isPilot = (org: any) => org?.settings?.mode === 'pilot'

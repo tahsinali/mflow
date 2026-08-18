@@ -61,9 +61,14 @@ const EVENT_LABEL: Record<string, string> = {
 
 export default function ExpensesPage() {
   const { user } = useAuth()
-  // Money roles (plant_manager + accountant) get the verify queue + recurring "expected this month".
-  const isMoney = (user?.roles ?? []).some(r => MONEY_ROLES.includes(r))
-  return isMoney ? <VerifyQueueView /> : <MyExpensesView />
+  // Money roles (plant_manager + accountant) get the verify queue + recurring "expected this month",
+  // with full verify/reject/mark-paid power. analyst (2026-08-19) sees the same queue read-only —
+  // an expense is money OUT, which analyst's income/expense split shows, but never verifies/acts.
+  const roles = user?.roles ?? []
+  const isMoney = roles.some(r => MONEY_ROLES.includes(r))
+  const isAnalyst = roles.includes('analyst')
+  if (isMoney || isAnalyst) return <VerifyQueueView canManage={isMoney} />
+  return <MyExpensesView />
 }
 
 function StatusPill({ status }: { status: Status }) {
@@ -597,7 +602,7 @@ function MonthlyTotals() {
   )
 }
 
-function VerifyQueueView() {
+function VerifyQueueView({ canManage }: { canManage: boolean }) {
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -619,9 +624,13 @@ function VerifyQueueView() {
     <div className="max-w-2xl mx-auto px-4 py-5">
       <div className="flex items-baseline justify-between">
         <h1 className="text-xl font-bold mb-1">Expenses</h1>
-        <button onClick={() => setAdding(true)} className="text-sm font-medium text-blue-600 hover:text-blue-800">+ Add an expense</button>
+        {canManage && <button onClick={() => setAdding(true)} className="text-sm font-medium text-blue-600 hover:text-blue-800">+ Add an expense</button>}
       </div>
-      <p className="text-sm text-gray-500 mb-5">Verify expenses paid from the business account. Logged expenses post a settled cash-out to payables — verify that each was recorded correctly.</p>
+      <p className="text-sm text-gray-500 mb-5">
+        {canManage
+          ? 'Verify expenses paid from the business account. Logged expenses post a settled cash-out to payables — verify that each was recorded correctly.'
+          : 'Expenses paid from the business account. Read-only.'}
+      </p>
 
       {!loading && !err && (
         <div className="grid grid-cols-1 gap-3 mb-5">
@@ -635,7 +644,7 @@ function VerifyQueueView() {
       {loading && <div className="text-sm text-gray-400">Loading…</div>}
       {!loading && err && <div className="text-sm text-gray-500 bg-white border border-gray-200 rounded-lg p-4">{err}</div>}
 
-      <ExpectedThisMonth onRecorded={load} />
+      {canManage && <ExpectedThisMonth onRecorded={load} />}
       <MonthlyTotals />
 
       {!loading && !err && (
@@ -653,7 +662,7 @@ function VerifyQueueView() {
         </>
       )}
 
-      {selected && <VerifyDrawer exp={selected} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); load() }} />}
+      {selected && <VerifyDrawer exp={selected} canManage={canManage} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); load() }} />}
       {adding && <ExpenseEditor expense={null} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load() }} />}
     </div>
   )
@@ -679,7 +688,7 @@ function ExpenseRow({ exp, onClick }: { exp: Expense; onClick: () => void }) {
   )
 }
 
-function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () => void; onChanged: () => void }) {
+function VerifyDrawer({ exp, canManage, onClose, onChanged }: { exp: Expense; canManage: boolean; onClose: () => void; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [mode, setMode] = useState<'view' | 'send_back' | 'reject'>('view')
@@ -694,10 +703,11 @@ function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () =
   const reject = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/expenses/${exp._id}/reject`, { reason: reason.trim() })) }
   const markPaid = () => act(() => apiPost(`/expenses/${exp._id}/mark-paid`))
 
-  const canVerify = exp.status === 'logged'
-  const canReject = ['logged', 'needs_info', 'verified'].includes(exp.status)
+  // Read-only viewers (analyst) never see action affordances — gated on canManage, not just status.
+  const canVerify = canManage && exp.status === 'logged'
+  const canReject = canManage && ['logged', 'needs_info', 'verified'].includes(exp.status)
   // An owed-later bill that's been recorded but not yet paid → offer Mark paid (settles the payable).
-  const canMarkPaid = exp.paymentTiming === 'due' && !exp.paidDate && ['logged', 'verified'].includes(exp.status)
+  const canMarkPaid = canManage && exp.paymentTiming === 'due' && !exp.paidDate && ['logged', 'verified'].includes(exp.status)
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
@@ -712,7 +722,7 @@ function VerifyDrawer({ exp, onClose, onChanged }: { exp: Expense; onClose: () =
         <div className="mt-3" />
 
         <LineList lines={exp.lines} />
-        <AddReceipt expense={exp} onDone={onChanged} />
+        {canManage && <AddReceipt expense={exp} onDone={onChanged} />}
         <History history={exp.history} />
 
         {err && <p className="text-sm text-red-600 mt-3">{err}</p>}
