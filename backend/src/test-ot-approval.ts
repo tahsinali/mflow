@@ -413,7 +413,9 @@ describe('review fix — POST /payroll/ot/:id is atomic, not a blind updateOne',
     const after = await dayOn()
     expect(otState(after)).toBe(winner.body.otStatus)
     // Exactly one outcome email — the old blind updateOne let both "succeed" and mailed both.
-    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+    // notifyOtEvent is fire-and-forget (`void notifyOtEvent(...)` runs before res.json()), so the
+    // HTTP response can resolve before the mock is actually called — wait for it rather than racing.
+    await vi.waitFor(() => expect(sendResendEmailMock).toHaveBeenCalledTimes(1))
   })
 
   it('a retried decide request landing after the day already settled is refused, not silently re-applied', async () => {
@@ -427,8 +429,9 @@ describe('review fix — POST /payroll/ot/:id is atomic, not a blind updateOne',
     expect(otState(await dayOn())).toBe('approved')          // unchanged by the retry
     // Exactly the one approval email for the whole exchange — notifyOtEvent is fire-and-forget, so
     // this checks the TOTAL rather than racing a mockClear() against its own async delivery: the
-    // refused retry must add no second email on top of the first request's.
-    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+    // refused retry must add no second email on top of the first request's. Wait rather than assert
+    // immediately, since the first request's notify may not have landed yet either.
+    await vi.waitFor(() => expect(sendResendEmailMock).toHaveBeenCalledTimes(1))
   })
 
   it('a send-back cannot land on a day another request just approved', async () => {
@@ -457,7 +460,8 @@ describe('review fix — POST /attendance/day/:id/ot no longer defeats submitOt\
     const after = await dayOn()
     expect(after.otMinutes).toBe(90)
     expect(otState(after)).toBe('pending')
-    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+    // notifyOtEvent is fire-and-forget — wait for it rather than racing the assertion against it.
+    await vi.waitFor(() => expect(sendResendEmailMock).toHaveBeenCalledTimes(1))
     expect(after.history.filter((h: any) => h.event === 'ot_submitted')).toHaveLength(1)
   })
 
