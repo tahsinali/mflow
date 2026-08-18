@@ -388,6 +388,220 @@ describe('5.5 / 5.6 — close blocking and the migration fallback', () => {
   })
 })
 
+describe('review fix — POST /payroll/ot/:id is atomic, not a blind updateOne', () => {
+  async function pendingDay(minutes = 120) {
+    await cleanMonth()
+    const day = await dayOn()
+    await hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes })
+    sendResendEmailMock.mockClear()
+    return day
+  }
+
+  it('two approvers deciding the same day at once: only one wins, the other 409s, and only one outcome email fires', async () => {
+    const day = await pendingDay(120)
+    const [a, b] = await Promise.all([
+      pm().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 120 }),
+      pm().post(`/api/payroll/ot/${day._id}`).send({ action: 'reject' }),
+    ])
+    const statuses = [a.status, b.status].sort()
+    expect(statuses).toEqual([200, 409])
+    const loser = a.status === 409 ? a : b
+    expect(loser.body.error).toBe('not_decidable')
+    const winner = a.status === 200 ? a : b
+
+    // The final state matches whichever request actually won the race — never a hybrid of both.
+    const after = await dayOn()
+    expect(otState(after)).toBe(winner.body.otStatus)
+    // Exactly one outcome email — the old blind updateOne let both "succeed" and mailed both.
+    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a retried decide request landing after the day already settled is refused, not silently re-applied', async () => {
+    const day = await pendingDay(120)
+    const first = await pm().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 120 })
+    expect(first.status).toBe(200)
+
+    const retry = await pm().post(`/api/payroll/ot/${day._id}`).send({ action: 'reject' })
+    expect(retry.status).toBe(409)
+    expect(retry.body.error).toBe('not_decidable')
+    expect(otState(await dayOn())).toBe('approved')          // unchanged by the retry
+    // Exactly the one approval email for the whole exchange — notifyOtEvent is fire-and-forget, so
+    // this checks the TOTAL rather than racing a mockClear() against its own async delivery: the
+    // refused retry must add no second email on top of the first request's.
+    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a send-back cannot land on a day another request just approved', async () => {
+    const day = await pendingDay(120)
+    await pm().post(`/api/payroll/ot/${day._id}`).send({ action: 'approve', minutes: 120 })
+    const res = await pm().post(`/api/payroll/ot/${day._id}`).send({ action: 'send_back', reason: 'too late' })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('not_decidable')
+    expect(otState(await dayOn())).toBe('approved')
+  })
+})
+
+describe('review fix — POST /attendance/day/:id/ot no longer defeats submitOt\'s own idempotency guard', () => {
+  it('two concurrent fresh hand-marks race safely: exactly one submission goes through, exactly one email fires', async () => {
+    await cleanMonth()
+    const day = await dayOn()
+    const [a, b] = await Promise.all([
+      hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 90 }),
+      hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 90 }),
+    ])
+    // The CAS filter means only the request that finds the day still in the shape it read can
+    // write; the other 409s instead of blindly clearing and re-submitting behind the winner.
+    const statuses = [a.status, b.status].sort()
+    expect(statuses).toEqual([200, 409])
+
+    const after = await dayOn()
+    expect(after.otMinutes).toBe(90)
+    expect(otState(after)).toBe('pending')
+    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+    expect(after.history.filter((h: any) => h.event === 'ot_submitted')).toHaveLength(1)
+  })
+
+  it('two concurrent hand-marks racing to clear a pending day: only one clears, no orphaned decision', async () => {
+    await cleanMonth()
+    const day0 = await dayOn()
+    await hr().post(`/api/attendance/day/${day0._id}/ot`).send({ minutes: 100 })
+    sendResendEmailMock.mockClear()
+
+    const [a, b] = await Promise.all([
+      hr().post(`/api/attendance/day/${day0._id}/ot`).send({ minutes: 0 }),
+      hr().post(`/api/attendance/day/${day0._id}/ot`).send({ minutes: 0 }),
+    ])
+    const statuses = [a.status, b.status].sort()
+    expect(statuses).toEqual([200, 409])
+
+    const after = await dayOn()
+    expect(after.otMinutes).toBe(0)
+    expect(otState(after)).toBe('none')
+  })
+})
+
+describe('review fix — an approved day is reopened if a later correction reduces the overtime below what was approved', () => {
+  async function approvedAutoDay(hours: number, approveMinutes: number) {
+    await cleanMonth()
+    await punchShift(hours)
+    await recomputeDay(orgId, ravi.firebaseUid, DATE, 'u')
+    const day0 = await dayOn()
+    await pm().post(`/api/payroll/ot/${day0._id}`).send({ action: 'approve', minutes: approveMinutes })
+    expect(otState(await dayOn())).toBe('approved')
+    // notifyOtEvent is fire-and-forget (routes/payroll.ts does `void notifyOtEvent(...)`), so the
+    // approval email is not guaranteed to have landed the instant the request resolves. Wait for it
+    // explicitly before clearing, so the clear can't race its own async delivery and leak this
+    // approval email into a later test's assertion.
+    await vi.waitFor(() => expect(sendResendEmailMock).toHaveBeenCalled())
+    sendResendEmailMock.mockClear()
+  }
+
+  it('reduced but still positive: reopens to pending with the new figure, and stops paying until re-approved', async () => {
+    await approvedAutoDay(11, 180)                            // 11h day → 180 min OT, approved in full
+
+    // He actually left 2 hours earlier — corrected to a 9h day, 60 min OT.
+    await AttendancePunch.updateOne(
+      { orgId, userId: ravi.firebaseUid, type: 'out' },
+      { $set: { at: new Date(`${DATE}T12:30:00Z`) } },
+    )
+    await recomputeDay(orgId, ravi.firebaseUid, DATE, 'u')
+
+    const after = await dayOn()
+    expect(after.otMinutes).toBe(60)
+    expect(otState(after)).toBe('pending')
+    expect(after.otDecision.minutes).toBe(60)
+    expect(after.history.map((h: any) => h.event)).toContain('ot_reopened')
+
+    // Nothing is paid until a human re-approves the corrected figure — the whole point of the fix.
+    const line = (await computeMonth(orgId, MONTH)).lines.find(l => l.userId === ravi.firebaseUid)!
+    expect(line.approvedOtMinutes).toBe(0)
+    expect(hasBlockers(await openItems(orgId, MONTH))).toBe(true)
+    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+    expect(subjects()[0]).toContain('Overtime needs your approval')
+  })
+
+  it('reduced all the way to zero: the approved decision is withdrawn entirely, not left as a dangling zero-minute pending', async () => {
+    await approvedAutoDay(11, 180)
+
+    // The punch-out was wrong: really a plain 8h day, no overtime at all.
+    await AttendancePunch.updateOne(
+      { orgId, userId: ravi.firebaseUid, type: 'out' },
+      { $set: { at: new Date(`${DATE}T11:30:00Z`) } },
+    )
+    await recomputeDay(orgId, ravi.firebaseUid, DATE, 'u')
+
+    const after = await dayOn()
+    expect(after.otMinutes).toBe(0)
+    expect(otState(after)).toBe('none')
+    expect(after.otDecision ?? null).toBeNull()
+    expect(after.history.map((h: any) => h.event)).toContain('ot_reopened')
+
+    const line = (await computeMonth(orgId, MONTH)).lines.find(l => l.userId === ravi.firebaseUid)!
+    expect(line.approvedOtMinutes).toBe(0)
+    // Withdrawn, not a phantom blocker: a pending row pinned at 0 minutes would never appear in the
+    // OT queue (it filters otMinutes > 0) yet would sit there forever if left behind.
+    expect(hasBlockers(await openItems(orgId, MONTH))).toBe(false)
+    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reopening fires at most once even if recomputeDay runs repeatedly at the same reduced figure', async () => {
+    await approvedAutoDay(11, 180)
+    await AttendancePunch.updateOne(
+      { orgId, userId: ravi.firebaseUid, type: 'out' },
+      { $set: { at: new Date(`${DATE}T12:30:00Z`) } },
+    )
+    for (let i = 0; i < 3; i++) await recomputeDay(orgId, ravi.firebaseUid, DATE, 'u')
+
+    expect(sendResendEmailMock).toHaveBeenCalledTimes(1)
+    expect((await dayOn()).history.filter((h: any) => h.event === 'ot_reopened')).toHaveLength(1)
+  })
+
+  it('an increase after approval does NOT reopen — the approved figure stays capped, never inflating on its own', async () => {
+    await approvedAutoDay(9, 60)                              // 9h day → 60 min OT, approved in full
+
+    // A later punch-out extends the shift well past what was ever approved.
+    await AttendancePunch.updateOne(
+      { orgId, userId: ravi.firebaseUid, type: 'out' },
+      { $set: { at: new Date(`${DATE}T15:30:00Z`) } },        // 12h worked → 240 min OT
+    )
+    await recomputeDay(orgId, ravi.firebaseUid, DATE, 'u')
+
+    const after = await dayOn()
+    expect(after.otMinutes).toBe(240)
+    expect(otState(after)).toBe('approved')                   // still settled — an increase never reopens
+    expect(after.otDecision.minutes).toBe(60)                 // the approved figure is untouched
+    expect(sendResendEmailMock).not.toHaveBeenCalled()
+
+    const line = (await computeMonth(orgId, MONTH)).lines.find(l => l.userId === ravi.firebaseUid)!
+    expect(line.approvedOtMinutes).toBe(60)                   // never more than what was actually approved
+  })
+
+  it('hand-marked (human-sourced) overtime is never reopened by a recompute — it is pinned, not derived', async () => {
+    await cleanMonth()
+    const day0 = await dayOn()
+    await hr().post(`/api/attendance/day/${day0._id}/ot`).send({ minutes: 120 })
+    await pm().post(`/api/payroll/ot/${day0._id}`).send({ action: 'approve', minutes: 120 })
+
+    // A stray punch lands on the same date. It must not touch the pinned, approved human figure.
+    await punchShift(2)
+    await recomputeDay(orgId, ravi.firebaseUid, DATE, 'u')
+
+    const after = await dayOn()
+    expect(after.otMinutes).toBe(120)
+    expect(after.otSource).toBe('human')
+    expect(otState(after)).toBe('approved')
+    // recomputeDay never reaches reopenApprovedIfReduced for a human-sourced day (it's inside the
+    // `if (!humanOt)` guard) — so the only emails in this whole exchange are the hand-mark's own
+    // "submitted" and the approver's "approved", with nothing added by the recompute. Checking the
+    // total sidesteps racing a mockClear() against notifyOtEvent's own fire-and-forget delivery.
+    expect(sendResendEmailMock).toHaveBeenCalledTimes(2)
+    expect(subjects()).toEqual(expect.arrayContaining([
+      expect.stringContaining('Overtime needs your approval'),
+      expect.stringContaining('Overtime was approved'),
+    ]))
+  })
+})
+
 describe('carry-forward — day rows outside the employment window', () => {
   it('days after a mid-month departure neither block close nor count toward pay', async () => {
     await cleanMonth()

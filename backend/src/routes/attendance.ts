@@ -384,17 +384,33 @@ router.post('/day/:id/ot', requireAuth, async (req, res) => {
     // refused — the approver's screen is where an approved day is revisited.
     if (state === 'approved') { res.status(409).json({ error: 'ot_already_approved' }); return }
 
+    // CAS on exactly the fields the decision below is computed from — `otMinutes` and the decision
+    // `state`/`action` pair. This is what stops a race between two concurrent marks (a double-click
+    // on Save, or a retried request): each request's write only matches if the day is STILL in the
+    // shape it read. A request that lands after another one already changed the day (e.g. the other
+    // request's `submitOt` already installed a fresh `pending`) finds its filter no longer matches
+    // and 409s, instead of blindly `$unset`-ing whatever the winner just installed and reinstalling
+    // its own — which is what used to let two concurrent marks each clear the other's just-submitted
+    // decision and each fire an approver email for what was really one submission.
+    const stateFilter = {
+      _id: day._id, orgId,
+      otMinutes: day.otMinutes ?? 0,
+      'otDecision.state': day.otDecision?.state ?? { $exists: false },
+      'otDecision.action': day.otDecision?.action ?? { $exists: false },
+    }
+
     if (minutes === 0) {
-      await AttendanceDay.updateOne(
-        { _id: day._id, orgId },
+      const updated = await AttendanceDay.findOneAndUpdate(
+        stateFilter,
         {
           $set: { otMinutes: 0, otSource: 'human' },
           $unset: { otDecision: '' },
           $push: { history: { event: 'ot_cleared', by: uid, byName, at, note } },
         },
-      )
-      const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
-      res.json({ day: serializeDay(fresh) })
+        { new: true },
+      ).lean() as any
+      if (!updated) { res.status(409).json({ error: 'ot_mark_conflict' }); return }
+      res.json({ day: serializeDay(updated) })
       return
     }
 
@@ -402,16 +418,21 @@ router.post('/day/:id/ot', requireAuth, async (req, res) => {
     // approvers. Any real change — a new number, or a day that was sent back or rejected — is a
     // fresh submission and does notify, because that is a deliberate human act, not a punch storm.
     const unchanged = state === 'pending' && (day.otMinutes ?? 0) === minutes
-    await AttendanceDay.updateOne(
-      { _id: day._id, orgId },
+    const updated = await AttendanceDay.findOneAndUpdate(
+      stateFilter,
       {
         $set: { otMinutes: minutes, otSource: 'human' },
         ...(unchanged ? {} : { $unset: { otDecision: '' } }),
       },
-    )
+      { new: true },
+    ).lean() as any
+    if (!updated) { res.status(409).json({ error: 'ot_mark_conflict' }); return }
+    // `submitOt` is itself atomic (services/otApproval): it only installs a fresh `pending` when no
+    // decision exists yet, so a losing concurrent call here would no-op there too rather than
+    // double-submitting even if it somehow reached this point.
     if (!unchanged) await submitOt(orgId, day.userId, day.date, minutes, { uid, name: byName }, 'human')
 
-    const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
+    const fresh = unchanged ? updated : await AttendanceDay.findOne({ _id: day._id }).lean() as any
     res.json({ day: serializeDay(fresh) })
   } catch (err) {
     console.error('[attendance] ot mark failed', err)

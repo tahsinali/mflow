@@ -6,7 +6,7 @@ import User from '../models/User'
 import { requireAuth, hasRole, hasMoneyAccess } from '../middleware/auth'
 import { materializeMonth, enrolledWorkers, employedInRange, eachDate, orgToday, calendarSettings, weekdayOf, shiftDate } from '../services/attendanceCalendar'
 import { monthBounds, openItems, hasBlockers, computeMonth, outstandingByWorker, applyRecoveries, reverseRecoveries } from '../services/payroll'
-import { otState, approvedOtMinutes } from '../services/otApproval'
+import { otState, approvedOtMinutes, OT_UNSETTLED_OR } from '../services/otApproval'
 import { notifyOtEvent, OT_MARK_ROLES, OT_APPROVER_ROLES } from '../services/otApprovalNotify'
 
 // Payroll: the ops-manager surface over the supervisor's daily work.
@@ -417,8 +417,16 @@ router.post('/ot/:id', requireAuth, async (req, res) => {
     const at = new Date()
     const state = action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'sent_back'
 
-    await AttendanceDay.updateOne(
-      { _id: day._id, orgId },
+    // Atomic, condition-filtered on the day still being UNSETTLED (OT_UNSETTLED_OR) — the repo's own
+    // rule ("Task state transitions use atomic findOneAndUpdate with condition filter", CLAUDE.md)
+    // and the exact template routes/reimbursements.ts uses for its approve/reject/send-back routes.
+    // The prior version was a blind `updateOne({_id, orgId}, ...)` with nothing pinning the prior
+    // state: two approvers deciding at once (or a retried request landing after the day already
+    // settled) could both "succeed" last-write-wins, firing BOTH outcome emails for the same day.
+    // Now only the request that finds the day still unsettled can match; the loser gets 409 instead
+    // of silently overwriting a decision someone already made.
+    const updated = await AttendanceDay.findOneAndUpdate(
+      { _id: day._id, orgId, otMinutes: { $gt: 0 }, $or: OT_UNSETTLED_OR },
       {
         $set: {
           otDecision: {
@@ -446,10 +454,11 @@ router.post('/ot/:id', requireAuth, async (req, res) => {
           },
         },
       },
-    )
+      { new: true },
+    ).lean() as any
+    if (!updated) { res.status(409).json({ error: 'not_decidable' }); return }
 
-    const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
-    void notifyOtEvent(orgId, fresh, state === 'approved' ? 'approved' : state === 'rejected' ? 'rejected' : 'sent_back')
+    void notifyOtEvent(orgId, updated, state === 'approved' ? 'approved' : state === 'rejected' ? 'rejected' : 'sent_back')
     res.json({ ok: true, otStatus: state })
   } catch (err) {
     console.error('[payroll] ot decision failed', err)

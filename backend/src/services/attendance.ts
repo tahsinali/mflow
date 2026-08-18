@@ -2,7 +2,7 @@ import AttendancePunch from '../models/AttendancePunch'
 import AttendanceDay from '../models/AttendanceDay'
 import Organization from '../models/Organization'
 import { wageForWorkerMonth } from './wages'
-import { otState, submitOt, syncPendingOtMinutes, withdrawUnsettledOt } from './otApproval'
+import { otState, submitOt, syncPendingOtMinutes, withdrawUnsettledOt, reopenApprovedIfReduced } from './otApproval'
 
 // Geo-fenced attendance: the geometry, the local-time arithmetic, and the derivation of a day
 // from its raw punches. Everything here is server-side on purpose — see AttendancePunch for why
@@ -321,12 +321,23 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   // Hand-marked overtime is left entirely alone here — the OT route owns its submission and its
   // state, and re-running a recompute must not resubmit or re-mail it.
   if (!humanOt) {
+    // A correction that drops the derived minutes below what was already APPROVED: an approved
+    // decision otherwise survives every recompute (it's a human's, and settled), but a recompute
+    // that keeps rewriting `otMinutes` underneath it would let the month go on paying for overtime
+    // the punches no longer show, with nothing blocking close and nothing flagging it. Reopens for
+    // re-approval rather than clamping silently — see reopenApprovedIfReduced. Checked BEFORE the
+    // pending/sent_back branches below since this is the one case where the day starts `approved`,
+    // not unsettled.
+    if (otState(existing) === 'approved') {
+      await reopenApprovedIfReduced(orgId, userId, date, otMinutes, actorUid)
+    }
     if (otMinutes > 0) {
       // Settled = the day has a closing punch-out. A still-open session contributes no worked
       // minutes, so in practice otMinutes > 0 already implies one, but the check is explicit
       // because "the closing punch-out" is the trigger the design names.
       if (lastOutAt) await submitOt(orgId, userId, date, otMinutes, { uid: actorUid, name: '' }, 'auto')
-      // Already in the queue: keep the proposed amount honest as later punches land, silently.
+      // Already in the queue (including a day this same call just reopened above): keep the
+      // proposed amount honest as later punches land, silently.
       await syncPendingOtMinutes(orgId, userId, date, otMinutes)
     } else if (otState(existing) === 'pending' || otState(existing) === 'sent_back') {
       // The overtime went away (a correction, a punch withdrawn). An unsettled submission for

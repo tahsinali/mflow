@@ -147,3 +147,73 @@ export async function withdrawUnsettledOt(orgId: string, userId: string, date: s
     { $unset: { otDecision: '' } },
   )
 }
+
+/**
+ * Reopen an APPROVED day whose punches have since corrected DOWN below what was approved —
+ * including all the way to zero, which is the reviewer's own example: approve 180 min, a later punch
+ * correction drops derived overtime to 0, and the month would otherwise go on paying for hours the
+ * punches no longer show.
+ *
+ * `withdrawUnsettledOt` only ever touches `pending`/`sent_back` — an approved decision survives a
+ * recompute by design, because a settled figure is a human's and a routine recompute must not
+ * silently change it. That is right for every case except this one: `recomputeDay` keeps rewriting
+ * `otMinutes` for `otSource: 'auto'` days, so nothing else stops an approved figure from outliving
+ * the hours it was approved against.
+ *
+ * Two outcomes depending on where the correction landed:
+ *   - otMinutes > 0 — REOPENS to `pending` with the new, lower figure. Reopens rather than silently
+ *     clamping: clamping is quieter but changes a paid number after the fact with no one having
+ *     agreed to the new figure; reopening puts it back through the same approval a human already
+ *     exercised once. Mirrors the design's existing bias (§4) — undecided overtime is never silently
+ *     resolved either way.
+ *   - otMinutes === 0 — WITHDRAWS the decision entirely (there is nothing left to approve, and a
+ *     `pending` row pinned at 0 minutes would be invisible to the approval queue — it filters
+ *     `otMinutes > 0` — while contributing nothing to the close-blocker count either, i.e. an inert
+ *     row nobody could ever see or clear). The worker/marker are still told, framed as `rejected`
+ *     (pays nothing) since that is the closest existing outcome semantically.
+ *
+ * Atomic and fires AT MOST ONCE per correction: the filter only matches while the day is still
+ * `approved` with MORE minutes recorded than are now approved. The first write moves the state off
+ * `approved`, so a second recompute at the same or a further-reduced figure lands on the ordinary
+ * pending path (`syncPendingOtMinutes`/`withdrawUnsettledOt`, both called right after this by the
+ * caller) instead of re-matching this filter and re-mailing the approvers for the same correction.
+ *
+ * Deliberately not applied to `otSource: 'human'` days — hand-marked minutes are pinned and are never
+ * recomputed in the first place (see recomputeDay), so there is nothing here for them to reopen.
+ */
+export async function reopenApprovedIfReduced(
+  orgId: string, userId: string, date: string, otMinutes: number, actorUid: string,
+): Promise<any | null> {
+  const at = new Date()
+  const filter: Record<string, any> = {
+    orgId, userId, date,
+    'otDecision.state': 'approved',
+    'otDecision.minutes': { $gt: otMinutes },
+  }
+  // No human name on the history entry — like the auto path of submitOt, this is a recompute
+  // reacting to a punch correction, not a person's action.
+  const update: Record<string, any> = otMinutes > 0
+    ? {
+        $set: { 'otDecision.state': 'pending', 'otDecision.minutes': otMinutes },
+        $unset: { 'otDecision.action': '' },
+        $push: {
+          history: {
+            event: 'ot_reopened', by: actorUid, byName: '', at,
+            note: `Punch correction dropped recorded overtime to ${otMinutes} min, below the approved figure — reopened for re-approval.`,
+          },
+        },
+      }
+    : {
+        $unset: { otDecision: '' },
+        $push: {
+          history: {
+            event: 'ot_reopened', by: actorUid, byName: '', at,
+            note: 'Punch correction removed the recorded overtime entirely — the approved figure no longer had any hours behind it and was withdrawn.',
+          },
+        },
+      }
+  const day = await AttendanceDay.findOneAndUpdate(filter, update, { new: true }).lean() as any
+  if (!day) return null
+  void notifyOtEvent(orgId, day, otMinutes > 0 ? 'submitted' : 'rejected')
+  return day
+}

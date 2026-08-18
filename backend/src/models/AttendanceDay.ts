@@ -29,7 +29,7 @@ const HistorySchema = new mongoose.Schema({
   event: {
     type: String,
     enum: ['resolved', 'corrected', 'marked_absent', 'reopened', 'dispositioned', 'disposition_changed',
-           'ot_submitted', 'ot_sent_back', 'ot_approved', 'ot_rejected', 'ot_cleared'],
+           'ot_submitted', 'ot_sent_back', 'ot_approved', 'ot_rejected', 'ot_cleared', 'ot_reopened'],
     required: true,
   },
   by: { type: String },
