@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
-import { fetchSkuProfit, type SkuProfitReport, type SkuProfitRow, type SkuProfitTotals } from './api'
+import { Treemap, Tooltip, ResponsiveContainer } from 'recharts'
+import { fetchSkuProfit, type SkuProfitReport, type SkuProfitRow } from './api'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { skuName } from '../lib/skuName'
 
@@ -20,52 +20,92 @@ const namesOf = (clients: { clientName: string }[]) => {
 // this line is a loss (correctly flags it as a drag), 0% when there's no profit pool to share.
 const contribution = (profit: number, totalProfit: number) => (totalProfit !== 0 ? profit / totalProfit : 0)
 
-const CHART_TOP_N = 10
-const REVENUE_COLOR = '#2563eb'
-const PROFIT_COLOR = '#16a34a'
 const truncateLabel = (s: string) => (s.length > 16 ? `${s.slice(0, 14)}…` : s)
 
-// Bar chart above the table — reads the SAME filtered report the table does (range + client), so it
-// never needs its own fetch. Bars are ranked by profit regardless of the ₹/% toggle, so switching
-// modes rescales the same bars instead of reshuffling them.
-function SkuProfitChart({ skus, totals }: { skus: SkuProfitRow[]; totals: SkuProfitTotals }) {
-  const [mode, setMode] = useStickyState('sku-profit.chartMode', 'rupees')
-  const fmt = mode === 'percent' ? pct : rupees
+// Diverging red↔gray↔green — mirrors the red-600/green-700 already used for negative/positive
+// margin everywhere else on this page, rather than introducing an unrelated hue pair.
+const MARGIN_RED = '#dc2626'
+const MARGIN_NEUTRAL = '#e5e7eb'
+const MARGIN_GREEN = '#16a34a'
+const hexToRgb = (hex: string): [number, number, number] => {
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+const lerpColor = (a: string, b: string, t: number) => {
+  const [ar, ag, ab] = hexToRgb(a), [br, bg, bb] = hexToRgb(b)
+  const round = (v: number) => Math.round(v).toString(16).padStart(2, '0')
+  return `#${round(ar + (br - ar) * t)}${round(ag + (bg - ag) * t)}${round(ab + (bb - ab) * t)}`
+}
+// Text needs to clear contrast against whichever fill it sits on — pick ink or white by luminance.
+const textOn = (hex: string) => {
+  const [r, g, b] = hexToRgb(hex)
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.6 ? '#1f2937' : '#ffffff'
+}
 
-  const ranked = useMemo(() => [...skus].sort((a, b) => b.profit - a.profit), [skus])
-  const top = ranked.slice(0, CHART_TOP_N)
-  const overflow = ranked.length - top.length
-  const data = top.map(r => ({
-    name: skuName(r),
-    revenue: mode === 'percent' ? contribution(r.revenue, totals.revenue) : r.revenue,
-    profit: mode === 'percent' ? contribution(r.profit, totals.profit) : r.profit,
-  }))
+function TreemapCell(props: any) {
+  const { x, y, width, height, name, marginPct, colorForMargin } = props
+  if (width == null || height == null) return null   // recharts renders a rootless probe pass first
+  const fill = colorForMargin(marginPct)
+  const showLabel = width > 54 && height > 26
+  const showMargin = showLabel && height > 40
+  const ink = textOn(fill)
+  return (
+    <g>
+      <rect x={x} y={y} width={width} height={height} fill={fill} stroke="#fff" strokeWidth={2} />
+      {showLabel && <text x={x + 6} y={y + 14} fontSize={10} fill={ink}>{truncateLabel(name)}</text>}
+      {showMargin && <text x={x + 6} y={y + 28} fontSize={10} fontWeight={600} fill={ink}>{pct(marginPct)}</text>}
+    </g>
+  )
+}
+
+function TreemapTooltip({ active, payload }: any) {
+  if (!active || !payload?.length) return null
+  const d = payload[0].payload
+  return (
+    <div className="bg-white border border-gray-200 rounded-lg shadow-sm px-2.5 py-1.5 text-xs max-w-xs">
+      <p className="font-medium text-gray-800 truncate">{d.name}</p>
+      <p className="text-gray-500">{rupees(d.revenue)} revenue · {rupees(d.profit)} profit · {pct(d.marginPct)} margin</p>
+      <p className="text-gray-400">{d.units.toLocaleString('en-IN')} units — {namesOf(d.clients)}</p>
+    </div>
+  )
+}
+
+// Treemap above the table — reads the SAME filtered report the table does (range + client), so it
+// never needs its own fetch. Box AREA = revenue (always ≥0, so it sizes cleanly); box COLOR = margin
+// on a diverging scale, so the long tail of small SKUs still shows up (just as small boxes) instead
+// of being cut off the way a top-N bar chart would.
+function SkuProfitChart({ skus }: { skus: SkuProfitRow[] }) {
+  const data = useMemo(() => skus.map(r => ({
+    name: skuName(r), size: r.revenue, revenue: r.revenue, profit: r.profit, marginPct: r.marginPct,
+    units: r.units, clients: r.clients,
+  })), [skus])
+
+  const [domainMin, domainMax] = useMemo(() => {
+    const margins = skus.map(r => r.marginPct)
+    return [Math.min(0, ...margins), Math.max(0, ...margins)]
+  }, [skus])
+  const colorForMargin = (v: number) => (v >= 0
+    ? lerpColor(MARGIN_NEUTRAL, MARGIN_GREEN, domainMax > 0 ? Math.min(1, v / domainMax) : 0)
+    : lerpColor(MARGIN_NEUTRAL, MARGIN_RED, domainMin < 0 ? Math.min(1, v / domainMin) : 0))
+
   if (skus.length === 0) return null
 
   return (
     <div className="border border-gray-200 rounded-lg p-3 mb-3 bg-white">
       <div className="flex items-center justify-between mb-2">
-        <p className="text-xs font-medium text-gray-500">Revenue &amp; profit by SKU</p>
-        <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
-          <button onClick={() => setMode('rupees')} className={`px-2 py-1 ${mode === 'rupees' ? 'bg-gray-800 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>₹</button>
-          <button onClick={() => setMode('percent')} className={`px-2 py-1 ${mode === 'percent' ? 'bg-gray-800 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>%</button>
+        <p className="text-xs font-medium text-gray-500">Revenue &amp; margin by SKU — box size = revenue, color = margin</p>
+        <div className="flex items-center gap-1.5 text-[10px] text-gray-400">
+          <span>{pct(domainMin)}</span>
+          <span className="w-16 h-2 rounded-sm" style={{ background: `linear-gradient(90deg, ${MARGIN_RED}, ${MARGIN_NEUTRAL}, ${MARGIN_GREEN})` }} />
+          <span>{pct(domainMax)}</span>
         </div>
       </div>
-      <ResponsiveContainer width="100%" height={300}>
-        <BarChart data={data} margin={{ top: 0, right: 8, bottom: 32, left: 0 }} barGap={2} barCategoryGap="24%">
-          <CartesianGrid strokeDasharray="3 3" stroke="#eee" vertical={false} />
-          <XAxis dataKey="name" tickFormatter={truncateLabel} tick={{ fontSize: 10, fill: '#6b7280' }} tickLine={false}
-            axisLine={{ stroke: '#e5e7eb' }} angle={-35} textAnchor="end" interval={0} height={56} />
-          <YAxis tickFormatter={fmt} tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={false} width={56} />
-          <Tooltip formatter={(v) => fmt(Number(v))} labelStyle={{ fontSize: 11 }} contentStyle={{ fontSize: 11 }} />
-          <Legend wrapperStyle={{ fontSize: 11, color: '#6b7280' }} />
-          <Bar dataKey="revenue" name="Revenue" fill={REVENUE_COLOR} radius={[4, 4, 0, 0]} barSize={16} />
-          <Bar dataKey="profit" name="Profit" fill={PROFIT_COLOR} radius={[4, 4, 0, 0]} barSize={16} />
-        </BarChart>
+      <ResponsiveContainer width="100%" height={360}>
+        <Treemap data={data} dataKey="size" aspectRatio={4 / 3} isAnimationActive={false}
+          content={<TreemapCell colorForMargin={colorForMargin} />}>
+          <Tooltip content={<TreemapTooltip />} />
+        </Treemap>
       </ResponsiveContainer>
-      {overflow > 0 && (
-        <p className="text-[10px] text-gray-400 mt-1">Showing top {CHART_TOP_N} of {ranked.length} SKUs by profit — full breakdown in the table below.</p>
-      )}
     </div>
   )
 }
@@ -159,7 +199,7 @@ export default function SkuProfitPage() {
         </p>
       )}
 
-      {report && <SkuProfitChart skus={report.skus} totals={report.totals} />}
+      {report && <SkuProfitChart skus={report.skus} />}
 
       {report && (
         <div className="border border-gray-200 rounded-lg overflow-hidden">
