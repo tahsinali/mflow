@@ -92,6 +92,7 @@ describe('computeSkuProfitReport', () => {
     // Ragi Atta: 100u@₹60 (G1) + 20u@₹45 (G2) = 120 units. Raw cost/kg = 40 * (1 + (1-0.9)) = 44. Packing ₹5/unit.
     const ragiRow = report.skus.find(r => r.clientSku === 'RAGI-1KG')!
     expect(ragiRow.units).toBe(120)
+    expect(ragiRow.packSizeGrams).toBe(1000)
     expect(ragiRow.revenue).toBe(100 * 60 + 20 * 45)
     expect(ragiRow.rawCost).toBeCloseTo(120 * 44, 5)
     expect(ragiRow.packingCost).toBe(120 * 5)

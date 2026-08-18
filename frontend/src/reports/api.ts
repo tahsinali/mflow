@@ -81,7 +81,7 @@ export interface SkuProfitClientRow {
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
 }
 export interface SkuProfitRow {
-  clientSku: string; productLabel: string
+  clientSku: string; productLabel: string; packSizeGrams: number
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
   clients: SkuProfitClientRow[]
 }
