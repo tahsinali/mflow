@@ -3,7 +3,7 @@ import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import WorkerWage from '../models/WorkerWage'
 import User from '../models/User'
 import { wageForMonth, sumWagePool } from '../services/wages'
-import { employedOn, employedInRange, orgToday } from '../services/attendanceCalendar'
+import { employedOn, orgToday } from '../services/attendanceCalendar'
 
 // The worker wage register — a pure RATE BOOK (design doc §2). Money-gated (plant_manager /
 // accountant) because it is pure ₹ — this is the base every payout is computed from, so who can
@@ -64,8 +64,9 @@ router.get('/', requireAuth, async (req, res) => {
     ])
     const byKey = new Map(docs.map(d => [`${d.userId}|${d.effectiveMonth}`, d]))
     // Labelling/writing the correct rate field on the client needs the worker's CURRENT wageType,
-    // not whichever field the resolved row happens to carry (see copy-last-month below for why
-    // those can drift apart).
+    // not whichever field the resolved row happens to carry — a worker's wageType can change after
+    // their latest rate row was written (e.g. flipped monthly→daily on Employees before a new daily
+    // rate is entered), leaving the row's populated field out of step with their current type.
     const wageTypeByUid = new Map(users.map(u => [u.firebaseUid, u.wageType === 'daily' ? 'daily' : 'monthly']))
 
     const wages = [...effective.values()]
@@ -180,69 +181,5 @@ router.post('/', requireAuth, async (req, res) => {
 // now goes through POST / above, which upserts by (userId, effectiveMonth) — correcting the row
 // for the viewed month if one already exists there, or creating one if not. There is also no
 // deactivate/activate: a wage row is never turned off; departure is `User.leftOn`.
-
-// POST /api/reports/wages/copy-last-month?month=YYYY-MM
-// The bulk "same rates as last month" action. For every worker employed in `month` (Phase 1
-// roster) who does NOT yet have a row stamped to `month`, create one carrying forward their latest
-// prior rate. Idempotent (a worker who already has a `month` row — including one this same call
-// created moments ago — is skipped on re-run) and skips a departed worker outright (not employed
-// in `month` ⇒ not in scope).
-router.post('/copy-last-month', requireAuth, async (req, res) => {
-  if (!money(res)) { res.status(403).json({ error: 'forbidden' }); return }
-  try {
-    const orgId = res.locals.orgId as string
-    const month = String(req.query.month || req.body?.month || '')
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { res.status(400).json({ error: 'wages_invalid' }); return }
-
-    const monthStart = `${month}-01`
-    const nextMonth = new Date(Date.parse(`${monthStart}T00:00:00Z`))
-    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1)
-    const monthEnd = new Date(nextMonth.getTime() - 86_400_000).toISOString().slice(0, 10)
-
-    // The roster for THIS month — not gated on already having a wage row, since the entire point is
-    // to find workers without one yet and fill them in.
-    const users = await User.find({ orgId, joinedOn: { $ne: null } })
-      .select('firebaseUid joinedOn leftOn').lean() as any[]
-    const employed = users.filter(u => employedInRange({ joinedOn: dateKey(u.joinedOn), leftOn: dateKey(u.leftOn) }, monthStart, monthEnd))
-    if (!employed.length) { res.json({ copied: 0 }); return }
-
-    // Skip anyone who already has a row STAMPED to this exact month — an inherited effective rate
-    // is exactly the gap this action exists to fill, so "already has a row" means a literal one.
-    const already = new Set(
-      (await WorkerWage.find({ orgId, userId: { $in: employed.map(u => u.firebaseUid) }, effectiveMonth: month })
-        .distinct('userId')).map(String),
-    )
-    const missing = employed.filter(u => !already.has(u.firebaseUid))
-    if (!missing.length) { res.json({ copied: 0 }); return }
-
-    const effective = await wageForMonth(orgId, month)   // latest prior rate per worker, whatever it is
-    let copied = 0
-    for (const u of missing) {
-      const prior = effective.get(u.firebaseUid)
-      if (!prior) continue   // never had a rate at all — nothing to copy; stays a "no wage on file" gap
-
-      // Copy forward whichever field the prior row ACTUALLY carried — not whichever field the
-      // worker's CURRENT wageType would pick. `prior.type` is resolved from the worker's present
-      // wageType (services/wages.ts), so if wageType changed since the prior row was written,
-      // `prior.type` and the row's real populated field can disagree; this action's job is literal
-      // carry-forward ("inheriting the latest prior rate" — design doc §2), not silently
-      // reconciling a wageType change. A resulting mismatch surfaces the same way it already would
-      // have for payroll: via the worker's rate not matching their current type, not via this
-      // action guessing which one the operator meant.
-      const set: Record<string, unknown> = { dailyHours: prior.dailyHours, userName: prior.userName }
-      if (prior.monthlyWage != null) set.monthlyWage = prior.monthlyWage
-      if (prior.dailyRate != null) set.dailyRate = prior.dailyRate
-      if (set.monthlyWage == null && set.dailyRate == null) continue
-
-      await WorkerWage.findOneAndUpdate(
-        { orgId, userId: u.firebaseUid, effectiveMonth: month },
-        { $set: set, $setOnInsert: { orgId, userId: u.firebaseUid, effectiveMonth: month, createdBy: res.locals.uid } },
-        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-      )
-      copied++
-    }
-    res.json({ copied })
-  } catch (err) { console.error('[wages.copyLastMonth]', err); res.status(400).json({ error: 'wages_copy_failed' }) }
-})
 
 export default router

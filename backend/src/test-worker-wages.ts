@@ -11,9 +11,9 @@ let ravi: any
 let sita: any
 const pm = () => as({ roles: ['plant_manager'], orgId })
 
-// The employment pivot (Phase 1/4): the wage pick-list and copy-last-month both resolve the
-// roster off `User.joinedOn`/`leftOn`, not `isActive`. Every worker made here needs a `joinedOn`
-// or they simply don't exist for those routes — exactly the prod footgun the pivot fixes.
+// The employment pivot (Phase 1/4): the wage pick-list resolves the roster off
+// `User.joinedOn`/`leftOn`, not `isActive`. Every worker made here needs a `joinedOn` or they
+// simply don't exist for that route — exactly the prod footgun the pivot fixes.
 const JOINED = new Date('2026-01-01')
 
 beforeEach(async () => {
@@ -234,7 +234,7 @@ test('POST clears the opposite rate field — a daily worker`s row never carries
   expect(doc?.monthlyWage).toBeUndefined()
 })
 
-// ── Phase 4: rate book simplified — no deactivate, no history-rewriting edit, copy-last-month ──
+// ── Phase 4: rate book simplified — no deactivate, no history-rewriting edit ──
 
 test('the deactivate route is gone — PATCH /:id no longer exists', async () => {
   const r = await setWage(ravi.firebaseUid, 18000, '2026-08')
@@ -263,62 +263,7 @@ test('an edit writes an effective-this-month row and never mutates a prior row',
   expect(await sumWagePool(orgId, '2026-07')).toBe(18000)
 })
 
-// ── copy-last-month ─────────────────────────────────────────────────────────────────────────
-
-test('copy-last-month fills in only workers missing a row for the viewed month', async () => {
-  await setWage(ravi.firebaseUid, 18000, '2026-07')           // Ravi: nothing for August yet
-  await setWage(sita.firebaseUid, 16000, '2026-08')            // Sita: already has an August row
-
-  const res = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
-  expect(res.status).toBe(200)
-  expect(res.body.copied).toBe(1)                              // only Ravi was missing
-
-  const list = await pm().get('/api/reports/wages?month=2026-08')
-  const raviRow = list.body.wages.find((w: any) => w.userId === ravi.firebaseUid)
-  expect(raviRow.monthlyWage).toBe(18000)
-  expect(raviRow.inherited).toBe(false)                        // a real August row now exists
-  expect(raviRow.effectiveMonth).toBe('2026-08')
-  const sitaRow = list.body.wages.find((w: any) => w.userId === sita.firebaseUid)
-  expect(sitaRow.monthlyWage).toBe(16000)                      // Sita's own row is untouched
-})
-
-test('copy-last-month is idempotent on a second run', async () => {
-  await setWage(ravi.firebaseUid, 18000, '2026-07')
-  const first = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
-  expect(first.body.copied).toBe(1)
-  const second = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
-  expect(second.body.copied).toBe(0)                           // already has an August row now
-  const list = await pm().get('/api/reports/wages?month=2026-08')
-  expect(list.body.wages).toHaveLength(1)                      // not duplicated
-})
-
-test('copy-last-month skips a departed worker', async () => {
-  await setWage(ravi.firebaseUid, 18000, '2026-06')
-  await mongoose.connection.collection('users').updateOne(
-    { firebaseUid: ravi.firebaseUid }, { $set: { leftOn: new Date('2026-07-15') } },
-  )
-  const res = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
-  expect(res.body.copied).toBe(0)
-  const augustRow = await mongoose.connection.collection('workerwages')
-    .findOne({ orgId, userId: ravi.firebaseUid, effectiveMonth: '2026-08' })
-  expect(augustRow).toBeNull()                                 // nothing stamped for August
-})
-
-test('copy-last-month copies forward whatever field the prior row actually had, even if wageType has since changed', async () => {
-  const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily', joinedOn: JOINED })
-  await setDailyWage(dev.firebaseUid, 500, '2026-07')
-  // Flipped to monthly on the Employees page since — the July row is still a dailyRate row.
-  await mongoose.connection.collection('users').updateOne({ firebaseUid: dev.firebaseUid }, { $set: { wageType: 'monthly' } })
-
-  const res = await pm().post('/api/reports/wages/copy-last-month?month=2026-08')
-  expect(res.body.copied).toBe(1)                              // ravi/sita have no prior rate to copy
-
-  const doc = await mongoose.connection.collection('workerwages')
-    .findOne({ orgId, userId: dev.firebaseUid, effectiveMonth: '2026-08' })
-  expect(doc?.dailyRate).toBe(500)                              // literal carry-forward, not reconciled
-  expect(doc?.monthlyWage).toBeUndefined()
-})
-
-test('copy-last-month is money-gated', async () => {
-  expectDenied(await as({ roles: ['packer'], orgId }).post('/api/reports/wages/copy-last-month?month=2026-08'))
-})
+// copy-last-month was retired: rate rows are already effective-dated and resolve forward on their
+// own (wageForMonth's "latest row at or before this month" rule), so an unchanged rate never needed
+// re-copying month to month — the bulk action only ever existed to make the old Wages page's
+// per-month view look freshly populated, a UI artifact of a page that no longer exists.

@@ -76,7 +76,6 @@ import AllTodosPage from './todos/AllTodosPage'
 import ProfitLossPage from './reports/ProfitLossPage'
 import SkuProfitPage from './reports/SkuProfitPage'
 import CashFlowStatementPage from './reports/CashFlowStatementPage'
-import WagesPage from './reports/WagesPage'
 import PunchPage from './attendance/PunchPage'
 import AttendanceReviewPage from './attendance/AttendanceReviewPage'
 import AttendanceQueuePage from './attendance/AttendanceQueuePage'
@@ -207,7 +206,8 @@ export default function App() {
             <Route path="/reports/mis" element={<ProfitLossPage />} />
             <Route path="/reports/sku-profit" element={<SkuProfitPage />} />
             <Route path="/reports/cash-flow" element={<CashFlowStatementPage />} />
-            <Route path="/reports/wages" element={<WagesPage />} />
+            {/* Wages page retired — rate-editing folded into Employees. Redirect any bookmarked link. */}
+            <Route path="/reports/wages" element={<Navigate to="/hr/employees" replace />} />
             <Route path="/hr/employees" element={<EmployeesPage />} />
             <Route path="/plan" element={<MillingPlanPage />} />
             <Route path="/production/run" element={<ProductionRun />} />

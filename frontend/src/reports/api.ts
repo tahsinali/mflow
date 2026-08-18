@@ -69,11 +69,11 @@ export const fetchWages = (month: string) => apiGet<{ wages: WageRow[]; pool: nu
 export const fetchWageWorkers = () => apiGet<{ workers: WageWorker[] }>('/reports/wages/workers')
 // `rate` carries exactly the field the worker's wageType calls for — the route rejects the wrong
 // one. Upserts by (userId, effectiveMonth): this is ALSO how an edit is saved, inherited row or
-// not — there is no separate "correct an existing row" call anymore (PATCH /:id is gone).
+// not — there is no separate "correct an existing row" call anymore (PATCH /:id is gone). Called
+// from the Employees page — the standalone Wages page was retired once the employee master could
+// hold the rate itself, so there's no reason to make a plant manager visit two pages for one answer.
 export const addWage = (userId: string, rate: { monthlyWage?: number; dailyRate?: number }, effectiveMonth: string, dailyHours: number) =>
   apiPost('/reports/wages', { userId, ...rate, effectiveMonth, dailyHours })
-export const copyLastMonth = (month: string) =>
-  apiPost<{ copied: number }>(`/reports/wages/copy-last-month?month=${month}`, {})
 
 // ── SKU Profit Opportunity (demand-based, per-SKU ranked) ────────────────────
 export interface SkuProfitClientRow {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchEmployees, fetchEmployeeProfile, updateEmployeeProfile, updateEmployment, type EmployeeRow, type WageType } from './api'
-import { fetchWages, type WageRow } from '../reports/api'
+import { fetchWages, addWage, type WageRow } from '../reports/api'
 
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const thisMonth = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
@@ -11,16 +11,30 @@ type Draft = {
   accountNumber: string; ifsc: string; holderName: string
   joinedOn: string; leftOn: string
   daily: boolean
+  // Rate book, folded in from the retired Wages page (design doc §2 predates the employee master;
+  // now that both live here, there's no reason to make a plant manager visit a second page to set
+  // what someone earns). `effectiveMonth` defaults to the current month but can be pushed forward —
+  // "starting next month, Ravi earns ₹X" — never backward: rewriting an ALREADY-ELAPSED month's rate
+  // is exactly the history-rewrite footgun the rate book was redesigned to prevent, and future-dating
+  // doesn't need to reopen that.
+  rate: string; dailyHours: string; effectiveMonth: string
 }
-const emptyDraft: Draft = { phone: '', address: '', accountNumber: '', ifsc: '', holderName: '', joinedOn: '', leftOn: '', daily: false }
+const emptyDraft: Draft = {
+  phone: '', address: '', accountNumber: '', ifsc: '', holderName: '', joinedOn: '', leftOn: '', daily: false,
+  rate: '', dailyHours: '8', effectiveMonth: thisMonth(),
+}
 
 // The employee master — plant-manager gated (design doc §1: it carries bank details and pay-driving
 // fields, stricter than the general money gate). Users & Roles keeps access (email, roles, login
-// code, PIN); this page owns the person: contact, bank, employment window, and pay type. Current
-// rate is a read-only mirror of Worker Wages — edited there, not here.
+// code, PIN). This page owns everything about the person AS an employee: contact, bank, employment
+// window, pay type, AND the rate itself — the standalone Wages page was retired once this page could
+// hold the whole record; a plant manager should not need two pages to answer "what does this person
+// earn." Rate-editing here is deliberately NOT open to `accountant` (unlike the old Wages page),
+// matching this page's existing stricter gate.
 export default function EmployeesPage() {
   const [rows, setRows] = useState<EmployeeRow[]>([])
   const [rates, setRates] = useState<Map<string, WageRow>>(new Map())
+  const [pool, setPool] = useState(0)
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -39,6 +53,7 @@ export default function EmployeesPage() {
       const [employees, wageRes] = await Promise.all([fetchEmployees(), fetchWages(thisMonth())])
       setRows(employees)
       setRates(new Map(wageRes.wages.map(w => [w.userId, w])))
+      setPool(wageRes.pool)
     } catch (e: unknown) {
       setErr(e instanceof Error && /403|forbidden/i.test(e.message)
         ? 'Employees is visible to the plant manager only.' : 'Failed to load.')
@@ -48,15 +63,27 @@ export default function EmployeesPage() {
 
   const startEdit = async (row: EmployeeRow) => {
     setEditingId(row.id); setMsg(null); setDraftLoading(true); setDraftLoaded(false)
-    setDraft({ ...emptyDraft, joinedOn: asDateInput(row.joinedOn), leftOn: asDateInput(row.leftOn), daily: row.wageType === 'daily' })
+    const rate = rates.get(row.firebaseUid)
+    const daily = row.wageType === 'daily'
+    setDraft({
+      ...emptyDraft,
+      joinedOn: asDateInput(row.joinedOn), leftOn: asDateInput(row.leftOn), daily,
+      // Prefill from whichever field the worker's CURRENT type actually reads — never the other
+      // field. A worker just flipped to daily still carrying only an old `monthlyWage` row has
+      // no real daily figure to show; showing that stale monthly number in the "daily rate ₹" box
+      // would look like a real answer and isn't one — leave it blank so it has to be typed in.
+      rate: rate ? String(daily ? (rate.dailyRate ?? '') : (rate.monthlyWage ?? '')) : '',
+      dailyHours: String(rate?.dailyHours ?? 8),
+    })
     try {
       const p = await fetchEmployeeProfile(row.id)
-      setDraft({
+      setDraft(d => ({
+        ...d,
         phone: p.phone, address: p.address,
         accountNumber: p.bank.accountNumber, ifsc: p.bank.ifsc, holderName: p.bank.holderName,
         joinedOn: asDateInput(p.joinedOn), leftOn: asDateInput(p.leftOn),
         daily: p.wageType === 'daily',
-      })
+      }))
       setDraftLoaded(true)
     } catch {
       // draftLoaded stays false — the form below renders a retry state instead of editable fields,
@@ -73,7 +100,7 @@ export default function EmployeesPage() {
       const wageType: WageType = draft.daily ? 'daily' : 'monthly'
       const nextJoined = draft.joinedOn || null
       const nextLeft = draft.leftOn || null
-      await Promise.all([
+      const writes: Promise<unknown>[] = [
         updateEmployeeProfile(row.id, {
           phone: draft.phone.trim() || null,
           address: draft.address.trim() || null,
@@ -81,21 +108,56 @@ export default function EmployeesPage() {
           bank: { accountNumber: draft.accountNumber.trim(), ifsc: draft.ifsc.trim(), holderName: draft.holderName.trim() },
         }),
         updateEmployment(row.id, { joinedOn: nextJoined, leftOn: nextLeft }),
-      ])
+      ]
+      // Only touch the rate book if a rate was actually entered — leaving it blank saves everything
+      // else (contact, bank, employment, pay type) without forcing a rate to be typed in right now.
+      const rateNum = draft.rate.trim() === '' ? null : Number(draft.rate)
+      if (rateNum != null) {
+        if (!Number.isFinite(rateNum) || rateNum < 0) throw new Error('invalid_rate')
+        const hours = Number(draft.dailyHours) || 8
+        writes.push(addWage(
+          row.firebaseUid,
+          draft.daily ? { dailyRate: rateNum } : { monthlyWage: rateNum },
+          draft.effectiveMonth || thisMonth(),
+          hours,
+        ))
+      }
+      await Promise.all(writes)
       setMsg({ ok: true, text: `Saved ${row.displayName}` })
       setEditingId(null); setDraft(emptyDraft)
       await load()
     } catch {
-      setMsg({ ok: false, text: `Could not save ${row.displayName} — check the employment dates aren't inverted, and try again.` })
+      setMsg({ ok: false, text: `Could not save ${row.displayName} — check the employment dates aren't inverted, the rate is a valid number, and try again.` })
     } finally { setBusy(null) }
   }
 
   if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
   if (err) return <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto"><h1 className="font-semibold text-gray-900">Employees</h1><p className="mt-3 text-sm text-red-600">{err}</p></div>
 
+  // "No rate on file" = genuinely never had one, employed or not — a real gap, not a monthly
+  // re-confirmation nag. `rates` already resolves each worker's LATEST effective row regardless of
+  // month, so this list is stable across the whole month, not something that needs refreshing.
+  const noRate = rows.filter(r => r.joinedOn && !r.leftOn && !rates.has(r.firebaseUid))
+
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
       <h1 className="font-semibold text-gray-900">Employees</h1>
+
+      <div className="bg-white rounded-lg p-4 shadow-sm">
+        <p className="text-[11px] text-gray-400 leading-tight">Active labour pool for {thisMonth()}</p>
+        <p className="text-lg font-semibold tabular-nums text-gray-900">{rupees(pool)}</p>
+      </div>
+
+      {noRate.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+          <p className="text-xs font-medium text-amber-900">
+            {noRate.length} employee{noRate.length > 1 ? 's have' : ' has'} no rate on file
+          </p>
+          <p className="text-[11px] text-amber-800 mt-0.5">
+            {noRate.map(m => m.displayName).join(', ')} — they cannot be paid until a rate is set.
+          </p>
+        </div>
+      )}
 
       {msg && (
         <div className={`sticky top-2 z-10 rounded-lg p-2 text-sm shadow ${msg.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
@@ -106,13 +168,14 @@ export default function EmployeesPage() {
       <div className="bg-white rounded-lg shadow-sm overflow-hidden">
         <div className="px-4 py-3 border-b border-gray-100">
           <p className="text-sm font-medium text-gray-700">Roster</p>
-          <p className="text-[11px] text-gray-400 mt-0.5">Contact, bank, employment window, and pay type. Rates are edited on Worker Wages.</p>
+          <p className="text-[11px] text-gray-400 mt-0.5">Contact, bank, employment window, pay type, and rate — all in one place.</p>
         </div>
         <div className="divide-y divide-gray-100">
           {rows.length === 0 && <p className="px-4 py-6 text-sm text-gray-400 text-center">No users yet.</p>}
           {rows.map(row => {
             const rate = rates.get(row.firebaseUid)
             const isEditing = editingId === row.id
+            const daily = row.wageType === 'daily'
             return (
               <div key={row.id} className="px-4 py-3">
                 <div className="flex items-start justify-between gap-3">
@@ -120,8 +183,8 @@ export default function EmployeesPage() {
                     <p className={`text-sm truncate ${row.isActive ? 'text-gray-800' : 'text-gray-400 line-through'}`}>{row.displayName}</p>
                     <div className="mt-0.5 flex flex-wrap gap-1 items-center">
                       {row.roles.map(r => <span key={r} className="text-[10px] rounded-full px-2 py-0.5 bg-gray-100 text-gray-600">{r}</span>)}
-                      <span className={`text-[10px] rounded-full px-2 py-0.5 ${row.wageType === 'daily' ? 'bg-teal-50 text-teal-700' : 'bg-gray-100 text-gray-600'}`}>
-                        {row.wageType === 'daily' ? 'Daily wage' : 'Monthly'}
+                      <span className={`text-[10px] rounded-full px-2 py-0.5 ${daily ? 'bg-teal-50 text-teal-700' : 'bg-gray-100 text-gray-600'}`}>
+                        {daily ? 'Daily wage' : 'Monthly'}
                       </span>
                     </div>
                     <p className="mt-1 text-[11px] text-gray-400">
@@ -133,15 +196,14 @@ export default function EmployeesPage() {
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="text-xs font-medium tabular-nums text-gray-800">
-                      {row.wageType === 'daily' ? (
-                        // WorkerWage has no dailyRate field yet (Phase 3) — whatever `monthlyWage` a
-                        // stale/leftover row carries is not a real daily figure. Showing it with a
-                        // "/mo" suffix would be actively wrong, not just outdated, so show neither.
-                        <span className="text-gray-400 font-normal italic">rate not tracked yet</span>
-                      ) : rate ? (
-                        `${rupees(rate.monthlyWage ?? 0)}/mo`
+                      {daily ? (
+                        rate?.dailyRate != null
+                          ? `${rupees(rate.dailyRate)}/day`
+                          : <span className="text-gray-400 font-normal italic">no rate</span>
                       ) : (
-                        <span className="text-gray-400 font-normal italic">no rate</span>
+                        rate?.monthlyWage != null
+                          ? `${rupees(rate.monthlyWage)}/mo`
+                          : <span className="text-gray-400 font-normal italic">no rate</span>
                       )}
                     </p>
                     {!isEditing && (
@@ -212,6 +274,26 @@ export default function EmployeesPage() {
                           <input type="checkbox" checked={draft.daily} onChange={e => setDraft({ ...draft, daily: e.target.checked })} />
                           Daily wage (unchecked = monthly)
                         </label>
+
+                        {/* The rate book, folded in from the old Wages page. Blank = don't touch the
+                            rate book this save; a number here always upserts a row for `effectiveMonth`
+                            (never rewrites an older, already-elapsed month). */}
+                        <div className="grid grid-cols-3 gap-2 items-end rounded-lg bg-gray-50 p-2">
+                          <label className="text-[11px] text-gray-500">{draft.daily ? 'Daily rate ₹' : 'Monthly wage ₹'}
+                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" min="0"
+                              placeholder="0" value={draft.rate} onChange={e => setDraft({ ...draft, rate: e.target.value })} />
+                          </label>
+                          <label className="text-[11px] text-gray-500" title="Standard shift length — the basis for the overtime hourly rate">
+                            Daily hours
+                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" step="0.5" min="1" max="24"
+                              value={draft.dailyHours} onChange={e => setDraft({ ...draft, dailyHours: e.target.value })} />
+                          </label>
+                          <label className="text-[11px] text-gray-500" title="Applies from this month onward — never rewrites a month that's already elapsed">
+                            Effective from
+                            <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm" type="month" min={thisMonth()}
+                              value={draft.effectiveMonth} onChange={e => setDraft({ ...draft, effectiveMonth: e.target.value })} />
+                          </label>
+                        </div>
 
                         <div className="flex gap-2 pt-1">
                           <button onClick={() => save(row)} disabled={busy === row.id}

@@ -110,8 +110,8 @@ const ATTENDANCE_REVIEW: Role[] = ['attendance_manager']
 // Payroll splits in two (mirrors HOURS_ROLES / canMoney in backend/src/routes/payroll.ts):
 //   HOURS — the month grid. Days and hours, no ₹. The ops manager approves the hours worked.
 //   MONEY — payout, close, advances. Every one shows or produces a wage, so this is the org's
-//           standard money surface, matching Worker Wages above. (Reopen is plant_manager-only
-//           server-side — it destroys a closed month — but has no nav entry of its own.)
+//           standard money surface. (Reopen is plant_manager-only server-side — it destroys a
+//           closed month — but has no nav entry of its own.)
 const PAYROLL_HOURS: Role[] = ['attendance_manager']
 const PAYROLL_MONEY: Role[] = ['plant_manager', 'accountant']
 // The people whose pay this app computes: they punch, their hours are confirmed, they get paid.
@@ -203,12 +203,11 @@ export const NAV: NavSectionDef[] = [
       { label: 'Overtime', path: '/payroll/overtime', icon: Timer, roles: ATTENDANCE_REVIEW },
       { label: 'Payout', path: '/payroll/payout', icon: Wallet, roles: PAYROLL_MONEY },
       { label: 'Worker Advances', path: '/payroll/advances', icon: HandCoins, roles: PAYROLL_MONEY },
-      // Where management fixes or adjusts a wage — an HR action that happens to carry a number,
-      // which is why it sits here rather than with the books.
-      { label: 'Worker Wages', path: '/reports/wages', icon: Wallet, roles: PAYROLL_MONEY },
-      // The employee master — phone/address/bank + employment window + pay type. Stricter than the
-      // general money gate (PAYROLL_MONEY): it carries bank details, so it is plant_manager only,
-      // NOT accountant. See docs/superpowers/specs/2026-08-12-attendance-wages-employees-design.md §1.
+      // The employee master — phone/address/bank + employment window + pay type + RATE. Absorbed
+      // the standalone Wages page (retired — it predated this page and had nothing left to do once
+      // this page could hold the rate itself). Stricter than the general money gate (PAYROLL_MONEY):
+      // it carries bank details AND rate-editing, so it is plant_manager only, NOT accountant.
+      // See docs/superpowers/specs/2026-08-12-attendance-wages-employees-design.md §1.
       { label: 'Employees', path: '/hr/employees', icon: Contact, roles: ['plant_manager'] },
     ],
   },
