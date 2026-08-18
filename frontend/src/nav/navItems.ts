@@ -297,7 +297,7 @@ export const NAV: NavSectionDef[] = [
       { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
-      { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: MGRS },
+      { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: [...MGRS, 'supervisor'] },
     ],
   },
   {

@@ -158,7 +158,7 @@ router.get('/list', requireAuth, async (req, res) => {
 })
 
 // ── makeup children (void a phantom makeup job) ────────────────────────────────────────────────────
-const canManageMakeup = (res: any) => ['plant_manager', 'ops_manager'].some(r => hasRole(res, r))
+const canManageMakeup = (res: any) => ['plant_manager', 'ops_manager', 'supervisor'].some(r => hasRole(res, r))
 
 // List active makeup children with a voidable flag (managers). Declared BEFORE '/:id' so the literal
 // path wins over the param route.
