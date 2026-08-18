@@ -23,6 +23,8 @@ export interface CashFlowStatement {
   flags: CashFlowFlag[]
   // populated by the DB wrapper, not the pure function:
   month?: string; accountsIncluded?: string[]; accountsMissing?: string[]
+  // set only by redactIncome() below — tells the frontend this is the analyst income-redacted view.
+  redacted?: boolean
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
@@ -58,6 +60,28 @@ export function computeCashFlow(inp: CashFlowInputs): CashFlowStatement {
   const flags: CashFlowFlag[] = inp.lines.filter(l => !l.tagged)
     .map(l => ({ categoryLabel: l.categoryLabel || '(untagged)', direction: l.direction, amount: r2(l.amount), reason: 'untagged' as const, description: l.description, counterparty: l.counterparty }))
   return { operating, investing, financing, ocf, capex, fcf, netChange, balanceDelta, discrepancy: r2(netChange - balanceDelta), flags }
+}
+
+// analyst view (2026-08-19, Tahsin's income/expense split): outflows are an expense, keep them —
+// inflows are income, strip them. `net` per section is recomputed with inflow=0 (so it reads as
+// "just the outflow total, negated" rather than a fabricated number); the top-level combined
+// metrics (ocf/fcf/netChange/balanceDelta/discrepancy) all mix inflow and outflow by definition, so
+// there's no honest partial value to show — they're zeroed and the frontend hides them entirely
+// behind `redacted`, not just when they happen to be 0. `capex` is untouched: investing.totalOut is
+// a pure outflow already. Flags for 'in'-direction untagged lines are dropped (they carry an amount).
+export function redactIncome(stmt: CashFlowStatement): CashFlowStatement {
+  const stripSection = (s: CashSection): CashSection => ({
+    inflows: [], outflows: s.outflows, totalIn: 0, totalOut: s.totalOut, net: -s.totalOut,
+  })
+  return {
+    ...stmt,
+    operating: stripSection(stmt.operating),
+    investing: stripSection(stmt.investing),
+    financing: stripSection(stmt.financing),
+    ocf: 0, fcf: 0, netChange: 0, balanceDelta: 0, discrepancy: 0,
+    flags: stmt.flags.filter(f => f.direction === 'out'),
+    redacted: true,
+  }
 }
 
 // ── DB wrapper ───────────────────────────────────────────────────────────────

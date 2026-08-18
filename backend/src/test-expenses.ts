@@ -149,6 +149,25 @@ test('only plant_manager can verify / send-back / reject or see the full queue',
   expect((await pm().get('/api/expenses')).body.expenses).toHaveLength(1)
 })
 
+// analyst (2026-08-19): reads the full queue like a money role, but can never act on it — an
+// expense is money OUT, an expense analyst's income/expense split shows read-only.
+test('analyst reads the full queue and any single expense, but cannot verify/send-back/reject/mark-paid/log', async () => {
+  const analyst = () => as({ uid: 'ana', roles: ['analyst'], orgId, displayName: 'Ana' })
+  const id = await draft()
+  await alice().post(`/api/expenses/${id}/submit`)
+
+  const list = await analyst().get('/api/expenses')
+  expect(list.status).toBe(200)
+  expect(list.body.expenses).toHaveLength(1)
+  expect((await analyst().get(`/api/expenses/${id}`)).status).toBe(200)
+
+  expectDenied(await analyst().post('/api/expenses').send({ lines: [line()] }))
+  expectDenied(await analyst().post(`/api/expenses/${id}/verify`))
+  expectDenied(await analyst().post(`/api/expenses/${id}/send-back`).send({ reason: 'x' }))
+  expectDenied(await analyst().post(`/api/expenses/${id}/reject`).send({ reason: 'x' }))
+  expectDenied(await analyst().post(`/api/expenses/${id}/mark-paid`))
+})
+
 test('owner can withdraw a draft or logged expense; withdraw cancels the cash-out', async () => {
   const id = await draft()
   await alice().post(`/api/expenses/${id}/submit`)

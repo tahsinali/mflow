@@ -1,14 +1,17 @@
 import { Router, Response } from 'express'
-import { requireAuth, hasMoneyAccess } from '../middleware/auth'
+import { requireAuth, hasMoneyAccess, hasRole } from '../middleware/auth'
 import { computePnlReport } from '../services/pnl'
 import { sanitizeOverrides, setOverrides } from '../services/misOverride'
-import { computeCashFlowStatement } from '../services/cashFlowStatement'
+import { computeCashFlowStatement, redactIncome } from '../services/cashFlowStatement'
 import { istMonth } from '../services/recurringExpenses'
 import { computeSkuProfitReport } from '../services/skuProfit'
 import { resolveRange, istDay } from './demand'
 
 const router = Router()
 const money = (res: Response) => hasMoneyAccess(res)
+// Cash Flow Statement only (not MIS/SKU-profit): analyst reads it with income redacted server-side
+// (redactIncome) — 2026-08-19, Tahsin's income/expense split.
+const canCashFlow = (res: Response) => money(res) || hasRole(res, 'analyst')
 const monthOf = (q: unknown): string => (typeof q === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : istMonth(new Date()))
 const monthOrNull = (q: unknown): string | null => (typeof q === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q) ? q : null)
 
@@ -40,10 +43,10 @@ router.put('/pnl/overrides', requireAuth, async (req, res) => {
 
 // ── Cash Flow Statement (direct method, bank-authoritative) ──────────────────
 router.get('/cash-flow', requireAuth, async (req, res) => {
-  if (!money(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canCashFlow(res)) return res.status(403).json({ error: 'forbidden' })
   try {
     const report = await computeCashFlowStatement(res.locals.orgId, monthOf(req.query.month))
-    res.json(report) // month is set on the report by the wrapper
+    res.json(money(res) ? report : redactIncome(report)) // month is set on the report by the wrapper
   } catch (err) { console.error('[reports.cashflow]', err); res.status(400).json({ error: 'cash_flow_failed' }) }
 })
 

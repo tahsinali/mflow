@@ -20,8 +20,12 @@ import { ensureMonthlyDrafts, istMonth } from '../services/recurringExpenses'
 // self-scoped: a logger sees only their own; a plant_manager sees all.
 
 const router = Router()
-// Verify/reject queue + trusted-at-entry = money roles (plant_manager or accountant).
+// Verify/reject/mark-paid ACTIONS + trusted-at-entry = money roles (plant_manager or accountant) only.
 const canVerify = (res: Response) => hasMoneyAccess(res)
+// Read the full queue/register without acting on it: money roles, plus analyst (2026-08-19) — an
+// expense is money OUT, which analyst's income/expense split shows read-only, same idea as
+// Reimbursements/Materials Waste. Never grants verify/reject/mark-paid — those stay canVerify-only.
+const canViewAll = (res: Response) => canVerify(res) || hasRole(res, 'analyst')
 
 // Who may log an expense: supervisors + all manager roles + the books role.
 const LOGGER_ROLES = ['plant_manager', 'ops_manager', 'accountant', 'quality_manager', 'inventory_manager', 'supervisor']
@@ -123,13 +127,13 @@ router.get('/categories', requireAuth, async (_req, res) => {
 
 // ── recurring: "expected this month" drafts + template list (static paths BEFORE /:id) ────────────
 router.get('/expected', requireAuth, async (req, res) => {
-  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canViewAll(res)) return res.status(403).json({ error: 'forbidden' })
   const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : istMonth(new Date())
   const drafts = await ensureMonthlyDrafts(res.locals.orgId, month)
   res.json({ month, expenses: drafts.map(serialize) })
 })
 router.get('/recurring-templates', requireAuth, async (_req, res) => {
-  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canViewAll(res)) return res.status(403).json({ error: 'forbidden' })
   const rows = await RecurringExpense.find({ orgId: res.locals.orgId }).sort({ label: 1 }).lean()
   res.json({ templates: rows.map(serializeTemplate) })
 })
@@ -137,7 +141,7 @@ router.get('/recurring-templates', requireAuth, async (_req, res) => {
 // Money-out this month, grouped by category (recorded expenses only). ?month=YYYY-MM (default: this
 // IST month). Sums each line whose expenseDate falls in the month. The seed for SP2/SP3.
 router.get('/monthly-totals', requireAuth, async (req, res) => {
-  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canViewAll(res)) return res.status(403).json({ error: 'forbidden' })
   const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : istMonth(new Date())
   const start = new Date(`${month}-01T00:00:00.000Z`)
   const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)  // first of next month (UTC)
@@ -166,9 +170,11 @@ router.get('/mine', requireAuth, async (_req, res) => {
   res.json({ expenses: rows.map(serialize) })
 })
 
-// Plant-manager verification queue + history. Optional ?status= & ?logger= filters.
+// Verification queue + history. Optional ?status= & ?logger= filters. Money roles can act on it;
+// analyst can only read it (canViewAll) — the frontend hides action buttons for analyst, and every
+// mutating route below stays canVerify-only regardless.
 router.get('/', requireAuth, async (req, res) => {
-  if (!canVerify(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canViewAll(res)) return res.status(403).json({ error: 'forbidden' })
   const q: Record<string, unknown> = { orgId: res.locals.orgId }
   if (typeof req.query.status === 'string' && req.query.status) q.status = req.query.status
   if (typeof req.query.logger === 'string' && req.query.logger) q.loggedBy = req.query.logger
@@ -180,7 +186,7 @@ router.get('/:id', requireAuth, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
   const exp = await Expense.findOne({ _id: req.params.id, orgId: res.locals.orgId }).lean() as any
   if (!exp) return res.status(404).json({ error: 'not_found' })
-  if (!canVerify(res) && exp.loggedBy !== res.locals.uid) return res.status(403).json({ error: 'forbidden' })
+  if (!canViewAll(res) && exp.loggedBy !== res.locals.uid) return res.status(403).json({ error: 'forbidden' })
   res.json({ expense: serialize(exp) })
 })
 

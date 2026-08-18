@@ -159,15 +159,17 @@ test('plant_manager sees flags AND ₹ impact', async () => {
   expect(res.body.kpis.deadStockValue).toBe(1850 * 44)
 })
 
-test('analyst sees the same flags but ₹ is stripped', async () => {
+// Every ₹ figure on this page is a cost (waste/purchase/on-order value), never revenue, so analyst's
+// income/expense split shows it in full (2026-08-19) — same moneyVisible as plant_manager/accountant.
+test('analyst sees the same flags AND ₹ — every figure here is a cost, not revenue', async () => {
   await connectDB(); await seed()
   const res = await as({ roles: ['analyst'], orgId: ORG }).get('/api/materials-analytics')
   expect(res.status).toBe(200)
-  expect(res.body.moneyVisible).toBe(false)
+  expect(res.body.moneyVisible).toBe(true)
   const grain = res.body.rows.find((r: any) => r.name === 'Foxtail millet')
   expect(grain.flags.some((f: any) => f.type === 'stale')).toBe(true)
-  expect(grain.wasteValue).toBeNull()
-  expect(res.body.kpis.deadStockValue).toBeNull()
+  expect(grain.wasteValue).not.toBeNull()
+  expect(res.body.kpis.deadStockValue).not.toBeNull()
 })
 
 test('category filter narrows the scan to one material family', async () => {

@@ -277,16 +277,25 @@ export const NAV: NavSectionDef[] = [
       { label: 'GRNs', path: '/dispatch/grn', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
-      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant'] },
+      // analyst reads the full register too (2026-08-19) — a claim is money OUT, an expense, which
+      // analyst's income/expense split shows; it never gets claim/approve power, same as accountant.
+      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant', 'analyst'] },
       // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter
-      // owed-later bills. Accountant is the dedicated books role.
-      { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor'] },
+      // owed-later bills. Accountant is the dedicated books role. analyst reads read-only (expense = OK
+      // to show), same reasoning as Reimbursements.
+      { label: 'Expenses', path: '/expenses', icon: Wallet, roles: ['plant_manager', 'accountant', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'analyst'] },
+      // Ledger mixes Receivables (income) and Payables (expense) plus a forward balance projection
+      // that blends both — no clean income/expense split, so analyst does NOT get this one.
       { label: 'Ledger', path: '/accounts', icon: Wallet, roles: ['plant_manager', 'accountant'] },
       { label: 'Bank Statements', path: '/bank-statements', icon: Receipt, roles: ['plant_manager', 'accountant'] },
       { label: 'Inventory Value', path: '/inventory/valuation', icon: Wallet, roles: ['plant_manager'] },
-      { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      // MIS/Profit Opportunity/Cash Flow Statement: analyst sees costs, revenue/profit is redacted
+      // server-side (services/pnl.ts / cashFlowStatement redaction, routes/reports.ts) — see that
+      // redaction for what's actually hidden. Profit Opportunity is skipped: hide the profit ₹ and
+      // there's nothing the page is FOR (it's a profit ranking), so analyst isn't added there.
+      { label: 'MIS', path: '/reports/mis', icon: Wallet, roles: ['plant_manager', 'accountant', 'analyst'] },
       { label: 'Profit Opportunity', path: '/reports/sku-profit', icon: Wallet, roles: ['plant_manager', 'accountant'] },
-      { label: 'Cash Flow Statement', path: '/reports/cash-flow', icon: Wallet, roles: ['plant_manager', 'accountant'] },
+      { label: 'Cash Flow Statement', path: '/reports/cash-flow', icon: Wallet, roles: ['plant_manager', 'accountant', 'analyst'] },
       // Worker Wages, Attendance Month, Overtime, Payout and Worker Advances moved to HR-Ops.
       // Income Statement is gone entirely — the P&L refactor folded it into MIS above.
     ],

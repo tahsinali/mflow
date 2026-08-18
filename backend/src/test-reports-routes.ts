@@ -59,3 +59,29 @@ test('sku-profit defaults to last7 when range is omitted', async () => {
   expect(res.status).toBe(200)
   expect(res.body.range).toBe('last7')
 })
+
+// analyst does NOT get MIS or sku-profit — both are revenue/profit reports with nothing left to
+// show once income is hidden (2026-08-19, see services/roles.ts / navItems.ts for the reasoning).
+test('analyst is denied the MIS and sku-profit — no partial view makes sense for a profit report', async () => {
+  expectDenied(await as({ roles: ['analyst'], orgId }).get('/api/reports/pnl?month=2026-08'), [403])
+  expectDenied(await as({ roles: ['analyst'], orgId }).get('/api/reports/sku-profit'), [403])
+})
+
+// Cash Flow Statement DOES extend to analyst — outflows are an expense, so the redacted view is
+// coherent (unlike MIS/sku-profit above). money() roles get the real, un-redacted statement.
+test('cash-flow: money roles get the real statement, analyst gets it income-redacted, others denied', async () => {
+  expectDenied(await as({ roles: ['packer'], orgId }).get('/api/reports/cash-flow?month=2026-08'), [403])
+
+  const full = await pm().get('/api/reports/cash-flow?month=2026-08')
+  expect(full.status).toBe(200)
+  expect(full.body.redacted).toBeUndefined()
+
+  const redacted = await as({ roles: ['analyst'], orgId }).get('/api/reports/cash-flow?month=2026-08')
+  expect(redacted.status).toBe(200)
+  expect(redacted.body.redacted).toBe(true)
+  expect(redacted.body.operating.inflows).toEqual([])
+  expect(redacted.body.ocf).toBe(0)
+  expect(redacted.body.fcf).toBe(0)
+  expect(redacted.body.netChange).toBe(0)
+  expect(redacted.body.balanceDelta).toBe(0)
+})

@@ -4,10 +4,12 @@ import { computeMaterialsWaste, computeMaterialTrend } from '../services/materia
 
 const router = Router()
 
-// Materials Waste is a management-insight surface: managers + the analyst role may open it. Money
-// figures are gated separately via hasMoneyAccess (plant_manager / accountant) — money-blind viewers
-// get the same flags and quantities, ranked by quantity instead of ₹.
+// Materials Waste is a management-insight surface: managers + the analyst role may open it. Every ₹
+// figure here (waste value, purchase value, on-order value) is a COST — material spend, never
+// revenue — so analyst's income/expense split shows it fully (2026-08-19); moneyVisible now covers
+// analyst too, not just hasMoneyAccess (plant_manager/accountant).
 const VIEW_ROLES = ['plant_manager', 'ops_manager', 'analyst', 'accountant']
+const moneyVisibleFor = (res: Parameters<typeof hasMoneyAccess>[0]) => hasMoneyAccess(res) || hasRole(res, 'analyst')
 
 // GET /materials-analytics?windowDays=30&category=all
 // category: grain | additive | packing | consumable | all (default all)
@@ -18,7 +20,7 @@ router.get('/', requireAuth, async (req, res) => {
     const report = await computeMaterialsWaste(res.locals.orgId, {
       windowDays,
       category: req.query.category as string | undefined,
-      moneyVisible: hasMoneyAccess(res),
+      moneyVisible: moneyVisibleFor(res),
     })
     res.json(report)
   } catch (err) {
