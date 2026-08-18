@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Treemap, Tooltip, ResponsiveContainer } from 'recharts'
+import { Treemap, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend } from 'recharts'
 import { fetchSkuProfit, type SkuProfitReport, type SkuProfitRow } from './api'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { skuName } from '../lib/skuName'
@@ -21,6 +21,8 @@ const namesOf = (clients: { clientName: string }[]) => {
 const contribution = (profit: number, totalProfit: number) => (totalProfit !== 0 ? profit / totalProfit : 0)
 
 const truncateLabel = (s: string) => (s.length > 16 ? `${s.slice(0, 14)}…` : s)
+const REVENUE_COLOR = '#2563eb'
+const PROFIT_COLOR = '#16a34a'
 
 // Diverging red↔gray↔green — mirrors the red-600/green-700 already used for negative/positive
 // margin everywhere else on this page, rather than introducing an unrelated hue pair.
@@ -70,15 +72,24 @@ function TreemapTooltip({ active, payload }: any) {
   )
 }
 
-// Treemap above the table — reads the SAME filtered report the table does (range + client), so it
-// never needs its own fetch. Box AREA = revenue (always ≥0, so it sizes cleanly); box COLOR = margin
-// on a diverging scale, so the long tail of small SKUs still shows up (just as small boxes) instead
-// of being cut off the way a top-N bar chart would.
+type ChartView = 'revenue' | 'profit' | 'bar'
+const VIEW_LABELS: Record<ChartView, string> = { revenue: 'Revenue', profit: 'Profit', bar: 'Bar' }
+const VIEW_CAPTIONS: Record<ChartView, string> = {
+  revenue: 'Revenue by SKU — box size = revenue, color = margin',
+  profit: 'Profit contribution by SKU — box size = |profit|, color = margin (small box ≠ safe: it can mean either tiny revenue or thin margin)',
+  bar: 'Revenue & profit by SKU (₹) — every SKU in this window',
+}
+
+// Chart block above the table — reads the SAME filtered report the table does (range + client), so
+// it never needs its own fetch. Three views, all showing EVERY SKU (no top-N cap):
+//   Revenue treemap — box area = revenue, so it answers "who's biggest in the order book".
+//   Profit treemap  — box area = |profit|, so a high-revenue/thin-margin SKU shrinks down and a
+//                      smaller-revenue/fat-margin one grows — answers "who's actually driving profit".
+//   Bar chart       — precise per-SKU ₹ readout, horizontal so it scales by height, not width.
+// Both treemaps share the same margin-based diverging color scale, so switching views re-sizes the
+// same boxes rather than restyling them.
 function SkuProfitChart({ skus }: { skus: SkuProfitRow[] }) {
-  const data = useMemo(() => skus.map(r => ({
-    name: skuName(r), size: r.revenue, revenue: r.revenue, profit: r.profit, marginPct: r.marginPct,
-    units: r.units, clients: r.clients,
-  })), [skus])
+  const [view, setView] = useStickyState('sku-profit.chartView', 'revenue')
 
   const [domainMin, domainMax] = useMemo(() => {
     const margins = skus.map(r => r.marginPct)
@@ -88,24 +99,60 @@ function SkuProfitChart({ skus }: { skus: SkuProfitRow[] }) {
     ? lerpColor(MARGIN_NEUTRAL, MARGIN_GREEN, domainMax > 0 ? Math.min(1, v / domainMax) : 0)
     : lerpColor(MARGIN_NEUTRAL, MARGIN_RED, domainMin < 0 ? Math.min(1, v / domainMin) : 0))
 
+  const treemapData = useMemo(() => skus.map(r => ({
+    name: skuName(r), size: view === 'profit' ? Math.max(Math.abs(r.profit), 0.01) : r.revenue,
+    revenue: r.revenue, profit: r.profit, marginPct: r.marginPct, units: r.units, clients: r.clients,
+  })), [skus, view])
+
+  const barData = useMemo(() => [...skus].sort((a, b) => b.profit - a.profit)
+    .map(r => ({ name: skuName(r), revenue: r.revenue, profit: r.profit })), [skus])
+  const barHeight = Math.max(200, barData.length * 30 + 40)
+
   if (skus.length === 0) return null
 
   return (
     <div className="border border-gray-200 rounded-lg p-3 mb-3 bg-white">
       <div className="flex items-center justify-between mb-2">
-        <p className="text-xs font-medium text-gray-500">Revenue &amp; margin by SKU — box size = revenue, color = margin</p>
-        <div className="flex items-center gap-1.5 text-[10px] text-gray-400">
-          <span>{pct(domainMin)}</span>
-          <span className="w-16 h-2 rounded-sm" style={{ background: `linear-gradient(90deg, ${MARGIN_RED}, ${MARGIN_NEUTRAL}, ${MARGIN_GREEN})` }} />
-          <span>{pct(domainMax)}</span>
+        <p className="text-xs font-medium text-gray-500">{VIEW_CAPTIONS[view as ChartView]}</p>
+        <div className="flex items-center gap-2">
+          {view !== 'bar' && (
+            <div className="flex items-center gap-1.5 text-[10px] text-gray-400">
+              <span>{pct(domainMin)}</span>
+              <span className="w-16 h-2 rounded-sm" style={{ background: `linear-gradient(90deg, ${MARGIN_RED}, ${MARGIN_NEUTRAL}, ${MARGIN_GREEN})` }} />
+              <span>{pct(domainMax)}</span>
+            </div>
+          )}
+          <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
+            {(['revenue', 'profit', 'bar'] as ChartView[]).map(v => (
+              <button key={v} onClick={() => setView(v)}
+                className={`px-2 py-1 ${view === v ? 'bg-gray-800 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
+                {VIEW_LABELS[v]}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
-      <ResponsiveContainer width="100%" height={360}>
-        <Treemap data={data} dataKey="size" aspectRatio={4 / 3} isAnimationActive={false}
-          content={<TreemapCell colorForMargin={colorForMargin} />}>
-          <Tooltip content={<TreemapTooltip />} />
-        </Treemap>
-      </ResponsiveContainer>
+      {view === 'bar' ? (
+        <ResponsiveContainer width="100%" height={barHeight}>
+          <BarChart data={barData} layout="vertical" margin={{ top: 0, right: 24, bottom: 0, left: 0 }} barGap={2} barCategoryGap="24%">
+            <CartesianGrid strokeDasharray="3 3" stroke="#eee" horizontal={false} />
+            <XAxis type="number" tickFormatter={rupees} tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={{ stroke: '#e5e7eb' }} />
+            <YAxis type="category" dataKey="name" width={168} tick={{ fontSize: 10, fill: '#6b7280' }} tickLine={false} axisLine={false}
+              tickFormatter={truncateLabel} interval={0} />
+            <Tooltip formatter={(v) => rupees(Number(v))} labelStyle={{ fontSize: 11 }} contentStyle={{ fontSize: 11 }} />
+            <Legend wrapperStyle={{ fontSize: 11, color: '#6b7280' }} />
+            <Bar dataKey="revenue" name="Revenue" fill={REVENUE_COLOR} radius={[0, 4, 4, 0]} barSize={14} />
+            <Bar dataKey="profit" name="Profit" fill={PROFIT_COLOR} radius={[0, 4, 4, 0]} barSize={14} />
+          </BarChart>
+        </ResponsiveContainer>
+      ) : (
+        <ResponsiveContainer width="100%" height={360}>
+          <Treemap data={treemapData} dataKey="size" aspectRatio={4 / 3} isAnimationActive={false}
+            content={<TreemapCell colorForMargin={colorForMargin} />}>
+            <Tooltip content={<TreemapTooltip />} />
+          </Treemap>
+        </ResponsiveContainer>
+      )}
     </div>
   )
 }
