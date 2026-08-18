@@ -24,7 +24,7 @@ export interface SkuProfitClientRow {
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
 }
 export interface SkuProfitRow {
-  clientSku: string; productLabel: string
+  clientSku: string; productLabel: string; packSizeGrams: number
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
   clients: SkuProfitClientRow[]
 }
@@ -34,7 +34,7 @@ export interface SkuProfitReport { skus: SkuProfitRow[]; totals: SkuProfitTotals
 
 const margin = (revenue: number, cost: number) => (revenue > 0 ? (revenue - cost) / revenue : 0)
 
-interface Cell { clientGstin: string; clientName: string; clientSku: string; productLabel: string; units: number; revenue: number; rawCost: number; packingCost: number }
+interface Cell { clientGstin: string; clientName: string; clientSku: string; productLabel: string; packSizeGrams: number; units: number; revenue: number; rawCost: number; packingCost: number }
 
 // clientGstin, when given, scopes the whole report (cells + gap/warning flags) to that one client —
 // but the `clients` option list is always built from the UNFILTERED window, so the dropdown never
@@ -99,7 +99,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
         else costWarnByKey.set(key, { channel: gstin, clientName, sku: l.clientSku, units, reason: 'zero_packing' })
       }
 
-      const cell = cells.get(key) ?? { clientGstin: gstin, clientName, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, units: 0, revenue: 0, rawCost: 0, packingCost: 0 }
+      const cell = cells.get(key) ?? { clientGstin: gstin, clientName, clientSku: l.clientSku, productLabel: l.productLabel || l.clientSku, packSizeGrams: l.packSizeGrams || 0, units: 0, revenue: 0, rawCost: 0, packingCost: 0 }
       cell.units += units
       cell.revenue += units * (price as number)
       cell.rawCost += rawResult.cost
@@ -108,10 +108,10 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     }
   }
 
-  const bySku = new Map<string, { clientSku: string; productLabel: string; units: number; revenue: number; rawCost: number; packingCost: number; clients: SkuProfitClientRow[] }>()
+  const bySku = new Map<string, { clientSku: string; productLabel: string; packSizeGrams: number; units: number; revenue: number; rawCost: number; packingCost: number; clients: SkuProfitClientRow[] }>()
   for (const c of cells.values()) {
     const clientProfit = c.revenue - c.rawCost - c.packingCost
-    const row = bySku.get(c.clientSku) ?? { clientSku: c.clientSku, productLabel: c.productLabel, units: 0, revenue: 0, rawCost: 0, packingCost: 0, clients: [] }
+    const row = bySku.get(c.clientSku) ?? { clientSku: c.clientSku, productLabel: c.productLabel, packSizeGrams: c.packSizeGrams, units: 0, revenue: 0, rawCost: 0, packingCost: 0, clients: [] }
     row.units += c.units; row.revenue += c.revenue; row.rawCost += c.rawCost; row.packingCost += c.packingCost
     row.clients.push({ clientGstin: c.clientGstin, clientName: c.clientName, units: c.units, revenue: c.revenue, rawCost: c.rawCost, packingCost: c.packingCost, profit: clientProfit, marginPct: margin(c.revenue, c.rawCost + c.packingCost) })
     bySku.set(c.clientSku, row)

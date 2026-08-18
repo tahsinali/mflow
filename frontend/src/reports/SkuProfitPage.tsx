@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { fetchSkuProfit, type SkuProfitReport } from './api'
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
+import { fetchSkuProfit, type SkuProfitReport, type SkuProfitRow, type SkuProfitTotals } from './api'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
+import { skuName } from '../lib/skuName'
 
 type RangeKey = 'today' | 'last7' | 'last30' | 'mtd' | 'last90' | 'custom'
 const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', last7: 'Last 7 days', last30: 'Last 30 days', mtd: 'Month to date', last90: 'Last 90 days', custom: 'Custom' }
@@ -17,6 +19,56 @@ const namesOf = (clients: { clientName: string }[]) => {
 // Share of TOTAL report profit this row/client represents — negative when the total is positive but
 // this line is a loss (correctly flags it as a drag), 0% when there's no profit pool to share.
 const contribution = (profit: number, totalProfit: number) => (totalProfit !== 0 ? profit / totalProfit : 0)
+
+const CHART_TOP_N = 10
+const REVENUE_COLOR = '#2563eb'
+const PROFIT_COLOR = '#16a34a'
+const truncateLabel = (s: string) => (s.length > 16 ? `${s.slice(0, 14)}…` : s)
+
+// Bar chart above the table — reads the SAME filtered report the table does (range + client), so it
+// never needs its own fetch. Bars are ranked by profit regardless of the ₹/% toggle, so switching
+// modes rescales the same bars instead of reshuffling them.
+function SkuProfitChart({ skus, totals }: { skus: SkuProfitRow[]; totals: SkuProfitTotals }) {
+  const [mode, setMode] = useStickyState('sku-profit.chartMode', 'rupees')
+  const fmt = mode === 'percent' ? pct : rupees
+
+  const ranked = useMemo(() => [...skus].sort((a, b) => b.profit - a.profit), [skus])
+  const top = ranked.slice(0, CHART_TOP_N)
+  const overflow = ranked.length - top.length
+  const data = top.map(r => ({
+    name: skuName(r),
+    revenue: mode === 'percent' ? contribution(r.revenue, totals.revenue) : r.revenue,
+    profit: mode === 'percent' ? contribution(r.profit, totals.profit) : r.profit,
+  }))
+  if (skus.length === 0) return null
+
+  return (
+    <div className="border border-gray-200 rounded-lg p-3 mb-3 bg-white">
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-xs font-medium text-gray-500">Revenue &amp; profit by SKU</p>
+        <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
+          <button onClick={() => setMode('rupees')} className={`px-2 py-1 ${mode === 'rupees' ? 'bg-gray-800 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>₹</button>
+          <button onClick={() => setMode('percent')} className={`px-2 py-1 ${mode === 'percent' ? 'bg-gray-800 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>%</button>
+        </div>
+      </div>
+      <ResponsiveContainer width="100%" height={300}>
+        <BarChart data={data} margin={{ top: 0, right: 8, bottom: 32, left: 0 }} barGap={2} barCategoryGap="24%">
+          <CartesianGrid strokeDasharray="3 3" stroke="#eee" vertical={false} />
+          <XAxis dataKey="name" tickFormatter={truncateLabel} tick={{ fontSize: 10, fill: '#6b7280' }} tickLine={false}
+            axisLine={{ stroke: '#e5e7eb' }} angle={-35} textAnchor="end" interval={0} height={56} />
+          <YAxis tickFormatter={fmt} tick={{ fontSize: 10, fill: '#9ca3af' }} tickLine={false} axisLine={false} width={56} />
+          <Tooltip formatter={(v) => fmt(Number(v))} labelStyle={{ fontSize: 11 }} contentStyle={{ fontSize: 11 }} />
+          <Legend wrapperStyle={{ fontSize: 11, color: '#6b7280' }} />
+          <Bar dataKey="revenue" name="Revenue" fill={REVENUE_COLOR} radius={[4, 4, 0, 0]} barSize={16} />
+          <Bar dataKey="profit" name="Profit" fill={PROFIT_COLOR} radius={[4, 4, 0, 0]} barSize={16} />
+        </BarChart>
+      </ResponsiveContainer>
+      {overflow > 0 && (
+        <p className="text-[10px] text-gray-400 mt-1">Showing top {CHART_TOP_N} of {ranked.length} SKUs by profit — full breakdown in the table below.</p>
+      )}
+    </div>
+  )
+}
 
 export default function SkuProfitPage() {
   const [range, setRange] = useStickyState('sku-profit.range', 'last7')
@@ -107,6 +159,8 @@ export default function SkuProfitPage() {
         </p>
       )}
 
+      {report && <SkuProfitChart skus={report.skus} totals={report.totals} />}
+
       {report && (
         <div className="border border-gray-200 rounded-lg overflow-hidden">
           <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 bg-gray-50 text-[11px] font-medium text-gray-500 uppercase">
@@ -123,7 +177,7 @@ export default function SkuProfitPage() {
               <button onClick={() => toggle(row.clientSku)}
                 className="w-full grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 text-sm text-left hover:bg-gray-50">
                 <span className="truncate">
-                  {row.productLabel} <span className="text-gray-400 font-mono text-[11px]">{row.clientSku}</span>
+                  {skuName(row)}
                   <span className="text-gray-400"> — {namesOf(row.clients)}</span>
                 </span>
                 <span className="text-right">{row.units.toLocaleString('en-IN')}</span>
