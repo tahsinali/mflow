@@ -187,7 +187,15 @@ export async function reopenApprovedIfReduced(
   const at = new Date()
   const filter: Record<string, any> = {
     orgId, userId, date,
-    'otDecision.state': 'approved',
+    // Migration-safe, matching otState()'s fallback: an explicit `state: 'approved'`, OR a
+    // pre-workflow row that carries only a terminal `action: 'approved'` and no `state` at all (the
+    // pre-branch route wrote exactly that shape). Without the second branch a legacy approved row
+    // silently escapes revalidation — a punch correction could drop its derived overtime below what
+    // was approved and nothing here would catch it.
+    $or: [
+      { 'otDecision.state': 'approved' },
+      { 'otDecision.state': { $exists: false }, 'otDecision.action': 'approved' },
+    ],
     'otDecision.minutes': { $gt: otMinutes },
   }
   // No human name on the history entry — like the auto path of submitOt, this is a recompute

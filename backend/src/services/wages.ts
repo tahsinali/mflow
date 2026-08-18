@@ -159,11 +159,17 @@ interface BaseEmployedWage { worker: EnrolledWorker; amount: number }
  *  A wage row with a `userId` that does NOT resolve to an employed User (no User doc, no
  *  `joinedOn`, or genuinely outside [joinedOn, leftOn] for this month) is excluded — that is exactly
  *  the bug this task fixes, not a case to special-case around.
+ *
+ *  Deliberately NOT filtered on `WorkerWage.active`: Phase 4 removed the deactivate/activate route
+ *  and UI entirely, so `active: false` is now a state that can never be written or cleared through
+ *  the app — only a relic on rows from before that removal. `computeMonth` (services/payroll.ts),
+ *  the ACTUAL payout, has never read `active` and pays such a worker in full; this estimate/pool
+ *  view used to disagree with that by silently excluding them. It no longer does.
  */
 async function baseEmployedWages(
   orgId: string, month: string,
 ): Promise<{ perWorker: Map<string, BaseEmployedWage>; unmigratedTotal: number }> {
-  const rows = (await effectiveRows(orgId, month)).filter(w => w.active)
+  const rows = await effectiveRows(orgId, month)
 
   // Rows with no userId at all (a legacy WorkerWage not yet migrated to a User account — see
   // migrate-worker-wages-to-users.ts) have no User to check employment against. They still cost the

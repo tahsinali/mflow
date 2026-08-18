@@ -151,8 +151,12 @@ export default function PayoutPage() {
                     {l.partialMonth && <span className="ml-1.5 text-[10px] text-gray-400">part month</span>}
                     {l.missingWage && <span className="ml-1.5 text-[10px] text-red-600">no wage</span>}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-gray-600">{rupees(l.monthlyWage)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums text-gray-600">{l.payableDays}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-gray-600">
+                    {l.wageType === 'daily' ? `${rupees(l.dailyRate ?? 0)}/day` : rupees(l.monthlyWage)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums text-gray-600">
+                    {l.wageType === 'daily' ? (l.presentDays ?? 0) : l.payableDays}
+                  </td>
                   <td className="px-3 py-2 text-right tabular-nums text-gray-600">{l.unauthorisedDays || '—'}</td>
                   <td className="px-3 py-2 text-right tabular-nums text-gray-800">{rupees(l.earned)}</td>
                   <td className="px-3 py-2 text-right tabular-nums text-amber-700">{l.deduction ? `−${rupees(l.deduction)}` : '—'}</td>

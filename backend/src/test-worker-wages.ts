@@ -3,6 +3,8 @@ import { connectDB } from './db'
 import { as, expectDenied, makeOrg, makeUser } from './test/http'
 import mongoose from 'mongoose'
 import { wageForMonth, sumWagePool } from './services/wages'
+import { calendarSettings, workingDaysInMonth } from './services/attendanceCalendar'
+import WorkerWage from './models/WorkerWage'
 
 let orgId: string
 let ravi: any
@@ -154,6 +156,41 @@ test('an unmigrated row is counted once, not once per month it carries forward',
   // Latest row at or before the month wins — the same rule as for user-keyed rows.
   expect(await sumWagePool(orgId, '2026-06')).toBe(5000)
   expect(await sumWagePool(orgId, '2026-08')).toBe(6000)
+})
+
+// ── final-review fix: the "Active labour pool" total must be daily-aware, and `active` retired ──
+
+// C2: previously `GET /` summed only `monthlyWage`, so a daily worker contributed ₹0 to the pool
+// shown on this exact page even though their rate was just entered here. Now it reuses the same
+// daily-aware pricing as MIS's `sumWagePool` (dailyRate × workingDaysInMonth for a daily worker).
+test('the Wages-page pool includes a daily worker`s dailyRate × workingDays contribution', async () => {
+  const daily = await makeUser(orgId, { displayName: 'Daily Dave', wageType: 'daily', joinedOn: JOINED })
+  await setWage(ravi.firebaseUid, 18000, '2026-08')
+  await setDailyWage(daily.firebaseUid, 500, '2026-08')
+
+  const cal = await calendarSettings(orgId)
+  const workingDays = workingDaysInMonth(cal, '2026-08')
+  const expectedPool = 18000 + 500 * workingDays
+
+  const res = await pm().get('/api/reports/wages?month=2026-08')
+  expect(res.status).toBe(200)
+  expect(res.body.pool).toBe(expectedPool)
+  // Same number the MIS pool reads — one formula, not a third copy of it.
+  expect(await sumWagePool(orgId, '2026-08')).toBe(expectedPool)
+})
+
+// I1: Phase 4 removed the deactivate/activate route+UI entirely, so `active: false` is now a state
+// that can never be written or cleared through the app — only a relic on rows from before that
+// removal. `computeMonth` (the actual payout) has never read `active` and pays such a worker in
+// full; this estimate/pool must no longer disagree with that by silently excluding them.
+test('a WorkerWage row with active:false is no longer excluded from the pool', async () => {
+  await setWage(ravi.firebaseUid, 18000, '2026-08')
+  await WorkerWage.updateOne({ orgId, userId: ravi.firebaseUid, effectiveMonth: '2026-08' }, { $set: { active: false } })
+
+  const res = await pm().get('/api/reports/wages?month=2026-08')
+  expect(res.status).toBe(200)
+  expect(res.body.pool).toBe(18000)                    // counted despite active:false
+  expect(await sumWagePool(orgId, '2026-08')).toBe(18000)
 })
 
 test('workers pick-list flags who has no wage on file', async () => {

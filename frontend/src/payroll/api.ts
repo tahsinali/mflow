@@ -51,9 +51,14 @@ export interface MonthGrid {
 export interface PayrollLine {
   userId: string
   userName: string
+  wageType: 'daily' | 'monthly'
   monthlyWage: number
+  dailyRate?: number
   dailyHours: number
   payableDays: number
+  // Only meaningful when wageType === 'daily' — the present-day count that produced `earned`
+  // (earned = dailyRate × presentDays). Unset for a monthly line.
+  presentDays?: number
   unauthorisedDays: number
   approvedOtMinutes: number
   earned: number

@@ -524,6 +524,42 @@ describe('review fix — an approved day is reopened if a later correction reduc
     expect(subjects()[0]).toContain('Overtime needs your approval')
   })
 
+  it('final-review fix — a legacy action-only approved row (no `state` field) is still revalidated and reopened when a correction reduces overtime below it', async () => {
+    await cleanMonth()
+    await punchShift(11)                                      // 11h day → 180 min OT
+    await recomputeDay(orgId, ravi.firebaseUid, DATE, 'u')
+    // Simulate a pre-workflow approval: exactly the shape the pre-branch route wrote — an `action`,
+    // minutes, a timestamp, and no `state` anywhere. otState() reads this as 'approved' via its
+    // migration fallback; reopenApprovedIfReduced's own filter must too.
+    await AttendanceDay.updateOne(
+      { orgId, userId: ravi.firebaseUid, date: DATE },
+      { $set: { otDecision: { action: 'approved', minutes: 180, at: new Date(), by: 'old', byName: 'Old' } } },
+    )
+    const before = await dayOn()
+    expect(before.otDecision.state ?? null).toBeNull()
+    expect(otState(before)).toBe('approved')
+
+    // He actually left 2 hours earlier — corrected to a 9h day, 60 min OT.
+    await AttendancePunch.updateOne(
+      { orgId, userId: ravi.firebaseUid, type: 'out' },
+      { $set: { at: new Date(`${DATE}T12:30:00Z`) } },
+    )
+    await recomputeDay(orgId, ravi.firebaseUid, DATE, 'u')
+
+    const after = await dayOn()
+    expect(after.otMinutes).toBe(60)
+    // The whole point of the fix: a legacy row must not silently escape revalidation and keep
+    // reading as settled while the punches no longer back the approved figure.
+    expect(otState(after)).toBe('pending')
+    expect(after.otDecision.minutes).toBe(60)
+    expect(after.otDecision.action ?? null).toBeNull()        // cleared so it can't re-read as settled
+    expect(after.history.map((h: any) => h.event)).toContain('ot_reopened')
+
+    const line = (await computeMonth(orgId, MONTH)).lines.find(l => l.userId === ravi.firebaseUid)!
+    expect(line.approvedOtMinutes).toBe(0)
+    expect(hasBlockers(await openItems(orgId, MONTH))).toBe(true)
+  })
+
   it('reduced all the way to zero: the approved decision is withdrawn entirely, not left as a dangling zero-minute pending', async () => {
     await approvedAutoDay(11, 180)
 

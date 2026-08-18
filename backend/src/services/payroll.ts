@@ -44,6 +44,10 @@ export interface PayrollLine {
   dailyRate?: number
   dailyHours: number
   payableDays: number
+  // Only meaningful for a daily worker: the count of `present` days that actually produced `earned`
+  // (earned = dailyRate × presentDays). Unset for a monthly worker — `payableDays` is what explains
+  // their `earned` there, and presentDays has no distinct meaning for that model.
+  presentDays?: number
   unauthorisedDays: number
   approvedOtMinutes: number
   earned: number
@@ -200,6 +204,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     // `dailyRate` field below: for a monthly worker there is nothing to freeze there, only a number
     // derivable from monthlyWage + policySnapshot, both already frozen.
     let earned: number, deduction: number, otRate: number, partialMonth: boolean, missingWage: boolean
+    let presentDays: number | undefined
 
     if (type === 'daily') {
       // Daily: you earn for days you actually worked. weekly_off / holiday / approved_leave /
@@ -207,7 +212,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       // proration (a daily worker's `AttendanceDay` rows only exist inside [joinedOn, leftOn] to
       // begin with, so a mid-month join/leave falls out for free — design doc §3).
       otRate = wage?.dailyRate ?? 0
-      const presentDays = rows.filter(r => r.disposition === 'present').length
+      presentDays = rows.filter(r => r.disposition === 'present').length
       earned = paise(otRate * presentDays)
       deduction = 0
       partialMonth = false
@@ -234,7 +239,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       // (rarely, via a wageType flip + a since-loosened PATCH) carry a stale opposite-type rate;
       // the freeze must never let that leak into a payslip it doesn't belong to.
       monthlyWage, dailyRate: type === 'daily' ? wage?.dailyRate : undefined, dailyHours,
-      payableDays, unauthorisedDays, approvedOtMinutes: otApproved,
+      payableDays, presentDays, unauthorisedDays, approvedOtMinutes: otApproved,
       earned, deduction, otPay,
       netPayable: rupee(earned - deduction + otPay),
       partialMonth,

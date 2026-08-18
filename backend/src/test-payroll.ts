@@ -189,6 +189,7 @@ test('an unset wageType resolves to monthly — byte-identical to the existing m
   expect(line.netPayable).toBe(WAGE - 2000)
   expect(line.partialMonth).toBe(false)
   expect(line.dailyRate).toBeUndefined()
+  expect(line.presentDays).toBeUndefined()   // no meaning for a monthly line — payableDays is what explains `earned`
 })
 
 test('a daily worker earns dailyRate × present days only — unauthorised leave deducts nothing', async () => {
@@ -206,6 +207,9 @@ test('a daily worker earns dailyRate × present days only — unauthorised leave
   expect(line.deduction).toBe(0)                          // no absence math for a daily worker
   expect(line.netPayable).toBe(500 * presentDays)
   expect(line.monthlyWage).toBe(0)
+  // The Payout sheet's Days column reads THIS for a daily worker, not payableDays — it's the number
+  // that actually produced `earned` (earned = dailyRate × presentDays).
+  expect(line.presentDays).toBe(presentDays)
 })
 
 test('a daily worker who joins mid-month is not prorated — presentDays alone drives pay', async () => {
@@ -259,22 +263,28 @@ test('close freezes wageType and dailyRate for both models', async () => {
   await enrolDaily(daily, 500)
   await cleanMonth()
 
+  const dailyPresentDays = await AttendanceDay.countDocuments({ orgId, userId: daily.firebaseUid, disposition: 'present' })
+
   const res = await pm().post(`/api/payroll/${MONTH}/close`).send({})
   expect(res.status).toBe(201)
   const raviLine = res.body.lines.find((l: any) => l.userId === ravi.firebaseUid)
   const dailyLine = res.body.lines.find((l: any) => l.userId === daily.firebaseUid)
   expect(raviLine.wageType).toBe('monthly')
   expect(raviLine.dailyRate ?? null).toBeFalsy()
+  expect(raviLine.presentDays ?? null).toBeFalsy()
   expect(dailyLine.wageType).toBe('daily')
   expect(dailyLine.dailyRate).toBe(500)
+  expect(dailyLine.presentDays).toBe(dailyPresentDays)
 
   // And the frozen document, not just the response, actually carries it.
   const doc = await PayrollMonth.findOne({ orgId, month: MONTH }).lean() as any
   const frozen = doc.lines.find((l: any) => l.userId === daily.firebaseUid)
   expect(frozen.wageType).toBe('daily')
   expect(frozen.dailyRate).toBe(500)
+  expect(frozen.presentDays).toBe(dailyPresentDays)
   const frozenRavi = doc.lines.find((l: any) => l.userId === ravi.firebaseUid)
   expect(frozenRavi.wageType).toBe('monthly')
+  expect(frozenRavi.presentDays ?? null).toBeFalsy()
 })
 
 // Defense in depth for the route-level "never both fields" guarantee: even if a WorkerWage row

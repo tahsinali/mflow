@@ -25,6 +25,9 @@ const LineSchema = new mongoose.Schema({
   dailyHours: { type: Number, default: 8 },
 
   payableDays: { type: Number, default: 0 },
+  // Only set for a wageType==='daily' line — the present-day count that actually produced `earned`
+  // (earned = dailyRate × presentDays). Unset for a monthly line; `payableDays` explains that one.
+  presentDays: { type: Number },
   unauthorisedDays: { type: Number, default: 0 },
   approvedOtMinutes: { type: Number, default: 0 },
 

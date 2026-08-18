@@ -2,7 +2,7 @@ import { Router, Response } from 'express'
 import { requireAuth, hasMoneyAccess } from '../middleware/auth'
 import WorkerWage from '../models/WorkerWage'
 import User from '../models/User'
-import { wageForMonth } from '../services/wages'
+import { wageForMonth, sumWagePool } from '../services/wages'
 import { employedOn, employedInRange, orgToday } from '../services/attendanceCalendar'
 
 // The worker wage register — a pure RATE BOOK (design doc §2). Money-gated (plant_manager /
@@ -79,7 +79,11 @@ router.get('/', requireAuth, async (req, res) => {
       })
       .sort((a, b) => (a.userName || '').localeCompare(b.userName || ''))
 
-    const pool = wages.filter(w => w.active).reduce((s, w) => s + (Number(w.monthlyWage) || 0), 0)
+    // The register total — same daily-aware, `active`-agnostic pricing as MIS's `sumWagePool`
+    // (services/wages.ts), reused rather than reimplemented a third time. Previously this summed
+    // only `monthlyWage`, so a daily worker contributed ₹0 here even though their rate was just
+    // entered on this exact page.
+    const pool = await sumWagePool(orgId, month)
     res.json({ wages, pool })
   } catch (err) { console.error('[wages.list]', err); res.status(400).json({ error: 'wages_list_failed' }) }
 })
