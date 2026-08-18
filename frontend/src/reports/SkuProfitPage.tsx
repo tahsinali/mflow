@@ -14,6 +14,9 @@ const namesOf = (clients: { clientName: string }[]) => {
   const names = clients.map(c => c.clientName)
   return names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3} more` : names.join(', ')
 }
+// Share of TOTAL report profit this row/client represents — negative when the total is positive but
+// this line is a loss (correctly flags it as a drag), 0% when there's no profit pool to share.
+const contribution = (profit: number, totalProfit: number) => (totalProfit !== 0 ? profit / totalProfit : 0)
 
 export default function SkuProfitPage() {
   const [range, setRange] = useStickyState('sku-profit.range', 'last7')
@@ -106,33 +109,39 @@ export default function SkuProfitPage() {
 
       {report && (
         <div className="border border-gray-200 rounded-lg overflow-hidden">
-          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem] gap-2 px-3 py-2 bg-gray-50 text-[11px] font-medium text-gray-500 uppercase">
+          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 bg-gray-50 text-[11px] font-medium text-gray-500 uppercase">
             <span>SKU</span>
             {(['units', 'revenue', 'marginPct', 'profit'] as SortKey[]).map(k => (
               <button key={k} onClick={() => sortBy(k)} className="text-right hover:text-gray-800">
                 {SORT_LABELS[k]}{sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
               </button>
             ))}
+            <span className="text-right">Contribution %</span>
           </div>
           {sortedSkus.map(row => (
             <div key={row.clientSku} className="border-t border-gray-100">
               <button onClick={() => toggle(row.clientSku)}
-                className="w-full grid grid-cols-[1fr_5rem_6rem_5rem_6rem] gap-2 px-3 py-2 text-sm text-left hover:bg-gray-50">
-                <span className="truncate">{row.productLabel} <span className="text-gray-400">— {namesOf(row.clients)}</span></span>
+                className="w-full grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 text-sm text-left hover:bg-gray-50">
+                <span className="truncate">
+                  {row.productLabel} <span className="text-gray-400 font-mono text-[11px]">{row.clientSku}</span>
+                  <span className="text-gray-400"> — {namesOf(row.clients)}</span>
+                </span>
                 <span className="text-right">{row.units.toLocaleString('en-IN')}</span>
                 <span className="text-right">{rupees(row.revenue)}</span>
                 <span className={`text-right ${row.marginPct < 0 ? 'text-red-600' : 'text-gray-700'}`}>{pct(row.marginPct)}</span>
                 <span className={`text-right font-medium ${row.profit < 0 ? 'text-red-600' : 'text-green-700'}`}>{rupees(row.profit)}</span>
+                <span className={`text-right ${row.profit < 0 ? 'text-red-600' : 'text-gray-700'}`}>{pct(contribution(row.profit, report.totals.profit))}</span>
               </button>
               {expanded[row.clientSku] && (
                 <div className="bg-gray-50 px-3 pb-2">
                   {[...row.clients].sort((a, b) => b.profit - a.profit).map(c => (
-                    <div key={c.clientGstin} className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem] gap-2 py-1 text-xs text-gray-600">
+                    <div key={c.clientGstin} className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 py-1 text-xs text-gray-600">
                       <span className="pl-4">{c.clientName}</span>
                       <span className="text-right">{c.units.toLocaleString('en-IN')}</span>
                       <span className="text-right">{rupees(c.revenue)}</span>
                       <span className={`text-right ${c.marginPct < 0 ? 'text-red-600' : ''}`}>{pct(c.marginPct)}</span>
                       <span className={`text-right ${c.profit < 0 ? 'text-red-600' : ''}`}>{rupees(c.profit)}</span>
+                      <span className={`text-right ${c.profit < 0 ? 'text-red-600' : ''}`}>{pct(contribution(c.profit, report.totals.profit))}</span>
                     </div>
                   ))}
                 </div>
@@ -140,12 +149,13 @@ export default function SkuProfitPage() {
             </div>
           ))}
           {sortedSkus.length === 0 && <p className="px-3 py-4 text-sm text-gray-400">No priced, costed demand in this range.</p>}
-          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem] gap-2 px-3 py-2 border-t border-gray-200 bg-gray-50 text-sm font-medium">
+          <div className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 px-3 py-2 border-t border-gray-200 bg-gray-50 text-sm font-medium">
             <span>Total</span>
             <span className="text-right">{report.totals.units.toLocaleString('en-IN')}</span>
             <span className="text-right">{rupees(report.totals.revenue)}</span>
             <span className="text-right">{pct(report.totals.marginPct)}</span>
             <span className="text-right">{rupees(report.totals.profit)}</span>
+            <span className="text-right">{pct(contribution(report.totals.profit, report.totals.profit))}</span>
           </div>
         </div>
       )}
