@@ -3,7 +3,8 @@ import AttendanceDay from '../models/AttendanceDay'
 import WorkerAdvance from '../models/WorkerAdvance'
 import PayrollMonth from '../models/PayrollMonth'
 import { attendanceSettings } from './attendance'
-import { enrolledWorkers, employedInRange } from './attendanceCalendar'
+import { enrolledWorkers, employedInRange, employedOn, EnrolledWorker } from './attendanceCalendar'
+import { OT_UNSETTLED_OR, approvedOtMinutes } from './otApproval'
 import { wageForMonth, sumWagePool, WageType } from './wages'
 import User from '../models/User'
 import { bucketForRoles } from './pnlLines'
@@ -77,17 +78,50 @@ export interface OpenItems {
   workersWithoutWage: string[]
 }
 
+/**
+ * A Mongo filter matching only day-rows that fall inside their own worker's employment window,
+ * clamped to [first, last].
+ *
+ * Materialization already respects the window, but rows OUTLIVE it: a worker who departs mid-month
+ * has their `leftOn` set after their days were materialized, and those orphaned post-departure rows
+ * would otherwise keep blocking close and counting toward pay for a month they were not employed in.
+ * The payout path (computeMonth) filters them the same way, off the same `employedOn` helper, so a
+ * blocker and a payslip can never disagree about who was employed on a date.
+ *
+ * An empty roster yields a filter that matches nothing — never one that matches everything.
+ */
+function employedRowsFilter(workers: EnrolledWorker[], first: string, last: string): Record<string, any> {
+  const clauses = workers
+    .filter(w => employedInRange(w, first, last))
+    .map(w => ({
+      userId: w.userId,
+      date: {
+        $gte: w.joinedOn > first ? w.joinedOn : first,
+        $lte: w.leftOn && w.leftOn < last ? w.leftOn : last,
+      },
+    }))
+  return clauses.length ? { $or: clauses } : { userId: { $in: [] } }
+}
+
 export async function openItems(orgId: string, month: string): Promise<OpenItems> {
   const { first, last } = monthBounds(month)
-  const range = { orgId, date: { $gte: first, $lte: last } }
+  const workers = await enrolledWorkers(orgId)
+  // Deliberately not a plain date range: see employedRowsFilter. A row for somebody who is not on
+  // the roster at all no longer blocks either — the payout does not include them, so a blocker
+  // nobody could ever clear (they have no grid row to act on) is a deadlock, not a safeguard.
+  const range = { orgId, ...employedRowsFilter(workers, first, last) }
 
-  const [unresolvedDays, pendingOt, openIrregularities, workers, wages] = await Promise.all([
+  const [unresolvedDays, pendingOt, openIrregularities, wages] = await Promise.all([
     AttendanceDay.countDocuments({ ...range, disposition: null }),
-    // Recorded overtime nobody has decided on. Left alone it is either silently forfeited (the
-    // worker loses money) or silently paid (the mill does) — so it blocks.
-    AttendanceDay.countDocuments({ ...range, otMinutes: { $gt: 0 }, 'otDecision.at': { $exists: false } }),
+    // Overtime nobody has settled — `pending` or `sent_back`. Left alone it is either silently
+    // forfeited (the worker loses money) or silently paid (the mill does), so it blocks. `approved`
+    // and `rejected` are settled, INCLUDING a pre-workflow row that carries only an `action`.
+    // $and because `range` already spends the top-level `$or` on the employment windows.
+    AttendanceDay.countDocuments({
+      orgId, otMinutes: { $gt: 0 },
+      $and: [employedRowsFilter(workers, first, last), { $or: OT_UNSETTLED_OR }],
+    }),
     AttendanceDay.countDocuments({ ...range, reviewState: 'open' }),
-    enrolledWorkers(orgId),
     wageForMonth(orgId, month),
   ])
 
@@ -123,7 +157,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     enrolledWorkers(orgId),
     wageForMonth(orgId, month),
     AttendanceDay.find({ orgId, date: { $gte: first, $lte: last } })
-      .select('userId date disposition otMinutes otDecision').lean() as any,
+      .select('userId date disposition otMinutes otDecision otSource').lean() as any,
   ])
 
   const policy: PolicySnapshot = {
@@ -145,7 +179,11 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     const type: WageType = wage?.type ?? 'monthly'
     const monthlyWage = wage?.monthlyWage ?? 0
     const dailyHours = wage?.dailyHours ?? 8
-    const rows = byUser.get(w.userId) ?? []
+    // Re-filtered by the employment window PER DATE, not just per month. Materialization respects
+    // the window, but a row outlives it: set someone's `leftOn` mid-month and their already-created
+    // post-departure days would still count as payable (or as absences) for a stretch they were not
+    // employed. openItems applies the same filter, so pay and blockers agree.
+    const rows = (byUser.get(w.userId) ?? []).filter((r: any) => employedOn(w, r.date))
 
     // A day off is not a payable day — the divisor already assumes a month of ~26 working days.
     // (Monthly-only concept: a daily worker's `earned` is driven by `presentDays` below instead.)
@@ -155,8 +193,10 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     // recorded as approved leave, which costs nothing, or as a full unauthorised absence.
     const unauthorisedDays = rows.filter(r => r.disposition === 'unauthorised_leave').length
 
-    const approvedOtMinutes = rows.reduce(
-      (sum, r) => sum + (r.otDecision?.action === 'approved' ? (r.otDecision.minutes ?? 0) : 0), 0)
+    // ONLY approved minutes reach a payout (design §4). pending / sent_back / rejected all pay
+    // nothing — and a pre-workflow row carrying only `action: 'approved'` still pays, which is what
+    // the state helper's migration fallback is for.
+    const otApproved = rows.reduce((sum: number, r: any) => sum + approvedOtMinutes(r), 0)
 
     // `otRate` is "what one day is worth", the shared input to OT pricing for both models — derived
     // for monthly (monthlyWage / absenceDivisor), the STORED rate for daily. It is NOT the frozen
@@ -187,7 +227,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     }
 
     const otHourlyRate = dailyHours > 0 ? otRate / dailyHours : 0
-    const otPay = paise((approvedOtMinutes / 60) * otHourlyRate * policy.otMultiplier)
+    const otPay = paise((otApproved / 60) * otHourlyRate * policy.otMultiplier)
 
     lines.push({
       userId: w.userId,
@@ -197,7 +237,7 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       // (rarely, via a wageType flip + a since-loosened PATCH) carry a stale opposite-type rate;
       // the freeze must never let that leak into a payslip it doesn't belong to.
       monthlyWage, dailyRate: type === 'daily' ? wage?.dailyRate : undefined, dailyHours,
-      payableDays, unauthorisedDays, approvedOtMinutes,
+      payableDays, unauthorisedDays, approvedOtMinutes: otApproved,
       earned, deduction, otPay,
       netPayable: rupee(earned - deduction + otPay),
       partialMonth,

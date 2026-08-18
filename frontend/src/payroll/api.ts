@@ -1,5 +1,5 @@
 import { apiGet, apiPost } from '../api/client'
-import type { Disposition, UnauthorisedReason } from '../attendance/api'
+import type { Disposition, UnauthorisedReason, OtStatus } from '../attendance/api'
 
 // Payroll — the ops-manager surface. The supervisor's daily queue lives in ../attendance; this is
 // the monthly review, overtime approval, and the payout that freezes it all.
@@ -14,7 +14,8 @@ export interface GridCell {
   status: 'present' | 'absent' | 'half_day' | 'irregular'
   workedMinutes: number
   otMinutes: number
-  otStatus: 'none' | 'pending' | 'approved' | 'rejected'
+  otSource: 'auto' | 'human'
+  otStatus: OtStatus
   otApprovedMinutes: number
   reviewState: 'clean' | 'open' | 'resolved'
 }
@@ -84,7 +85,12 @@ export interface OtDay {
   date: string
   otMinutes: number
   workedMinutes: number
-  otStatus: 'none' | 'pending' | 'approved' | 'rejected'
+  // 'auto' — derived from the punches. 'human' — typed in by HR / a supervisor / a manager.
+  // Both need approving; neither is paid on its own.
+  otSource: 'auto' | 'human'
+  otStatus: OtStatus
+  sendBackReason: string
+  submittedByName: string
   decision: { action: string; minutes: number; note: string; byName: string; at: string } | null
 }
 
@@ -108,10 +114,18 @@ export const bulkDisposition = (
   body: { dates: string[]; userIds?: string[]; disposition: Disposition; unauthorisedReason?: UnauthorisedReason; note?: string },
 ) => apiPost<{ updated: number }>(`/payroll/${month}/bulk-disposition`, body)
 
-export const fetchOt = (month: string) => apiGet<{ month: string; days: OtDay[] }>(`/payroll/${month}/ot`)
+// `canApprove` is the server telling this screen whether the caller may DECIDE, as opposed to merely
+// watch: marking overtime and approving it are deliberately different permissions. The server gate is
+// the real one — this only decides which controls are worth rendering.
+export const fetchOt = (month: string) =>
+  apiGet<{ month: string; canApprove: boolean; days: OtDay[] }>(`/payroll/${month}/ot`)
 
-export const decideOt = (id: string, body: { action: 'approved' | 'rejected'; minutes?: number; note?: string }) =>
-  apiPost<{ ok: true }>(`/payroll/ot/${id}`, body)
+// The decision half of the workflow. `send_back` is NOT terminal — it returns the day to whoever
+// marked it, with a required reason, and keeps blocking month close.
+export const decideOt = (
+  id: string,
+  body: { action: 'approve' | 'send_back' | 'reject'; minutes?: number; note?: string; reason?: string },
+) => apiPost<{ ok: true; otStatus: OtStatus }>(`/payroll/ot/${id}`, body)
 
 export const fetchPayout = (month: string) => apiGet<Payout>(`/payroll/${month}`)
 

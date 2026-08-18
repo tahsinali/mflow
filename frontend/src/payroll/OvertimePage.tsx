@@ -11,6 +11,11 @@ import { fetchOt, decideOt, fmtHours, type OtDay } from './api'
 //
 // Approval is partial-able: a supervisor can approve 60 of 90 recorded minutes. It can never exceed
 // what the punches recorded — the server caps it, so this screen cannot invent pay.
+//
+// Three states, not two: 'pending' (never decided) and 'sent_back' (decided once, kicked back for a
+// correction) are both UNSETTLED — both keep the month from closing. 'approved'/'rejected' are
+// settled. canApprove (from the server) tells this screen whether the caller may decide at all: a
+// marker (who typed the minutes in) can only watch the queue, not act on it.
 
 const lastMonth = () => {
   const d = new Date()
@@ -18,21 +23,31 @@ const lastMonth = () => {
   return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
 }
 
-function OtRow({ day, onDone }: { day: OtDay; onDone: () => void }) {
+const isUnsettled = (s: OtDay['otStatus']) => s === 'pending' || s === 'sent_back'
+
+function OtRow({ day, canApprove, onDone }: { day: OtDay; canApprove: boolean; onDone: () => void }) {
   const [minutes, setMinutes] = useState(String(day.otMinutes))
   const [note, setNote] = useState('')
+  const [reason, setReason] = useState('')
+  const [showSendBack, setShowSendBack] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
-  async function decide(action: 'approved' | 'rejected') {
+  async function decide(action: 'approve' | 'send_back' | 'reject') {
+    if (action === 'send_back' && !reason.trim()) return
     setBusy(true); setErr('')
     try {
-      await decideOt(day._id, { action, minutes: action === 'approved' ? Number(minutes) : undefined, note: note || undefined })
+      await decideOt(day._id, {
+        action,
+        minutes: action === 'approve' ? Number(minutes) : undefined,
+        note: note || undefined,
+        reason: action === 'send_back' ? reason.trim() : undefined,
+      })
       onDone()
     } catch (e) { setErr(apiErrorMessage(e)); setBusy(false) }
   }
 
-  const decided = day.otStatus === 'approved' || day.otStatus === 'rejected'
+  const unsettled = isUnsettled(day.otStatus)
 
   return (
     <li className="px-4 py-3">
@@ -46,7 +61,20 @@ function OtRow({ day, onDone }: { day: OtDay; onDone: () => void }) {
         </div>
       </div>
 
-      {decided ? (
+      {/* Who typed this in, and how — matters most to an approver deciding whether to trust it, and
+          to a marker reading their own send-back. */}
+      <p className="mt-0.5 text-[11px] text-gray-400">
+        {day.otSource === 'human' ? 'Typed in' : 'From punches'}
+        {day.submittedByName && <> by {day.submittedByName}</>}
+      </p>
+
+      {day.otStatus === 'sent_back' && day.sendBackReason && (
+        <p className="mt-1 rounded-lg bg-amber-50 px-2 py-1 text-xs text-amber-800">
+          Sent back: {day.sendBackReason}
+        </p>
+      )}
+
+      {!unsettled ? (
         <p className="mt-1 text-xs text-gray-500">
           {day.otStatus === 'approved'
             ? <>Approved {fmtHours(day.decision?.minutes ?? 0)}</>
@@ -54,18 +82,36 @@ function OtRow({ day, onDone }: { day: OtDay; onDone: () => void }) {
           {day.decision?.byName && <> · {day.decision.byName}</>}
           {day.decision?.note && <> · {day.decision.note}</>}
         </p>
+      ) : !canApprove ? (
+        <p className="mt-1 text-xs text-gray-400">
+          {day.otStatus === 'sent_back' ? 'Fix and re-mark, or wait for another look.' : 'Awaiting an approver.'}
+        </p>
       ) : (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <label className="text-[11px] text-gray-400">Approve</label>
-          <input type="number" min={0} max={day.otMinutes} value={minutes} onChange={e => setMinutes(e.target.value)}
-            className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-xs text-right tabular-nums" />
-          <span className="text-[11px] text-gray-400">of {day.otMinutes} min</span>
-          <input value={note} onChange={e => setNote(e.target.value)} placeholder="Note (optional)"
-            className="flex-1 min-w-[10rem] rounded-lg border border-gray-200 px-2 py-1 text-xs" />
-          <button onClick={() => decide('approved')} disabled={busy}
-            className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">Approve</button>
-          <button onClick={() => decide('rejected')} disabled={busy}
-            className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 disabled:opacity-40">Reject</button>
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-[11px] text-gray-400">Approve</label>
+            <input type="number" min={0} max={day.otMinutes} value={minutes} onChange={e => setMinutes(e.target.value)}
+              className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-xs text-right tabular-nums" />
+            <span className="text-[11px] text-gray-400">of {day.otMinutes} min</span>
+            <input value={note} onChange={e => setNote(e.target.value)} placeholder="Note (optional)"
+              className="flex-1 min-w-[10rem] rounded-lg border border-gray-200 px-2 py-1 text-xs" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={() => decide('approve')} disabled={busy}
+              className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">Approve</button>
+            <button onClick={() => setShowSendBack(v => !v)} disabled={busy}
+              className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 disabled:opacity-40">Send back</button>
+            <button onClick={() => decide('reject')} disabled={busy}
+              className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 disabled:opacity-40">Reject</button>
+          </div>
+          {showSendBack && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-2">
+              <input value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason (required) — what to fix"
+                className="flex-1 min-w-[10rem] rounded-lg border border-amber-200 bg-white px-2 py-1 text-xs" />
+              <button onClick={() => decide('send_back')} disabled={busy || !reason.trim()}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">Confirm send back</button>
+            </div>
+          )}
         </div>
       )}
       {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
@@ -77,12 +123,17 @@ export default function OvertimePage() {
   const [params, setParams] = useSearchParams()
   const month = params.get('month') || lastMonth()
   const [days, setDays] = useState<OtDay[]>([])
+  const [canApprove, setCanApprove] = useState(false)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
 
   const load = useCallback(async () => {
     setErr('')
-    try { setDays((await fetchOt(month)).days) }
+    try {
+      const r = await fetchOt(month)
+      setDays(r.days)
+      setCanApprove(r.canApprove)
+    }
     catch (e) { setErr(apiErrorMessage(e)) }
     finally { setLoading(false) }
   }, [month])
@@ -90,8 +141,9 @@ export default function OvertimePage() {
 
   if (loading) return <div className="p-4 text-sm text-gray-500">Loading…</div>
 
-  const pending = days.filter(d => d.otStatus === 'pending')
-  const decided = days.filter(d => d.otStatus !== 'pending')
+  const unsettled = days.filter(d => isUnsettled(d.otStatus))
+  const sentBack = unsettled.filter(d => d.otStatus === 'sent_back')
+  const settled = days.filter(d => !isUnsettled(d.otStatus))
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-2xl mx-auto space-y-4">
@@ -102,29 +154,40 @@ export default function OvertimePage() {
           className="rounded-lg border border-gray-200 px-2 py-1 text-sm" />
       </div>
 
+      {!canApprove && (
+        <p className="text-[11px] text-gray-400">
+          Read-only — you can mark overtime but not approve it. Only plant/ops managers decide.
+        </p>
+      )}
+
       {err && <p className="text-sm text-red-600">{err}</p>}
 
       <div className="rounded-lg bg-white p-4 shadow-sm">
-        <p className="text-lg font-semibold tabular-nums text-gray-900">{pending.length}</p>
+        <p className="text-lg font-semibold tabular-nums text-gray-900">{unsettled.length}</p>
         <p className="text-[11px] text-gray-400">
-          undecided · {pending.length > 0 ? 'the month cannot be closed until every one is decided' : 'nothing blocking close'}
+          undecided{sentBack.length > 0 && <>, {sentBack.length} sent back</>} ·{' '}
+          {unsettled.length > 0 ? 'the month cannot be closed until every one is decided' : 'nothing blocking close'}
         </p>
       </div>
 
-      {pending.length > 0 && (
+      {unsettled.length > 0 && (
         <div className="overflow-hidden rounded-lg bg-white shadow-sm">
-          <div className="border-b border-gray-100 px-4 py-2"><p className="text-sm font-medium text-gray-700">Awaiting a decision</p></div>
+          <div className="border-b border-gray-100 px-4 py-2">
+            <p className="text-sm font-medium text-gray-700">
+              {canApprove ? 'Awaiting a decision' : 'Awaiting an approver'}
+            </p>
+          </div>
           <ul className="divide-y divide-gray-100">
-            {pending.map(d => <OtRow key={d._id} day={d} onDone={load} />)}
+            {unsettled.map(d => <OtRow key={d._id} day={d} canApprove={canApprove} onDone={load} />)}
           </ul>
         </div>
       )}
 
-      {decided.length > 0 && (
+      {settled.length > 0 && (
         <div className="overflow-hidden rounded-lg bg-white shadow-sm">
           <div className="border-b border-gray-100 px-4 py-2"><p className="text-sm font-medium text-gray-700">Decided</p></div>
           <ul className="divide-y divide-gray-100">
-            {decided.map(d => <OtRow key={d._id} day={d} onDone={load} />)}
+            {settled.map(d => <OtRow key={d._id} day={d} canApprove={canApprove} onDone={load} />)}
           </ul>
         </div>
       )}

@@ -6,6 +6,8 @@ import User from '../models/User'
 import { requireAuth, hasRole, hasMoneyAccess } from '../middleware/auth'
 import { materializeMonth, enrolledWorkers, employedInRange, eachDate, orgToday, calendarSettings, weekdayOf, shiftDate } from '../services/attendanceCalendar'
 import { monthBounds, openItems, hasBlockers, computeMonth, outstandingByWorker, applyRecoveries, reverseRecoveries } from '../services/payroll'
+import { otState, approvedOtMinutes } from '../services/otApproval'
+import { notifyOtEvent, OT_MARK_ROLES, OT_APPROVER_ROLES } from '../services/otApprovalNotify'
 
 // Payroll: the ops-manager surface over the supervisor's daily work.
 //
@@ -40,18 +42,18 @@ const canMoney = (res: Response) => hasMoneyAccess(res)
 // has been paid against is not.
 const canReopen = (res: Response) => hasRole(res, 'plant_manager')
 
-// Overtime is approved by whoever confirms the attendance it came from, so this matches
-// REVIEW_ROLES in routes/attendance.ts rather than the money set.
-const OT_ROLES = ['attendance_manager']
-const canOt = (res: Response) => OT_ROLES.some(r => hasRole(res, r))
+// Overtime splits the same way a claim does, and for the same reason: whoever RECORDS the hours is
+// not whoever AUTHORISES paying for them (design §4).
+//
+//   MARK    — record or adjust the minutes, and see the queue. HR / supervisor / manager. No ₹.
+//   APPROVE — approve (partially), send back, or reject. plant_manager + ops_manager only.
+//
+// Before this there was one `OT_ROLES = ['attendance_manager']` gating both, which made the marker
+// their own approver — a workflow with no second pair of eyes in it.
+const canMarkOt = (res: Response) => OT_MARK_ROLES.some(r => hasRole(res, r))
+const canApproveOt = (res: Response) => OT_APPROVER_ROLES.some(r => hasRole(res, r))
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
-
-const otStatus = (d: any): 'none' | 'pending' | 'approved' | 'rejected' => {
-  if (!(d.otMinutes > 0)) return 'none'
-  if (!d.otDecision?.at) return 'pending'
-  return d.otDecision.action
-}
 
 const cell = (d: any) => ({
   _id: String(d._id),
@@ -63,10 +65,14 @@ const cell = (d: any) => ({
   status: d.status,
   workedMinutes: d.workedMinutes ?? 0,
   otMinutes: d.otMinutes ?? 0,
-  otStatus: otStatus(d),
-  otApprovedMinutes: d.otDecision?.action === 'approved' ? (d.otDecision.minutes ?? 0) : 0,
+  otSource: d.otSource ?? 'auto',
+  otStatus: otState(d),
+  otApprovedMinutes: approvedOtMinutes(d),
   reviewState: d.reviewState,
 })
+
+/** Unsettled overtime — pending or sent back. Both block month close. */
+const otOpen = (s: string) => s === 'pending' || s === 'sent_back'
 
 // ── my wage (the worker's own view) ──────────────────────────────────────────
 
@@ -193,7 +199,7 @@ router.get('/me/wage', requireAuth, async (_req, res) => {
     const days = await AttendanceDay.find({ orgId, userId: uid, date: { $gte: first, $lte: last } })
       .select('otMinutes otDecision').lean() as any[]
     const pendingOtMinutes = days.reduce(
-      (sum, d) => sum + ((d.otMinutes > 0 && !d.otDecision?.at) ? d.otMinutes : 0), 0)
+      (sum, d) => sum + (otOpen(otState(d)) ? d.otMinutes : 0), 0)
     const otHourlyRate = line.dailyHours > 0 ? dailyRate / line.dailyHours : 0
     const pendingOtPay = round2((pendingOtMinutes / 60) * otHourlyRate * policy.otMultiplier)
 
@@ -259,7 +265,7 @@ router.get('/:month/grid', requireAuth, async (req, res) => {
         leftOn: w.leftOn ?? null,
         cells,
         unresolved: cells.filter(c => c.disposition === null).length,
-        pendingOt: cells.filter(c => c.otStatus === 'pending').length,
+        pendingOt: cells.filter(c => otOpen(c.otStatus)).length,
       }
     })
 
@@ -329,9 +335,11 @@ router.post('/:month/bulk-disposition', requireAuth, async (req, res) => {
   }
 })
 
-// GET /api/payroll/:month/ot — every day with recorded overtime, pending first.
+// GET /api/payroll/:month/ot — every day with recorded overtime, unsettled first.
+// Open to the MARKING roles, not just the approvers: the person who records overtime has to be able
+// to see what happened to it (and a send-back is addressed to them). Carries no ₹.
 router.get('/:month/ot', requireAuth, async (req, res) => {
-  if (!canOt(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  if (!canMarkOt(res)) { res.status(403).json({ error: 'forbidden' }); return }
   const orgId = res.locals.orgId as string
   const month = String(req.params.month)
   if (!MONTH_RE.test(month)) { res.status(400).json({ error: 'invalid_month' }); return }
@@ -344,12 +352,18 @@ router.get('/:month/ot', requireAuth, async (req, res) => {
 
     res.json({
       month,
+      // Whether THIS caller may decide, so the screen shows the approve/send-back/reject controls to
+      // an approver and a read-only queue to a marker. The server gate below is the real one.
+      canApprove: canApproveOt(res),
       days: days.map(d => ({
         _id: String(d._id), userId: d.userId, userName: d.userName, date: d.date,
         otMinutes: d.otMinutes, workedMinutes: d.workedMinutes,
-        otStatus: otStatus(d),
+        otSource: d.otSource ?? 'auto',
+        otStatus: otState(d),
+        sendBackReason: d.otDecision?.sendBackReason ?? '',
+        submittedByName: d.otDecision?.submittedByName ?? '',
         decision: d.otDecision?.at ? {
-          action: d.otDecision.action, minutes: d.otDecision.minutes ?? 0,
+          action: d.otDecision.action ?? '', minutes: d.otDecision.minutes ?? 0,
           note: d.otDecision.note ?? '', byName: d.otDecision.byName ?? '', at: d.otDecision.at,
         } : null,
       })),
@@ -360,16 +374,29 @@ router.get('/:month/ot', requireAuth, async (req, res) => {
   }
 })
 
-// POST /api/payroll/ot/:id  { action: 'approved'|'rejected', minutes?, note? }
-// `minutes` allows partial approval (approve 60 of 90 recorded). Capped at what was actually
-// recorded — approving more overtime than the punches show would let the approval screen invent pay.
+// POST /api/payroll/ot/:id  { action: 'approve'|'send_back'|'reject', minutes?, note?, reason? }
+//
+// The decision half of the workflow, and the ONLY route that can settle overtime. Gated on
+// OT_APPROVER_ROLES — a marker can put minutes in the queue (POST /attendance/day/:id/ot) but cannot
+// sign them off, which is the separation the workflow exists for.
+//
+//   approve   — terminal, paid. Partial-able: approve 60 of 90 recorded. Never more than recorded,
+//               so this screen cannot invent pay.
+//   send_back — NOT terminal. Returns the day to whoever marked it, with a required reason, and
+//               keeps blocking close: it is neither paid nor dismissed.
+//   reject    — terminal, pays nothing.
+//
+// Legacy `'approved'`/`'rejected'` action names are still accepted so a stale browser tab keeps
+// working across the deploy.
 router.post('/ot/:id', requireAuth, async (req, res) => {
-  if (!canOt(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  if (!canApproveOt(res)) { res.status(403).json({ error: 'forbidden' }); return }
   const orgId = res.locals.orgId as string
   const uid = res.locals.uid as string
   const byName = (res.locals.displayName as string) || ''
-  const action = req.body?.action
-  if (action !== 'approved' && action !== 'rejected') { res.status(400).json({ error: 'invalid_action' }); return }
+
+  const raw = String(req.body?.action ?? '')
+  const action = raw === 'approved' ? 'approve' : raw === 'rejected' ? 'reject' : raw
+  if (!['approve', 'send_back', 'reject'].includes(action)) { res.status(400).json({ error: 'invalid_action' }); return }
 
   try {
     const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
@@ -377,28 +404,53 @@ router.post('/ot/:id', requireAuth, async (req, res) => {
     if (!(day.otMinutes > 0)) { res.status(400).json({ error: 'no_overtime' }); return }
 
     let minutes = 0
-    if (action === 'approved') {
+    if (action === 'approve') {
       minutes = req.body?.minutes == null ? day.otMinutes : Number(req.body.minutes)
       if (!Number.isFinite(minutes) || minutes < 0) { res.status(400).json({ error: 'invalid_minutes' }); return }
       if (minutes > day.otMinutes) { res.status(400).json({ error: 'minutes_exceed_recorded' }); return }
     }
+    // A send-back with no reason is just a rejection the marker can't act on.
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : ''
+    if (action === 'send_back' && !reason) { res.status(400).json({ error: 'reason_required' }); return }
+
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : ''
     const at = new Date()
+    const state = action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'sent_back'
 
     await AttendanceDay.updateOne(
       { _id: day._id, orgId },
       {
-        $set: { otDecision: { action, minutes, note, by: uid, byName, at } },
+        $set: {
+          otDecision: {
+            state,
+            // `action` is only ever set for the two TERMINAL outcomes. A sent-back day must not
+            // carry one: `action` is what a pre-workflow row is read through (services/otApproval
+            // otState), so leaving a stale 'approved' on a sent-back day would read as settled and
+            // let the month close over it.
+            action: state === 'sent_back' ? undefined : state,
+            minutes, note,
+            sendBackReason: state === 'sent_back' ? reason : '',
+            // Carried forward so a send-back still knows who to return the day to after the
+            // decision overwrites the subdocument.
+            submittedBy: day.otDecision?.submittedBy,
+            submittedByName: day.otDecision?.submittedByName ?? '',
+            submittedAt: day.otDecision?.submittedAt,
+            by: uid, byName, at,
+          },
+        },
         $push: {
           history: {
-            event: action === 'approved' ? 'ot_approved' : 'ot_rejected',
+            event: state === 'approved' ? 'ot_approved' : state === 'rejected' ? 'ot_rejected' : 'ot_sent_back',
             by: uid, byName, at,
-            note: [action === 'approved' ? `${minutes} min` : 'rejected', note].filter(Boolean).join(' · '),
+            note: [state === 'approved' ? `${minutes} min` : state, reason, note].filter(Boolean).join(' · '),
           },
         },
       },
     )
-    res.json({ ok: true })
+
+    const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
+    void notifyOtEvent(orgId, fresh, state === 'approved' ? 'approved' : state === 'rejected' ? 'rejected' : 'sent_back')
+    res.json({ ok: true, otStatus: state })
   } catch (err) {
     console.error('[payroll] ot decision failed', err)
     res.status(500).json({ error: 'ot_decision_failed' })

@@ -2,6 +2,7 @@ import AttendancePunch from '../models/AttendancePunch'
 import AttendanceDay from '../models/AttendanceDay'
 import Organization from '../models/Organization'
 import { wageForWorkerMonth } from './wages'
+import { otState, submitOt, syncPendingOtMinutes, withdrawUnsettledOt } from './otApproval'
 
 // Geo-fenced attendance: the geometry, the local-time arithmetic, and the derivation of a day
 // from its raw punches. Everything here is server-side on purpose — see AttendancePunch for why
@@ -271,9 +272,15 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   // an approval task for two people. The baseline is the worker's own stipulated day — see
   // otBaselineMinutes.
   const overBy = workedMinutes - await otBaselineMinutes(orgId, userId, date, s)
-  const otMinutes = overBy > s.otThresholdMinutes ? overBy : 0
+  const derivedOtMinutes = overBy > s.otThresholdMinutes ? overBy : 0
 
   const existing = await AttendanceDay.findOne({ orgId, userId, date }).lean() as any
+
+  // Hand-marked overtime is human-owned, exactly like a human disposition: a recompute records what
+  // the punches say but never overwrites what a person typed. Without this, one stray punch on a
+  // hand-marked no-punch day would silently erase the minutes somebody entered.
+  const humanOt = existing?.otSource === 'human'
+  const otMinutes = humanOt ? (existing?.otMinutes ?? 0) : derivedOtMinutes
   // A recompute must never overwrite a decision that has already been made. Once resolved, a day
   // stays resolved until a reviewer acts again — and a day a supervisor deliberately marked absent
   // stays absent, however the raw punches happen to pair up.
@@ -291,7 +298,7 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
     ? {}
     : { disposition: 'present', dispositionSource: 'auto' }
 
-  return AttendanceDay.findOneAndUpdate(
+  const day = await AttendanceDay.findOneAndUpdate(
     { orgId, userId, date },
     {
       $set: {
@@ -304,6 +311,31 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
     },
     { upsert: true, new: true },
   )
+
+  // ── overtime: submit once, on the settle ───────────────────────────────────
+  // Auto-derived overtime is NOT auto-paid (design §4): it enters the same approval queue as
+  // hand-marked overtime and fires the same email. The whole difficulty is that this function runs
+  // on EVERY punch event, so the submission has to be raised exactly once per day. See submitOt for
+  // how the once-ness is enforced (an atomic filter, not a flag in this process).
+  //
+  // Hand-marked overtime is left entirely alone here — the OT route owns its submission and its
+  // state, and re-running a recompute must not resubmit or re-mail it.
+  if (!humanOt) {
+    if (otMinutes > 0) {
+      // Settled = the day has a closing punch-out. A still-open session contributes no worked
+      // minutes, so in practice otMinutes > 0 already implies one, but the check is explicit
+      // because "the closing punch-out" is the trigger the design names.
+      if (lastOutAt) await submitOt(orgId, userId, date, otMinutes, { uid: actorUid, name: '' }, 'auto')
+      // Already in the queue: keep the proposed amount honest as later punches land, silently.
+      await syncPendingOtMinutes(orgId, userId, date, otMinutes)
+    } else if (otState(existing) === 'pending' || otState(existing) === 'sent_back') {
+      // The overtime went away (a correction, a punch withdrawn). An unsettled submission for
+      // minutes that no longer exist would block close with nothing an approver could act on.
+      await withdrawUnsettledOt(orgId, userId, date)
+    }
+  }
+
+  return day
 }
 
 // Recompute every date a punch could have landed on. A punch just after midnight belongs to the

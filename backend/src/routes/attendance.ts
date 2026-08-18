@@ -6,6 +6,8 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { attendanceSettings, classifyLocation, punchDecision, localDateKey, recomputeAround, recomputeDay, openSessionStaleAfterMs } from '../services/attendance'
 import { materializeQueueWindow, orgToday, shiftDate, QUEUE_LOOKBACK_DAYS } from '../services/attendanceCalendar'
 import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
+import { otState, submitOt } from '../services/otApproval'
+import { OT_MARK_ROLES } from '../services/otApprovalNotify'
 
 // Geo-fenced attendance. Punching is open to every authenticated user (everyone on the floor has
 // to be able to mark themselves in). Reviewing irregularities is ops work — supervisor and above —
@@ -23,6 +25,12 @@ const router = Router()
 // is NOT here either: holding the top role does not by itself mean you confirm attendance.
 const REVIEW_ROLES = ['attendance_manager']
 const canReview = (res: Response) => REVIEW_ROLES.some(r => hasRole(res, r))
+
+// Recording overtime is a WIDER permission than confirming attendance, and narrower than approving
+// it: "HR, a supervisor, or a manager can also mark or adjust OT" (design §4). It carries no ₹ and
+// authorises nothing — the approval gate (OT_APPROVER_ROLES, routes/payroll.ts) is separate and
+// smaller, which is the entire point of the workflow.
+const canMarkOt = (res: Response) => OT_MARK_ROLES.some(r => hasRole(res, r))
 
 // A big touch target on a phone gets double-tapped. Two punches of the same type seconds apart are
 // one intent, so the second is answered with the first rather than creating a phantom session.
@@ -48,6 +56,10 @@ const serializeDay = (d: any) => ({
   lastOutAt: d.lastOutAt ?? null,
   workedMinutes: d.workedMinutes ?? 0,
   otMinutes: d.otMinutes ?? 0,
+  otSource: d.otSource ?? 'auto',
+  otStatus: otState(d),
+  otApprovedMinutes: otState(d) === 'approved' ? (d.otDecision?.minutes ?? 0) : 0,
+  otSendBackReason: d.otDecision?.sendBackReason ?? '',
   status: d.status,
   // The pay classification — null means nobody has decided yet, which is what the daily queue is.
   disposition: d.disposition ?? null,
@@ -336,6 +348,74 @@ router.post('/day/:id/disposition', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[attendance] disposition failed', err)
     res.status(500).json({ error: 'disposition_failed' })
+  }
+})
+
+// POST /api/attendance/day/:id/ot   { minutes, note? }
+// Record or adjust a day's overtime BY HAND — including on a day with no punches at all, where the
+// minutes are simply typed in. This is the human half of the pair described in AttendanceDay:
+// `otSource: 'human'` pins the number so no later recompute can overwrite it, exactly as
+// `dispositionSource: 'human'` pins the disposition.
+//
+// Marking is not approving. Anything recorded here lands in `pending` and mails the APPROVERS — a
+// different, smaller set of people (routes/payroll.ts). Marking your own approval is not reachable
+// from this endpoint at all.
+router.post('/day/:id/ot', requireAuth, async (req, res) => {
+  if (!canMarkOt(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  const orgId = res.locals.orgId as string
+  const uid = res.locals.uid as string
+  const byName = (res.locals.displayName as string) || ''
+
+  const minutes = Number(req.body?.minutes)
+  // 24h is not a shift, it is a typo — and an un-capped number here feeds a payout.
+  if (!Number.isFinite(minutes) || minutes < 0 || minutes > 24 * 60 || !Number.isInteger(minutes)) {
+    res.status(400).json({ error: 'invalid_minutes' }); return
+  }
+
+  try {
+    const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
+    if (!day) { res.status(404).json({ error: 'not_found' }); return }
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : ''
+    const at = new Date()
+    const state = otState(day)
+
+    // An approved decision is money that has been signed off. Re-typing the minutes underneath it
+    // would silently change what gets paid without anyone approving the new figure, so it is
+    // refused — the approver's screen is where an approved day is revisited.
+    if (state === 'approved') { res.status(409).json({ error: 'ot_already_approved' }); return }
+
+    if (minutes === 0) {
+      await AttendanceDay.updateOne(
+        { _id: day._id, orgId },
+        {
+          $set: { otMinutes: 0, otSource: 'human' },
+          $unset: { otDecision: '' },
+          $push: { history: { event: 'ot_cleared', by: uid, byName, at, note } },
+        },
+      )
+      const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
+      res.json({ day: serializeDay(fresh) })
+      return
+    }
+
+    // Re-marking the same pending figure is a no-op decision-wise: it must not re-mail the
+    // approvers. Any real change — a new number, or a day that was sent back or rejected — is a
+    // fresh submission and does notify, because that is a deliberate human act, not a punch storm.
+    const unchanged = state === 'pending' && (day.otMinutes ?? 0) === minutes
+    await AttendanceDay.updateOne(
+      { _id: day._id, orgId },
+      {
+        $set: { otMinutes: minutes, otSource: 'human' },
+        ...(unchanged ? {} : { $unset: { otDecision: '' } }),
+      },
+    )
+    if (!unchanged) await submitOt(orgId, day.userId, day.date, minutes, { uid, name: byName }, 'human')
+
+    const fresh = await AttendanceDay.findOne({ _id: day._id }).lean() as any
+    res.json({ day: serializeDay(fresh) })
+  } catch (err) {
+    console.error('[attendance] ot mark failed', err)
+    res.status(500).json({ error: 'ot_mark_failed' })
   }
 })
 
