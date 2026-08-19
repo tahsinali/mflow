@@ -10,6 +10,8 @@ interface Row {
   mlotTotal: number | null; mlotProvisional: boolean; grnUploaded: boolean
   dispatchTargetDate: string; dispatchedAt: string | null; dispatchDays: string[]; challanIds: string[]
 }
+type RangeKey = 'today' | 'yesterday' | 'last7' | 'last30' | 'mtd' | 'custom'
+const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', yesterday: 'Yesterday', last7: 'Last 7 days', last30: 'Last 30 days', mtd: 'Month to date', custom: 'Custom' }
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit' })
 const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
@@ -20,10 +22,14 @@ export default function DispatchHistoryPage() {
   const [loading, setLoading] = useState(true)
   const [loaded, setLoaded] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  // Client + dispatch-day filters — mirror the All Tasks board. Both survive a refresh (sessionStorage)
-  // and stack; the whole PO list is fetched once and filtered client-side. The date presets are gone.
+  // Client filter is client-side (the whole fetched page is small enough); the dispatch-date range is
+  // server-side (range/from/to query params, same preset pattern as the Demand Dashboard / SKU Profit
+  // pages) so a wide "Last 30 days" doesn't drag in the org's entire dispatch history unfiltered.
   const [clientFilter, setClientFilter] = useStickyState('dispatch.history.client')
-  const [dateFilter, setDateFilter] = useStickyState('dispatch.history.date')
+  const [range, setRange] = useStickyState('dispatch.history.range', 'last7')
+  const [customFrom, setCustomFrom] = useStickyState('dispatch.history.from', '')
+  const [customTo, setCustomTo] = useStickyState('dispatch.history.to', '')
+  const customReady = range !== 'custom' || (!!customFrom && !!customTo)
   const [closingKey, setClosingKey] = useState<string | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [kids, setKids] = useState<Record<string, any[]>>({})
@@ -45,13 +51,16 @@ export default function DispatchHistoryPage() {
   const load = async () => {
     setLoading(true); setErr(null)
     try {
-      const r = await apiGet<{ rows: Row[] }>('/po/dispatch-history')
+      const q = new URLSearchParams({ range })
+      if (range === 'custom' && customFrom && customTo) { q.set('from', customFrom); q.set('to', customTo) }
+      const r = await apiGet<{ rows: Row[] }>(`/po/dispatch-history?${q.toString()}`)
       setRows(r.rows)
     } catch {
       setErr('Dispatch history is available to the plant manager only.')
     } finally { setLoading(false); setLoaded(true) }
   }
-  useEffect(() => { load() }, [])
+  // Reload on preset change; for custom, only once both dates are picked (avoids a pointless fallback fetch).
+  useEffect(() => { if (customReady) load() }, [range, customFrom, customTo]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // User-owned close: a fully-dispatched PO drops off Prepare Dispatch but stays 'open' here until closed.
   const closePo = async (r: Row) => {
@@ -72,22 +81,15 @@ export default function DispatchHistoryPage() {
     } finally { setClosingKey(null) }
   }
 
-  // Distinct clients (by name — a no-GSTIN PO still filters cleanly) + dispatch days across the whole
-  // list, for the ≥2 gate on the client dropdown and the date input's min/max clamp.
+  // Distinct clients (by name — a no-GSTIN PO still filters cleanly) across the fetched (already
+  // date-windowed) rows, for the ≥2 gate on the client dropdown.
   const clientSet = new Set<string>()
   for (const r of rows) { const c = (r.clientName ?? '').trim(); if (c) clientSet.add(c) }
   const clients = [...clientSet].sort((a, b) => a.localeCompare(b))
-  const daySet = new Set<string>()
-  for (const r of rows) for (const d of r.dispatchDays) daySet.add(d)
-  const days = [...daySet].sort()
 
   usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
 
-  // Client narrows by name; date matches ANY day the PO shipped on (partial loads across days each count).
-  const visible = rows.filter(r =>
-    (!clientFilter || (r.clientName ?? '').trim() === clientFilter) &&
-    (!dateFilter || r.dispatchDays.includes(dateFilter)),
-  )
+  const visible = rows.filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
 
   // Totals across exactly what's on screen. GRN/MLOT are null on POs with no GRN / still open — summed as 0.
   const sum = (f: (r: Row) => number | null) => visible.reduce((a, r) => a + (f(r) ?? 0), 0)
@@ -112,34 +114,36 @@ export default function DispatchHistoryPage() {
         ))}
       </div>
 
-      {(clients.length >= 2 || days.length > 0 || dateFilter) && (
-        <div className="flex items-center gap-2 flex-wrap mb-3">
-          {clients.length >= 2 && (
-            <label className="flex items-center gap-1 text-xs text-gray-500">
-              Client
-              <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[11rem]">
-                <option value="">All clients</option>
-                {clients.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </label>
-          )}
-          {(days.length > 0 || dateFilter) && (
-            <label className="flex items-center gap-1 text-xs text-gray-500">
-              Dispatched
-              <input type="date" value={dateFilter}
-                min={days[0]} max={days[days.length - 1]}
-                onChange={e => setDateFilter(e.target.value)}
-                aria-label="Filter by dispatch date"
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white text-gray-700" />
-              {dateFilter && (
-                <button onClick={() => setDateFilter('')} aria-label="Clear dispatch date"
-                  className="text-gray-400 hover:text-gray-600 px-1 leading-none">✕</button>
-              )}
-            </label>
-          )}
-        </div>
-      )}
+      <div className="flex items-center gap-2 flex-wrap mb-3">
+        <label className="flex items-center gap-1 text-xs text-gray-500">
+          Dispatched
+          <select value={range} onChange={e => setRange(e.target.value)}
+            aria-label="Dispatch date range"
+            className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white">
+            {(Object.keys(RANGE_LABELS) as RangeKey[]).map(k => <option key={k} value={k}>{RANGE_LABELS[k]}</option>)}
+          </select>
+        </label>
+        {range === 'custom' && (
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            <input type="date" value={customFrom} max={customTo || undefined} onChange={e => setCustomFrom(e.target.value)}
+              aria-label="Custom range start" className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
+            <span className="text-gray-400">→</span>
+            <input type="date" value={customTo} min={customFrom || undefined} onChange={e => setCustomTo(e.target.value)}
+              aria-label="Custom range end" className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" />
+          </label>
+        )}
+        {clients.length >= 2 && (
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            Client
+            <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[11rem]">
+              <option value="">All clients</option>
+              {clients.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {range === 'custom' && !customReady && <p className="text-[11px] text-amber-500 -mt-2 mb-2">Pick both dates.</p>}
 
       {err && <p className="text-sm text-red-600 mb-2">{err}</p>}
       <div className="overflow-x-auto border border-gray-100 rounded">
