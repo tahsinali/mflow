@@ -204,10 +204,22 @@ Ravi      monthly   [       ]    [ 8]  [     ]  [    ▾]     [ 0 ]   no rate ·
 
 ### Decisions
 
-**Type is shown, not editable.** `User.wageType` lives on a different collection from the rate, so
-editing it in the grid would make one Save write two collections — and a flip invalidates whatever
-rate is in that row. Read-only text here; flip in the per-worker card, where the rate can be
-re-entered alongside it.
+**Type IS editable in the grid.** This reverses an earlier call in this same document. The reason
+for keeping it out was that flipping type invalidates the row's rate — true under the old model,
+where monthly read `monthlyWage` and daily read `dailyRate`. Under §2 both types take the SAME
+`monthlyWage` and the type only selects which formula divides it, so a flip is now a safe,
+same-number change. Combined with Shobhit's 2026-08-20 answer that **most of the floor is on the
+wrong type** (recorded monthly, actually daily, because monthly was the only path that worked), a
+read-only column would mean ~17 per-worker card visits — precisely the pain this grid exists to
+remove.
+
+Cost, accepted: one Save now writes two collections (`User.wageType` and `WorkerWage`). Handle it in
+the single bulk endpoint rather than having the client fire 17 profile PATCHes alongside it —
+partial failure across two endpoints is far worse than within one. Per row, write `User` first, then
+the wage row, and report each row's outcome; a half-applied row is still coherent under the new
+model (the salary is valid for either formula) but must not be reported as a success.
+
+Flipping type in the grid enables/disables that row's grace box live, since grace is monthly-only.
 
 **No effective-from control in the grid.** Writes go to the current month, matching the per-worker
 form's default. Future-dating a raise stays a per-worker-card operation.
@@ -278,7 +290,7 @@ existing row currently records nobody — untenable once one click can move 21 p
 ### `POST /api/reports/wages/bulk`
 
 ```
-body     { effectiveMonth, rows: [{ userId, monthlyWage, dailyHours, shiftStart,
+body     { effectiveMonth, rows: [{ userId, wageType, monthlyWage, dailyHours, shiftStart,
                                    weeklyOffDay, absenceGraceDays }] }
 returns  { saved: n, results: [{ userId, ok, error? }] }
 ```
@@ -291,6 +303,8 @@ returns  { saved: n, results: [{ userId, ok, error? }] }
   the single POST and the bulk endpoint call. The three-state `shiftStart` contract (key omitted =
   leave alone / `null` = clear to org default / number = set) must not drift between two
   implementations.
+- `wageType` writes `User.wageType` for that worker, in the same per-row unit as the wage write.
+  Explicit field allowlist — no `...req.body` spread reaching a `User` update.
 - `orgId` from `res.locals.orgId`, `updatedBy` from `res.locals.uid`, never from the body. Every
   `userId` re-checked against `User` in this org, as the single POST already does.
 
@@ -324,7 +338,34 @@ Everything verified as reading the fields this changes:
 - [ ] `EmployeesPage.tsx` — grid, plus the per-worker card's rate box relabelled for daily workers
       (it says "Daily rate ₹" today; both types now take a monthly salary).
 
-## 7. Migration
+## 7. Reclassifying the floor to daily — the real risk
+
+Shobhit, 2026-08-20: most of the floor is recorded as monthly but is actually daily. Re-typing them
+is the point of the grid. **It is also the single most dangerous thing in this design**, and it must
+not happen before the attendance data is checked.
+
+The two formulas depend on completely different data:
+
+- **monthly** pays `W` whether or not a single day was ever dispositioned. Attendance quality affects
+  only the deduction, which is now capped by a grace allowance.
+- **daily** pays `dayRate × present`, and `present` means an `AttendanceDay` with
+  `disposition === 'present'`. **No dispositions ⇒ near-zero pay.**
+
+So flipping the floor to daily converts attendance completeness from a reporting nicety into the
+thing that decides whether people get paid at all. As of 2026-08-11 only 3 of 181 August
+`AttendanceDay` rows carried any worked time, and no `PayrollMonth` had ever been closed — punch-outs
+were not happening. Human-set dispositions may well have filled the gap since; nobody has checked.
+
+**Required before any reclassification:** count August `AttendanceDay` rows by `disposition` for the
+workers being flipped. If `present` days are missing or sparse, fix the dispositions FIRST (the
+confirm queue and month grid already exist for exactly this) and reclassify after. Reclassifying
+first produces a payout of roughly zero for the floor, from correct code.
+
+Worth considering as a build item: have the grid show each worker's `present`-day count for the
+current month next to the type toggle, so the consequence of flipping someone is visible at the
+moment of flipping rather than discovered at close.
+
+## 8. Migration
 
 No `PayrollMonth` has ever been closed, so there is no frozen payout to stay compatible with.
 Confirm that is still true before building.
@@ -334,7 +375,7 @@ Existing daily rows carry `dailyRate` and no `monthlyWage`. **Do not auto-conver
 let them surface in the grid as a blank salary box for the correction sitting the grid exists for.
 Check first how many prod rows actually have `wageType: 'daily'`; it may be zero.
 
-## 8. Tests
+## 9. Tests
 
 New file alongside `test-shift-start.ts` / `test-hr-ops.ts`:
 
@@ -356,11 +397,15 @@ New file alongside `test-shift-start.ts` / `test-hr-ops.ts`:
 - partial-month monthly (mid-month joiner)
 - bulk endpoint: role gate, per-row results on partial failure, blank salary skipped, out-of-range
   values rejected, `shiftStart` and `weeklyOffDay` three-state preserved, `updatedBy` written
+- bulk endpoint writes `User.wageType` and the wage row as one per-row unit, reporting a row where
+  the first write lands and the second fails as a failure, not a success
+- flipping a worker monthly→daily keeps their `monthlyWage` intact and only changes which formula
+  prices them
 
 Then: backend `npx tsc --noEmit`, frontend `npm run build` (not `tsc --noEmit`), and `verifier-ui`
 for the grid.
 
-## 9. Open
+## 10. Open
 
 - Where the grace allowance is *reported*. Deducting past a limit is visible on the payslip; the
   allowance being consumed is not. Probably belongs on the month grid, not in this cut.
