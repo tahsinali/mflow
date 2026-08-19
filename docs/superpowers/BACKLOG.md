@@ -2,6 +2,42 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
+## SHIPPED — 2026-08-20 per-worker wage model + bulk rate editing (live: mflow-api-00358-snz + hosting)
+
+Replaces the flat divisor-26 pay rules with what the mill actually pays.
+Design: `docs/superpowers/specs/2026-08-20-wage-model-and-bulk-rate-editing-design.md`. Merge `45662e6`.
+
+- **monthly** = salaried employee: full salary, unauthorised leave docked only PAST a per-worker
+  grace allowance (`WorkerWage.absenceGraceDays`, default 0 so the deploy granted nobody a rise).
+- **daily** = `monthlyWage / that worker's working days × days present`. Working an own off day pays
+  MORE than the salary — it is a rate basis, not a ceiling. Do not "fix" totals above salary.
+- **Both types price off `monthlyWage`.** The stored `dailyRate` is a retired input, `$unset` by any
+  write so no stale per-day rate can survive and be read.
+- **Working days are per worker** (`WorkerWage.weeklyOffDay`): month − their own off day − holidays.
+  **No org-level fallback by design** — monthly staff are all Sunday, daily workers vary, so an
+  org-wide value is wrong for one group either way. `settings.attendance.absenceDivisor` is orphaned.
+- **An unset off day is a BLOCKER, never a guess:** `computeMonth` flags `missingOffDay` and prices
+  nothing, `openItems` blocks close and names them, `autoDisposition` auto-marks nothing so the day
+  reaches a human. This makes the `weeklyOffDays ?? [0]` trap unreachable rather than merely fixed —
+  `??` does not fire on prod's `[]`, so any fallback would count all 31 August days and cut every
+  affected rate ~16% silently.
+- **Employees gains an inline rate grid**: salary / hours / shift / week off / grace / pay TYPE across
+  the whole roster, one Save behind a diff confirm, live per-day column showing the divisor used.
+  Blank-salary rows are skipped, never written as 0 — a wage row is what enrols someone into payroll.
+  Backed by `POST /reports/wages/bulk` with per-row results. `WorkerWage` also gained `updatedBy`.
+
+**ON DEPLOY every prod worker had no `weeklyOffDay`, so payout showed ₹0 for all of them until the
+grid was filled in.** Intended (blank is a blocker) but jarring — set off days first thing.
+
+- **A human disposition can never be auto-corrected later.** `materializeRange` skips
+  `dispositionSource: 'human'`. So an attendance backlog fix must NOT bulk-mark weekly offs: a
+  blanket-Sunday pass permanently locks a wrong off day onto every daily worker whose day differs.
+  Pinned by a test in `src/test-wage-model.ts`.
+- **Not browser-verified at ship** — `verifier-ui` was not run; backend 1802 tests + both builds green.
+- Reclassifying the floor monthly→daily is the dangerous follow-up: monthly pays regardless of
+  dispositions, daily pays `dayRate × present`, so re-typing before attendance is dispositioned
+  produces a near-zero payout from correct code. Count `present` days first.
+
 ## SHIPPED — 2026-08-05 geo-fenced attendance, Phase 1 (live: mflow-api-00253-677 + hosting)
 
 Workers punch in/out from **My Warehouse → Punch In/Out**; irregularities go to an ops review queue.
