@@ -6,6 +6,7 @@ export const DISPATCHED_STATUSES = ['dispatched', 'reconciled', 'discrepancy'] a
 
 export interface AttributedLine {
   challanId: string
+  dispatchedAt: number | null
   gstMode: 'intra' | 'inter'
   clientSku: string
   batchCode?: string | null
@@ -48,6 +49,7 @@ export async function attributedDispatchLines(orgId: string, poNumber: string): 
       if (!(singlePoTagged || singlePoJobIdSet.has(String(l.jobId)))) continue
       out.push({
         challanId: String(c._id),
+        dispatchedAt: c.dispatchedAt ? new Date(c.dispatchedAt).getTime() : null,
         gstMode: (c.gstMode as 'intra' | 'inter') ?? 'inter',
         clientSku: l.clientSku,
         batchCode: l.batchCode ?? undefined,

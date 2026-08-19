@@ -89,6 +89,13 @@ test('buildDispatchHistory: multiple partial loads — a day filter shows the lo
   // Unwindowed, the row exposes EVERY IST day it shipped on — the frontend's day filter matches any of them.
   const all = await buildDispatchHistory(ORG)
   expect(all.find(x => x.poNumber === 'PO-MULTI')?.dispatchDays).toEqual(['2026-07-01', '2026-07-05'])
+  // Unwindowed, dispatchedValue is the LIFETIME total across both loads (30+40 units * 100 * 1.05).
+  expect(all.find(x => x.poNumber === 'PO-MULTI')?.dispatchedValue).toBe(7350)
+  // Windowed to just the Jul 5 load, dispatchedValue reports ONLY that load's ₹ — not the PO's lifetime
+  // total. This is the fix for the bug where a PO shipping across a window boundary inflated the shown
+  // total with dispatches from outside the selected period.
+  expect(day5.find(x => x.poNumber === 'PO-MULTI')?.dispatchedValue).toBe(4200)   // 40*100*1.05
+  expect(day1.find(x => x.poNumber === 'PO-MULTI')?.dispatchedValue).toBe(3150)  // 30*100*1.05
 })
 
 test('buildDispatchHistory: a closed PO with dispatched < ordered shows MLOT = the dispatch gap (no snapshot)', async () => {

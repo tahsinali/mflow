@@ -60,9 +60,11 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         challanIds: ((snap.challanIds as any[]) ?? []).map(String),
       })
     } else {
-      const d = await dispatchedForPo(orgId, m.poNumber, m.clientGstin)
+      const d = await dispatchedForPo(orgId, m.poNumber, m.clientGstin, { from, to })
       // A run already marked completed/expired is "closed" (a legacy close, pre-snapshot). For a closed PO
       // MLOT is final, so compute it live (ordered−dispatched + dispatched−received) even without a snapshot.
+      // MLOT always uses the LIFETIME dispatched value (d.value), never the windowed one — a period filter
+      // must not make a PO's true ordered/received gap look bigger or smaller than it is.
       const closed = m.draftStatus === 'completed' || m.draftStatus === 'expired'
       const mlot = computeMlot({ orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue })
       // Closed → final MLOT. Open but a GRN is already in → PROVISIONAL MLOT = the recon gap alone
@@ -76,7 +78,10 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
         status: closed ? 'closed' : 'open',
         closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
-        orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue,
+        // Displayed "Dispatched" is windowed when a window is set (d.windowedValue) — the ₹ actually
+        // shipped in the selected period, not the PO's lifetime total. orderedValue/receivedValue/mlotTotal
+        // stay whole-PO figures; only this one column is period-scoped.
+        orderedValue: m.orderedValue, dispatchedValue: d.windowedValue ?? d.value, receivedValue: d.receivedValue,
         mlotTotal, mlotProvisional, grnUploaded: d.receivedValue != null,
         dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: d.challanIds,

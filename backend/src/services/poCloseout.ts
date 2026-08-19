@@ -43,8 +43,14 @@ export function memberPosFromDraft(draft: any): MemberPo[] {
 // credited with exactly the line units on challans whose `poNumbers` is that one PO — no inference, no ratio.
 // Legacy debris (untagged `poNumbers: []` or multi-PO challans from the old flow) is NOT attributed here and
 // is removed in Phase C; a multi-PO challan must never credit its full units to each named PO.
-export async function dispatchedForPo(orgId: string, poNumber: string, clientGstin: string): Promise<{
-  units: number; value: number; receivedValue: number | null; challanIds: string[]
+//
+// `units`/`value`/`receivedValue`/`challanIds` are always LIFETIME totals — MLOT math (dispatch gap =
+// ordered − dispatched; recon gap = dispatched − received) needs the whole-PO figures or it misreports the
+// gap. `window`, if given, additionally returns `windowedValue` — dispatched value from lines whose challan
+// fell within [from, to] (inclusive) — for period-scoped display (e.g. Dispatch History's date filter)
+// without disturbing the MLOT inputs.
+export async function dispatchedForPo(orgId: string, poNumber: string, clientGstin: string, window?: { from?: Date; to?: Date }): Promise<{
+  units: number; value: number; receivedValue: number | null; challanIds: string[]; windowedValue: number | null
 }> {
   const gr = await GrnReceipt.findOne({ orgId, poNumber, clientGstin }).select('reconciliation grns').lean() as any
   const receivedValue = gr && (gr.grns as any[])?.length ? round2(Number(gr.reconciliation?.totalReceivedValue) || 0) : null
@@ -52,15 +58,22 @@ export async function dispatchedForPo(orgId: string, poNumber: string, clientGst
   // recovered by the per-line jobId → job.poNumber link; merged-job lines on multi-PO challans stay
   // excluded so no PO is ever credited another's units).
   const attributed = await attributedDispatchLines(orgId, poNumber)
-  let units = 0, value = 0
+  const fromMs = window?.from?.getTime(), toMs = window?.to?.getTime()
+  const windowSet = fromMs != null || toMs != null
+  let units = 0, value = 0, wValue = 0
   const challanIds = new Set<string>()
   for (const l of attributed) {
     if (l.dispatchedUnits <= 0) continue
-    units += l.dispatchedUnits
-    value += challanDispatchedValue([{ clientSku: '', dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice, gstRate: l.gstRate }], 'inter')
     challanIds.add(l.challanId)
+    const lineValue = challanDispatchedValue([{ clientSku: '', dispatchedUnits: l.dispatchedUnits, unitSellPrice: l.unitSellPrice, gstRate: l.gstRate }], 'inter')
+    units += l.dispatchedUnits
+    value += lineValue
+    if (windowSet) {
+      const inWindow = (fromMs == null || (l.dispatchedAt != null && l.dispatchedAt >= fromMs)) && (toMs == null || (l.dispatchedAt != null && l.dispatchedAt <= toMs))
+      if (inWindow) wValue += lineValue
+    }
   }
-  return { units: round2(units), value: round2(value), receivedValue, challanIds: [...challanIds] }
+  return { units: round2(units), value: round2(value), receivedValue, challanIds: [...challanIds], windowedValue: windowSet ? round2(wValue) : null }
 }
 
 // Write/upsert one immutable snapshot per member PO of a closed run. Idempotent on (orgId, poNumber, clientGstin).
