@@ -6,7 +6,11 @@ import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 interface Row {
   poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
   closeReason: 'all_dispatched' | 'expired' | null
-  orderedValue: number; dispatchedValue: number; receivedValue: number | null
+  // orderedValue/dispatchedValue/receivedValue/mlotTotal are the PO's LIFETIME totals — kept on the same
+  // basis so a row never looks internally inconsistent (e.g. a fully-shipped PO reading as "partially
+  // delivered" just because part of it shipped outside the selected window). dispatchedInWindow is the
+  // one period-scoped figure — used only for the totals strip, not shown per row.
+  orderedValue: number; dispatchedValue: number; receivedValue: number | null; dispatchedInWindow: number | null
   mlotTotal: number | null; mlotProvisional: boolean; grnUploaded: boolean
   dispatchTargetDate: string; dispatchedAt: string | null; dispatchDays: string[]; challanIds: string[]
 }
@@ -92,10 +96,14 @@ export default function DispatchHistoryPage() {
   const visible = rows.filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
 
   // Totals across exactly what's on screen. GRN/MLOT are null on POs with no GRN / still open — summed as 0.
+  // Ordered/GRN/MLOT are whole-PO lifetime sums (matching the table's per-row basis). Dispatched is the
+  // one exception: it sums dispatchedInWindow (₹ that actually shipped in the selected period) — a PO
+  // that also shipped outside the window doesn't inflate this figure, even though its row still shows its
+  // full lifetime "Dispatched" for internal consistency with "Ordered".
   const sum = (f: (r: Row) => number | null) => visible.reduce((a, r) => a + (f(r) ?? 0), 0)
   const totals = [
     { label: 'Ordered', value: sum(r => r.orderedValue) },
-    { label: 'Dispatched', value: sum(r => r.dispatchedValue) },
+    { label: 'Dispatched (period)', value: sum(r => r.dispatchedInWindow ?? r.dispatchedValue) },
     { label: 'GRN', value: sum(r => r.receivedValue) },
     { label: 'MLOT', value: sum(r => r.mlotTotal), warn: true },
   ]
@@ -104,10 +112,12 @@ export default function DispatchHistoryPage() {
     <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-3">Dispatch History</h1>
 
-      {/* Totals — Ordered / Dispatched / GRN / MLOT across the filtered POs. */}
+      {/* Totals — Ordered / Dispatched / GRN / MLOT across the filtered POs. Ordered/GRN/MLOT are lifetime
+          PO totals; only Dispatched is scoped to the selected date range (see title on that tile). */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
         {totals.map(t => (
-          <div key={t.label} className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
+          <div key={t.label} className="border border-gray-100 rounded px-3 py-2 bg-gray-50"
+            title={t.label === 'Dispatched (period)' ? 'Only the ₹ dispatched within the selected date range — other tiles and the table below show each PO\'s full lifetime totals.' : undefined}>
             <p className="text-[11px] uppercase tracking-wide text-gray-500">{t.label}</p>
             <p className={`text-lg font-semibold ${t.warn && t.value ? 'text-red-600' : 'text-gray-900'}`}>{inr(t.value)}</p>
           </div>

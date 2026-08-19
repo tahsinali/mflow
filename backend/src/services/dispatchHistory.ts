@@ -6,7 +6,13 @@ import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
 export interface DispatchHistoryRow {
   poNumber: string; clientGstin: string; clientName: string | null
   status: 'open' | 'closed'; closeReason: 'all_dispatched' | 'expired' | null
-  orderedValue: number; dispatchedValue: number; receivedValue: number | null
+  // orderedValue/dispatchedValue/receivedValue/mlotTotal are always the PO's LIFETIME totals — a date
+  // filter only decides which PO rows are relevant to a period, it must never make one PO row internally
+  // inconsistent (e.g. ordered=lifetime but dispatched=partial would make a fully-shipped PO look
+  // under-delivered just because part of it shipped outside the window). dispatchedInWindow is the ONE
+  // period-scoped figure, null when no window is set — for period aggregates (e.g. the page's totals
+  // strip), not for per-row display.
+  orderedValue: number; dispatchedValue: number; receivedValue: number | null; dispatchedInWindow: number | null
   // mlotTotal is the money-left-on-table value. Final for closed POs; for an OPEN PO that already has a
   // GRN it's a PROVISIONAL recon gap (dispatched−received only) with mlotProvisional=true; null otherwise.
   mlotTotal: number | null; mlotProvisional: boolean; grnUploaded: boolean
@@ -55,6 +61,10 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         status: 'closed', closeReason: snap.closeReason as 'all_dispatched' | 'expired',
         orderedValue: snap.orderedValue as number, dispatchedValue: snap.dispatchedValue as number,
         receivedValue: (snap.receivedValue as number | null) ?? null, mlotTotal: snap.mlotTotal as number, mlotProvisional: false,
+        // A closed PO's snapshot has no per-line dispatch dates to window against, so its FULL lifetime
+        // value counts toward a period total whenever it shows up in that period — a known, accepted gap
+        // (closed POs are the less common case for "what shipped this month" reconciliation).
+        dispatchedInWindow: (from != null || to != null) ? (snap.dispatchedValue as number) : null,
         grnUploaded: (snap.receivedValue as number | null) != null,
         dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: ((snap.challanIds as any[]) ?? []).map(String),
@@ -78,10 +88,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
         status: closed ? 'closed' : 'open',
         closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
-        // Displayed "Dispatched" is windowed when a window is set (d.windowedValue) — the ₹ actually
-        // shipped in the selected period, not the PO's lifetime total. orderedValue/receivedValue/mlotTotal
-        // stay whole-PO figures; only this one column is period-scoped.
-        orderedValue: m.orderedValue, dispatchedValue: d.windowedValue ?? d.value, receivedValue: d.receivedValue,
+        orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue, dispatchedInWindow: d.windowedValue,
         mlotTotal, mlotProvisional, grnUploaded: d.receivedValue != null,
         dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: d.challanIds,
