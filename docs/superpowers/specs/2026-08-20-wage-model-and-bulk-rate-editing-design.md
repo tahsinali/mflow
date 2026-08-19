@@ -356,6 +356,18 @@ thing that decides whether people get paid at all. As of 2026-08-11 only 3 of 18
 `AttendanceDay` rows carried any worked time, and no `PayrollMonth` had ever been closed — punch-outs
 were not happening. Human-set dispositions may well have filled the gap since; nobody has checked.
 
+**A human disposition set today cannot be auto-corrected later.** `materializeRange` skips
+`dispositionSource: 'human'` rows, and `POST /:month/bulk-disposition` stamps exactly that. So the
+August backlog fix (planned for 2026-08-21, plant manager or HR) must NOT bulk-mark weekly offs:
+monthly employees are Sunday but daily workers vary, so a blanket-Sunday pass permanently locks a
+wrong off day onto every daily worker whose real day differs, beyond the reach of the per-worker
+field shipping here. Mark only `present` / `approved_leave` / `unauthorised_leave`; leave weekly offs
+null and let `autoDisposition` fill them per worker once `weeklyOffDay` exists — auto rows stay
+correctable.
+
+Note also that dispositions and the divisor are independent: `D` comes from `weeklyOffDay`, never
+from what the days were marked as. Perfect dispositions do not remove the need to set the field.
+
 **Required before any reclassification:** count August `AttendanceDay` rows by `disposition` for the
 workers being flipped. If `present` days are missing or sparse, fix the dispositions FIRST (the
 confirm queue and month grid already exist for exactly this) and reclassify after. Reclassifying
