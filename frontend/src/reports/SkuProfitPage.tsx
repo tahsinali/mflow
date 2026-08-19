@@ -3,6 +3,7 @@ import { Treemap, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Car
 import { fetchSkuProfit, type SkuProfitReport, type SkuProfitRow } from './api'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { skuName } from '../lib/skuName'
+import { toCsv, downloadCsv, csvStamp, CsvButton } from '../lib/csv'
 
 type RangeKey = 'today' | 'last7' | 'last30' | 'mtd' | 'last90' | 'custom'
 const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', last7: 'Last 7 days', last30: 'Last 30 days', mtd: 'Month to date', last90: 'Last 90 days', custom: 'Custom' }
@@ -195,11 +196,30 @@ export default function SkuProfitPage() {
 
   const toggle = (sku: string) => setExpanded(prev => ({ ...prev, [sku]: !prev[sku] }))
 
+  const exportCsv = () => {
+    if (!report) return
+    const csv = toCsv(sortedSkus, [
+      { header: 'SKU', value: r => skuName(r) },
+      { header: 'Clients', value: r => r.clients.map(c => c.clientName).join('; ') },
+      { header: 'Units', value: r => r.units },
+      { header: 'Revenue ₹', value: r => Math.round(r.revenue) },
+      { header: 'Raw cost ₹', value: r => Math.round(r.rawCost) },
+      { header: 'Packing cost ₹', value: r => Math.round(r.packingCost) },
+      { header: 'Margin %', value: r => Math.round(r.marginPct * 1000) / 10 },
+      { header: 'Profit ₹', value: r => Math.round(r.profit) },
+      { header: 'Contribution %', value: r => Math.round(contribution(r.profit, report.totals.profit) * 1000) / 10 },
+    ])
+    downloadCsv(`profit-opportunity-${range}-${csvStamp()}.csv`, csv)
+  }
+
   return (
     <div className="p-4 max-w-4xl mx-auto">
       <div className="flex items-center justify-between mb-1">
         <h1 className="text-lg font-semibold">Profit Opportunity</h1>
-        <button onClick={load} disabled={loading} className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50">↻ Refresh</button>
+        <div className="flex items-center gap-2">
+          <CsvButton onClick={exportCsv} label="Export CSV" disabled={!report || sortedSkus.length === 0} />
+          <button onClick={load} disabled={loading} className="text-xs text-gray-500 hover:text-gray-800 disabled:opacity-50">↻ Refresh</button>
+        </div>
       </div>
       <p className="text-xs text-gray-400 mb-3">
         Profit ₹ each SKU represents from client orders with a dispatch target in this window (revenue − raw material − packing) — order-book demand, not yet-dispatched actuals. Use this to decide what to drop or promote.
