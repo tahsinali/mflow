@@ -22,6 +22,7 @@ import Challan from '../models/Challan'
 import PoCloseout from '../models/PoCloseout'
 import { memberPosFromDraft } from '../services/poCloseout'
 import { buildDispatchHistory } from '../services/dispatchHistory'
+import { resolveRange, istDay } from './demand'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -320,10 +321,11 @@ router.get('/dispatch-history', requireAuth, async (req, res) => {
   // Plant-manager-only: this view carries ₹ Ordered/Dispatched/GRN/MLOT totals, gated per the money-visibility policy.
   if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
-  const from = req.query.from ? new Date(String(req.query.from)) : undefined
-  const to = req.query.to ? new Date(String(req.query.to)) : undefined
-  const rows = await buildDispatchHistory(orgId, from, to)
-  res.json({ rows })
+  const { range, from, to } = resolveRange(String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date())
+  // resolveRange's `to` is exclusive (start of the next day); buildDispatchHistory's is inclusive — trim 1ms.
+  const inclusiveTo = new Date(to.getTime() - 1)
+  const rows = await buildDispatchHistory(orgId, from, inclusiveTo)
+  res.json({ rows, scope: { range, from: istDay(from), to: istDay(inclusiveTo) } })
 })
 
 router.post('/:id/recommend', requireAuth, async (req, res) => {
