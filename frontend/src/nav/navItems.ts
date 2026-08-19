@@ -136,7 +136,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'Daily Review', path: '/daily-review', icon: LayoutDashboard, roles: ['analyst', 'plant_manager', 'ops_manager'] },
       { label: 'Demand', path: '/demand', icon: ListOrdered, roles: MGRS },
       { label: 'Stock Levels', path: '/stock-alerts', icon: Bell, roles: WORKFLOW_ROLES },
-      { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       { label: 'Quality', path: '/quality', icon: Activity, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'supervisor'] },
       { label: 'Upkeep', path: '/compliance/dashboard', icon: ClipboardCheck, roles: COMPLIANCE_MGR },
       // Incident triage + register — managers turn reports into assigned work and track them.
@@ -275,6 +274,8 @@ export const NAV: NavSectionDef[] = [
     section: 'Money',
     entries: [
       { label: 'GRNs', path: '/dispatch/grn', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      // Per-PO Ordered/Dispatched/GRN/MLOT — plant-manager-only ₹ view, so it lives with the rest of Money.
+      { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
       // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
       // analyst reads the full register too (2026-08-19) — a claim is money OUT, an expense, which
