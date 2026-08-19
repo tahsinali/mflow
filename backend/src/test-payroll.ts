@@ -33,20 +33,29 @@ beforeEach(async () => {
   ravi = await makeUser(orgId, { displayName: 'Ravi', joinedOn: new Date('2026-01-01') })
 })
 
+// `weeklyOffDay: 0` (Sunday) on every seeded worker is REQUIRED, not decoration: it is the only
+// source of a worker's off day (there is no org-level fallback), and without it computeMonth cannot
+// count their working days and prices them at "unknown" rather than at a number. June 2026 starts on
+// a Monday and holds 4 Sundays, so 30 − 4 = 26 working days — which is why WAGE/26 = ₹1000/day still
+// reads the same as it did under the retired flat divisor.
 async function enrol(user: any, monthlyWage = WAGE, dailyHours = 8, effectiveMonth = '2026-01') {
   await WorkerWage.create({
     orgId, userId: user.firebaseUid, userName: user.displayName,
-    monthlyWage, dailyHours, effectiveMonth, createdBy: 'seed',
+    monthlyWage, dailyHours, effectiveMonth, weeklyOffDay: 0, createdBy: 'seed',
   })
 }
 
-// A daily worker's row carries `dailyRate` instead of `monthlyWage` — see WorkerWage.ts. The user
-// itself must also be tagged `wageType: 'daily'`, since that (not the wage row) is what
-// services/wages.ts resolves `type` from.
-async function enrolDaily(user: any, dailyRate: number, dailyHours = 8, effectiveMonth = '2026-01') {
+// A daily worker's row carries a `monthlyWage` exactly like a monthly worker's — the type only
+// decides which formula divides it (daily = monthlyWage / workingDays × daysPresent). The retired
+// `dailyRate` field is no longer an input. The user itself must also be tagged `wageType: 'daily'`,
+// since that (not the wage row) is what services/wages.ts resolves `type` from.
+//
+// `perDay` is what one day should be worth, expressed as the salary that yields it over June's 26
+// working days — so every call site keeps the per-day figure it was written around.
+async function enrolDaily(user: any, perDay: number, dailyHours = 8, effectiveMonth = '2026-01') {
   await WorkerWage.create({
     orgId, userId: user.firebaseUid, userName: user.displayName,
-    dailyRate, dailyHours, effectiveMonth, createdBy: 'seed',
+    monthlyWage: perDay * DIVISOR, dailyHours, effectiveMonth, weeklyOffDay: 0, createdBy: 'seed',
   })
 }
 
@@ -188,11 +197,15 @@ test('an unset wageType resolves to monthly — byte-identical to the existing m
   expect(line.deduction).toBe(2 * (WAGE / DIVISOR))
   expect(line.netPayable).toBe(WAGE - 2000)
   expect(line.partialMonth).toBe(false)
-  expect(line.dailyRate).toBeUndefined()
+  // `dailyRate` is now the DERIVED value of one day, carried on every line rather than being a
+  // stored daily-worker-only field — it is what priced this worker's deduction and overtime.
+  expect(line.dailyRate).toBe(WAGE / DIVISOR)
+  expect(line.weeklyOffDay).toBe(0)
+  expect(line.workingDays).toBe(DIVISOR)     // June 2026: 30 days − 4 Sundays
   expect(line.presentDays).toBeUndefined()   // no meaning for a monthly line — payableDays is what explains `earned`
 })
 
-test('a daily worker earns dailyRate × present days only — unauthorised leave deducts nothing', async () => {
+test('a daily worker earns salary ÷ working days × present days only — unauthorised leave deducts nothing', async () => {
   const daily = await makeUser(orgId, { displayName: 'Daily Dave', wageType: 'daily', joinedOn: new Date('2026-01-01') })
   await enrolDaily(daily, 500)
   await cleanMonth()
@@ -206,7 +219,9 @@ test('a daily worker earns dailyRate × present days only — unauthorised leave
   expect(line.earned).toBe(500 * presentDays)
   expect(line.deduction).toBe(0)                          // no absence math for a daily worker
   expect(line.netPayable).toBe(500 * presentDays)
-  expect(line.monthlyWage).toBe(0)
+  // A daily worker now carries a real monthlyWage — it is the basis their day rate is derived from
+  // (500 × 26 working days), not a field that stays 0 for their model.
+  expect(line.monthlyWage).toBe(500 * DIVISOR)
   // The Payout sheet's Days column reads THIS for a daily worker, not payableDays — it's the number
   // that actually produced `earned` (earned = dailyRate × presentDays).
   expect(line.presentDays).toBe(presentDays)
@@ -270,7 +285,9 @@ test('close freezes wageType and dailyRate for both models', async () => {
   const raviLine = res.body.lines.find((l: any) => l.userId === ravi.firebaseUid)
   const dailyLine = res.body.lines.find((l: any) => l.userId === daily.firebaseUid)
   expect(raviLine.wageType).toBe('monthly')
-  expect(raviLine.dailyRate ?? null).toBeFalsy()
+  // Frozen for BOTH models now — a monthly worker's day is worth something too (it prices their
+  // absence deduction and their overtime hour), and freezing it records what that was in THIS month.
+  expect(raviLine.dailyRate).toBe(WAGE / DIVISOR)
   expect(raviLine.presentDays ?? null).toBeFalsy()
   expect(dailyLine.wageType).toBe('daily')
   expect(dailyLine.dailyRate).toBe(500)
@@ -287,11 +304,10 @@ test('close freezes wageType and dailyRate for both models', async () => {
   expect(frozenRavi.presentDays ?? null).toBeFalsy()
 })
 
-// Defense in depth for the route-level "never both fields" guarantee: even if a WorkerWage row
-// somehow carries a stray dailyRate alongside its monthlyWage (route validation should prevent
-// this, but the freeze must not trust the row's field shape either), computeMonth must gate the
-// frozen `dailyRate` by `type`, not by whatever happens to be present on the row.
-test('a monthly worker`s frozen line never carries a stray dailyRate, even if the row does', async () => {
+// `dailyRate` is a RETIRED input: it is never written and never read to price anything, so a stray
+// value left on a row by a pre-migration write must have no effect whatsoever. The frozen line's
+// dailyRate is derived from monthlyWage ÷ workingDays, never lifted off the row.
+test('a stray stored dailyRate on the row cannot influence what is computed or frozen', async () => {
   await enrol(ravi)
   // Bypass the route entirely — simulate a row left over from before a wageType flip, or any other
   // way a stray field could land on disk.
@@ -300,12 +316,13 @@ test('a monthly worker`s frozen line never carries a stray dailyRate, even if th
 
   const line = await lineFor(ravi.firebaseUid)
   expect(line.wageType).toBe('monthly')
-  expect(line.dailyRate).toBeUndefined()   // the stray value must not leak into the computed line
+  expect(line.dailyRate).toBe(WAGE / DIVISOR)   // derived, NOT the stray 999
+  expect(line.earned).toBe(WAGE)
 
   const res = await pm().post(`/api/payroll/${MONTH}/close`).send({})
   expect(res.status).toBe(201)
   const frozen = res.body.lines.find((l: any) => l.userId === ravi.firebaseUid)
-  expect(frozen.dailyRate == null).toBe(true)   // nor into the frozen payslip
+  expect(frozen.dailyRate).toBe(WAGE / DIVISOR)   // nor into the frozen payslip
 })
 
 // ── blockers ─────────────────────────────────────────────────────────────────

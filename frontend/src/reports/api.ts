@@ -46,10 +46,19 @@ export const savePnlOverrides = (month: string, overrides: PnlOverrides) =>
 export type WageType = 'daily' | 'monthly'
 export interface WageRow {
   _id: string; userId: string; userName: string
+  // BOTH wage types price off monthlyWage: a daily worker earns monthlyWage / workingDays ×
+  // daysPresent. `dailyRate` is the RETIRED stored field — still typed so a legacy row round-trips,
+  // never written, and never read to price anything.
   monthlyWage?: number; dailyRate?: number; dailyHours: number
   // Minutes since local midnight this worker's fixed shift starts, or undefined — falls back to
   // the org-wide shift window for late-arrival detection when not set (no per-worker default).
   shiftStart?: number
+  // This worker's weekly off day, 0-6 (Sun=0), or undefined when never set. There is NO org-level
+  // fallback: undefined means the worker cannot be priced at all (it is the divisor behind every
+  // rate), so the UI must flag it rather than showing a number.
+  weeklyOffDay?: number
+  // Unauthorised-leave days absorbed before a monthly worker's pay is docked. Ignored for daily.
+  absenceGraceDays: number
   effectiveMonth: string; active: boolean; inherited: boolean; wageType: WageType
 }
 export interface WageWorker {
@@ -71,19 +80,39 @@ export interface CashFlowStatement {
 }
 export const fetchCashFlow = (month: string) => apiGet<CashFlowStatement>(`/reports/cash-flow?month=${month}`)
 
-export const fetchWages = (month: string) => apiGet<{ wages: WageRow[]; pool: number }>(`/reports/wages?month=${month}`)
+// `holidays` are the org holidays falling inside `month`, so the client can compute each worker's
+// working-day count EXACTLY as services/attendanceCalendar.ts workingDaysForWorker does. Sent from
+// the server rather than derived here because the divisor is the number the grid displays next to
+// every rate, and an approximation of it would be worse than not showing it.
+export const fetchWages = (month: string) =>
+  apiGet<{ wages: WageRow[]; pool: number; holidays: string[] }>(`/reports/wages?month=${month}`)
 export const fetchWageWorkers = () => apiGet<{ workers: WageWorker[] }>('/reports/wages/workers')
-// `rate` carries exactly the field the worker's wageType calls for — the route rejects the wrong
-// one. Upserts by (userId, effectiveMonth): this is ALSO how an edit is saved, inherited row or
-// not — there is no separate "correct an existing row" call anymore (PATCH /:id is gone). Called
-// from the Employees page — the standalone Wages page was retired once the employee master could
-// hold the rate itself, so there's no reason to make a plant manager visit two pages for one answer.
-// `shiftStart` (minutes since midnight): omit to leave whatever the row already has untouched,
-// `null` to explicitly clear it back to the org-wide default, a number to set it.
-export const addWage = (
-  userId: string, rate: { monthlyWage?: number; dailyRate?: number }, effectiveMonth: string, dailyHours: number,
-  shiftStart?: number | null,
-) => apiPost('/reports/wages', { userId, ...rate, effectiveMonth, dailyHours, shiftStart })
+// One wage-row write. Upserts by (userId, effectiveMonth): this is ALSO how an edit is saved,
+// inherited row or not — there is no separate "correct an existing row" call (PATCH /:id is gone).
+//
+// THREE-STATE fields (`shiftStart`, `weeklyOffDay`): omit the key to leave whatever the row already
+// has, send `null` to clear it, send a number to set it. Getting this wrong silently rewrites
+// somebody's shift or off day, so the server enforces the same three states.
+//
+// `wageType` is optional and writes `User.wageType` — sent by the rate grid, which edits the type
+// and the rate together, and omitted by any caller that only means to touch the rate.
+export interface WageWrite {
+  userId: string
+  wageType?: WageType
+  monthlyWage: number
+  dailyHours: number
+  shiftStart?: number | null
+  weeklyOffDay?: number | null
+  absenceGraceDays?: number
+}
+export const addWage = (row: WageWrite, effectiveMonth: string) =>
+  apiPost('/reports/wages', { ...row, effectiveMonth })
+
+// The rate grid's Save — the whole roster in one round trip. Deliberately per-row results rather
+// than one pass/fail: rows are independent, so a bad row is reported and the rest still save.
+export interface BulkWageResult { userId: string; ok: boolean; error?: string }
+export const bulkSaveWages = (rows: WageWrite[], effectiveMonth: string) =>
+  apiPost<{ saved: number; results: BulkWageResult[] }>('/reports/wages/bulk', { effectiveMonth, rows })
 
 // ── SKU Profit Opportunity (demand-based, per-SKU ranked) ────────────────────
 export interface SkuProfitClientRow {

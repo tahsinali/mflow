@@ -92,6 +92,65 @@ export function workingDaysInMonth(cal: Pick<CalendarSettings, 'weeklyOffDays' |
   return eachDate(first, last).filter(date => !cal.weeklyOffDays.includes(weekdayOf(date)) && !cal.holidays.has(date)).length
 }
 
+/** How many working days the month holds FOR ONE WORKER — every date that is neither their own
+ *  weekly off day nor a named holiday. This is the denominator of every rate the app computes: a
+ *  worker's day rate is `monthlyWage / workingDaysForWorker`, which prices their overtime hour, their
+ *  absence deduction, and (for a daily worker) their entire payslip.
+ *
+ *  Returns `null` when the worker has no `weeklyOffDay`, and callers MUST propagate that rather than
+ *  substituting a number. There is no org-level fallback by design (see WorkerWage.weeklyOffDay):
+ *  monthly employees are all Sunday but daily workers vary per person, so an org-wide value is wrong
+ *  for one group either way. The org's `weeklyOffDays` is empty in prod and `calendarSettings` reads
+ *  it as `?? [0]`, which does NOT fire on `[]` — so a fallback here would quietly count all 31 days
+ *  of August and cut every affected worker's day rate ~16% with nothing on screen to show for it.
+ *  Unset is a blocker (openItems.workersWithoutOffDay), never a guess. */
+export function workingDaysForWorker(
+  cal: Pick<CalendarSettings, 'holidays'>,
+  month: string,
+  weeklyOffDay: number | undefined,
+): number | null {
+  if (weeklyOffDay == null) return null
+  const { first, last } = monthBounds(month)
+  return eachDate(first, last)
+    .filter(date => weekdayOf(date) !== weeklyOffDay && !cal.holidays.has(date)).length
+}
+
+/** Latest WorkerWage doc per worker in force for `month` — the "latest row at or before M"
+ *  effective-dating rule, in raw document form.
+ *
+ *  Lives HERE rather than in services/wages.ts (where it used to) so that materialization can resolve
+ *  a worker's weekly off day without importing wages.ts, which already imports this file — that edge
+ *  would be a require cycle. wages.ts imports it back out of here instead, so the rule that a June
+ *  raise carries into July still exists in exactly one place. Getting that rule wrong has already
+ *  cost one silent bug (see wages.ts) and two copies is how it happens again. */
+export async function effectiveWageRows(orgId: string, month: string): Promise<any[]> {
+  // 'YYYY-MM' sorts lexicographically in chronological order, so a plain string sort is a date sort.
+  // Tie-break on _id is unreachable (unique index on orgId+userId+effectiveMonth) but makes the pick
+  // deterministic if that index is ever dropped.
+  const rows = await WorkerWage.find({ orgId, effectiveMonth: { $lte: month } })
+    .sort({ effectiveMonth: -1, _id: -1 }).lean() as any[]
+  const latest = new Map<string, any>()
+  for (const r of rows) {
+    // A row still awaiting migration has no userId; dedupe it on its raw name instead so it is
+    // counted exactly once rather than dropped or double-counted.
+    const key = r.userId || `name:${String(r.workerName ?? '').trim().toLowerCase()}`
+    if (!key || key === 'name:' || latest.has(key)) continue   // first hit per worker is the latest
+    latest.set(key, r)
+  }
+  return [...latest.values()]
+}
+
+/** userId -> that worker's weekly off day in force for `month`, absent when they have none set. */
+export async function offDaysForMonth(orgId: string, month: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  for (const r of await effectiveWageRows(orgId, month)) {
+    if (r.userId && r.weeklyOffDay != null && Number.isFinite(Number(r.weeklyOffDay))) {
+      out.set(String(r.userId), Number(r.weeklyOffDay))
+    }
+  }
+  return out
+}
+
 export interface EnrolledWorker {
   userId: string
   userName: string
@@ -162,12 +221,16 @@ function autoDisposition(
   cal: CalendarSettings,
   date: string,
   existing: { firstInAt?: Date; workedMinutes?: number } | undefined,
+  weeklyOffDay: number | undefined,
 ): string | null {
   // Punches beat the calendar. A worker who came in on a Sunday was present, and auto-marking that
   // day 'weekly_off' would erase real attendance.
   if (existing?.firstInAt || (existing?.workedMinutes ?? 0) > 0) return 'present'
   if (cal.holidays.has(date)) return 'holiday'
-  if (cal.weeklyOffDays.includes(weekdayOf(date))) return 'weekly_off'
+  // The worker's OWN off day, never the org's (see workingDaysForWorker). A worker with none set
+  // auto-marks nothing, so their off days land in the confirm queue and a human decides — a visible
+  // gap rather than a wrong day silently stamped on someone's attendance.
+  if (weeklyOffDay != null && weekdayOf(date) === weeklyOffDay) return 'weekly_off'
   return null
 }
 
@@ -202,6 +265,14 @@ export async function materializeRange(
   const dates = eachDate(effectiveFrom, to)
   if (!dates.length) return empty
 
+  // Off days are effective-dated on WorkerWage, and this window is 45 days wide — it straddles month
+  // boundaries routinely. Resolve per MONTH in the range (at most three) and look up per date, never
+  // once for the whole run: using one month's value across a boundary is the silent-wrong-month bug.
+  const months = [...new Set(dates.map(d => d.slice(0, 7)))]
+  const offDayByMonth = new Map<string, Map<string, number>>(
+    await Promise.all(months.map(async m => [m, await offDaysForMonth(orgId, m)] as const)),
+  )
+
   const existing = await AttendanceDay.find({
     orgId, userId: { $in: workers.map(w => w.userId) }, date: { $gte: effectiveFrom, $lte: to },
   }).select('userId date firstInAt workedMinutes disposition dispositionSource').lean() as any[]
@@ -219,7 +290,7 @@ export async function materializeRange(
       if (!employedOn(w, date)) continue
 
       const row = byKey.get(`${w.userId}|${date}`)
-      const auto = autoDisposition(cal, date, row)
+      const auto = autoDisposition(cal, date, row, offDayByMonth.get(date.slice(0, 7))?.get(w.userId))
 
       if (!row) {
         created++

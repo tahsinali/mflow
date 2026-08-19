@@ -160,17 +160,15 @@ test('an unmigrated row is counted once, not once per month it carries forward',
 
 // ── final-review fix: the "Active labour pool" total must be daily-aware, and `active` retired ──
 
-// C2: previously `GET /` summed only `monthlyWage`, so a daily worker contributed ₹0 to the pool
-// shown on this exact page even though their rate was just entered here. Now it reuses the same
-// daily-aware pricing as MIS's `sumWagePool` (dailyRate × workingDaysInMonth for a daily worker).
-test('the Wages-page pool includes a daily worker`s dailyRate × workingDays contribution', async () => {
+// Both wage types price off `monthlyWage` now, so a daily worker's contribution to the pool IS
+// their monthlyWage — no conversion. The old `dailyRate × workingDaysInMonth` arithmetic existed
+// only to reach that same figure from a stored per-day rate, which is no longer an input.
+test('the Wages-page pool counts a daily worker at their monthlyWage, same as a monthly one', async () => {
   const daily = await makeUser(orgId, { displayName: 'Daily Dave', wageType: 'daily', joinedOn: JOINED })
   await setWage(ravi.firebaseUid, 18000, '2026-08')
-  await setDailyWage(daily.firebaseUid, 500, '2026-08')
+  await setWage(daily.firebaseUid, 13000, '2026-08')
 
-  const cal = await calendarSettings(orgId)
-  const workingDays = workingDaysInMonth(cal, '2026-08')
-  const expectedPool = 18000 + 500 * workingDays
+  const expectedPool = 18000 + 13000
 
   const res = await pm().get('/api/reports/wages?month=2026-08')
   expect(res.status).toBe(200)
@@ -202,36 +200,40 @@ test('workers pick-list flags who has no wage on file', async () => {
   expect(byName['Sita']).toBe(false)
 })
 
-// ── daily wageType: route-level validation (Phase 3) ─────────────────────────
-// Which rate field a row may carry is chosen by the WORKER's User.wageType, not by whichever field
-// the caller happens to send — this is the one part of Phase 3 that runs on operator input.
+// ── one rate field for both wage types ───────────────────────────────────────
+// `monthlyWage` is required whatever the worker's type — a daily worker earns
+// monthlyWage / workingDays × daysPresent, so the salary is their basis too.
 
-test('POST rejects a daily worker`s row missing dailyRate, and rejects monthlyWage for one', async () => {
+test('POST requires monthlyWage for a daily worker, exactly as for a monthly one', async () => {
   const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily' })
 
   const missing = await pm().post('/api/reports/wages').send({ userId: dev.firebaseUid, effectiveMonth: '2026-08' })
   expect(missing.status).toBe(400)
   expect(missing.body.error).toBe('wages_invalid')
 
-  // Sending the wrong field entirely (monthlyWage for a daily worker) is rejected the same way —
-  // the field is chosen by wageType, not by what the caller happened to populate.
-  const wrongField = await pm().post('/api/reports/wages')
-    .send({ userId: dev.firebaseUid, monthlyWage: 500, effectiveMonth: '2026-08' })
-  expect(wrongField.status).toBe(400)
-  expect(wrongField.body.error).toBe('wages_invalid')
+  // The SAME field is accepted for a daily worker as for a monthly one — this used to be rejected,
+  // back when a daily row carried the retired `dailyRate` instead.
+  const ok = await pm().post('/api/reports/wages')
+    .send({ userId: dev.firebaseUid, monthlyWage: 13000, effectiveMonth: '2026-08' })
+  expect(ok.status).toBe(201)
+  expect(ok.body.monthlyWage).toBe(13000)
 })
 
-test('POST clears the opposite rate field — a daily worker`s row never carries a stray monthlyWage', async () => {
+test('POST clears the retired dailyRate off a row it writes, so no stale per-day rate survives', async () => {
   const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily' })
-  const res = await setDailyWage(dev.firebaseUid, 500, '2026-08')
+  await WorkerWage.create({
+    orgId, userId: dev.firebaseUid, userName: dev.displayName,
+    dailyRate: 500, effectiveMonth: '2026-08', createdBy: 'legacy',
+  })
+  const res = await setWage(dev.firebaseUid, 13000, '2026-08')
   expect(res.status).toBe(201)
-  expect(res.body.dailyRate).toBe(500)
-  expect(res.body.monthlyWage == null).toBe(true)
+  expect(res.body.monthlyWage).toBe(13000)
+  expect(res.body.dailyRate == null).toBe(true)
 
   // Not just the API response shape — the stored document itself has no stray monthlyWage.
   const doc = await mongoose.connection.collection('workerwages').findOne({ orgId, userId: dev.firebaseUid })
-  expect(doc?.dailyRate).toBe(500)
-  expect(doc?.monthlyWage).toBeUndefined()
+  expect(doc?.dailyRate).toBeUndefined()   // the legacy per-day rate is $unset by the write
+  expect(doc?.monthlyWage).toBe(13000)
 })
 
 // ── Phase 4: rate book simplified — no deactivate, no history-rewriting edit ──
