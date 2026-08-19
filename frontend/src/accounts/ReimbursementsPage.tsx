@@ -56,7 +56,8 @@ export default function ReimbursementsPage() {
   const { user } = useAuth()
   const roles = user?.roles ?? []
   const isAnalyst = roles.includes('analyst')
-  if (!roles.some(r => CLAIM_ROLES.includes(r)) && !isAnalyst) {
+  const isHr = roles.includes('hr')
+  if (!roles.some(r => CLAIM_ROLES.includes(r)) && !isAnalyst && !isHr) {
     return (
       <div className="max-w-lg mx-auto px-4 py-16 text-center text-gray-400">
         <Receipt className="w-10 h-10 mx-auto mb-3 opacity-40" />
@@ -66,10 +67,11 @@ export default function ReimbursementsPage() {
   }
   // plant_manager approves; accountant AND analyst see the full register read-only (books/
   // reconciliation for accountant; analyst's income/expense split shows expenses, and a
-  // reimbursement is money OUT); everyone else files + tracks only their own.
+  // reimbursement is money OUT); hr reads the register and pays approved claims but cannot
+  // approve/reject/send-back; everyone else files + tracks only their own.
   const isPm = roles.includes('plant_manager')
-  const canSeeAll = isPm || roles.includes('accountant') || isAnalyst
-  return canSeeAll ? <ApprovalQueueView canManage={isPm} /> : <MyRequestsView />
+  const canSeeAll = isPm || roles.includes('accountant') || isAnalyst || isHr
+  return canSeeAll ? <ApprovalQueueView canApprove={isPm} canPay={isPm || isHr} /> : <MyRequestsView />
 }
 
 function StatusPill({ status }: { status: Status }) {
@@ -398,7 +400,7 @@ function ClaimEditor({ claim, onClose, onSaved }: { claim: Claim | null; onClose
 // ─────────────────────────────────────────────────────────────────────────────
 // Plant-manager view — approval queue + history
 // ─────────────────────────────────────────────────────────────────────────────
-function ApprovalQueueView({ canManage }: { canManage: boolean }) {
+function ApprovalQueueView({ canApprove, canPay }: { canApprove: boolean; canPay: boolean }) {
   const [claims, setClaims] = useState<Claim[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -423,8 +425,10 @@ function ApprovalQueueView({ canManage }: { canManage: boolean }) {
         <h1 className="text-xl font-bold mb-1">Reimbursements</h1>
         <button onClick={() => setAdding(true)} className="text-sm font-medium text-blue-600 hover:text-blue-800">+ Add a reimbursement</button>
       </div>
-      <p className="text-sm text-gray-500 mb-5">{canManage
+      <p className="text-sm text-gray-500 mb-5">{canApprove
         ? 'Approve staff out-of-pocket claims. Approved claims post to payables and appear in Cash Flow.'
+        : canPay
+        ? 'Mark approved claims as paid. Approve/reject stays with the plant manager.'
         : 'View staff reimbursement claims and their status. Approved claims post to payables and appear in Cash Flow.'}</p>
 
       {!loading && !err && (
@@ -458,7 +462,7 @@ function ApprovalQueueView({ canManage }: { canManage: boolean }) {
         </>
       )}
 
-      {selected && <ApprovalDrawer claim={selected} canManage={canManage} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); load() }} />}
+      {selected && <ApprovalDrawer claim={selected} canApprove={canApprove} canPay={canPay} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); load() }} />}
       {adding && <ClaimEditor claim={null} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load() }} />}
     </div>
   )
@@ -484,7 +488,7 @@ function ClaimRow({ claim, onClick }: { claim: Claim; onClick: () => void }) {
   )
 }
 
-function ApprovalDrawer({ claim, canManage, onClose, onChanged }: { claim: Claim; canManage: boolean; onClose: () => void; onChanged: () => void }) {
+function ApprovalDrawer({ claim, canApprove, canPay: canPayRole, onClose, onChanged }: { claim: Claim; canApprove: boolean; canPay: boolean; onClose: () => void; onChanged: () => void }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [mode, setMode] = useState<'view' | 'send_back' | 'reject' | 'pay'>('view')
@@ -500,9 +504,10 @@ function ApprovalDrawer({ claim, canManage, onClose, onChanged }: { claim: Claim
   const reject = () => { if (!reason.trim()) { setErr('Give a reason.'); return } act(() => apiPost(`/reimbursements/${claim._id}/reject`, { reason: reason.trim() })) }
   const markPaid = () => act(() => apiPost(`/reimbursements/${claim._id}/mark-paid`, { payoutMethod: method }))
 
-  // Accountant view is read-only — the register + detail + history, but no approve/reject/pay actions.
-  const canAct = canManage && claim.status === 'submitted'
-  const canPay = canManage && claim.status === 'approved'
+  // Accountant/analyst view is read-only. plant_manager gets approve/send-back/reject; plant_manager
+  // and hr both get mark-paid (hr has payout execution only, no approval power).
+  const canAct = canApprove && claim.status === 'submitted'
+  const canPay = canPayRole && claim.status === 'approved'
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
@@ -544,7 +549,7 @@ function ApprovalDrawer({ claim, canManage, onClose, onChanged }: { claim: Claim
               <button onClick={markPaid} disabled={busy} className="flex-1 bg-emerald-600 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Confirm paid</button>
             </div>
           </div>
-        ) : canManage ? (
+        ) : canAct || canPay ? (
           <div className="flex flex-wrap gap-2 mt-4">
             {canAct && <button onClick={approve} disabled={busy} className="flex-1 min-w-[120px] bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">Approve</button>}
             {canAct && <button onClick={() => setMode('send_back')} className="flex-1 min-w-[100px] border border-amber-300 text-amber-700 rounded-lg py-2.5 text-sm font-medium">Send back</button>}

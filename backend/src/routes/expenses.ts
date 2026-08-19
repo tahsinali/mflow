@@ -27,8 +27,8 @@ const canVerify = (res: Response) => hasMoneyAccess(res)
 // Reimbursements/Materials Waste. Never grants verify/reject/mark-paid — those stay canVerify-only.
 const canViewAll = (res: Response) => canVerify(res) || hasRole(res, 'analyst')
 
-// Who may log an expense: supervisors + all manager roles + the books role.
-const LOGGER_ROLES = ['plant_manager', 'ops_manager', 'accountant', 'quality_manager', 'inventory_manager', 'supervisor']
+// Who may log an expense: supervisors + all manager roles + the books role + analyst.
+const LOGGER_ROLES = ['plant_manager', 'ops_manager', 'accountant', 'quality_manager', 'inventory_manager', 'supervisor', 'analyst']
 const canLog = (res: Response) => (res.locals.roles as string[]).some(r => LOGGER_ROLES.includes(r))
 
 // ── line building ────────────────────────────────────────────────────────────

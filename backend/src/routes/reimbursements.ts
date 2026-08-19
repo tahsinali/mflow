@@ -17,10 +17,14 @@ import { notifyReimbursementEvent } from '../services/reimbursementNotify'
 const router = Router()
 const pm = (res: Response) => hasRole(res, 'plant_manager')
 // Who can READ every claim (the full register), not just their own: the plant_manager (who approves),
-// the accountant (books role — needs visibility for reconciliation, but NOT approval powers), and
-// analyst (2026-08-19, Tahsin's call: reimbursements are money OUT — an expense — so the money-blind
-// analyst's income/expense split shows it read-only, same as accountant).
-const canReadAll = (res: Response) => pm(res) || hasRole(res, 'accountant') || hasRole(res, 'analyst')
+// the accountant (books role — needs visibility for reconciliation, but NOT approval powers), analyst
+// (2026-08-19, Tahsin's call: reimbursements are money OUT — an expense — so the money-blind analyst's
+// income/expense split shows it read-only, same as accountant), and hr (needs the register to find
+// approved-unpaid claims to pay out — see `canPay`).
+const canReadAll = (res: Response) => pm(res) || hasRole(res, 'accountant') || hasRole(res, 'analyst') || hasRole(res, 'hr')
+// Who can mark an approved claim paid: plant_manager (full control) plus hr (payout execution only —
+// hr cannot approve/reject/send-back, that stays plant_manager-only via `pm`).
+const canPay = (res: Response) => pm(res) || hasRole(res, 'hr')
 // Reimbursements are oversight-staff only — managers, supervisors, and accounting. Floor workers
 // (miller/siever/packer/dispatcher/housekeeping) cannot raise claims; analyst can READ (canReadAll
 // above) but never claims one — deliberately excluded from CLAIM_ROLES. Approval stays
@@ -290,9 +294,9 @@ router.post('/:id/reject', requireAuth, async (req, res) => {
   res.json({ ok: true, claim: serialize(updated.toObject()) })
 })
 
-// ── mark paid (plant_manager) ────────────────────────────────────────────────
+// ── mark paid (plant_manager, hr) ────────────────────────────────────────────
 router.post('/:id/mark-paid', requireAuth, async (req, res) => {
-  if (!pm(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!canPay(res)) return res.status(403).json({ error: 'forbidden' })
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'not_found' })
   const method = String(req.body?.payoutMethod ?? '')
   if (!['cash', 'bank', 'payroll'].includes(method)) return res.status(400).json({ error: 'invalid_method' })

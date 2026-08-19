@@ -279,7 +279,9 @@ export const NAV: NavSectionDef[] = [
       // Restricted to oversight staff — managers, supervisors, and accounting (not floor workers).
       // analyst reads the full register too (2026-08-19) — a claim is money OUT, an expense, which
       // analyst's income/expense split shows; it never gets claim/approve power, same as accountant.
-      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant', 'analyst'] },
+      // hr (2026-08-19) reads the register + marks approved claims paid — payout execution only, no
+      // approve/reject/send-back power (that stays plant_manager-only).
+      { label: 'Reimbursements', path: '/reimbursements', icon: Receipt, roles: ['plant_manager', 'ops_manager', 'quality_manager', 'inventory_manager', 'supervisor', 'accountant', 'analyst', 'hr'] },
       // Business expenses: supervisors/managers log field cash; plant_manager/accountant verify + enter
       // owed-later bills. Accountant is the dedicated books role. analyst reads read-only (expense = OK
       // to show), same reasoning as Reimbursements.

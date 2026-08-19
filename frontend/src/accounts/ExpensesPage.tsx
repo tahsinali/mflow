@@ -62,12 +62,14 @@ const EVENT_LABEL: Record<string, string> = {
 export default function ExpensesPage() {
   const { user } = useAuth()
   // Money roles (plant_manager + accountant) get the verify queue + recurring "expected this month",
-  // with full verify/reject/mark-paid power. analyst (2026-08-19) sees the same queue read-only —
-  // an expense is money OUT, which analyst's income/expense split shows, but never verifies/acts.
+  // with full verify/reject/mark-paid power. analyst (2026-08-19) sees the same queue — an expense is
+  // money OUT, which analyst's income/expense split shows — and, like any other logger role, can add
+  // their own (2026-08-19); analyst just never gets verify/reject/mark-paid power.
   const roles = user?.roles ?? []
   const isMoney = roles.some(r => MONEY_ROLES.includes(r))
   const isAnalyst = roles.includes('analyst')
-  if (isMoney || isAnalyst) return <VerifyQueueView canManage={isMoney} />
+  const canLog = roles.some(r => LOGGER_ROLES.includes(r))
+  if (isMoney || isAnalyst) return <VerifyQueueView canManage={isMoney} canAdd={canLog} />
   return <MyExpensesView />
 }
 
@@ -602,7 +604,7 @@ function MonthlyTotals() {
   )
 }
 
-function VerifyQueueView({ canManage }: { canManage: boolean }) {
+function VerifyQueueView({ canManage, canAdd }: { canManage: boolean; canAdd: boolean }) {
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -624,12 +626,14 @@ function VerifyQueueView({ canManage }: { canManage: boolean }) {
     <div className="max-w-2xl mx-auto px-4 py-5">
       <div className="flex items-baseline justify-between">
         <h1 className="text-xl font-bold mb-1">Expenses</h1>
-        {canManage && <button onClick={() => setAdding(true)} className="text-sm font-medium text-blue-600 hover:text-blue-800">+ Add an expense</button>}
+        {canAdd && <button onClick={() => setAdding(true)} className="text-sm font-medium text-blue-600 hover:text-blue-800">+ Add an expense</button>}
       </div>
       <p className="text-sm text-gray-500 mb-5">
         {canManage
           ? 'Verify expenses paid from the business account. Logged expenses post a settled cash-out to payables — verify that each was recorded correctly.'
-          : 'Expenses paid from the business account. Read-only.'}
+          : canAdd
+            ? 'Expenses paid from the business account. You can log your own; verification is done by plant manager/accountant.'
+            : 'Expenses paid from the business account. Read-only.'}
       </p>
 
       {!loading && !err && (
