@@ -3,7 +3,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import WorkerWage from '../models/WorkerWage'
 import User from '../models/User'
 import { wageForMonth, sumWagePool } from '../services/wages'
-import { employedOn, orgToday } from '../services/attendanceCalendar'
+import { employedOn, orgToday, calendarSettings, monthBounds } from '../services/attendanceCalendar'
 import { HR_WAGES_ROLES } from '../services/roles'
 
 // The worker wage register — a pure RATE BOOK (design doc §2). Gated on HR_WAGES_ROLES
@@ -45,6 +45,10 @@ const serialize = (w: any) => ({
   // the org-wide shift window is the fallback, resolved at read time by whoever needs it
   // (services/attendance.ts shiftStartMinutesFor), not baked into every row.
   shiftStart: w.shiftStart,
+  // Same "no fallback" story as shiftStart, but stricter: there is no org-level weekly off to fall
+  // back to at all, so undefined here means the worker cannot be priced and the grid must flag it.
+  weeklyOffDay: w.weeklyOffDay,
+  absenceGraceDays: w.absenceGraceDays ?? 0,
   effectiveMonth: w.effectiveMonth,
   active: w.active !== false,
 })
@@ -93,7 +97,13 @@ router.get('/', requireAuth, async (req, res) => {
     // only `monthlyWage`, so a daily worker contributed ₹0 here even though their rate was just
     // entered on this exact page.
     const pool = await sumWagePool(orgId, month)
-    res.json({ wages, pool })
+    // The month's holidays, so the grid can compute each worker's working-day count EXACTLY as
+    // workingDaysForWorker does server-side. Without them the client would have to approximate the
+    // divisor it displays next to every rate — and the divisor is the whole point of showing it.
+    const { first, last } = monthBounds(month)
+    const cal = await calendarSettings(orgId)
+    const holidays = [...cal.holidays].filter(d => d >= first && d <= last).sort()
+    res.json({ wages, pool, holidays })
   } catch (err) { console.error('[wages.list]', err); res.status(400).json({ error: 'wages_list_failed' }) }
 })
 
@@ -129,80 +139,144 @@ router.get('/workers', requireAuth, async (_req, res) => {
   } catch (err) { console.error('[wages.workers]', err); res.status(400).json({ error: 'wages_list_failed' }) }
 })
 
-// POST /api/reports/wages  { userId, monthlyWage?, dailyRate?, dailyHours?, effectiveMonth }
+// ── writing a rate row ───────────────────────────────────────────────────────
+//
+// ONE implementation, shared by the single POST and the bulk endpoint below. The three-state
+// contract on `shiftStart` / `weeklyOffDay` (key absent = leave alone, `null` = clear, number = set)
+// has to mean the same thing in both, and two hand-rolled copies is exactly how they drift.
+
+type RowResult = { ok: true } | { ok: false; error: string }
+
+/** Parse a three-state optional minute/day field. Returns the value to $set, whether to $unset, or
+ *  an error. `undefined` (key absent) means neither — leave whatever the row already has. */
+function threeState(raw: unknown, min: number, max: number):
+  { set?: number; clear?: boolean; error?: string } {
+  if (raw === null) return { clear: true }
+  if (raw === undefined) return {}
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < min || n > max) return { error: 'wages_invalid' }
+  return { set: n }
+}
+
+/** Upsert one worker's rate row for `effectiveMonth`, optionally flipping their wageType first.
+ *  Never throws for bad input — returns a per-row result so a bulk save can report row 9 as failed
+ *  without discarding rows 1-8. */
+async function upsertWageRow(
+  orgId: string, actorUid: string, effectiveMonth: string, row: any,
+): Promise<RowResult> {
+  const userId = String(row?.userId ?? '')
+  if (!userId) return { ok: false, error: 'wages_invalid' }
+
+  // The worker must exist in THIS org — otherwise a uid from another tenant could be paid here.
+  const worker = await User.findOne({ orgId, firebaseUid: userId }).select('displayName').lean() as any
+  if (!worker) return { ok: false, error: 'unknown_worker' }
+
+  // BOTH wage types price off `monthlyWage` now: a daily worker earns monthlyWage / workingDays ×
+  // daysPresent. The retired `dailyRate` is not accepted and is actively cleared off the row below,
+  // so a legacy row cannot leave a stale per-day rate behind for something to read.
+  if (row?.monthlyWage == null) return { ok: false, error: 'wages_invalid' }
+  const monthlyWage = Number(row.monthlyWage)
+  if (!Number.isFinite(monthlyWage) || monthlyWage < 0) return { ok: false, error: 'wages_invalid' }
+
+  const hours = row?.dailyHours == null ? 8 : Number(row.dailyHours)
+  if (!Number.isFinite(hours) || hours < 1 || hours > 24) return { ok: false, error: 'wages_invalid' }
+
+  const grace = row?.absenceGraceDays == null ? 0 : Number(row.absenceGraceDays)
+  if (!Number.isInteger(grace) || grace < 0 || grace > 31) return { ok: false, error: 'wages_invalid' }
+
+  const shift = threeState(row?.shiftStart, 0, 1439)
+  if (shift.error) return { ok: false, error: shift.error }
+  const off = threeState(row?.weeklyOffDay, 0, 6)
+  if (off.error) return { ok: false, error: off.error }
+
+  // wageType lives on User, not on the wage row. Written FIRST and in the same per-row unit as the
+  // rate: the grid edits both together, and firing a separate profile PATCH per worker alongside a
+  // bulk save would spread one logical change across two endpoints that can fail independently.
+  if (row?.wageType !== undefined) {
+    if (row.wageType !== 'daily' && row.wageType !== 'monthly') return { ok: false, error: 'wages_invalid' }
+    await User.updateOne({ orgId, firebaseUid: userId }, { $set: { wageType: row.wageType } })
+  }
+
+  const set: Record<string, unknown> = {
+    monthlyWage, dailyHours: hours, absenceGraceDays: grace,
+    userName: worker.displayName, updatedBy: actorUid,
+  }
+  if (shift.set !== undefined) set.shiftStart = shift.set
+  if (off.set !== undefined) set.weeklyOffDay = off.set
+
+  const unset: Record<string, 1> = { dailyRate: 1 }
+  if (shift.clear) unset.shiftStart = 1
+  if (off.clear) unset.weeklyOffDay = 1
+
+  await WorkerWage.findOneAndUpdate(
+    { orgId, userId, effectiveMonth },
+    {
+      $set: set,
+      $unset: unset,
+      $setOnInsert: { orgId, userId, effectiveMonth, createdBy: actorUid },
+    },
+    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+  )
+  return { ok: true }
+}
+
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
+
+// POST /api/reports/wages  { userId, monthlyWage, dailyHours?, shiftStart?, weeklyOffDay?,
+//                            absenceGraceDays?, effectiveMonth }
 // Upserts the (worker, month) rate — re-submitting the same month corrects that month's row rather
 // than colliding on the unique index.
-//
-// Which rate field is required is decided by the worker's User.wageType, not by which the caller
-// happened to send — a daily worker's row takes `dailyRate`, everyone else's (monthly, and
-// 'hourly' which stays unused — see design doc §3) takes `monthlyWage`. The row's other rate field
-// is explicitly cleared so a row never carries both, which is what `services/wages.ts` and
-// `computeMonth` branch on.
 router.post('/', requireAuth, async (req, res) => {
   if (!money(res)) { res.status(403).json({ error: 'forbidden' }); return }
   try {
     const orgId = res.locals.orgId as string
-    const { userId, monthlyWage, dailyRate, effectiveMonth, dailyHours, shiftStart } = req.body ?? {}
-    if (!userId || !effectiveMonth) { res.status(400).json({ error: 'wages_invalid' }); return }
-    if (typeof effectiveMonth !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(effectiveMonth)) {
-      res.status(400).json({ error: 'wages_invalid' }); return
-    }
-    const hours = dailyHours == null ? 8 : Number(dailyHours)
-    if (!Number.isFinite(hours) || hours < 1 || hours > 24) { res.status(400).json({ error: 'wages_invalid' }); return }
-    // Three states, not two: omitted (key absent) leaves whatever shiftStart the row already has
-    // untouched; `null` explicitly clears it back to the org-wide default; a number sets it. There
-    // is no sensible default to fall back on the way `dailyHours` falls back to 8.
-    let shiftStartMinutes: number | undefined
-    let clearShiftStart = false
-    if (shiftStart === null) {
-      clearShiftStart = true
-    } else if (shiftStart !== undefined) {
-      shiftStartMinutes = Number(shiftStart)
-      if (!Number.isInteger(shiftStartMinutes) || shiftStartMinutes < 0 || shiftStartMinutes > 1439) {
-        res.status(400).json({ error: 'wages_invalid' }); return
-      }
-    }
+    const effectiveMonth = String(req.body?.effectiveMonth ?? '')
+    if (!MONTH_RE.test(effectiveMonth)) { res.status(400).json({ error: 'wages_invalid' }); return }
 
-    // The worker must exist in THIS org — otherwise a uid from another tenant could be paid here.
-    const worker = await User.findOne({ orgId, firebaseUid: String(userId) })
-      .select('displayName wageType').lean() as any
-    if (!worker) { res.status(400).json({ error: 'unknown_worker' }); return }
+    const r = await upsertWageRow(orgId, res.locals.uid as string, effectiveMonth, req.body)
+    if (!r.ok) { res.status(400).json({ error: r.error }); return }
 
-    const isDaily = worker.wageType === 'daily'
-    const set: Record<string, unknown> = { dailyHours: hours, userName: worker.displayName }
-    if (isDaily) {
-      if (dailyRate == null) { res.status(400).json({ error: 'wages_invalid' }); return }
-      const rate = Number(dailyRate)
-      if (!Number.isFinite(rate) || rate < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
-      set.dailyRate = rate
-    } else {
-      if (monthlyWage == null) { res.status(400).json({ error: 'wages_invalid' }); return }
-      const wage = Number(monthlyWage)
-      if (!Number.isFinite(wage) || wage < 0) { res.status(400).json({ error: 'wages_invalid' }); return }
-      set.monthlyWage = wage
-    }
-    if (shiftStartMinutes !== undefined) set.shiftStart = shiftStartMinutes
-
-    const unset: Record<string, 1> = { [isDaily ? 'monthlyWage' : 'dailyRate']: 1 }
-    if (clearShiftStart) unset.shiftStart = 1
-
-    const doc = await WorkerWage.findOneAndUpdate(
-      { orgId, userId: String(userId), effectiveMonth: String(effectiveMonth) },
-      {
-        $set: set,
-        $unset: unset,
-        $setOnInsert: { orgId, userId: String(userId), effectiveMonth: String(effectiveMonth), createdBy: res.locals.uid },
-      },
-      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
-    )
+    const doc = await WorkerWage.findOne({ orgId, userId: String(req.body.userId), effectiveMonth }).lean()
     res.status(201).json(serialize(doc))
   } catch (err) { console.error('[wages.create]', err); res.status(400).json({ error: 'wages_create_failed' }) }
 })
 
-// There is deliberately no PATCH /:id. It used to correct an existing row in place — which meant
-// "correct the CURRENT month's row" and "rewrite an OLDER row that still governs several later
-// months" were the same code path, indistinguishable by the caller. Design doc §2: "Editing is
-// always 'set the rate effective this month'... History is never rewritten by an edit." Every edit
+// POST /api/reports/wages/bulk  { effectiveMonth, rows: [...] }
+// The Employees rate grid's Save — one round trip for the whole roster.
+//
+// DELIBERATELY NOT ATOMIC. Rows are independent (one worker's rate each), so a partial save is
+// incomplete rather than corrupting, and a typo in row 9 must not discard the twenty rows that were
+// right. Every row reports its own outcome and the grid keeps the failures dirty and highlighted;
+// a single pass/fail toast over 21 people's pay tells nobody what to fix.
+router.post('/bulk', requireAuth, async (req, res) => {
+  if (!money(res)) { res.status(403).json({ error: 'forbidden' }); return }
+  try {
+    const orgId = res.locals.orgId as string
+    const actorUid = res.locals.uid as string
+    const effectiveMonth = String(req.body?.effectiveMonth ?? '')
+    if (!MONTH_RE.test(effectiveMonth)) { res.status(400).json({ error: 'wages_invalid' }); return }
+
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : null
+    if (!rows || !rows.length) { res.status(400).json({ error: 'rows_required' }); return }
+    // A whole-roster save, not an import surface. The cap is a runaway guard, not a real limit.
+    if (rows.length > 500) { res.status(400).json({ error: 'too_many_rows' }); return }
+
+    const results: { userId: string; ok: boolean; error?: string }[] = []
+    for (const row of rows) {
+      const userId = String(row?.userId ?? '')
+      try {
+        const r = await upsertWageRow(orgId, actorUid, effectiveMonth, row)
+        results.push(r.ok ? { userId, ok: true } : { userId, ok: false, error: r.error })
+      } catch (err) {
+        // One row blowing up must not take the rest of the roster with it. Details stay server-side.
+        console.error('[wages.bulk] row failed', userId, err)
+        results.push({ userId, ok: false, error: 'wages_create_failed' })
+      }
+    }
+    res.json({ saved: results.filter(r => r.ok).length, results })
+  } catch (err) { console.error('[wages.bulk]', err); res.status(400).json({ error: 'wages_create_failed' }) }
+})
+
 // now goes through POST / above, which upserts by (userId, effectiveMonth) — correcting the row
 // for the viewed month if one already exists there, or creating one if not. There is also no
 // deactivate/activate: a wage row is never turned off; departure is `User.leftOn`.

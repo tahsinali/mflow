@@ -1,6 +1,6 @@
 import WorkerWage from '../models/WorkerWage'
 import User from '../models/User'
-import { enrolledWorkers, employedInRange, calendarSettings, workingDaysInMonth, monthBounds, EnrolledWorker } from './attendanceCalendar'
+import { enrolledWorkers, employedInRange, monthBounds, effectiveWageRows, EnrolledWorker } from './attendanceCalendar'
 import { monthElapsed } from './misMonth'
 
 // Wage resolution. Every consumer of "what does this worker earn in month M" goes through here so
@@ -44,6 +44,14 @@ export interface ResolvedWage {
   // Unlike `dailyHours` there is no schema default to disambiguate from, so a raw `undefined` here
   // already means exactly "not set".
   shiftStart?: number
+  // This worker's weekly off day (0=Sun), or undefined when never set. Deliberately NOT normalised
+  // to anything: it is the divisor behind every rate here, and there is no org-level fallback to
+  // normalise to. Consumers must treat undefined as "cannot price this worker" — see
+  // attendanceCalendar.ts workingDaysForWorker and payroll.ts computeMonth's missingOffDay.
+  weeklyOffDay?: number
+  // Unauthorised-leave days absorbed before a MONTHLY worker's pay is docked. 0 for anyone who has
+  // never had one set, which reproduces deduct-from-day-one. Ignored for a daily worker.
+  absenceGraceDays: number
   active: boolean
   effectiveMonth: string
 }
@@ -62,29 +70,11 @@ const toResolved = (r: any, type: WageType): ResolvedWage => ({
   dailyHours: Number(r.dailyHours) || 8,
   dailyHoursExplicit: Number.isFinite(Number(r.dailyHours)) && Number(r.dailyHours) > 0,
   shiftStart: r.shiftStart != null && Number.isFinite(Number(r.shiftStart)) ? Number(r.shiftStart) : undefined,
+  weeklyOffDay: r.weeklyOffDay != null && Number.isFinite(Number(r.weeklyOffDay)) ? Number(r.weeklyOffDay) : undefined,
+  absenceGraceDays: Number.isFinite(Number(r.absenceGraceDays)) ? Number(r.absenceGraceDays) : 0,
   active: r.active !== false,
   effectiveMonth: r.effectiveMonth,
 })
-
-/** Latest raw WorkerWage doc per worker, for `month`, INCLUDING rows not yet keyed to a user.
- *  No `type` resolution here — that needs a User lookup, done once by the caller. */
-async function effectiveRawRows(orgId: string, month: string): Promise<any[]> {
-  // 'YYYY-MM' sorts lexicographically in chronological order, so a plain string sort is a date
-  // sort here. Tie-break on _id is unreachable (unique index on orgId+userId+effectiveMonth) but
-  // makes the pick deterministic if that index is ever dropped.
-  const rows = await WorkerWage.find({ orgId, effectiveMonth: { $lte: month } })
-    .sort({ effectiveMonth: -1, _id: -1 }).lean() as any[]
-
-  const latest = new Map<string, any>()
-  for (const r of rows) {
-    // A row still awaiting migration has no userId; dedupe it on its raw name instead so it is
-    // counted exactly once rather than dropped or double-counted.
-    const key = r.userId || `name:${String(r.workerName ?? '').trim().toLowerCase()}`
-    if (!key || key === 'name:' || latest.has(key)) continue   // first hit per worker is the latest
-    latest.set(key, r)
-  }
-  return [...latest.values()]
-}
 
 /** Resolve `type` for a batch of raw rows with exactly ONE `User.find` — never one query per row.
  *  Rows with no userId (not yet migrated to an account) have nothing to look up and default to
@@ -102,7 +92,10 @@ async function withResolvedTypes(orgId: string, rows: any[]): Promise<ResolvedWa
  *  each with `type` resolved via a single batched User query. Internal — callers pick the view
  *  they need via wageForMonth or sumWagePool below. */
 async function effectiveRows(orgId: string, month: string): Promise<ResolvedWage[]> {
-  return withResolvedTypes(orgId, await effectiveRawRows(orgId, month))
+  // The "latest row at or before M" rule lives in attendanceCalendar.ts — see effectiveWageRows
+  // there for why it moved out of this file (materialization needs it too, and this file already
+  // imports that one).
+  return withResolvedTypes(orgId, await effectiveWageRows(orgId, month))
 }
 
 /** Every worker's effective wage for `month`, keyed by userId — the PAYROLL view.
@@ -150,11 +143,10 @@ interface BaseEmployedWage { worker: EnrolledWorker; amount: number }
  *  employed at any point in the month` (enrolledWorkers + employedInRange, the single Phase 1
  *  definition — see attendanceCalendar.ts), not "every active WorkerWage row". Design doc §5.
  *
- *  PRICING per worker, by type:
- *    - monthly → `monthlyWage`
- *    - daily   → `dailyRate × workingDaysInMonth(calendar)` — a monthly-equivalent, since the
- *      estimate deliberately does not read attendance (that is the closed-month ACTUAL's job,
- *      computeMonth's real `present` days).
+ *  PRICING is `monthlyWage` for BOTH types. A daily worker earns `monthlyWage / workingDays ×
+ *  daysPresent`, so a full month of work IS `monthlyWage` and that is the right monthly-equivalent
+ *  estimate — the estimate deliberately does not read attendance (that is the closed-month ACTUAL's
+ *  job, computeMonth's real `present` days).
  *
  *  Returns each employed worker's FULL amount, UNSCALED by any elapsed-of-month fraction — this is
  *  the shared foundation both `sumWagePool` (a flat, wall-clock-independent register total — see its
@@ -188,14 +180,19 @@ async function baseEmployedWages(
   const perWorker = new Map<string, BaseEmployedWage>()
   if (userRows.length) {
     const { first, last } = monthBounds(month)
-    const [roster, cal] = await Promise.all([enrolledWorkers(orgId), calendarSettings(orgId)])
+    const roster = await enrolledWorkers(orgId)
     const rosterByUid = new Map(roster.map(w => [w.userId, w]))
-    const workingDays = workingDaysInMonth(cal, month)
 
     for (const w of userRows) {
       const worker = rosterByUid.get(w.userId)
       if (!worker || !employedInRange(worker, first, last)) continue
-      const amount = w.type === 'daily' ? (w.dailyRate ?? 0) * workingDays : (w.monthlyWage ?? 0)
+      // BOTH types price off `monthlyWage` now. A daily worker's pay is `monthlyWage / workingDays ×
+      // daysPresent`, so their monthly-equivalent cost IS `monthlyWage` — the old
+      // `dailyRate × workingDaysInMonth` conversion existed only to reach that same figure from a
+      // stored per-day rate, and `dailyRate` is no longer an input. A legacy daily row that still
+      // carries only `dailyRate` contributes 0 here rather than being converted on a guess; it is
+      // already blocking close via openItems.workersWithoutWage, which is where it gets fixed.
+      const amount = w.monthlyWage ?? 0
       perWorker.set(w.userId, { worker, amount })
     }
   }

@@ -3,7 +3,10 @@ import AttendanceDay from '../models/AttendanceDay'
 import WorkerAdvance from '../models/WorkerAdvance'
 import PayrollMonth from '../models/PayrollMonth'
 import { attendanceSettings } from './attendance'
-import { enrolledWorkers, employedInRange, employedOn, EnrolledWorker, monthBounds } from './attendanceCalendar'
+import {
+  enrolledWorkers, employedInRange, employedOn, EnrolledWorker, monthBounds,
+  calendarSettings, workingDaysForWorker,
+} from './attendanceCalendar'
 import { OT_UNSETTLED_OR, approvedOtMinutes } from './otApproval'
 import { wageForMonth, employmentBoundedWagePool, WageType } from './wages'
 import User from '../models/User'
@@ -41,8 +44,21 @@ export interface PayrollLine {
   // unchanged; `dailyRate` is the stored per-day rate, only meaningful when wageType === 'daily'.
   wageType: WageType
   monthlyWage: number
+  // The DERIVED value of one day in this month (`monthlyWage / workingDays`), frozen because it is
+  // what actually priced this payslip. Under the old model this was a stored field read straight off
+  // the wage row; it is now computed per month, which is strictly more useful — it records what a day
+  // was worth in THIS month, and a month with more off days makes a day worth more.
   dailyRate?: number
   dailyHours: number
+  /** This worker's weekly off day (0=Sun) — unset only when `missingOffDay`. */
+  weeklyOffDay?: number
+  /** Working days this month FOR THIS WORKER: the month minus their off day minus holidays. The
+   *  denominator behind `dailyRate`, the absence deduction and the overtime rate. */
+  workingDays?: number
+  /** Unauthorised days absorbed before docking (monthly only). */
+  absenceGraceDays: number
+  /** Unauthorised days actually charged: `max(0, unauthorisedDays − absenceGraceDays)`. */
+  chargeableAbsenceDays: number
   payableDays: number
   // Only meaningful for a daily worker: the count of `present` days that actually produced `earned`
   // (earned = dailyRate × presentDays). Unset for a monthly worker — `payableDays` is what explains
@@ -56,6 +72,10 @@ export interface PayrollLine {
   netPayable: number
   partialMonth: boolean
   missingWage: boolean
+  /** No `weeklyOffDay` on the wage row, so this worker CANNOT be priced — every money field on this
+   *  line is 0 and means "unknown", not "nothing owed". There is no org-level off day to fall back
+   *  on by design; openItems blocks the close until it is set. */
+  missingOffDay: boolean
 }
 
 export interface PolicySnapshot {
@@ -77,6 +97,10 @@ export interface OpenItems {
   pendingOt: number
   openIrregularities: number
   workersWithoutWage: string[]
+  /** Employed workers with no `weeklyOffDay`. They cannot be priced at all (see PayrollLine
+   *  .missingOffDay), so this blocks close exactly like a missing wage does. Named, not counted —
+   *  the fix is per person, on the Employees grid. */
+  workersWithoutOffDay: string[]
 }
 
 /**
@@ -126,26 +150,28 @@ export async function openItems(orgId: string, month: string): Promise<OpenItems
     wageForMonth(orgId, month),
   ])
 
+  const employed = workers.filter(w => employedInRange(w, first, last))
+
   return {
     unresolvedDays,
     pendingOt,
     openIrregularities,
     // A worker materialized into the month with no effective wage would silently compute to ₹0.
-    // Which field counts as "has a wage" depends on their type — a daily worker's row correctly
-    // has NO monthlyWage, so checking that field alone would flag every daily worker forever.
-    workersWithoutWage: workers
-      .filter(w => employedInRange(w, first, last))
-      .filter(w => {
-        const wage = wages.get(w.userId)
-        if (!wage) return true
-        return wage.type === 'daily' ? !wage.dailyRate : !wage.monthlyWage
-      })
+    // BOTH types are checked on `monthlyWage` now — a daily worker's pay is monthlyWage/workingDays
+    // × daysPresent, so a legacy row carrying only the retired `dailyRate` genuinely has no usable
+    // rate and correctly blocks until someone enters a salary for them.
+    workersWithoutWage: employed
+      .filter(w => !wages.get(w.userId)?.monthlyWage)
+      .map(w => w.userName || w.userId),
+    workersWithoutOffDay: employed
+      .filter(w => wages.get(w.userId)?.weeklyOffDay == null)
       .map(w => w.userName || w.userId),
   }
 }
 
 export const hasBlockers = (o: OpenItems): boolean =>
-  o.unresolvedDays > 0 || o.pendingOt > 0 || o.openIrregularities > 0 || o.workersWithoutWage.length > 0
+  o.unresolvedDays > 0 || o.pendingOt > 0 || o.openIrregularities > 0 ||
+  o.workersWithoutWage.length > 0 || o.workersWithoutOffDay.length > 0
 
 /**
  * Compute the month for every enrolled worker. Pure read — writes nothing, so it can back both the
@@ -153,8 +179,9 @@ export const hasBlockers = (o: OpenItems): boolean =>
  */
 export async function computeMonth(orgId: string, month: string): Promise<PayrollComputation> {
   const { first, last } = monthBounds(month)
-  const [s, workers, wages, days] = await Promise.all([
+  const [s, cal, workers, wages, days] = await Promise.all([
     attendanceSettings(orgId),
+    calendarSettings(orgId),
     enrolledWorkers(orgId),
     wageForMonth(orgId, month),
     AttendanceDay.find({ orgId, date: { $gte: first, $lte: last } })
@@ -180,6 +207,12 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     const type: WageType = wage?.type ?? 'monthly'
     const monthlyWage = wage?.monthlyWage ?? 0
     const dailyHours = wage?.dailyHours ?? 8
+    const absenceGraceDays = wage?.absenceGraceDays ?? 0
+    const weeklyOffDay = wage?.weeklyOffDay
+    // THE denominator. Null when this worker has no off day set, and it is never substituted for —
+    // see attendanceCalendar.ts workingDaysForWorker. A worker with no off day is not priced at 0,
+    // they are priced at "unknown" and flagged; openItems blocks the close until it is filled in.
+    const workingDays = workingDaysForWorker(cal, month, weeklyOffDay)
     // Re-filtered by the employment window PER DATE, not just per month. Materialization respects
     // the window, but a row outlives it: set someone's `leftOn` mid-month and their already-created
     // post-departure days would still count as payable (or as absences) for a stretch they were not
@@ -199,37 +232,57 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
     // the state helper's migration fallback is for.
     const otApproved = rows.reduce((sum: number, r: any) => sum + approvedOtMinutes(r), 0)
 
-    // `otRate` is "what one day is worth", the shared input to OT pricing for both models — derived
-    // for monthly (monthlyWage / absenceDivisor), the STORED rate for daily. It is NOT the frozen
-    // `dailyRate` field below: for a monthly worker there is nothing to freeze there, only a number
-    // derivable from monthlyWage + policySnapshot, both already frozen.
-    let earned: number, deduction: number, otRate: number, partialMonth: boolean, missingWage: boolean
+    // `dayRate` is "what one day is worth" — `monthlyWage / workingDays` for BOTH models now, where
+    // workingDays is THIS worker's month minus THEIR off day minus holidays. It prices the daily
+    // worker's whole payslip, the monthly worker's absence deduction, and everybody's overtime hour,
+    // so one number explains every line. The retired `absenceDivisor` (a flat 26) is deliberately
+    // not used: a fixed divisor misprices a day in every month whose real working-day count differs,
+    // and it cannot express a staggered roster at all.
+    const missingOffDay = workingDays == null
+    const dayRate = workingDays && workingDays > 0 ? monthlyWage / workingDays : 0
+
+    let earned: number, deduction: number, partialMonth: boolean, missingWage: boolean
     let presentDays: number | undefined
+    let chargeableAbsenceDays = 0
 
     if (type === 'daily') {
       // Daily: you earn for days you actually worked. weekly_off / holiday / approved_leave /
-      // unauthorised_leave / unmarked absence are all simply unpaid — no absence math, no
-      // proration (a daily worker's `AttendanceDay` rows only exist inside [joinedOn, leftOn] to
-      // begin with, so a mid-month join/leave falls out for free — design doc §3).
-      otRate = wage?.dailyRate ?? 0
+      // unauthorised_leave / unmarked absence are all simply unpaid — no absence math, no proration
+      // (a daily worker's `AttendanceDay` rows only exist inside [joinedOn, leftOn] to begin with,
+      // so a mid-month join/leave falls out for free).
+      //
+      // `presentDays` counts EVERY day they were present, including an off day or holiday they
+      // turned up for, while `workingDays` excludes those — so a daily worker who covers their own
+      // off day earns MORE than `monthlyWage` over the month. That is intended (Shobhit,
+      // 2026-08-20): for a daily worker the monthly figure is a rate basis, not a ceiling. A total
+      // above the stated salary here is correct and must not be "fixed".
       presentDays = rows.filter(r => r.disposition === 'present').length
-      earned = paise(otRate * presentDays)
+      earned = paise(dayRate * presentDays)
       deduction = 0
       partialMonth = false
-      missingWage = !wage?.dailyRate
     } else {
-      // Monthly (unchanged): a worker employed for only part of the month earns per payable day at
-      // the same divisor that governs absence, so one rate explains the whole payslip and no
-      // pre-joining day is an absence.
+      // Monthly: a salaried employee draws the full salary. Unauthorised leave is docked only PAST
+      // their own grace allowance (Shobhit, 2026-08-20) — the days inside it are recorded, reported
+      // and cost nothing. `absenceGraceDays` defaults to 0, which reproduces the previous
+      // deduct-from-day-one behaviour for anyone nobody has set an allowance for.
+      //
+      // A worker employed for only part of the month earns per payable day at the same rate that
+      // governs absence, so one rate explains the whole payslip and no pre-joining day is an absence.
       partialMonth = Boolean((w.joinedOn && w.joinedOn > first) || (w.leftOn && w.leftOn < last))
-      otRate = policy.absenceDivisor > 0 ? monthlyWage / policy.absenceDivisor : 0
-      earned = paise(partialMonth ? otRate * payableDays : monthlyWage)
-      deduction = paise(unauthorisedDays * otRate)
-      missingWage = !wage?.monthlyWage
+      earned = paise(partialMonth ? dayRate * payableDays : monthlyWage)
+      chargeableAbsenceDays = Math.max(0, unauthorisedDays - absenceGraceDays)
+      deduction = paise(chargeableAbsenceDays * dayRate)
     }
+    // Same field for both models now: a daily worker's row no longer carries the retired `dailyRate`,
+    // so "has a usable rate" is the same question for everyone.
+    missingWage = !wage?.monthlyWage
 
-    const otHourlyRate = dailyHours > 0 ? otRate / dailyHours : 0
-    const otPay = paise((otApproved / 60) * otHourlyRate * policy.otMultiplier)
+    // An unpriceable worker (no off day) must not emit a confident ₹0 payslip — zero everything and
+    // let `missingOffDay` say why. openItems blocks the close, so this can never reach a frozen month.
+    if (missingOffDay) { earned = 0; deduction = 0; chargeableAbsenceDays = 0 }
+
+    const otHourlyRate = dailyHours > 0 ? dayRate / dailyHours : 0
+    const otPay = missingOffDay ? 0 : paise((otApproved / 60) * otHourlyRate * policy.otMultiplier)
 
     lines.push({
       userId: w.userId,
@@ -238,12 +291,17 @@ export async function computeMonth(orgId: string, month: string): Promise<Payrol
       // Frozen strictly by `type`, not by "whatever fields happen to exist on the row" — a row can
       // (rarely, via a wageType flip + a since-loosened PATCH) carry a stale opposite-type rate;
       // the freeze must never let that leak into a payslip it doesn't belong to.
-      monthlyWage, dailyRate: type === 'daily' ? wage?.dailyRate : undefined, dailyHours,
+      // Freeze the DERIVED day rate, not a stored field — it is what actually priced this line, and
+      // it is only reconstructible from monthlyWage + workingDays, both frozen alongside it.
+      monthlyWage, dailyRate: missingOffDay ? undefined : paise(dayRate), dailyHours,
+      weeklyOffDay, workingDays: workingDays ?? undefined,
+      absenceGraceDays, chargeableAbsenceDays,
       payableDays, presentDays, unauthorisedDays, approvedOtMinutes: otApproved,
       earned, deduction, otPay,
       netPayable: rupee(earned - deduction + otPay),
       partialMonth,
       missingWage,
+      missingOffDay,
     })
   }
 

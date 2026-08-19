@@ -17,9 +17,12 @@ let ravi: any
 const sup = () => as({ roles: ['supervisor'], orgId })
 
 async function enrol(user: any, monthlyWage = 26000) {
+  // `weeklyOffDay` is the ONLY source of a worker's off day — there is no org-level fallback, so a
+  // worker without one auto-marks nothing and every off day reaches the queue instead. Sunday here
+  // matches what the org-level `weeklyOffDays: [0]` used to provide for these cases.
   await WorkerWage.create({
     orgId, userId: user.firebaseUid, userName: user.displayName,
-    monthlyWage, effectiveMonth: '2026-01', createdBy: 'seed',
+    monthlyWage, effectiveMonth: '2026-01', weeklyOffDay: 0, createdBy: 'seed',
   })
 }
 

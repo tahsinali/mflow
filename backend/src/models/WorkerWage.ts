@@ -41,10 +41,31 @@ const WorkerWageSchema = new mongoose.Schema({
   // other half — WHEN it starts. No separate end time: end is always `shiftStart + dailyHours`
   // (correctly wrapping past midnight for a night shift, e.g. 22:00 + 8h = 06:00).
   shiftStart: { type: Number, min: 0, max: 1439 },
+  // This worker's weekly off day, 0-6 (Sun=0). THE ONLY SOURCE of an off day — there is deliberately
+  // no org-level fallback (Shobhit, 2026-08-20: monthly employees are all Sunday, daily workers vary
+  // per person, so an org-wide value is wrong for one group either way).
+  //
+  // No default, and `undefined` must NEVER be resolved to a number downstream. It is the denominator
+  // of every rate this app computes — a worker's day rate is `monthlyWage / workingDays`, and
+  // workingDays is the month minus THIS day minus holidays — so guessing it wrong misprices their
+  // pay silently. Unset is a BLOCKER, surfaced by openItems and flagged on the payroll line
+  // (`missingOffDay`), never a fallback. See services/attendanceCalendar.ts workingDaysForWorker.
+  weeklyOffDay: { type: Number, min: 0, max: 6 },
+  // Unauthorised-leave days absorbed before pay is docked, per worker per effective month.
+  //
+  // MONTHLY WORKERS ONLY. A daily worker's absence is already unpaid (they earn per day present), so
+  // a grace there would mean paying for a day not worked. Defaults to 0, NOT to some absorbed
+  // allowance: 0 reproduces the previous deduct-from-day-one behaviour exactly, so the deploy that
+  // adds this field grants nobody a pay rise. The allowance exists only once someone sets it.
+  absenceGraceDays: { type: Number, default: 0, min: 0, max: 31 },
   effectiveMonth: { type: String, required: true },         // 'YYYY-MM' — applies from here onward
   active: { type: Boolean, default: true, index: true },
   isTest: { type: Boolean, default: false },
   createdBy: { type: String, required: true },
+  // Who last CHANGED this row. `createdBy` is $setOnInsert only, so before this field an edit to an
+  // existing row recorded nobody — untenable once one Save on the Employees grid can move the whole
+  // roster's pay. Not required: rows predating the field have no answer, and inventing one is worse.
+  updatedBy: { type: String },
 }, { timestamps: true })
 
 // One rate per worker per effective month. Without this a double-submit silently creates two rows

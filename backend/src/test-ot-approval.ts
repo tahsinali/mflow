@@ -64,9 +64,11 @@ beforeEach(async () => {
   marker = await makeUser(orgId, {
     displayName: 'Meena', roles: ['quality_manager'], notifyEmail: 'hr@mill.test', joinedOn: new Date('2026-01-01'),
   })
+  // Sunday off — the ONLY source of a worker's off day (no org-level fallback), and the divisor
+  // behind the ₹125/h above: June 2026 is 30 days − 4 Sundays = 26, so WAGE/26/8h = ₹125.
   await WorkerWage.create({
     orgId, userId: ravi.firebaseUid, userName: 'Ravi',
-    monthlyWage: WAGE, dailyHours: 8, effectiveMonth: '2026-01', createdBy: 'seed',
+    monthlyWage: WAGE, dailyHours: 8, effectiveMonth: '2026-01', weeklyOffDay: 0, createdBy: 'seed',
   })
 })
 
