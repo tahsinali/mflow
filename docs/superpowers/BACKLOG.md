@@ -2,6 +2,43 @@
 
 Living list of outstanding work, as of 2026-06-20 (`main`, pushed to origin).
 
+## SHIPPED — 2026-08-21 daily-wage-only overtime + salary-optional wage rows (live: mflow-api-00359-s27 + hosting)
+
+Three floor-reported fixes on the Employees/attendance path. Merge `2291a20`.
+
+- **Overtime is a DAILY-WAGE entitlement only** (`services/otApproval.ts otEligible`, off
+  `User.wageType`). Eligibility had never been modelled: the OT baseline compared worked minutes to
+  `dailyHours` for everyone, so salaried staff booked overtime whenever they stayed late. The
+  Monthly/Daily control on Employees IS the overtime switch now. Enforced on derivation AND on
+  hand-marking (`400 ot_not_eligible`); clearing to 0 stays open so pre-gate rows can be cleaned up.
+- **The gate is NOT retroactive, deliberately.** An ineligible worker's existing `otMinutes` is
+  FROZEN, not zeroed — zeroing strands `otDecision.state: 'pending'` on a day showing 0 minutes:
+  unapprovable, unrejectable, blocking close forever. The DECIDE route stays ungated for the same
+  reason. **16 unsettled monthly-worker OT rows (Sonu 8, Vedika 7, Shobhit 1, all Aug 2026) were
+  live at ship and still need rejecting by hand** — nothing was approved, so no pay is affected.
+- **A wage row no longer requires a salary.** Week off / shift start / hours / grace live on the wage
+  row, which required `monthlyWage` — so for 16 of 17 daily workers a week off could not be saved at
+  all, and it failed SILENTLY (grid dropped blank-rate rows, toast said "Saved N", reload wiped the
+  edit; the drawer said "Saved <name>"). `monthlyWage` is now three-state like `shiftStart`: number
+  sets, `null` clears, absent leaves alone. Stored **ABSENT, never 0** — 0 is a real salary that pays
+  zero and clears the close blocker. Reverses two tests that pinned the old invariant.
+- **Trade accepted knowingly (Shobhit, 2026-08-21):** a wage row is what enrols someone into payroll
+  (`enrolledWorkers` reads `WorkerWage.distinct`), so saving one enrols them UNPRICED — attendance
+  materializes and the month cannot close until they are priced. The confirm dialog names them and
+  says so. **The first grid save after this deploy is the consequential one** — it will generate a
+  large unresolved-days queue for those 16.
+- **The grid now sends ONLY CHANGED ROWS.** It used to send every writable row, harmless while a
+  blank salary meant "skip" — now it means "create a pay record", so one edit would have enrolled the
+  whole unpriced roster in a single click.
+- **Shift start made findable.** It shipped in `e2bcfc8` but the grid column was labelled just
+  "Shift" and nobody could find it. Renamed + explained, banner naming daily workers with none, chip
+  per roster row. The "no rate on file" banner now keys off the SALARY, not row existence — otherwise
+  an unpriced row drops the worker off the one warning that still applies.
+- **HR's input stays the committed MONTHLY figure for both types** — the day rate is derived per
+  month as `monthlyWage / workingDays` and floats with the calendar (₹13,000 Sunday-off = ₹500/day in
+  Aug, ₹481.48 in Jul, ₹520 in Nov). No per-day input exists anywhere; `dailyRate` is retired.
+- **Not browser-verified at ship** — `verifier-ui` was not run; 1811 backend tests + both builds green.
+
 ## SHIPPED — 2026-08-20 per-worker wage model + bulk rate editing (live: mflow-api-00358-snz + hosting)
 
 Replaces the flat divisor-26 pay rules with what the mill actually pays.
