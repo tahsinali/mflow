@@ -99,7 +99,10 @@ export const fetchWageWorkers = () => apiGet<{ workers: WageWorker[] }>('/report
 export interface WageWrite {
   userId: string
   wageType?: WageType
-  monthlyWage: number
+  /** `null` = no salary agreed yet. Stores the rest of the row (week off, shift, hours, grace) and
+   *  leaves the worker explicitly unpriced — named by `workersWithoutWage`, blocking month close.
+   *  NEVER send 0 for "unknown": 0 is a real salary that pays ₹0 and passes that blocker. */
+  monthlyWage: number | null
   dailyHours: number
   shiftStart?: number | null
   weeklyOffDay?: number | null

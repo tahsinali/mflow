@@ -201,22 +201,37 @@ test('workers pick-list flags who has no wage on file', async () => {
 })
 
 // ── one rate field for both wage types ───────────────────────────────────────
-// `monthlyWage` is required whatever the worker's type — a daily worker earns
-// monthlyWage / workingDays × daysPresent, so the salary is their basis too.
+// `monthlyWage` is the SAME field whatever the worker's type — a daily worker earns
+// monthlyWage / workingDays × daysPresent, so the salary is their basis too. It is OPTIONAL
+// (Shobhit, 2026-08-20): the row also carries week off, shift start, hours and grace, which are
+// settled before a rate is agreed. An unpriced row blocks month close rather than paying ₹0.
 
-test('POST requires monthlyWage for a daily worker, exactly as for a monthly one', async () => {
+test('POST takes monthlyWage for a daily worker, and accepts a row without one', async () => {
   const dev = await makeUser(orgId, { displayName: 'Daily Dev', wageType: 'daily' })
 
-  const missing = await pm().post('/api/reports/wages').send({ userId: dev.firebaseUid, effectiveMonth: '2026-08' })
-  expect(missing.status).toBe(400)
-  expect(missing.body.error).toBe('wages_invalid')
+  // No salary: the row is created unpriced rather than refused, so the fields alongside it can be
+  // set. `monthlyWage` is ABSENT, never 0 — 0 is a real salary that would pay nothing and clear
+  // the close blocker.
+  const unpriced = await pm().post('/api/reports/wages')
+    .send({ userId: dev.firebaseUid, weeklyOffDay: 2, effectiveMonth: '2026-08' })
+  expect(unpriced.status).toBe(201)
+  expect(unpriced.body.monthlyWage == null).toBe(true)
+  expect(unpriced.body.weeklyOffDay).toBe(2)
 
   // The SAME field is accepted for a daily worker as for a monthly one — this used to be rejected,
-  // back when a daily row carried the retired `dailyRate` instead.
+  // back when a daily row carried the retired `dailyRate` instead. It upserts onto the row above,
+  // leaving the off day set there intact.
   const ok = await pm().post('/api/reports/wages')
     .send({ userId: dev.firebaseUid, monthlyWage: 13000, effectiveMonth: '2026-08' })
   expect(ok.status).toBe(201)
   expect(ok.body.monthlyWage).toBe(13000)
+  expect(ok.body.weeklyOffDay).toBe(2)
+
+  // A salary that was actually typed and is nonsense is still refused.
+  const bad = await pm().post('/api/reports/wages')
+    .send({ userId: dev.firebaseUid, monthlyWage: -1, effectiveMonth: '2026-08' })
+  expect(bad.status).toBe(400)
+  expect(bad.body.error).toBe('wages_invalid')
 })
 
 test('POST clears the retired dailyRate off a row it writes, so no stale per-day rate survives', async () => {

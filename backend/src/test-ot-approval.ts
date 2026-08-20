@@ -57,7 +57,12 @@ beforeEach(async () => {
       attendance: { enabled: true, absenceDivisor: 26, otMultiplier: 1.5, otThresholdMinutes: 30 },
     },
   })
-  ravi = await makeUser(orgId, { displayName: 'Ravi', joinedOn: new Date('2026-01-01'), notifyEmail: 'ravi@mill.test' })
+  // `wageType: 'daily'` is load-bearing, not decoration: overtime is a daily-wage entitlement only
+  // (services/otApproval.ts otEligible), so a worker left on the default (unset ⇒ monthly) books no
+  // overtime at all and every assertion in this file about derived minutes would read 0.
+  ravi = await makeUser(orgId, {
+    displayName: 'Ravi', joinedOn: new Date('2026-01-01'), notifyEmail: 'ravi@mill.test', wageType: 'daily',
+  })
   approver = await makeUser(orgId, {
     displayName: 'Tahsin', roles: ['plant_manager'], notifyEmail: 'pm@mill.test', joinedOn: new Date('2026-01-01'),
   })
@@ -146,6 +151,48 @@ describe('5.2 — overtime enters the queue from both routes', () => {
     expect(after.otMinutes).toBe(45)
     expect(after.otSource).toBe('human')
     expect(otState(after)).toBe('pending')
+  })
+
+  it('hand-marking is REFUSED for a monthly worker — the daily-only gate has no back door', async () => {
+    // Gating only the derivation would make the rule a suggestion: a marker could type a salaried
+    // employee's overtime straight back into the queue and it would be paid on approval.
+    const salaried = await makeUser(orgId, {
+      displayName: 'Vedika', joinedOn: new Date('2026-01-01'), wageType: 'monthly',
+    })
+    await WorkerWage.create({
+      orgId, userId: salaried.firebaseUid, userName: 'Vedika',
+      monthlyWage: WAGE, dailyHours: 8, effectiveMonth: '2026-01', weeklyOffDay: 0, createdBy: 'seed',
+    })
+    await cleanMonth()
+    const day = await AttendanceDay.findOne({ orgId, userId: salaried.firebaseUid, date: DATE }).lean() as any
+
+    const res = await hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 90 })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('ot_not_eligible')
+    expect(sendResendEmailMock).not.toHaveBeenCalled()
+    expect((await AttendanceDay.findById(day._id).lean() as any).otMinutes ?? 0).toBe(0)
+  })
+
+  it('…but CLEARING a monthly worker\u2019s pre-existing overtime to 0 is still allowed', async () => {
+    // The gate is not retroactive, so monthly workers can be carrying overtime recorded before it
+    // shipped. The one endpoint that removes it must stay open to the person cleaning that up.
+    const salaried = await makeUser(orgId, {
+      displayName: 'Sonu', joinedOn: new Date('2026-01-01'), wageType: 'monthly',
+    })
+    // The day is written directly, in the shape a pre-gate recompute left behind: derived minutes
+    // sitting in `pending`, on a worker who can no longer book any.
+    const day = await AttendanceDay.create({
+      orgId, userId: salaried.firebaseUid, userName: 'Sonu', date: DATE,
+      workedMinutes: 12 * 60, otMinutes: 120, otSource: 'auto',
+      disposition: 'present', dispositionSource: 'human', status: 'present', createdBy: 'seed',
+      otDecision: { state: 'pending', minutes: 120 },
+    })
+
+    const res = await hr().post(`/api/attendance/day/${day._id}/ot`).send({ minutes: 0 })
+    expect(res.status).toBe(200)
+    const after = await AttendanceDay.findById(day._id).lean() as any
+    expect(after.otMinutes).toBe(0)
+    expect(otState(after)).toBe('none')
   })
 
   it('marking overtime is open to a supervisor, but approving it is not', async () => {

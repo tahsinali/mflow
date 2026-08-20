@@ -3,8 +3,10 @@ import { connectDB } from './db'
 import AttendancePunch from './models/AttendancePunch'
 import AttendanceDay from './models/AttendanceDay'
 import WorkerWage from './models/WorkerWage'
+import User from './models/User'
 import Organization from './models/Organization'
 import { recomputeDay } from './services/attendance'
+import { otState } from './services/otApproval'
 import { as, makeOrg, makeUser } from './test/http'
 import { MY_WAGE_ENABLED } from './routes/payroll'
 
@@ -45,11 +47,15 @@ async function workDay(uid: string, date: string, hours: number): Promise<any> {
 const wageFor = (uid: string, month: string, fields: Record<string, unknown>) =>
   WorkerWage.create({ orgId: ORG, userId: uid, monthlyWage: 26000, effectiveMonth: month, createdBy: 'seed', ...fields })
 
+// Every worker in here is `wageType: 'daily'` deliberately. Overtime is a daily-wage entitlement
+// only (services/otApproval.ts otEligible), so on the default (unset ⇒ monthly) every assertion
+// below would read 0 minutes and pass or fail for the wrong reason — the tests at the end of this
+// block pin that gate directly.
 describe('overtime triggers on the worker’s own stipulated hours', () => {
   it('a 12-hour worker doing a 12-hour day books NO overtime', async () => {
     // The whole point. Under the old org-wide 9h trigger this produced 180 minutes of overtime
     // every day — ~90 h/month of approvals for hours that are simply their shift.
-    const u = await makeUser(ORG)
+    const u = await makeUser(ORG, { wageType: 'daily' })
     const uid = u.get('firebaseUid')
     await wageFor(uid, '2026-08', { dailyHours: 12 })
 
@@ -59,7 +65,7 @@ describe('overtime triggers on the worker’s own stipulated hours', () => {
   })
 
   it('…and books overtime only past their own 12 hours', async () => {
-    const u = await makeUser(ORG)
+    const u = await makeUser(ORG, { wageType: 'daily' })
     const uid = u.get('firebaseUid')
     await wageFor(uid, '2026-08', { dailyHours: 12 })
 
@@ -68,7 +74,7 @@ describe('overtime triggers on the worker’s own stipulated hours', () => {
   })
 
   it('an 8-hour worker books overtime after 8 hours, not after the org’s 9', async () => {
-    const u = await makeUser(ORG)
+    const u = await makeUser(ORG, { wageType: 'daily' })
     const uid = u.get('firebaseUid')
     await wageFor(uid, '2026-08', { dailyHours: 8 })
 
@@ -79,7 +85,7 @@ describe('overtime triggers on the worker’s own stipulated hours', () => {
   it('a wage row with NO dailyHours falls back to the org window, not to 8', async () => {
     // 5 of the 27 prod rows predate the field. Reading their missing value as "8" would hand them
     // an hour of daily overtime as a side effect of a schema default — a pay change nobody decided.
-    const u = await makeUser(ORG)
+    const u = await makeUser(ORG, { wageType: 'daily' })
     const uid = u.get('firebaseUid')
     await WorkerWage.collection.insertOne({
       orgId: ORG, userId: uid, monthlyWage: 26000, effectiveMonth: '2026-08',
@@ -93,14 +99,14 @@ describe('overtime triggers on the worker’s own stipulated hours', () => {
   })
 
   it('a worker with no wage row at all falls back to the org window', async () => {
-    const u = await makeUser(ORG)
+    const u = await makeUser(ORG, { wageType: 'daily' })
     const uid = u.get('firebaseUid')
     const day = await workDay(uid, '2026-08-03', 10)
     expect(day.otMinutes).toBe(60)
   })
 
   it('the threshold still suppresses a few minutes of overrun', async () => {
-    const u = await makeUser(ORG)
+    const u = await makeUser(ORG, { wageType: 'daily' })
     const uid = u.get('firebaseUid')
     await wageFor(uid, '2026-08', { dailyHours: 8 })
 
@@ -109,8 +115,54 @@ describe('overtime triggers on the worker’s own stipulated hours', () => {
     expect(day.otMinutes).toBe(0)
   })
 
-  it('the effective-dating rule applies — a later row supersedes an earlier one', async () => {
+  it('a MONTHLY worker books no overtime however long they stay', async () => {
+    // The salary covers the month, so an hour past the shift is not an extra hour's pay. Before
+    // this gate, the salaried supervisors and the quality manager booked overtime every time they
+    // stayed late — 16 unsettled submissions in August 2026, none of them intended.
+    const u = await makeUser(ORG, { wageType: 'monthly' })
+    const uid = u.get('firebaseUid')
+    await wageFor(uid, '2026-08', { dailyHours: 8 })
+
+    const day = await workDay(uid, '2026-08-03', 14)
+    expect(day.workedMinutes).toBe(14 * 60)     // the hours are still RECORDED…
+    expect(day.otMinutes).toBe(0)               // …they just aren't overtime
+    expect(otState(day)).toBe('none')          // and nothing enters the approval queue
+  })
+
+  it('an UNSET wage type is treated as monthly — no overtime', async () => {
+    // `resolveWageType` reads unset as monthly everywhere else; eligibility must not be the one
+    // place it silently means "daily". Four prod users had no wageType when this shipped.
     const u = await makeUser(ORG)
+    const uid = u.get('firebaseUid')
+    await wageFor(uid, '2026-08', { dailyHours: 8 })
+
+    expect((await workDay(uid, '2026-08-03', 14)).otMinutes).toBe(0)
+  })
+
+  it('re-typing a worker daily→monthly stops NEW overtime but never rewrites what is already there', async () => {
+    // The gate is deliberately not retroactive: a day already carrying overtime keeps its minutes
+    // and its pending decision, so a human can still settle it through the normal queue. Zeroing
+    // it would strand `otDecision.state: 'pending'` on a day showing 0 minutes — unapprovable,
+    // unrejectable, and still blocking the month close.
+    const u = await makeUser(ORG, { wageType: 'daily' })
+    const uid = u.get('firebaseUid')
+    await wageFor(uid, '2026-08', { dailyHours: 8 })
+
+    const before = await workDay(uid, '2026-08-03', 12)
+    expect(before.otMinutes).toBe(4 * 60)
+
+    await User.updateOne({ orgId: ORG, firebaseUid: uid }, { $set: { wageType: 'monthly' } })
+    await recomputeDay(ORG, uid, '2026-08-03', uid)
+
+    const after = await AttendanceDay.findOne({ orgId: ORG, userId: uid, date: '2026-08-03' }).lean() as any
+    expect(after.otMinutes).toBe(4 * 60)        // frozen, not erased
+    expect(after.otDecision?.state).toBe('pending')
+    // …and a NEW day past the same shift books nothing.
+    expect((await workDay(uid, '2026-08-04', 12)).otMinutes).toBe(0)
+  })
+
+  it('the effective-dating rule applies — a later row supersedes an earlier one', async () => {
+    const u = await makeUser(ORG, { wageType: 'daily' })
     const uid = u.get('firebaseUid')
     await wageFor(uid, '2026-07', { dailyHours: 8 })
     await wageFor(uid, '2026-08', { dailyHours: 12 })
