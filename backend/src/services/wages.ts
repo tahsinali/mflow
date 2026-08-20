@@ -137,6 +137,21 @@ export async function wageForWorkerMonth(
   return toResolved(r, resolveWageType(user?.wageType))
 }
 
+/** How this worker is PAID — straight off `User.wageType`, with no WorkerWage row required.
+ *
+ *  Separate from `wageForWorkerMonth` on purpose. That one answers "what is their rate", and
+ *  returns null for anyone who has no wage row yet; this one answers "which pay model are they on",
+ *  which is a property of the PERSON and is knowable before anybody has typed a rate for them.
+ *  Overtime eligibility (services/otApproval.ts otEligible) needs the second question, and reading
+ *  it off a nullable wage row would have made "no rate on file yet" silently mean "monthly".
+ *
+ *  Unset resolves to 'monthly', the same default `resolveWageType` applies everywhere else. */
+export async function wageTypeForWorker(orgId: string, userId: string): Promise<WageType> {
+  if (!userId) return 'monthly'
+  const user = await User.findOne({ orgId, firebaseUid: userId }).select('wageType').lean() as any
+  return resolveWageType(user?.wageType)
+}
+
 interface BaseEmployedWage { worker: EnrolledWorker; amount: number }
 
 /** Per-worker monthly-equivalent wage for `month`, bounded by EMPLOYMENT — the roster is `Users

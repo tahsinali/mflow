@@ -6,7 +6,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { attendanceSettings, classifyLocation, punchDecision, localDateKey, recomputeAround, recomputeDay, openSessionStaleAfterMs } from '../services/attendance'
 import { materializeQueueWindow, orgToday, shiftDate, QUEUE_LOOKBACK_DAYS } from '../services/attendanceCalendar'
 import { DISPOSITIONS, UNAUTHORISED_REASONS } from '../models/AttendanceDay'
-import { otState, submitOt } from '../services/otApproval'
+import { otState, otEligible, submitOt } from '../services/otApproval'
 import { ATTENDANCE_MANAGEMENT_ROLES } from '../services/roles'
 
 // Geo-fenced attendance. Punching is open to every authenticated user (everyone on the floor has
@@ -372,6 +372,17 @@ router.post('/day/:id/ot', requireAuth, async (req, res) => {
   try {
     const day = await AttendanceDay.findOne({ _id: req.params.id, orgId }).lean() as any
     if (!day) { res.status(404).json({ error: 'not_found' }); return }
+
+    // Overtime is daily-wage only (services/otApproval.ts otEligible), and this is the hand-marked
+    // half of that rule — without it the auto-derivation gate is only a suggestion, since a marker
+    // could type a salaried employee's overtime straight back into the queue.
+    //
+    // Guarded on `minutes > 0` only. Clearing to 0 stays open on purpose: the gate is not
+    // retroactive, so a monthly worker can still be carrying overtime recorded before it shipped,
+    // and the person cleaning that up must not be locked out of the one endpoint that removes it.
+    if (minutes > 0 && !(await otEligible(orgId, day.userId))) {
+      res.status(400).json({ error: 'ot_not_eligible' }); return
+    }
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 500) : ''
     const at = new Date()
     const state = otState(day)

@@ -1,5 +1,6 @@
 import AttendanceDay from '../models/AttendanceDay'
 import { notifyOtEvent } from './otApprovalNotify'
+import { wageTypeForWorker } from './wages'
 
 // The overtime approval state machine (design §4).
 //
@@ -13,6 +14,31 @@ import { notifyOtEvent } from './otApprovalNotify'
 // `otDecision.action` and no `state`, and must read as that action rather than as unsubmitted.
 
 export type OtState = 'none' | 'pending' | 'sent_back' | 'approved' | 'rejected'
+
+/**
+ * WHO can book overtime at all: daily-wage workers, and nobody else (Shobhit, 2026-08-20).
+ *
+ * A monthly salary is paid for the month, not for the hours inside it — a salaried employee who
+ * stays late is not owed an extra hour's pay, so an hour past their shift is not overtime. Only a
+ * daily-wage worker, whose pay is a function of days and hours worked, earns it.
+ *
+ * Before this gate existed, eligibility was not modelled anywhere: `otBaselineMinutes` compared
+ * worked minutes against `dailyHours` for EVERY worker, so the salaried supervisors and the quality
+ * manager booked overtime every time they stayed past their shift — 16 unsettled submissions in
+ * August 2026 alone, none of which anyone intended to pay. Pinning it to `User.wageType` (via
+ * `wageTypeForWorker`, so a worker with no rate typed in yet still resolves) makes the pay model the
+ * single switch: re-type someone monthly→daily on Employees and their overtime starts, and back
+ * again and it stops.
+ *
+ * Deliberately NOT retroactive. This decides what is DERIVED and what may be newly SUBMITTED from
+ * here on; it never rewrites a day that already has overtime on it. Rows recorded before the gate
+ * stay exactly as they are and are settled by a human through the normal queue — which is also why
+ * the DECIDE route (routes/payroll.ts POST /ot/:id) is deliberately left ungated: block approval
+ * there and those pre-existing rows become undecidable and block the month close forever.
+ */
+export async function otEligible(orgId: string, userId: string): Promise<boolean> {
+  return (await wageTypeForWorker(orgId, userId)) === 'daily'
+}
 
 export interface OtDayLike {
   otMinutes?: number

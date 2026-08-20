@@ -179,6 +179,7 @@ export default function EmployeesPage() {
 
   const save = async (row: EmployeeRow) => {
     if (!draftLoaded) return   // belt-and-braces: the Save button is not rendered in this state either
+
     setBusy(row.id)
     try {
       const wageType: WageType = draft.daily ? 'daily' : 'monthly'
@@ -191,11 +192,17 @@ export default function EmployeesPage() {
         }),
         updateEmployment(row.id, { joinedOn: draft.joinedOn || null, leftOn: draft.leftOn || null }),
       ]
-      // Only touch the rate book if a rate was actually entered — leaving it blank saves everything
-      // else (contact, bank, employment, pay type) without forcing a rate to be typed in right now.
+      // Touch the rate book when there is something to store on it — a salary, a week off, or a
+      // shift start. A blank salary no longer skips the write: week off and shift start live on the
+      // same row and are routinely settled before a rate is agreed, and skipping meant the drawer
+      // reported "Saved <name>" while dropping the week off the user had just picked.
+      //
+      // Still conditional, not unconditional: a drawer save that only edits phone or bank must not
+      // mint a pay record, because a pay record is what enrols someone into payroll.
       const rateNum = draft.rate.trim() === '' ? null : Number(draft.rate)
-      if (rateNum != null) {
-        if (!Number.isFinite(rateNum) || rateNum < 0) throw new Error('invalid_rate')
+      const touchesRateBook = rateNum != null || draft.weeklyOffDay !== '' || draft.shiftStart.trim() !== ''
+      if (touchesRateBook) {
+        if (rateNum != null && (!Number.isFinite(rateNum) || rateNum < 0)) throw new Error('invalid_rate')
         let shiftStartMin: number | null = null
         if (draft.shiftStart.trim() !== '') {
           shiftStartMin = clockToMinutes(draft.shiftStart)
@@ -203,6 +210,7 @@ export default function EmployeesPage() {
         }
         writes.push(addWage({
           userId: row.firebaseUid,
+          // null, never 0 — see WageWrite. Blank means "not priced yet", not "paid nothing".
           monthlyWage: rateNum,
           dailyHours: Number(draft.dailyHours) || 8,
           shiftStart: shiftStartMin,
@@ -241,15 +249,7 @@ export default function EmployeesPage() {
 
   const employedRows = useMemo(() => rows.filter(r => r.joinedOn && !r.leftOn), [rows])
 
-  // Rows that will actually be written: a blank salary is SKIPPED, never sent as 0. A wage row is
-  // what enrols someone into payroll at all (services/attendanceCalendar.ts enrolledWorkers), so
-  // writing a zero row would silently enrol them at ₹0 — worse than leaving the gap visible.
-  const writable = useMemo(
-    () => employedRows.filter(r => (grid.get(r.firebaseUid)?.rate ?? '').trim() !== ''),
-    [employedRows, grid],
-  )
-
-  const changed = useMemo(() => {
+  const edited = useMemo(() => {
     const out: { row: EmployeeRow; from: GridRow; to: GridRow }[] = []
     for (const r of employedRows) {
       const to = grid.get(r.firebaseUid), from = initial.get(r.firebaseUid)
@@ -258,30 +258,50 @@ export default function EmployeesPage() {
     return out
   }, [employedRows, grid, initial])
 
+  const changed = edited
+
+  /** Edits that will CREATE a pay record carrying no salary. Saving these is allowed (the server
+   *  stores week off / shift / hours without a rate), but it enrols the worker into payroll —
+   *  `enrolledWorkers` reads WorkerWage — so their attendance starts materialising and they block
+   *  the month close until a salary is entered. Loud in the confirm dialog, never silent. */
+  const enrolsUnpriced = useMemo(
+    () => changed.filter(c =>
+      (grid.get(c.row.firebaseUid)?.rate ?? '').trim() === '' && !rates.has(c.row.firebaseUid)),
+    [changed, grid, rates],
+  )
+
   const invalid = useMemo(() => {
     const bad: string[] = []
-    for (const r of writable) {
+    for (const r of employedRows) {
       const g = grid.get(r.firebaseUid)!
+      const blankRate = g.rate.trim() === ''
       const rate = Number(g.rate)
       const hours = Number(g.dailyHours)
       const grace = Number(g.grace)
-      if (!Number.isFinite(rate) || rate < 0) bad.push(`${r.displayName}: salary`)
+      // A BLANK salary is legal now — it stores the rest of the row and leaves the worker unpriced.
+      // A salary that was typed and is nonsense is still an error.
+      if (!blankRate && (!Number.isFinite(rate) || rate < 0)) bad.push(`${r.displayName}: salary`)
       else if (!Number.isFinite(hours) || hours < 1 || hours > 24) bad.push(`${r.displayName}: daily hours`)
       else if (!Number.isInteger(grace) || grace < 0 || grace > 31) bad.push(`${r.displayName}: grace days`)
       else if (g.shiftStart.trim() !== '' && clockToMinutes(g.shiftStart) == null) bad.push(`${r.displayName}: shift start`)
     }
     return bad
-  }, [writable, grid])
+  }, [employedRows, grid])
 
   const saveGrid = async () => {
     setSavingGrid(true); setMsg(null)
     try {
-      const payload: WageWrite[] = writable.map(r => {
+      // ONLY the rows that changed. This used to send every writable row on every save, which was
+      // harmless while a blank salary meant "skip" — now it would mean "create a pay record", and
+      // one edit would enrol the entire unpriced roster into payroll in a single click.
+      const payload: WageWrite[] = changed.map(({ row: r }) => {
         const g = grid.get(r.firebaseUid)!
         return {
           userId: r.firebaseUid,
           wageType: g.daily ? 'daily' : 'monthly',
-          monthlyWage: Number(g.rate),
+          // null, never 0 — `0` is a real salary that would pay ₹0 and pass the close blocker,
+          // whereas null leaves them explicitly unpriced and named by `workersWithoutWage`.
+          monthlyWage: g.rate.trim() === '' ? null : Number(g.rate),
           dailyHours: Number(g.dailyHours) || 8,
           shiftStart: g.shiftStart.trim() === '' ? null : clockToMinutes(g.shiftStart),
           weeklyOffDay: g.weeklyOffDay === '' ? null : Number(g.weeklyOffDay),
@@ -313,10 +333,22 @@ export default function EmployeesPage() {
   // "No rate on file" = genuinely never had one, employed or not — a real gap, not a monthly
   // re-confirmation nag. `rates` already resolves each worker's LATEST effective row regardless of
   // month, so this list is stable across the whole month.
-  const noRate = employedRows.filter(r => !rates.has(r.firebaseUid))
+  // Keyed on the SALARY, not on the row existing. A wage row can now be created with no salary — it
+  // carries the week off and shift start — so `!rates.has(uid)` would have quietly dropped exactly
+  // those workers off this warning while they remained unpayable. Mirrors the server's blocker
+  // (services/payroll.ts openItems.workersWithoutWage: `!wages.get(uid)?.monthlyWage`).
+  const noRate = employedRows.filter(r => rates.get(r.firebaseUid)?.monthlyWage == null)
   // No week off = cannot be priced at all. There is no org-level fallback by design, so this is a
   // harder gap than a missing rate: it blocks the month close.
   const noOffDay = employedRows.filter(r => rates.get(r.firebaseUid)?.weeklyOffDay == null)
+  // Daily workers with no fixed shift start. NOT a blocker — blank falls back to the mill's default
+  // window (backend services/attendance.ts shiftStartMinutesFor), so they can still be paid. But
+  // daily workers are exactly the group whose start times differ from each other, so a blank one is
+  // almost always an omission rather than a decision, and it silently mis-measures late arrival.
+  // Surfaced here because the field is easy to miss: it is one column in a grid that scrolls.
+  const noShiftStart = employedRows.filter(
+    r => r.wageType === 'daily' && rates.get(r.firebaseUid)?.shiftStart == null,
+  )
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 space-y-4">
@@ -346,7 +378,22 @@ export default function EmployeesPage() {
               {noRate.length} employee{noRate.length > 1 ? 's have' : ' has'} no rate on file
             </p>
             <p className="text-[11px] text-amber-800 mt-0.5">
-              {noRate.map(m => m.displayName).join(', ')} — they cannot be paid until a rate is set.
+              {noRate.map(m => m.displayName).join(', ')} — they cannot be paid, and {month} cannot be closed,
+              until a monthly salary is set. Everything else about them (week off, shift start, hours) saves
+              without one.
+            </p>
+          </div>
+        )}
+
+        {noShiftStart.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+            <p className="text-xs font-medium text-amber-900">
+              {noShiftStart.length} daily worker{noShiftStart.length > 1 ? 's have' : ' has'} no shift start set
+            </p>
+            <p className="text-[11px] text-amber-800 mt-0.5">
+              {noShiftStart.map(m => m.displayName).join(', ')} — they’re being measured against the mill’s
+              default shift window, so late arrival may be wrong. Set it in the <span className="font-medium">Shift
+              start</span> column below.
             </p>
           </div>
         )}
@@ -367,6 +414,11 @@ export default function EmployeesPage() {
               Everyone at once. A day is worth <span className="font-medium">salary ÷ that person’s working days</span>,
               which is the month minus their week off minus holidays.
             </p>
+            <p className="text-[11px] text-gray-400 mt-0.5">
+              <span className="font-medium">Shift start</span> is per person — set it for every daily worker, it is
+              what late arrival is measured against. Only <span className="font-medium">Daily</span> workers earn
+              overtime; monthly salary already covers the month.
+            </p>
           </div>
           <button onClick={setAllMonthlyToSunday}
             className="text-xs border border-gray-200 rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-50">
@@ -381,8 +433,8 @@ export default function EmployeesPage() {
                 <th className="px-3 py-2 font-normal">Worker</th>
                 <th className="px-3 py-2 font-normal">Type</th>
                 <th className="px-3 py-2 font-normal text-right">Monthly ₹</th>
-                <th className="px-3 py-2 font-normal text-right">Hrs</th>
-                <th className="px-3 py-2 font-normal">Shift</th>
+                <th className="px-3 py-2 font-normal text-right" title="Standard shift LENGTH in hours. For a daily worker this is also where overtime starts.">Hrs</th>
+                <th className="px-3 py-2 font-normal" title="When this person's shift STARTS. Blank = the mill's default window. Used for late-arrival detection, so it is per-person: daily workers rarely start at the same time.">Shift start</th>
                 <th className="px-3 py-2 font-normal">Week off</th>
                 <th className="px-3 py-2 font-normal text-right">Grace</th>
                 <th className="px-3 py-2 font-normal text-right">Per day</th>
@@ -404,7 +456,12 @@ export default function EmployeesPage() {
                   <tr key={r.id} className={failed.has(r.firebaseUid) ? 'bg-red-50' : dirty ? 'bg-amber-50/50' : ''}>
                     <td className="px-3 py-2 text-gray-800 whitespace-nowrap">{r.displayName}</td>
                     <td className="px-3 py-2">
+                      {/* This select is also the OVERTIME switch: only daily-wage workers can book
+                          overtime at all (backend services/otApproval.ts otEligible). Re-typing
+                          someone monthly→daily starts their overtime from the next punch; back
+                          again and it stops. */}
                       <select className="border border-gray-200 rounded-lg p-1 text-xs bg-white"
+                        title="Daily-wage workers earn overtime past their daily hours. Monthly staff never do — the salary covers the month."
                         value={g.daily ? 'daily' : 'monthly'}
                         onChange={e => setCell(r.firebaseUid, { daily: e.target.value === 'daily' })}>
                         <option value="monthly">Monthly</option>
@@ -412,6 +469,8 @@ export default function EmployeesPage() {
                       </select>
                     </td>
                     <td className="px-3 py-2">
+                      {/* Blank is allowed — the rest of the row still saves and the worker stays
+                          explicitly unpriced (amber banner above, and the close stays blocked). */}
                       <input type="number" min="0" placeholder="—" value={g.rate}
                         onChange={e => setCell(r.firebaseUid, { rate: e.target.value })}
                         className="w-24 border border-gray-200 rounded-lg p-1 text-sm text-right tabular-nums" />
@@ -456,6 +515,7 @@ export default function EmployeesPage() {
         <div className="px-4 py-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
           <p className="text-[11px] text-gray-400">
             {changed.length === 0 ? 'No changes' : `${changed.length} employee${changed.length === 1 ? '' : 's'} changed`}
+            {enrolsUnpriced.length > 0 && <span className="text-amber-600"> · {enrolsUnpriced.length} with no salary</span>}
             {invalid.length > 0 && <span className="text-red-600"> · {invalid.join(' · ')}</span>}
           </p>
           <button onClick={() => setConfirming(true)}
@@ -476,26 +536,51 @@ export default function EmployeesPage() {
               <p className="text-sm font-medium text-gray-800">Confirm {changed.length} change{changed.length === 1 ? '' : 's'}</p>
               <p className="text-[11px] text-gray-400 mt-0.5">Effective {month}. This is what people will be paid on.</p>
             </div>
+            {/* Saving a row with no salary is allowed and is often the point — you can set someone's
+                week off and shift before their rate is agreed. But it CREATES their pay record, and
+                that is what puts them into payroll: attendance starts materialising for them and the
+                month cannot close until they are priced. Stated here because nothing else on the
+                screen would show it happening. */}
+            {enrolsUnpriced.length > 0 && (
+              <div className="mx-4 mt-3 rounded-lg bg-amber-50 border border-amber-200 p-3">
+                <p className="text-[11px] font-medium text-amber-900">
+                  {enrolsUnpriced.length} will join payroll with no salary
+                </p>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  {enrolsUnpriced.map(c => c.row.displayName).join(', ')} — their week off and shift will save, and
+                  their attendance starts counting. They can’t be paid, and <span className="font-medium">{month} can’t
+                  be closed</span>, until a salary is entered for them.
+                </p>
+              </div>
+            )}
             <div className="p-4 space-y-2">
               {changed.map(({ row, from, to }) => (
                 <div key={row.id} className="text-xs">
                   <p className="font-medium text-gray-800">{row.displayName}</p>
                   <ul className="text-[11px] text-gray-600 ml-3 list-disc">
-                    {from.daily !== to.daily && <li>pay type {from.daily ? 'daily' : 'monthly'} → <b>{to.daily ? 'daily' : 'monthly'}</b></li>}
+                    {/* Pay type is now also the overtime switch — spell out which way it moves,
+                        because that consequence is invisible in the grid itself. */}
+                    {from.daily !== to.daily && (
+                      <li>
+                        pay type {from.daily ? 'daily' : 'monthly'} → <b>{to.daily ? 'daily' : 'monthly'}</b>
+                        {to.daily ? ' (they start earning overtime)' : ' (they stop earning overtime)'}
+                      </li>
+                    )}
                     {from.rate !== to.rate && <li>salary {from.rate || '—'} → <b>{to.rate || '—'}</b></li>}
-                    {from.dailyHours !== to.dailyHours && <li>daily hours {from.dailyHours} → <b>{to.dailyHours}</b> (also moves their overtime rate and trigger)</li>}
+                    {/* Daily hours only moves an overtime rate/trigger for someone who can book
+                        overtime at all; for monthly staff it now only moves the stale-punch window. */}
+                    {from.dailyHours !== to.dailyHours && (
+                      <li>
+                        daily hours {from.dailyHours} → <b>{to.dailyHours}</b>
+                        {to.daily ? ' (also moves their overtime rate and trigger)' : ''}
+                      </li>
+                    )}
                     {from.shiftStart !== to.shiftStart && <li>shift start {from.shiftStart || 'mill default'} → <b>{to.shiftStart || 'mill default'}</b></li>}
                     {from.weeklyOffDay !== to.weeklyOffDay && <li>week off {from.weeklyOffDay === '' ? 'not set' : DAYS_SHORT[Number(from.weeklyOffDay)]} → <b>{to.weeklyOffDay === '' ? 'not set' : DAYS_SHORT[Number(to.weeklyOffDay)]}</b></li>}
                     {from.grace !== to.grace && <li>grace days {from.grace} → <b>{to.grace}</b></li>}
                   </ul>
                 </div>
               ))}
-              {writable.length < employedRows.length && (
-                <p className="text-[11px] text-gray-400 pt-2 border-t border-gray-100">
-                  {employedRows.length - writable.length} employee(s) have no salary entered and will be skipped —
-                  a blank salary is never saved as ₹0.
-                </p>
-              )}
             </div>
             <div className="px-4 py-3 border-t border-gray-100 flex gap-2 justify-end">
               <button onClick={() => setConfirming(false)} disabled={savingGrid}
@@ -536,6 +621,13 @@ export default function EmployeesPage() {
                       {rate?.weeklyOffDay != null && (
                         <span className="text-[10px] rounded-full px-2 py-0.5 bg-gray-100 text-gray-600">
                           off {DAYS_SHORT[rate.weeklyOffDay]}
+                        </span>
+                      )}
+                      {/* Shift start is only worth a chip for daily workers — they're the ones whose
+                          start times differ, and the ones an unset value is a real omission for. */}
+                      {daily && (
+                        <span className={`text-[10px] rounded-full px-2 py-0.5 ${rate?.shiftStart != null ? 'bg-gray-100 text-gray-600' : 'bg-amber-50 text-amber-700'}`}>
+                          {rate?.shiftStart != null ? `from ${minutesToClock(rate.shiftStart)}` : 'no shift start'}
                         </span>
                       )}
                     </div>
@@ -619,10 +711,11 @@ export default function EmployeesPage() {
                         <label className="flex items-center gap-2 text-xs text-gray-600">
                           <input type="checkbox" checked={draft.daily} onChange={e => setDraft({ ...draft, daily: e.target.checked })} />
                           Daily wage (unchecked = monthly). Both take a monthly salary — daily divides it by working days.
+                          Only daily-wage workers earn overtime.
                         </label>
 
                         <div className="grid grid-cols-3 gap-2 items-end rounded-lg bg-gray-50 p-2">
-                          <label className="text-[11px] text-gray-500">Monthly salary ₹
+                          <label className="text-[11px] text-gray-500" title="Blank = no salary agreed yet. The week off and shift still save; they just can't be paid, and the month can't close, until this is filled in.">Monthly salary ₹
                             <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm text-right tabular-nums" type="number" min="0"
                               placeholder="0" value={draft.rate} onChange={e => setDraft({ ...draft, rate: e.target.value })} />
                           </label>
@@ -637,7 +730,7 @@ export default function EmployeesPage() {
                               value={draft.effectiveMonth} onChange={e => setDraft({ ...draft, effectiveMonth: e.target.value })} />
                           </label>
                           <label className="text-[11px] text-gray-500" title="Fixed shift start time — used for late-arrival detection. Blank = use the mill's default shift window">
-                            Shift start
+                            Shift start <span className="text-gray-400">(blank = mill default)</span>
                             <input className="mt-0.5 w-full border border-gray-200 rounded-lg p-1.5 text-sm" type="time"
                               value={draft.shiftStart} onChange={e => setDraft({ ...draft, shiftStart: e.target.value })} />
                           </label>

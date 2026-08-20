@@ -174,9 +174,27 @@ async function upsertWageRow(
   // BOTH wage types price off `monthlyWage` now: a daily worker earns monthlyWage / workingDays ×
   // daysPresent. The retired `dailyRate` is not accepted and is actively cleared off the row below,
   // so a legacy row cannot leave a stale per-day rate behind for something to read.
-  if (row?.monthlyWage == null) return { ok: false, error: 'wages_invalid' }
-  const monthlyWage = Number(row.monthlyWage)
-  if (!Number.isFinite(monthlyWage) || monthlyWage < 0) return { ok: false, error: 'wages_invalid' }
+  //
+  // The salary is OPTIONAL on the row (Shobhit, 2026-08-20). Week off, shift start, daily hours and
+  // grace are roster facts that are settled BEFORE a rate is agreed, and requiring a salary to store
+  // them left them unsettable for 16 of the mill's 17 daily workers — the grid dropped those rows
+  // and still reported a successful save. Three-state, exactly like `shiftStart`/`weeklyOffDay`
+  // below: a number sets it, `null` clears it, absent leaves it alone.
+  //
+  // A rate-less row is NOT a quiet ₹0 payslip. `openItems.workersWithoutWage` names anyone whose
+  // `monthlyWage` is falsy and BLOCKS the month close, and `computeMonth` emits a zeroed line
+  // flagged `missingWage` rather than a confident zero. What the row DOES do is enrol them —
+  // `enrolledWorkers` reads `WorkerWage.distinct('userId')` — so their attendance materializes and
+  // the gap becomes visible and blocking instead of invisible. That is the intended trade.
+  let wageSet: number | undefined
+  let wageClear = false
+  if (row?.monthlyWage === null) {
+    wageClear = true
+  } else if (row?.monthlyWage !== undefined) {
+    const n = Number(row.monthlyWage)
+    if (!Number.isFinite(n) || n < 0) return { ok: false, error: 'wages_invalid' }
+    wageSet = n
+  }
 
   const hours = row?.dailyHours == null ? 8 : Number(row.dailyHours)
   if (!Number.isFinite(hours) || hours < 1 || hours > 24) return { ok: false, error: 'wages_invalid' }
@@ -198,13 +216,15 @@ async function upsertWageRow(
   }
 
   const set: Record<string, unknown> = {
-    monthlyWage, dailyHours: hours, absenceGraceDays: grace,
+    dailyHours: hours, absenceGraceDays: grace,
     userName: worker.displayName, updatedBy: actorUid,
   }
+  if (wageSet !== undefined) set.monthlyWage = wageSet
   if (shift.set !== undefined) set.shiftStart = shift.set
   if (off.set !== undefined) set.weeklyOffDay = off.set
 
   const unset: Record<string, 1> = { dailyRate: 1 }
+  if (wageClear) unset.monthlyWage = 1
   if (shift.clear) unset.shiftStart = 1
   if (off.clear) unset.weeklyOffDay = 1
 
@@ -222,7 +242,7 @@ async function upsertWageRow(
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
 
-// POST /api/reports/wages  { userId, monthlyWage, dailyHours?, shiftStart?, weeklyOffDay?,
+// POST /api/reports/wages  { userId, monthlyWage?, dailyHours?, shiftStart?, weeklyOffDay?,
 //                            absenceGraceDays?, effectiveMonth }
 // Upserts the (worker, month) rate — re-submitting the same month corrects that month's row rather
 // than colliding on the unique index.

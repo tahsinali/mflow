@@ -1,8 +1,8 @@
 import AttendancePunch from '../models/AttendancePunch'
 import AttendanceDay from '../models/AttendanceDay'
 import Organization from '../models/Organization'
-import { wageForWorkerMonth } from './wages'
-import { otState, submitOt, syncPendingOtMinutes, withdrawUnsettledOt, reopenApprovedIfReduced } from './otApproval'
+import { wageForWorkerMonth, type ResolvedWage } from './wages'
+import { otState, otEligible, submitOt, syncPendingOtMinutes, withdrawUnsettledOt, reopenApprovedIfReduced } from './otApproval'
 
 // Geo-fenced attendance: the geometry, the local-time arithmetic, and the derivation of a day
 // from its raw punches. Everything here is server-side on purpose — see AttendancePunch for why
@@ -179,11 +179,17 @@ function scheduledMinutes(s: AttendanceSettings): number {
  * row nobody has made a decision about, and defaulting it to 8 would hand those workers an hour of
  * daily overtime as a side effect of a schema default. `dailyHoursExplicit` is what tells the two
  * apart — see services/wages.ts.
+ *
+ * NOTE this is only the LENGTH of the stipulated day. WHETHER anything past it counts as overtime
+ * at all is a separate question, answered by `otEligible` — a monthly employee clears this baseline
+ * routinely and still books nothing.
+ *
+ * Takes the ALREADY-RESOLVED wage rather than fetching one. `recomputeDay` needs the same row for
+ * three separate questions (this, the shift start, and — before the eligibility gate — the pay
+ * model), and each of those used to run its own `wageForWorkerMonth`; on a hot path that runs on
+ * every punch that was three copies of one query.
  */
-async function otBaselineMinutes(
-  orgId: string, userId: string, date: string, s: AttendanceSettings,
-): Promise<number> {
-  const wage = await wageForWorkerMonth(orgId, userId, date.slice(0, 7))
+function otBaselineMinutes(wage: ResolvedWage | null, s: AttendanceSettings): number {
   return wage?.dailyHoursExplicit ? wage.dailyHours * 60 : scheduledMinutes(s)
 }
 
@@ -197,10 +203,7 @@ async function otBaselineMinutes(
  * with no `shiftStart` is one nobody has assigned a fixed shift to yet, and the org's default
  * window is the best available answer, exactly as `otBaselineMinutes` falls back for shift length.
  */
-async function shiftStartMinutesFor(
-  orgId: string, userId: string, date: string, s: AttendanceSettings,
-): Promise<number> {
-  const wage = await wageForWorkerMonth(orgId, userId, date.slice(0, 7))
+function shiftStartMinutesFor(wage: ResolvedWage | null, s: AttendanceSettings): number {
   return wage?.shiftStart ?? s.shiftStartMinutes
 }
 
@@ -224,7 +227,7 @@ async function shiftStartMinutesFor(
 export async function openSessionStaleAfterMs(
   orgId: string, userId: string, date: string, s: AttendanceSettings,
 ): Promise<number> {
-  const stipulated = await otBaselineMinutes(orgId, userId, date, s)
+  const stipulated = otBaselineMinutes(await wageForWorkerMonth(orgId, userId, date.slice(0, 7)), s)
   return (stipulated + scheduledMinutes(s)) * 60_000
 }
 
@@ -281,18 +284,28 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   const closed = mine.filter(x => x.outAt)
   const lastOutAt = closed.length ? closed[closed.length - 1].outAt : undefined
 
+  // ONE wage lookup for the whole recompute — the late-arrival clock and the overtime baseline are
+  // both fields on the same row, and this runs on every punch.
+  const wage = await wageForWorkerMonth(orgId, userId, date.slice(0, 7))
+
   if (firstInAt) {
-    const shiftStart = await shiftStartMinutesFor(orgId, userId, date, s)
+    const shiftStart = shiftStartMinutesFor(wage, s)
     if (localMinutes(firstInAt, s.timezone) > shiftStart + s.arrivalGraceMinutes) {
       exceptions.push({ code: 'late_in', detail: 'Arrived after the grace period.' })
     }
   }
 
+  // Overtime is a DAILY-WAGE entitlement only — a monthly salary already covers the month, so a
+  // salaried employee staying late earns nothing extra and books nothing here. See otEligible.
+  // Resolved off `User.wageType`, NOT off `wage` above: someone can be typed daily before anyone has
+  // entered their rate, and "no rate row yet" must not read as "monthly".
+  const eligibleForOt = await otEligible(orgId, userId)
+
   // Overtime only counts past the threshold, so punching out seven minutes late does not create
   // an approval task for two people. The baseline is the worker's own stipulated day — see
   // otBaselineMinutes.
-  const overBy = workedMinutes - await otBaselineMinutes(orgId, userId, date, s)
-  const derivedOtMinutes = overBy > s.otThresholdMinutes ? overBy : 0
+  const overBy = workedMinutes - otBaselineMinutes(wage, s)
+  const derivedOtMinutes = eligibleForOt && overBy > s.otThresholdMinutes ? overBy : 0
 
   const existing = await AttendanceDay.findOne({ orgId, userId, date }).lean() as any
 
@@ -300,7 +313,15 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   // the punches say but never overwrites what a person typed. Without this, one stray punch on a
   // hand-marked no-punch day would silently erase the minutes somebody entered.
   const humanOt = existing?.otSource === 'human'
-  const otMinutes = humanOt ? (existing?.otMinutes ?? 0) : derivedOtMinutes
+  // An INELIGIBLE worker's existing overtime is frozen, not erased. The gate is not retroactive
+  // (see otEligible): 16 unsettled monthly-worker submissions existed when it shipped, and zeroing
+  // `otMinutes` underneath them would leave `otDecision.state: 'pending'` proposing minutes the day
+  // no longer shows — unapprovable, unrejectable, and still blocking the month close. They keep
+  // their recorded minutes and are settled by a human through the normal queue. Same carve-out
+  // shape as `humanOt`: a recompute records what the punches say, but never overwrites a number a
+  // decision has already been attached to.
+  const frozenOt = humanOt || (!eligibleForOt && (existing?.otMinutes ?? 0) > 0)
+  const otMinutes = frozenOt ? (existing?.otMinutes ?? 0) : derivedOtMinutes
   // A recompute must never overwrite a decision that has already been made. Once resolved, a day
   // stays resolved until a reviewer acts again — and a day a supervisor deliberately marked absent
   // stays absent, however the raw punches happen to pair up.
@@ -340,7 +361,10 @@ export async function recomputeDay(orgId: string, userId: string, date: string, 
   //
   // Hand-marked overtime is left entirely alone here — the OT route owns its submission and its
   // state, and re-running a recompute must not resubmit or re-mail it.
-  if (!humanOt) {
+  // `frozenOt`, not `humanOt`: an ineligible worker's day must not be resubmitted, re-synced or
+  // withdrawn by a recompute either — every branch below writes to `otDecision`, which is exactly
+  // what "the gate is not retroactive" forbids.
+  if (!frozenOt && eligibleForOt) {
     // A correction that drops the derived minutes below what was already APPROVED: an approved
     // decision otherwise survives every recompute (it's a human's, and settled), but a recompute
     // that keeps rewriting `otMinutes` underneath it would let the month go on paying for overtime

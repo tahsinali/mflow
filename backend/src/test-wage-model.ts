@@ -421,6 +421,64 @@ describe('POST /api/reports/wages/bulk', () => {
     expect(await WorkerWage.countDocuments({ orgId, userId: tara.firebaseUid, effectiveMonth: MONTH })).toBe(0)
   })
 
+  test('stores a week off and shift start with NO salary — the row is created unpriced', async () => {
+    // The bug this fixes: week off, shift start, hours and grace all live on the wage row, and the
+    // row used to require a salary — so for 16 of the mill's 17 daily workers a week off could not
+    // be saved at all, while the grid still reported a successful save.
+    const ravi = await mkWorker('Ravi')
+    const res = await bulk([{ userId: ravi.firebaseUid, dailyHours: 8, weeklyOffDay: SUN, shiftStart: 540 }])
+    expect(res.status).toBe(200)
+    expect(res.body.saved).toBe(1)
+
+    const r = await WorkerWage.findOne({ orgId, userId: ravi.firebaseUid, effectiveMonth: MONTH }).lean() as any
+    expect(r.weeklyOffDay).toBe(SUN)
+    expect(r.shiftStart).toBe(540)
+    // Unpriced, NOT priced at zero — 0 is a real salary that would pay ₹0 and clear the blocker.
+    expect(r.monthlyWage == null).toBe(true)
+  })
+
+  test('an unpriced worker still BLOCKS the month close and is never paid a confident ₹0', async () => {
+    const ravi = await mkWorker('Ravi')
+    await bulk([{ userId: ravi.firebaseUid, dailyHours: 8, weeklyOffDay: SUN }])
+
+    const items = await openItems(orgId, MONTH)
+    expect(items.workersWithoutWage).toContain('Ravi')
+    expect(hasBlockers(items)).toBe(true)
+
+    const line = (await computeMonth(orgId, MONTH)).lines.find(l => l.userName === 'Ravi')!
+    expect(line.missingWage).toBe(true)
+    expect(line.earned).toBe(0)
+    expect(line.netPayable).toBe(0)
+  })
+
+  test('a later save can add the salary without disturbing the off day already stored', async () => {
+    const ravi = await mkWorker('Ravi')
+    await bulk([{ userId: ravi.firebaseUid, dailyHours: 8, weeklyOffDay: SUN, shiftStart: 540 }])
+    await bulk([{ userId: ravi.firebaseUid, monthlyWage: WAGE, dailyHours: 8, weeklyOffDay: SUN, shiftStart: 540 }])
+
+    const r = await WorkerWage.findOne({ orgId, userId: ravi.firebaseUid, effectiveMonth: MONTH }).lean() as any
+    expect(r.monthlyWage).toBe(WAGE)
+    expect(r.weeklyOffDay).toBe(SUN)
+    expect(r.shiftStart).toBe(540)
+    expect(await WorkerWage.countDocuments({ orgId, userId: ravi.firebaseUid })).toBe(1)   // upsert, not a second row
+  })
+
+  test('omitting monthlyWage leaves an existing salary alone; null clears it', async () => {
+    // Three-state, same contract as shiftStart/weeklyOffDay. Without the "omitted leaves it alone"
+    // half, any partial write would silently un-price a worker who was already priced.
+    const ravi = await mkWorker('Ravi')
+    await bulk([{ userId: ravi.firebaseUid, monthlyWage: WAGE, dailyHours: 8, weeklyOffDay: SUN }])
+
+    await bulk([{ userId: ravi.firebaseUid, dailyHours: 10, weeklyOffDay: SUN }])
+    let r = await WorkerWage.findOne({ orgId, userId: ravi.firebaseUid, effectiveMonth: MONTH }).lean() as any
+    expect(r.monthlyWage).toBe(WAGE)
+    expect(r.dailyHours).toBe(10)
+
+    await bulk([{ userId: ravi.firebaseUid, monthlyWage: null, dailyHours: 10, weeklyOffDay: SUN }])
+    r = await WorkerWage.findOne({ orgId, userId: ravi.firebaseUid, effectiveMonth: MONTH }).lean() as any
+    expect(r.monthlyWage == null).toBe(true)
+  })
+
   test('rejects an out-of-range weekly off day rather than storing it', async () => {
     const ravi = await mkWorker('Ravi')
     const res = await bulk([{ userId: ravi.firebaseUid, monthlyWage: WAGE, dailyHours: 8, weeklyOffDay: 7 }])
@@ -463,12 +521,18 @@ describe('POST /api/reports/wages/bulk', () => {
     expect(res.body.results[0].error).toBe('unknown_worker')
   })
 
-  test('a row with no salary is rejected rather than enrolling the worker at ₹0', async () => {
-    // The grid skips these client-side; the server must not create the row either, because a wage
-    // row is what enrols someone into payroll at all.
+  test('a row with no salary ENROLS the worker, unpriced — it is not rejected and not ₹0', async () => {
+    // Reversed deliberately (Shobhit, 2026-08-20). This used to be rejected so that a wage row —
+    // which is what enrols someone into payroll — could never exist without a rate. The cost was
+    // that week off and shift start, which live on the same row, could not be set until a salary
+    // was agreed; 16 of 17 daily workers were stuck there, and the grid hid it behind a successful
+    // save. Enrolling them unpriced is the trade: `workersWithoutWage` names them and blocks close,
+    // so the gap is loud rather than invisible. See the "unpriced worker still BLOCKS" test above.
     const ravi = await mkWorker('Ravi')
     const res = await bulk([{ userId: ravi.firebaseUid, dailyHours: 8, weeklyOffDay: SUN }])
-    expect(res.body.saved).toBe(0)
-    expect(await WorkerWage.countDocuments({ orgId, userId: ravi.firebaseUid })).toBe(0)
+    expect(res.body.saved).toBe(1)
+    const r = await WorkerWage.findOne({ orgId, userId: ravi.firebaseUid }).lean() as any
+    expect(r.monthlyWage == null).toBe(true)
+    expect(r.monthlyWage).not.toBe(0)
   })
 })
