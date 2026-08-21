@@ -46,6 +46,7 @@ import materialsAnalyticsRouter from './routes/materialsAnalytics'
 import consumablesRouter from './routes/consumables'
 import complianceRouter from './routes/compliance'
 import incidentsRouter from './routes/incidents'
+import notificationsRouter from './routes/notifications'
 import remindersRouter from './routes/reminders'
 import bankStatementsRouter from './routes/bank-statements'
 import todosRouter from './routes/todos'
@@ -130,6 +131,7 @@ export function createApp() {
   app.use('/api/consumables', consumablesRouter)
   app.use('/api/compliance', complianceRouter)
   app.use('/api/incidents', incidentsRouter)
+  app.use('/api/notifications', notificationsRouter)
   app.use('/api/reminders', remindersRouter)
   app.use('/api/bank-statements', bankStatementsRouter)
   app.use('/api/todos', todosRouter)

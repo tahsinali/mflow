@@ -47,7 +47,10 @@ const ComplianceScheduleSchema = new mongoose.Schema({
     }, { _id: false })],
     default: [],
   },
-  requiresVerify: { type: Boolean, default: false },    // needs a second-person sign-off
+  // Needs a second-person sign-off. Defaults true — every new schedule requires a verifier, since
+  // the expiry/grace-extension mechanic (services/complianceExpiry.ts) needs someone positioned to
+  // grant it. Existing schedules are brought up to date by hand in the setup UI, not migrated.
+  requiresVerify: { type: Boolean, default: true },
   // Named verifiers: specific people who sign off on this schedule's work, OVERRIDING the role
   // ladder (services/complianceVerify) for its logs. Empty = fall back to the ladder (the default).
   // `verifierNames` is denormalised for display, parallel to `verifierUids`. The performer is never

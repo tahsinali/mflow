@@ -17,7 +17,7 @@ export default function VerifyQueuePage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [reasonFor, setReasonFor] = useState<string | null>(null)   // id currently entering a reason
   const [reason, setReason] = useState('')
-  const [pending, setPending] = useState<'rework' | 'reject' | 'fail' | null>(null)
+  const [pending, setPending] = useState<'rework' | 'fail' | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -46,7 +46,7 @@ export default function VerifyQueuePage() {
     } finally { setBusy(null) }
   }
 
-  const decideIncident = async (id: string, decision: 'approve' | 'rework' | 'reject', r?: string) => {
+  const decideIncident = async (id: string, decision: 'approve' | 'rework', r?: string) => {
     setBusy(id); setErr(null)
     try {
       await apiPost(`/incidents/${id}/review`, { decision, reason: r })
@@ -149,13 +149,12 @@ export default function VerifyQueuePage() {
               )}
               <PhotoRow photos={act?.photos} />
 
-              {reasonFor === i._id && (pending === 'rework' || pending === 'reject') ? (
-                <ReasonBox tone={pending === 'reject' ? 'red' : 'amber'}
-                  label={pending === 'reject' ? 'Why reject? — required' : 'What should be redone? — required'}
-                  hint={pending === 'reject' ? 'Voids the action — no redo.' : 'The doer sees this on their rework item.'}
+              {reasonFor === i._id && pending === 'rework' ? (
+                <ReasonBox tone="amber" label="What should be redone? — required"
+                  hint="The doer sees this on their rework item."
                   value={reason} onChange={setReason} onCancel={clearReason}
-                  onSubmit={() => decideIncident(i._id, pending, reason.trim())}
-                  submitLabel={pending === 'reject' ? 'Reject' : 'Send for rework'} busy={busy === i._id} />
+                  onSubmit={() => decideIncident(i._id, 'rework', reason.trim())}
+                  submitLabel="Send for rework" busy={busy === i._id} />
               ) : (
                 <div className="flex gap-2 mt-3">
                   <button disabled={busy === i._id} onClick={() => decideIncident(i._id, 'approve')}
@@ -163,9 +162,7 @@ export default function VerifyQueuePage() {
                     {busy === i._id ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Approve
                   </button>
                   <button onClick={() => { setReasonFor(i._id); setPending('rework'); setReason('') }}
-                    className="flex-1 bg-amber-500 text-white rounded-lg py-2 text-sm hover:bg-amber-600">Rework</button>
-                  <button onClick={() => { setReasonFor(i._id); setPending('reject'); setReason('') }}
-                    className="flex-1 bg-red-600 text-white rounded-lg py-2 text-sm hover:bg-red-700">Reject</button>
+                    className="flex-1 bg-amber-500 text-white rounded-lg py-2 text-sm hover:bg-amber-600">Send back</button>
                 </div>
               )}
             </div>

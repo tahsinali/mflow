@@ -5,6 +5,8 @@ import { useAuth } from '../auth/AuthContext'
 import NavDrawer from './NavDrawer'
 import Logo from './Logo'
 import PunchNudge from '../attendance/PunchNudge'
+import NotificationBell from '../notifications/NotificationBell'
+import UpkeepBanner from '../notifications/UpkeepBanner'
 
 // Layout wrapper for every protected page: sticky top bar + role-filtered drawer
 // + page content via <Outlet/>. Wraps the protected routes as a layout route, so
@@ -29,7 +31,10 @@ export default function AppShell() {
             <p className="text-sm font-semibold text-gray-900">{user?.displayName}</p>
           </div>
         </div>
-        <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
+        <div className="flex items-center gap-2">
+          <NotificationBell />
+          <button onClick={logout} className="text-sm text-gray-400">Sign out</button>
+        </div>
       </header>
 
       <NavDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
@@ -38,6 +43,8 @@ export default function AppShell() {
           first thing read. Renders nothing — and makes no API call at all — for anyone who isn't
           a floor worker, so the rest of the org never pays for it. */}
       <PunchNudge />
+      {/* Same placement rule as PunchNudge — renders nothing when there's nothing unseen. */}
+      <UpkeepBanner />
 
       <Outlet />
     </div>
