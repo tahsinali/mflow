@@ -78,15 +78,21 @@ export async function grantExtension(opts: {
 }
 
 // Never-logged occurrences past due + grace: mint a synthetic 'missed' log (audit trail + a real
-// input for the Hygiene Score) and let the schedule's due date roll forward — for a single-owner
-// schedule by bumping nextDueAt directly; for a fan-out schedule, personalNextDue derives from the
-// synthetic log's own performedAt, so setting it to the (possibly extended) due date advances that
-// person's next cycle by exactly one period, same as a real completion would.
+// input for the Hygiene Score) and let the schedule's due date catch up to TODAY — not to one
+// period past the stale original due date. A schedule that's been overdue for months (this feature
+// is going live on top of a plant that's been running for weeks already) must resolve in ONE sweep
+// pass, not crawl forward a single period per nightly run for the next month generating a fresh
+// "missed" notification every day along the way. For a single-owner schedule that's `nextDueAt =
+// advanceDue(now, ...)` directly; for a fan-out schedule, personalNextDue derives from the synthetic
+// log's own performedAt, so stamping THAT as `now` (not the stale due date) achieves the same catch-
+// up. The original due date is preserved in the note for audit purposes, not lost — just not used
+// as the basis for what comes next.
 async function expireOccurrences(orgId: string, now: Date): Promise<void> {
   const start = istStartOfToday(now)
   const schedules = await ComplianceSchedule.find({ orgId, active: true }).lean()
   const single = (schedules as any[]).filter(s => !fansOut(s))
   const fan = (schedules as any[]).filter(s => fansOut(s))
+  const dueLabel = (d: Date) => d.toISOString().slice(0, 10)
 
   for (const s of single) {
     const due = new Date(s.nextDueAt)
@@ -96,12 +102,12 @@ async function expireOccurrences(orgId: string, now: Date): Promise<void> {
     if (now.getTime() - eff.getTime() < GRACE_DAYS * DAY_MS) continue
     const uid = assignedUidsOf(s)[0] || ''
     await ComplianceLog.create({
-      orgId, type: s.type, scheduleId: s._id, target: s.target, performedAt: eff,
+      orgId, type: s.type, scheduleId: s._id, target: s.target, performedAt: now,
       performedBy: uid, performedByName: s.assignedNames?.[0] || s.assignedToName || '',
-      result: 'fail', notes: 'Auto-expired — not completed within the grace window',
+      result: 'fail', notes: `Auto-expired — not completed within the grace window (was due ${dueLabel(eff)})`,
       verifyState: 'missed', expiredAt: now, createdBy: 'system',
     })
-    await ComplianceSchedule.updateOne({ _id: s._id }, { nextDueAt: advanceDue(eff, s.frequency, s.intervalDays) })
+    await ComplianceSchedule.updateOne({ _id: s._id }, { nextDueAt: advanceDue(now, s.frequency, s.intervalDays) })
     if (uid) void notifyMissed(orgId, uid, String(s._id), s.title)
   }
 
@@ -136,9 +142,9 @@ async function expireOccurrences(orgId: string, now: Date): Promise<void> {
       const eff = await effectiveDue(orgId, key, due)
       if (now.getTime() - eff.getTime() < GRACE_DAYS * DAY_MS) continue
       await ComplianceLog.create({
-        orgId, type: s.type, scheduleId: s._id, target: s.target, performedAt: eff,
+        orgId, type: s.type, scheduleId: s._id, target: s.target, performedAt: now,
         performedBy: uid, performedByName: name,
-        result: 'fail', notes: 'Auto-expired — not completed within the grace window',
+        result: 'fail', notes: `Auto-expired — not completed within the grace window (was due ${dueLabel(eff)})`,
         verifyState: 'missed', expiredAt: now, createdBy: 'system',
       })
       void notifyMissed(orgId, uid, String(s._id), s.title)
