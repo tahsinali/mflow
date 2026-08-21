@@ -21,6 +21,7 @@ import { verifierRoleFor, resolveVerifyTarget, myReworkItems, myIncidents } from
 import { pickMaterials } from '../services/incidents'
 import { complianceSummary, attentionRows, byPerson, overdueDetail } from '../services/complianceDashboard'
 import { complianceTaskList } from '../services/complianceTaskList'
+import { verifyingNotDone } from '../services/complianceVerifyScope'
 
 // Facility-compliance logs (Maintenance, Hygiene, Pest Control). One engine, three log types.
 // Personal "My Compliance" is open to every authenticated user (they only ever see items assigned to
@@ -172,6 +173,19 @@ router.get('/badge', requireAuth, async (_req, res) => {
   } catch (err) {
     console.error('[compliance badge]', err)
     res.status(400).json({ error: 'compliance_badge_failed' })
+  }
+})
+
+// "Who under my watch hasn't done their check yet" — occurrences NOT YET submitted, for schedules
+// where the caller is the resolved verifier. Complements /to-verify (already-submitted) so a
+// verifier's page is never just an empty "nothing awaiting you" when people are actually behind.
+router.get('/verifying', requireAuth, async (_req, res) => {
+  try {
+    const rows = await verifyingNotDone(res.locals.orgId, res.locals.uid, (res.locals.roles as string[]) ?? [])
+    res.json({ items: rows })
+  } catch (err) {
+    console.error('[compliance verifying]', err)
+    res.status(400).json({ error: 'compliance_verifying_failed' })
   }
 })
 

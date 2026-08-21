@@ -113,7 +113,7 @@ export default function ComplianceRegisterPage({ type }: { type: ComplianceType 
               )}
               <div className="ml-auto">
                 {l.verifyState === 'awaiting'
-                  ? <Link to="/compliance/verify" className="text-xs text-indigo-600 hover:underline">Verify →</Link>
+                  ? <Link to="/compliance/mine" className="text-xs text-indigo-600 hover:underline">Verify →</Link>
                   : l.verifiedAt
                     ? <span className="text-xs text-emerald-700 flex items-center gap-1">
                         <BadgeCheck className="w-3.5 h-3.5" />Verified{l.verifiedByName ? ` by ${l.verifiedByName}` : ''}
