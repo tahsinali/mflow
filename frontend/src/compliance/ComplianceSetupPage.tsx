@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { Plus, Trash2, Pencil } from 'lucide-react'
 import { apiGet, apiPost, apiPatch, apiErrorMessage } from '../api/client'
 import type { Schedule, Assignee, EquipmentOpt, ComplianceType, Frequency } from './types'
@@ -54,6 +54,15 @@ export default function ComplianceSetupPage() {
   const [form, setForm] = useState<Form | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // The form sits above the list; tapping "edit" on a row scrolled below it left the form out of
+  // view with no cue to scroll up. `openSeq` fires the scroll only when the form is OPENED (by
+  // startEdit or "New schedule"), not on every keystroke — `form` itself changes on every edit
+  // (set() always makes a new object), so keying the effect on `form` directly would fight typing.
+  const formRef = useRef<HTMLDivElement>(null)
+  const [openSeq, setOpenSeq] = useState(0)
+  useEffect(() => {
+    if (openSeq > 0) formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [openSeq])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -70,14 +79,17 @@ export default function ComplianceSetupPage() {
 
   const set = (u: Partial<Form>) => setForm(f => ({ ...(f as Form), ...u }))
 
-  const startEdit = (s: Schedule) => setForm({
-    id: s._id, type: s.type, title: s.title, target: s.target ?? '', frequency: s.frequency,
-    assignedUids: scheduleUids(s), assignedRoles: scheduleRoles(s),
-    equipmentId: s.equipmentId ?? '', checklist: (s.checklist ?? []).join('\n'), questions: (s.questions ?? []).join('\n'),
-    materials: (s.materials ?? []).map(m => m.item).join('\n'), requiresVerify: !!s.requiresVerify,
-    verifierUids: s.verifierUids ?? [], verifierNames: s.verifierNames ?? [],
-    nextDueAt: s.nextDueAt ? s.nextDueAt.slice(0, 10) : '',
-  })
+  const startEdit = (s: Schedule) => {
+    setForm({
+      id: s._id, type: s.type, title: s.title, target: s.target ?? '', frequency: s.frequency,
+      assignedUids: scheduleUids(s), assignedRoles: scheduleRoles(s),
+      equipmentId: s.equipmentId ?? '', checklist: (s.checklist ?? []).join('\n'), questions: (s.questions ?? []).join('\n'),
+      materials: (s.materials ?? []).map(m => m.item).join('\n'), requiresVerify: !!s.requiresVerify,
+      verifierUids: s.verifierUids ?? [], verifierNames: s.verifierNames ?? [],
+      nextDueAt: s.nextDueAt ? s.nextDueAt.slice(0, 10) : '',
+    })
+    setOpenSeq(n => n + 1)
+  }
 
   // A named verifier whose account has since been deactivated/deleted drops out of the active
   // assignee list. Surface those (name from the stored parallel array) so the admin can reassign.
@@ -130,14 +142,14 @@ export default function ComplianceSetupPage() {
     <div className="max-w-4xl mx-auto px-4 py-5">
       <div className="flex items-center justify-between mb-1">
         <h1 className="text-xl font-bold">Schedules &amp; Setup</h1>
-        <button onClick={() => setForm(empty)} className="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-indigo-700 flex items-center gap-1.5">
+        <button onClick={() => { setForm(empty); setOpenSeq(n => n + 1) }} className="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-indigo-700 flex items-center gap-1.5">
           <Plus className="w-4 h-4" /> New schedule
         </button>
       </div>
       <p className="text-sm text-gray-500 mb-5">Define what recurs, how often, and who’s responsible. Each schedule feeds the assignee’s “My Compliance” and the daily overdue sweep.</p>
 
       {form && (
-        <div className="bg-white border border-gray-200 rounded-lg p-4 mb-5">
+        <div ref={formRef} className="bg-white border border-gray-200 rounded-lg p-4 mb-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className={lbl}>Type
               <select className={`${inp} mt-0.5 w-full`} value={form.type} onChange={e => set({ type: e.target.value as ComplianceType })}>
