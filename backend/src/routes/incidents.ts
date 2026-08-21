@@ -11,6 +11,7 @@ import { verifierRoleFor } from '../services/complianceVerify'
 import {
   pickIncidentReport, pickAssignment, pickAction, pickMaterials, spawnExpenseFromIncident,
 } from '../services/incidents'
+import { notifySendBack } from '../services/upkeepNotify'
 
 // Incidents — unplanned facility work (a reported problem, or a reactive repair already done).
 // Report is open to every role; triage is managerial; the assigned doer records an action; a
@@ -344,6 +345,13 @@ router.post('/:id/review', requireAuth, async (req, res) => {
         payload: { incidentId: String(updated._id), decision },
         createdBy: res.locals.uid,
       })
+      if (decision === 'rework') {
+        const latestDoerUid = (updated.get('actions') as any[])?.[(updated.get('actions') as any[]).length - 1]?.by
+        void notifySendBack({
+          orgId, uid: latestDoerUid, source: 'incident', sourceId: String(updated._id),
+          label: updated.get('location') || updated.get('type'), reason, decidedByName: res.locals.displayName,
+        })
+      }
     }
     res.json({ ok: true })
   } catch (err) {

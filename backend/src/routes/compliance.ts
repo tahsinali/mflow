@@ -14,7 +14,9 @@ import {
 } from '../services/compliance'
 import { ROLES } from '../services/roles'
 import { complianceOverdueSweep, complianceOverdueSweepAllOrgs } from '../services/complianceSweep'
-import { complianceDigestSweepAllOrgs } from '../services/complianceDigest'
+import { upkeepDigestSweepAllOrgs } from '../services/upkeepDigest'
+import { notifySendBack } from '../services/upkeepNotify'
+import { grantExtension, complianceExpirySweepAllOrgs } from '../services/complianceExpiry'
 import { verifierRoleFor, resolveVerifyTarget, myReworkItems, myIncidents } from '../services/complianceVerify'
 import { pickMaterials } from '../services/incidents'
 import { complianceSummary, attentionRows, byPerson, overdueDetail } from '../services/complianceDashboard'
@@ -651,6 +653,11 @@ router.post('/logs/:id/verify', requireAuth, async (req, res) => {
         payload: { logId: String(updated._id), performedBy: updated.get('performedBy'), attempt: updated.get('attempt') },
         createdBy: res.locals.uid,
       })
+      void notifySendBack({
+        orgId: res.locals.orgId, uid: updated.get('performedBy'), source: 'compliance',
+        sourceId: String(updated._id), label: updated.get('target') || updated.get('type'),
+        reason: failReason, decidedByName: res.locals.displayName,
+      })
     }
     res.json({ ok: true })
   } catch (err) {
@@ -659,17 +666,44 @@ router.post('/logs/:id/verify', requireAuth, async (req, res) => {
   }
 })
 
+// One-time, verifier-only grace extension on an about-to-expire item — either a never-logged
+// occurrence (`scheduleId` + `uid` + `dueAt`) or a failed log sitting unredone (`logId`). See
+// services/complianceExpiry.ts for the expiry mechanic this defuses.
+router.post('/extend', requireAuth, async (req, res) => {
+  try {
+    const b = req.body ?? {}
+    const { newDueAt } = await grantExtension({
+      orgId: res.locals.orgId, actorUid: res.locals.uid, actorName: res.locals.displayName || '',
+      actorRoles: (res.locals.roles as string[]) ?? [],
+      scheduleId: typeof b.scheduleId === 'string' ? b.scheduleId : undefined,
+      uid: typeof b.uid === 'string' ? b.uid : undefined,
+      dueAt: typeof b.dueAt === 'string' ? new Date(b.dueAt) : undefined,
+      logId: typeof b.logId === 'string' ? b.logId : undefined,
+    })
+    res.json({ newDueAt })
+  } catch (err: any) {
+    const code = err?.message
+    if (code === 'forbidden') return res.status(403).json({ error: 'forbidden' })
+    if (code === 'not_found') return res.status(404).json({ error: 'not_found' })
+    if (code === 'already_extended') return res.status(409).json({ error: 'already_extended' })
+    console.error('[compliance extend]', err)
+    res.status(400).json({ error: 'compliance_extend_failed' })
+  }
+})
+
 // ── overdue sweep (cron + manual) ────────────────────────────────────────────────
 // Mirrors /quality/qc-digest: a cron secret runs all orgs; a manager runs their own org.
 router.post('/sweep', async (req, res) => {
   const cronSecret = process.env.CRON_SECRET
   if (cronSecret && req.headers['x-cron-secret'] === cronSecret) {
-    // The board sweep (raises flags) first, then the digest email (reads the same overdue/failed
-    // state and mails managers). The digest is best-effort — its failure must not fail the sweep.
+    // The board sweep (raises flags) and the expiry sweep (auto-expire, advance schedules) run
+    // first, then the digest emails read that same state. Each later step is best-effort — its
+    // failure must not fail the ones before it.
     const results = await complianceOverdueSweepAllOrgs()
-    const digest = await complianceDigestSweepAllOrgs().catch(err => {
-      console.error('[compliance digest sweep]', err)
-      return { orgs: 0, emailsSent: 0 }
+    await complianceExpirySweepAllOrgs().catch(err => console.error('[compliance expiry sweep]', err))
+    const digest = await upkeepDigestSweepAllOrgs().catch(err => {
+      console.error('[upkeep digest sweep]', err)
+      return { orgs: 0, managerEmailsSent: 0, personalEmailsSent: 0 }
     })
     res.json({ results, digest })
     return

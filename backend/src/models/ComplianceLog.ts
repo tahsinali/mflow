@@ -52,11 +52,16 @@ const ComplianceLogSchema = new mongoose.Schema({
   // past entry needed sign-off. `verifyRole` is resolved from the PERFORMER's role via the ladder,
   // which is why incidents (no schedule) route the same way.
   requiresVerify: { type: Boolean, default: false },
+  // 'missed' = auto-expired by services/complianceExpiry.ts, either a synthetic entry for an
+  // occurrence nobody ever logged, or an in-place transition of a 'failed' entry whose rework
+  // window lapsed unredone. A status transition, not an edit to what was attested — same treatment
+  // as the existing awaiting → passed/failed transition already gets.
   verifyState: {
     type: String,
-    enum: ['not_required', 'awaiting', 'passed', 'failed'],
+    enum: ['not_required', 'awaiting', 'passed', 'failed', 'missed'],
     default: 'not_required',
   },
+  expiredAt: { type: Date },   // set when verifyState becomes 'missed'
   verifyRole: { type: String, default: '' },
   // Named verifiers snapshotted from the schedule at creation (excluding the performer). When set,
   // ANY of these uids may sign off and the role ladder does NOT apply. Empty = ladder via verifyRole.

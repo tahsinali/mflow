@@ -177,6 +177,8 @@ export async function byPerson(orgId: string, from: Date, to: Date): Promise<Per
 //     the past forever even after everyone has done their cycle, so it both over- and mis-counts.
 export interface OverdueRow {
   scheduleId: string
+  uid: string              // who owes it — '' when unresolved (single-assignee only, never fan-out)
+  dueAt: string             // ISO — the raw due date behind overdueDays, needed to grant an extension
   label: string           // schedule title (+ target when it adds location)
   type: ComplianceType
   who: string             // the person who owes it (name), or '—' when unresolved
@@ -208,7 +210,8 @@ export async function overdueDetail(orgId: string, now = new Date()): Promise<Ov
     const due = new Date(s.nextDueAt)
     if (due >= start) continue
     const who = (s.assignedNames?.[0] as string) || s.assignedToName || s.assignedTo || '—'
-    rows.push({ scheduleId: String(s._id), label: labelOf(s), type: s.type, who, frequency: s.frequency, overdueDays: daysPast(due) })
+    const uid = assignedUidsOf(s)[0] || ''
+    rows.push({ scheduleId: String(s._id), uid, dueAt: due.toISOString(), label: labelOf(s), type: s.type, who, frequency: s.frequency, overdueDays: daysPast(due) })
   }
 
   if (fan.length) {
@@ -248,7 +251,7 @@ export async function overdueDetail(orgId: string, now = new Date()): Promise<Ov
       for (const [uid, name] of people) {
         const due = personalNextDue(s, lastByPair.get(`${String(s._id)}|${uid}`))
         if (due >= start) continue
-        rows.push({ scheduleId: String(s._id), label: labelOf(s), type: s.type, who: name, frequency: s.frequency, overdueDays: daysPast(due) })
+        rows.push({ scheduleId: String(s._id), uid, dueAt: due.toISOString(), label: labelOf(s), type: s.type, who: name, frequency: s.frequency, overdueDays: daysPast(due) })
       }
     }
   }

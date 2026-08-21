@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { apiGet, apiErrorMessage } from '../api/client'
+import { apiGet, apiPost, apiErrorMessage } from '../api/client'
 
 interface Summary {
   doneCount: number
@@ -8,7 +8,7 @@ interface Summary {
   incidents: { total: number; byType: Record<string, number> }
 }
 interface AttentionRow { logId?: string; label: string; who: string; state: string; ageHours: number; reason?: string }
-interface OverdueRow { scheduleId: string; label: string; type: string; who: string; frequency: string; overdueDays: number }
+interface OverdueRow { scheduleId: string; uid: string; dueAt: string; label: string; type: string; who: string; frequency: string; overdueDays: number }
 interface PersonRow { uid: string; name: string; assigned: number; done: number; failed: number; awaiting: number }
 interface DashData { summary: Summary; attention: AttentionRow[]; overdue: OverdueRow[]; people: PersonRow[] }
 
@@ -180,8 +180,29 @@ export default function ComplianceDashboardPage() {
   )
 }
 
+// One-time 3-day grace extension. Fails silently into a per-row error rather than a page-level one
+// — this button only works for whoever is the resolved verifier of THIS item, so a 403 from a
+// manager who isn't that item's verifier is an expected, per-row outcome, not a page failure.
+function ExtendButton({ onExtend }: { onExtend: () => Promise<void> }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle')
+  if (state === 'done') return <span className="text-xs text-emerald-600">Extended +3d</span>
+  return (
+    <button
+      onClick={async () => {
+        setState('busy')
+        try { await onExtend(); setState('done') } catch { setState('error') }
+      }}
+      disabled={state === 'busy'}
+      className="text-xs text-indigo-600 hover:underline disabled:opacity-50"
+    >
+      {state === 'busy' ? 'Extending…' : state === 'error' ? "Can't extend — not your item" : 'Extend +3d'}
+    </button>
+  )
+}
+
 // The list behind the "Not done" tile — one row per person who owes a specific overdue check. This
-// is the answer to "23 overdue, but what and whose?".
+// is the answer to "23 overdue, but what and whose?". A verifier can grant a one-time 3-day grace
+// extension directly from here — see services/complianceExpiry.ts for the mechanic.
 function OverdueTable({ rows }: { rows: OverdueRow[] }) {
   return (
     <div className="bg-white border border-red-200 rounded-xl overflow-hidden mb-4">
@@ -197,11 +218,12 @@ function OverdueTable({ rows }: { rows: OverdueRow[] }) {
               <th className="text-left px-4 py-2.5 font-semibold">Who owes it</th>
               <th className="text-left px-4 py-2.5 font-semibold">Type</th>
               <th className="text-left px-4 py-2.5 font-semibold">Overdue by</th>
+              <th className="text-left px-4 py-2.5 font-semibold"></th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={4} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing overdue. 🎉</td></tr>
+              <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing overdue. 🎉</td></tr>
             )}
             {rows.map((r, i) => (
               <tr key={`${r.scheduleId}-${r.who}-${i}`} className="border-t border-gray-100">
@@ -210,6 +232,11 @@ function OverdueTable({ rows }: { rows: OverdueRow[] }) {
                 <td className="px-4 py-2.5 text-gray-500">{TYPE_LABEL[r.type] || r.type}</td>
                 <td className="px-4 py-2.5 tabular-nums">
                   <span className={r.overdueDays >= 3 ? 'text-red-600 font-semibold' : 'text-gray-600'}>{overdueLabel(r.overdueDays)}</span>
+                </td>
+                <td className="px-4 py-2.5">
+                  {r.uid && (
+                    <ExtendButton onExtend={() => apiPost('/compliance/extend', { scheduleId: r.scheduleId, uid: r.uid, dueAt: r.dueAt })} />
+                  )}
                 </td>
               </tr>
             ))}
@@ -239,11 +266,12 @@ function AttentionTable({ rows }: { rows: AttentionRow[] }) {
               <th className="text-left px-4 py-2.5 font-semibold">Who</th>
               <th className="text-left px-4 py-2.5 font-semibold">State</th>
               <th className="text-left px-4 py-2.5 font-semibold">Age</th>
+              <th className="text-left px-4 py-2.5 font-semibold"></th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={4} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing outstanding.</td></tr>
+              <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing outstanding.</td></tr>
             )}
             {rows.map((r, i) => {
               const isOpen = !!r.logId && openId === r.logId
@@ -279,10 +307,15 @@ function ExpandableRow({ row, isOpen, onToggle }: { row: AttentionRow; isOpen: b
           <span className={`text-[11px] px-2 py-0.5 rounded-full ${STATE_PILL[row.state]}`}>{STATE_LABEL[row.state]}</span>
         </td>
         <td className="px-4 py-2.5 tabular-nums text-gray-500">{age(row.ageHours)}</td>
+        <td className="px-4 py-2.5" onClick={e => e.stopPropagation()}>
+          {(row.state === 'failed' || row.state === 'repeat_fail') && row.logId && (
+            <ExtendButton onExtend={() => apiPost('/compliance/extend', { logId: row.logId })} />
+          )}
+        </td>
       </tr>
       {isOpen && row.logId && (
         <tr className="bg-gray-50 border-t border-gray-100">
-          <td colSpan={4} className="px-4 pb-4 pt-1"><LogDetailPanel logId={row.logId} /></td>
+          <td colSpan={5} className="px-4 pb-4 pt-1"><LogDetailPanel logId={row.logId} /></td>
         </tr>
       )}
     </>
