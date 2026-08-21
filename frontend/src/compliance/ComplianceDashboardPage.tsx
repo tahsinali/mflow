@@ -12,6 +12,10 @@ interface OverdueRow { scheduleId: string; uid: string; dueAt: string; label: st
 interface PersonRow { uid: string; name: string; assigned: number; done: number; failed: number; awaiting: number }
 interface DashData { summary: Summary; attention: AttentionRow[]; overdue: OverdueRow[]; people: PersonRow[] }
 
+type TaskStatus = 'done' | 'sent_back' | 'missed' | 'awaiting_verify' | 'overdue' | 'upcoming'
+interface TaskRow { scheduleId?: string; logId?: string; label: string; type: string; who: string; dueAt: string; status: TaskStatus; note?: string }
+type TaskWindow = 'today' | 'tomorrow' | 'next7' | 'last7'
+
 interface LogDetail {
   _id: string; type: string; target?: string; performedByName?: string; performedAt?: string
   notes?: string; failReason?: string; verifyState?: string
@@ -30,6 +34,17 @@ const STATE_LABEL: Record<string, string> = {
   repeat_fail: 'Failed twice+', failed: 'Failed', awaiting: 'Awaiting verify',
 }
 const TYPE_LABEL: Record<string, string> = { maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest', general: 'General' }
+const TASK_WINDOWS: { key: TaskWindow; label: string }[] = [
+  { key: 'today', label: 'Today' }, { key: 'tomorrow', label: 'Tomorrow' },
+  { key: 'next7', label: 'Next 7 days' }, { key: 'last7', label: 'Last 7 days' },
+]
+const TASK_STATUS_PILL: Record<TaskStatus, string> = {
+  done: 'bg-emerald-100 text-emerald-700', sent_back: 'bg-red-100 text-red-700', missed: 'bg-red-100 text-red-700',
+  awaiting_verify: 'bg-amber-100 text-amber-700', overdue: 'bg-red-100 text-red-700', upcoming: 'bg-gray-100 text-gray-500',
+}
+const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  done: 'Done', sent_back: 'Sent back', missed: 'Missed', awaiting_verify: 'Awaiting verify', overdue: 'Overdue', upcoming: 'Upcoming',
+}
 const age = (h: number) => (h < 48 ? `${h}h` : `${Math.round(h / 24)}d`)
 const overdueLabel = (d: number) => (d === 1 ? '1 day' : `${d} days`)
 
@@ -135,6 +150,8 @@ export default function ComplianceDashboardPage() {
             </div>
           </div>
 
+          <TaskListSection />
+
           {showOverdue && <OverdueTable rows={data.overdue} />}
 
           <div ref={attentionRef}>
@@ -197,6 +214,79 @@ function ExtendButton({ onExtend }: { onExtend: () => Promise<void> }) {
     >
       {state === 'busy' ? 'Extending…' : state === 'error' ? "Can't extend — not your item" : 'Extend +3d'}
     </button>
+  )
+}
+
+// "What's due / what happened" — a real task register a manager can slice by date window, not just
+// aggregate tiles. Today/Tomorrow/Next 7 days are forward-looking (overdue vs upcoming); Last 7 days
+// is a look-back at what was actually recorded (done/sent back/missed/awaiting).
+function TaskListSection() {
+  const [win, setWin] = useState<TaskWindow>('today')
+  const [rows, setRows] = useState<TaskRow[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    setRows(null); setErr(null)
+    apiGet<{ tasks: TaskRow[] }>(`/compliance/tasks?window=${win}`)
+      .then(r => { if (live) setRows(r.tasks) })
+      .catch(e => { if (live) setErr(apiErrorMessage(e)) })
+    return () => { live = false }
+  }, [win])
+
+  const fmtDue = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-4">
+      <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold">Task list</h3>
+        <div className="ml-auto flex gap-1">
+          {TASK_WINDOWS.map(w => (
+            <button key={w.key} onClick={() => setWin(w.key)}
+              className={`text-[12px] px-2.5 py-1 rounded-full border ${
+                win === w.key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-600'}`}>
+              {w.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {rows === null && !err && <div className="px-4 py-6 text-sm text-gray-400">Loading…</div>}
+      {err && <div className="px-4 py-6 text-sm text-gray-500">{err}</div>}
+      {rows && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[13.5px]" style={{ minWidth: 560 }}>
+            <thead>
+              <tr className="text-[11px] uppercase tracking-wide text-gray-400">
+                <th className="text-left px-4 py-2.5 font-semibold">Task</th>
+                <th className="text-left px-4 py-2.5 font-semibold">Who</th>
+                <th className="text-left px-4 py-2.5 font-semibold">Type</th>
+                <th className="text-left px-4 py-2.5 font-semibold">Due</th>
+                <th className="text-left px-4 py-2.5 font-semibold">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 && (
+                <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing in this window.</td></tr>
+              )}
+              {rows.map((r, i) => (
+                <tr key={`${r.scheduleId || r.logId}-${i}`} className="border-t border-gray-100">
+                  <td className="px-4 py-2.5">
+                    <div>{r.label}</div>
+                    {r.note && <div className="text-xs text-red-500 mt-0.5">{r.note}</div>}
+                  </td>
+                  <td className="px-4 py-2.5 text-gray-600">{r.who}</td>
+                  <td className="px-4 py-2.5 text-gray-500">{TYPE_LABEL[r.type] || r.type}</td>
+                  <td className="px-4 py-2.5 tabular-nums text-gray-500">{fmtDue(r.dueAt)}</td>
+                  <td className="px-4 py-2.5">
+                    <span className={`text-[11px] px-2 py-0.5 rounded-full ${TASK_STATUS_PILL[r.status]}`}>{TASK_STATUS_LABEL[r.status]}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   )
 }
 
