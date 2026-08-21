@@ -1,13 +1,19 @@
 import { useEffect, useState, useCallback } from 'react'
-import { Check, CalendarClock, ChevronDown, ChevronUp, Wrench } from 'lucide-react'
-import { apiGet, apiErrorMessage } from '../api/client'
+import { Check, CalendarClock, ChevronDown, ChevronUp, Wrench, Loader2, BadgeCheck } from 'lucide-react'
+import { apiGet, apiPost, apiErrorMessage, apiErrorCode } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import LogEntryModal from './LogEntryModal'
 import IncidentActionModal from '../incidents/IncidentActionModal'
-import { STATUS_META } from '../incidents/types'
+import { STATUS_META, latestAction } from '../incidents/types'
 import type { Incident } from '../incidents/types'
 import type { Schedule, LogEntry } from './types'
 import { TYPE_PILL, TYPE_LABEL, fmtDate, ROLE_SHORT } from './types'
+
+// "Who under my watch hasn't done their check yet" — from GET /compliance/verifying.
+interface VerifyingRow {
+  scheduleId: string; uid: string; who: string; label: string; type: string
+  dueAt: string; status: 'overdue' | 'due_today'
+}
 
 // How many overdue cards stay expanded before the rest collapse behind a count.
 const OVERDUE_PREVIEW = 3
@@ -27,25 +33,64 @@ export default function MyCompliancePage() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
 
+  // Verifier-side data — merged onto this page so "My Upkeep" is the one place you look, whether
+  // you're the doer, the verifier, or both. See GET /compliance/verifying for why "not done" is
+  // shown alongside "awaiting sign-off": an empty awaiting list doesn't mean nobody's behind.
+  const isVerifier = (user?.roles ?? []).some(r => ['supervisor', 'ops_manager', 'plant_manager', 'quality_manager'].includes(r))
+  const [notDone, setNotDone] = useState<VerifyingRow[]>([])
+  const [toVerify, setToVerify] = useState<LogEntry[]>([])
+  const [toReview, setToReview] = useState<Incident[]>([])
+  const [verifyBusy, setVerifyBusy] = useState<string | null>(null)
+  const [reasonFor, setReasonFor] = useState<string | null>(null)
+  const [reasonText, setReasonText] = useState('')
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [d, inc] = await Promise.all([
+      const [d, inc, nd, tv, tr] = await Promise.all([
         apiGet('/compliance/mine') as Promise<typeof data & { incidents?: unknown[] }>,
         apiGet('/incidents/mine') as Promise<{ assigned: Incident[]; reported: Incident[] }>,
+        (isVerifier ? apiGet('/compliance/verifying') : Promise.resolve(null)) as Promise<{ items: VerifyingRow[] } | null>,
+        (isVerifier ? apiGet('/compliance/to-verify') : Promise.resolve(null)) as Promise<{ items: LogEntry[] } | null>,
+        (isVerifier ? apiGet('/incidents/to-review') : Promise.resolve(null)) as Promise<{ items: Incident[] } | null>,
       ])
       setData({ overdue: d.overdue, today: d.today, rework: d.rework, awaiting: d.awaiting })
       setIncidents({ assigned: inc.assigned, reported: inc.reported })
+      setNotDone(nd?.items ?? [])
+      setToVerify(tv?.items ?? [])
+      setToReview(tr?.items ?? [])
       setErr(null)
     } catch (e) {
       // Without this, a failed request rendered the same "all caught up" empty state as genuinely
       // having nothing due — silently hiding a real error from the floor.
       setErr(apiErrorMessage(e))
     } finally { setLoading(false) }
-  }, [])
+  }, [isVerifier])
   useEffect(() => { load() }, [load])
 
   const isMgr = (user?.roles ?? []).some(r => ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'].includes(r))
+
+  const clearReason = () => { setReasonFor(null); setReasonText('') }
+  const decideLog = async (id: string, decision: 'pass' | 'fail') => {
+    setVerifyBusy(id)
+    try {
+      await apiPost(`/compliance/logs/${id}/verify`, { decision, failReason: decision === 'fail' ? reasonText.trim() : undefined })
+      clearReason(); await load()
+    } catch (e) {
+      setErr(apiErrorMessage(e))
+      if (apiErrorCode(e) === 'already_decided') await load()
+    } finally { setVerifyBusy(null) }
+  }
+  const decideIncident = async (id: string, decision: 'approve' | 'rework') => {
+    setVerifyBusy(id)
+    try {
+      await apiPost(`/incidents/${id}/review`, { decision, reason: decision === 'rework' ? reasonText.trim() : undefined })
+      clearReason(); await load()
+    } catch (e) {
+      setErr(apiErrorMessage(e))
+      if (apiErrorCode(e) === 'already_decided') await load()
+    } finally { setVerifyBusy(null) }
+  }
 
   const ReworkCard = ({ l }: { l: LogEntry }) => (
     <div className="bg-amber-50 border border-amber-500 rounded-lg p-3 flex items-center gap-3">
@@ -131,12 +176,13 @@ export default function MyCompliancePage() {
 
   const empty = !loading && !err && data.overdue.length === 0 && data.today.length === 0
     && data.rework.length === 0 && data.awaiting.length === 0 && incidents.assigned.length === 0 && incidents.reported.length === 0
+    && notDone.length === 0 && toVerify.length === 0 && toReview.length === 0
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
       <h1 className="text-xl font-bold mb-1">My Upkeep</h1>
       <p className="text-sm text-gray-500 mb-5">
-        Everything assigned to you — recurring tasks and incidents. Record each as you do it; this is your record for the auditor.
+        Everything assigned to you — recurring tasks and incidents{isVerifier ? ', plus anything waiting on your sign-off' : ''}. Record each as you do it; this is your record for the auditor.
         {!isMgr && <span className="text-indigo-600"> Snap a photo when it helps show the work.</span>}
       </p>
 
@@ -148,6 +194,113 @@ export default function MyCompliancePage() {
         <div className="text-center py-16 text-gray-400">
           <CalendarClock className="w-10 h-10 mx-auto mb-3 opacity-40" />
           <div className="text-sm">Nothing to do right now. You're all caught up.</div>
+        </div>
+      )}
+
+      {isVerifier && (notDone.length > 0 || toVerify.length > 0 || toReview.length > 0) && (
+        <div className="mb-6 border border-indigo-200 rounded-xl p-3 bg-indigo-50/40">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-indigo-700">
+            <BadgeCheck className="w-3.5 h-3.5" /> Verifying
+          </div>
+
+          {notDone.length > 0 && (
+            <div className="mb-3">
+              <div className="text-[11px] font-semibold text-gray-500 mb-1.5">Not yet done · {notDone.length}</div>
+              <div className="space-y-1.5">
+                {notDone.map((r, i) => (
+                  <div key={`${r.scheduleId}-${r.uid}-${i}`} className="bg-white border border-gray-200 rounded-lg px-3 py-2 flex items-center gap-2 text-sm">
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${r.status === 'overdue' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>
+                      {r.status === 'overdue' ? 'Overdue' : 'Due today'}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{r.label}</span>
+                    <span className="text-gray-400 text-xs shrink-0">{r.who}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {toVerify.length > 0 && (
+            <div className="mb-3">
+              <div className="text-[11px] font-semibold text-gray-500 mb-1.5">Awaiting your sign-off · {toVerify.length}</div>
+              <div className="space-y-2">
+                {toVerify.map(l => (
+                  <div key={l._id} className="bg-white border border-gray-200 rounded-lg p-3">
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${TYPE_PILL[l.type]}`}>{TYPE_LABEL[l.type].split(' ')[0]}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-sm">{l.target || TYPE_LABEL[l.type]}</div>
+                        <div className="text-xs text-gray-400">{l.performedByName || 'Worker'} · recorded {fmtDate(l.performedAt)}</div>
+                      </div>
+                    </div>
+                    {reasonFor === l._id ? (
+                      <div className="mt-2">
+                        <textarea className="border border-red-300 rounded-lg px-2.5 py-2 text-sm w-full" rows={2}
+                          value={reasonText} onChange={e => setReasonText(e.target.value)} placeholder="Why did it fail?" />
+                        <div className="flex gap-2 mt-1.5">
+                          <button onClick={clearReason} className="flex-1 border border-gray-200 rounded-lg py-1.5 text-sm">Cancel</button>
+                          <button disabled={!reasonText.trim() || verifyBusy === l._id} onClick={() => decideLog(l._id, 'fail')}
+                            className="flex-1 bg-red-600 text-white rounded-lg py-1.5 text-sm disabled:opacity-50">Fail &amp; send back</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2 mt-2">
+                        <button disabled={verifyBusy === l._id} onClick={() => decideLog(l._id, 'pass')}
+                          className="flex-1 bg-emerald-600 text-white rounded-lg py-1.5 text-sm hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-1.5">
+                          {verifyBusy === l._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Pass
+                        </button>
+                        <button onClick={() => { setReasonFor(l._id); setReasonText('') }}
+                          className="flex-1 bg-red-600 text-white rounded-lg py-1.5 text-sm hover:bg-red-700">Fail</button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {toReview.length > 0 && (
+            <div>
+              <div className="text-[11px] font-semibold text-gray-500 mb-1.5">Incidents awaiting your review · {toReview.length}</div>
+              <div className="space-y-2">
+                {toReview.map(i => {
+                  const act = latestAction(i)
+                  return (
+                    <div key={i._id} className="bg-white border border-gray-200 rounded-lg p-3">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[11px] px-2 py-0.5 rounded-full shrink-0 ${TYPE_PILL[i.type]}`}>{TYPE_LABEL[i.type].split(' ')[0]}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium text-sm">{i.location || TYPE_LABEL[i.type]}</div>
+                          <div className="text-xs text-gray-400">{act?.byName || 'Worker'} · did {fmtDate(act?.at)}</div>
+                        </div>
+                      </div>
+                      {act?.notes && <div className="text-sm text-gray-600 mt-1.5">{act.notes}</div>}
+                      {reasonFor === i._id ? (
+                        <div className="mt-2">
+                          <textarea className="border border-amber-300 rounded-lg px-2.5 py-2 text-sm w-full" rows={2}
+                            value={reasonText} onChange={e => setReasonText(e.target.value)} placeholder="What should be redone?" />
+                          <div className="flex gap-2 mt-1.5">
+                            <button onClick={clearReason} className="flex-1 border border-gray-200 rounded-lg py-1.5 text-sm">Cancel</button>
+                            <button disabled={!reasonText.trim() || verifyBusy === i._id} onClick={() => decideIncident(i._id, 'rework')}
+                              className="flex-1 bg-amber-500 text-white rounded-lg py-1.5 text-sm disabled:opacity-50">Send for rework</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex gap-2 mt-2">
+                          <button disabled={verifyBusy === i._id} onClick={() => decideIncident(i._id, 'approve')}
+                            className="flex-1 bg-emerald-600 text-white rounded-lg py-1.5 text-sm hover:bg-emerald-700 disabled:opacity-60 flex items-center justify-center gap-1.5">
+                            {verifyBusy === i._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Approve
+                          </button>
+                          <button onClick={() => { setReasonFor(i._id); setReasonText('') }}
+                            className="flex-1 bg-amber-500 text-white rounded-lg py-1.5 text-sm hover:bg-amber-600">Send back</button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

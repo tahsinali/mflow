@@ -25,7 +25,6 @@ import ConsumablesPage from './consumables/ConsumablesPage'
 import MyCompliancePage from './compliance/MyCompliancePage'
 import ComplianceRegisterPage from './compliance/ComplianceRegisterPage'
 import ComplianceSetupPage from './compliance/ComplianceSetupPage'
-import VerifyQueuePage from './compliance/VerifyQueuePage'
 import ComplianceDashboardPage from './compliance/ComplianceDashboardPage'
 import IncidentReportPage from './incidents/IncidentReportPage'
 import IncidentsPage from './incidents/IncidentsPage'
@@ -174,7 +173,8 @@ export default function App() {
             <Route path="/compliance/pest" element={<ComplianceRegisterPage type="pest" />} />
             <Route path="/compliance/general" element={<ComplianceRegisterPage type="general" />} />
             <Route path="/compliance/setup" element={<ComplianceSetupPage />} />
-            <Route path="/compliance/verify" element={<VerifyQueuePage />} />
+            {/* Folded into My Upkeep — redirect any bookmarked link. */}
+            <Route path="/compliance/verify" element={<Navigate to="/compliance/mine" replace />} />
             <Route path="/compliance/dashboard" element={<ComplianceDashboardPage />} />
             <Route path="/raw-materials" element={<RawMaterialsStockPage />} />
             <Route path="/finished-goods" element={<FinishedGoodsStockPage />} />

@@ -33,7 +33,6 @@ import {
   Grid3x3,
   Timer,
   HandCoins,
-  BadgeCheck,
   AlertOctagon,
   Hammer,
   Receipt,
@@ -56,7 +55,7 @@ export interface NavItem {
   path: string
   icon: LucideIcon
   roles: Role[]
-  badgeKey?: 'myUpkeep' | 'toReview' | 'toTriage'
+  badgeKey?: 'myUpkeep' | 'toTriage'
 }
 
 // A group: an expandable parent (one level of nesting) holding leaf children.
@@ -102,8 +101,6 @@ const PO_RAISE: Role[] = ['plant_manager', 'ops_manager', 'inventory_manager', '
 // Compliance registers + schedule setup: managers + supervisor + quality manager (workers use the
 // personal per-type queues only, which are open to ALL_ROLES).
 const COMPLIANCE_MGR: Role[] = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
-// Roles that can appear as a verifier in the ladder (services/complianceVerify.ts LADDER values).
-const VERIFIER_ROLES: Role[] = ['supervisor', 'ops_manager', 'plant_manager']
 // HR-Ops splits into two audiences (2026-08-18, Tahsin's explicit design call — mirrors
 // ATTENDANCE_MANAGEMENT_ROLES / HR_WAGES_ROLES in backend/src/services/roles.ts):
 //   ATTENDANCE — confirming/reviewing attendance, the month grid, marking (not approving)
@@ -166,12 +163,12 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'My Warehouse',
     entries: [
-      // One personal upkeep queue (recurring maintenance / hygiene / pest + incidents assigned to me),
-      // sectioned by type inside. A worker sees only the items assigned to them.
-      // Attendance used to live here; it moved wholesale to HR-Ops below.
+      // One personal upkeep page: recurring maintenance / hygiene / pest + incidents assigned to me,
+      // AND — for verifier roles — what's not yet done / awaiting sign-off among the people they
+      // verify. One destination whether you're the doer, the verifier, or both; the standalone
+      // /compliance/verify page was folded in here rather than kept as a second URL.
       { label: 'My Upkeep', path: '/compliance/mine', icon: Wrench, roles: ALL_ROLES, badgeKey: 'myUpkeep' },
       { label: 'Report an Incident', path: '/incidents/report', icon: AlertOctagon, roles: ALL_ROLES },
-      { label: 'Verify', path: '/compliance/verify', icon: BadgeCheck, roles: VERIFIER_ROLES, badgeKey: 'toReview' },
     ],
   },
   {
