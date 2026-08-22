@@ -47,6 +47,31 @@ export async function notifySendBack(ev: SendBackEvent): Promise<void> {
   }
 }
 
+// A manager reminding the current assignee(s) of an incident that's gone quiet — no ownership
+// change, just a nudge. `uids` is already the resolved set of people to notify (named assignees +
+// current members of any assigned role); resolving that is the caller's job (routes/incidents.ts),
+// since it needs a live role-membership query this service shouldn't own.
+export async function notifyNudge(orgId: string, uids: string[], sourceId: string, label: string, byName: string): Promise<void> {
+  try {
+    const distinct = [...new Set(uids.filter(Boolean))]
+    if (!distinct.length) return
+    const url = `${APP_URL()}/incidents`
+    const message = `${byName} is checking in on "${label}" — still needs to be done.`
+    await Notification.insertMany(distinct.map(uid => ({ orgId, uid, kind: 'nudge', source: 'incident', sourceId, message, url })))
+
+    const users = await User.find({ orgId, firebaseUid: { $in: distinct } }).select('email notifyEmail').lean()
+    const to = dedupeEmails((users as any[]).map(u => u.notifyEmail || u.email))
+    if (!to.length) return
+    const subject = `Reminder — ${label}`
+    const html = `<p>${esc(byName)} is checking in — <b>${esc(label)}</b> is still assigned to you and hasn't been actioned yet.</p>`
+      + `<p><a href="${esc(url)}" style="color:#2563eb">Open in MFlow →</a></p>`
+    const text = `${byName} is checking in — ${label} is still assigned to you and hasn't been actioned yet.\n\n${url}`
+    await sendResendEmail(to, subject, html, text)
+  } catch (err) {
+    console.error('[upkeep notify] nudge failed', err)
+  }
+}
+
 // Fires from services/complianceExpiry.ts when an item auto-expires — a never-logged occurrence,
 // or a failed log sitting unredone past its (possibly extended) grace window. Notification only,
 // no email: this is a quieter, cumulative signal (surfaced in the digests) rather than a

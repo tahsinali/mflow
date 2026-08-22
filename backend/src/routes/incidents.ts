@@ -11,7 +11,7 @@ import { verifierRoleFor } from '../services/complianceVerify'
 import {
   pickIncidentReport, pickAssignment, pickAction, pickMaterials, spawnExpenseFromIncident,
 } from '../services/incidents'
-import { notifySendBack } from '../services/upkeepNotify'
+import { notifySendBack, notifyNudge } from '../services/upkeepNotify'
 
 // Incidents — unplanned facility work (a reported problem, or a reactive repair already done).
 // Report is open to every role; triage is managerial; the assigned doer records an action; a
@@ -250,6 +250,65 @@ router.post('/:id/triage', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[incident triage]', err)
     res.status(400).json({ error: 'incident_triage_failed' })
+  }
+})
+
+// ── reassign (managerial) ────────────────────────────────────────────────────────────
+// Hand an assigned-but-stalled incident to someone else. Only valid pre-review (assigned/rework —
+// once an action is recorded and awaiting sign-off, there's nothing left to reassign). Always
+// resets status to 'assigned': a reassignment starts the doing phase fresh for the new owner, the
+// prior assignee's rework instruction doesn't carry over to someone who never made that mistake.
+router.post('/:id/reassign', requireAuth, async (req, res) => {
+  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const orgId = res.locals.orgId
+    const { uids, names, roles } = pickAssignment(req.body)
+    if (!uids.length && !roles.length) return res.status(400).json({ error: 'assignee_required' })
+    const now = new Date()
+    const who = { by: res.locals.uid, byName: res.locals.displayName || '', at: now }
+    const updated = await Incident.findOneAndUpdate(
+      { _id: req.params.id, orgId, status: { $in: ['assigned', 'rework'] } },
+      {
+        $set: { status: 'assigned', assignedUids: uids, assignedNames: names, assignedRoles: roles },
+        $push: { timeline: { event: 'reassigned', ...who } },
+      },
+      { new: true },
+    )
+    if (!updated) return res.status(409).json({ error: 'not_reassignable' })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[incident reassign]', err)
+    res.status(400).json({ error: 'incident_reassign_failed' })
+  }
+})
+
+// ── nudge (managerial) ───────────────────────────────────────────────────────────────
+// Remind the CURRENT assignee(s) — no ownership change. Resolves named uids plus every active
+// member of any assigned role (a role-fanned assignment has no single "the assignee").
+router.post('/:id/nudge', requireAuth, async (req, res) => {
+  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    const orgId = res.locals.orgId
+    const incident = await Incident.findOne({ _id: req.params.id, orgId, status: { $in: ['assigned', 'rework'] } })
+      .select('location type assignedUids assignedRoles').lean() as any
+    if (!incident) return res.status(409).json({ error: 'not_nudgeable' })
+    const roleUids: string[] = incident.assignedRoles?.length
+      ? (await User.find({ orgId, isActive: true, roles: { $in: incident.assignedRoles } }).select('firebaseUid').lean())
+          .map((u: any) => u.firebaseUid)
+      : []
+    const uids = [...new Set([...(incident.assignedUids ?? []), ...roleUids])]
+    const now = new Date()
+    await Incident.updateOne(
+      { _id: req.params.id, orgId },
+      { $push: { timeline: { event: 'nudged', by: res.locals.uid, byName: res.locals.displayName || '', at: now } } },
+    )
+    void notifyNudge(orgId, uids, String(req.params.id), incident.location || incident.type, res.locals.displayName || 'A manager')
+    res.json({ ok: true, notified: uids.length })
+  } catch (err) {
+    console.error('[incident nudge]', err)
+    res.status(400).json({ error: 'incident_nudge_failed' })
   }
 })
 

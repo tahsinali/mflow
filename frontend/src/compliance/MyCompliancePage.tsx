@@ -4,6 +4,7 @@ import { apiGet, apiPost, apiErrorMessage, apiErrorCode } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import LogEntryModal from './LogEntryModal'
 import IncidentActionModal from '../incidents/IncidentActionModal'
+import { TriageModal, type Assignee } from '../incidents/IncidentsPage'
 import { STATUS_META, latestAction } from '../incidents/types'
 import type { Incident } from '../incidents/types'
 import type { Schedule, LogEntry } from './types'
@@ -47,6 +48,14 @@ export default function MyCompliancePage() {
   const [extended, setExtended] = useState<Set<string>>(new Set())
   const [extendErr, setExtendErr] = useState<string | null>(null)
 
+  // Escalation on an incident I reported that's stalled — same actions as the manager register
+  // (/incidents), surfaced here too since this is where a manager actually looks. Assignee list is
+  // only fetched for managers (the reassign picker needs it; a non-manager can't see these buttons).
+  const [assignees, setAssignees] = useState<Assignee[]>([])
+  const [reassigning, setReassigning] = useState<Incident | null>(null)
+  const [nudging, setNudging] = useState<string | null>(null)
+  const [nudged, setNudged] = useState<Set<string>>(new Set())
+
   const load = useCallback(async () => {
     setLoading(true)
     try {
@@ -72,6 +81,15 @@ export default function MyCompliancePage() {
   useEffect(() => { load() }, [load])
 
   const isMgr = (user?.roles ?? []).some(r => ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'].includes(r))
+  useEffect(() => {
+    if (isMgr) apiGet<{ assignees: Assignee[] }>('/compliance/assignees').then(r => setAssignees(r.assignees)).catch(() => {})
+  }, [isMgr])
+  const nudgeIncident = async (id: string) => {
+    setNudging(id)
+    try { await apiPost(`/incidents/${id}/nudge`); setNudged(prev => new Set(prev).add(id)) }
+    catch (e) { setErr(apiErrorMessage(e)) }
+    finally { setNudging(null) }
+  }
 
   const clearReason = () => { setReasonFor(null); setReasonText('') }
   const decideLog = async (id: string, decision: 'pass' | 'fail') => {
@@ -394,6 +412,17 @@ export default function MyCompliancePage() {
                   {i.status === 'dismissed' && i.dismissReason && (
                     <div className="text-[13px] text-gray-500 mt-1.5">“{i.dismissReason}”</div>
                   )}
+                  {isMgr && (i.status === 'assigned' || i.status === 'rework') && (
+                    <div className="flex gap-2 mt-2.5">
+                      <button onClick={() => nudgeIncident(i._id)} disabled={nudging === i._id}
+                        className="flex-1 border border-amber-300 text-amber-700 rounded-lg py-1.5 text-sm hover:bg-amber-50 disabled:opacity-50 flex items-center justify-center gap-1.5">
+                        {nudging === i._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                        {nudged.has(i._id) ? 'Nudged ✓' : 'Nudge'}
+                      </button>
+                      <button onClick={() => setReassigning(i)}
+                        className="flex-1 border border-gray-200 rounded-lg py-1.5 text-sm hover:bg-gray-50">Reassign</button>
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -404,6 +433,11 @@ export default function MyCompliancePage() {
       {active && (
         <LogEntryModal type={active.type} schedule={active}
           onClose={() => setActive(null)} onSaved={() => { setActive(null); load() }} />
+      )}
+      {reassigning && (
+        <TriageModal incident={reassigning} assignees={assignees} canMoney={isMgr} reassign
+          onClose={() => setReassigning(null)}
+          onDone={() => { setReassigning(null); load() }} />
       )}
       {rework && (
         <LogEntryModal type={rework.type} schedule={rework.schedule} reworkOf={rework._id}

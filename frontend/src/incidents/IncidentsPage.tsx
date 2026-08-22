@@ -7,7 +7,7 @@ import MaterialsEditor from './MaterialsEditor'
 import { STATUS_META, URGENCY_LABEL, latestAction } from './types'
 import type { Incident, IncidentMaterial } from './types'
 
-interface Assignee { uid: string; displayName: string; roles: string[] }
+export interface Assignee { uid: string; displayName: string; roles: string[] }
 
 const TABS: { key: string; label: string }[] = [
   { key: 'reported', label: 'To triage' },
@@ -26,7 +26,10 @@ export default function IncidentsPage() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [triaging, setTriaging] = useState<Incident | null>(null)
+  const [reassigning, setReassigning] = useState<Incident | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [nudging, setNudging] = useState<string | null>(null)
+  const [nudged, setNudged] = useState<Set<string>>(new Set())
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -39,6 +42,13 @@ export default function IncidentsPage() {
   }, [tab])
   useEffect(() => { load() }, [load])
   useEffect(() => { apiGet<{ assignees: Assignee[] }>('/compliance/assignees').then(r => setAssignees(r.assignees)).catch(() => {}) }, [])
+
+  const nudge = async (id: string) => {
+    setNudging(id)
+    try { await apiPost(`/incidents/${id}/nudge`); setNudged(prev => new Set(prev).add(id)) }
+    catch (e) { setErr(apiErrorMessage(e)) }
+    finally { setNudging(null) }
+  }
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-5">
@@ -125,6 +135,21 @@ export default function IncidentsPage() {
                 </div>
               )}
 
+              {/* Assigned but nothing recorded yet — the assignor's escalation options: nudge the
+                  current owner, or hand it to someone else entirely. Gone once an action is recorded
+                  (status moves to awaiting_review) — nothing left to nudge or reassign by then. */}
+              {(i.status === 'assigned' || i.status === 'rework') && (
+                <div className="flex gap-2 mt-3">
+                  <button onClick={() => nudge(i._id)} disabled={nudging === i._id}
+                    className="flex-1 border border-amber-300 text-amber-700 rounded-lg py-2 text-sm hover:bg-amber-50 disabled:opacity-50 flex items-center justify-center gap-1.5">
+                    {nudging === i._id ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                    {nudged.has(i._id) ? 'Nudged ✓' : 'Nudge'}
+                  </button>
+                  <button onClick={() => setReassigning(i)}
+                    className="flex-1 border border-gray-200 rounded-lg py-2 text-sm hover:bg-gray-50">Reassign</button>
+                </div>
+              )}
+
               {i.timeline && i.timeline.length > 0 && (
                 <button onClick={() => setExpanded(open ? null : i._id)}
                   className="mt-2 text-xs text-gray-500 hover:text-gray-700 flex items-center gap-1">
@@ -152,6 +177,11 @@ export default function IncidentsPage() {
           onClose={() => setTriaging(null)}
           onDone={() => { setTriaging(null); load() }} />
       )}
+      {reassigning && (
+        <TriageModal incident={reassigning} assignees={assignees} canMoney={canMoney} reassign
+          onClose={() => setReassigning(null)}
+          onDone={() => { setReassigning(null); load() }} />
+      )}
     </div>
   )
 }
@@ -159,11 +189,14 @@ export default function IncidentsPage() {
 const EVENT_LABEL: Record<string, string> = {
   reported: 'Reported', triaged_assigned: 'Assigned', triaged_dismissed: 'Dismissed',
   action_recorded: 'Action recorded', approved: 'Approved', sent_for_rework: 'Sent for rework',
-  rejected: 'Rejected', expense_created: 'Expense created',
+  rejected: 'Rejected', expense_created: 'Expense created', reassigned: 'Reassigned', nudged: 'Nudged',
 }
 
-function TriageModal({ incident, assignees, canMoney, onClose, onDone }: {
-  incident: Incident; assignees: Assignee[]; canMoney: boolean; onClose: () => void; onDone: () => void
+export function TriageModal({ incident, assignees, canMoney, reassign, onClose, onDone }: {
+  incident: Incident; assignees: Assignee[]; canMoney: boolean
+  // Same picker, two endpoints: fresh triage (assign or dismiss) vs. handing an already-assigned
+  // incident to someone else (assign only — a reassign has nothing to dismiss).
+  reassign?: boolean; onClose: () => void; onDone: () => void
 }) {
   const [mode, setMode] = useState<'assign' | 'dismiss'>('assign')
   // "person:<uid>" or "role:<role>" — one assignee target keeps triage quick; the model supports more.
@@ -181,7 +214,7 @@ function TriageModal({ incident, assignees, canMoney, onClose, onDone }: {
         await apiPost(`/incidents/${incident._id}/triage`, { decision: 'dismiss', reason: reason.trim() })
       } else {
         if (!assignTo) { setErr('Pick who should do it.'); setBusy(false); return }
-        const body: any = { decision: 'assign', materials }
+        const body: any = reassign ? {} : { decision: 'assign', materials }
         if (assignTo.startsWith('person:')) {
           const uid = assignTo.slice(7)
           const a = assignees.find(x => x.uid === uid)
@@ -189,12 +222,12 @@ function TriageModal({ incident, assignees, canMoney, onClose, onDone }: {
         } else {
           body.assignedRoles = [assignTo.slice(5)]
         }
-        await apiPost(`/incidents/${incident._id}/triage`, body)
+        await apiPost(`/incidents/${incident._id}/${reassign ? 'reassign' : 'triage'}`, body)
       }
       onDone()
     } catch (e) {
       setErr(apiErrorMessage(e))
-      if (apiErrorCode(e) === 'not_triageable') onDone()  // someone triaged it first
+      if (apiErrorCode(e) === 'not_triageable' || apiErrorCode(e) === 'not_reassignable') onDone()  // someone else acted on it first
       setBusy(false)
     }
   }
@@ -202,15 +235,17 @@ function TriageModal({ incident, assignees, canMoney, onClose, onDone }: {
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <div className="bg-white w-full sm:max-w-md sm:rounded-xl rounded-t-xl max-h-[90vh] overflow-y-auto p-4" onClick={e => e.stopPropagation()}>
-        <h2 className="text-lg font-bold mb-1">Triage incident</h2>
+        <h2 className="text-lg font-bold mb-1">{reassign ? 'Reassign incident' : 'Triage incident'}</h2>
         <div className="text-sm text-gray-500 mb-3">{incident.location || TYPE_LABEL[incident.type]} — {incident.notes}</div>
 
-        <div className="flex gap-1.5 mb-4">
-          <button onClick={() => setMode('assign')}
-            className={`flex-1 py-2 rounded-lg text-sm font-medium border ${mode === 'assign' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white border-gray-200 text-gray-600'}`}>Assign work</button>
-          <button onClick={() => setMode('dismiss')}
-            className={`flex-1 py-2 rounded-lg text-sm font-medium border ${mode === 'dismiss' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-600'}`}>Dismiss</button>
-        </div>
+        {!reassign && (
+          <div className="flex gap-1.5 mb-4">
+            <button onClick={() => setMode('assign')}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium border ${mode === 'assign' ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white border-gray-200 text-gray-600'}`}>Assign work</button>
+            <button onClick={() => setMode('dismiss')}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium border ${mode === 'dismiss' ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-600'}`}>Dismiss</button>
+          </div>
+        )}
 
         {mode === 'assign' ? (
           <div className="space-y-3">
@@ -226,10 +261,12 @@ function TriageModal({ incident, assignees, canMoney, onClose, onDone }: {
                 </optgroup>
               </select>
             </label>
-            <div>
-              <span className="text-xs font-medium text-gray-500 block">Parts / materials needed (optional)</span>
-              <div className="mt-1"><MaterialsEditor value={materials} onChange={setMaterials} showCost={canMoney} disabled={busy} /></div>
-            </div>
+            {!reassign && (
+              <div>
+                <span className="text-xs font-medium text-gray-500 block">Parts / materials needed (optional)</span>
+                <div className="mt-1"><MaterialsEditor value={materials} onChange={setMaterials} showCost={canMoney} disabled={busy} /></div>
+              </div>
+            )}
           </div>
         ) : (
           <label className="text-xs font-medium text-gray-500 block">Why dismiss? — the reporter sees this
@@ -244,7 +281,7 @@ function TriageModal({ incident, assignees, canMoney, onClose, onDone }: {
           <button onClick={onClose} className="flex-1 border border-gray-200 rounded-lg py-2.5 text-sm">Cancel</button>
           <button onClick={submit} disabled={busy}
             className="flex-1 bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5">
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}{mode === 'assign' ? 'Assign' : 'Dismiss'}
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}{mode === 'assign' ? (reassign ? 'Reassign' : 'Assign') : 'Dismiss'}
           </button>
         </div>
       </div>
