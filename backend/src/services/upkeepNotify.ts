@@ -76,12 +76,13 @@ export async function notifyNudge(orgId: string, uids: string[], sourceId: strin
 // or a failed log sitting unredone past its (possibly extended) grace window. Notification only,
 // no email: this is a quieter, cumulative signal (surfaced in the digests) rather than a
 // per-incident interruption.
-export async function notifyMissed(orgId: string, uid: string, sourceId: string, label: string): Promise<void> {
+export async function notifyMissed(orgId: string, uid: string, sourceId: string, label: string, dueAt: Date): Promise<void> {
   try {
     if (!uid) return
+    const due = dueAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
     await Notification.create({
       orgId, uid, kind: 'missed', source: 'compliance', sourceId,
-      message: `"${label}" was not done in time and has expired.`,
+      message: `"${label}" was due ${due} — not done in time, and has expired.`,
       url: `${APP_URL()}/compliance/mine`,
     })
   } catch (err) {

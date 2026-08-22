@@ -108,7 +108,7 @@ async function expireOccurrences(orgId: string, now: Date): Promise<void> {
       verifyState: 'missed', expiredAt: now, createdBy: 'system',
     })
     await ComplianceSchedule.updateOne({ _id: s._id }, { nextDueAt: advanceDue(now, s.frequency, s.intervalDays) })
-    if (uid) void notifyMissed(orgId, uid, String(s._id), s.title)
+    if (uid) void notifyMissed(orgId, uid, String(s._id), s.title, eff)
   }
 
   if (!fan.length) return
@@ -147,7 +147,7 @@ async function expireOccurrences(orgId: string, now: Date): Promise<void> {
         result: 'fail', notes: `Auto-expired — not completed within the grace window (was due ${dueLabel(eff)})`,
         verifyState: 'missed', expiredAt: now, createdBy: 'system',
       })
-      void notifyMissed(orgId, uid, String(s._id), s.title)
+      void notifyMissed(orgId, uid, String(s._id), s.title, eff)
     }
   }
 }
@@ -167,7 +167,7 @@ async function expireStaleRework(orgId: string, now: Date): Promise<void> {
     const eff = await effectiveDue(orgId, key, new Date(f.verifiedAt))
     if (now.getTime() - eff.getTime() < GRACE_DAYS * DAY_MS) continue
     await ComplianceLog.updateOne({ _id: f._id, orgId, verifyState: 'failed' }, { verifyState: 'missed', expiredAt: now })
-    if (f.performedBy) void notifyMissed(orgId, f.performedBy, String(f._id), f.target || f.type)
+    if (f.performedBy) void notifyMissed(orgId, f.performedBy, String(f._id), f.target || f.type, eff)
   }
 }
 

@@ -12,7 +12,7 @@ interface OverdueRow { scheduleId: string; uid: string; dueAt: string; label: st
 interface PersonRow { uid: string; name: string; assigned: number; done: number; failed: number; awaiting: number }
 interface DashData { summary: Summary; attention: AttentionRow[]; overdue: OverdueRow[]; people: PersonRow[] }
 
-type TaskStatus = 'done' | 'sent_back' | 'missed' | 'awaiting_verify' | 'overdue' | 'upcoming'
+type TaskStatus = 'done' | 'sent_back' | 'missed' | 'awaiting_verify' | 'overdue' | 'due_today' | 'upcoming'
 interface TaskRow { scheduleId?: string; logId?: string; label: string; type: string; who: string; dueAt: string; status: TaskStatus; note?: string }
 type TaskWindow = 'today' | 'tomorrow' | 'next7' | 'last7'
 
@@ -40,10 +40,12 @@ const TASK_WINDOWS: { key: TaskWindow; label: string }[] = [
 ]
 const TASK_STATUS_PILL: Record<TaskStatus, string> = {
   done: 'bg-emerald-100 text-emerald-700', sent_back: 'bg-red-100 text-red-700', missed: 'bg-red-100 text-red-700',
-  awaiting_verify: 'bg-amber-100 text-amber-700', overdue: 'bg-red-100 text-red-700', upcoming: 'bg-gray-100 text-gray-500',
+  awaiting_verify: 'bg-amber-100 text-amber-700', overdue: 'bg-red-100 text-red-700',
+  due_today: 'bg-amber-100 text-amber-700', upcoming: 'bg-gray-100 text-gray-500',
 }
 const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
-  done: 'Done', sent_back: 'Sent back', missed: 'Missed', awaiting_verify: 'Awaiting verify', overdue: 'Overdue', upcoming: 'Upcoming',
+  done: 'Done', sent_back: 'Sent back', missed: 'Missed', awaiting_verify: 'Awaiting verify', overdue: 'Overdue',
+  due_today: 'Due today', upcoming: 'Upcoming',
 }
 const age = (h: number) => (h < 48 ? `${h}h` : `${Math.round(h / 24)}d`)
 const overdueLabel = (d: number) => (d === 1 ? '1 day' : `${d} days`)
