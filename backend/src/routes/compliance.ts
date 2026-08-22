@@ -20,7 +20,6 @@ import { grantExtension, complianceExpirySweepAllOrgs } from '../services/compli
 import { verifierRoleFor, resolveVerifyTarget, myReworkItems, myIncidents } from '../services/complianceVerify'
 import { pickMaterials } from '../services/incidents'
 import { complianceSummary, attentionRows, byPerson, overdueDetail } from '../services/complianceDashboard'
-import { complianceTaskList } from '../services/complianceTaskList'
 import { verifyingNotDone } from '../services/complianceVerifyScope'
 
 // Facility-compliance logs (Maintenance, Hygiene, Pest Control). One engine, three log types.
@@ -265,33 +264,6 @@ router.get('/dashboard', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[compliance dashboard]', err)
     res.status(400).json({ error: 'compliance_dashboard_failed' })
-  }
-})
-
-// The task register — "what's due/what happened" — behind the dashboard's date-window list.
-// `window` picks a fixed IST-anchored range; a manager slices by today/tomorrow/next7/last7 rather
-// than a free date picker, matching the app's other windowed-view convention.
-const TASK_WINDOWS = ['today', 'tomorrow', 'next7', 'last7'] as const
-router.get('/tasks', requireAuth, async (req, res) => {
-  if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
-  try {
-    const orgId = res.locals.orgId
-    const now = new Date()
-    const start = istStartOfToday(now)
-    const dayMs = 24 * 3600 * 1000
-    const win = TASK_WINDOWS.includes(req.query.window as any) ? (req.query.window as typeof TASK_WINDOWS[number]) : 'today'
-    const ranges: Record<typeof TASK_WINDOWS[number], [Date, Date]> = {
-      today: [start, new Date(start.getTime() + dayMs)],
-      tomorrow: [new Date(start.getTime() + dayMs), new Date(start.getTime() + 2 * dayMs)],
-      next7: [start, new Date(start.getTime() + 7 * dayMs)],
-      last7: [new Date(start.getTime() - 7 * dayMs), start],
-    }
-    const [from, to] = ranges[win]
-    const tasks = await complianceTaskList(orgId, from, to, now)
-    res.json({ window: win, from: from.toISOString(), to: to.toISOString(), tasks })
-  } catch (err) {
-    console.error('[compliance tasks]', err)
-    res.status(400).json({ error: 'compliance_tasks_failed' })
   }
 })
 

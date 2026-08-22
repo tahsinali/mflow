@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { apiGet, apiPost, apiErrorMessage } from '../api/client'
 
 interface Summary {
@@ -11,10 +12,6 @@ interface AttentionRow { logId?: string; label: string; who: string; state: stri
 interface OverdueRow { scheduleId: string; uid: string; dueAt: string; label: string; type: string; who: string; frequency: string; overdueDays: number }
 interface PersonRow { uid: string; name: string; assigned: number; done: number; failed: number; awaiting: number }
 interface DashData { summary: Summary; attention: AttentionRow[]; overdue: OverdueRow[]; people: PersonRow[] }
-
-type TaskStatus = 'done' | 'sent_back' | 'missed' | 'awaiting_verify' | 'overdue' | 'due_today' | 'upcoming'
-interface TaskRow { scheduleId?: string; logId?: string; label: string; type: string; who: string; dueAt: string; status: TaskStatus; note?: string }
-type TaskWindow = 'today' | 'tomorrow' | 'next7' | 'last7'
 
 interface LogDetail {
   _id: string; type: string; target?: string; performedByName?: string; performedAt?: string
@@ -34,19 +31,6 @@ const STATE_LABEL: Record<string, string> = {
   repeat_fail: 'Failed twice+', failed: 'Failed', awaiting: 'Awaiting verify',
 }
 const TYPE_LABEL: Record<string, string> = { maintenance: 'Maintenance', hygiene: 'Hygiene', pest: 'Pest', general: 'General' }
-const TASK_WINDOWS: { key: TaskWindow; label: string }[] = [
-  { key: 'today', label: 'Today' }, { key: 'tomorrow', label: 'Tomorrow' },
-  { key: 'next7', label: 'Next 7 days' }, { key: 'last7', label: 'Last 7 days' },
-]
-const TASK_STATUS_PILL: Record<TaskStatus, string> = {
-  done: 'bg-emerald-100 text-emerald-700', sent_back: 'bg-red-100 text-red-700', missed: 'bg-red-100 text-red-700',
-  awaiting_verify: 'bg-amber-100 text-amber-700', overdue: 'bg-red-100 text-red-700',
-  due_today: 'bg-amber-100 text-amber-700', upcoming: 'bg-gray-100 text-gray-500',
-}
-const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
-  done: 'Done', sent_back: 'Sent back', missed: 'Missed', awaiting_verify: 'Awaiting verify', overdue: 'Overdue',
-  due_today: 'Due today', upcoming: 'Upcoming',
-}
 const age = (h: number) => (h < 48 ? `${h}h` : `${Math.round(h / 24)}d`)
 const overdueLabel = (d: number) => (d === 1 ? '1 day' : `${d} days`)
 
@@ -56,11 +40,12 @@ export default function ComplianceDashboardPage() {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [showOverdue, setShowOverdue] = useState(false)
+  const [showAwaiting, setShowAwaiting] = useState(false)
+  const [showFailed, setShowFailed] = useState(false)
 
   // Generation counter, not just a boolean flag: switching windows twice quickly must let only the
   // LAST request's result apply, even if an earlier request's response arrives after it.
   const requestId = useRef(0)
-  const attentionRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async () => {
     const id = ++requestId.current
@@ -83,7 +68,8 @@ export default function ComplianceDashboardPage() {
   // The honest overdue figure is the length of the per-person list (summary.notDone is the cheaper
   // schedule-level number, which over-counts fan-out schedules — see the service).
   const overdueCount = data?.overdue.length ?? 0
-  const scrollToAttention = () => attentionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const awaitingRows = data?.attention.filter(r => r.state === 'awaiting') ?? []
+  const failedRows = data?.attention.filter(r => r.state === 'failed' || r.state === 'repeat_fail') ?? []
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-5">
@@ -129,36 +115,41 @@ export default function ComplianceDashboardPage() {
               <div className="text-xs text-red-500 font-medium">{showOverdue ? 'Hide list ▲' : 'Overdue — view list ▼'}</div>
             </button>
 
-            <button onClick={scrollToAttention}
-              className="text-left bg-white border border-amber-500 rounded-lg p-3.5 hover:bg-amber-50 transition">
+            <button onClick={() => setShowAwaiting(v => !v)}
+              className={`text-left bg-white border rounded-lg p-3.5 transition ${
+                showAwaiting ? 'border-amber-600 ring-1 ring-amber-200' : 'border-amber-500 hover:bg-amber-50'}`}>
               <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Awaiting verification</div>
               <div className="text-3xl font-bold mt-1 tabular-nums text-amber-600">{s.awaiting}</div>
-              <div className="text-xs text-gray-400">{s.awaitingStale} over 24h old</div>
+              <div className="text-xs text-amber-600 font-medium">
+                {showAwaiting ? 'Hide list ▲' : `${s.awaitingStale} over 24h old — view list ▼`}
+              </div>
             </button>
 
-            <button onClick={scrollToAttention}
-              className="text-left bg-white border border-red-500 rounded-lg p-3.5 hover:bg-red-50 transition">
+            <button onClick={() => setShowFailed(v => !v)}
+              className={`text-left bg-white border rounded-lg p-3.5 transition ${
+                showFailed ? 'border-red-600 ring-1 ring-red-200' : 'border-red-500 hover:bg-red-50'}`}>
               <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Failed → rework</div>
               <div className="text-3xl font-bold mt-1 tabular-nums text-red-600">{s.failed}</div>
-              <div className="text-xs text-gray-400">{s.repeatFailed} failed twice+</div>
+              <div className="text-xs text-red-500 font-medium">
+                {showFailed ? 'Hide list ▲' : `${s.repeatFailed} failed twice+ — view list ▼`}
+              </div>
             </button>
 
-            <div className="bg-white border border-gray-200 rounded-lg p-3.5">
+            {/* Incidents already has a real destination — the manager register at /incidents, with
+                triage/reassign/nudge actions. Link there rather than building a third, read-only
+                copy of the same list inline on this page. */}
+            <Link to="/incidents" className="bg-white border border-gray-200 rounded-lg p-3.5 hover:bg-gray-50 transition block">
               <div className="text-[11px] uppercase tracking-wide text-gray-400 font-semibold">Incidents</div>
               <div className="text-3xl font-bold mt-1 tabular-nums">{s.incidents.total}</div>
               <div className="text-xs text-gray-400">
                 {s.incidents.byType.maintenance} repair · {s.incidents.byType.hygiene} spill · {s.incidents.byType.pest} pest
               </div>
-            </div>
+            </Link>
           </div>
-
-          <TaskListSection />
 
           {showOverdue && <OverdueTable rows={data.overdue} />}
-
-          <div ref={attentionRef}>
-            <AttentionTable rows={data.attention} />
-          </div>
+          {showAwaiting && <AttentionTable title="Awaiting verification" rows={awaitingRows} />}
+          {showFailed && <AttentionTable title="Failed → rework" rows={failedRows} />}
 
           <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
             <div className="px-4 py-3 border-b border-gray-100 flex items-center">
@@ -219,79 +210,6 @@ function ExtendButton({ onExtend }: { onExtend: () => Promise<void> }) {
   )
 }
 
-// "What's due / what happened" — a real task register a manager can slice by date window, not just
-// aggregate tiles. Today/Tomorrow/Next 7 days are forward-looking (overdue vs upcoming); Last 7 days
-// is a look-back at what was actually recorded (done/sent back/missed/awaiting).
-function TaskListSection() {
-  const [win, setWin] = useState<TaskWindow>('today')
-  const [rows, setRows] = useState<TaskRow[] | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-
-  useEffect(() => {
-    let live = true
-    setRows(null); setErr(null)
-    apiGet<{ tasks: TaskRow[] }>(`/compliance/tasks?window=${win}`)
-      .then(r => { if (live) setRows(r.tasks) })
-      .catch(e => { if (live) setErr(apiErrorMessage(e)) })
-    return () => { live = false }
-  }, [win])
-
-  const fmtDue = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
-
-  return (
-    <div className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-4">
-      <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-semibold">Task list</h3>
-        <div className="ml-auto flex gap-1">
-          {TASK_WINDOWS.map(w => (
-            <button key={w.key} onClick={() => setWin(w.key)}
-              className={`text-[12px] px-2.5 py-1 rounded-full border ${
-                win === w.key ? 'bg-gray-900 text-white border-gray-900' : 'bg-white border-gray-200 text-gray-600'}`}>
-              {w.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {rows === null && !err && <div className="px-4 py-6 text-sm text-gray-400">Loading…</div>}
-      {err && <div className="px-4 py-6 text-sm text-gray-500">{err}</div>}
-      {rows && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-[13.5px]" style={{ minWidth: 560 }}>
-            <thead>
-              <tr className="text-[11px] uppercase tracking-wide text-gray-400">
-                <th className="text-left px-4 py-2.5 font-semibold">Task</th>
-                <th className="text-left px-4 py-2.5 font-semibold">Who</th>
-                <th className="text-left px-4 py-2.5 font-semibold">Type</th>
-                <th className="text-left px-4 py-2.5 font-semibold">Due</th>
-                <th className="text-left px-4 py-2.5 font-semibold">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 && (
-                <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-400 text-sm">Nothing in this window.</td></tr>
-              )}
-              {rows.map((r, i) => (
-                <tr key={`${r.scheduleId || r.logId}-${i}`} className="border-t border-gray-100">
-                  <td className="px-4 py-2.5">
-                    <div>{r.label}</div>
-                    {r.note && <div className="text-xs text-red-500 mt-0.5">{r.note}</div>}
-                  </td>
-                  <td className="px-4 py-2.5 text-gray-600">{r.who}</td>
-                  <td className="px-4 py-2.5 text-gray-500">{TYPE_LABEL[r.type] || r.type}</td>
-                  <td className="px-4 py-2.5 tabular-nums text-gray-500">{fmtDue(r.dueAt)}</td>
-                  <td className="px-4 py-2.5">
-                    <span className={`text-[11px] px-2 py-0.5 rounded-full ${TASK_STATUS_PILL[r.status]}`}>{TASK_STATUS_LABEL[r.status]}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  )
-}
-
 // The list behind the "Not done" tile — one row per person who owes a specific overdue check. This
 // is the answer to "23 overdue, but what and whose?". A verifier can grant a one-time 3-day grace
 // extension directly from here — see services/complianceExpiry.ts for the mechanic.
@@ -339,15 +257,17 @@ function OverdueTable({ rows }: { rows: OverdueRow[] }) {
   )
 }
 
-// "Needs your attention": failed + awaiting logs. Each row EXPANDS to the recorded detail (why it
-// failed, notes, checklist, photos) — the count/pill alone told a manager nothing to act on.
-function AttentionTable({ rows }: { rows: AttentionRow[] }) {
+// The list behind the "Awaiting verification" / "Failed → rework" tiles — same drill-down pattern
+// as OverdueTable, just scoped to one state at a time instead of a combined view. Each row EXPANDS
+// to the recorded detail (why it failed, notes, checklist, photos) — the count/pill alone told a
+// manager nothing to act on.
+function AttentionTable({ title, rows }: { title: string; rows: AttentionRow[] }) {
   const [openId, setOpenId] = useState<string | null>(null)
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-4">
       <div className="px-4 py-3 border-b border-gray-100 flex items-center">
-        <h3 className="text-sm font-semibold">Needs your attention</h3>
+        <h3 className="text-sm font-semibold">{title}</h3>
         <span className="ml-auto text-xs text-gray-400">Oldest first · click a row for detail</span>
       </div>
       <div className="overflow-x-auto">
