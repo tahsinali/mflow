@@ -1,13 +1,14 @@
 import ComplianceSchedule from '../models/ComplianceSchedule'
 import ComplianceLog from '../models/ComplianceLog'
 import User from '../models/User'
-import { personalNextDue, fansOut, assignedUidsOf, assignedRolesOf, type ComplianceType } from './compliance'
+import { istStartOfToday, personalNextDue, fansOut, assignedUidsOf, assignedRolesOf, type ComplianceType } from './compliance'
 
 // The task register behind the dashboard's date-window list: "what's due/what happened", not just
 // aggregate tiles. Combines two views over the same schedules — (A) what was actually RECORDED in
 // the window (an honest outcome: done/sent back/missed/awaiting), and (B) occurrences currently due
-// in the window with no completion yet (overdue if the date has passed, upcoming if it hasn't).
-export type TaskStatus = 'done' | 'sent_back' | 'missed' | 'awaiting_verify' | 'overdue' | 'upcoming'
+// in the window with no completion yet — overdue if the due date is before today, due_today if it's
+// today (NOT "overdue" — the day isn't over), upcoming if it's still ahead.
+export type TaskStatus = 'done' | 'sent_back' | 'missed' | 'awaiting_verify' | 'overdue' | 'due_today' | 'upcoming'
 
 export interface TaskRow {
   scheduleId?: string
@@ -28,10 +29,13 @@ const ROW_CAP = 500
 
 export async function complianceTaskList(orgId: string, from: Date, to: Date, now: Date = new Date()): Promise<TaskRow[]> {
   const rows: TaskRow[] = []
+  const start = istStartOfToday(now)
+  const endToday = new Date(start.getTime() + 24 * 3600 * 1000)
+  const notYetDoneStatus = (due: Date): TaskStatus => (due < start ? 'overdue' : due < endToday ? 'due_today' : 'upcoming')
 
   // (A) Recorded activity — what actually happened, keyed by when it was performed.
   const logs = await ComplianceLog.find({ orgId, performedAt: { $gte: from, $lt: to } })
-    .select('type target performedByName performedAt verifyState scheduleId failReason').limit(ROW_CAP).lean()
+    .select('type target performedByName performedAt verifyState scheduleId failReason notes').limit(ROW_CAP).lean()
   for (const l of logs as any[]) {
     rows.push({
       scheduleId: l.scheduleId ? String(l.scheduleId) : undefined,
@@ -39,7 +43,9 @@ export async function complianceTaskList(orgId: string, from: Date, to: Date, no
       label: l.target || l.type, type: l.type, who: l.performedByName || '—',
       dueAt: new Date(l.performedAt).toISOString(),
       status: STATUS_BY_VERIFY[l.verifyState ?? 'not_required'] ?? 'done',
-      note: l.failReason || undefined,
+      // For a real fail, the verifier's reason; for an auto-expiry, the note already carries the
+      // original due date ("...was due 2026-07-20") — surface that instead of a bare "expired".
+      note: l.verifyState === 'missed' ? (l.notes || 'expired') : (l.failReason || undefined),
     })
   }
 
@@ -56,7 +62,7 @@ export async function complianceTaskList(orgId: string, from: Date, to: Date, no
     rows.push({
       scheduleId: String(s._id), label: label(s), type: s.type,
       who: (s.assignedNames?.[0] || s.assignedToName) || '—',
-      dueAt: due.toISOString(), status: due < now ? 'overdue' : 'upcoming',
+      dueAt: due.toISOString(), status: notYetDoneStatus(due),
     })
   }
   if (fan.length) {
@@ -86,7 +92,7 @@ export async function complianceTaskList(orgId: string, from: Date, to: Date, no
       for (const [uid, name] of people) {
         const due = personalNextDue(s, lastByPair.get(`${String(s._id)}|${uid}`))
         if (due < from || due >= to) continue
-        rows.push({ scheduleId: String(s._id), label: label(s), type: s.type, who: name, dueAt: due.toISOString(), status: due < now ? 'overdue' : 'upcoming' })
+        rows.push({ scheduleId: String(s._id), label: label(s), type: s.type, who: name, dueAt: due.toISOString(), status: notYetDoneStatus(due) })
       }
     }
   }

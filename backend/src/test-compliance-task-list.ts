@@ -9,7 +9,7 @@ beforeAll(async () => { await connectDB() })
 const dayMs = 24 * 3600 * 1000
 
 describe('compliance task list — the date-window register behind the dashboard', () => {
-  it('shows a completed log in the window it was recorded, and an overdue occurrence with no log', async () => {
+  it('shows a completed log in the window it was recorded, and a genuinely overdue occurrence with no log', async () => {
     const orgId = await makeOrg()
     const worker = await makeUser(orgId, { roles: ['packer'] })
     await ComplianceLog.create({
@@ -20,12 +20,24 @@ describe('compliance task list — the date-window register behind the dashboard
     await ComplianceSchedule.create({
       orgId, type: 'pest', title: 'Station check', frequency: 'daily',
       assignedUids: [worker.get('firebaseUid')], assignedNames: ['Worker'],
-      nextDueAt: new Date(Date.now() - dayMs / 2), requiresVerify: true, createdBy: 'seed',
+      nextDueAt: new Date(Date.now() - 3 * dayMs), requiresVerify: true, createdBy: 'seed',
     })
 
-    const rows = await complianceTaskList(orgId, new Date(Date.now() - dayMs), new Date(Date.now() + dayMs))
+    const rows = await complianceTaskList(orgId, new Date(Date.now() - 5 * dayMs), new Date(Date.now() + dayMs))
     expect(rows.some(r => r.status === 'done' && r.label === 'Sifter')).toBe(true)
     expect(rows.some(r => r.status === 'overdue' && r.label === 'Station check')).toBe(true)
+  })
+
+  it('marks an occurrence due today (not overdue — the day isn\'t over) as due_today', async () => {
+    const orgId = await makeOrg()
+    const worker = await makeUser(orgId, { roles: ['packer'] })
+    await ComplianceSchedule.create({
+      orgId, type: 'pest', title: 'Today\'s check', frequency: 'daily',
+      assignedUids: [worker.get('firebaseUid')], assignedNames: ['Worker'],
+      nextDueAt: new Date(Date.now() - dayMs / 4), requiresVerify: true, createdBy: 'seed',
+    })
+    const rows = await complianceTaskList(orgId, new Date(Date.now() - dayMs), new Date(Date.now() + dayMs))
+    expect(rows.some(r => r.status === 'due_today' && r.label === "Today's check")).toBe(true)
   })
 
   it('marks a not-yet-due occurrence as upcoming', async () => {
