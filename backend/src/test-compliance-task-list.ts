@@ -52,6 +52,20 @@ describe('compliance task list — the date-window register behind the dashboard
     expect(rows.some(r => r.status === 'upcoming' && r.label === 'Weekly deep clean')).toBe(true)
   })
 
+  it('excludes auto-expired ("missed") logs entirely — Tahsin\'s call: a backlog catch-up shouldn\'t flood the dashboard', async () => {
+    const orgId = await makeOrg()
+    const worker = await makeUser(orgId, { roles: ['packer'] })
+    await ComplianceLog.create({
+      orgId, type: 'hygiene', target: 'Old Backlog Room', performedAt: new Date(),
+      performedBy: worker.get('firebaseUid'), performedByName: 'Worker',
+      verifyState: 'missed', expiredAt: new Date(),
+      notes: 'Auto-expired — not completed within the grace window (was due 2026-07-14)',
+      createdBy: 'system',
+    })
+    const rows = await complianceTaskList(orgId, new Date(Date.now() - dayMs), new Date(Date.now() + dayMs))
+    expect(rows.some(r => r.label === 'Old Backlog Room')).toBe(false)
+  })
+
   it('GET /compliance/tasks is manager-gated and defaults to today', async () => {
     const orgId = await makeOrg()
     const worker = await makeUser(orgId, { roles: ['packer'] })
