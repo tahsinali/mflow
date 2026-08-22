@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, Check, X } from 'lucide-react'
+import { Bell, Check, X, CheckCheck } from 'lucide-react'
 import { useNotifications } from './useNotifications'
 
 // Bell menu in the top bar: every upkeep notification that's mine (unseen + acknowledged), newest
@@ -31,10 +31,16 @@ export default function NotificationBell() {
               <div key={n._id} className={`px-3 py-2.5 border-b border-gray-50 text-sm ${n.status === 'unseen' ? 'bg-amber-50' : ''}`}>
                 <Link to={n.url || '#'} onClick={() => setOpen(false)} className="block text-gray-800 hover:underline">{n.message}</Link>
                 <div className="mt-1.5 flex items-center gap-2">
-                  {n.status === 'unseen' && (
+                  {n.status === 'unseen' ? (
                     <button onClick={() => acknowledge(n._id)} className="flex items-center gap-1 text-xs text-emerald-700 hover:underline">
                       <Check className="h-3 w-3" /> Acknowledge
                     </button>
+                  ) : (
+                    // Not a second action — a visible record that Acknowledge was already used, so
+                    // the button set going from two to one doesn't read as broken.
+                    <span className="flex items-center gap-1 text-xs text-gray-400">
+                      <CheckCheck className="h-3 w-3" /> Seen
+                    </span>
                   )}
                   <button onClick={() => dismiss(n._id)} className="flex items-center gap-1 text-xs text-gray-400 hover:underline">
                     <X className="h-3 w-3" /> Dismiss
