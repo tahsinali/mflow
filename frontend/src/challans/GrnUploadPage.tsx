@@ -104,7 +104,7 @@ export default function GrnUploadPage() {
   const [sortKey, setSortKey] = useState<SortKey>('variance')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
-  const [win, setWin] = useStickyState('grn.win', 'd90') as [Win, (v: Win) => void]              // time window (dispatch date)
+  const [win, setWin] = useStickyState('grn.win', 'month') as [Win, (v: Win) => void]            // time window (dispatch date)
   const [customFrom, setCustomFrom] = useStickyState('grn.from')
   const [customTo, setCustomTo] = useStickyState('grn.to')
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
