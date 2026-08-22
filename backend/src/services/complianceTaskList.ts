@@ -33,9 +33,14 @@ export async function complianceTaskList(orgId: string, from: Date, to: Date, no
   const endToday = new Date(start.getTime() + 24 * 3600 * 1000)
   const notYetDoneStatus = (due: Date): TaskStatus => (due < start ? 'overdue' : due < endToday ? 'due_today' : 'upcoming')
 
-  // (A) Recorded activity — what actually happened, keyed by when it was performed.
-  const logs = await ComplianceLog.find({ orgId, performedAt: { $gte: from, $lt: to } })
-    .select('type target performedByName performedAt verifyState scheduleId failReason notes').limit(ROW_CAP).lean()
+  // (A) Recorded activity — what actually happened, keyed by when it was performed. Auto-expired
+  // ('missed') entries are deliberately excluded here — Tahsin's explicit call: a backlog catch-up
+  // can stamp dozens of them with today's performedAt (see services/complianceExpiry.ts), which
+  // would flood "Today"/"Last 7 days" with old misses that have nothing to do with today. They're
+  // still a real, permanent audit record — just not on this page. Surfaced instead via notifications
+  // (services/upkeepNotify.ts notifyMissed) and the daily digest, not the dashboard task list.
+  const logs = await ComplianceLog.find({ orgId, performedAt: { $gte: from, $lt: to }, verifyState: { $ne: 'missed' } })
+    .select('type target performedByName performedAt verifyState scheduleId failReason').limit(ROW_CAP).lean()
   for (const l of logs as any[]) {
     rows.push({
       scheduleId: l.scheduleId ? String(l.scheduleId) : undefined,
@@ -43,9 +48,7 @@ export async function complianceTaskList(orgId: string, from: Date, to: Date, no
       label: l.target || l.type, type: l.type, who: l.performedByName || '—',
       dueAt: new Date(l.performedAt).toISOString(),
       status: STATUS_BY_VERIFY[l.verifyState ?? 'not_required'] ?? 'done',
-      // For a real fail, the verifier's reason; for an auto-expiry, the note already carries the
-      // original due date ("...was due 2026-07-20") — surface that instead of a bare "expired".
-      note: l.verifyState === 'missed' ? (l.notes || 'expired') : (l.failReason || undefined),
+      note: l.failReason || undefined,
     })
   }
 
