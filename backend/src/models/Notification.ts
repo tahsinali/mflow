@@ -8,7 +8,7 @@ import mongoose from 'mongoose'
 const NotificationSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   uid: { type: String, required: true },             // who this notification is FOR
-  kind: { type: String, enum: ['sent_back', 'missed'], required: true },
+  kind: { type: String, enum: ['sent_back', 'missed', 'nudge'], required: true },
   source: { type: String, enum: ['compliance', 'incident'], required: true },
   sourceId: { type: mongoose.Schema.Types.ObjectId, required: true },  // ComplianceLog or Incident _id
   message: { type: String, required: true },          // pre-rendered — the menu never has to join

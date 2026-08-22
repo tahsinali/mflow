@@ -55,6 +55,7 @@ const TimelineSchema = new mongoose.Schema({
     enum: [
       'reported', 'triaged_assigned', 'triaged_dismissed',
       'action_recorded', 'approved', 'sent_for_rework', 'rejected', 'expense_created',
+      'reassigned', 'nudged',
     ],
     required: true,
   },
