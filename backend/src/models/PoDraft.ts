@@ -28,6 +28,7 @@ const SourcePoSchema = new mongoose.Schema({
   poNumber: { type: String },
   clientGstin: { type: String },
   parsedDispatchDate: { type: Date }, // untrusted date parsed from this PO's PDF (the run guard signal)
+  parsedExpiryDate: { type: Date }, // this PO's own printed expiry/validity date, when shown — see poDates.dueDateFromParsed
   lines: [{
     clientSku: { type: String, required: true },
     description: { type: String },
@@ -45,9 +46,12 @@ const PoDraftSchema = new mongoose.Schema({
   clientName: { type: String },
   clientGstin: { type: String },
   parsedDispatchDate: { type: Date }, // untrusted date parsed from the PDF — run guard signal + review pre-fill, NOT scheduling
+  parsedExpiryDate: { type: Date },   // untrusted PO-expiry date parsed from the PDF — see poDates.dueDateFromParsed
   sourcePos: { type: [SourcePoSchema], default: undefined }, // the run's member POs (≥1 once populated); undefined on legacy single-PO drafts
-  dispatchTargetDate: { type: Date }, // user-entered in review — the ONLY date that drives scheduling + display
-  poExpiryDate: { type: Date },       // user-entered in review — when the PO lapses (drives the expiry sweep)
+  dispatchTargetDate: { type: Date }, // user-entered in review (or, for inbound-auto POs, derived from the PO's own expiry
+                                       // date one day back — see poDates.dueDateFromParsed) — the ONLY date that drives scheduling + display
+  poExpiryDate: { type: Date },       // when the PO lapses (drives the expiry sweep) — user-entered in review, or auto-set
+                                       // from the parsed PO for inbound-auto POs
   rush: { type: Boolean, default: false },
   // How this draft was started — 'upload' (drag a PDF), 'inbound_email' (auto-forwarded + parsed), or
   // 'manual' (typed from scratch). Provenance only; the review + create flow is identical for all.

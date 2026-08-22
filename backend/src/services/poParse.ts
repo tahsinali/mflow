@@ -30,10 +30,16 @@ export interface ParsedPo {
   poNumber: string
   clientName: string   // the BUYER (FirstClub / NOICE), not the vendor (MillStory/Rainier)
   clientGstin: string
-  // The PO's delivery/dispatch date, ISO 'YYYY-MM-DD' or null. NOT trusted for scheduling — the
-  // manager still confirms dispatchTargetDate in review. Used only as the run guard signal (refuse
-  // merging two POs whose dates differ) and as the review pre-fill suggestion.
+  // The PO's delivery/dispatch date, ISO 'YYYY-MM-DD' or null. NOT trusted directly for scheduling —
+  // some clients (FirstClub) routinely print this the same as the PO release date, not a real
+  // delivery commitment. Used as the review pre-fill suggestion, and as the inbound-automation
+  // fallback when the PO carries no expiry date at all.
   dispatchDate: string | null
+  // The PO's own validity/expiry date ("valid until", "PO expiry"), ISO 'YYYY-MM-DD' or null — a
+  // separate printed field from dispatchDate, when the document shows one. Preferred over
+  // dispatchDate for scheduling (services/poDates.ts dueDateFromParsed): one day before this date,
+  // not dispatchDate itself.
+  expiryDate: string | null
   lines: ParsedPoLine[]
 }
 
@@ -49,6 +55,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
  "clientName": string,        // the BUYER's brand/company (e.g. FirstClub, NOICE/Moksh) — NOT the vendor MillStory / Rainier Foods
  "clientGstin": string,       // the BUYER's GSTIN
  "dispatchDate": string|null, // the delivery / dispatch / "deliver by" date as ISO 'YYYY-MM-DD'; null if no such date is present
+ "expiryDate": string|null,   // the PO's own "PO Expiry Date" / "Valid Until" / "PO Validity" date as ISO 'YYYY-MM-DD' — a date the PO document prints for itself, separate from the delivery date; null if no such date is shown
  "lines": [{"clientSku": string,      // the "SKU Code" or "Item Code" column
             "description": string,    // item description, verbatim
             "qty": number,            // integer order quantity (units)
@@ -56,7 +63,7 @@ export async function parsePoPdf(base64Pdf: string): Promise<ParsedPo> {
             "hsn": string|null,
             "gstRate": number|null,   // the line's GST rate as a percent (e.g. 5, 12, 18) — sum of CGST%+SGST%, or the IGST%; null if absent
             "lineTotal": number|null}]} // the line's printed NET/taxable amount for the WHOLE line (i.e. qty × unit rate), EXCLUSIVE of tax; read the printed figure verbatim, do NOT compute or infer it; null if the PO shows no per-line amount. This is used only to sanity-check unitPrice.
-Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ignore PO/order/invoice dates and use null if none is shown. Extract unitPrice and lineTotal as plain numbers (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
+Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ignore PO/order/invoice dates and use null if none is shown. Separately, extract the PO's own expiry/validity date (a date the PO document prints for how long the order itself is valid — distinct from the delivery date) into expiryDate; null if no such date is shown. Extract unitPrice and lineTotal as plain numbers (strip currency symbols/commas). Extract gstRate as the total GST percent for the line (CGST%+SGST% or IGST%); ignore tax *amounts*.`
 
   const resp = await client.messages.create({
     model: 'claude-haiku-4-5',
@@ -75,6 +82,8 @@ Extract ONLY the delivery/dispatch date into dispatchDate (ISO 'YYYY-MM-DD'); ig
   const parsed = JSON.parse(json) as ParsedPo
   parsed.dispatchDate = typeof parsed.dispatchDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dispatchDate)
     ? parsed.dispatchDate : null
+  parsed.expiryDate = typeof parsed.expiryDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.expiryDate)
+    ? parsed.expiryDate : null
   parsed.lines = flagUnverifiedPrices((parsed.lines ?? [])
     .filter(l => l && l.clientSku && Number.isFinite(l.qty))
     .map(l => ({ ...l,

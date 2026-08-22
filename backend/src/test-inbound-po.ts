@@ -16,7 +16,7 @@ const NOW = new Date('2026-08-10T06:00:00.000Z')   // fixed clock so bufferUntil
 
 function po(overrides: Partial<ParsedPo> = {}): ParsedPo {
   return {
-    poNumber: 'MOKSH-1', clientName: 'Moksh', clientGstin: 'GMOK', dispatchDate: '2026-08-12',
+    poNumber: 'MOKSH-1', clientName: 'Moksh', clientGstin: 'GMOK', dispatchDate: '2026-08-12', expiryDate: null,
     lines: [{ clientSku: 'ATTA-1KG', description: 'Sharbati Atta 1kg', qty: 10, hsn: null, unitPrice: 50, gstRate: 5 }],
     ...overrides,
   }
@@ -59,6 +59,18 @@ test('a good dated PO is held in a buffering run (window = firstPO + bufferMinut
   expect(draft.dispatchTargetDate).toBeTruthy()
   expect(draft.sourcePos).toHaveLength(1)
   expect(draft.lines).toHaveLength(1)
+})
+
+test('when the PO carries its own expiry date, dispatchTargetDate is one day before it — NOT the raw parsed dispatch date (FirstClub\'s bad habit of printing dispatchDate = release date)', async () => {
+  await connectDB(); await seedOrgP()
+  const out = await processInboundPo({ emailId: 'e1', from, to },
+    deps(po({ dispatchDate: '2026-08-12', expiryDate: '2026-08-20' })), NOW)
+  expect(out.status).toBe('buffered')
+  const draft = await PoDraft.findById(out.draftId).lean() as any
+  const target = new Date(draft.dispatchTargetDate)
+  // One IST day before the expiry date, not the (deliberately much earlier) raw dispatch date.
+  expect(target.toISOString().slice(0, 10)).toBe('2026-08-19')
+  expect(new Date(draft.poExpiryDate).toISOString().slice(0, 10)).toBe('2026-08-20')
 })
 
 test('sends a per-PO acknowledgment email on buffer (client + delivery date)', async () => {

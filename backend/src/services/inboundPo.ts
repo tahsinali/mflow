@@ -4,7 +4,7 @@ import { parsePoPdf, type ParsedPo } from './poParse'
 import { fetchInboundPdfBase64, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
 import { aggregatePoLines, rawLine, runPoNumber, determineLines } from './poRun'
-import { parseDispatchTarget, isRush, dispatchDayKey } from './poDates'
+import { parseDispatchTarget, isRush, dispatchDayKey, dueDateFromParsed } from './poDates'
 
 // Orchestrates one inbound `email.received` event into a PO run. The webhook route has already verified
 // the Svix signature (proving the request is really from Resend); everything here is trust + parse +
@@ -161,8 +161,10 @@ export async function processInboundPo(
         orgId: org.orgId, source: 'inbound_email', status: 'review',
         poNumber: parsed.poNumber || undefined, clientName: parsed.clientName, clientGstin: parsed.clientGstin,
         parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : undefined,
+        parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : undefined,
         sourcePos: [{ poNumber: parsed.poNumber || undefined, clientGstin: parsed.clientGstin,
-          parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null, lines: (parsed.lines ?? []).map(rawLine) }],
+          parsedDispatchDate: parsed.dispatchDate ? new Date(parsed.dispatchDate) : null,
+          parsedExpiryDate: parsed.expiryDate ? new Date(parsed.expiryDate) : null, lines: (parsed.lines ?? []).map(rawLine) }],
         lines: parsed.lines?.length ? await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines([{ lines: parsed.lines.map(rawLine) }])) : [],
         createdBy: 'inbound-email',
       })
@@ -180,7 +182,12 @@ export async function processInboundPo(
     }
 
     const parsedDate = parsed.dispatchDate ? parseDispatchTarget(parsed.dispatchDate) : null
-    const dayKey = parsedDate ? dispatchDayKey(parsedDate) : null
+    const parsedExpiry = parsed.expiryDate ? parseDispatchTarget(parsed.expiryDate) : null
+    // The date that actually drives scheduling: one day before the PO's own expiry date when the
+    // document shows one, NOT the raw printed delivery date — see poDates.dueDateFromParsed for why
+    // (some clients, FirstClub notably, print the delivery date the same as the PO release date).
+    const effectiveDate = dueDateFromParsed(parsedDate, parsedExpiry)
+    const dayKey = effectiveDate ? dispatchDayKey(effectiveDate) : null
 
     // Try to GROUP into an open buffering run for the same client + same delivery day. Only when we
     // have a day to group on — a dateless PO can't group and lands in review below.
@@ -194,7 +201,7 @@ export async function processInboundPo(
         const sourcePos = (run.get('sourcePos') as any[] ?? []).map((s: any) => (s.toObject ? s.toObject() : s))
         sourcePos.push({
           poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-          parsedDispatchDate: parsedDate, lines: parsed.lines.map(rawLine),
+          parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, lines: parsed.lines.map(rawLine),
         })
         const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
         const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregated)
@@ -202,7 +209,7 @@ export async function processInboundPo(
         run.markModified('sourcePos'); run.markModified('lines')
         await run.save()
         await notify(org.settings, `PO received & added to run — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
-          `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} and added it to the open run for delivery ${fmtDate(parsedDate)} (now ${sourcePos.length} POs).`,
+          `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} and added it to the open run for delivery ${fmtDate(effectiveDate)} (now ${sourcePos.length} POs).`,
           `Jobs will be created automatically when the grouping window closes${fmtTime(run.get('bufferUntil') as Date) ? ` (around ${fmtTime(run.get('bufferUntil') as Date)})` : ''}.`,
         ], `/po/review/${run._id}`)
         return { status: 'grouped', reason: 'same_client_day', poNumber: parsed.poNumber, draftId: String(run._id) }
@@ -214,20 +221,21 @@ export async function processInboundPo(
     // human to set the date anyway, so it goes straight to review.
     const sourcePos = [{
       poNumber: parsed.poNumber, clientGstin: parsed.clientGstin,
-      parsedDispatchDate: parsedDate, lines: parsed.lines.map(rawLine),
+      parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry, lines: parsed.lines.map(rawLine),
     }]
     const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregatePoLines(sourcePos.map(s => ({ lines: s.lines }))))
 
-    if (dayKey && parsedDate) {
+    if (dayKey && effectiveDate) {
       const bufferUntil = new Date(now.getTime() + org.inbound.bufferMinutes * 60_000)
       const draft = await PoDraft.create({
         orgId: org.orgId, source: 'inbound_email', status: 'buffering', bufferUntil,
         poNumber: runPoNumber(sourcePos), clientName: parsed.clientName, clientGstin: parsed.clientGstin,
-        parsedDispatchDate: parsedDate, dispatchTargetDate: parsedDate, rush: isRush(parsedDate, now),
+        parsedDispatchDate: parsedDate, parsedExpiryDate: parsedExpiry,
+        dispatchTargetDate: effectiveDate, poExpiryDate: parsedExpiry ?? undefined, rush: isRush(effectiveDate, now),
         sourcePos, lines, createdBy: 'inbound-email',
       })
       await notify(org.settings, `PO received — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [
-        `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(parsedDate)}.`,
+        `Received PO ${parsed.poNumber} from ${parsed.clientName || 'client'} for delivery ${fmtDate(effectiveDate)}${parsedExpiry ? ` (one day before its ${fmtDate(parsedExpiry)} expiry)` : ''}.`,
         `Holding it until ${fmtTime(bufferUntil)} to group any same-day POs from this client, then jobs will be created automatically. No action needed unless a SKU needs confirming.`,
       ], `/po/review/${draft._id}`)
       return { status: 'buffered', reason: 'window_open', poNumber: parsed.poNumber, draftId: String(draft._id) }

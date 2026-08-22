@@ -30,3 +30,15 @@ export function isRush(d: Date | null, now: Date = new Date()): boolean {
 export function dispatchDayKey(d: Date): string {
   return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10)
 }
+
+// The actual scheduling date for an auto-ingested PO: one IST day before the PO's own printed
+// expiry date, when the document shows one. Tahsin's explicit call — the raw "delivery date" field
+// is not trustworthy across clients (FirstClub routinely prints it the same as the PO release date,
+// which is not a real delivery commitment), but a PO's own expiry date is a genuine deadline. Falls
+// back to the raw parsed dispatch date when the document carries no expiry date at all, so a PO
+// with no expiry printed doesn't regress to "dateless".
+const DAY_MS = 24 * 60 * 60 * 1000
+export function dueDateFromParsed(dispatchDate: Date | null, expiryDate: Date | null): Date | null {
+  if (expiryDate) return new Date(expiryDate.getTime() - DAY_MS)
+  return dispatchDate
+}
