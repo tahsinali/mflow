@@ -4,6 +4,7 @@ import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import ClientSkuMapping from './models/ClientSkuMapping'
 import { as, makePoDraft } from './test/http'
+import { dueDateFromParsed } from './services/poDates'
 
 // WS-5 #11a — the two PO dates are now USER-ENTERED in review (parser no longer extracts them):
 //   • poExpiryDate      — when the PO itself lapses (drives the expiry sweep)
@@ -27,6 +28,24 @@ const seedConfirmedSku = (sku: string) => ClientSkuMapping.create({
 
 beforeAll(async () => {
   await connectDB()
+})
+
+describe('dueDateFromParsed — expiry-derived scheduling (Tahsin\'s call, 2026-08-22)', () => {
+  const dayMs = 24 * 60 * 60 * 1000
+  it('uses one day before the PO\'s own expiry date when the document shows one', () => {
+    const dispatch = new Date('2026-09-01T13:00:00.000Z')  // FirstClub's bad habit: same as release date
+    const expiry = new Date('2026-09-10T13:00:00.000Z')
+    const due = dueDateFromParsed(dispatch, expiry)
+    expect(due!.getTime()).toBe(expiry.getTime() - dayMs)
+    expect(due!.getTime()).not.toBe(dispatch.getTime())
+  })
+  it('falls back to the raw parsed dispatch date when the document shows no expiry date', () => {
+    const dispatch = new Date('2026-09-01T13:00:00.000Z')
+    expect(dueDateFromParsed(dispatch, null)!.getTime()).toBe(dispatch.getTime())
+  })
+  it('is null when neither date is present', () => {
+    expect(dueDateFromParsed(null, null)).toBeNull()
+  })
 })
 
 describe('PO dates — dispatchTargetDate drives rush (#11a)', () => {
