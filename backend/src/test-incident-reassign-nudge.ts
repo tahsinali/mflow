@@ -10,7 +10,7 @@ async function makeAssignedIncident(orgId: string, assignedUid: string) {
   return Incident.create({
     orgId, type: 'maintenance', status: 'assigned',
     reportedBy: 'seed', reportedByName: 'Seed', reportedAt: new Date(),
-    location: 'Choker room', urgency: 'attention', notes: 'test',
+    location: 'Choker room', urgency: 'attention', notes: 'Sacks pushing against the wall, will damage the ceiling',
     assignedUids: [assignedUid], assignedNames: ['Original'],
     timeline: [{ event: 'reported', at: new Date() }],
     createdBy: 'seed',
@@ -59,8 +59,12 @@ describe('incident nudge', () => {
     expect(res.status).toBe(200)
     expect(res.body.notified).toBe(1)
 
-    const notif = await Notification.findOne({ orgId, uid: assignee.get('firebaseUid'), kind: 'nudge' }).lean()
+    const notif = await Notification.findOne({ orgId, uid: assignee.get('firebaseUid'), kind: 'nudge' }).lean() as any
     expect(notif).toBeTruthy()
+    // Location alone ("Choker room") doesn't say WHAT — the message must carry the incident's
+    // own description too, not just where it is.
+    expect(notif.message).toContain('Choker room')
+    expect(notif.message).toContain('Sacks pushing against the wall')
 
     const updated = await Incident.findById(incident._id).lean() as any
     expect(updated.status).toBe('assigned')   // unchanged

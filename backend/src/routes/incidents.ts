@@ -20,6 +20,15 @@ import { notifySendBack, notifyNudge } from '../services/upkeepNotify'
 // for everyone else. See models/Incident.ts for the lifecycle diagram.
 const router = Router()
 
+// A bare location ("Milling room") tells a notification recipient WHERE, not WHAT — the actual
+// problem lives in `notes`. Used everywhere an incident notification message is built so "what's
+// this about" never requires opening the app first.
+function incidentLabel(incident: { location?: string; type?: string; notes?: string }): string {
+  const where = incident.location || incident.type || 'Incident'
+  const what = (incident.notes || '').trim()
+  return what ? `${where} — ${what.slice(0, 100)}` : where
+}
+
 // Managers + supervisor + quality manager: triage + view the register.
 const MGR = ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager']
 const canManage = (res: Response) => MGR.some(r => hasRole(res, r))
@@ -292,7 +301,7 @@ router.post('/:id/nudge', requireAuth, async (req, res) => {
   try {
     const orgId = res.locals.orgId
     const incident = await Incident.findOne({ _id: req.params.id, orgId, status: { $in: ['assigned', 'rework'] } })
-      .select('location type assignedUids assignedRoles').lean() as any
+      .select('location type notes assignedUids assignedRoles').lean() as any
     if (!incident) return res.status(409).json({ error: 'not_nudgeable' })
     const roleUids: string[] = incident.assignedRoles?.length
       ? (await User.find({ orgId, isActive: true, roles: { $in: incident.assignedRoles } }).select('firebaseUid').lean())
@@ -304,7 +313,7 @@ router.post('/:id/nudge', requireAuth, async (req, res) => {
       { _id: req.params.id, orgId },
       { $push: { timeline: { event: 'nudged', by: res.locals.uid, byName: res.locals.displayName || '', at: now } } },
     )
-    void notifyNudge(orgId, uids, String(req.params.id), incident.location || incident.type, res.locals.displayName || 'A manager')
+    void notifyNudge(orgId, uids, String(req.params.id), incidentLabel(incident), res.locals.displayName || 'A manager')
     res.json({ ok: true, notified: uids.length })
   } catch (err) {
     console.error('[incident nudge]', err)
@@ -408,7 +417,7 @@ router.post('/:id/review', requireAuth, async (req, res) => {
         const latestDoerUid = (updated.get('actions') as any[])?.[(updated.get('actions') as any[]).length - 1]?.by
         void notifySendBack({
           orgId, uid: latestDoerUid, source: 'incident', sourceId: String(updated._id),
-          label: updated.get('location') || updated.get('type'), reason, decidedByName: res.locals.displayName,
+          label: incidentLabel(updated.toObject()), reason, decidedByName: res.locals.displayName,
         })
       }
     }

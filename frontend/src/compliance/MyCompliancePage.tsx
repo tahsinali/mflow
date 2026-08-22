@@ -147,7 +147,7 @@ export default function MyCompliancePage() {
       </div>
       <button onClick={() => setActive(s)}
         className="bg-emerald-600 text-white rounded-lg px-3 py-2 text-sm hover:bg-emerald-700 flex items-center gap-1.5 shrink-0">
-        <Check className="w-4 h-4" /> Done
+        <Check className="w-4 h-4" /> Do it
       </button>
     </div>
   )
