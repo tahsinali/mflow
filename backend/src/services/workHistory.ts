@@ -103,10 +103,18 @@ export async function computeWorkHistory(orgId: string, f: WorkHistoryFilters): 
     orgId, assignedTo: f.userId,
     status: { $in: ['in_progress', 'done', 'expired', 'cancelled', 'held'] },
   }
-  const tasks = await Task.find(q)
-    .select('taskType status completedAt startedAt durationMinutes completionData jobId assignedTo')
-    .limit(2000)
-    .lean()
+  // Sorted (most-recent activity first) BEFORE the limit — `when` isn't a stored field (it's
+  // completedAt, falling back to startedAt for in-progress tasks), so this needs an aggregation
+  // rather than a plain .find().sort(). Without this, .limit(2000) alone returns whatever 2000 Mongo
+  // happens to return first, and a worker past 2000 lifetime tasks gets an arbitrary slice of their
+  // history instead of their most recent one.
+  const tasks = await Task.aggregate([
+    { $match: q },
+    { $addFields: { _when: { $ifNull: ['$completedAt', '$startedAt'] } } },
+    { $sort: { _when: -1 } },
+    { $limit: 2000 },
+    { $project: { taskType: 1, status: 1, completedAt: 1, startedAt: 1, durationMinutes: 1, completionData: 1, jobId: 1, assignedTo: 1 } },
+  ])
   const whenOf = (t: any): Date | null => t.completedAt ?? t.startedAt ?? null
   const from = f.from ?? null, to = f.to ?? null
 

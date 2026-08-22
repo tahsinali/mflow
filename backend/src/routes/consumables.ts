@@ -8,7 +8,8 @@ import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
-import { computeOnHand, evaluateStatus, suggestOrderQty, applyReceipt } from '../services/materials'
+import { evaluateStatus, suggestOrderQty, applyReceipt } from '../services/materials'
+import { onHandByConsumable } from '../services/ledgerOnHand'
 import { listPosByKind, submitPoByKind, approvePoByKind, rejectPoByKind, isApprover, parsePoLines, receiptStamp, parseReceiptPhotos, receiptPhotoEntries, lastLinePrices, restCreatedPo, autoCloseStamp, closePoShort } from '../services/materialPoLifecycle'
 import { notifyPoEvent } from '../services/email'
 import { markPayableDueForPo } from '../services/accountEntries'
@@ -29,10 +30,7 @@ const access = (res: any) => ACCESS_ROLES.some(r => hasRole(res, r))
 const inv = (res: any) => INV_ROLES.some(r => hasRole(res, r))
 
 // on-hand per consumable = Σ ledger delta
-async function onHandMap(orgId: string): Promise<Record<string, number>> {
-  const deltas = await ConsumableLedger.find({ orgId }).select('consumableId delta').lean()
-  return computeOnHand(deltas.map((d: any) => ({ materialId: String(d.consumableId), delta: Number(d.delta) || 0 })))
-}
+const onHandMap = onHandByConsumable
 
 // Allowlisted config fields for create/edit — never spread req.body.
 function pickConfig(b: any) {

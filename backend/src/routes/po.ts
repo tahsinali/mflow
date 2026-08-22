@@ -12,7 +12,7 @@ import { parseDispatchTarget, isRush } from '../services/poDates'
 import { promoteBufferedPos, promoteBufferedPosAllOrgs } from '../services/inboundPoPromote'
 import { rescheduleJobTasks } from '../services/taskEngine'
 import { emitFlag } from '../services/flags'
-import { sweepExpiredPos, reopenPo, summarizeLeftBehind, startOfTodayIST } from '../services/poExpiry'
+import { sweepExpiredPos, reopenPo, summarizeLeftBehindBatch, startOfTodayIST } from '../services/poExpiry'
 import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
 import { buildTracerRows } from '../services/poTracer'
 import { deleteJobsCascade } from '../services/jobCascade'
@@ -292,14 +292,19 @@ router.post('/sweep-expired', requireAuth, async (req, res) => {
   res.json({ expired: expiredPoIds.length, expiredPoIds })
 })
 
+// This board is for chasing recently-expired POs (reopen or write off); nothing purges expired POs, so
+// without a cap it grows forever. Newest-first + capped to EXPIRED_LIMIT keeps it to what's actionable.
+const EXPIRED_LIMIT = 200
+
 router.get('/expired', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
-  const pos = await PoDraft.find({ orgId: res.locals.orgId, status: 'expired' }).sort({ expiredAt: -1 })
-  const out = await Promise.all(pos.map(async po => ({
+  const pos = await PoDraft.find({ orgId: res.locals.orgId, status: 'expired' }).sort({ expiredAt: -1 }).limit(EXPIRED_LIMIT)
+  const summaries = await summarizeLeftBehindBatch(res.locals.orgId, pos)
+  const out = pos.map(po => ({
     _id: String(po._id), poNumber: po.get('poNumber'), clientName: po.get('clientName'),
     poExpiryDate: po.get('poExpiryDate'), expiredAt: po.get('expiredAt'),
-    ...(await summarizeLeftBehind(res.locals.orgId, po)),
-  })))
+    ...(summaries.get(String(po._id)) ?? { producedKg: 0, strandedPackedUnits: 0, jobs: [] }),
+  }))
   res.json(out)
 })
 

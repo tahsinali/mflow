@@ -1,15 +1,13 @@
 import RawMaterial from '../models/RawMaterial'
 import PackingMaterial from '../models/PackingMaterial'
-import RawMaterialLedger from '../models/RawMaterialLedger'
-import MaterialLedger from '../models/MaterialLedger'
 import MaterialPO from '../models/MaterialPO'
 import PoDraft from '../models/PoDraft'
 import ProductionJob from '../models/ProductionJob'
 import ProductConfig from '../models/ProductConfig'
 import MaterialBom from '../models/MaterialBom'
 import PackTally from '../models/PackTally'
-import { computeOnHandByMaterial } from './rawStock'
-import { computeOnHand, consumptionStageForCategory } from './materials'
+import { consumptionStageForCategory } from './materials'
+import { onHandByMaterial, onHandByRawMaterial } from './ledgerOnHand'
 import {
   aggregateCoverage, resolveRecipe,
   type DemandLine, type MaterialSpec, type RecipeConfig, type BomLine,
@@ -26,12 +24,10 @@ export async function computeCoverage(orgId: string, now: Date): Promise<Coverag
     RawMaterial.find({ orgId, active: true }).lean(),
     PackingMaterial.find({ orgId, active: true }).lean(),
   ])
-  const [rawLedgers, matLedgers] = await Promise.all([
-    RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
-    MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+  const [rawOnHand, packOnHand] = await Promise.all([
+    onHandByRawMaterial(orgId),
+    onHandByMaterial(orgId),
   ])
-  const rawOnHand = computeOnHandByMaterial(rawLedgers.map(l => ({ rawMaterialId: String(l.rawMaterialId), delta: l.delta })))
-  const packOnHand = computeOnHand(matLedgers.map(l => ({ materialId: String(l.materialId), delta: l.delta })))
 
   const materials: MaterialSpec[] = [
     ...raws.map(r => ({

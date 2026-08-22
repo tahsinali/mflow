@@ -8,6 +8,7 @@
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
+import { onHandByFgLot } from './ledgerOnHand'
 
 export const IST_MS = 5.5 * 60 * 60 * 1000
 export const DAY_MS = 24 * 60 * 60 * 1000
@@ -88,16 +89,20 @@ function bumpProduct(map: Map<string, ProductValue>, lot: FgLotInput, units: num
 }
 const sortByNlc = (m: Map<string, ProductValue>): ProductValue[] => [...m.values()].sort((a, b) => b.nlc - a.nlc)
 
-// Pure core: given lots, ledger rows, the price master, and an evaluation instant, compute the
-// on-hand value, the per-window sealed/dispatched flows, and any SKUs missing a price.
+// Pure core: given lots, on-hand per lot, ledger rows FOR THE WINDOWS BEING REPORTED (produced/
+// dispatched only, from the oldest window start onward — on-hand is lifetime and computed separately
+// since the ledger only grows and a value report doesn't need to re-scan a lot's full history just to
+// price its current balance), the price master, and an evaluation instant — compute the on-hand value,
+// the per-window sealed/dispatched flows, and any SKUs missing a price.
 export function aggregateFgValue(args: {
   lots: FgLotInput[]
   ledger: FgLedgerInput[]
+  onHandByLot: Record<string, number>
   prices: Record<string, FgPriceMaster>
   now: Date
   custom?: { from: Date; to: Date } | null
 }): FgValueReport {
-  const { lots, ledger, prices, now, custom } = args
+  const { lots, ledger, onHandByLot: onHandInput, prices, now, custom } = args
   const lotById = new Map(lots.map(l => [l.lotId, l]))
   const priceByLot = new Map(lots.map(l => [l.lotId, resolvePrice(l, prices[l.clientSku ?? ''])]))
 
@@ -122,9 +127,8 @@ export function aggregateFgValue(args: {
   }
   const windows: WindowReport[] = windowDefs.map(w => ({ ...w, sealed: emptyFlow(), dispatched: emptyFlow(), sealedByProduct: [], dispatchedByProduct: [] }))
 
-  // ── On-hand per lot = Σ all deltas (produced − dispatched ± adjustments). ──
-  const onHandByLot = new Map<string, number>()
-  for (const r of ledger) onHandByLot.set(r.lotId, (onHandByLot.get(r.lotId) ?? 0) + r.delta)
+  // ── On-hand per lot = Σ all deltas (produced − dispatched ± adjustments), passed in already summed. ──
+  const onHandByLot = new Map(Object.entries(onHandInput))
 
   const onHand: OnHandValue = emptyFlow()
   const byProduct = new Map<string, ProductValue>()
@@ -159,7 +163,10 @@ export function aggregateFgValue(args: {
   }
   windows.forEach((w, i) => { w.sealedByProduct = sortByNlc(sealedProd[i]); w.dispatchedByProduct = sortByNlc(dispProd[i]) })
 
-  // ── Missing-price flags: any lot we'd report on (on-hand or ever produced) lacking a price. ──
+  // ── Missing-price flags: any lot we'd report on (on-hand, or produced within the ledger rows
+  // fetched — i.e. within the oldest window shown) lacking a price. A lot produced AND fully
+  // dispatched out before that window won't trip this — it has no on-hand to value and isn't in any
+  // window shown, so there's nothing here that needs its price. ──
   const producedLots = new Set(ledger.filter(r => r.reason === 'produced').map(r => r.lotId))
   const missingBySku = new Map<string, MissingPrice>()
   for (const lot of lots) {
@@ -186,9 +193,18 @@ export async function computeFgValueReport(
   opts: { now?: Date; custom?: { from: Date; to: Date } | null } = {},
 ): Promise<FgValueReport> {
   const now = opts.now ?? new Date()
-  const [lots, ledger, mappings] = await Promise.all([
+  // Widest window this report ever shows is "last 90 days" (or an older custom range) — the ledger
+  // fetch only needs rows back to there for the flow (sealed/dispatched) figures; on-hand is lifetime
+  // but computed separately via a $group aggregation, not by re-fetching the ledger's full history.
+  const oldestWindowStart = new Date(Math.min(
+    startOfIstDay(now).getTime() - 89 * DAY_MS,
+    opts.custom ? startOfIstDay(opts.custom.from).getTime() : Infinity,
+  ))
+  const [lots, onHandByLot, ledger, mappings] = await Promise.all([
     FinishedGoodsLot.find({ orgId }).select('clientSku productLabel mrp unitSellPrice').lean(),
-    FinishedGoodsLedger.find({ orgId }).select('lotId delta reason createdAt').lean(),
+    onHandByFgLot(orgId),
+    FinishedGoodsLedger.find({ orgId, reason: { $in: ['produced', 'dispatched'] }, createdAt: { $gte: oldestWindowStart } })
+      .select('lotId delta reason createdAt').lean(),
     ClientSkuMapping.find({ orgId }).select('clientSku nlc mrp sellingPrice gstRate status updatedAt').lean(),
   ])
 
@@ -216,5 +232,5 @@ export async function computeFgValueReport(
     lotId: String(r.lotId), delta: r.delta as number, reason: r.reason as string, createdAt: new Date(r.createdAt as Date),
   }))
 
-  return aggregateFgValue({ lots: lotInputs, ledger: ledgerInputs, prices, now, custom: opts.custom ?? null })
+  return aggregateFgValue({ lots: lotInputs, ledger: ledgerInputs, onHandByLot, prices, now, custom: opts.custom ?? null })
 }

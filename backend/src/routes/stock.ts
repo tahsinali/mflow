@@ -3,15 +3,13 @@ import Organization from '../models/Organization'
 import StockAdjustment from '../models/StockAdjustment'
 import StockFlag from '../models/StockFlag'
 import RawMaterial from '../models/RawMaterial'
-import RawMaterialLedger from '../models/RawMaterialLedger'
 import PackingMaterial from '../models/PackingMaterial'
-import MaterialLedger from '../models/MaterialLedger'
 import ProductConfig from '../models/ProductConfig'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { computeStock, projectShortfall } from '../services/stock'
 import { nonMilledVarietySet } from '../services/milledVarieties'
-import { computeOnHandByMaterial } from '../services/rawStock'
-import { evaluateStatus, computeOnHand } from '../services/materials'
+import { evaluateStatus } from '../services/materials'
+import { onHandByMaterial, onHandByRawMaterial } from '../services/ledgerOnHand'
 import { computeCoverage } from '../services/stockoutForecastDb'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 import { planVarietyReconcile, commitVarietyReconcile } from '../services/reconcileStock'
@@ -79,11 +77,10 @@ router.get('/alerts', requireAuth, async (_req, res) => {
       .map(v => ({ grainVariety: v, shortfallDay: projection[v].shortfallDay, onHand: projection[v].onHand }))
 
     // Purchased materials (raw grain, repack, additive) at/below their red threshold → "reorder".
-    const [mats, deltas] = await Promise.all([
+    const [mats, onHand] = await Promise.all([
       RawMaterial.find({ orgId: res.locals.orgId, active: true }).select('name category amberThreshold redThreshold unit').lean(),
-      RawMaterialLedger.find({ orgId: res.locals.orgId }).select('rawMaterialId delta').lean(),
+      onHandByRawMaterial(res.locals.orgId),
     ])
-    const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
     const materials = mats
       .map(m => {
         const oh = onHand[String(m._id)] ?? 0
@@ -115,11 +112,10 @@ router.get('/alerts-all', requireAuth, async (_req, res) => {
       .sort((a, b) => (a.shortfallDay ?? '').localeCompare(b.shortfallDay ?? ''))
 
     // Raw grain / repack / additive at/below amber (grouped by category on the page).
-    const [rawMats, rawDeltas] = await Promise.all([
+    const [rawMats, rawOnHand] = await Promise.all([
       RawMaterial.find({ orgId, active: true }).select('name category amberThreshold redThreshold unit').lean(),
-      RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+      onHandByRawMaterial(orgId),
     ])
-    const rawOnHand = computeOnHandByMaterial(rawDeltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
     const rawMaterials = rawMats
       .map(m => ({ name: m.name as string, category: (m.category as string) ?? 'other', unit: (m.unit as string) ?? 'kg',
         onHand: rawOnHand[String(m._id)] ?? 0, status: evaluateStatus(rawOnHand[String(m._id)] ?? 0, m.amberThreshold as number, m.redThreshold as number) }))
@@ -127,11 +123,10 @@ router.get('/alerts-all', requireAuth, async (_req, res) => {
       .sort((a, b) => a.onHand - b.onHand)
 
     // Packing materials at/below amber.
-    const [packMats, packDeltas] = await Promise.all([
+    const [packMats, packOnHand] = await Promise.all([
       PackingMaterial.find({ orgId, active: true }).select('name category amberThreshold redThreshold unit').lean(),
-      MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+      onHandByMaterial(orgId),
     ])
-    const packOnHand = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
     const packingMaterials = packMats
       .map(m => ({ name: m.name as string, category: (m.category as string) ?? '', unit: (m.unit as string) ?? 'units',
         onHand: packOnHand[String(m._id)] ?? 0, status: evaluateStatus(packOnHand[String(m._id)] ?? 0, m.amberThreshold as number, m.redThreshold as number) }))

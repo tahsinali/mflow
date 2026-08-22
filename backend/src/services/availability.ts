@@ -29,7 +29,6 @@ import mongoose from 'mongoose'
 import { subLotKg } from './subLotKg'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
-import MaterialLedger from '../models/MaterialLedger'
 import PackTally from '../models/PackTally'
 import RawMaterial from '../models/RawMaterial'
 import RawMaterialLedger from '../models/RawMaterialLedger'
@@ -38,10 +37,11 @@ import Task from '../models/Task'
 import ProductConfig from '../models/ProductConfig'
 import SubLot from '../models/SubLot'
 import Organization from '../models/Organization'
-import { computeOnHand, categoriesForTask, evaluateStatus, expandBomDemand } from './materials'
+import { categoriesForTask, evaluateStatus, expandBomDemand } from './materials'
 import { computeOnHandByMaterial } from './rawStock'
 import { computeStock } from './stock'
 import { resolveRawMaterialId, rawMaterialIdByVariety } from './rawIdentity'
+import { onHandByMaterial, onHandByRawMaterial } from './ledgerOnHand'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 
@@ -123,13 +123,12 @@ export async function evaluateTask(orgId: string, job: GatedJob, taskType: strin
   const inputs: { kind: 'packing' | 'flour'; refId: string; name: string; perUnit: number; onHand: number }[] = []
 
   if (sku && categories.length) {
-    const [bom, packMats, packDeltas] = await Promise.all([
+    const [bom, packMats, onHandByMat] = await Promise.all([
       MaterialBom.findOne({ orgId, productSku: sku }).lean(),
       PackingMaterial.find({ orgId }).select('name category').lean(),
-      MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+      onHandByMaterial(orgId),
     ])
     const matMeta = new Map(packMats.map(m => [String(m._id), { name: m.name as string, category: m.category as string }]))
-    const onHandByMat = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
     const lines = (bom?.lines as Array<{ materialId: unknown; qty: number }> | undefined) ?? []
     for (const line of lines) {
       const id = String(line.materialId)
@@ -221,12 +220,11 @@ export async function scanInventory(orgId: string): Promise<ItemStatus[]> {
   const out: ItemStatus[] = []
 
   // ── Packing materials ──
-  const [packMats, packDeltas, boms] = await Promise.all([
+  const [packMats, packOnHand, boms] = await Promise.all([
     PackingMaterial.find({ orgId, active: true }).select('name amberThreshold redThreshold').lean(),
-    MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+    onHandByMaterial(orgId),
     MaterialBom.find({ orgId }).select('productSku lines').lean(),
   ])
-  const packOnHand = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
   const packDemand = expandBomDemand(
     boms.map(b => ({ sku: b.productSku as string, lines: (b.lines as Array<{ materialId: unknown; qty: number; isDefault: boolean }>).map(l => ({ materialId: String(l.materialId), qty: l.qty, isDefault: l.isDefault })) })),
     upcoming.filter(j => j.clientSku).map(j => ({ sku: String(j.clientSku), units: Number(j.targetUnits) || 0 })),
@@ -241,11 +239,10 @@ export async function scanInventory(orgId: string): Promise<ItemStatus[]> {
   }
 
   // ── Raw materials (grain), reorder thresholds + grain demand by varietyKey ──
-  const [rawMats, rawDeltas] = await Promise.all([
+  const [rawMats, rawOnHand] = await Promise.all([
     RawMaterial.find({ orgId, active: true }).select('name varietyKey amberThreshold redThreshold').lean(),
-    RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+    onHandByRawMaterial(orgId),
   ])
-  const rawOnHand = computeOnHandByMaterial(rawDeltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta as number })))
   // Grain (kg) demanded per variety = Σ requiredGrainKg(job flour target, yield) over upcoming jobs.
   const cfgs = await ProductConfig.find({ orgId }).select('productKey yieldPct minStockKg milledRecipe blendRecipe').lean()
   const yieldByVariety = new Map(cfgs.map(c => [String(c.productKey), (c.yieldPct as number) ?? 0.92]))

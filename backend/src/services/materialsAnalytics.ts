@@ -9,6 +9,7 @@ import GrainLot from '../models/GrainLot'
 import ProductionJob from '../models/ProductionJob'
 import SystemFlag from '../models/SystemFlag'
 import { rawMaterialIdByVariety } from './rawIdentity'
+import { onHandByMaterial, onHandByRawMaterial } from './ledgerOnHand'
 
 // Materials Waste analytics: purchase-vs-consumption over a window, flagging three kinds of waste —
 // OVERBUY (bought far past the run-rate), OVER-CONSUME (used more than output implies), and STALE
@@ -194,26 +195,24 @@ export interface MaterialsWasteReport {
   scanned: number    // total materials examined (flagged or not)
 }
 
-// Sum signed deltas by a string key; also split window +in / −use / −scrap.
-interface LedgerRowLite { key: string; delta: number; reason: string; createdAt: Date }
+// Split window +in / −use / −scrap for already window-bounded rows (the caller queries
+// `createdAt >= fromT` at the DB level — on-hand, being lifetime, is a separate aggregation via
+// services/ledgerOnHand.ts, not folded in here).
+interface LedgerRowLite { key: string; delta: number; reason: string }
 const RECEIPT_REASONS = new Set(['receipt', 'stock_in'])
 const SCRAP_REASONS = new Set(['misprint', 'write_off'])
 
-function foldLedger(rows: LedgerRowLite[], fromT: number) {
-  const onHand = new Map<string, number>()
+function foldWindowed(rows: LedgerRowLite[]) {
   const purchasedW = new Map<string, number>()
   const consumedW = new Map<string, number>()
   const scrapW = new Map<string, number>()
   const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v)
   for (const r of rows) {
-    add(onHand, r.key, r.delta)
-    const t = r.createdAt instanceof Date ? r.createdAt.getTime() : new Date(r.createdAt).getTime()
-    if (t < fromT) continue
     if (r.delta > 0 && RECEIPT_REASONS.has(r.reason)) add(purchasedW, r.key, r.delta)
     else if (r.delta < 0 && SCRAP_REASONS.has(r.reason)) add(scrapW, r.key, -r.delta)
     else if (r.delta < 0) add(consumedW, r.key, -r.delta)   // consumption (and, for consumables, adjustment-out)
   }
-  return { onHand, purchasedW, consumedW, scrapW }
+  return { purchasedW, consumedW, scrapW }
 }
 
 // DB: assemble the full report for one org. `moneyVisible` comes from the route (hasMoneyAccess).
@@ -255,20 +254,20 @@ export async function computeMaterialsWaste(
   const aggs: MaterialAgg[] = []
 
   if (wantPacking) {
-    const [mats, ledger] = await Promise.all([
+    const [mats, onHand, windowedLedger] = await Promise.all([
       PackingMaterial.find({ orgId, active: true }).select('name unit unitCost category').lean(),
-      MaterialLedger.find({ orgId }).select('materialId delta reason createdAt').lean(),
+      onHandByMaterial(orgId),
+      MaterialLedger.find({ orgId, createdAt: { $gte: new Date(fromT) } }).select('materialId delta reason').lean(),
     ])
-    const folded = foldLedger(
-      (ledger as any[]).map(r => ({ key: String(r.materialId), delta: Number(r.delta) || 0, reason: String(r.reason), createdAt: r.createdAt })),
-      fromT,
+    const folded = foldWindowed(
+      (windowedLedger as any[]).map(r => ({ key: String(r.materialId), delta: Number(r.delta) || 0, reason: String(r.reason) })),
     )
     for (const m of mats as any[]) {
       const id = String(m._id)
       aggs.push({
         materialId: id, name: String(m.name), category: 'packing', unit: String(m.unit || 'pieces'),
         unitCost: m.unitCost != null ? Number(m.unitCost) : null,
-        onHand: folded.onHand.get(id) ?? 0, purchasedW: folded.purchasedW.get(id) ?? 0,
+        onHand: onHand[id] ?? 0, purchasedW: folded.purchasedW.get(id) ?? 0,
         consumedW: folded.consumedW.get(id) ?? 0, scrapW: folded.scrapW.get(id) ?? 0,
         onOrder: onOrderByMat.get(id) ?? 0, usageTracked: true,
         grainDiscrepancies: 0, oldestLotAgeDays: null,
@@ -279,16 +278,16 @@ export async function computeMaterialsWaste(
   if (wantGrain) {
     const rawFilter: Record<string, unknown> = { orgId, active: true,
       category: category === 'all' ? { $in: ['grain', 'additive'] } : category }
-    const [mats, ledger, openLots, discFlags] = await Promise.all([
+    const [mats, onHand, windowedLedger, openLots, discFlags] = await Promise.all([
       RawMaterial.find(rawFilter).select('name unit unitCost category varietyKey').lean(),
-      RawMaterialLedger.find({ orgId }).select('rawMaterialId delta reason createdAt').lean(),
+      onHandByRawMaterial(orgId),
+      RawMaterialLedger.find({ orgId, createdAt: { $gte: new Date(fromT) } }).select('rawMaterialId delta reason').lean(),
       GrainLot.find({ orgId, status: 'open' }).select('rawMaterialId receivedAt').lean(),
       SystemFlag.find({ orgId, type: 'stock_discrepancy', source: 'consumption', createdAt: { $gte: new Date(fromT) } })
         .select('payload').lean(),
     ])
-    const folded = foldLedger(
-      (ledger as any[]).map(r => ({ key: String(r.rawMaterialId), delta: Number(r.delta) || 0, reason: String(r.reason), createdAt: r.createdAt })),
-      fromT,
+    const folded = foldWindowed(
+      (windowedLedger as any[]).map(r => ({ key: String(r.rawMaterialId), delta: Number(r.delta) || 0, reason: String(r.reason) })),
     )
     // Oldest still-open lot per raw material → age in days.
     const oldestLot = new Map<string, number>()
@@ -319,7 +318,7 @@ export async function computeMaterialsWaste(
       aggs.push({
         materialId: id, name: String(m.name), category: (m.category === 'additive' ? 'additive' : 'grain'),
         unit: String(m.unit || 'kg'), unitCost: m.unitCost != null ? Number(m.unitCost) : null,
-        onHand: folded.onHand.get(id) ?? 0, purchasedW: folded.purchasedW.get(id) ?? 0,
+        onHand: onHand[id] ?? 0, purchasedW: folded.purchasedW.get(id) ?? 0,
         consumedW: folded.consumedW.get(id) ?? 0, scrapW: folded.scrapW.get(id) ?? 0,
         onOrder: onOrderByMat.get(id) ?? 0, usageTracked: true,
         grainDiscrepancies: discByRawId.get(id) ?? 0,
@@ -331,13 +330,12 @@ export async function computeMaterialsWaste(
   // Consumables — purchases view. No waste flags: just purchased + on-order + spend, one row per
   // consumable that saw any purchase or has anything on order in the window.
   if (wantConsumable) {
-    const [mats, ledger] = await Promise.all([
+    const [mats, windowedLedger] = await Promise.all([
       Consumable.find({ orgId, active: true }).select('name unit unitCost').lean(),
-      ConsumableLedger.find({ orgId }).select('consumableId delta reason createdAt').lean(),
+      ConsumableLedger.find({ orgId, createdAt: { $gte: new Date(fromT) } }).select('consumableId delta reason').lean(),
     ])
-    const folded = foldLedger(
-      (ledger as any[]).map(r => ({ key: String(r.consumableId), delta: Number(r.delta) || 0, reason: String(r.reason), createdAt: r.createdAt })),
-      fromT,
+    const folded = foldWindowed(
+      (windowedLedger as any[]).map(r => ({ key: String(r.consumableId), delta: Number(r.delta) || 0, reason: String(r.reason) })),
     )
     const purchaseRows: MaterialWasteRow[] = []
     let onOrderQtyAll = 0, onOrderValueAll = 0

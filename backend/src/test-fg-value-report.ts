@@ -33,7 +33,12 @@ const ledger: FgLedgerInput[] = [
   { lotId: 'L1', delta: 20, reason: 'produced', createdAt: new Date(NOW.getTime() - 95 * DAY) }, // outside last90
 ]
 
-const report = aggregateFgValue({ lots, ledger, prices, now: NOW })
+// Lifetime on-hand (L1: 100-30+20=90, L2: 50) — now computed separately from the windowed ledger rows
+// (the DB wrapper sums it via a $group aggregation over the ledger's full history; here we pass it
+// straight in, since the 95-day-old L1 row above is deliberately outside the windowed ledger array).
+const onHandByLot = { L1: 90, L2: 50 }
+
+const report = aggregateFgValue({ lots, ledger, onHandByLot, prices, now: NOW })
 const win = (k: string) => report.windows.find(w => w.key === k)!
 
 describe('on-hand value at three price points', () => {
@@ -94,7 +99,7 @@ describe('period flows by IST window', () => {
 
 describe('custom range + missing-price flags', () => {
   it('a custom range is inclusive of its end day', () => {
-    const r = aggregateFgValue({ lots, ledger, prices, now: NOW, custom: { from: new Date('2026-06-23T00:00:00Z'), to: new Date('2026-06-24T00:00:00Z') } })
+    const r = aggregateFgValue({ lots, ledger, onHandByLot, prices, now: NOW, custom: { from: new Date('2026-06-23T00:00:00Z'), to: new Date('2026-06-24T00:00:00Z') } })
     // 23rd + 24th (IST) → both produced rows for L1 today and L2 yesterday
     expect(r.windows.find(w => w.key === 'custom')!.sealed.units).toBe(150)
   })
@@ -102,7 +107,7 @@ describe('custom range + missing-price flags', () => {
     expect(report.missingPrices).toEqual([{ clientSku: 'B', productLabel: 'Ragi 1kg', missing: ['nlc'] }])
   })
   it('uses a per-SKU GST rate when set (12% on A) instead of the 5% default', () => {
-    const r = aggregateFgValue({ lots, ledger, prices: { A: { ...prices.A, gstRate: 12 } }, now: NOW })
+    const r = aggregateFgValue({ lots, ledger, onHandByLot, prices: { A: { ...prices.A, gstRate: 12 } }, now: NOW })
     expect(r.windows.find(w => w.key === 'today')!.sealed.gstSelling).toBeCloseTo(6200 * 0.12) // 744
   })
 })

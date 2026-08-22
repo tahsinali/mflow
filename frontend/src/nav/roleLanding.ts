@@ -3,11 +3,12 @@ import type { Role } from '../auth/AuthContext'
 // Best existing landing page per role for the empty-role-landing redirects.
 // Sensible defaults, trivially changed later. See M1 spec.
 export const ROLE_LANDING: Record<Role, string> = {
-  // Managers + supervisor open on the Daily Review standup. Supervisor can't
-  // actually access it (see DAILY_REVIEW_ROLES) — landingFor bounces them to the
-  // My Tasks fallback, so the rule is "Daily Review if accessible, else My Tasks".
-  plant_manager: '/daily-review',
-  ops_manager: '/daily-review',
+  // Managers open on the Demand dashboard — order fill-rate is the first thing
+  // they need each day, not the retrospective Daily Review standup.
+  plant_manager: '/demand',
+  ops_manager: '/demand',
+  // Supervisor can't access Daily Review (see DAILY_REVIEW_ROLES) — landingFor
+  // bounces them to the My Tasks fallback regardless of what's configured here.
   supervisor: '/daily-review',
   // The books role lives in the money surface — land them on the cash-flow overview.
   accountant: '/accounts',

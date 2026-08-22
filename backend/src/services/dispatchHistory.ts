@@ -31,7 +31,13 @@ const key = (po: string, gstin: string) => `${po}|||${gstin}`
 // The date filter/sort key off ACTUAL dispatch date (when goods actually shipped), NOT the PO's target
 // date — a future-dated PO shipped in partial loads should appear under the day it was dispatched. Each
 // row carries its latest dispatch date (within the window); target date stays as a separate column.
-export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date): Promise<DispatchHistoryRow[]> {
+export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date, opts?: {
+  // A never-dispatched PO has no dispatch date to window against, so it's dropped by the window by
+  // default (right for /dispatch-history — "what shipped in this period"). GRN Reconciliation instead
+  // wants "what's due/expected in this period" to include not-yet-shipped POs, so it falls back to the
+  // PO's target date for those rows — matching what this page's client-side filter used to do.
+  includeUndispatchedInWindow?: boolean
+}): Promise<DispatchHistoryRow[]> {
   // NOT .lean() on drafts: memberPosFromDraft (services/poCloseout.ts) calls draft.get(...), which
   // requires a hydrated Mongoose document — matches how every other caller of that helper invokes it.
   const [drafts, closeouts] = await Promise.all([
@@ -109,8 +115,12 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   const out: DispatchHistoryRow[] = []
   for (const r of rows) {
     const dates = r.challanIds.map(id => dispAtById.get(id)).filter((t): t is number => t != null)
-    const inWindow = dates.some(t => (fromMs == null || t >= fromMs) && (toMs == null || t <= toMs))
-    if (windowed && !inWindow) continue                                   // nothing shipped in this range
+    let inWindow = dates.some(t => (fromMs == null || t >= fromMs) && (toMs == null || t <= toMs))
+    if (!inWindow && dates.length === 0 && opts?.includeUndispatchedInWindow) {
+      const targetMs = Date.parse(r.dispatchTargetDate)
+      if (!isNaN(targetMs)) inWindow = (fromMs == null || targetMs >= fromMs) && (toMs == null || targetMs <= toMs)
+    }
+    if (windowed && !inWindow) continue                                   // nothing shipped/due in this range
     // Shown date = latest dispatch at or before the window end (so a "yesterday" filter reads yesterday,
     // even if the PO also shipped again today); fall back to the overall latest.
     const capped = dates.filter(t => toMs == null || t <= toMs)

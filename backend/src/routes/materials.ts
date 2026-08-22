@@ -8,7 +8,8 @@ import ProductionJob from '../models/ProductionJob'
 import Organization from '../models/Organization'
 import MaterialPO from '../models/MaterialPO'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { computeOnHand, evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, reuseCreditDeltas } from '../services/materials'
+import { evaluateStatus, flagsForOnHand, expandBomDemand, suggestOrderQty, groupLowByVendor, applyReceipt, reuseCreditDeltas } from '../services/materials'
+import { onHandByMaterial } from '../services/ledgerOnHand'
 import { walkProjection } from '../services/stock'
 import { streamPoPdf } from '../services/poPdf'
 import { computePoTotals } from '../services/poTotals'
@@ -31,11 +32,10 @@ router.get('/', requireAuth, async (_req, res) => {
   if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
-    const [materials, deltas] = await Promise.all([
+    const [materials, onHand] = await Promise.all([
       PackingMaterial.find({ orgId, active: true }).lean(),
-      MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+      onHandByMaterial(orgId),
     ])
-    const onHand = computeOnHand(deltas.map(d => ({ materialId: String(d.materialId), delta: d.delta })))
     const items = materials.map(m => {
       const oh = onHand[String(m._id)] ?? 0
       return { ...m, onHand: oh, status: evaluateStatus(oh, m.amberThreshold, m.redThreshold) }
@@ -374,12 +374,11 @@ router.get('/alerts', requireAuth, async (_req, res) => {
     const orgId = res.locals.orgId
     const org = await Organization.findOne({ slug: orgId })
     const horizonDays = (org?.get('settings')?.stockHorizonDays as number) ?? 3
-    const [materials, deltas, boms] = await Promise.all([
+    const [materials, onHand, boms] = await Promise.all([
       PackingMaterial.find({ orgId, active: true }).lean(),
-      MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+      onHandByMaterial(orgId),
       MaterialBom.find({ orgId }).lean(),
     ])
-    const onHand = computeOnHand(deltas.map(d => ({ materialId: String(d.materialId), delta: d.delta })))
     const reactive = flagsForOnHand(materials.map(m => ({
       id: String(m._id), onHand: onHand[String(m._id)] ?? 0,
       amber: m.amberThreshold, red: m.redThreshold,
@@ -421,11 +420,10 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
-    const [materials, deltas] = await Promise.all([
+    const [materials, onHand] = await Promise.all([
       PackingMaterial.find({ orgId, active: true, preferredVendorId: { $ne: null } }).lean(),
-      MaterialLedger.find({ orgId }).select('materialId delta').lean(),
+      onHandByMaterial(orgId),
     ])
-    const onHand = computeOnHand(deltas.map(d => ({ materialId: String(d.materialId), delta: d.delta })))
     const low = materials.map(m => ({
       materialId: String(m._id), vendorId: String(m.preferredVendorId),
       qty: suggestOrderQty(m.parLevel, onHand[String(m._id)] ?? 0, m.orderMultiple),

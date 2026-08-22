@@ -277,11 +277,21 @@ router.get('/grn-list', requireAuth, async (req, res) => {
 // history) so dispatched/received/variance never drift; the GrnReceipt only supplies status + id (for the
 // parse drill-down) + doc count. Returned unpaginated — the client filters/sorts/paginates for instant
 // response (a few hundred POs). Managers + operators. Scoped to the caller's org.
-router.get('/grn-overview', requireAuth, async (_req, res) => {
+router.get('/grn-overview', requireAuth, async (req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
+  // from/to are epoch-ms bounds from the frontend's window preset (month/30d/90d/FY/custom); absent for
+  // 'All'. Passed straight through to buildDispatchHistory so the page only ever fetches the window shown.
+  const parseMs = (v: unknown): Date | undefined => {
+    if (typeof v !== 'string' || !v) return undefined
+    const ms = Number(v)
+    const d = Number.isFinite(ms) && ms > 0 ? new Date(ms) : undefined
+    return d && !isNaN(d.getTime()) ? d : undefined
+  }
+  const from = parseMs(req.query.from)
+  const to = parseMs(req.query.to)
   const [history, receipts] = await Promise.all([
-    buildDispatchHistory(orgId),
+    buildDispatchHistory(orgId, from, to, { includeUndispatchedInWindow: true }),
     GrnReceipt.find({ orgId }).select('poNumber clientGstin status grns').lean(),
   ])
   const key = (po: string, gstin: string) => `${po}|||${gstin}`

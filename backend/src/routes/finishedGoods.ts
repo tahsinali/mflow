@@ -2,8 +2,9 @@ import { Router } from 'express'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
 import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import { requireAuth, hasRole } from '../middleware/auth'
-import { computeOnHandByLot, recordWhiteLabelReceipt } from '../services/finishedGoods'
+import { recordWhiteLabelReceipt } from '../services/finishedGoods'
 import { computeFgValueReport } from '../services/fgValueReport'
+import { onHandByFgLot } from '../services/ledgerOnHand'
 import { ADJUST_REASON_SET } from '../config/adjustReasons'
 
 const router = Router()
@@ -25,11 +26,10 @@ router.get('/', requireAuth, async (req, res) => {
   if (!READ_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
-    const [lots, deltas] = await Promise.all([
+    const [lots, onHand] = await Promise.all([
       FinishedGoodsLot.find({ orgId }).sort({ createdAt: -1 }).lean(),
-      FinishedGoodsLedger.find({ orgId }).select('lotId delta').lean(),
+      onHandByFgLot(orgId),
     ])
-    const onHand = computeOnHandByLot(deltas.map(d => ({ lotId: String(d.lotId), delta: d.delta })))
     let items = lots.map(l => {
       const oh = onHand[String(l._id)] ?? 0
       return {

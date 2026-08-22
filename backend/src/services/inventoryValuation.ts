@@ -3,17 +3,12 @@
 // recorded one to the PO they came in on, then to the RawMaterial master price; packing at STANDARD
 // catalog cost
 // (on-hand × PackingMaterial.unitCost). Produced categories (intermediate/finished) are out of v1.
-import RawMaterialLedger from '../models/RawMaterialLedger'
 import GrainLot from '../models/GrainLot'
 import RawMaterial from '../models/RawMaterial'
-import MaterialLedger from '../models/MaterialLedger'
 import PackingMaterial from '../models/PackingMaterial'
 import FinishedGoodsLot from '../models/FinishedGoodsLot'
-import FinishedGoodsLedger from '../models/FinishedGoodsLedger'
 import MaterialPO from '../models/MaterialPO'
-import { computeRemainingByLot } from './rawStock'
-import { computeOnHand } from './materials'
-import { computeOnHandByLot } from './finishedGoods'
+import { onHandByRawLot, onHandByMaterial, onHandByFgLot } from './ledgerOnHand'
 import { startOfIstDay } from './fgValueReport'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -52,7 +47,6 @@ export interface Valuation {
 export async function computeInventoryValuation(orgId: string, asOf?: Date): Promise<Valuation> {
   const missingCost: MissingCost[] = []
   const cutoff = asOf ? istEndOfDay(asOf) : undefined
-  const ledgerFilter = cutoff ? { createdAt: { $lt: cutoff } } : {}
 
   // ── Raw materials, in cost-precedence order:
   //     1. the lot's own recorded purchase cost
@@ -63,12 +57,11 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
   // Only open lots have ledger rows, so quarantined stock is naturally excluded. Tiers 2 and 3 are
   // read LIVE rather than frozen onto the lot, so editing either re-values the stock — including in
   // past as-of reports. Deliberate: it keeps corrections a data edit, not a migration.
-  const [rawDeltas, lots, rawMaterials] = await Promise.all([
-    RawMaterialLedger.find({ orgId, ...ledgerFilter }).select('lotId delta').lean(),
+  const [remainingByLot, lots, rawMaterials] = await Promise.all([
+    onHandByRawLot(orgId, cutoff),
     GrainLot.find({ orgId }).select('lotId rawMaterialId unitCost poId').lean(),
     RawMaterial.find({ orgId }).select('name category unitCost').lean(),
   ])
-  const remainingByLot = computeRemainingByLot(rawDeltas.map(d => ({ lotId: d.lotId as string, delta: d.delta as number })))
   const rmName = new Map(rawMaterials.map(m => [String(m._id), m.name as string]))
   const rmCategory = new Map(rawMaterials.map(m => [String(m._id), (m as any).category as string]))
   const rmCost = new Map(rawMaterials.map(m => [String(m._id), Number((m as any).unitCost)]))
@@ -139,11 +132,10 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
   const { items: intItems, total: intTotal } = buildLotItems(intAcc, 'intermediate')
 
   // ── Packing materials: standard cost (no lots). ──
-  const [packDeltas, packMaterials] = await Promise.all([
-    MaterialLedger.find({ orgId, ...ledgerFilter }).select('materialId delta').lean(),
+  const [onHandByMat, packMaterials] = await Promise.all([
+    onHandByMaterial(orgId, cutoff),
     PackingMaterial.find({ orgId, active: true }).select('name unitCost').lean(),
   ])
-  const onHandByMat = computeOnHand(packDeltas.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
   const packItems: ValuationItem[] = []
   let packTotal = 0
   for (const m of packMaterials) {
@@ -163,11 +155,10 @@ export async function computeInventoryValuation(orgId: string, asOf?: Date): Pro
 
   // ── Finished goods: on-hand units per SKU at unit SELL price (FG cost isn't tracked; sell price
   // is the realizable value). On-hand(lot) = Σ ledger delta; aggregate lots by clientSku. ──
-  const [fgLots, fgDeltas] = await Promise.all([
+  const [fgLots, fgOnHand] = await Promise.all([
     FinishedGoodsLot.find({ orgId }).select('clientSku productLabel unitSellPrice').lean(),
-    FinishedGoodsLedger.find({ orgId, ...ledgerFilter }).select('lotId delta').lean(),
+    onHandByFgLot(orgId, cutoff),
   ])
-  const fgOnHand = computeOnHandByLot(fgDeltas.map(d => ({ lotId: String(d.lotId), delta: d.delta as number })))
   const fgAcc = new Map<string, { name: string; onHand: number; value: number; missingOnHand: number }>()
   for (const lot of fgLots) {
     const onHand = fgOnHand[String(lot._id)] ?? 0

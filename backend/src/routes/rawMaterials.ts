@@ -10,7 +10,7 @@ import GrainLot from '../models/GrainLot'
 import RawMaterialLedger from '../models/RawMaterialLedger'
 import ProductConfig from '../models/ProductConfig'
 import { evaluateStatus, suggestOrderQty, groupLowByVendor } from '../services/materials'
-import { computeOnHandByMaterial, computeRemainingByLot } from '../services/rawStock'
+import { onHandByRawMaterial, onHandByRawLot } from '../services/ledgerOnHand'
 import { recordInwarding, closeLot, disposeQuarantine } from '../services/rawInwarding'
 import { parseExpiryDate as parseExpiry } from '../services/expiry'
 import { varietyCode, assignLotId } from '../services/shortId'
@@ -53,11 +53,10 @@ router.get('/', requireAuth, async (req, res) => {
     const exclude = String(req.query.exclude || '')
     if (onlyCat) matFilter.category = onlyCat
     else if (exclude) matFilter.category = { $ne: exclude }
-    const [materials, deltas] = await Promise.all([
+    const [materials, onHand] = await Promise.all([
       RawMaterial.find(matFilter).sort({ name: 1 }).lean(),
-      RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+      onHandByRawMaterial(orgId),
     ])
-    const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
     const items = materials.map((m: any) => {
       const oh = onHand[String(m._id)] ?? 0
       const base = { ...m, onHand: oh, status: evaluateStatus(oh, m.amberThreshold, m.redThreshold) }
@@ -208,11 +207,10 @@ router.post('/po/draft', requireAuth, async (_req, res) => {
   if (!PO_RAISE_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   try {
     const orgId = res.locals.orgId
-    const [materials, deltas] = await Promise.all([
+    const [materials, onHand] = await Promise.all([
       RawMaterial.find({ orgId, active: true, category: 'grain', preferredVendorId: { $ne: null } }).lean(),
-      RawMaterialLedger.find({ orgId }).select('rawMaterialId delta').lean(),
+      onHandByRawMaterial(orgId),
     ])
-    const onHand = computeOnHandByMaterial(deltas.map(d => ({ rawMaterialId: String(d.rawMaterialId), delta: d.delta })))
     const low = materials.map(m => ({
       materialId: String(m._id), vendorId: String(m.preferredVendorId),
       qty: suggestOrderQty(m.parLevel ?? 0, onHand[String(m._id)] ?? 0, m.orderMultiple ?? 1),
@@ -537,14 +535,13 @@ router.get('/lots', requireAuth, async (req, res) => {
     else if (statuses.length > 1) q.status = { $in: statuses }
     const onlyCat = String(req.query.category || '')
     const exclude = String(req.query.exclude || '')
-    const [lots, deltas, materials, org] = await Promise.all([
+    const [lots, remaining, materials, org] = await Promise.all([
       GrainLot.find(q).sort({ createdAt: -1 }).populate('vendorId', 'name').lean(),
-      RawMaterialLedger.find({ orgId }).select('lotId delta').lean(),
+      onHandByRawLot(orgId),
       RawMaterial.find({ orgId }).select('name varietyKey category').lean(),
       Organization.findOne({ slug: orgId }).select('settings.expiryWarnDays').lean(),
     ])
     const expiryWarnDays = (org as any)?.settings?.expiryWarnDays ?? 14
-    const remaining = computeRemainingByLot(deltas.map(d => ({ lotId: d.lotId, delta: d.delta })))
     const nameById = new Map(materials.map(m => [String(m._id), m.name as string]))
     const varietyById = new Map(materials.map(m => [String(m._id), (m as any).varietyKey as string]))
     const catById = new Map(materials.map(m => [String(m._id), (m as any).category as string]))

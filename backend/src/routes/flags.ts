@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import SystemFlag from '../models/SystemFlag'
 import { requireAuth } from '../middleware/auth'
-import { flagVisibleToRole, emitFlag } from '../services/flags'
+import { flagVisibleToRole, emitFlag, MANAGER_ROLES } from '../services/flags'
 import { computeCoverageFlags } from '../services/coverageFlags'
 
 const router = Router()
@@ -50,19 +50,36 @@ const SEV_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2 }
 router.get('/', requireAuth, async (_req, res) => {
   try {
     const roles = res.locals.roles as string[]
-    const flags = await SystemFlag.find({ orgId: res.locals.orgId, status: 'open' })
-    // Persisted flags → plain wire objects, so live-derived coverage flags can sit in the same list.
-    const persisted = flags
-      .filter(f => roles.some(r => flagVisibleToRole((f.get('audience') as string[]) ?? [], r)))
-      .map(f => ({
-        _id: String(f.get('_id')), type: f.get('type'), severity: f.get('severity'), audience: f.get('audience') ?? [],
-        message: f.get('message'), source: f.get('source'), payload: f.get('payload') ?? {},
-        status: f.get('status'), createdAt: f.get('createdAt'),
-      }))
-    // Live coverage shortfalls (auto-clearing, read-only). Never let them break the board if they throw.
+    const orgId = res.locals.orgId
+    // Managers see every flag regardless of audience (flagVisibleToRole's rule); everyone else only
+    // audience-matched ones — pushed into the query so it's not fetching (and JS-filtering) every open
+    // flag in the org just to keep the top FLAGS_LIMIT.
+    const isManager = roles.some(r => MANAGER_ROLES.includes(r))
+    const audienceMatch = isManager ? {} : { audience: { $in: [...roles, 'common'] } }
+    const match: Record<string, unknown> = { orgId, status: 'open', ...audienceMatch }
+    const [persistedTop, persistedTotal] = await Promise.all([
+      SystemFlag.aggregate([
+        { $match: match },
+        { $addFields: { _sevRank: { $switch: { branches: [
+          { case: { $eq: ['$severity', 'critical'] }, then: 0 },
+          { case: { $eq: ['$severity', 'warning'] }, then: 1 },
+        ], default: 2 } } } },
+        { $sort: { _sevRank: 1, createdAt: -1 } },
+        { $limit: FLAGS_LIMIT },
+        { $project: { type: 1, severity: 1, audience: 1, message: 1, source: 1, payload: 1, status: 1, createdAt: 1 } },
+      ]),
+      SystemFlag.countDocuments(match),
+    ])
+    const persisted = persistedTop.map((f: any) => ({
+      _id: String(f._id), type: f.type, severity: f.severity, audience: f.audience ?? [],
+      message: f.message, source: f.source, payload: f.payload ?? {},
+      status: f.status, createdAt: f.createdAt,
+    }))
+    // Live coverage shortfalls (auto-clearing, read-only) — bounded by open-PO count, not the ledger, so
+    // fetching+filtering it in full is cheap. Never let it break the board if it throws.
     let derived: Awaited<ReturnType<typeof computeCoverageFlags>> = []
     try {
-      const all = await computeCoverageFlags(res.locals.orgId, new Date())
+      const all = await computeCoverageFlags(orgId, new Date())
       derived = all.filter(f => roles.some(r => flagVisibleToRole(f.audience, r)))
     } catch (e) {
       console.error('[flags coverage]', e)
@@ -73,7 +90,7 @@ router.get('/', requireAuth, async (_req, res) => {
       if (sev !== 0) return sev
       return new Date(b.createdAt as string).getTime() - new Date(a.createdAt as string).getTime()
     })
-    res.json({ flags: visible.slice(0, FLAGS_LIMIT), total: visible.length, limit: FLAGS_LIMIT })
+    res.json({ flags: visible.slice(0, FLAGS_LIMIT), total: persistedTotal + derived.length, limit: FLAGS_LIMIT })
   } catch (err) {
     console.error('[flags get]', err)
     res.status(400).json({ error: 'flags_failed' })

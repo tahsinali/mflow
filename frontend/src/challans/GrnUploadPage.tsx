@@ -113,13 +113,27 @@ export default function GrnUploadPage() {
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
   const [recording, setRecording] = useState<string | null>(null)   // "po|gstin" of the row being recognised
 
+  // Effective [from, to] window (ms) from the preset or the custom range — sent to the server so it only
+  // pulls the dispatch history for the window actually shown, instead of the org's full lifetime history.
+  const range = useMemo(() => {
+    if (win === 'custom') return {
+      from: customFrom ? new Date(customFrom + 'T00:00:00').getTime() : null,
+      to: customTo ? new Date(customTo + 'T23:59:59.999').getTime() : null,
+    }
+    return windowRange(win, now)
+  }, [win, customFrom, customTo, now])
+
   const loadOverview = useCallback(async () => {
     setListErr('')
     try {
-      const r = await apiGet<{ rows: OverviewRow[]; counts: Counts }>('/challans/grn-overview')
+      const params = new URLSearchParams()
+      if (range.from != null) params.set('from', String(range.from))
+      if (range.to != null) params.set('to', String(range.to))
+      const qs = params.toString()
+      const r = await apiGet<{ rows: OverviewRow[]; counts: Counts }>(`/challans/grn-overview${qs ? `?${qs}` : ''}`)
       setOverview(r.rows)
     } catch (e) { setListErr(String((e as Error).message ?? e)) } finally { setLoaded(true) }
-  }, [])
+  }, [range.from, range.to])
   useEffect(() => { loadOverview() }, [loadOverview])
 
   async function toggleDetail(row: OverviewRow) {
@@ -248,36 +262,16 @@ export default function GrnUploadPage() {
   }, [overview])
   usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
 
-  // Effective [from, to] window (ms) from the preset or the custom range.
-  const range = useMemo(() => {
-    if (win === 'custom') return {
-      from: customFrom ? new Date(customFrom + 'T00:00:00').getTime() : null,
-      to: customTo ? new Date(customTo + 'T23:59:59.999').getTime() : null,
-    }
-    return windowRange(win, now)
-  }, [win, customFrom, customTo, now])
-
-  // `scoped` = time + client + search filters (NOT the status chip) — drives the chip counts + funnel so
-  // both reflect the current window. Time anchor = the dispatch date, falling back to the PO's target/order
-  // date for a PO not yet dispatched — so EVERY row lands in a period (a recent order shows in This FY / 90d,
-  // and 'All' equals a window that spans all activity, instead of leaking the never-dispatched rows).
+  // `scoped` = client + search filters (NOT the status chip) — drives the chip counts + funnel. Time
+  // windowing already happened server-side (loadOverview sends `range` to /grn-overview), so `overview`
+  // only ever holds rows for the currently-selected window.
   const scoped = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const { from, to } = range
-    const inWin = (r: OverviewRow) => {
-      if (win === 'all') return true
-      const t = Date.parse(r.dispatchedAt ?? r.dispatchTargetDate)
-      if (isNaN(t)) return false
-      if (from != null && t < from) return false
-      if (to != null && t > to) return false
-      return true
-    }
     return overview
-      .filter(inWin)
       .filter(r => !closedOnly || r.poStatus === 'closed')
       .filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
       .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle))
-  }, [overview, range, win, closedOnly, clientFilter, q])
+  }, [overview, closedOnly, clientFilter, q])
 
   const chipCounts = useMemo(() => ({
     all: scoped.length,
