@@ -32,6 +32,20 @@ describe('POST /api/challans/finalize', () => {
     expect(await PoCloseout.findOne({ orgId: org, poNumber: 'PO-A' })).not.toBeNull()
   })
 
+  it('captures ewayBillNo alongside externalInvoiceNo', async () => {
+    const org = await makeOrg()
+    const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',
+      poNumber: 'PO-EWB', clientGstin: 'G1', clientSku: 'S1', status: 'completed', packedUnits: 10, sourceAllocations: [{ poNumber: 'PO-EWB', clientGstin: 'G1', units: 10 }] })
+    const ch = await Challan.create({ orgId: org, clientGstin: 'G1', poNumbers: ['PO-EWB'], status: 'draft', gstMode: 'inter', createdBy: 'seed',
+      lines: [{ jobId: job._id, clientSku: 'S1', dispatchedUnits: 10, unitSellPrice: 100, gstRate: 5, hsn: '1101' }] })
+    const res = await as(op(org)).post('/api/challans/finalize').send({ challanIds: [String(ch._id)], externalInvoiceNo: 'EXT/7', ewayBillNo: 'EWB999' })
+    expect(res.status).toBe(200)
+    const reloaded = await Challan.findById(ch._id)
+    expect(reloaded!.get('status')).toBe('dispatched')
+    expect(reloaded!.get('ewayBillNo')).toBe('EWB999')
+    expect(reloaded!.get('externalInvoiceNo')).toBe('EXT/7')
+  })
+
   it('rejects dispatch with no invoice number', async () => {
     const org = await makeOrg()
     const job = await ProductionJob.create({ orgId: org, product: 'X', productCategory: 'flour', qty: 10, unit: 'kg', deliveryDeadline: new Date('2026-07-10'), createdBy: 'seed',

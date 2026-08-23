@@ -855,49 +855,6 @@ router.patch('/:id', requireAuth, async (req, res) => {
   catch (err) { console.error('[challan patch]', err); res.status(400).json({ error: 'challan_update_failed' }) }
 })
 
-// Dispatch a draft: assign numbers, set GST mode, flip jobs, complete dispatch tasks. Atomic-ish.
-// deprecated: superseded by POST /finalize; no UI caller
-router.post('/:id/dispatch', requireAuth, async (req, res) => {
-  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
-  const orgId = res.locals.orgId
-  const c = await Challan.findOne({ _id: req.params.id, orgId, status: 'draft' })
-  if (!c) return res.status(404).json({ error: 'not_found' })
-  const org = await Organization.findOne({ slug: orgId })
-  const orgGstin = org?.get('company')?.gstin
-  // Price/tax already live on each line (carried from the job at draft, or entered inline for
-  // PO-less jobs). Block dispatch if any line is still missing what the invoice needs.
-  const missing = c.get('lines')
-    .filter((ln: any) => ln.unitSellPrice == null || ln.gstRate == null || !ln.hsn)
-    .map((ln: any) => ln.clientSku)
-  if (missing.length) return res.status(400).json({ error: 'pricing_missing', skus: missing })
-  const ewayBillNo = typeof req.body?.ewayBillNo === 'string' ? req.body.ewayBillNo.trim() : undefined
-  const externalInvoiceNo = typeof req.body?.externalInvoiceNo === 'string' ? req.body.externalInvoiceNo.trim() : undefined
-  c.set({ gstMode: gstMode(c.get('clientGstin'), orgGstin), status: 'dispatched',
-          dispatchedBy: res.locals.uid, dispatchedAt: new Date(),
-          ...(ewayBillNo ? { ewayBillNo } : {}), ...(externalInvoiceNo ? { externalInvoiceNo } : {}) })
-  await c.save()
-  // Flip jobs + complete their dispatch tasks.
-  for (const ln of c.get('lines')) {
-    const job = await ProductionJob.findById(ln.jobId)
-    if (!job) continue
-    const full = (ln.dispatchedUnits ?? 0) >= (job.get('packedUnits') ?? 0)
-    await ProductionJob.findByIdAndUpdate(ln.jobId, {
-      dispatchState: full ? 'dispatched' : 'partially_dispatched',
-      challanId: c._id, ...(full ? { status: 'dispatched' } : {}),
-    })
-    // Finished-goods OUT: decrement the job's FG lot by the dispatched units (no-op if no FG lot).
-    try { await recordDispatch(orgId, ln.jobId, Number(ln.dispatchedUnits) || 0, c._id, res.locals.uid) }
-    catch (err) { console.error('[recordDispatch] non-fatal:', err) }
-    await completeDispatchTask(orgId, String(ln.jobId), res.locals.uid)
-    try { await maybeCompletePo(orgId, String(ln.jobId)) } catch (e) { console.error('[maybeCompletePo] non-fatal:', e) }
-  }
-  // Re-reconcile a GRN filed before this dispatch was recorded (no-op if none). See finalize + reReconcilePoGrn.
-  for (const po of new Set(((c.get('poNumbers') as string[]) ?? []))) {
-    try { await reReconcilePoGrn(orgId, po, c.get('clientGstin') as string) } catch (e) { console.error('[grn re-reconcile] non-fatal:', e) }
-  }
-  res.json(c)
-})
-
 // Delete a draft challan (discard from UI).
 router.delete('/:id', requireAuth, async (req, res) => {
   if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })

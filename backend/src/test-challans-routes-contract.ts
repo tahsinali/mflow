@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import mongoose from 'mongoose'
 import { connectDB } from './db'
 import Challan from './models/Challan'
 import GrnReceipt from './models/GrnReceipt'
@@ -20,13 +19,6 @@ const supA = { roles: ['supervisor'], orgId: ORG_A, uid: 'sup-a' }
 const packerA = { roles: ['packer'], orgId: ORG_A, uid: 'packer-a' } // no longer a challan operator
 const pmA = { roles: ['plant_manager'], orgId: ORG_A, uid: 'pm-a' }
 const millerA = { roles: ['miller'], orgId: ORG_A, uid: 'miller-a' }
-
-const pricedLine = (jobId: mongoose.Types.ObjectId) => ({
-  jobId, clientSku: 'SKU-1', dispatchedUnits: 10, unitSellPrice: 50, gstRate: 5, hsn: '1101',
-})
-const unpricedLine = (jobId: mongoose.Types.ObjectId) => ({
-  jobId, clientSku: 'SKU-NOPRICE', dispatchedUnits: 10, // missing unitSellPrice/gstRate/hsn
-})
 
 beforeAll(async () => {
   await connectDB()
@@ -260,14 +252,6 @@ describe('challan routes — multi-tenant isolation', () => {
     expect(res.status).toBe(404)
   })
 
-  it('org A cannot dispatch an org B challan (404, unchanged)', async () => {
-    const cB = await makeChallan(ORG_B, { lines: [pricedLine(new mongoose.Types.ObjectId())] })
-    const res = await as(supA).post(`/api/challans/${cB._id}/dispatch`)
-    expect(res.status).toBe(404)
-    const reloaded = await Challan.findById(cB._id).lean()
-    expect(reloaded!.status).toBe('draft') // org B challan not dispatched
-  })
-
   it('cannot build a challan from another tenant job (job_not_found)', async () => {
     const jobB = await makeJob(ORG_B, { clientGstin: '29BBBBB0000B1Z5' })
     const res = await as(supA).post('/api/challans').send({ jobIds: [String(jobB._id)] })
@@ -277,33 +261,11 @@ describe('challan routes — multi-tenant isolation', () => {
 })
 
 describe('challan routes — money correctness', () => {
-  it('blocks dispatch when a line is missing pricing (no invoice number assigned)', async () => {
-    const c = await makeChallan(ORG_A, { lines: [unpricedLine(new mongoose.Types.ObjectId())] })
-    const res = await as(supA).post(`/api/challans/${c._id}/dispatch`)
-    expect(res.status).toBe(400)
-    expect(res.body.error).toBe('pricing_missing')
-    expect(res.body.skus).toContain('SKU-NOPRICE')
-    const reloaded = await Challan.findById(c._id).lean()
-    expect(reloaded!.status).toBe('draft') // not dispatched
-    expect(reloaded!.invoiceNo).toBeUndefined() // no invoice number burned
-  })
-
   it('rejects a challan spanning two clients (mixed_client)', async () => {
     const j1 = await makeJob(ORG_A, { clientGstin: '29AAAAA0000A1Z5' })
     const j2 = await makeJob(ORG_A, { clientGstin: '29CCCCC0000C1Z5' })
     const res = await as(supA).post('/api/challans').send({ jobIds: [String(j1._id), String(j2._id)] })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('mixed_client') // single-client invariant for GST correctness
-  })
-
-  it('dispatch captures ewayBillNo + externalInvoiceNo from the body', async () => {
-    const job = await makeJob(ORG_A, { packedUnits: 10 })
-    const c = await makeChallan(ORG_A, { poNumbers: ['PO-E'], lines: [pricedLine(job._id)] })
-    const res = await as(supA).post(`/api/challans/${c._id}/dispatch`).send({ ewayBillNo: 'EWB999', externalInvoiceNo: 'EXT/7' })
-    expect(res.status).toBe(200)
-    const reloaded = await Challan.findById(c._id).lean()
-    expect(reloaded!.status).toBe('dispatched')
-    expect(reloaded!.ewayBillNo).toBe('EWB999')
-    expect(reloaded!.externalInvoiceNo).toBe('EXT/7')
   })
 })
