@@ -194,6 +194,31 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-ZERO'].variance).toBe(10500)
     expect(res.body.counts.awaiting_grn).toBeGreaterThanOrEqual(1)
     expect(res.body.counts.discrepancy).toBeGreaterThanOrEqual(2)
+    // PO Received (when the order itself entered MFlow, PoDraft.createdAt) — present + a real date.
+    expect(byPo['PO-DISC'].poReceivedAt).toBeTruthy()
+    expect(new Date(byPo['PO-DISC'].poReceivedAt).getTime()).not.toBeNaN()
+    // MLOT: PO-ZERO's closed snapshot seeded mlotTotal 0 (final, never provisional once closed).
+    expect(byPo['PO-ZERO'].mlotTotal).toBe(0)
+    expect(byPo['PO-ZERO'].mlotProvisional).toBe(false)
+    // draftId — the PoDraft to delete via DELETE /po/:id (SO Dispatch's "delete PO + jobs" action).
+    expect(byPo['PO-DISC'].draftId).toBeTruthy()
+    expect(res.body.moneyAccess).toBe(true)
+
+    // Same data, viewed by a supervisor (no money access): ₹ figures + MLOT are redacted to 0/null,
+    // but non-money reconciliation data (status, units, draftId) is untouched.
+    const sup = { roles: ['supervisor'], orgId: ORG, uid: 'sup-ov' }
+    const supRes = await as(sup).get('/api/challans/grn-overview')
+    expect(supRes.status).toBe(200)
+    expect(supRes.body.moneyAccess).toBe(false)
+    const supByPo = Object.fromEntries((supRes.body.rows as any[]).map(r => [r.poNumber, r]))
+    expect(supByPo['PO-DISC'].grnStatus).toBe('discrepancy')
+    expect(supByPo['PO-DISC'].accepted.units).toBe(90)      // units untouched
+    expect(supByPo['PO-DISC'].accepted.value).toBe(0)       // ₹ redacted
+    expect(supByPo['PO-DISC'].demand.value).toBe(0)
+    expect(supByPo['PO-ZERO'].receivedValue).toBe(0)        // was already 0, stays 0 (not null — a real GRN was in)
+    expect(supByPo['PO-MISS'].receivedValue).toBeNull()     // stays null (no GRN), not coerced to 0
+    expect(supByPo['PO-ZERO'].mlotTotal).toBeNull()
+    expect(supByPo['PO-DISC'].draftId).toBeTruthy()
   })
 
   it('GST-inclusive values are computed per LINE, not a blended PO-level rate', async () => {

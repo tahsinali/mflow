@@ -5,6 +5,7 @@ import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
 
 export interface DispatchHistoryRow {
   poNumber: string; clientGstin: string; clientName: string | null
+  draftId: string   // the PoDraft this member PO belongs to — deleting it removes every member PO + job on it
   status: 'open' | 'closed'; closeReason: 'all_dispatched' | 'expired' | null
   // orderedValue/dispatchedValue/receivedValue/mlotTotal are always the PO's LIFETIME totals — a date
   // filter only decides which PO rows are relevant to a period, it must never make one PO row internally
@@ -16,6 +17,8 @@ export interface DispatchHistoryRow {
   // mlotTotal is the money-left-on-table value. Final for closed POs; for an OPEN PO that already has a
   // GRN it's a PROVISIONAL recon gap (dispatched−received only) with mlotProvisional=true; null otherwise.
   mlotTotal: number | null; mlotProvisional: boolean; grnUploaded: boolean
+  poReceivedAt: string   // when the order itself was entered into MFlow (PoDraft.createdAt) — distinct
+                          // from dispatchTargetDate, which is when it's due to ship.
   dispatchTargetDate: string; dispatchedAt: string | null
   dispatchDays: string[]   // every IST calendar day this PO shipped on — the frontend's day filter matches any of them
   challanIds: string[]
@@ -47,13 +50,14 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   const closeoutByPo = new Map(closeouts.map(c => [key(c.poNumber as string, c.clientGstin as string), c]))
 
   // Dedupe member POs (first draft wins), remembering the PO's target date.
-  const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; orderedValue: number; targetDate: Date; draftStatus: string }>()
+  const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; draftId: string; orderedValue: number; targetDate: Date; receivedAt: Date; draftStatus: string }>()
   for (const d of drafts) {
     const targetDate = (d.dispatchTargetDate as Date) ?? (d.createdAt as Date)
+    const receivedAt = d.createdAt as Date
     const draftStatus = d.get('status') as string
     for (const m of memberPosFromDraft(d as any)) {
       const k = key(m.poNumber, m.clientGstin)
-      if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, orderedValue: m.orderedValue, targetDate, draftStatus })
+      if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, draftId: String(d._id), orderedValue: m.orderedValue, targetDate, receivedAt, draftStatus })
     }
   }
 
@@ -64,7 +68,9 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
     if (snap) {
       rows.push({
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (snap.clientName as string) ?? m.clientName,
+        draftId: m.draftId,
         status: 'closed', closeReason: snap.closeReason as 'all_dispatched' | 'expired',
+        poReceivedAt: new Date(m.receivedAt).toISOString(),
         orderedValue: snap.orderedValue as number, dispatchedValue: snap.dispatchedValue as number,
         receivedValue: (snap.receivedValue as number | null) ?? null, mlotTotal: snap.mlotTotal as number, mlotProvisional: false,
         // A closed PO's snapshot has no per-line dispatch dates to window against, so its FULL lifetime
@@ -92,8 +98,10 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
       else if (d.receivedValue != null) { mlotTotal = mlot.reconGap ?? 0; mlotProvisional = true }
       rows.push({
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
+        draftId: m.draftId,
         status: closed ? 'closed' : 'open',
         closeReason: m.draftStatus === 'expired' ? 'expired' : m.draftStatus === 'completed' ? 'all_dispatched' : null,
+        poReceivedAt: new Date(m.receivedAt).toISOString(),
         orderedValue: m.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue, dispatchedInWindow: d.windowedValue,
         mlotTotal, mlotProvisional, grnUploaded: d.receivedValue != null,
         dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],

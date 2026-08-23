@@ -239,8 +239,10 @@ router.post('/promote-buffered', async (req, res) => {
 })
 
 // Distinct client names for the browse-page filter dropdown.
+// SO Analyzer (frontend Money page) — revenue/₹ breakdown, plant_manager-only regardless of who
+// else can view/upload POs elsewhere in the app.
 router.get('/clients', requireAuth, async (_req, res) => {
-  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const names = (await PoDraft.distinct('clientName', { orgId: res.locals.orgId, status: { $ne: 'discarded' } }))
     .filter((n): n is string => !!n && n.trim().length > 0)
     .sort((a, b) => a.localeCompare(b))
@@ -257,7 +259,7 @@ const STATUS_GROUPS: Record<string, string[]> = {
   all: ['buffering', 'review', 'created', 'expired', 'completed'],
 }
 router.get('/list', requireAuth, async (req, res) => {
-  if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
+  if (!hasRole(res, 'plant_manager')) return res.status(403).json({ error: 'forbidden' })
   const q: any = { orgId: res.locals.orgId }
   const statusKey = String(req.query.status ?? 'active')
   if (statusKey === 'pastdue') {

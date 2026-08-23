@@ -431,6 +431,7 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
         : 'reconciled'
     return {
       poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
+      draftId: h.draftId,
       clientShortName: shortNameByGstin.get(h.clientGstin) ?? null,
       poStatus: h.status, closeReason: h.closeReason,
       dispatchedValue: h.dispatchedValue,
@@ -441,6 +442,8 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       grnCount: rec ? (rec.grns as any[] ?? []).length : 0,
       demand: trip(dRaw), dispatched: trip({ ...shipRaw, value: h.dispatchedValue }),
       accepted: trip(acc), damaged: trip(dmg), rejected: trip(rej),
+      poReceivedAt: h.poReceivedAt,
+      mlotTotal: h.mlotTotal, mlotProvisional: h.mlotProvisional,
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
     }
   })
@@ -451,7 +454,18 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     discrepancy: rows.filter(r => r.grnStatus === 'discrepancy').length,
     reconciled: rows.filter(r => r.grnStatus === 'reconciled').length,
   }
-  res.json({ rows, counts })
+  // SO Dispatch is shared with supervisor/ops_manager for the reconciliation workflow, but ₹ figures
+  // (and MLOT, which is a pure money concept) stay plant_manager-only — same convention as
+  // cashFlowStatement's redactIncome. Units/Kg stay intact so the non-money reconciliation work is unaffected.
+  const money = hasRole(res, 'plant_manager')
+  const zeroTrip = (t: { units: number; kg: number; value: number }) => ({ ...t, value: 0 })
+  const outRows = money ? rows : rows.map(r => ({
+    ...r, dispatchedValue: 0, receivedValue: r.receivedValue == null ? null : 0, variance: 0,
+    mlotTotal: null, mlotProvisional: false,
+    demand: zeroTrip(r.demand), dispatched: zeroTrip(r.dispatched), accepted: zeroTrip(r.accepted),
+    damaged: zeroTrip(r.damaged), rejected: zeroTrip(r.rejected),
+  }))
+  res.json({ rows: outRows, counts, moneyAccess: money })
 })
 
 // Recognise a forgotten dispatch from its GRN: a GRN is in but our team never keyed the dispatch, so the

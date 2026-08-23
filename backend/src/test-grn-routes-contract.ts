@@ -94,7 +94,9 @@ test('the old per-challan GRN upload route is gone', async () => {
 
 test('grn-overview recovers dispatch from an UNTAGGED challan via jobId (item 1)', async () => {
   await connectDB()
-  const O = { roles: ['ops_manager'], orgId: 'C1' }
+  // plant_manager, not ops_manager: ₹ figures on grn-overview are now redacted for everyone except
+  // plant_manager (SO Dispatch money-visibility rule), and this test is checking a ₹ recovery bug fix.
+  const O = { roles: ['plant_manager'], orgId: 'C1' }
   await Promise.all([PoDraft.deleteMany({ orgId: 'C1' }), ProductionJob.deleteMany({ orgId: 'C1' }), Challan.deleteMany({ orgId: 'C1' }), GrnReceipt.deleteMany({ orgId: 'C1' })])
   await PoDraft.create({ orgId: 'C1', poNumber: 'POX', clientName: 'Cli', clientGstin: 'GX', createdBy: 's', status: 'created', dispatchTargetDate: new Date('2026-07-04'),
     sourcePos: [{ poNumber: 'POX', clientGstin: 'GX', lines: [{ clientSku: 'S1', qty: 20, unitPrice: 100, gstRate: 5 }] }] })

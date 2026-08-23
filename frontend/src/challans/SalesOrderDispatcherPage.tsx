@@ -1,16 +1,20 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet, apiPost, apiDelete } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
+import { useAuth } from '../auth/AuthContext'
 
 // ── Sales Order Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
 interface Triple { units: number; kg: number; value: number }   // same metric in Units / Kg / ₹
 interface OverviewRow {
   poNumber: string; clientGstin: string; clientName: string | null; clientShortName: string | null
+  draftId: string
   poStatus: 'open' | 'closed'; closeReason: string | null
   dispatchedValue: number; receivedValue: number | null; variance: number
   grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number
   demand: Triple; dispatched: Triple; accepted: Triple; damaged: Triple; rejected: Triple
+  poReceivedAt: string
+  mlotTotal: number | null; mlotProvisional: boolean
   dispatchedAt: string | null; dispatchTargetDate: string
 }
 interface Counts { all: number; awaiting_dispatch: number; awaiting_grn: number; discrepancy: number; reconciled: number }
@@ -63,10 +67,14 @@ function friendlyGrnError(code: string): string {
 // Every PO, its dispatch/GRN reconciliation, and close-out in one table. GRN document ingest is its
 // own page (GrnUploadFormPage.tsx at /upload-grn), linked from here rather than a separate nav item.
 export default function SalesOrderDispatcherPage() {
+  const { user } = useAuth()
+  const canDelete = !!user && (user.roles.includes('plant_manager') || user.roles.includes('ops_manager'))   // matches DELETE /po/:id's own gate
   const [overview, setOverview] = useState<OverviewRow[]>([])
+  const [moneyAccess, setMoneyAccess] = useState(true)   // false → ₹ figures are server-redacted to 0; hide the ₹ view option
   const [now] = useState(() => Date.now())   // stable clock for the time-window presets
   const [loaded, setLoaded] = useState(false)
   const [listErr, setListErr] = useState('')
+  const [deleting, setDeleting] = useState<string | null>(null)   // draftId of the PO being deleted
   const [status, setStatus] = useStickyState('grn.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
   const [clientFilter, setClientFilter] = useStickyState('grn.client')
   const [q, setQ] = useState('')
@@ -101,11 +109,14 @@ export default function SalesOrderDispatcherPage() {
       if (range.from != null) params.set('from', String(range.from))
       if (range.to != null) params.set('to', String(range.to))
       const qs = params.toString()
-      const r = await apiGet<{ rows: OverviewRow[]; counts: Counts }>(`/challans/grn-overview${qs ? `?${qs}` : ''}`)
+      const r = await apiGet<{ rows: OverviewRow[]; counts: Counts; moneyAccess: boolean }>(`/challans/grn-overview${qs ? `?${qs}` : ''}`)
       setOverview(r.rows)
+      setMoneyAccess(r.moneyAccess)
     } catch (e) { setListErr(String((e as Error).message ?? e)) } finally { setLoaded(true) }
   }, [range.from, range.to])
   useEffect(() => { loadOverview() }, [loadOverview])
+  // ₹ was picked before we knew this viewer is money-blind (or the role changed) — fall back to Units.
+  useEffect(() => { if (!moneyAccess && basis === 'value') setBasis('units') }, [moneyAccess, basis, setBasis])
 
   async function toggleDetail(row: OverviewRow) {
     if (!row.grnReceiptId) return
@@ -178,6 +189,31 @@ export default function SalesOrderDispatcherPage() {
       } catch { /* raw */ }
       setListErr(msg)
     } finally { setRecording(null) }
+  }
+
+  // Delete the underlying Sales Order draft and every job/task it created — irreversible, and blocked
+  // server-side (409 dispatch_history_exists) once any dispatch or close-out has happened on it, which
+  // is the common case for POs that show up on this page (as opposed to PoReviewPage's pre-dispatch drafts).
+  async function deletePo(r: OverviewRow) {
+    if (!window.confirm(`Delete Sales Order ${r.poNumber}? Any jobs it created and their progress will be permanently removed. This cannot be undone.`)) return
+    setDeleting(r.draftId); setListErr('')
+    try {
+      await apiDelete(`/po/${r.draftId}`)
+      await loadOverview()
+    } catch (e) {
+      let parsed: { error?: string; completedCount?: number } = {}
+      try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
+      if (parsed.error === 'dispatch_history_exists') {
+        setListErr(`${r.poNumber} already has a dispatch or close-out on record — it can't be deleted. Close it instead if you no longer plan to fulfil it.`)
+      } else if (parsed.error === 'tasks_completed') {
+        if (window.confirm(`⚠ ${parsed.completedCount} task(s) on ${r.poNumber} are already completed. Delete anyway and erase that progress?`)) {
+          try { await apiDelete(`/po/${r.draftId}?force=true`); await loadOverview(); return }
+          catch { setListErr(`Couldn't delete ${r.poNumber} — check the backend connection.`) }
+        }
+      } else {
+        setListErr(`Couldn't delete ${r.poNumber} — check the backend connection.`)
+      }
+    } finally { setDeleting(null) }
   }
 
   function sortBy(k: SortKey) {
@@ -266,7 +302,7 @@ export default function SalesOrderDispatcherPage() {
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <div className="flex items-start justify-between gap-3 flex-wrap mb-1">
-        <h1 className="text-lg font-semibold">Sales Order Dispatcher</h1>
+        <h1 className="text-lg font-semibold">SO Dispatch</h1>
         <div className="flex items-center gap-2 text-sm">
           <a href="/po" className="px-3 py-1.5 rounded border border-gray-200 text-gray-700 hover:border-gray-400">+ Upload a new Sales Order</a>
           <a href="/upload-grn" className="px-3 py-1.5 rounded border border-gray-200 text-gray-700 hover:border-gray-400">+ Upload a GRN for an existing Sales Order</a>
@@ -331,7 +367,7 @@ export default function SalesOrderDispatcherPage() {
       <div className="flex items-center justify-between mb-1">
         <p className="text-[11px] uppercase tracking-wide text-gray-400">Demand → Dispatched → GRN recd → Accepted (in view)</p>
         <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
-          {(['units', 'kg', 'value'] as const).map(b => (
+          {(moneyAccess ? (['units', 'kg', 'value'] as const) : (['units', 'kg'] as const)).map(b => (
             <button key={b} type="button" onClick={() => setBasis(b)}
               className={`px-2.5 py-1 ${basis === b ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
               {b === 'units' ? 'Units' : b === 'kg' ? 'Kg' : '₹'}
@@ -417,6 +453,14 @@ export default function SalesOrderDispatcherPage() {
                         title="A GRN is in but no dispatch was recorded — record it from the PO's order lines, book the receivable, and close the PO."
                         onClick={() => recordDispatch(r)}>
                         {recording === `${r.poNumber}|${r.clientGstin}` ? 'recording…' : '⤵ record dispatch from GRN'}
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button type="button" disabled={deleting === r.draftId}
+                        className="block mt-0.5 text-[11px] text-red-600 hover:underline disabled:text-gray-400"
+                        title="Delete this Sales Order and every job/task it created."
+                        onClick={() => deletePo(r)}>
+                        {deleting === r.draftId ? 'deleting…' : '✕ delete PO + jobs'}
                       </button>
                     )}
                   </td>

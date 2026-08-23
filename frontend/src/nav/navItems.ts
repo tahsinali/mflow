@@ -153,8 +153,10 @@ export const NAV: NavSectionDef[] = [
       // per-job `siever_sieve_run` task card for NEW flour. Siever-only; legacy in-flight job task
       // cards are untouched and still reachable via My Tasks.
       { label: 'Milling Production', path: '/production/run', icon: Wheat, roles: ['miller', 'siever', ...PLANNER_ROLES] },
-      // Read/analysis only — uploading a new Sales Order lives on the Sales Order Dispatcher (Money section) now.
-      { label: 'Sales Order Analyzer', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      // Every PO's dispatch/GRN/close-out state, PLUS the entry points to upload a new Sales Order
+      // and to upload a GRN for an existing one (links on the page itself, not separate nav items).
+      // ₹ figures + MLOT are redacted server-side for non-plant_manager (routes/challans.ts /grn-overview).
+      { label: 'SO Dispatch', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
@@ -271,9 +273,9 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Money',
     entries: [
-      // Every PO's dispatch/GRN/close-out state, PLUS the entry points to upload a new Sales Order
-      // and to upload a GRN for an existing one (links on the page itself, not separate nav items).
-      { label: 'Sales Order Dispatcher', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      // Revenue/₹ breakdown by SKU across Sales Orders — plant_manager-only (backend enforces on
+      // GET /po/list and /po/clients too, not just this nav hide).
+      { label: 'SO Analyzer', path: '/po/list', icon: ClipboardList, roles: ['plant_manager'] },
       // Per-PO Ordered/Dispatched/GRN/MLOT — plant-manager-only ₹ view, so it lives with the rest of Money.
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
