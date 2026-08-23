@@ -79,7 +79,14 @@ router.post('/', requireAuth, async (req, res) => {
     const jobId = new mongoose.Types.ObjectId(String((req.body as Record<string, unknown>)?.jobId))
     const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
-    const requestedCount = fields.count   // what the packer asked to log — before any material cap below
+    const requestedCount = fields.count   // what the packer asked to log — before any shortage cap below
+    // The packer already physically did SOME of the work by the time any of these gates trip — never
+    // silently reject it and never silently truncate it either. Each gate below stops and shows the
+    // exact shortfall UNLESS the packer has already confirmed (confirmShortage: true, sent only after
+    // they've seen the number and chosen "log what's covered now" over "notify Supervisor and wait");
+    // only then does it log at the capped count. A flag is raised either way something got capped, for
+    // passive visibility — separate from the packer's own explicit notify-shortage call.
+    const confirmShortage = (req.body as Record<string, unknown>)?.confirmShortage === true
     let cappedFrom: number | null = null
     let cappedByMaterial: { id: string; name: string; have: number; required: number } | null = null
 
@@ -126,10 +133,15 @@ router.post('/', requireAuth, async (req, res) => {
           const priorRows = await PackTally.find({ orgId: res.locals.orgId, jobId: job._id, taskType: fields.taskType }).select('count').lean()
           const doneSoFar = priorRows.reduce((s, r) => s + (Number(r.count) || 0), 0)
           if (doneSoFar + fields.count > fgUnits + 1e-6) {
-            return res.status(409).json({
-              error: 'insufficient_finished_goods', availableUnits: fgUnits,
-              done: doneSoFar, want: fields.count, maxUnits: Math.max(0, Math.floor(fgUnits - doneSoFar)),
-            })
+            const maxUnits = Math.max(0, Math.floor(fgUnits - doneSoFar))
+            if (maxUnits <= 0 || !confirmShortage) {
+              return res.status(409).json({
+                error: 'insufficient_finished_goods', availableUnits: fgUnits,
+                done: doneSoFar, want: fields.count, maxUnits,
+              })
+            }
+            cappedFrom = requestedCount
+            fields.count = maxUnits
           }
         }
       }
@@ -164,7 +176,11 @@ router.post('/', requireAuth, async (req, res) => {
           } else {
             // Neither milled (nor bought-in, for in-house) can cover → genuine shortage.
             const maxUnits = perUnitKg > 0 ? Math.floor((totalAvailable + 1e-6) / perUnitKg) : 0
-            return res.status(409).json({ error: 'insufficient_flour', availableKg: totalAvailable, requiredKg, maxUnits })
+            if (maxUnits <= 0 || !confirmShortage) {
+              return res.status(409).json({ error: 'insufficient_flour', availableKg: totalAvailable, requiredKg, maxUnits })
+            }
+            cappedFrom = requestedCount
+            fields.count = maxUnits
           }
         }
       }
@@ -208,13 +224,13 @@ router.post('/', requireAuth, async (req, res) => {
           }
         }
       }
-      if (materialCap != null && materialCap <= 0) {
-        return res.status(409).json({
-          error: 'insufficient_material', materialId: bindingMaterial!.id, name: bindingMaterial!.name,
-          availableQty: bindingMaterial!.have, requiredQty: bindingMaterial!.required, maxUnits: 0,
-        })
-      }
       if (materialCap != null && materialCap < requestedCount) {
+        if (materialCap <= 0 || !confirmShortage) {
+          return res.status(409).json({
+            error: 'insufficient_material', materialId: bindingMaterial!.id, name: bindingMaterial!.name,
+            availableQty: bindingMaterial!.have, requiredQty: bindingMaterial!.required, maxUnits: Math.max(0, materialCap),
+          })
+        }
         cappedFrom = requestedCount
         cappedByMaterial = bindingMaterial
         fields.count = materialCap
@@ -247,21 +263,50 @@ router.post('/', requireAuth, async (req, res) => {
         reason: 'consumption', jobId: tally.jobId, createdBy: res.locals.uid,
       })))
     }
-    if (cappedFrom != null && cappedByMaterial) {
+    if (cappedFrom != null) {
       try {
+        const shortageDetail = cappedByMaterial ? `${cappedByMaterial.have} ${cappedByMaterial.name} on hand (needed ${cappedByMaterial.required})` : 'not enough on hand'
         await emitFlag({
-          orgId: res.locals.orgId, type: 'packing_material_capped', source: 'packing', severity: 'info',
+          orgId: res.locals.orgId, type: 'packing_shortage_confirmed', source: 'packing', severity: 'info',
           audience: ['inventory_manager', 'supervisor', 'ops_manager', 'plant_manager'],
-          message: `${fields.loggedByName || 'A packer'} asked to log ${cappedFrom} but only ${cappedByMaterial.have} ${cappedByMaterial.name} on hand (needed ${cappedByMaterial.required}) — logged ${fields.count} instead.`,
-          payload: { jobId: String(job._id), taskType: fields.taskType, requestedCount: cappedFrom, loggedCount: fields.count, ...cappedByMaterial },
+          message: `${fields.loggedByName || 'A packer'} asked to log ${cappedFrom} but only had ${shortageDetail} — confirmed logging ${fields.count} instead.`,
+          payload: { jobId: String(job._id), taskType: fields.taskType, requestedCount: cappedFrom, loggedCount: fields.count, ...(cappedByMaterial ?? {}) },
           createdBy: res.locals.uid,
         })
-      } catch (e) { console.error('[packing_material_capped flag] non-fatal:', e) }
+      } catch (e) { console.error('[packing_shortage_confirmed flag] non-fatal:', e) }
     }
     res.json({ ...tally.toObject(), requestedCount: cappedFrom ?? tally.count })
   } catch (err) {
     console.error('[packtally create]', err)
     res.status(400).json({ error: 'packtally_create_failed' })
+  }
+})
+
+// The packer can't top up packing material / flour / bought-in finished goods themselves — that's
+// purchasing/inventory's call. This just raises a visible, role-targeted flag so the Supervisor knows
+// a task is blocked on it, same mechanism as every other "notify" moment in the app.
+router.post('/notify-shortage', requireAuth, async (req, res) => {
+  if (!hasRole(res, 'packer')) return res.status(403).json({ error: 'forbidden' })
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const jobId = typeof b.jobId === 'string' ? b.jobId : ''
+  const taskType = typeof b.taskType === 'string' ? b.taskType : ''
+  const label = typeof b.label === 'string' ? b.label.trim() : 'stock'
+  if (!jobId || !mongoose.isValidObjectId(jobId) || !PACK_TASK_TYPES.includes(taskType) || !label) {
+    return res.status(400).json({ error: 'invalid_value' })
+  }
+  try {
+    const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId }).select('shortId clientSku').lean()
+    await emitFlag({
+      orgId: res.locals.orgId, type: 'packing_shortage_reported', source: 'packing', severity: 'critical',
+      audience: ['supervisor', 'inventory_manager', 'ops_manager', 'plant_manager'],
+      message: `${(job as any)?.shortId ?? 'A job'} is stuck on ${label} — out of stock. Waiting on a new delivery.`,
+      payload: { jobId, taskType, label },
+      createdBy: res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[packtally notify-shortage]', err)
+    res.status(400).json({ error: 'notify_failed' })
   }
 })
 

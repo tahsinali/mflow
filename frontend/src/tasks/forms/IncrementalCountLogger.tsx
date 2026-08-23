@@ -44,7 +44,15 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const [logMore, setLogMore] = useState(false) // reveal the count form after the target is met (over-runs/corrections)
   const [upstreamTotal, setUpstreamTotal] = useState<number | null>(null)
   const [err, setErr] = useState('')
-  const [capNote, setCapNote] = useState('')
+  // Mid-task shortage (packing material / flour / bought-in finished goods): the packer already
+  // physically did the work, so this is never a hard reject with no way forward. They choose between
+  // banking what's genuinely achievable now (confirmShortage resubmit) or notifying the Supervisor —
+  // restocking is purchasing/inventory's call, not something a packer can self-serve.
+  const [shortage, setShortage] = useState<
+    { label: string; maxUnits: number; name: string; count: number; useBoughtIn: boolean } | null
+  >(null)
+  const [notifying, setNotifying] = useState(false)
+  const [notified, setNotified] = useState(false)
   // Confirm-before-switch: set when the milled pool is short but same-variety bought-in flour can cover
   // the remainder. The packer must explicitly confirm the provenance switch before we draw bought-in.
   const [boughtInPrompt, setBoughtInPrompt] = useState<
@@ -98,7 +106,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
 
   // explicitCount lets the one-tap "Log all remaining" path bypass the count input and log exactly
   // the to-target remainder in a single tap (the common "I packed the whole order" case).
-  const add = async (name: string, explicitCount?: number, useBoughtIn = false, skipOverCheck = false) => {
+  const add = async (name: string, explicitCount?: number, useBoughtIn = false, skipOverCheck = false, confirmShortage = false) => {
     const n = explicitCount ?? (count === '' ? 0 : Number(count))
     if (!Number.isFinite(n) || n <= 0) return
     // Soft confirm when this entry would push the cumulative past the ORDER quantity. Thresholds on the
@@ -109,21 +117,19 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
       setOverPrompt({ name, count: n, useBoughtIn })
       return
     }
-    setBusy(true); setErr(''); setCapNote('')
+    setBusy(true); setErr('')
+    if (!confirmShortage) { setShortage(null); setNotified(false) }
     try {
       const body: Record<string, unknown> = { jobId, taskType, count: n, loggedByName: name }
       if (productSku && materialsUsed.length > 0) body.materialsUsed = materialsUsed
       if (useBoughtIn) body.useBoughtIn = true
-      const saved = await apiPost<Tally & { requestedCount: number }>('/pack-tally', body)
-      // Packing material ran short: the server logs whatever was actually achievable instead of
-      // rejecting the entry outright (the packer already used what was on the shelf) — surface that
-      // as an informational note, not an error, since the tally itself succeeded.
-      if (saved.requestedCount > saved.count) {
-        setCapNote(`Logged ${saved.count} of the ${saved.requestedCount} you asked for — packing material ran short. Log the rest once more is on hand.`)
-      }
+      if (confirmShortage) body.confirmShortage = true
+      await apiPost('/pack-tally', body)
       setCount('')
       setBoughtInPrompt(null)
       setOverPrompt(null)
+      setShortage(null)
+      setNotified(false)
       await load()
     }
     catch (e) {
@@ -136,13 +142,33 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
           setBoughtInPrompt({ name, count: n, variety: j.variety, shortfallKg: j.shortfallKg ?? 0, boughtInOnHandKg: j.boughtInOnHandKg ?? 0 })
           return
         }
+        // Genuine shortage — never a dead end. Stop and offer: bank what's achievable now (resubmit
+        // with confirmShortage), or notify the Supervisor and wait. Restocking isn't self-service.
+        if (j.error === 'insufficient_flour') {
+          setShortage({ label: 'flour', maxUnits: j.maxUnits ?? 0, name, count: n, useBoughtIn })
+          return
+        }
+        if (j.error === 'insufficient_finished_goods') {
+          setShortage({ label: 'received stock', maxUnits: j.maxUnits ?? 0, name, count: n, useBoughtIn })
+          return
+        }
+        if (j.error === 'insufficient_material') {
+          setShortage({ label: j.name ?? 'material', maxUnits: j.maxUnits ?? 0, name, count: n, useBoughtIn })
+          return
+        }
         if (j.error === 'exceeds_upstream') msg = `Can't log ${n} — only ${j.cap} ${STEP_NOUN[j.upstreamTask] ?? 'produced upstream'} and ${j.done} already logged here (${Math.max(0, j.cap - j.done)} left).`
-        else if (j.error === 'insufficient_flour') msg = `Not enough flour on hand — only ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'} (${(j.availableKg ?? 0).toFixed(1)} kg) available right now. Log up to ${j.maxUnits}, or wait for more sieved flour.`
-        else if (j.error === 'insufficient_finished_goods') msg = `Only ${j.availableUnits} unit${j.availableUnits === 1 ? '' : 's'} of received stock on hand${j.done ? ` and ${j.done} already logged` : ''} — log up to ${j.maxUnits} more, or receive more stock first.`
-        else if (j.error === 'insufficient_material') msg = `Not enough ${j.name} — need ${j.requiredQty} but only ${j.availableQty} on hand (enough for ${j.maxUnits} unit${j.maxUnits === 1 ? '' : 's'}). Log up to ${j.maxUnits}, or restock first.`
       } catch { /* non-JSON */ }
       setErr(msg)
     } finally { setBusy(false) }
+  }
+
+  const notifyShortage = async () => {
+    if (!shortage) return
+    setNotifying(true)
+    try {
+      await apiPost('/pack-tally/notify-shortage', { jobId, taskType, label: shortage.label })
+      setNotified(true)
+    } catch (e) { console.error(e) } finally { setNotifying(false) }
   }
   const del = async (id: string) => {
     setBusy(true)
@@ -174,7 +200,34 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         <p className="text-xs text-gray-400">No unit target set for this job.</p>
       )}
       {err && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
-      {capNote && <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{capNote}</p>}
+
+      {shortage && (
+        <div className="text-xs bg-amber-50 border border-amber-300 rounded-lg px-3 py-2.5 space-y-2">
+          <p className="text-amber-900">
+            {shortage.maxUnits > 0
+              ? <>Only <b>{shortage.maxUnits}</b> {shortage.label} available right now — you asked to log <b>{shortage.count}</b>.</>
+              : <>Out of {shortage.label} — none on hand.</>}
+          </p>
+          <div className="flex flex-col gap-2">
+            {shortage.maxUnits > 0 && (
+              <button
+                onClick={() => add(shortage.name, shortage.maxUnits, shortage.useBoughtIn, true, true)}
+                disabled={busy}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white disabled:opacity-40"
+              >Log {shortage.maxUnits} now<span className="opacity-80"> — the rest stays unlogged</span></button>
+            )}
+            {notified ? (
+              <p className="text-green-700 font-medium px-1">✓ Supervisor notified — waiting for more {shortage.label} to arrive.</p>
+            ) : (
+              <button
+                onClick={notifyShortage}
+                disabled={notifying}
+                className="px-3 py-1.5 rounded-lg border border-amber-400 text-amber-900 disabled:opacity-40"
+              >{notifying ? 'Notifying…' : `Notify Supervisor — wait for more ${shortage.label} to arrive`}</button>
+            )}
+          </div>
+        </div>
+      )}
 
       {boughtInPrompt && (
         <div className="text-xs bg-amber-50 border border-amber-300 rounded-lg px-3 py-2.5 space-y-2">

@@ -80,12 +80,11 @@ describe('pack-tally flour-negativity gate', () => {
 })
 
 // Packing-material gate: a tally can't be WRITTEN as consuming more of a packing material (batch-coded
-// labels/pouches) than is on hand — but unlike the flour gate above, it never rejects a short request
-// outright. The packer already physically used whatever was on the shelf, so the tally is capped at
-// whatever's genuinely achievable and logged at that count (200, not 409); only a request against
-// literally zero stock has nothing to log and still 409s. Coding (packer_code_all_pouches) draws no
-// flour, so it isolates this gate cleanly. setup.ts wipes collections afterEach → each test seeds its
-// own material stock.
+// labels/pouches) than is on hand. A short request stops and shows the exact shortfall — same as flour
+// above — but never silently truncates it either: only once the packer has seen the number and sent
+// confirmShortage:true (their "log what's covered now" choice) does it log at the capped count. Coding
+// (packer_code_all_pouches) draws no flour, so it isolates this gate cleanly. setup.ts wipes collections
+// afterEach → each test seeds its own material stock.
 describe('pack-tally packing-material gate', () => {
   // Seed a packing material with `stock` pieces on hand; returns its id.
   const seedMaterial = async (category: string, name: string, stock: number) => {
@@ -95,20 +94,38 @@ describe('pack-tally packing-material gate', () => {
   }
   const codeJob = () => makeJob(ORG, { targetUnits: 500, shortId: 'MG-CJ' }).then(j => String(j._id))
 
-  it('caps a coding tally at what back labels can actually cover, and logs THAT count', async () => {
+  it('stops a coding tally short of stock with the exact shortfall — no write yet', async () => {
     const labelId = await seedMaterial('back_label', 'Sharbati back label (batch GRN-9)', 80)
     const jobId = await codeJob()
     const res = await post(jobId, 'packer_code_all_pouches', 100, {  // 100 units × 1 label = 100 > 80
       materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }],
     })
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('insufficient_material')
+    expect(res.body.availableQty).toBe(80)
+    expect(res.body.requiredQty).toBe(100)
+    expect(res.body.maxUnits).toBe(80)
+    const written = await MaterialLedger.countDocuments({ orgId: ORG, materialId: labelId, reason: 'consumption' })
+    expect(written).toBe(0)
+  })
+
+  it('confirmShortage:true logs the capped count and raises a passive info flag', async () => {
+    const labelId = await seedMaterial('back_label', 'Sharbati back label (batch GRN-9)', 80)
+    const jobId = await codeJob()
+    const res = await post(jobId, 'packer_code_all_pouches', 100, {
+      materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }], confirmShortage: true,
+    })
     expect(res.status).toBe(200)
-    expect(res.body.count).toBe(80)              // capped, not rejected
+    expect(res.body.count).toBe(80)              // capped, confirmed
     expect(res.body.requestedCount).toBe(100)    // what the packer actually asked for
     const ledger = await MaterialLedger.find({ orgId: ORG, materialId: labelId, reason: 'consumption' }).lean()
     expect(ledger.reduce((s, r) => s + (r.delta as number), 0)).toBe(-80)   // deducted the capped amount, not 100
+    const SystemFlag = (await import('./models/SystemFlag')).default
+    const flag = await SystemFlag.findOne({ orgId: ORG, type: 'packing_shortage_confirmed' }).lean()
+    expect(flag).not.toBeNull()
   })
 
-  it('allows a coding tally within the label stock (exact fit → 0, no cap note)', async () => {
+  it('allows a coding tally within the label stock (exact fit → 0), no confirmShortage needed', async () => {
     const labelId = await seedMaterial('back_label', 'Sharbati back label', 80)
     const jobId = await codeJob()
     const res = await post(jobId, 'packer_code_all_pouches', 80, { materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }] })
@@ -122,23 +139,26 @@ describe('pack-tally packing-material gate', () => {
     const jobId = await codeJob()
     // 40 units × 2 pouches = 80 > 60 on hand → cap = floor(60/2) = 30 units.
     const res = await post(jobId, 'packer_code_all_pouches', 40, { materialsUsed: [{ materialId: pouchId, qtyPerUnit: 2 }] })
-    expect(res.status).toBe(200)
-    expect(res.body.count).toBe(30)
+    expect(res.status).toBe(409)
+    expect(res.body.maxUnits).toBe(30)
+    const confirmed = await post(jobId, 'packer_code_all_pouches', 40, { materialsUsed: [{ materialId: pouchId, qtyPerUnit: 2 }], confirmShortage: true })
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body.count).toBe(30)
   })
 
-  it('caps fill on blank pouches even when flour is plentiful', async () => {
+  it('stops fill on blank pouches even when flour is plentiful', async () => {
     await seedPool(9999)                                   // flour not the constraint
     const pouchId = await seedMaterial('blank_pouch', 'Blank 1kg pouch', 25)
     const job = await fillJob('MG-FILL')
     const res = await post(String(job._id), 'packer_fill_pouches', 40, { materialsUsed: [{ materialId: pouchId, qtyPerUnit: 1 }] })
-    expect(res.status).toBe(200)
-    expect(res.body.count).toBe(25)
+    expect(res.status).toBe(409)
+    expect(res.body.maxUnits).toBe(25)
   })
 
-  it('still rejects outright when NOTHING is achievable (zero stock)', async () => {
+  it('always rejects when NOTHING is achievable (zero stock), even with confirmShortage', async () => {
     const labelId = await seedMaterial('back_label', 'Sharbati back label', 0)
     const jobId = await codeJob()
-    const res = await post(jobId, 'packer_code_all_pouches', 10, { materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }] })
+    const res = await post(jobId, 'packer_code_all_pouches', 10, { materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }], confirmShortage: true })
     expect(res.status).toBe(409)
     expect(res.body.error).toBe('insufficient_material')
     expect(res.body.maxUnits).toBe(0)
@@ -146,14 +166,40 @@ describe('pack-tally packing-material gate', () => {
     expect(tallyCount).toBe(0)   // nothing written
   })
 
-  it('caps at the TIGHTEST material when a tally uses more than one', async () => {
+  it('caps at the TIGHTEST material when a tally uses more than one, once confirmed', async () => {
     const labelId = await seedMaterial('back_label', 'Back label', 80)   // covers 80 units
     const pouchId = await seedMaterial('printed_pouch', 'Printed pouch', 50)   // covers only 50 units
     const jobId = await codeJob()
     const res = await post(jobId, 'packer_code_all_pouches', 100, {
-      materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }, { materialId: pouchId, qtyPerUnit: 1 }],
+      materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }, { materialId: pouchId, qtyPerUnit: 1 }], confirmShortage: true,
     })
     expect(res.status).toBe(200)
     expect(res.body.count).toBe(50)   // bound by the scarcer pouch, not the labels
+  })
+
+  it('POST /pack-tally/notify-shortage raises a Supervisor-audience flag', async () => {
+    const jobId = await codeJob()
+    const res = await as(packer).post('/api/pack-tally/notify-shortage').send({
+      jobId, taskType: 'packer_code_all_pouches', label: 'back label',
+    })
+    expect(res.status).toBe(200)
+    const SystemFlag = (await import('./models/SystemFlag')).default
+    const flag = await SystemFlag.findOne({ orgId: ORG, type: 'packing_shortage_reported' }).lean()
+    expect(flag).not.toBeNull()
+    expect(flag!.severity).toBe('critical')
+    expect(flag!.audience).toContain('supervisor')
+  })
+})
+
+// The flour gate (above) already defaults to reject-with-maxUnits; confirmShortage extends it the
+// same way as packing materials, for the same reason — the milling/packing already happened physically.
+describe('pack-tally flour gate — confirmShortage top-up', () => {
+  it('confirmShortage:true logs the capped count instead of rejecting', async () => {
+    await seedPool(50)
+    const job = await fillJob()
+    const res = await post(String(job._id), 'packer_fill_pouches', 60, { confirmShortage: true })
+    expect(res.status).toBe(200)
+    expect(res.body.count).toBe(50)
+    expect(res.body.requestedCount).toBe(60)
   })
 })
