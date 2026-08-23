@@ -18,6 +18,7 @@ interface Row {
   // operator edits:
   poNumber: string; clientGstin: string
   committed?: 'ok' | string    // 'ok' or an error code
+  receiptId?: string           // the GrnReceipt this committed into — lets the row offer an inline "Undo"
 }
 
 const badge: Record<Resolution, string> = {
@@ -75,6 +76,13 @@ function windowRange(w: Win, now: number): { from: number | null; to: number | n
   return { from: new Date(fyStartYear, 3, 1).getTime(), to: null }
 }
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+// Translate a commit/move error code into operator-facing text. Anything unrecognised falls back to the raw code.
+function friendlyGrnError(code: string): string {
+  if (code === 'po_not_found') return "That PO number doesn't match any PO for this client — check the number and GSTIN."
+  if (code === 'parse_expired') return 'Parse expired — re-select this file and try again.'
+  if (code === 'same_po') return 'That is already the PO this document is filed under.'
+  return code
+}
 
 async function toBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -92,6 +100,7 @@ export default function GrnUploadPage() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [openUpload, setOpenUpload] = useState<Record<string, boolean>>({})   // expanded review rows
+  const [editingMatch, setEditingMatch] = useState<Record<string, boolean>>({})   // matched/ambiguous rows the operator is overriding to a different PO
 
   // Overview list state.
   const [overview, setOverview] = useState<OverviewRow[]>([])
@@ -112,6 +121,8 @@ export default function GrnUploadPage() {
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
   const [recording, setRecording] = useState<string | null>(null)   // "po|gstin" of the row being recognised
+  const [moveOpen, setMoveOpen] = useState<Record<string, { poNumber: string; clientGstin: string }>>({})   // keyed by `${receiptId}|${fileHash}` — the doc whose "move to different PO" form is open
+  const [moving, setMoving] = useState<string | null>(null)   // key of the move in flight
 
   const loadOverview = useCallback(async () => {
     setListErr('')
@@ -147,6 +158,30 @@ export default function GrnUploadPage() {
     } catch (e) { setListErr(String((e as Error).message ?? e)) }
   }
 
+  // Re-point an already-filed GRN document to a different PO (the system matched it wrong, or the
+  // operator fat-fingered the PO at commit time). Keeps the document + its parsed lines; recomputes
+  // reconciliation for both the old and new PO.
+  async function moveDoc(receiptId: string, fileHash: string, poNumber: string, clientGstin: string) {
+    const key = `${receiptId}|${fileHash}`
+    if (!poNumber.trim() || !clientGstin.trim()) return
+    setMoving(key); setListErr('')
+    try {
+      await apiPost(`/challans/grn-list/${receiptId}/move`, { fileHash, poNumber: poNumber.trim(), clientGstin: clientGstin.trim() })
+      setDetails(d => { const { [receiptId]: _drop, ...rest } = d; return rest })
+      setOpen(o => ({ ...o, [receiptId]: false }))
+      setMoveOpen(m => { const { [key]: _drop, ...rest } = m; return rest })
+      await loadOverview()
+    } catch (e) {
+      let msg = String((e as Error).message ?? e)
+      try {
+        const j = JSON.parse(msg)
+        if (j.error === 'duplicate_content') msg = 'The destination PO already has a GRN with identical numbers on it — looks like a duplicate.'
+        else if (j.error) msg = friendlyGrnError(j.error)
+      } catch { /* raw */ }
+      setListErr(msg)
+    } finally { setMoving(null) }
+  }
+
   // Recognise a forgotten dispatch: a GRN is in but no dispatch was ever recorded, so the PO reads
   // received ₹0. Records the dispatch from the PO's order lines, books AR, re-reconciles, and closes.
   async function recordDispatch(r: OverviewRow) {
@@ -177,10 +212,10 @@ export default function GrnUploadPage() {
     if (!row) return
     setBusy(true); setErr('')
     try {
-      const { results } = await apiPost<{ results: { fileHash: string; ok: boolean; error?: string }[] }>('/grn/commit',
+      const { results } = await apiPost<{ results: { fileHash: string; ok: boolean; error?: string; receiptId?: string }[] }>('/grn/commit',
         { items: [{ fileHash: row.fileHash, poNumber: row.poNumber.trim(), clientGstin: row.clientGstin.trim(), confirmDuplicate: true }] })
       const res = results[0]
-      setRows(rs => rs.map(r => r.fileHash === fileHash ? { ...r, committed: res?.ok ? 'ok' : (res?.error ?? 'failed') } : r))
+      setRows(rs => rs.map(r => r.fileHash === fileHash ? { ...r, committed: res?.ok ? 'ok' : (res?.error ?? 'failed'), receiptId: res?.receiptId } : r))
       if (res?.ok) await loadOverview()
     } catch (e) { setErr(String((e as Error).message ?? e)) } finally { setBusy(false) }
   }
@@ -222,6 +257,28 @@ export default function GrnUploadPage() {
     setRows(rs => rs.map((r, j) => j === i ? { ...r, ...patch } : r))
   }
 
+  // Discard an uploaded-but-not-yet-committed row (wrong file selected, or you've decided not to file it).
+  // Purely local — nothing has touched the PO/reconciliation yet, so there's nothing server-side to undo.
+  function removeRow(i: number) {
+    setRows(rs => rs.filter((_, j) => j !== i))
+  }
+
+  // Undo an already-committed row from right here in the upload table (same effect as "Remove" on the
+  // reconciliation view below, just without having to go find it there). The commit already deleted the
+  // parse cache for this file, so re-committing afterwards isn't possible from this row — drop it from
+  // the table too; re-upload the file if you need to re-file it.
+  async function undoRowCommit(i: number) {
+    const row = rows[i]
+    if (!row.receiptId) return
+    if (!window.confirm('Undo this commit? The GRN will be removed and reconciliation recomputed for its PO.')) return
+    setErr('')
+    try {
+      await apiPost(`/challans/grn-list/${row.receiptId}/remove`, { fileHash: row.fileHash })
+      setRows(rs => rs.filter((_, j) => j !== i))
+      await loadOverview()
+    } catch (e) { setErr(String((e as Error).message ?? e)) }
+  }
+
   const canCommit = (r: Row) => r.resolution !== 'duplicate' && !!r.poNumber.trim() && !!r.clientGstin.trim() && r.committed !== 'ok'
 
   async function commitAll() {
@@ -229,11 +286,11 @@ export default function GrnUploadPage() {
     try {
       const items = rows.filter(canCommit).map(r => ({ fileHash: r.fileHash, poNumber: r.poNumber.trim(), clientGstin: r.clientGstin.trim() }))
       if (!items.length) return
-      const { results } = await apiPost<{ results: { fileHash: string; ok: boolean; error?: string }[] }>('/grn/commit', { items })
+      const { results } = await apiPost<{ results: { fileHash: string; ok: boolean; error?: string; receiptId?: string }[] }>('/grn/commit', { items })
       const byHash = new Map(results.map(x => [x.fileHash, x]))
       setRows(rs => rs.map(r => {
         const res = byHash.get(r.fileHash)
-        return res ? { ...r, committed: res.ok ? 'ok' : (res.error ?? 'failed') } : r
+        return res ? { ...r, committed: res.ok ? 'ok' : (res.error ?? 'failed'), receiptId: res.receiptId } : r
       }))
       // A commit moves a PO from pending → reconciled/discrepancy — refresh the overview.
       await loadOverview()
@@ -340,7 +397,7 @@ export default function GrnUploadPage() {
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-1">GRNs</h1>
-      <p className="text-xs text-gray-400 mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched, then commit.</p>
+      <p className="text-xs text-gray-400 mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched — or hit "change" to correct one the system matched wrongly — then commit.</p>
 
       <label className="inline-block px-3 py-2 rounded bg-gray-800 text-white text-sm cursor-pointer">
         {busy ? 'Working…' : 'Choose GRN files'}
@@ -387,26 +444,55 @@ export default function GrnUploadPage() {
                       <span className={`px-2 py-0.5 rounded text-xs ${badge[r.resolution]}`}>{r.resolution}</span>
                     </td>
                     <td className="px-3 py-2 text-sm">
-                      {r.resolution === 'matched' || r.resolution === 'duplicate'
-                        ? <span>{r.poNumber} · <span className="text-gray-500">{r.matchedPo?.clientName ?? r.clientGstin}</span></span>
+                      {(r.resolution === 'matched' || r.resolution === 'ambiguous') && editingMatch[uk]
+                        ? <div className="flex flex-col gap-1">
+                            <div className="flex gap-1">
+                              <input className="border rounded px-1 py-0.5 text-sm w-28" placeholder="PO number" value={r.poNumber} onChange={e => edit(i, { poNumber: e.target.value })} />
+                              <input className="border rounded px-1 py-0.5 text-sm w-32" placeholder="Client GSTIN" value={r.clientGstin} onChange={e => edit(i, { clientGstin: e.target.value })} />
+                            </div>
+                            <button type="button" className="text-[11px] text-gray-400 hover:text-gray-600 self-start"
+                              onClick={() => {
+                                setEditingMatch(m => ({ ...m, [uk]: false }))
+                                edit(i, { poNumber: r.matchedPo?.poNumber ?? r.candidatePos?.[0]?.poNumber ?? r.poNumber, clientGstin: r.matchedPo?.clientGstin ?? r.candidatePos?.[0]?.clientGstin ?? r.clientGstin })
+                              }}>cancel</button>
+                          </div>
+                        : r.resolution === 'matched'
+                          ? <span>{r.poNumber} · <span className="text-gray-500">{r.matchedPo?.clientName ?? r.clientGstin}</span>
+                              {r.committed !== 'ok' && <button type="button" className="ml-1 text-[11px] text-blue-600 hover:underline" title="System matched this PO off the document — correct it if that's wrong" onClick={() => setEditingMatch(m => ({ ...m, [uk]: true }))}>change</button>}
+                            </span>
+                        : r.resolution === 'duplicate'
+                          ? <span>{r.poNumber} · <span className="text-gray-500">{r.matchedPo?.clientName ?? r.clientGstin}</span></span>
                         : r.resolution === 'ambiguous'
-                          ? <select className="border rounded px-1 py-0.5 text-sm" value={r.clientGstin}
-                              onChange={e => { const c = r.candidatePos?.find(x => x.clientGstin === e.target.value); edit(i, { clientGstin: e.target.value, poNumber: c?.poNumber ?? r.poNumber }) }}>
-                              {(r.candidatePos ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.poNumber} · {c.clientName ?? c.clientGstin}</option>)}
-                            </select>
+                          ? <div className="flex flex-col gap-1">
+                              <select className="border rounded px-1 py-0.5 text-sm" value={r.clientGstin}
+                                onChange={e => { const c = r.candidatePos?.find(x => x.clientGstin === e.target.value); edit(i, { clientGstin: e.target.value, poNumber: c?.poNumber ?? r.poNumber }) }}>
+                                {(r.candidatePos ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.poNumber} · {c.clientName ?? c.clientGstin}</option>)}
+                              </select>
+                              <button type="button" className="text-[11px] text-blue-600 hover:underline self-start" onClick={() => setEditingMatch(m => ({ ...m, [uk]: true }))}>none of these — type a PO</button>
+                            </div>
                           : <div className="flex gap-1">
                               <input className="border rounded px-1 py-0.5 text-sm w-28" placeholder="PO number" value={r.poNumber} onChange={e => edit(i, { poNumber: e.target.value })} />
                               <input className="border rounded px-1 py-0.5 text-sm w-32" placeholder="Client GSTIN" value={r.clientGstin} onChange={e => edit(i, { clientGstin: e.target.value })} />
                             </div>}
                     </td>
                     <td className="px-3 py-2 text-sm">
-                      {r.committed === 'ok' ? <span className="text-green-600">✓ committed</span>
-                        : r.committed === 'duplicate_content'
-                          ? <span className="text-amber-600">looks like a duplicate · <button type="button" className="underline hover:no-underline" disabled={busy} onClick={() => confirmDuplicate(r.fileHash)}>add anyway</button></span>
-                        : r.committed ? <span className="text-red-600">{r.committed}</span>
-                        : r.resolution === 'duplicate' ? <span className="text-gray-400">already uploaded</span>
-                        : r.error ? <span className="text-red-600">{r.error}</span>
-                        : <span className="text-gray-400">ready</span>}
+                      <div className="flex items-center gap-2">
+                        {r.committed === 'ok'
+                          ? <>
+                              <span className="text-green-600">✓ committed</span>
+                              {r.receiptId && <button type="button" className="text-xs text-blue-600 hover:underline" onClick={() => undoRowCommit(i)}>Undo</button>}
+                            </>
+                          : r.committed === 'duplicate_content'
+                            ? <span className="text-amber-600">looks like a duplicate · <button type="button" className="underline hover:no-underline" disabled={busy} onClick={() => confirmDuplicate(r.fileHash)}>add anyway</button></span>
+                          : r.committed ? <span className="text-red-600">{friendlyGrnError(r.committed)}</span>
+                          : r.resolution === 'duplicate' ? <span className="text-gray-400">already uploaded</span>
+                          : r.error ? <span className="text-red-600">{r.error}</span>
+                          : <span className="text-gray-400">ready</span>}
+                        {r.committed !== 'ok' && (
+                          <button type="button" className="text-xs text-gray-400 hover:text-red-600" title="Remove this file from the list — wrong file, or you've decided not to file it"
+                            onClick={() => removeRow(i)}>✕</button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                   {openUpload[uk] && lines.length > 0 && (
@@ -580,6 +666,7 @@ export default function GrnUploadPage() {
               <th className={th}>PO</th>
               <th className={th}>Client</th>
               <th className={th}>GRN</th>
+              <th className={`${th} text-right`} title="What the client ordered on this PO">Ordered</th>
               <th className={thNum} onClick={() => sortBy('dispatchedValue')}>Dispatched{sortArrow('dispatchedValue')}</th>
               <th className={thNum} onClick={() => sortBy('receivedValue')}>Received{sortArrow('receivedValue')}</th>
               <th className={thNum} onClick={() => sortBy('variance')} title="Dispatched minus received — the value not yet acknowledged by a GRN.">Variance{sortArrow('variance')}</th>
@@ -589,6 +676,15 @@ export default function GrnUploadPage() {
               {visible.map(r => {
                 const canExpand = !!r.grnReceiptId && r.grnCount > 0
                 const isOpen = r.grnReceiptId ? open[r.grnReceiptId] : false
+                // Ordered/Dispatched/Received/Variance all follow the Units/Kg/₹ toggle above. ₹ mode is
+                // pinned to the same authoritative scalars the rest of the app (variance/AR/closeout) uses
+                // — dispatched.value is always === dispatchedValue and accepted's units/kg ARE the GRN-recd
+                // total (see grn-overview's `acc`) — so switching to ₹ reproduces today's numbers exactly.
+                const fmt = fmtBasis(basis)
+                const orderedVal = tripOf(r.demand, basis)
+                const dispatchedVal = tripOf(r.dispatched, basis)
+                const receivedVal = r.receivedValue == null ? null : (basis === 'value' ? r.receivedValue : tripOf(r.accepted, basis))
+                const varianceVal = dispatchedVal - (receivedVal ?? 0)
                 return (
                 <Fragment key={`${r.poNumber}|${r.clientGstin}`}>
                   <tr className="border-t border-gray-100">
@@ -613,21 +709,25 @@ export default function GrnUploadPage() {
                       <span className={`px-2 py-0.5 rounded text-xs ${grnBadge[r.grnStatus].cls}`}>{grnBadge[r.grnStatus].label}</span>
                       {r.grnCount > 1 && <span className="text-[11px] text-gray-400 ml-1">×{r.grnCount}</span>}
                     </td>
-                    <td className={`${td} text-right`}>{inr(r.dispatchedValue)}</td>
-                    <td className={`${td} text-right`}>{inr(r.receivedValue)}</td>
-                    <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-amber-600' : 'text-red-600') : 'text-gray-400'}`}>{inr(r.variance)}</td>
+                    <td className={`${td} text-right text-gray-500`}>{fmt(orderedVal)}</td>
+                    <td className={`${td} text-right`}>{fmt(dispatchedVal)}</td>
+                    <td className={`${td} text-right`}>{receivedVal == null ? '—' : fmt(receivedVal)}</td>
+                    <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-amber-600' : 'text-red-600') : 'text-gray-400'}`}>{fmt(varianceVal)}</td>
                     <td className={`${td} text-right text-gray-500`}>{fmtDate(r.dispatchedAt)}</td>
                   </tr>
                   {isOpen && r.grnReceiptId && (
                     <tr className="border-t border-gray-50 bg-gray-50/60">
                       <td></td>
-                      <td colSpan={7} className="px-3 py-2">
+                      <td colSpan={8} className="px-3 py-2">
                         {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                           ? <span className="text-sm text-gray-400">Loading…</span>
                           : (details[r.grnReceiptId] as Detail).grns.length === 0
                             ? <span className="text-sm text-gray-400">No parsed documents on this receipt.</span>
                             : <div className="space-y-3">
-                                {(details[r.grnReceiptId] as Detail).grns.map((g, gi) => (
+                                {(details[r.grnReceiptId] as Detail).grns.map((g, gi) => {
+                                  const moveKey = `${r.grnReceiptId}|${g.fileHash}`
+                                  const move = moveOpen[moveKey]
+                                  return (
                                   <div key={gi} className="border border-gray-200 rounded bg-white p-2">
                                     <div className="flex items-center justify-between flex-wrap gap-1 mb-1">
                                       <span className="text-xs text-gray-500">
@@ -643,10 +743,34 @@ export default function GrnUploadPage() {
                                         {g.fileUrl
                                           ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">View source PDF ↗</a>
                                           : <span className="text-xs text-gray-400">no file</span>}
+                                        {r.grnReceiptId && !move && (
+                                          <button type="button" className="text-xs text-blue-600 hover:underline"
+                                            title="Filed against the wrong PO? Move this document (with its parsed lines) to the correct one."
+                                            onClick={() => setMoveOpen(m => ({ ...m, [moveKey]: { poNumber: '', clientGstin: r.clientGstin } }))}>
+                                            Move to different PO
+                                          </button>
+                                        )}
                                         {r.grnReceiptId && <button type="button" onClick={() => removeDoc(r.grnReceiptId!, g.fileHash)}
                                           className="text-xs text-red-600 hover:underline">Remove</button>}
                                       </span>
                                     </div>
+                                    {move && (
+                                      <div className="flex items-center gap-1 mb-2 bg-blue-50 border border-blue-100 rounded px-2 py-1.5">
+                                        <input className="border rounded px-1 py-0.5 text-sm w-32" placeholder="Correct PO number" value={move.poNumber}
+                                          onChange={e => setMoveOpen(m => ({ ...m, [moveKey]: { ...m[moveKey], poNumber: e.target.value } }))} />
+                                        <input className="border rounded px-1 py-0.5 text-sm w-32" placeholder="Client GSTIN" value={move.clientGstin}
+                                          onChange={e => setMoveOpen(m => ({ ...m, [moveKey]: { ...m[moveKey], clientGstin: e.target.value } }))} />
+                                        <button type="button" disabled={moving === moveKey || !move.poNumber.trim() || !move.clientGstin.trim()}
+                                          className="text-xs px-2 py-1 rounded bg-blue-600 text-white disabled:opacity-50"
+                                          onClick={() => moveDoc(r.grnReceiptId!, g.fileHash, move.poNumber, move.clientGstin)}>
+                                          {moving === moveKey ? 'Moving…' : 'Move'}
+                                        </button>
+                                        <button type="button" disabled={moving === moveKey} className="text-xs text-gray-500 hover:text-gray-700"
+                                          onClick={() => setMoveOpen(m => { const { [moveKey]: _drop, ...rest } = m; return rest })}>
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    )}
                                     {g.parsedLines.length === 0
                                       ? <p className="text-xs text-gray-400">No lines parsed.</p>
                                       : <table className="w-full">
@@ -670,7 +794,8 @@ export default function GrnUploadPage() {
                                           </tbody>
                                         </table>}
                                   </div>
-                                ))}
+                                  )
+                                })}
                               </div>}
                       </td>
                     </tr>
@@ -678,8 +803,8 @@ export default function GrnUploadPage() {
                 </Fragment>
                 )
               })}
-              {loaded && visible.length === 0 && <tr><td colSpan={8} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
-              {!loaded && <tr><td colSpan={8} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
+              {loaded && visible.length === 0 && <tr><td colSpan={9} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
+              {!loaded && <tr><td colSpan={9} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
             </tbody>
           </table>
         </div>

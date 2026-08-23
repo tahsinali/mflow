@@ -3,7 +3,7 @@ import { requireAuth, hasRole } from '../middleware/auth'
 import { pdfHash } from '../services/poDedup'
 import { parseGrnPdf, type ParsedGrn } from '../services/grnParse'
 import { parseGrnXlsx, parseGrnCsv } from '../services/grnParseXlsx'
-import { resolveGrnToPo } from '../services/grnMatch'
+import { resolveGrnToPo, resolvePoForClient } from '../services/grnMatch'
 import { commitGrn, poDispatchedLines } from '../services/grnReceipt'
 import { checkGrnSkus } from '../services/grnSkuValidate'
 import GrnParseCache from '../models/GrnParseCache'
@@ -82,10 +82,15 @@ router.post('/commit', requireAuth, async (req, res) => {
   const results: any[] = []
   for (const it of items) {
     const fileHash = String(it?.fileHash ?? '')
-    const poNumber = String(it?.poNumber ?? '').trim()
+    const typedPoNumber = String(it?.poNumber ?? '').trim()
     const clientGstin = String(it?.clientGstin ?? '').trim()
-    if (!fileHash || !poNumber || !clientGstin) { results.push({ fileHash, ok: false, error: 'bad_request' }); continue }
+    if (!fileHash || !typedPoNumber || !clientGstin) { results.push({ fileHash, ok: false, error: 'bad_request' }); continue }
     try {
+      // Canonicalize the operator-typed PO number against the org's real POs BEFORE committing — an
+      // unresolved typo/bare-number/wrong PO must error here, not silently create an orphan GrnReceipt
+      // under a poNumber no screen will ever find again.
+      const poNumber = await resolvePoForClient(orgId, clientGstin, typedPoNumber)
+      if (!poNumber) { results.push({ fileHash, ok: false, error: 'po_not_found' }); continue }
       // Cache lookup is inside the try so a transient DB failure fails only THIS row, not the whole batch.
       const cached = await GrnParseCache.findOne({ orgId, fileHash }).lean() as any
       if (!cached) { results.push({ fileHash, ok: false, error: 'parse_expired' }); continue }
