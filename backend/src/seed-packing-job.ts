@@ -2,8 +2,6 @@ import 'dotenv/config'
 import { connectDB } from './db'
 import ProductionJob from './models/ProductionJob'
 import Task from './models/Task'
-import Driver from './models/Driver'
-import Truck from './models/Truck'
 import { createTasksForJob } from './services/taskEngine'
 
 // Fast-forward seed for testing the PACKING + DISPATCH flow without clicking through
@@ -15,12 +13,6 @@ const RELEASE_TASK = 'qm_release_batch_code'
 
 async function seed() {
   await connectDB()
-
-  // Driver/truck registry for the dispatch dropdowns (idempotent).
-  await Driver.findOneAndUpdate({ orgId: ORG, name: 'Suresh K' }, { $setOnInsert: { phone: '98450 12345', createdBy: 'seed-script' } }, { upsert: true })
-  await Driver.findOneAndUpdate({ orgId: ORG, name: 'Manjunath' }, { $setOnInsert: { phone: '99001 22334', createdBy: 'seed-script' } }, { upsert: true })
-  await Truck.findOneAndUpdate({ orgId: ORG, plate: 'KA-01-AB-1234' }, { $setOnInsert: { insuranceNo: 'INS-88210', createdBy: 'seed-script' } }, { upsert: true })
-  await Truck.findOneAndUpdate({ orgId: ORG, plate: 'KA-05-CD-9911' }, { $setOnInsert: { insuranceNo: 'INS-77321', createdBy: 'seed-script' } }, { upsert: true })
 
   const now = Date.now()
   const job = await ProductionJob.create({

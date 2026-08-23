@@ -36,11 +36,6 @@ const ChallanSchema = new mongoose.Schema({
   invoiceNo: String,   // assigned at dispatch
   ewayBillNo: String,        // external e-way bill number (generated outside MFlow; legally required >Rs.50k)
   externalInvoiceNo: String, // optional external/accounting invoice number for this consignment
-  driverName: String, driverPhone: String, truckPlate: String, insuranceNo: String, receiverPhone: String,
-  attn: String,   // consignee attention/contact person, shown on the delivery challan
-  // #6: vehicle storage condition check at loading (HACCP — clean/dry/odour-free, cold-chain if any).
-  vehicleStorageCondition: { type: String, enum: ['ok', 'not_ok'] },
-  vehicleStorageNote: String,
   gstMode: { type: String, enum: ['intra', 'inter'] },
   lines: { type: [ChallanLineSchema], default: [] },
   status: { type: String, enum: ['draft', 'dispatched', 'reconciled', 'discrepancy'], default: 'draft' },

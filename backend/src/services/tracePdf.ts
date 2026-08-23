@@ -231,7 +231,6 @@ export function streamTracePdf(
     twoCol(doc, [
       ['Challan', D(x.challanNo)], ['Invoice', D(x.invoiceNo)],
       ['Dispatched', dt(x.dispatchedAt)], ['By', D(x.dispatchedBy)],
-      ['Driver', `${D(x.driverName)} ${x.driverPhone || ''}`.trim()], ['Truck', D(x.truckPlate)],
       ['Cartons', D(x.cartons)], ['Units', D(x.units)],
       ['Weight (kg)', D(x.weightKg)], ['Status', pretty(x.status)],
     ], L, W)

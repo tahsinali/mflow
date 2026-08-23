@@ -129,8 +129,7 @@ async function seed() {
   await Challan.create({
     orgId: ORG, clientGstin: '29ABCDE1234F1Z5', clientName: 'FirstClub',
     challanNo: 'CH-TRACE-001', invoiceNo: 'INV-TRACE-001',
-    driverName: 'Suresh K', driverPhone: '98450 12345', truckPlate: 'KA-01-AB-1234',
-    insuranceNo: 'INS-88210', receiverPhone: '90000 11122', gstMode: 'intra', status: 'dispatched',
+    gstMode: 'intra', status: 'dispatched',
     lines: [{ jobId, clientSku: 'FC-SHB-500', productLabel: 'Sharbati Atta', batchCode: BATCH, packSizeGrams: 500, dispatchedUnits: 1000, dispatchedCartons: 50, dispatchedWeightKg: 500, unitSellPrice: 199 }],
     dispatchedBy: ASSIGNEE.dispatcher, dispatchedAt: new Date(now), createdBy: 'seed-trace-demo',
   })

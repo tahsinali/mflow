@@ -20,8 +20,6 @@ import MaterialPO from '../models/MaterialPO'
 import MaterialBom from '../models/MaterialBom'
 import PackingMaterial from '../models/PackingMaterial'
 import Vendor from '../models/Vendor'
-import Driver from '../models/Driver'
-import Truck from '../models/Truck'
 import Counter from '../models/Counter'
 import Organization from '../models/Organization'
 import GrnReceipt from '../models/GrnReceipt'
@@ -29,7 +27,7 @@ import GrnReceipt from '../models/GrnReceipt'
 const DEMO_ORG = 'millstory-demo'
 
 // Wipe EVERY org-scoped collection for the demo tenant so a reset returns to a clean baseline
-// regardless of what was clicked through during a demo (mill runs, tallies, adjustments, drivers…).
+// regardless of what was clicked through during a demo (mill runs, tallies, adjustments…).
 // The demo org is isolated, so deleting by orgId is safe and complete. Keep this exhaustive — a seed
 // that writes a collection the purge misses will accumulate across reseeds (the StockAdjustment bug).
 export async function purgeDemo() {
@@ -54,8 +52,6 @@ export async function purgeDemo() {
     MaterialBom.deleteMany({ orgId: DEMO_ORG }),
     PackingMaterial.deleteMany({ orgId: DEMO_ORG }),
     Vendor.deleteMany({ orgId: DEMO_ORG }),
-    Driver.deleteMany({ orgId: DEMO_ORG }),
-    Truck.deleteMany({ orgId: DEMO_ORG }),
     GrnReceipt.deleteMany({ orgId: DEMO_ORG }),
     Counter.deleteMany({ key: /millstory-demo/ }),
     Organization.deleteMany({ slug: DEMO_ORG }),

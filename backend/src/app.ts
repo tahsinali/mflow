@@ -9,8 +9,6 @@ import adminRouter from './routes/admin'
 import subLotsRouter from './routes/sublots'
 import millRunsRouter from './routes/millRuns'
 import packTallyRouter from './routes/packTally'
-import driversRouter from './routes/drivers'
-import trucksRouter from './routes/trucks'
 import challansRouter from './routes/challans'
 import grnRouter from './routes/grn'
 import stockRouter from './routes/stock'
@@ -99,8 +97,6 @@ export function createApp() {
   app.use('/api/sublots', subLotsRouter)
   app.use('/api/mill-runs', millRunsRouter)
   app.use('/api/pack-tally', packTallyRouter)
-  app.use('/api/drivers', driversRouter)
-  app.use('/api/trucks', trucksRouter)
   app.use('/api/challans', challansRouter)
   app.use('/api/grn', grnRouter)
   app.use('/api/materials', materialsRouter)

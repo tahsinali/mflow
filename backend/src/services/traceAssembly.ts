@@ -211,8 +211,6 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   const dispatch = ch ? {
     challanNo: ch.challanNo, invoiceNo: ch.invoiceNo, status: ch.status,
     dispatchedAt: ch.dispatchedAt, dispatchedBy: ch.dispatchedBy,
-    driverName: ch.driverName, driverPhone: ch.driverPhone, truckPlate: ch.truckPlate,
-    insuranceNo: ch.insuranceNo, receiverPhone: ch.receiverPhone,
     units: line?.dispatchedUnits, cartons: line?.dispatchedCartons, weightKg: line?.dispatchedWeightKg,
   } : null
 

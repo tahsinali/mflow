@@ -725,8 +725,6 @@ export default function TracePage() {
                 <Row label="Challan">{trace.dispatch.challanNo || '—'}</Row>
                 <Row label="Invoice">{trace.dispatch.invoiceNo || '—'}</Row>
                 <Row label="Dispatched">{formatDateTime(trace.dispatch.dispatchedAt)}{trace.dispatch.dispatchedBy ? ` · by ${trace.dispatch.dispatchedBy}` : ''}</Row>
-                <Row label="Driver">{`${trace.dispatch.driverName || '—'} ${trace.dispatch.driverPhone || ''}`.trim()}</Row>
-                <Row label="Truck">{trace.dispatch.truckPlate || '—'}</Row>
                 <Row label="Totals">{`${trace.dispatch.cartons ?? '—'} cartons · ${trace.dispatch.units ?? '—'} units · ${trace.dispatch.weightKg ?? '—'} kg`}</Row>
               </dl>
             )}
