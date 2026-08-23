@@ -31,6 +31,7 @@ router.get('/', requireAuth, async (_req, res) => {
       const c = cfgByGstin.get(clientGstin)
       return {
         clientGstin, clientName,
+        shortName: c?.shortName ?? '',
         paymentTermsDays: c?.paymentTermsDays ?? 0,
         billingEmail: c?.billingEmail ?? '',
         sendReminders: c?.sendReminders ?? false,
@@ -47,6 +48,7 @@ router.put('/', requireAuth, async (req, res) => {
   if (!clientGstin) return res.status(400).json({ error: 'client_required' })
   const set: Record<string, unknown> = { createdBy: res.locals.uid }
   if (typeof b.clientName === 'string' && b.clientName.trim()) set.clientName = b.clientName.trim()
+  if (b.shortName !== undefined) set.shortName = String(b.shortName ?? '').trim()
   if (b.paymentTermsDays !== undefined) {
     const d = Number(b.paymentTermsDays)
     if (!Number.isInteger(d) || d < 0 || d > 365) return res.status(400).json({ error: 'invalid_terms' })

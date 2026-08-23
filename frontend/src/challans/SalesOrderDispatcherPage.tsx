@@ -6,7 +6,7 @@ import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
 interface Triple { units: number; kg: number; value: number }   // same metric in Units / Kg / ₹
 interface OverviewRow {
-  poNumber: string; clientGstin: string; clientName: string | null
+  poNumber: string; clientGstin: string; clientName: string | null; clientShortName: string | null
   poStatus: 'open' | 'closed'; closeReason: string | null
   dispatchedValue: number; receivedValue: number | null; variance: number
   grnStatus: GrnStatus; grnReceiptId: string | null; grnCount: number
@@ -426,7 +426,7 @@ export default function SalesOrderDispatcherPage() {
                       </button>
                     )}
                   </td>
-                  <td className={td}>{r.clientName ?? r.clientGstin}</td>
+                  <td className={td} title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>{r.clientShortName ?? r.clientName ?? r.clientGstin}</td>
                   <td className={td}>
                     <span className={`px-2 py-0.5 rounded text-xs ${grnBadge[r.grnStatus].cls}`}>{grnBadge[r.grnStatus].label}</span>
                     {r.grnCount > 1 && <span className="text-[11px] text-gray-400 ml-1">×{r.grnCount}</span>}

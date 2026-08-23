@@ -18,6 +18,7 @@ import { recognizeDispatchFromGrn } from '../services/grnDispatchRecognition'
 import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import ClientTerms from '../models/ClientTerms'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -281,10 +282,12 @@ router.get('/grn-list', requireAuth, async (req, res) => {
 router.get('/grn-overview', requireAuth, async (_req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
-  const [history, receipts] = await Promise.all([
+  const [history, receipts, terms] = await Promise.all([
     buildDispatchHistory(orgId),
     GrnReceipt.find({ orgId }).select('poNumber clientGstin status grns').lean(),
+    ClientTerms.find({ orgId, shortName: { $nin: [null, ''] } }).select('clientGstin shortName').lean(),
   ])
+  const shortNameByGstin = new Map((terms as any[]).map(t => [t.clientGstin as string, t.shortName as string]))
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
   // Lookups for the quality funnel in three bases (Units / Kg / ₹):
@@ -401,6 +404,7 @@ router.get('/grn-overview', requireAuth, async (_req, res) => {
         : 'reconciled'
     return {
       poNumber: h.poNumber, clientGstin: h.clientGstin, clientName: h.clientName,
+      clientShortName: shortNameByGstin.get(h.clientGstin) ?? null,
       poStatus: h.status, closeReason: h.closeReason,
       dispatchedValue: h.dispatchedValue,
       receivedValue: h.receivedValue,                 // null when no GRN
