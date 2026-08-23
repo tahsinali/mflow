@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import Challan from '../models/Challan'
 import ProductionJob from '../models/ProductionJob'
+import PackTally from '../models/PackTally'
 import Organization from '../models/Organization'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { assignChallanNo } from '../services/challanNumber'
@@ -20,6 +21,7 @@ import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
+import { getPoDispatchLines } from '../services/poDispatchDetail'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -599,7 +601,16 @@ router.post('/finalize', requireAuth, async (req, res) => {
   // filter(Boolean): skip job-less GRN-recognized lines (jobId: null) so "null" never reaches the ObjectId cast.
   const jobIds = [...new Set(challans.flatMap(c => (c.get('lines') as any[]).map(l => l.jobId).filter(Boolean).map(String)))]
   const jobs = await ProductionJob.find({ orgId, _id: { $in: jobIds } }).select('packedUnits').lean()
-  const packedByJob = new Map(jobs.map(j => [String(j._id), Number(j.packedUnits) || 0]))
+  // The production cap uses whichever is HIGHER: job.packedUnits (the terminal-task snapshot) or the
+  // live PackTally sum. A job dispatched via the per-PO detail page's live suggestion (decision #10)
+  // may not have completed its terminal task yet, so packedUnits alone would wrongly cap it at 0/stale
+  // — for an already-done job the two numbers are equal (packedUnits IS that sum), so this is a no-op there.
+  const liveTallies = jobIds.length
+    ? await PackTally.find({ orgId, jobId: { $in: jobIds }, taskType: 'packer_box_and_carton' }).select('jobId count').lean()
+    : []
+  const liveByJob = new Map<string, number>()
+  for (const t of liveTallies) { const k = String(t.jobId); liveByJob.set(k, (liveByJob.get(k) ?? 0) + (Number(t.count) || 0)) }
+  const packedByJob = new Map(jobs.map(j => [String(j._id), Math.max(Number(j.packedUnits) || 0, liveByJob.get(String(j._id)) ?? 0)]))
   const alreadyByJob = await dispatchedTotalByJob(orgId, jobIds)
   const entries: any[] = []
   for (const c of challans) {
@@ -704,6 +715,73 @@ router.post('/finalize', requireAuth, async (req, res) => {
     try { await reconcileReceivableCreditForPo(orgId, po, g) } catch (e) { console.error('[ar credit] non-fatal:', e) }
   }
   res.json({ ok: true, dispatched: challans.length, closed: closedCount })
+})
+
+// Per-PO dispatch detail (spec §2): every SKU line attributed to this PO, with a live-PackTally
+// "ship now" suggestion capped at what's actually still owed — reads real-time progress instead of
+// waiting for the packing task to be marked done (the thing that made a mostly-packed PO invisible).
+router.get('/po-dispatch-lines', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const poNumber = String(req.query.poNumber ?? '').trim()
+  const clientGstin = String(req.query.clientGstin ?? '').trim()
+  if (!poNumber || !clientGstin) return res.status(400).json({ error: 'missing_params' })
+  try {
+    const detail = await getPoDispatchLines(res.locals.orgId, poNumber, clientGstin)
+    res.json(detail)
+  } catch (err) {
+    const code = err instanceof Error ? err.message : ''
+    if (code === 'po_not_found') return res.status(404).json({ error: 'po_not_found' })
+    console.error('[po-dispatch-lines]', err)
+    res.status(400).json({ error: 'po_dispatch_lines_failed' })
+  }
+})
+
+// Create ONE draft challan for this PO with the operator's own "ship now" quantities (not defaulted
+// from job.packedUnits) — the detail page's single consolidated dispatch (decision #9). The caller
+// finalizes it immediately after via the existing POST /finalize, unchanged — this only replaces how
+// the DRAFT gets its line quantities, everything downstream (validation, AR, FG debit, auto-close,
+// makeup) is the same already-correct path every other dispatch surface uses.
+router.post('/po-draft', requireAuth, async (req, res) => {
+  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
+  const orgId = res.locals.orgId
+  const poNumber = typeof req.body?.poNumber === 'string' ? req.body.poNumber.trim() : ''
+  const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
+  const inLines = Array.isArray(req.body?.lines) ? req.body.lines : []
+  if (!poNumber || !clientGstin || !inLines.length) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed' })
+    const { header, lines } = await getPoDispatchLines(orgId, poNumber, clientGstin)
+    const byJob = new Map(lines.map(l => [l.jobId, l]))
+    const wanted = new Map<string, number>(inLines.map((l: any) => [String(l.jobId), Number(l.units) || 0]).filter((x: [string, number]) => x[1] > 0))
+    if (!wanted.size) return res.status(400).json({ error: 'nothing_to_dispatch' })
+    const challanLines: any[] = []
+    for (const [jobId, units] of wanted) {
+      const line = byJob.get(jobId)
+      if (!line) return res.status(400).json({ error: 'job_not_on_po', jobId })
+      // The operator's own upper bound is what's actually owed — never let a typo ship more than the
+      // PO ordered (the SAME per-line cap /finalize re-checks at commit; enforced here too so the
+      // draft itself is never created wrong).
+      if (units > line.remainingUnits + 1e-6) {
+        return res.status(409).json({ error: 'exceeds_remaining', jobId, clientSku: line.clientSku, remainingUnits: line.remainingUnits, entered: units })
+      }
+      challanLines.push({
+        jobId, clientSku: line.clientSku, productLabel: line.productLabel, batchCode: line.batchCode,
+        packSizeGrams: line.packSizeGrams, dispatchedUnits: units,
+        dispatchedWeightKg: line.packSizeGrams ? (units * line.packSizeGrams) / 1000 : undefined,
+        unitSellPrice: line.unitSellPrice, hsn: line.hsn, gstRate: line.gstRate, coo: line.coo,
+      })
+    }
+    const challan = await Challan.create({
+      orgId, clientGstin, clientName: header.clientName, poNumbers: [poNumber],
+      challanNo: await assignChallanNo(orgId), lines: challanLines, createdBy: res.locals.uid,
+    })
+    res.json(challan)
+  } catch (err) {
+    const code = err instanceof Error ? err.message : ''
+    if (code === 'po_not_found') return res.status(404).json({ error: 'po_not_found' })
+    console.error('[po-draft]', err)
+    res.status(400).json({ error: 'po_draft_failed' })
+  }
 })
 
 // Per-PO dispatch events for History expansion.
