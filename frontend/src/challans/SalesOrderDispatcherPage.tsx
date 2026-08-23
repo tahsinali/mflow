@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { apiGet, apiPost, apiDelete } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { useAuth } from '../auth/AuthContext'
@@ -551,6 +552,7 @@ export default function SalesOrderDispatcherPage() {
             {moneyAccess && <th className={thNum} onClick={() => sortBy('mlotTotal')} title="Money left on table — final for closed POs, provisional (recon gap only) for open POs with a GRN already in.">MLOT{sortArrow('mlotTotal')}</th>}
             <th className={thNum} onClick={() => sortBy('fillRate')} title="Accepted ÷ demand, once a GRN is in.">Fill %{sortArrow('fillRate')}</th>
             <th className={`${th} text-right cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('dispatchedAt')}>Dispatched On{sortArrow('dispatchedAt')}</th>
+            <th className={th}></th>
           </tr></thead>
           <tbody>
             {visible.map(r => {
@@ -611,11 +613,19 @@ export default function SalesOrderDispatcherPage() {
                   )}
                   <td className={`${td} text-right text-gray-500`}>{pct(fillRateOf(r))}</td>
                   <td className={`${td} text-right text-gray-500`}>{fmtDate(r.dispatchedAt)}</td>
+                  <td className={`${td} text-right`}>
+                    {r.poStatus === 'open' && (
+                      <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}`}
+                        className="inline-block px-2.5 py-1 rounded bg-gray-800 text-white text-xs font-medium hover:bg-gray-700">
+                        Dispatch
+                      </Link>
+                    )}
+                  </td>
                 </tr>
                 {isOpen && r.grnReceiptId && (
                   <tr className="border-t border-gray-50 bg-gray-50/60">
                     <td></td>
-                    <td colSpan={moneyAccess ? 13 : 12} className="px-3 py-2">
+                    <td colSpan={moneyAccess ? 15 : 14} className="px-3 py-2">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                         ? <span className="text-sm text-gray-400">Loading…</span>
                         : (details[r.grnReceiptId] as Detail).grns.length === 0
@@ -700,8 +710,8 @@ export default function SalesOrderDispatcherPage() {
               </Fragment>
               )
             })}
-            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 14 : 13} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
-            {!loaded && <tr><td colSpan={moneyAccess ? 14 : 13} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
+            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
+            {!loaded && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
           </tbody>
         </table>
       </div>

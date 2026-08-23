@@ -57,6 +57,7 @@ import ChallanDetailPage from './challans/ChallanDetailPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import DispatchHistoryPage from './challans/DispatchHistoryPage'
 import SalesOrderDispatcherPage from './challans/SalesOrderDispatcherPage'
+import PoDispatchDetailPage from './challans/PoDispatchDetailPage'
 import GrnUploadFormPage from './challans/GrnUploadFormPage'
 import TracePage from './trace/TracePage'
 import QualityDashboardPage from './quality/QualityDashboardPage'
@@ -193,6 +194,7 @@ export default function App() {
             <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
             <Route path="/dispatch/review" element={<DispatchReviewPage />} />
             <Route path="/sales-order-dispatcher" element={<SalesOrderDispatcherPage />} />
+            <Route path="/sales-order-dispatcher/dispatch" element={<PoDispatchDetailPage />} />
             <Route path="/po-ledger" element={<Navigate to="/sales-order-dispatcher" replace />} />
             <Route path="/dispatch/grn" element={<Navigate to="/sales-order-dispatcher" replace />} />
             <Route path="/upload-grn" element={<GrnUploadFormPage />} />
