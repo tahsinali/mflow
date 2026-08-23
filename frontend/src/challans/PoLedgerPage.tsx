@@ -60,8 +60,8 @@ function friendlyGrnError(code: string): string {
   return code
 }
 
-// Every PO, its dispatch/GRN reconciliation, and close-out in one table. GRN document ingest lives on
-// its own page now (Utilities → Upload GRN, GrnUploadFormPage.tsx) — this page is purely the ledger.
+// Every PO, its dispatch/GRN reconciliation, and close-out in one table. GRN document ingest is its
+// own page (GrnUploadFormPage.tsx at /upload-grn), linked from here rather than a separate nav item.
 export default function PoLedgerPage() {
   const [overview, setOverview] = useState<OverviewRow[]>([])
   const [now] = useState(() => Date.now())   // stable clock for the time-window presets
@@ -271,8 +271,14 @@ export default function PoLedgerPage() {
 
   return (
     <div className="p-4 max-w-5xl mx-auto">
-      <h1 className="text-lg font-semibold mb-1">PO Ledger</h1>
-      <p className="text-xs text-gray-400 mb-3">Every PO and where its GRN stands. <b>Awaiting GRN</b> = shipped but no GRN back yet — chase these. <b>Not shipped</b> = ordered, not dispatched (no GRN due). Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse. To file a new GRN document, use <a href="/upload-grn" className="text-blue-600 hover:underline">Upload GRN</a> (Utilities).</p>
+      <div className="flex items-start justify-between gap-3 flex-wrap mb-1">
+        <h1 className="text-lg font-semibold">PO Ledger</h1>
+        <div className="flex items-center gap-2 text-sm">
+          <a href="/po" className="px-3 py-1.5 rounded border border-gray-200 text-gray-700 hover:border-gray-400">+ Upload a new Sales Order</a>
+          <a href="/upload-grn" className="px-3 py-1.5 rounded border border-gray-200 text-gray-700 hover:border-gray-400">+ Upload a GRN for an existing Sales Order</a>
+        </div>
+      </div>
+      <p className="text-xs text-gray-400 mb-3">Every PO and where its GRN stands. <b>Awaiting GRN</b> = shipped but no GRN back yet — chase these. <b>Not shipped</b> = ordered, not dispatched (no GRN due). Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
 
       {/* Time window (dispatch date) */}
       <div className="flex items-center gap-2 flex-wrap mb-2">

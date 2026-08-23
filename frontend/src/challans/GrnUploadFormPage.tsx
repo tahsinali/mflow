@@ -42,9 +42,8 @@ async function toBase64(file: File): Promise<string> {
   })
 }
 
-// Upload/parse/commit GRN documents against a PO. Reconciliation + close now live on the PO Ledger
-// (see PoLedgerPage.tsx) — this page is just the ingest step, moved under Utilities so it doesn't
-// compete with the ledger for top billing on the Money nav.
+// Upload/parse/commit GRN documents against a PO. Reconciliation + close live on the PO Ledger (see
+// PoLedgerPage.tsx), which links here — this page is just the ingest step, not in the main nav itself.
 export default function GrnUploadFormPage() {
   const { user } = useAuth()
   const orgId = user?.orgId ?? ''

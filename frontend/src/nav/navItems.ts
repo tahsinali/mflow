@@ -153,7 +153,8 @@ export const NAV: NavSectionDef[] = [
       // per-job `siever_sieve_run` task card for NEW flour. Siever-only; legacy in-flight job task
       // cards are untouched and still reachable via My Tasks.
       { label: 'Milling Production', path: '/production/run', icon: Wheat, roles: ['miller', 'siever', ...PLANNER_ROLES] },
-      { label: 'Upload Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      // Read/analysis only — uploading a new Sales Order lives on the PO Ledger (Money section) now.
+      { label: 'Sales Order Analyzer', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
@@ -270,8 +271,8 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Money',
     entries: [
-      // Every PO's dispatch/GRN/close-out state. Filing a new GRN document is a separate Upload GRN
-      // page now (under Utilities) — this is purely the reconciliation ledger.
+      // Every PO's dispatch/GRN/close-out state, PLUS the entry points to upload a new Sales Order
+      // and to upload a GRN for an existing one (links on the page itself, not separate nav items).
       { label: 'PO Ledger', path: '/po-ledger', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // Per-PO Ordered/Dispatched/GRN/MLOT — plant-manager-only ₹ view, so it lives with the rest of Money.
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
@@ -309,9 +310,6 @@ export const NAV: NavSectionDef[] = [
       { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
       { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: [...MGRS, 'supervisor'] },
-      // Filing a GRN document — separated out from the PO Ledger (Money section) so ingest doesn't
-      // compete with reconciliation for top billing there.
-      { label: 'Upload GRN', path: '/upload-grn', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
     ],
   },
   {
