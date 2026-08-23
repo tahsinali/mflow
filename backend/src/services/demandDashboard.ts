@@ -50,6 +50,7 @@ export interface DemandFacts {
   soCode: string          // the app's Sales-Order short code (client initials + month + day), the primary id
   poNumbers: string[]     // the component customer PO number(s) this SO run was built from
   clientName: string | null
+  clientGstin: string | null
   status: string
   closeReason: 'all_dispatched' | 'expired' | null
   // Temporal framing so the narrative uses the right tense: a closed order (dispatched/short-closed) reads
@@ -268,6 +269,7 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
       soCode: code,
       poNumbers,
       clientName: (po.get('clientName') as string | null) ?? null,
+      clientGstin: (po.get('clientGstin') as string | null) ?? null,
       status, closeReason, closed, dueStatus,
       dispatchTargetDate: istDay(targetDate),
       orderedUnits, orderedKg, codedUnits, packedUnits, deliveredUnits, deliveredKg,

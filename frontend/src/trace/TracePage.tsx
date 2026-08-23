@@ -377,7 +377,7 @@ export default function TracePage() {
                 <FileText size={13} />{pdfBusy ? 'Generating…' : 'PDF report'}</button>
             </div>
             <dl className="grid grid-cols-2 gap-x-5 gap-y-1 mt-3">
-              <Row label="Client">{job.clientName || '—'}</Row>
+              <Row label="Client">{job.clientShortName || job.clientName || '—'}</Row>
               <Row label="PO number">{job.poNumber || '—'}</Row>
               <Row label="Client SKU">{job.clientSku || '—'}</Row>
               <Row label="Quantity">{`${job.qty ?? '—'} ${job.unit ?? ''}`}</Row>

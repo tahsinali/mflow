@@ -6,6 +6,7 @@ import { MaterialCombobox } from '../materials/MaterialCombobox'
 interface Mapping {
   _id: string
   clientName?: string
+  clientShortName?: string | null
   clientGstin: string
   clientSku: string
   ourSku?: string | null
@@ -264,7 +265,7 @@ export default function SkuCatalogPage() {
     return (
       <div key={m._id} className={`bg-white rounded-lg p-3 shadow-sm border-l-4 ${m.status === 'pending' ? 'border-l-amber-400' : 'border-l-green-500'} ${need ? 'ring-2 ring-amber-300' : ''}`}>
         <div className="flex justify-between items-baseline">
-          <p className="text-xs text-gray-400">{m.clientName || m.clientGstin} · <span className="font-mono">{m.clientSku}</span></p>
+          <p className="text-xs text-gray-400" title={m.clientShortName ? (m.clientName ?? undefined) : undefined}>{m.clientShortName || m.clientName || m.clientGstin} · <span className="font-mono">{m.clientSku}</span></p>
           <div className="flex gap-1 items-center">
             {isDup(m) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700" title="Another SKU for this client has the same label and pack size — check they aren't the same product entered twice, or fix the pack size.">⚠ possible duplicate</span>}
             {m.status === 'pending'

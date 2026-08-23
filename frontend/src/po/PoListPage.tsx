@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiDelete, apiPost } from '../api/client'
+import { apiGet, apiPost } from '../api/client'
 import { ChartCard } from './poCharts'
 
 interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null; packSizeGrams?: number | null }
@@ -70,24 +70,6 @@ export default function PoListPage() {
   }, [client, from, to, status])
   useEffect(() => { load() }, [load])
 
-  // Delete a PO + all jobs it created. Backend returns 409 if any task is already done; we warn and
-  // let the manager force through. Stops row navigation since the trash control is its own button.
-  const del = async (po: ListPo) => {
-    if (!confirm(`Delete Sales Order ${po.poNumber || ''}? Any jobs it created and their progress will be permanently removed.`)) return
-    try {
-      await apiDelete(`/po/${po._id}`); await load()
-    } catch (e) {
-      let parsed: { error?: string; completedCount?: number } = {}
-      try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
-      if (parsed.error === 'tasks_completed') {
-        if (confirm(`⚠ ${parsed.completedCount} task(s) on this Sales Order are already completed. Delete anyway and erase that progress?`)) {
-          try { await apiDelete(`/po/${po._id}?force=true`); await load() }
-          catch { setErr("Couldn't delete Sales Order — check the backend connection.") }
-        }
-      } else { setErr("Couldn't delete Sales Order — check the backend connection.") }
-    }
-  }
-
   // Consolidate every line across the filtered POs by raw client SKU.
   const { unitsData, revenueData, weightData, totalUnits, totalRevenue, totalWeightKg, unpricedUnits, unweighedUnits } = useMemo(() => {
     const agg = new Map<string, { name: string; units: number; revenue: number; priced: number; weightKg: number; weighed: number }>()
@@ -117,11 +99,8 @@ export default function PoListPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
-        <h1 className="font-semibold text-gray-900">Sales Orders</h1>
-        <div className="flex items-center gap-3">
-          <button onClick={createManual} className="text-sm text-gray-600">+ New (manual)</button>
-          <button onClick={() => nav('/po')} className="text-sm text-blue-600">+ Upload PDF</button>
-        </div>
+        <h1 className="font-semibold text-gray-900">Sales Order Analyzer</h1>
+        <button onClick={createManual} className="text-sm text-gray-600">+ New (manual)</button>
       </div>
 
       {/* Filters */}
@@ -171,23 +150,19 @@ export default function PoListPage() {
       {!loading && pos.length === 0 && <p className="text-sm text-gray-400">No Sales Orders match these filters.</p>}
       <div className="space-y-2">
         {pos.map(po => (
-          <div key={po._id} className="bg-white rounded-lg shadow-sm flex items-stretch overflow-hidden">
-            <button onClick={() => nav(`/po/review/${po._id}`)}
-              className="flex-1 min-w-0 p-3 text-left hover:bg-gray-50">
-              <div className="flex justify-between items-baseline gap-2">
-                <span className="text-sm font-medium text-gray-900 truncate">{po.poNumber || '(no PO#)'}</span>
-                <span className="shrink-0 flex items-center gap-1">
-                  {isPastDue(po) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">PAST DUE</span>}
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
-                </span>
-              </div>
-              <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
-              <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
-              {createdVal(po.createdAt) && <p className="text-[11px] text-gray-300 mt-0.5">created {createdVal(po.createdAt)}</p>}
-            </button>
-            <button onClick={() => del(po)} title="Delete Sales Order"
-              className="shrink-0 px-3 border-l border-gray-100 text-gray-300 hover:text-red-600 hover:bg-red-50">🗑</button>
-          </div>
+          <button key={po._id} onClick={() => nav(`/po/review/${po._id}`)}
+            className="w-full bg-white rounded-lg shadow-sm p-3 text-left hover:bg-gray-50">
+            <div className="flex justify-between items-baseline gap-2">
+              <span className="text-sm font-medium text-gray-900 truncate">{po.poNumber || '(no PO#)'}</span>
+              <span className="shrink-0 flex items-center gap-1">
+                {isPastDue(po) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">PAST DUE</span>}
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${STATUS_CLS[po.status] ?? 'bg-gray-100 text-gray-500'}`}>{po.status.toUpperCase()}</span>
+              </span>
+            </div>
+            <p className="text-xs text-gray-400">{po.clientName} · dispatch {dateVal(po.dispatchTargetDate)}</p>
+            <p className="text-[11px] text-gray-400 mt-0.5">{po.lineCount} SKUs · {po.totalUnits.toLocaleString('en-IN')} units · {inr(po.totalRevenue)}</p>
+            {createdVal(po.createdAt) && <p className="text-[11px] text-gray-300 mt-0.5">created {createdVal(po.createdAt)}</p>}
+          </button>
         ))}
       </div>
     </div>

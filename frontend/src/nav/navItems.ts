@@ -47,7 +47,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'HR-Ops' | 'Inventory' | 'Quality' | 'Money' | 'Tools' | 'Setup'
+export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'HR-Ops' | 'Inventory' | 'Quality' | 'Money' | 'Utilities' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -153,7 +153,8 @@ export const NAV: NavSectionDef[] = [
       // per-job `siever_sieve_run` task card for NEW flour. Siever-only; legacy in-flight job task
       // cards are untouched and still reachable via My Tasks.
       { label: 'Milling Production', path: '/production/run', icon: Wheat, roles: ['miller', 'siever', ...PLANNER_ROLES] },
-      { label: 'Upload Sales Orders', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
+      // Read/analysis only — uploading a new Sales Order lives on the Sales Order Dispatcher (Money section) now.
+      { label: 'Sales Order Analyzer', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
       { label: 'All To-Dos', path: '/todos/all', icon: CheckSquare, roles: TODO_ROLES },
@@ -270,7 +271,9 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Money',
     entries: [
-      { label: 'GRNs', path: '/dispatch/grn', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      // Every PO's dispatch/GRN/close-out state, PLUS the entry points to upload a new Sales Order
+      // and to upload a GRN for an existing one (links on the page itself, not separate nav items).
+      { label: 'Sales Order Dispatcher', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // Per-PO Ordered/Dispatched/GRN/MLOT — plant-manager-only ₹ view, so it lives with the rest of Money.
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
@@ -301,7 +304,7 @@ export const NAV: NavSectionDef[] = [
     ],
   },
   {
-    section: 'Tools',
+    section: 'Utilities',
     entries: [
       { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },

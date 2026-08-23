@@ -7,6 +7,7 @@ const ClientTermsSchema = new mongoose.Schema({
   orgId: { type: String, required: true, index: true },
   clientGstin: { type: String, required: true }, // stable client key (matches ClientSkuMapping/Challan)
   clientName: { type: String },
+  shortName: { type: String }, // operator-set display label for dense views (tables/cards) — optional, falls back to clientName
   paymentTermsDays: { type: Number, default: 0 }, // net days from dispatch; 0 = due on dispatch
   billingEmail: { type: String },                 // where outward AR reminders go (optional)
   sendReminders: { type: Boolean, default: false }, // opt-in to emailing THIS client dunning digests

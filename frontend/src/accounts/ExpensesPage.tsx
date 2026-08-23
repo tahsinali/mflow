@@ -26,7 +26,7 @@ interface Expense {
   decidedByName?: string; decidedAt?: string; createdAt: string; updatedAt: string
 }
 interface Category { key: string; label: string }
-interface ClientRow { clientGstin: string; clientName: string }
+interface ClientRow { clientGstin: string; clientName: string; shortName?: string }
 
 const rupees = (n: number) => `₹${Math.round((n || 0)).toLocaleString('en-IN')}`
 const fmtDate = (iso?: string | null) =>
@@ -403,7 +403,7 @@ function ExpenseEditor({ expense, onClose, onSaved }: { expense: Expense | null;
                   }
                 }} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white">
                   <option value="">— none —</option>
-                  {clientRows.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+                  {clientRows.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.shortName || c.clientName}</option>)}
                   <option value="manual">+ Enter manually</option>
                 </select>
               </label>

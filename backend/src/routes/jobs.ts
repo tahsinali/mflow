@@ -13,6 +13,7 @@ import { assignShortId, childShortId } from '../services/shortId'
 import { spawnRemainderJob, listMakeupChildren, voidMakeupChild, cancelJobWithCleanup, reopenCancelledJob } from '../services/makeup'
 import { requireAuth, hasRole } from '../middleware/auth'
 import MillRun from '../models/MillRun'
+import { shortNameMap } from '../services/clientShortNames'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { formatForClient } from '../services/clientBatchFormat'
 import { parseBatchDate, millStoryProductCode, suggestBatchCode } from '../services/batchCode'
@@ -136,9 +137,12 @@ router.get('/list', requireAuth, async (req, res) => {
     const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
     filter.$or = [{ shortId: rx }, { poNumber: rx }, { clientSku: rx }, { batchCode: rx }]
   }
-  const jobs = await ProductionJob.find(filter)
-    .select('shortId status product grainVariety clientSku clientName clientGstin poNumber packSizeGrams targetUnits packedUnits shortfallUnits dispatchState deliveryDeadline')
-    .sort({ deliveryDeadline: 1, createdAt: -1 }).limit(300).lean()
+  const [jobs, shortNames] = await Promise.all([
+    ProductionJob.find(filter)
+      .select('shortId status product grainVariety clientSku clientName clientGstin poNumber packSizeGrams targetUnits packedUnits shortfallUnits dispatchState deliveryDeadline')
+      .sort({ deliveryDeadline: 1, createdAt: -1 }).limit(300).lean(),
+    shortNameMap(orgId),
+  ])
   const skus = [...new Set(jobs.map(j => j.clientSku as string).filter(Boolean))]
   const skuMaps = skus.length ? await ClientSkuMapping.find({ orgId, clientSku: { $in: skus } }).select('clientSku shortLabel productLabel').lean() : []
   const labelBySku = new Map<string, string>()
@@ -149,11 +153,14 @@ router.get('/list', requireAuth, async (req, res) => {
     jobs: jobs.map(j => ({
       _id: String(j._id), shortId: j.shortId ?? null, status: j.status,
       skuLabel: labelBySku.get(j.clientSku as string) ?? j.product ?? j.grainVariety ?? null,
-      clientName: j.clientName ?? null, clientGstin: j.clientGstin ?? null, poNumber: j.poNumber ?? null,
+      clientName: j.clientName ?? null, clientShortName: (j.clientGstin && shortNames.get(j.clientGstin as string)) ?? null,
+      clientGstin: j.clientGstin ?? null, poNumber: j.poNumber ?? null,
       packSizeGrams: j.packSizeGrams ?? null, targetUnits: j.targetUnits ?? null, packedUnits: j.packedUnits ?? null,
       shortfallUnits: j.shortfallUnits ?? null, dispatchState: j.dispatchState ?? null, deliveryDeadline: j.deliveryDeadline ?? null,
     })),
-    clients: [...clientByGstin.entries()].map(([clientGstin, clientName]) => ({ clientGstin, clientName })).sort((a, b) => a.clientName.localeCompare(b.clientName)),
+    clients: [...clientByGstin.entries()]
+      .map(([clientGstin, clientName]) => ({ clientGstin, clientName, clientShortName: shortNames.get(clientGstin) ?? null }))
+      .sort((a, b) => a.clientName.localeCompare(b.clientName)),
   })
 })
 

@@ -93,8 +93,8 @@ async function notify(settings: any, subject: string, lines: string[]): Promise<
   if (!to.length) return
   const html = `<div style="font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;max-width:560px;color:#111">`
     + lines.map(l => `<p style="font-size:14px;margin:6px 0">${esc(l)}</p>`).join('')
-    + `<p style="font-size:13px;margin-top:12px"><a href="${appBase()}/grn" style="color:#2563eb">Open GRN in MFlow →</a></p></div>`
-  await sendResendEmail(to, subject, html, lines.join('\n') + `\n\n${appBase()}/grn`)
+    + `<p style="font-size:13px;margin-top:12px"><a href="${appBase()}/upload-grn" style="color:#2563eb">Open GRN in MFlow →</a></p></div>`
+  await sendResendEmail(to, subject, html, lines.join('\n') + `\n\n${appBase()}/upload-grn`)
 }
 
 // Dependency seam so tests can drive the orchestrator without network (Resend fetch + Claude parse).

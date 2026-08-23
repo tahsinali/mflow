@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { requireAuth, hasRole } from '../middleware/auth'
 import { buildDemandDashboard, generateSummaries } from '../services/demandDashboard'
 import { startOfTodayIST, startOfMonthIST } from '../services/poExpiry'
+import { shortNameMap } from '../services/clientShortNames'
 
 // Demand Dashboard: every sales order with a short LLM-written fulfilment narrative. Manager-facing
 // (plant_manager / ops_manager). Units + kg only — this view carries no ₹, so no money gate is needed.
@@ -47,10 +48,14 @@ router.get('/dashboard', requireAuth, async (req, res) => {
   if (!VIEW_ROLES.some(r => hasRole(res, r))) return res.status(403).json({ error: 'forbidden' })
   const { range, from, to } = resolveRange(String(req.query.range ?? DEFAULT_RANGE), req.query.from, req.query.to, new Date())
   try {
-    const rows = await buildDemandDashboard(res.locals.orgId, new Date(), { closedFrom: from, closedTo: to })
+    const [rows, shortNames] = await Promise.all([
+      buildDemandDashboard(res.locals.orgId, new Date(), { closedFrom: from, closedTo: to }),
+      shortNameMap(res.locals.orgId),
+    ])
+    const withShortNames = rows.map(r => ({ ...r, clientShortName: (r.clientGstin && shortNames.get(r.clientGstin)) ?? null }))
     const open = rows.filter(r => r.status === 'review' || r.status === 'created').length
     // from/to are the inclusive IST calendar days actually shown (to is exclusive internally).
-    res.json({ rows, scope: { total: rows.length, open, closed: rows.length - open, range, from: istDay(from), to: istDay(new Date(to.getTime() - DAY)) } })
+    res.json({ rows: withShortNames, scope: { total: rows.length, open, closed: rows.length - open, range, from: istDay(from), to: istDay(new Date(to.getTime() - DAY)) } })
   } catch (e) {
     console.error('[demand dashboard] failed', e)
     res.status(500).json({ error: 'demand_dashboard_failed' })

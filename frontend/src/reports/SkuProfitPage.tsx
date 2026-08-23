@@ -13,8 +13,8 @@ const SORT_LABELS: Record<SortKey, string> = { units: 'Units', revenue: 'Revenue
 const rupees = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`
 const pct = (n: number) => `${(Number(n) * 100).toFixed(1)}%`
 const fmtDate = (s: string) => new Date(`${s}T12:00:00Z`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
-const namesOf = (clients: { clientName: string }[]) => {
-  const names = clients.map(c => c.clientName)
+const namesOf = (clients: { clientName: string; clientShortName?: string | null }[]) => {
+  const names = clients.map(c => c.clientShortName || c.clientName)
   return names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3} more` : names.join(', ')
 }
 // Share of TOTAL report profit this row/client represents — negative when the total is positive but
@@ -245,7 +245,7 @@ export default function SkuProfitPage() {
           Client
           <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[12rem]">
             <option value="">All clients</option>
-            {(report?.clients ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+            {(report?.clients ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientShortName || c.clientName}</option>)}
           </select>
         </label>
         {report && <span className="text-xs text-gray-400">{fmtDate(report.from)} – {fmtDate(report.to)}</span>}
@@ -297,7 +297,7 @@ export default function SkuProfitPage() {
                 <div className="bg-gray-50 px-3 pb-2">
                   {[...row.clients].sort((a, b) => b.profit - a.profit).map(c => (
                     <div key={c.clientGstin} className="grid grid-cols-[1fr_5rem_6rem_5rem_6rem_5rem] gap-2 py-1 text-xs text-gray-600">
-                      <span className="pl-4">{c.clientName}</span>
+                      <span className="pl-4" title={c.clientShortName ? c.clientName : undefined}>{c.clientShortName || c.clientName}</span>
                       <span className="text-right">{c.units.toLocaleString('en-IN')}</span>
                       <span className="text-right">{rupees(c.revenue)}</span>
                       <span className={`text-right ${c.marginPct < 0 ? 'text-red-600' : ''}`}>{pct(c.marginPct)}</span>

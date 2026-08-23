@@ -8,6 +8,7 @@ import { requireAuth } from '../middleware/auth'
 import { skillMatchesTask, TASK_TYPE_SKILLS } from '../services/skills'
 import { evaluateTask, evaluateBlend } from '../services/availability'
 import { rawMaterialIdByVariety } from '../services/rawIdentity'
+import { shortNameMap } from '../services/clientShortNames'
 import { OUTPUT_PRODUCING_TASKS, recordedTaskOutput } from '../services/taskOutput'
 import { recordCompletionVariance } from '../services/completionVariance'
 import { parseInspectionPhotos } from '../services/photos'
@@ -508,11 +509,12 @@ router.post('/:id/merged-reopen', requireAuth, async (req, res) => {
 router.get('/all', requireAuth, async (_req, res) => {
   if (!isMgr(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
-  const [tasks, users] = await Promise.all([
+  const [tasks, users, shortNames] = await Promise.all([
     Task.find({ orgId, status: { $in: ['ready', 'in_progress'] } })
       .populate('jobId', 'shortId product grainVariety deliveryDeadline status clientSku clientName clientGstin')
       .sort({ taskType: 1, createdAt: 1 }).lean(),
     User.find({ orgId, isActive: { $ne: false } }).select('firebaseUid displayName roles skills').sort({ displayName: 1 }).lean(),
+    shortNameMap(orgId),
   ])
   // Floor-facing SKU label per clientSku (same source as the PO tracker), so cards read "Sharb 1kg"
   // rather than the bare product/grain.
@@ -550,7 +552,9 @@ router.get('/all', requireAuth, async (_req, res) => {
       }
     }),
     workers: roster.map(w => ({ uid: w.uid, displayName: w.displayName, roles: w.roles })),
-    clients: [...clientByGstin.entries()].map(([clientGstin, clientName]) => ({ clientGstin, clientName })).sort((a, b) => a.clientName.localeCompare(b.clientName)),
+    clients: [...clientByGstin.entries()]
+      .map(([clientGstin, clientName]) => ({ clientGstin, clientName, clientShortName: shortNames.get(clientGstin) ?? null }))
+      .sort((a, b) => a.clientName.localeCompare(b.clientName)),
   })
 })
 

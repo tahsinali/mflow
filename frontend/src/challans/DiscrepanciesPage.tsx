@@ -4,7 +4,7 @@ import { apiGet } from '../api/client'
 
 interface Recon { totalValueVariance?: number }
 interface GrnReceiptRow {
-  _id: string; poNumber: string; clientName?: string | null; clientGstin: string
+  _id: string; poNumber: string; clientName?: string | null; clientShortName?: string | null; clientGstin: string
   reconciliation?: Recon; updatedAt?: string
 }
 
@@ -28,7 +28,7 @@ export default function DiscrepanciesPage() {
               <span className="text-sm text-gray-900">{r.poNumber}</span>
               <span className="text-xs text-red-600">₹{r.reconciliation?.totalValueVariance ?? 0}</span>
             </div>
-            <p className="text-[11px] text-gray-400">{r.clientName ?? r.clientGstin}</p>
+            <p className="text-[11px] text-gray-400" title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>{r.clientShortName ?? r.clientName ?? r.clientGstin}</p>
           </button>
         ))}
         {items.length === 0 && !err && <p className="text-xs text-gray-400">No discrepancies. 🎉</p>}

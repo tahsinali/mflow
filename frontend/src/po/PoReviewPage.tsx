@@ -65,7 +65,7 @@ interface Line {
 // fall back to the draft's stale isNewSku snapshot if the join is missing.
 const isPending = (l: Line) => (l.mappingStatus ? l.mappingStatus !== 'confirmed' : !!l.isNewSku)
 interface Draft {
-  _id: string; poNumber?: string; clientName?: string; clientGstin?: string; dispatchTargetDate?: string; poExpiryDate?: string
+  _id: string; poNumber?: string; clientName?: string; clientShortName?: string | null; clientGstin?: string; dispatchTargetDate?: string; poExpiryDate?: string
   rush?: boolean; status: string; lines: Line[]
   source?: 'upload' | 'inbound_email' | 'manual'
   bufferUntil?: string   // when a buffering (auto-ingested) run's grouping window closes
@@ -241,8 +241,8 @@ export default function PoReviewPage() {
         <h1 className="font-semibold text-gray-900">Sales Order {d.poNumber || '(no PO number)'}</h1>
         <button onClick={() => nav('/admin')} className="text-sm text-gray-500">← Admin</button>
       </div>
-      <p className="text-xs text-gray-400">
-        {d.clientName || '(no client)'} · {d.lines.length} lines{created && ' · jobs created'}
+      <p className="text-xs text-gray-400" title={d.clientShortName ? (d.clientName ?? undefined) : undefined}>
+        {d.clientShortName || d.clientName || '(no client)'} · {d.lines.length} lines{created && ' · jobs created'}
         {d.source === 'inbound_email' && ' · auto-ingested from email'}{d.source === 'manual' && ' · entered manually'}
       </p>
 
@@ -437,7 +437,7 @@ export default function PoReviewPage() {
           {mergeOpen && (
             <div className="border border-gray-200 rounded-lg p-2 space-y-1.5">
               {mergeable.length === 0
-                ? <p className="text-xs text-gray-400">No other open Sales Orders for {d.clientName || 'this client'}.</p>
+                ? <p className="text-xs text-gray-400">No other open Sales Orders for {d.clientShortName || d.clientName || 'this client'}.</p>
                 : mergeable.map(m => (
                   <label key={m._id} className="flex items-center gap-2 text-xs">
                     <input type="checkbox" checked={mergePick.has(m._id)}
