@@ -4,7 +4,9 @@ export type ChallanLineLite = { clientSku: string; batchCode?: string; dispatche
 export type GrnLineLite = { clientSku: string; batchCode?: string; receivedQty: number; po?: string }
 
 const r2 = (n: number): number => Math.round(n * 100) / 100
-function lineValue(units: number, price: number, gstRate: number, mode: 'intra' | 'inter'): number {
+// GST-inclusive value of one line (taxable + its tax split). Exported so any other GST-inclusive
+// money computation (e.g. the GRN-overview funnel tiles) uses the exact same math, not a re-derived copy.
+export function lineValue(units: number, price: number, gstRate: number, mode: 'intra' | 'inter'): number {
   const taxable = units * price
   const t = taxSplit(taxable, gstRate, mode)
   return r2(taxable + t.cgst + t.sgst + t.igst)

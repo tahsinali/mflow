@@ -13,6 +13,7 @@ import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispat
 import { maybeCompletePo } from '../services/poExpiry'
 import { buildDispatchHistory } from '../services/dispatchHistory'
 import { reReconcilePoGrn, removeGrnDoc, moveGrnDoc } from '../services/grnReceipt'
+import { lineValue } from '../services/grnReconcile'
 import { resolvePoForClient } from '../services/grnMatch'
 import { recognizeDispatchFromGrn } from '../services/grnDispatchRecognition'
 import GrnReceipt from '../models/GrnReceipt'
@@ -299,30 +300,35 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   }
   const from = parseMs(req.query.from)
   const to = parseMs(req.query.to)
-  const [history, receipts, shortNameByGstin] = await Promise.all([
+  const [history, receipts, shortNameByGstin, org] = await Promise.all([
     buildDispatchHistory(orgId, from, to, { includeUndispatchedInWindow: true }),
     GrnReceipt.find({ orgId }).select('poNumber clientGstin status grns').lean(),
     shortNameMap(orgId),
+    Organization.findOne({ slug: orgId }).select('company.gstin').lean() as Promise<any>,
   ])
+  const orgGstin = org?.company?.gstin ?? null
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
   // Lookups for the quality funnel in three bases (Units / Kg / ₹):
-  //  • priceMap  (po|||sku → ₹/unit): PRIMARY from the PO ORDER — it prices every SKU regardless of which
-  //    shipment (or whether) it dispatched in; a GRN can acknowledge a SKU that shipped on a different load,
-  //    so pricing off one dispatch would miss it. Dispatch sell price is a FALLBACK for a shipped-not-ordered SKU.
+  //  • priceMap  (po|||sku → ₹/unit) + gstRateMap (po|||sku → %): PRIMARY from the PO ORDER — it prices
+  //    every SKU regardless of which shipment (or whether) it dispatched in; a GRN can acknowledge a SKU
+  //    that shipped on a different load, so pricing off one dispatch would miss it. Dispatch sell
+  //    price/rate is a FALLBACK for a shipped-not-ordered SKU.
   //  • gramMap   (gstin|||sku → net grams/unit): from order lines, backfilled from the SKU master (ClientSkuMapping).
   //  • demandByPo(po|||gstin → ordered {units,kg,value}): the funnel's TOP — what the client ORDERED.
-  // ₹ is GST-EXCLUSIVE throughout (order unitPrice / dispatch sell price) so the funnel stages tie out.
+  // ₹ is GST-INCLUSIVE throughout (same taxSplit() math as dispatchedValue/receivedValue/MLOT) so every
+  // money figure on this page ties to one convention — see grnReconcile.ts's lineValue().
   const allPos = [...new Set(history.map(h => h.poNumber))]
   const skuKey = (po: string, sku: string) => `${po}|||${sku}`
   const gramKey = (gstin: string, sku: string) => `${gstin}|||${sku}`
   const priceMap = new Map<string, number>()
+  const gstRateMap = new Map<string, number>()
   const gramMap = new Map<string, number>()
   const demandByPo = new Map<string, { units: number; kg: number; value: number }>()
   const dispatchByPo = new Map<string, { units: number; kg: number }>()   // shipped units/kg per PO (value tile = h.dispatchedValue)
   if (allPos.length) {
     const drafts = await PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
-      .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.packSizeGrams').lean()
+      .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.packSizeGrams').lean()
     // Ordered qty per (PO, gstin, SKU) — kept so demand KG can be computed AFTER gramMap is fully built
     // (a line's own packSizeGrams is usually blank; the real weight comes from the SKU master below).
     const demandLines: { k: string; gstin: string; sku: string; qty: number }[] = []
@@ -330,11 +336,13 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       const draftGstin = d.clientGstin as string
       for (const sp of (d.sourcePos as any[] ?? [])) {
         const g = (sp.clientGstin as string) ?? draftGstin
+        const mode = gstMode(g, orgGstin)
         const dm = demandByPo.get(key(sp.poNumber, g)) ?? { units: 0, kg: 0, value: 0 }
         for (const l of (sp.lines as any[] ?? [])) {
-          const qty = Number(l.qty) || 0, price = Number(l.unitPrice) || 0, grams = Number(l.packSizeGrams) || 0
-          dm.units += qty; dm.value += qty * price
+          const qty = Number(l.qty) || 0, price = Number(l.unitPrice) || 0, rate = Number(l.gstRate) || 0, grams = Number(l.packSizeGrams) || 0
+          dm.units += qty; dm.value += lineValue(qty, price, rate, mode)
           if (price > 0 && !priceMap.has(skuKey(sp.poNumber, l.clientSku))) priceMap.set(skuKey(sp.poNumber, l.clientSku), price)
+          if (rate > 0 && !gstRateMap.has(skuKey(sp.poNumber, l.clientSku))) gstRateMap.set(skuKey(sp.poNumber, l.clientSku), rate)
           if (grams > 0 && !gramMap.has(gramKey(g, l.clientSku))) gramMap.set(gramKey(g, l.clientSku), grams)
           demandLines.push({ k: key(sp.poNumber, g), gstin: g, sku: l.clientSku, qty })
         }
@@ -352,10 +360,10 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       const kgPer = (gramMap.get(gramKey(dl.gstin, dl.sku)) ?? 0) / 1000
       if (kgPer) demandByPo.get(dl.k)!.kg += dl.qty * kgPer
     }
-    // Dispatched challan lines for ALL POs in view — the DISPATCHED funnel tile (units/kg) plus the price
-    // fallback (a SKU shipped but not on the order). Lines are attributed per-line: a single-PO challan
+    // Dispatched challan lines for ALL POs in view — the DISPATCHED funnel tile (units/kg) plus the price/
+    // rate fallback (a SKU shipped but not on the order). Lines are attributed per-line: a single-PO challan
     // credits its own PO; otherwise a line follows its job's single-PO poNumber (jobPo) — recovering legacy
-    // multi-PO / untagged challans, matching services/dispatchAttribution.ts. ₹ is ex-GST (units × sell price).
+    // multi-PO / untagged challans, matching services/dispatchAttribution.ts.
     const dispatchLines: { k: string; gstin: string; sku: string; units: number }[] = []
     const jobPoRows = await ProductionJob.find({ orgId, poNumber: { $in: allPos } }).select('_id poNumber').lean()
     const jobPo = new Map(jobPoRows.map((j: any) => [String(j._id), j.poNumber as string]))
@@ -363,7 +371,7 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     const priced = await Challan.find({
       orgId, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] },
       $or: [{ poNumbers: { $in: allPos } }, { 'lines.jobId': { $in: jobPoRows.map((j: any) => j._id) } }],
-    }).select('poNumbers clientGstin lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.jobId').lean()
+    }).select('poNumbers clientGstin lines.clientSku lines.dispatchedUnits lines.unitSellPrice lines.gstRate lines.jobId').lean()
     for (const c of priced as any[]) {
       const pos = (c.poNumbers as string[] | undefined) ?? []
       const singleTaggedPo = pos.length === 1 ? pos[0] : null
@@ -372,9 +380,10 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
         const po = singleTaggedPo ?? jobPo.get(String(l.jobId))            // attribute this line to a PO
         if (!po || !allPosSet.has(po)) continue                            // unattributable / out-of-view → skip
         const dp = dispatchByPo.get(key(po, gstin)) ?? { units: 0, kg: 0 }
-        const u = Number(l.dispatchedUnits) || 0, p = Number(l.unitSellPrice) || 0
+        const u = Number(l.dispatchedUnits) || 0, p = Number(l.unitSellPrice) || 0, rate = Number(l.gstRate) || 0
         dp.units += u
         if (p > 0 && !priceMap.has(skuKey(po, l.clientSku))) priceMap.set(skuKey(po, l.clientSku), p)   // fallback only
+        if (rate > 0 && !gstRateMap.has(skuKey(po, l.clientSku))) gstRateMap.set(skuKey(po, l.clientSku), rate)   // fallback only
         dispatchLines.push({ k: key(po, gstin), gstin, sku: l.clientSku, units: u })
         dispatchByPo.set(key(po, gstin), dp)
       }
@@ -392,13 +401,15 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     // Kg needs a pack weight and ₹ a price; a line missing either contributes 0 to THAT basis only — Units
     // is always complete. `acc` is the GRN-RECD total (the frontend derives ACCEPTED = recd − dmg − rej).
     const acc = { units: 0, kg: 0, value: 0 }, dmg = { units: 0, kg: 0, value: 0 }, rej = { units: 0, kg: 0, value: 0 }
+    const mode = gstMode(h.clientGstin, orgGstin)
     if (rec) for (const g of (rec.grns as any[] ?? [])) for (const l of (g.parsedLines as any[] ?? [])) {
       const rq = Number(l.receivedQty) || 0, dq = Number(l.damagedQty) || 0, jq = Number(l.rejectedQty) || 0
       const price = priceMap.get(skuKey(h.poNumber, l.clientSku)) ?? 0
+      const rate = gstRateMap.get(skuKey(h.poNumber, l.clientSku)) ?? 0
       const kgPer = (gramMap.get(gramKey(h.clientGstin, l.clientSku)) ?? 0) / 1000
-      acc.units += rq; acc.kg += rq * kgPer; acc.value += rq * price
-      dmg.units += dq; dmg.kg += dq * kgPer; dmg.value += dq * price
-      rej.units += jq; rej.kg += jq * kgPer; rej.value += jq * price
+      acc.units += rq; acc.kg += rq * kgPer; acc.value += lineValue(rq, price, rate, mode)
+      dmg.units += dq; dmg.kg += dq * kgPer; dmg.value += lineValue(dq, price, rate, mode)
+      rej.units += jq; rej.kg += jq * kgPer; rej.value += lineValue(jq, price, rate, mode)
     }
     const dRaw = demandByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0, value: 0 }
     const shipRaw = dispatchByPo.get(key(h.poNumber, h.clientGstin)) ?? { units: 0, kg: 0 }

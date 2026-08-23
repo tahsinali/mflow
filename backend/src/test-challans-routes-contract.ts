@@ -176,14 +176,15 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-DISC'].accepted.units).toBe(90)
     expect(byPo['PO-DISC'].damaged.units).toBe(4)
     expect(byPo['PO-DISC'].rejected.units).toBe(6)
-    // ₹ counterparts: each unit valued at the SKU's order/dispatch price (S1 @ 100).
-    expect(byPo['PO-DISC'].accepted.value).toBe(9000)   // 90 × 100
-    expect(byPo['PO-DISC'].damaged.value).toBe(400)     // 4 × 100
-    expect(byPo['PO-DISC'].rejected.value).toBe(600)    // 6 × 100
+    // ₹ counterparts: each unit valued at the SKU's order/dispatch price (S1 @ 100), GST-inclusive
+    // (gstRate 5, no Organization doc seeded → orgGstin null → gstMode('G1', null) = 'inter' → ×1.05).
+    expect(byPo['PO-DISC'].accepted.value).toBe(9450)   // 90 × 100 × 1.05
+    expect(byPo['PO-DISC'].damaged.value).toBe(420)     // 4 × 100 × 1.05
+    expect(byPo['PO-DISC'].rejected.value).toBe(630)    // 6 × 100 × 1.05
     expect(byPo['PO-MISS'].accepted.units).toBe(0)      // no GRN → no quality data
-    // Demand (the funnel top) comes from the PO order line: 100 units × ₹100.
+    // Demand (the funnel top) comes from the PO order line: 100 units × ₹100, GST-inclusive.
     expect(byPo['PO-DISC'].demand.units).toBe(100)
-    expect(byPo['PO-DISC'].demand.value).toBe(10000)
+    expect(byPo['PO-DISC'].demand.value).toBe(10500)    // 100 × 100 × 1.05
     // Dispatched comes from the challan: 100 units shipped.
     expect(byPo['PO-DISC'].dispatched.units).toBe(100)
     // The bug fix: a GRN stored 'reconciled' but acknowledging ₹0 against a dispatched value is a
@@ -193,6 +194,37 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     expect(byPo['PO-ZERO'].variance).toBe(10500)
     expect(res.body.counts.awaiting_grn).toBeGreaterThanOrEqual(1)
     expect(res.body.counts.discrepancy).toBeGreaterThanOrEqual(2)
+  })
+
+  it('GST-inclusive values are computed per LINE, not a blended PO-level rate', async () => {
+    // Two SKUs on the same PO at different GST rates (5% and 12%) — if the fix ever regresses to
+    // applying one rate across the whole PO, this catches it: a blended-rate bug would land on 2100
+    // (all @5%) or 2240 (all @12%), neither of which equals the correct per-line sum.
+    const ORG = 'org-grn-mixed-gst'
+    const pm = { roles: ['plant_manager'], orgId: ORG, uid: 'pm-mix' }
+    await Promise.all([PoDraft.deleteMany({ orgId: ORG }), GrnReceipt.deleteMany({ orgId: ORG })])
+    await PoDraft.create({ orgId: ORG, poNumber: 'PO-MIX', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+      dispatchTargetDate: new Date('2026-07-04'),
+      sourcePos: [{ poNumber: 'PO-MIX', clientGstin: 'G1', lines: [
+        { clientSku: 'S1', qty: 10, unitPrice: 100, gstRate: 5 },
+        { clientSku: 'S2', qty: 10, unitPrice: 100, gstRate: 12 },
+      ] }] })
+    await GrnReceipt.create({ orgId: ORG, poNumber: 'PO-MIX', clientGstin: 'G1', clientName: 'Acme', isTest: false,
+      grns: [{ uploadedAt: new Date(), uploadedBy: 'u', fileHash: 'mix1', parsedLines: [
+        { clientSku: 'S1', receivedQty: 10, damagedQty: null, rejectedQty: null },
+        { clientSku: 'S2', receivedQty: 10, damagedQty: null, rejectedQty: null },
+      ] }],
+      reconciliation: { lines: [], totalInvoiced: 0, totalReceivedValue: 0, totalValueVariance: 0, hasDiscrepancy: false },
+      status: 'reconciled' })
+
+    const res = await as(pm).get('/api/challans/grn-overview')
+    expect(res.status).toBe(200)
+    const row = (res.body.rows as any[]).find(r => r.poNumber === 'PO-MIX')
+    expect(row).toBeTruthy()
+    // No Organization doc seeded → orgGstin null → gstMode('G1', null) = 'inter'.
+    // S1: 10×100×1.05 = 1050. S2: 10×100×1.12 = 1120. Sum = 2170.
+    expect(row.demand.value).toBe(2170)
+    expect(row.accepted.value).toBe(2170)
   })
 })
 

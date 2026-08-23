@@ -369,7 +369,7 @@ export default function SalesOrderDispatcherPage() {
       <p className="text-[11px] text-gray-400 mb-3">
         Demand = ordered (PO) · Dispatched = shipped · GRN recd/Accepted/Rejected = from the GRN. <b>Fill rate</b> = accepted ÷ demand <i>of POs we've received a GRN for</i> (awaiting-GRN and not-shipped POs are excluded — their fill isn't known yet); <b>rejection rate</b> = rejected ÷ GRN recd.
         {basis === 'kg' && ' Kg uses each SKU\'s pack weight; SKUs with no weight on file are excluded from the Kg figure.'}
-        {basis === 'value' && ' ₹ values each unit at its PO price; SKUs with no price on file are excluded from the ₹ figure.'}
+        {basis === 'value' && ' ₹ values each unit at its PO price (GST-inclusive, same convention as Dispatched/Received/Variance/MLOT); SKUs with no price on file are excluded from the ₹ figure.'}
       </p>
 
 
