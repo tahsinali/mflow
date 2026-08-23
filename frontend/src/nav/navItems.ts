@@ -47,7 +47,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { Role } from '../auth/AuthContext'
 
-export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'HR-Ops' | 'Inventory' | 'Quality' | 'Money' | 'Tools' | 'Setup'
+export type Section = 'Dashboards' | 'My Work' | 'My Warehouse' | 'HR-Ops' | 'Inventory' | 'Quality' | 'Money' | 'Utilities' | 'Setup'
 
 // A leaf: a navigable link. `roles` gates visibility (intersect with the user's roles).
 export interface NavItem {
@@ -270,7 +270,9 @@ export const NAV: NavSectionDef[] = [
   {
     section: 'Money',
     entries: [
-      { label: 'GRNs', path: '/dispatch/grn', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      // Every PO's dispatch/GRN/close-out state. Filing a new GRN document is a separate Upload GRN
+      // page now (under Utilities) — this is purely the reconciliation ledger.
+      { label: 'PO Ledger', path: '/po-ledger', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // Per-PO Ordered/Dispatched/GRN/MLOT — plant-manager-only ₹ view, so it lives with the rest of Money.
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.
@@ -301,12 +303,15 @@ export const NAV: NavSectionDef[] = [
     ],
   },
   {
-    section: 'Tools',
+    section: 'Utilities',
     entries: [
       { label: 'Job Tracer', path: '/po/progress', icon: Waypoints, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'Traceability', path: '/jobs', icon: Search, roles: ['ops_manager', 'plant_manager', 'supervisor', 'quality_manager'] },
       { label: 'Worker History', path: '/work-history', icon: History, roles: ['plant_manager', 'ops_manager', 'supervisor', 'quality_manager'] },
       { label: 'Manage Makeup Jobs', path: '/jobs/makeup', icon: Layers, roles: [...MGRS, 'supervisor'] },
+      // Filing a GRN document — separated out from the PO Ledger (Money section) so ingest doesn't
+      // compete with reconciliation for top billing there.
+      { label: 'Upload GRN', path: '/upload-grn', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
     ],
   },
   {
