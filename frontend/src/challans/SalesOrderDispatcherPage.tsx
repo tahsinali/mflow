@@ -32,7 +32,7 @@ const grnBadge: Record<GrnStatus, { cls: string; label: string }> = {
   reconciled: { cls: 'bg-green-100 text-green-700', label: 'reconciled' },
 }
 type StatusFilter = 'all' | GrnStatus
-type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance'
+type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance' | 'poReceivedAt' | 'mlotTotal' | 'fillRate'
 type Basis = 'units' | 'kg' | 'value'
 type Win = 'month' | 'd30' | 'd90' | 'fy' | 'all' | 'custom'
 const PAGE_SIZE = 50
@@ -249,6 +249,20 @@ export default function SalesOrderDispatcherPage() {
     reconciled: scoped.filter(r => r.grnStatus === 'reconciled').length,
   }), [scoped])
 
+  // Quality funnel (Demand → Delivered → Accepted, plus Damaged/Rejected) over the filtered set, in the
+  // chosen basis (Units / Kg / ₹). Delivered = accepted + damaged + rejected; rates are that over delivered.
+  // A PO's fill/rejection only mean something once we have its GRN — an awaiting-GRN or not-yet-shipped PO
+  // has demand but zero accepted, which would drag fill rate to 0 for no real reason. So fill rate's
+  // denominator counts ONLY received POs (reconciled/discrepancy); rejection rate already divides by GRN recd.
+  const hasGrn = (r: OverviewRow) => r.grnStatus === 'reconciled' || r.grnStatus === 'discrepancy'
+  // Per-row fill rate, same rule as the aggregate funnel below: only meaningful once a GRN is in, and in
+  // the same basis the rest of the row's columns are shown in — null (shown as "—") otherwise.
+  const fillRateOf = (r: OverviewRow): number | null => {
+    if (!hasGrn(r)) return null
+    const d = tripOf(r.demand, basis)
+    return d > 0 ? tripOf(r.accepted, basis) / d : null
+  }
+
   // Apply the status chip + sort for the table.
   const filtered = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1
@@ -257,26 +271,28 @@ export default function SalesOrderDispatcherPage() {
       .filter(r => status === 'all' || r.grnStatus === status)
       .sort((a, b) => {
         if (sortKey === 'dispatchedAt') return dir * ((a.dispatchedAt ? Date.parse(a.dispatchedAt) : -Infinity) - (b.dispatchedAt ? Date.parse(b.dispatchedAt) : -Infinity))
+        if (sortKey === 'poReceivedAt') return dir * (Date.parse(a.poReceivedAt) - Date.parse(b.poReceivedAt))
+        if (sortKey === 'fillRate') return dir * (num(fillRateOf(a)) - num(fillRateOf(b)))
         return dir * (num(a[sortKey] as number | null) - num(b[sortKey] as number | null))
       })
-  }, [scoped, status, sortKey, sortDir])
-
-  // Quality funnel (Demand → Delivered → Accepted, plus Damaged/Rejected) over the filtered set, in the
-  // chosen basis (Units / Kg / ₹). Delivered = accepted + damaged + rejected; rates are that over delivered.
-  // A PO's fill/rejection only mean something once we have its GRN — an awaiting-GRN or not-yet-shipped PO
-  // has demand but zero accepted, which would drag fill rate to 0 for no real reason. So fill rate's
-  // denominator counts ONLY received POs (reconciled/discrepancy); rejection rate already divides by GRN recd.
-  const hasGrn = (r: OverviewRow) => r.grnStatus === 'reconciled' || r.grnStatus === 'discrepancy'
+  }, [scoped, status, sortKey, sortDir, basis])
 
   const quality = useMemo(() => {
     const sum = (sel: 'demand' | 'dispatched' | 'accepted' | 'damaged' | 'rejected') => filtered.reduce((a, r) => a + tripOf(r[sel], basis), 0)
     const demand = sum('demand'), dispatched = sum('dispatched'), accepted = sum('accepted'), damaged = sum('damaged'), rejected = sum('rejected')
     const delivered = accepted + damaged + rejected                          // GRN recd = all physically received
     const fillDemand = filtered.filter(hasGrn).reduce((a, r) => a + tripOf(r.demand, basis), 0)   // demand of received POs only
+    // MLOT is a pure ₹ concept (money left on table) — no unit/kg equivalent, so it's summed regardless
+    // of basis and the tile is only ever shown when moneyAccess is true. Rows with mlotTotal:null (no
+    // GRN yet on an open PO) contribute nothing; any provisional row taints the whole sum as provisional.
+    const mlotRows = filtered.filter(r => r.mlotTotal != null)
+    const mlotTotal = mlotRows.reduce((a, r) => a + (r.mlotTotal ?? 0), 0)
+    const mlotProvisional = mlotRows.some(r => r.mlotProvisional)
     return { fmt: fmtBasis(basis), demand, dispatched, accepted, damaged, rejected, delivered, fillDemand,
       rejRate: delivered ? rejected / delivered : null,
       acceptedRate: delivered ? accepted / delivered : null,
-      fillRate: fillDemand ? accepted / fillDemand : null }                  // fill rate = accepted / demand of GRN'd POs
+      fillRate: fillDemand ? accepted / fillDemand : null,                   // fill rate = accepted / demand of GRN'd POs
+      mlotTotal, mlotProvisional, mlotCount: mlotRows.length }
   }, [filtered, basis])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
@@ -375,7 +391,7 @@ export default function SalesOrderDispatcherPage() {
           ))}
         </div>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-1">
+      <div className={`grid grid-cols-2 gap-2 mb-1 ${moneyAccess ? 'sm:grid-cols-6' : 'sm:grid-cols-5'}`}>
         <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
           <p className="text-[11px] uppercase tracking-wide text-gray-500">Demand</p>
           <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.demand)}</p>
@@ -401,6 +417,13 @@ export default function SalesOrderDispatcherPage() {
           <p className={`text-lg font-semibold ${quality.rejected ? 'text-red-600' : 'text-gray-900'}`}>{quality.fmt(quality.rejected)}</p>
           <p className="text-[11px] text-gray-400">rejection rate {pct(quality.rejRate)}</p>
         </div>
+        {moneyAccess && (
+          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50" title="Money left on table: ordered but never dispatched, plus dispatched but never acknowledged by a GRN. Final for closed POs; provisional (recon gap only) for open POs with a GRN already in.">
+            <p className="text-[11px] uppercase tracking-wide text-gray-500">MLOT</p>
+            <p className={`text-lg font-semibold ${quality.mlotTotal ? 'text-red-600' : 'text-gray-900'}`}>{inr(quality.mlotTotal)}</p>
+            <p className="text-[11px] text-gray-400">{quality.mlotCount ? (quality.mlotProvisional ? 'incl. provisional' : 'across ' + quality.mlotCount + ' PO' + (quality.mlotCount === 1 ? '' : 's')) : 'no data yet'}</p>
+          </div>
+        )}
       </div>
       <p className="text-[11px] text-gray-400 mb-3">
         Demand = ordered (PO) · Dispatched = shipped · GRN recd/Accepted/Rejected = from the GRN. <b>Fill rate</b> = accepted ÷ demand <i>of POs we've received a GRN for</i> (awaiting-GRN and not-shipped POs are excluded — their fill isn't known yet); <b>rejection rate</b> = rejected ÷ GRN recd.
@@ -417,11 +440,14 @@ export default function SalesOrderDispatcherPage() {
             <th className={th}></th>
             <th className={th}>PO</th>
             <th className={th}>Client</th>
+            <th className={thNum} onClick={() => sortBy('poReceivedAt')} title="When this PO was entered into MFlow.">PO Received{sortArrow('poReceivedAt')}</th>
             <th className={th}>GRN</th>
             <th className={`${th} text-right`} title="What the client ordered on this PO">Ordered</th>
             <th className={thNum} onClick={() => sortBy('dispatchedValue')}>Dispatched{sortArrow('dispatchedValue')}</th>
             <th className={thNum} onClick={() => sortBy('receivedValue')}>Received{sortArrow('receivedValue')}</th>
             <th className={thNum} onClick={() => sortBy('variance')} title="Dispatched minus received — the value not yet acknowledged by a GRN.">Variance{sortArrow('variance')}</th>
+            {moneyAccess && <th className={thNum} onClick={() => sortBy('mlotTotal')} title="Money left on table — final for closed POs, provisional (recon gap only) for open POs with a GRN already in.">MLOT{sortArrow('mlotTotal')}</th>}
+            <th className={thNum} onClick={() => sortBy('fillRate')} title="Accepted ÷ demand, once a GRN is in.">Fill %{sortArrow('fillRate')}</th>
             <th className={`${th} text-right cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('dispatchedAt')}>Dispatched On{sortArrow('dispatchedAt')}</th>
           </tr></thead>
           <tbody>
@@ -465,6 +491,7 @@ export default function SalesOrderDispatcherPage() {
                     )}
                   </td>
                   <td className={td} title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>{r.clientShortName ?? r.clientName ?? r.clientGstin}</td>
+                  <td className={`${td} text-right text-gray-500`}>{fmtDate(r.poReceivedAt)}</td>
                   <td className={td}>
                     <span className={`px-2 py-0.5 rounded text-xs ${grnBadge[r.grnStatus].cls}`}>{grnBadge[r.grnStatus].label}</span>
                     {r.grnCount > 1 && <span className="text-[11px] text-gray-400 ml-1">×{r.grnCount}</span>}
@@ -473,12 +500,18 @@ export default function SalesOrderDispatcherPage() {
                   <td className={`${td} text-right`}>{fmt(dispatchedVal)}</td>
                   <td className={`${td} text-right`}>{receivedVal == null ? '—' : fmt(receivedVal)}</td>
                   <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-amber-600' : 'text-red-600') : 'text-gray-400'}`}>{fmt(varianceVal)}</td>
+                  {moneyAccess && (
+                    <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : 'text-gray-400'}`}>
+                      {inr(r.mlotTotal)}{r.mlotProvisional && r.mlotTotal != null && <span className="text-[10px] text-amber-600 ml-0.5" title="Provisional — this PO is still open, so the dispatch gap could still close.">*</span>}
+                    </td>
+                  )}
+                  <td className={`${td} text-right text-gray-500`}>{pct(fillRateOf(r))}</td>
                   <td className={`${td} text-right text-gray-500`}>{fmtDate(r.dispatchedAt)}</td>
                 </tr>
                 {isOpen && r.grnReceiptId && (
                   <tr className="border-t border-gray-50 bg-gray-50/60">
                     <td></td>
-                    <td colSpan={8} className="px-3 py-2">
+                    <td colSpan={moneyAccess ? 11 : 10} className="px-3 py-2">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                         ? <span className="text-sm text-gray-400">Loading…</span>
                         : (details[r.grnReceiptId] as Detail).grns.length === 0
@@ -563,8 +596,8 @@ export default function SalesOrderDispatcherPage() {
               </Fragment>
               )
             })}
-            {loaded && visible.length === 0 && <tr><td colSpan={9} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
-            {!loaded && <tr><td colSpan={9} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
+            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 12 : 11} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
+            {!loaded && <tr><td colSpan={moneyAccess ? 12 : 11} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
