@@ -79,10 +79,14 @@ describe('pack-tally flour-negativity gate', () => {
   })
 })
 
-// Packing-material negativity gate: a tally can't consume more of a packing material (batch-coded
-// labels/pouches) than is on hand. Coding (packer_code_all_pouches) draws no flour, so it isolates
-// this gate cleanly. setup.ts wipes collections afterEach → each test seeds its own material stock.
-describe('pack-tally packing-material negativity gate', () => {
+// Packing-material gate: a tally can't be WRITTEN as consuming more of a packing material (batch-coded
+// labels/pouches) than is on hand — but unlike the flour gate above, it never rejects a short request
+// outright. The packer already physically used whatever was on the shelf, so the tally is capped at
+// whatever's genuinely achievable and logged at that count (200, not 409); only a request against
+// literally zero stock has nothing to log and still 409s. Coding (packer_code_all_pouches) draws no
+// flour, so it isolates this gate cleanly. setup.ts wipes collections afterEach → each test seeds its
+// own material stock.
+describe('pack-tally packing-material gate', () => {
   // Seed a packing material with `stock` pieces on hand; returns its id.
   const seedMaterial = async (category: string, name: string, stock: number) => {
     const mat = await PackingMaterial.create({ orgId: ORG, category, name, tracking: 'manual', createdBy: 'seed' } as any)
@@ -91,42 +95,65 @@ describe('pack-tally packing-material negativity gate', () => {
   }
   const codeJob = () => makeJob(ORG, { targetUnits: 500, shortId: 'MG-CJ' }).then(j => String(j._id))
 
-  it('blocks a coding tally that would drive batch-coded back labels negative', async () => {
+  it('caps a coding tally at what back labels can actually cover, and logs THAT count', async () => {
     const labelId = await seedMaterial('back_label', 'Sharbati back label (batch GRN-9)', 80)
     const jobId = await codeJob()
     const res = await post(jobId, 'packer_code_all_pouches', 100, {  // 100 units × 1 label = 100 > 80
       materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }],
     })
-    expect(res.status).toBe(409)
-    expect(res.body.error).toBe('insufficient_material')
-    expect(res.body.availableQty).toBe(80)
-    expect(res.body.requiredQty).toBe(100)
-    expect(res.body.maxUnits).toBe(80)
+    expect(res.status).toBe(200)
+    expect(res.body.count).toBe(80)              // capped, not rejected
+    expect(res.body.requestedCount).toBe(100)    // what the packer actually asked for
+    const ledger = await MaterialLedger.find({ orgId: ORG, materialId: labelId, reason: 'consumption' }).lean()
+    expect(ledger.reduce((s, r) => s + (r.delta as number), 0)).toBe(-80)   // deducted the capped amount, not 100
   })
 
-  it('allows a coding tally within the label stock (exact fit → 0)', async () => {
+  it('allows a coding tally within the label stock (exact fit → 0, no cap note)', async () => {
     const labelId = await seedMaterial('back_label', 'Sharbati back label', 80)
     const jobId = await codeJob()
     const res = await post(jobId, 'packer_code_all_pouches', 80, { materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }] })
     expect(res.status).toBe(200)
+    expect(res.body.count).toBe(80)
+    expect(res.body.requestedCount).toBe(80)     // untouched — nothing was capped
   })
 
   it('respects qtyPerUnit > 1 when computing the cap', async () => {
     const pouchId = await seedMaterial('printed_pouch', 'Combo printed pouch', 60)
     const jobId = await codeJob()
-    // 40 units × 2 pouches = 80 > 60 on hand → blocked; cap = floor(60/2) = 30 units.
+    // 40 units × 2 pouches = 80 > 60 on hand → cap = floor(60/2) = 30 units.
     const res = await post(jobId, 'packer_code_all_pouches', 40, { materialsUsed: [{ materialId: pouchId, qtyPerUnit: 2 }] })
-    expect(res.status).toBe(409)
-    expect(res.body.maxUnits).toBe(30)
+    expect(res.status).toBe(200)
+    expect(res.body.count).toBe(30)
   })
 
-  it('blocks fill on blank pouches even when flour is plentiful', async () => {
+  it('caps fill on blank pouches even when flour is plentiful', async () => {
     await seedPool(9999)                                   // flour not the constraint
     const pouchId = await seedMaterial('blank_pouch', 'Blank 1kg pouch', 25)
     const job = await fillJob('MG-FILL')
     const res = await post(String(job._id), 'packer_fill_pouches', 40, { materialsUsed: [{ materialId: pouchId, qtyPerUnit: 1 }] })
+    expect(res.status).toBe(200)
+    expect(res.body.count).toBe(25)
+  })
+
+  it('still rejects outright when NOTHING is achievable (zero stock)', async () => {
+    const labelId = await seedMaterial('back_label', 'Sharbati back label', 0)
+    const jobId = await codeJob()
+    const res = await post(jobId, 'packer_code_all_pouches', 10, { materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }] })
     expect(res.status).toBe(409)
     expect(res.body.error).toBe('insufficient_material')
-    expect(res.body.maxUnits).toBe(25)
+    expect(res.body.maxUnits).toBe(0)
+    const tallyCount = await MaterialLedger.countDocuments({ orgId: ORG, materialId: labelId, reason: 'consumption' })
+    expect(tallyCount).toBe(0)   // nothing written
+  })
+
+  it('caps at the TIGHTEST material when a tally uses more than one', async () => {
+    const labelId = await seedMaterial('back_label', 'Back label', 80)   // covers 80 units
+    const pouchId = await seedMaterial('printed_pouch', 'Printed pouch', 50)   // covers only 50 units
+    const jobId = await codeJob()
+    const res = await post(jobId, 'packer_code_all_pouches', 100, {
+      materialsUsed: [{ materialId: labelId, qtyPerUnit: 1 }, { materialId: pouchId, qtyPerUnit: 1 }],
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.count).toBe(50)   // bound by the scarcer pouch, not the labels
   })
 })

@@ -44,6 +44,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
   const [logMore, setLogMore] = useState(false) // reveal the count form after the target is met (over-runs/corrections)
   const [upstreamTotal, setUpstreamTotal] = useState<number | null>(null)
   const [err, setErr] = useState('')
+  const [capNote, setCapNote] = useState('')
   // Confirm-before-switch: set when the milled pool is short but same-variety bought-in flour can cover
   // the remainder. The packer must explicitly confirm the provenance switch before we draw bought-in.
   const [boughtInPrompt, setBoughtInPrompt] = useState<
@@ -108,12 +109,18 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
       setOverPrompt({ name, count: n, useBoughtIn })
       return
     }
-    setBusy(true); setErr('')
+    setBusy(true); setErr(''); setCapNote('')
     try {
       const body: Record<string, unknown> = { jobId, taskType, count: n, loggedByName: name }
       if (productSku && materialsUsed.length > 0) body.materialsUsed = materialsUsed
       if (useBoughtIn) body.useBoughtIn = true
-      await apiPost('/pack-tally', body)
+      const saved = await apiPost<Tally & { requestedCount: number }>('/pack-tally', body)
+      // Packing material ran short: the server logs whatever was actually achievable instead of
+      // rejecting the entry outright (the packer already used what was on the shelf) — surface that
+      // as an informational note, not an error, since the tally itself succeeded.
+      if (saved.requestedCount > saved.count) {
+        setCapNote(`Logged ${saved.count} of the ${saved.requestedCount} you asked for — packing material ran short. Log the rest once more is on hand.`)
+      }
       setCount('')
       setBoughtInPrompt(null)
       setOverPrompt(null)
@@ -167,6 +174,7 @@ export default function IncrementalCountLogger({ jobId, taskType, target, onTota
         <p className="text-xs text-gray-400">No unit target set for this job.</p>
       )}
       {err && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{err}</p>}
+      {capNote && <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{capNote}</p>}
 
       {boughtInPrompt && (
         <div className="text-xs bg-amber-50 border border-amber-300 rounded-lg px-3 py-2.5 space-y-2">

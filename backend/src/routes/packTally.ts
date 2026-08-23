@@ -9,6 +9,7 @@ import PackingMaterial from '../models/PackingMaterial'
 import Task from '../models/Task'
 import { reverseTallyMaterials } from '../services/reopenRelease'
 import { drawableFlourKg, boughtInFlourOnHand, whiteLabelFgOnHand } from '../services/availability'
+import { emitFlag } from '../services/flags'
 
 const router = Router()
 
@@ -78,6 +79,9 @@ router.post('/', requireAuth, async (req, res) => {
     const jobId = new mongoose.Types.ObjectId(String((req.body as Record<string, unknown>)?.jobId))
     const job = await ProductionJob.findOne({ _id: jobId, orgId: res.locals.orgId })
     if (!job) return res.status(404).json({ error: 'job_not_found' })
+    const requestedCount = fields.count   // what the packer asked to log — before any material cap below
+    let cappedFrom: number | null = null
+    let cappedByMaterial: { id: string; name: string; have: number; required: number } | null = null
 
     // Integrity: a downstream packing count can't exceed any upstream quantity it flows from — you can't
     // seal more than you filled, carton more than you sealed, or fill/carton more than you coded AND
@@ -179,11 +183,12 @@ router.post('/', requireAuth, async (req, res) => {
       const allLegal = used.every((u: any) => allowedCats.includes(catById.get(String(u.materialId)) ?? ''))
       if (!allLegal) return res.status(400).json({ error: 'invalid_value' })
 
-      // Packing-material negativity gate: a tally can't consume more of a packing material (batch-coded
-      // pouches, labels, cartons…) than is on hand — that would drive its stock negative. Same live,
-      // point-in-time rule as the flour gate: block the tally rather than log a phantom consumption.
-      // Aggregate with the SAME per-entry rounding consumptionDeltas uses below, so the check matches
-      // exactly what would be deducted.
+      // Packing-material gate: the packer already physically used whatever material was on the shelf —
+      // rejecting the whole entry when ONE material falls short would leave the ledger out of sync with
+      // that (real, already-happened) consumption. So instead of blocking, cap the logged count at
+      // whatever's genuinely achievable (the tightest material across everything used) and flag the
+      // shortfall; only reject outright when NOTHING is achievable. Aggregate with the SAME per-entry
+      // rounding consumptionDeltas uses below, so the cap matches exactly what would be deducted.
       const ledger = await MaterialLedger.find({ orgId: res.locals.orgId, materialId: { $in: ids } })
         .select('materialId delta').lean()
       const onHand = computeOnHand(ledger.map(d => ({ materialId: String(d.materialId), delta: d.delta as number })))
@@ -191,15 +196,28 @@ router.post('/', requireAuth, async (req, res) => {
       for (const d of consumptionDeltas(used.map((u: any) => ({ materialId: String(u.materialId), qtyPerUnit: Number(u.qtyPerUnit) })), fields.count)) {
         wantByMat.set(d.materialId, (wantByMat.get(d.materialId) ?? 0) + -d.delta)
       }
+      let materialCap: number | null = null
+      let bindingMaterial: { id: string; name: string; have: number; required: number } | null = null
       for (const [materialId, required] of wantByMat) {
         const have = onHand[materialId] ?? 0
         if (required > have + 1e-6) {
           const maxUnits = required > 0 ? Math.floor(fields.count * (have + 1e-6) / required) : 0
-          return res.status(409).json({
-            error: 'insufficient_material', materialId, name: nameById.get(materialId) ?? 'material',
-            availableQty: have, requiredQty: required, maxUnits,
-          })
+          if (materialCap == null || maxUnits < materialCap) {
+            materialCap = maxUnits
+            bindingMaterial = { id: materialId, name: nameById.get(materialId) ?? 'material', have, required }
+          }
         }
+      }
+      if (materialCap != null && materialCap <= 0) {
+        return res.status(409).json({
+          error: 'insufficient_material', materialId: bindingMaterial!.id, name: bindingMaterial!.name,
+          availableQty: bindingMaterial!.have, requiredQty: bindingMaterial!.required, maxUnits: 0,
+        })
+      }
+      if (materialCap != null && materialCap < requestedCount) {
+        cappedFrom = requestedCount
+        cappedByMaterial = bindingMaterial
+        fields.count = materialCap
       }
     }
 
@@ -229,7 +247,18 @@ router.post('/', requireAuth, async (req, res) => {
         reason: 'consumption', jobId: tally.jobId, createdBy: res.locals.uid,
       })))
     }
-    res.json(tally)
+    if (cappedFrom != null && cappedByMaterial) {
+      try {
+        await emitFlag({
+          orgId: res.locals.orgId, type: 'packing_material_capped', source: 'packing', severity: 'info',
+          audience: ['inventory_manager', 'supervisor', 'ops_manager', 'plant_manager'],
+          message: `${fields.loggedByName || 'A packer'} asked to log ${cappedFrom} but only ${cappedByMaterial.have} ${cappedByMaterial.name} on hand (needed ${cappedByMaterial.required}) — logged ${fields.count} instead.`,
+          payload: { jobId: String(job._id), taskType: fields.taskType, requestedCount: cappedFrom, loggedCount: fields.count, ...cappedByMaterial },
+          createdBy: res.locals.uid,
+        })
+      } catch (e) { console.error('[packing_material_capped flag] non-fatal:', e) }
+    }
+    res.json({ ...tally.toObject(), requestedCount: cappedFrom ?? tally.count })
   } catch (err) {
     console.error('[packtally create]', err)
     res.status(400).json({ error: 'packtally_create_failed' })
