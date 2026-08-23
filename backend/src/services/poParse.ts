@@ -20,8 +20,16 @@ export function flagUnverifiedPrices(lines: ParsedPoLine[]): ParsedPoLine[] {
     const total = l.lineTotal
     if (l.unitPrice != null && total != null && total > 0 && l.qty > 0) {
       const expected = l.qty * l.unitPrice
-      const priceUnverified = Math.abs(expected - total) > Math.max(1, PRICE_RECONCILE_TOLERANCE * total)
-      return { ...l, priceUnverified }
+      const tolerance = Math.max(1, PRICE_RECONCILE_TOLERANCE * total)
+      const exVerified = Math.abs(expected - total) <= tolerance
+      // Some client templates print the line "Amount" column GST-inclusive despite unitPrice reading
+      // as the ex-tax trade rate (the printed total is the only figure on the page — Claude can't split
+      // it itself). That's a legitimate template variant, not a wrong-column read, so also accept a
+      // line whose total reconciles once its own gstRate is applied — a genuine wrong-column figure
+      // (e.g. an MRP) misses by far more than a single-digit tax rate, so this doesn't weaken the guard.
+      const gstVerified = !exVerified && l.gstRate != null && l.gstRate > 0
+        && Math.abs(expected * (1 + l.gstRate / 100) - total) <= tolerance
+      return { ...l, priceUnverified: !exVerified && !gstVerified }
     }
     return { ...l, priceUnverified: false }
   })

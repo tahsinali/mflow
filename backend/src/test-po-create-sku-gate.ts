@@ -57,3 +57,58 @@ describe('PO create — pending-SKU gate', () => {
     expect(await ProductionJob.countDocuments({ orgId: ORG })).toBe(2)
   })
 })
+
+// L2 contract test for the create-time same-client/same-day gate: a PO that skipped the ingestion-time
+// auto-group (e.g. it failed the fast parse and landed in `review` alone — see services/inboundPo.ts)
+// must not silently fragment into a separate run from another still-open PO for the same client and
+// delivery day. Reproduces the exact incident: two Zomato Hyperpure POs, independently completed in
+// `review`, produced 8 jobs instead of one combined run's 5.
+describe('PO create — mergeable-sibling gate', () => {
+  it('blocks (409) when another open draft shares the client + delivery day, and builds no jobs', async () => {
+    await makeOrg(ORG)
+    await mapping('OK-4', 'confirmed')
+    await mapping('OK-5', 'confirmed')
+    const day = new Date('2026-08-25T07:30:00Z')
+    const sibling = await makePoDraft(ORG, {
+      clientGstin: 'G1', poNumber: 'PO-SIB', status: 'review', dispatchTargetDate: day, lines: [line('OK-5')],
+    })
+    const draft = await makePoDraft(ORG, {
+      clientGstin: 'G1', poNumber: 'PO-3', dispatchTargetDate: day, lines: [line('OK-4')],
+    })
+    const res = await as(pm).post(`/api/po/${draft._id}/create`)
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('mergeable_sibling')
+    expect(res.body.siblings.map((s: any) => s.draftId)).toEqual([String(sibling._id)])
+    expect(await ProductionJob.countDocuments({ orgId: ORG })).toBe(0)
+  })
+
+  it('does not block on a different client or a different delivery day', async () => {
+    await makeOrg(ORG)
+    await mapping('OK-6', 'confirmed')
+    await mapping('OK-7', 'confirmed')
+    const day = new Date('2026-08-25T07:30:00Z')
+    const otherDay = new Date('2026-08-27T07:30:00Z')
+    await makePoDraft(ORG, { clientGstin: 'G2', poNumber: 'PO-OTHER-CLIENT', status: 'review', dispatchTargetDate: day, lines: [line('OK-7')] })
+    await makePoDraft(ORG, { clientGstin: 'G1', poNumber: 'PO-OTHER-DAY', status: 'review', dispatchTargetDate: otherDay, lines: [line('OK-7')] })
+    const draft = await makePoDraft(ORG, {
+      clientGstin: 'G1', poNumber: 'PO-4', dispatchTargetDate: day, lines: [line('OK-6')],
+    })
+    const res = await as(pm).post(`/api/po/${draft._id}/create`)
+    expect(res.status).toBe(200)
+    expect(res.body.created).toBe(1)
+  })
+
+  it('skipMergeCheck proceeds standalone despite an open sibling', async () => {
+    await makeOrg(ORG)
+    await mapping('OK-8', 'confirmed')
+    await mapping('OK-9', 'confirmed')
+    const day = new Date('2026-08-25T07:30:00Z')
+    await makePoDraft(ORG, { clientGstin: 'G1', poNumber: 'PO-SIB-2', status: 'review', dispatchTargetDate: day, lines: [line('OK-9')] })
+    const draft = await makePoDraft(ORG, {
+      clientGstin: 'G1', poNumber: 'PO-5', dispatchTargetDate: day, lines: [line('OK-8')],
+    })
+    const res = await as(pm).post(`/api/po/${draft._id}/create`).send({ skipMergeCheck: true })
+    expect(res.status).toBe(200)
+    expect(res.body.created).toBe(1)
+  })
+})

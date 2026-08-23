@@ -181,25 +181,36 @@ export default function PoReviewPage() {
   const doMerge = async () => {
     if (!mergePick.size) return
     setBusy(true); setErr(null)
-    try { await apiPost(`/po/${id}/merge`, { sourceIds: [...mergePick] }); setMergeOpen(false); await load() }
+    try { await apiPost(`/po/${id}/merge`, { sourceIds: [...mergePick] }); setMergeOpen(false); setMergeBlock(false); await load() }
     catch (e) {
       let body: { error?: string } = {}; try { body = JSON.parse((e as Error).message) } catch { /* */ }
       setErr(body.error === 'mixed_client' ? 'Those POs are for a different client — only same-client POs can be merged.' : "Couldn't merge — check the backend connection.")
     } finally { setBusy(false) }
   }
 
-  const create = async () => {
+  const [mergeBlock, setMergeBlock] = useState(false)   // true when the server just refused Create because an open same-client/same-day sibling exists
+  const create = async (force = false) => {
     if (!d) return
-    if (!confirm(`Create ${d.lines.length} production job(s) for Sales Order ${d.poNumber}?\nScheduling runs backward from the dispatch target date.`)) return
-    setBusy(true); setErr(null)
-    try { const r = await apiPost<{ created: number }>(`/po/${id}/create`); alert(`Created ${r.created} jobs.`); nav('/po') }
+    if (!force && !confirm(`Create ${d.lines.length} production job(s) for Sales Order ${d.poNumber}?\nScheduling runs backward from the dispatch target date.`)) return
+    setBusy(true); setErr(null); if (!force) setMergeBlock(false)
+    try {
+      const r = await apiPost<{ created: number }>(`/po/${id}/create`, force ? { skipMergeCheck: true } : undefined)
+      alert(`Created ${r.created} jobs.`); nav('/po')
+    }
     catch (e) {
-      // Surface the server-side gate: unconfirmed (LLM-guessed) SKUs must be reviewed before jobs build.
-      let parsed: { error?: string; skus?: { clientSku: string; productLabel?: string }[] } = {}
+      // Surface the server-side gates: unconfirmed (LLM-guessed) SKUs, or an open same-client/same-day
+      // sibling that likely belongs in the same run (the auto-group at ingestion only catches this when
+      // both POs parse cleanly at the same time — a manually-completed review draft skips that entirely).
+      let parsed: { error?: string; skus?: { clientSku: string; productLabel?: string }[]; siblings?: { draftId: string; poNumber?: string; status: string }[] } = {}
       try { parsed = JSON.parse((e as Error).message) } catch { /* non-JSON */ }
       if (parsed.error === 'unconfirmed_skus') {
         setErr(`${parsed.skus?.length ?? 0} new SKU(s) need confirming first: ${(parsed.skus ?? []).map(s => s.productLabel || s.clientSku).join(', ')}. Review each and tap "Save line + confirm SKU".`)
         await load()
+      } else if (parsed.error === 'mergeable_sibling') {
+        const list = (parsed.siblings ?? []).map(s => s.poNumber || '(no PO#)').join(', ')
+        setErr(`Another open Sales Order from this client has the SAME delivery day (${list}) — likely meant to be produced together. Merge it in below, or tap "Create anyway" to keep them separate.`)
+        setMergeBlock(true)
+        await openMerge()
       } else setErr("Couldn't create jobs — check the dispatch date is set and the backend is reachable.")
     }
     finally { setBusy(false) }
@@ -462,9 +473,15 @@ export default function PoReviewPage() {
       <div className="space-y-2">
         {!created && (
           <>
-            <button onClick={create} disabled={busy || !canCreate}
+            <button onClick={() => create()} disabled={busy || !canCreate}
               className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
               {busy ? 'Working…' : `Create Sales Order + ${d.lines.length} job${d.lines.length === 1 ? '' : 's'}`}</button>
+            {mergeBlock && (
+              <button onClick={() => create(true)} disabled={busy || !canCreate}
+                className="w-full text-xs text-gray-500 underline disabled:opacity-50">
+                Create anyway — keep separate from {mergeable.length === 1 ? 'that Sales Order' : 'those Sales Orders'}
+              </button>
+            )}
             {unconfirmed.length > 0
               ? <p className="text-[10px] text-amber-600 text-center">{unconfirmed.length} new SKU(s) need confirming before jobs can be created — review the amber lines above.</p>
               : d.lines.length === 0

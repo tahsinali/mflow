@@ -1,8 +1,10 @@
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import ProductionJob from '../models/ProductionJob'
+import PoDraft from '../models/PoDraft'
 import { allocationsForSku } from './poRun'
 import { assignShortId } from './shortId'
 import { createTasksForJob } from './taskEngine'
+import { dispatchDayKey } from './poDates'
 
 // The ONE place a PoDraft becomes production jobs. Extracted from POST /po/:id/create so BOTH the
 // manual review path AND the inbound-email auto-promotion go through identical logic — no parallel
@@ -11,13 +13,18 @@ import { createTasksForJob } from './taskEngine'
 // to `created` on success. It NEVER guesses: an unconfirmed (LLM-proposed) SKU or a missing dispatch
 // date is returned as a typed refusal, not silently created.
 
+export type CreateJobsOptions = { skipMergeCheck?: boolean }
+
 export type CreateJobsResult =
   | { ok: true; created: number; jobIds: any[] }
   | { ok: false; reason: 'dispatch_date_required' }
   | { ok: false; reason: 'no_lines' }
   | { ok: false; reason: 'unconfirmed_skus'; skus: { clientSku: string; productLabel: string }[] }
+  | { ok: false; reason: 'mergeable_sibling'; siblings: { draftId: string; poNumber?: string; status: string }[] }
 
-export async function createJobsFromDraft(orgId: string, draft: any, actorUid: string): Promise<CreateJobsResult> {
+export async function createJobsFromDraft(
+  orgId: string, draft: any, actorUid: string, opts: CreateJobsOptions = {},
+): Promise<CreateJobsResult> {
   // The dispatch target date is what the whole job schedule is built backward from — refuse until set.
   if (!draft.get('dispatchTargetDate')) return { ok: false, reason: 'dispatch_date_required' }
 
@@ -35,6 +42,30 @@ export async function createJobsFromDraft(orgId: string, draft: any, actorUid: s
     .filter(l => statusBySku.get(l.clientSku) !== 'confirmed')
     .map(l => ({ clientSku: l.clientSku, productLabel: l.productLabel ?? l.description ?? l.clientSku }))
   if (unconfirmed.length) return { ok: false, reason: 'unconfirmed_skus', skus: unconfirmed }
+
+  // GATE: a same-client PO for the same delivery day still open elsewhere would otherwise fragment one
+  // order into separate runs — the ingestion-time auto-group (services/inboundPo.ts) only catches this
+  // when BOTH POs parse cleanly AND land in `buffering` at the same moment; a PO that failed that fast
+  // parse (weak parse / unverified price / no date) skips grouping entirely and lands in `review` alone,
+  // and nothing re-checks for a joinable sibling once a human fills in the missing piece and hits Create.
+  // Refuse once, as an explicit choice — merge via the existing /:id/merge, or opts.skipMergeCheck to
+  // proceed standalone (a human may legitimately want two same-day orders kept separate).
+  if (!opts.skipMergeCheck) {
+    const gstin = draft.get('clientGstin') as string
+    const day = dispatchDayKey(draft.get('dispatchTargetDate') as Date)
+    if (gstin) {
+      const candidates = await PoDraft.find({
+        orgId, _id: { $ne: draft._id }, clientGstin: gstin, status: { $in: ['review', 'buffering'] },
+      }).select('_id poNumber status dispatchTargetDate').lean()
+      const siblings = candidates.filter((c: any) => c.dispatchTargetDate && dispatchDayKey(c.dispatchTargetDate) === day)
+      if (siblings.length) {
+        return {
+          ok: false, reason: 'mergeable_sibling',
+          siblings: siblings.map((c: any) => ({ draftId: String(c._id), poNumber: c.poNumber, status: c.status })),
+        }
+      }
+    }
+  }
 
   // The run's member POs (plain objects) — used to stamp each job's per-PO sourceAllocations. Legacy
   // single-PO drafts predate sourcePos, so fall back to the draft itself as the one source.

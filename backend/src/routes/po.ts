@@ -590,10 +590,11 @@ router.post('/:id/create', requireAuth, async (req, res) => {
   try {
     const draft = await PoDraft.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: { $in: ['review', 'buffering'] } })
     if (!draft) return res.status(404).json({ error: 'not_found' })
-    const r = await createJobsFromDraft(res.locals.orgId, draft, res.locals.uid)
+    const r = await createJobsFromDraft(res.locals.orgId, draft, res.locals.uid, { skipMergeCheck: req.body?.skipMergeCheck === true })
     if (!r.ok && r.reason === 'dispatch_date_required') return res.status(400).json({ error: 'dispatch_date_required' })
     if (!r.ok && r.reason === 'no_lines') return res.status(400).json({ error: 'no_lines' })
     if (!r.ok && r.reason === 'unconfirmed_skus') return res.status(409).json({ error: 'unconfirmed_skus', skus: r.skus })
+    if (!r.ok && r.reason === 'mergeable_sibling') return res.status(409).json({ error: 'mergeable_sibling', siblings: r.siblings })
     if (!r.ok) return res.status(400).json({ error: 'po_create_failed' })
     res.json({ ok: true, created: r.created })
   } catch (err) {

@@ -192,6 +192,22 @@ test('flagUnverifiedPrices flags only genuine mismatches; unverifiable/rounding 
   expect(d.priceUnverified).toBe(false)
 })
 
+test('flagUnverifiedPrices accepts a GST-inclusive printed total, but still flags a genuine wrong-column read at the same rate', () => {
+  const [inclusiveOk, wrongColumn, noRate] = flagUnverifiedPrices([
+    // 10 × 106.43 = 1064.30 ex-tax; printed total 1117.52 is that ×1.05 (5% GST) — a legitimate
+    // GST-inclusive template, not a wrong-column read (reproduces the Zomato Hyperpure incident).
+    { clientSku: 'A', description: '', qty: 10, unitPrice: 106.43, gstRate: 5, lineTotal: 1117.52 },
+    // A real wrong-column read (10× off) at the same 5% rate must still be flagged — the GST-inclusive
+    // fallback must not swallow it.
+    { clientSku: 'B', description: '', qty: 10, unitPrice: 106.43, gstRate: 5, lineTotal: 10643 },
+    // No gstRate on the line → the GST-inclusive fallback can't apply; falls through to flagged.
+    { clientSku: 'C', description: '', qty: 10, unitPrice: 106.43, gstRate: null, lineTotal: 1117.52 },
+  ])
+  expect(inclusiveOk.priceUnverified).toBe(false)
+  expect(wrongColumn.priceUnverified).toBe(true)
+  expect(noRate.priceUnverified).toBe(true)
+})
+
 test('a PO whose unit price fails the qty×rate reconcile is held for review, not auto-buffered', async () => {
   await connectDB(); await seedOrgP()
   // 10 × 40 = 400, but the printed line total is 4000 — a 10× wrong-column read. (parsePoPdf runs

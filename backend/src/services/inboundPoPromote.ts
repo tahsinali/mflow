@@ -14,7 +14,7 @@ import { sendResendEmail, resolvePoRecipients, esc } from './email'
 // Held runs move to `review` (not left `buffering`) so a human owns them and the sweep won't re-touch
 // them. Each email says WHAT was received and HOW to unblock, deep-linked to the editable draft.
 
-export type PromoteResult = 'created' | 'held_unconfirmed' | 'held_no_date' | 'error'
+export type PromoteResult = 'created' | 'held_unconfirmed' | 'held_no_date' | 'held_mergeable_sibling' | 'error'
 export interface PromoteOutcome { draftId: string; poNumber?: string; result: PromoteResult; created?: number }
 
 const appBase = () => (process.env.APP_BASE_URL || 'https://mflow.web.app').replace(/\/$/, '')
@@ -76,6 +76,15 @@ export async function promoteBufferedPos(orgId: string, now: Date = new Date()):
           'To unblock: open the draft, confirm each SKU’s product mapping (variety / mode / pack), then Create.',
         ], draftId)
         outcomes.push({ draftId, poNumber, result: 'held_unconfirmed' })
+      } else if (r.reason === 'mergeable_sibling') {
+        const list = r.siblings.map(s => `• ${s.poNumber || '(no PO#)'} (${s.status})`).join('\n')
+        await notify(settings, `PO run needs attention — another open PO, same client + day (${clientName})`, [
+          received,
+          'Jobs were NOT created because another open Sales Order from the same client has the same delivery day — likely meant to be produced together:',
+          list,
+          'To unblock: open the draft and either "Merge existing Sales Orders…" to combine them into one run, or Create anyway to keep them separate.',
+        ], draftId)
+        outcomes.push({ draftId, poNumber, result: 'held_mergeable_sibling' })
       } else {
         await notify(settings, `PO run needs attention — no delivery date (${clientName})`, [
           received,

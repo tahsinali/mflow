@@ -169,6 +169,14 @@ export async function processInboundPo(
         createdBy: 'inbound-email',
       })
       const badSkus = (parsed.lines ?? []).filter(l => l.priceUnverified).map(l => l.clientSku)
+      // Diagnostic only (never shown to a human) — the raw Claude-parsed fields aren't persisted
+      // anywhere else, so without this a "why did this land in review" question is unanswerable after
+      // the fact. Cheap and safe: fires once per review-routed PO, not on the happy path.
+      console.log('[inbound-po] routed to review', {
+        orgId: org.orgId, poNumber: parsed.poNumber, reason: weak ? 'weak_parse' : 'price_unverified',
+        dispatchDate: parsed.dispatchDate, expiryDate: parsed.expiryDate,
+        lines: (parsed.lines ?? []).map(l => ({ clientSku: l.clientSku, qty: l.qty, unitPrice: l.unitPrice, lineTotal: l.lineTotal, gstRate: l.gstRate, priceUnverified: l.priceUnverified })),
+      })
       await notify(org.settings,
         weak ? 'PO email needs review — could not be read cleanly'
              : 'PO email needs review — a line price could not be verified',
