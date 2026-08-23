@@ -1,2 +1,29 @@
 @import "tailwindcss";
 @import "./dailyreview/theme.css";
+
+/* App design tokens — proof-of-concept palette + type, applied live on SO Dispatch first.
+   Additive only: these are new Tailwind utility names (bg-accent, text-ink, etc.), so pages
+   that don't opt in are byte-identical to before. See docs/superpowers/specs for the rollout call. */
+@theme {
+  --color-ink: #201b14;
+  --color-ink-soft: #5b5346;
+  --color-ink-faint: #93897a;
+  --color-canvas: #faf8f3;
+  --color-surface: #ffffff;
+  --color-line: #e7e0d3;
+  --color-line-soft: #f0ebdf;
+  --color-accent: #a8752e;
+  --color-accent-soft: #f3e6d0;
+  --color-accent-ink: #6b4a1c;
+  --color-good: #3c7a52;
+  --color-good-soft: #e1efe3;
+  --color-warn: #b5762a;
+  --color-warn-soft: #f6e7d2;
+  --color-bad: #b03b33;
+  --color-bad-soft: #f7e1de;
+  --font-sans: 'Public Sans', system-ui, -apple-system, sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+}
