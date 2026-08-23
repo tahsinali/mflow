@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { apiGet, apiPost } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 
-// ── PO Ledger — every PO, dispatch/GRN state, and close-out in one table ────────
+// ── Sales Order Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
 interface Triple { units: number; kg: number; value: number }   // same metric in Units / Kg / ₹
 interface OverviewRow {
@@ -62,7 +62,7 @@ function friendlyGrnError(code: string): string {
 
 // Every PO, its dispatch/GRN reconciliation, and close-out in one table. GRN document ingest is its
 // own page (GrnUploadFormPage.tsx at /upload-grn), linked from here rather than a separate nav item.
-export default function PoLedgerPage() {
+export default function SalesOrderDispatcherPage() {
   const [overview, setOverview] = useState<OverviewRow[]>([])
   const [now] = useState(() => Date.now())   // stable clock for the time-window presets
   const [loaded, setLoaded] = useState(false)
@@ -272,7 +272,7 @@ export default function PoLedgerPage() {
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <div className="flex items-start justify-between gap-3 flex-wrap mb-1">
-        <h1 className="text-lg font-semibold">PO Ledger</h1>
+        <h1 className="text-lg font-semibold">Sales Order Dispatcher</h1>
         <div className="flex items-center gap-2 text-sm">
           <a href="/po" className="px-3 py-1.5 rounded border border-gray-200 text-gray-700 hover:border-gray-400">+ Upload a new Sales Order</a>
           <a href="/upload-grn" className="px-3 py-1.5 rounded border border-gray-200 text-gray-700 hover:border-gray-400">+ Upload a GRN for an existing Sales Order</a>

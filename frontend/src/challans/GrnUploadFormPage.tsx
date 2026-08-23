@@ -42,8 +42,9 @@ async function toBase64(file: File): Promise<string> {
   })
 }
 
-// Upload/parse/commit GRN documents against a PO. Reconciliation + close live on the PO Ledger (see
-// PoLedgerPage.tsx), which links here — this page is just the ingest step, not in the main nav itself.
+// Upload/parse/commit GRN documents against a PO. Reconciliation + close live on the Sales Order
+// Dispatcher (see SalesOrderDispatcherPage.tsx), which links here — this page is just the ingest
+// step, not in the main nav itself.
 export default function GrnUploadFormPage() {
   const { user } = useAuth()
   const orgId = user?.orgId ?? ''
@@ -136,7 +137,7 @@ export default function GrnUploadFormPage() {
   return (
     <div className="p-4 max-w-5xl mx-auto">
       <h1 className="text-lg font-semibold mb-1">Upload GRN</h1>
-      <p className="text-xs text-gray-400 mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched — or hit "change" to correct one the system matched wrongly — then commit. Reconciliation and PO close-out live on the <a href="/po-ledger" className="text-blue-600 hover:underline">PO Ledger</a>.</p>
+      <p className="text-xs text-gray-400 mb-3">Drop one or many client GRNs (PDF, Excel, or CSV). Each is matched to its PO by the PO number on the document. Fix any that can't be matched — or hit "change" to correct one the system matched wrongly — then commit. Reconciliation and PO close-out live on the <a href="/sales-order-dispatcher" className="text-blue-600 hover:underline">Sales Order Dispatcher</a>.</p>
 
       <label className="inline-block px-3 py-2 rounded bg-gray-800 text-white text-sm cursor-pointer">
         {busy ? 'Working…' : 'Choose GRN files'}

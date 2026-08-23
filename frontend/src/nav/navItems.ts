@@ -153,7 +153,7 @@ export const NAV: NavSectionDef[] = [
       // per-job `siever_sieve_run` task card for NEW flour. Siever-only; legacy in-flight job task
       // cards are untouched and still reachable via My Tasks.
       { label: 'Milling Production', path: '/production/run', icon: Wheat, roles: ['miller', 'siever', ...PLANNER_ROLES] },
-      // Read/analysis only — uploading a new Sales Order lives on the PO Ledger (Money section) now.
+      // Read/analysis only — uploading a new Sales Order lives on the Sales Order Dispatcher (Money section) now.
       { label: 'Sales Order Analyzer', path: '/po/list', icon: ClipboardList, roles: ['ops_manager', 'plant_manager', 'supervisor'] },
       { label: 'My Tasks', path: '/tasks', icon: ListChecks, roles: [...WORKFLOW_ROLES, 'accountant'] },
       { label: 'All Tasks', path: '/tasks/all', icon: ClipboardList, roles: MGRS },
@@ -273,7 +273,7 @@ export const NAV: NavSectionDef[] = [
     entries: [
       // Every PO's dispatch/GRN/close-out state, PLUS the entry points to upload a new Sales Order
       // and to upload a GRN for an existing one (links on the page itself, not separate nav items).
-      { label: 'PO Ledger', path: '/po-ledger', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
+      { label: 'Sales Order Dispatcher', path: '/sales-order-dispatcher', icon: Receipt, roles: ['supervisor', 'ops_manager', 'plant_manager'] },
       // Per-PO Ordered/Dispatched/GRN/MLOT — plant-manager-only ₹ view, so it lives with the rest of Money.
       { label: 'Dispatches', path: '/dispatch-history', icon: Truck, roles: ['plant_manager'] },
       // One role-adaptive page: plant_manager gets the approval queue, everyone else their own claims.

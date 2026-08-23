@@ -56,7 +56,7 @@ import DispatchReviewPage from './challans/DispatchReviewPage'
 import ChallanDetailPage from './challans/ChallanDetailPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import DispatchHistoryPage from './challans/DispatchHistoryPage'
-import PoLedgerPage from './challans/PoLedgerPage'
+import SalesOrderDispatcherPage from './challans/SalesOrderDispatcherPage'
 import GrnUploadFormPage from './challans/GrnUploadFormPage'
 import TracePage from './trace/TracePage'
 import QualityDashboardPage from './quality/QualityDashboardPage'
@@ -192,8 +192,9 @@ export default function App() {
             <Route path="/dispatch/discrepancies" element={<DiscrepanciesPage />} />
             <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
             <Route path="/dispatch/review" element={<DispatchReviewPage />} />
-            <Route path="/po-ledger" element={<PoLedgerPage />} />
-            <Route path="/dispatch/grn" element={<Navigate to="/po-ledger" replace />} />
+            <Route path="/sales-order-dispatcher" element={<SalesOrderDispatcherPage />} />
+            <Route path="/po-ledger" element={<Navigate to="/sales-order-dispatcher" replace />} />
+            <Route path="/dispatch/grn" element={<Navigate to="/sales-order-dispatcher" replace />} />
             <Route path="/upload-grn" element={<GrnUploadFormPage />} />
             <Route path="/dispatch/grn-upload" element={<Navigate to="/upload-grn" replace />} />
             <Route path="/dispatch/:id" element={<ChallanDetailPage />} />
