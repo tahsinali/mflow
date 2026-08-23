@@ -33,6 +33,8 @@ const grnBadge: Record<GrnStatus, { cls: string; label: string }> = {
 }
 type StatusFilter = 'all' | GrnStatus
 type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance' | 'poReceivedAt' | 'mlotTotal' | 'fillRate'
+  | 'poNumber' | 'clientName' | 'grnStatus' | 'rejected' | 'dispatchTargetDate'
+const GRN_STATUS_ORDER: Record<GrnStatus, number> = { awaiting_dispatch: 0, awaiting_grn: 1, discrepancy: 2, reconciled: 3 }
 type Basis = 'units' | 'kg' | 'value'
 type Win = 'month' | 'd30' | 'd90' | 'fy' | 'all' | 'custom'
 const PAGE_SIZE = 50
@@ -86,6 +88,20 @@ export default function SalesOrderDispatcherPage() {
   const [customTo, setCustomTo] = useStickyState('grn.to')
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
   const [page, setPage] = useState(1)
+  const [showMoreFilters, setShowMoreFilters] = useState(false)
+  // PO Received is a SECOND, independent date range from the dispatch-date "Period" window above —
+  // applied client-side on the already-windowed fetch (current data volume doesn't warrant pushing a
+  // second date range into the server query — see spec §5's explicit performance deferral).
+  const [poRecvFrom, setPoRecvFrom] = useStickyState('grn.porecv.from')
+  const [poRecvTo, setPoRecvTo] = useStickyState('grn.porecv.to')
+  const [targetFrom, setTargetFrom] = useStickyState('grn.target.from')
+  const [targetTo, setTargetTo] = useStickyState('grn.target.to')
+  const [poValueMin, setPoValueMin] = useState('')
+  const [poValueMax, setPoValueMax] = useState('')
+  const [rejectedMin, setRejectedMin] = useState('')
+  const [fillRateMax, setFillRateMax] = useState('')   // "fill rate below X%" — the useful direction to filter for
+  const [mlotPositiveOnly, setMlotPositiveOnly] = useState(false)
+  const [hasRejectionsOnly, setHasRejectionsOnly] = useState(false)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
   const [recording, setRecording] = useState<string | null>(null)   // "po|gstin" of the row being recognised
@@ -230,16 +246,49 @@ export default function SalesOrderDispatcherPage() {
   }, [overview])
   usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
 
-  // `scoped` = client + search filters (NOT the status chip) — drives the chip counts + funnel. Time
-  // windowing already happened server-side (loadOverview sends `range` to /grn-overview), so `overview`
-  // only ever holds rows for the currently-selected window.
+  // A PO's fill/rejection only mean something once we have its GRN — an awaiting-GRN or not-yet-shipped PO
+  // has demand but zero accepted, which would drag fill rate to 0 for no real reason. So fill rate's
+  // denominator counts ONLY received POs (reconciled/discrepancy); rejection rate already divides by GRN recd.
+  const hasGrn = (r: OverviewRow) => r.grnStatus === 'reconciled' || r.grnStatus === 'discrepancy'
+  // Per-row fill rate: only meaningful once a GRN is in, and in the same basis the rest of the row's
+  // columns are shown in — null (shown as "—") otherwise.
+  const fillRateOf = (r: OverviewRow): number | null => {
+    if (!hasGrn(r)) return null
+    const d = tripOf(r.demand, basis)
+    return d > 0 ? tripOf(r.accepted, basis) / d : null
+  }
+
+  // `scoped` = every filter EXCEPT the status chip — drives the chip counts + funnel. Time windowing
+  // (dispatch date, the "Period" control) already happened server-side (loadOverview sends `range` to
+  // /grn-overview), so `overview` only ever holds rows for the currently-selected window; PO Received
+  // and Dispatch Target are a second, independent date dimension applied here client-side instead —
+  // see the state declarations above for why (current data volume doesn't need a second server param).
   const scoped = useMemo(() => {
     const needle = q.trim().toLowerCase()
+    const recvFromMs = poRecvFrom ? new Date(poRecvFrom + 'T00:00:00').getTime() : null
+    const recvToMs = poRecvTo ? new Date(poRecvTo + 'T23:59:59.999').getTime() : null
+    const targetFromMs = targetFrom ? new Date(targetFrom + 'T00:00:00').getTime() : null
+    const targetToMs = targetTo ? new Date(targetTo + 'T23:59:59.999').getTime() : null
+    const poValMinN = poValueMin.trim() ? Number(poValueMin) : null
+    const poValMaxN = poValueMax.trim() ? Number(poValueMax) : null
+    const rejMinN = rejectedMin.trim() ? Number(rejectedMin) : null
+    const fillMaxN = fillRateMax.trim() ? Number(fillRateMax) : null
     return overview
       .filter(r => !closedOnly || r.poStatus === 'closed')
       .filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
       .filter(r => !needle || r.poNumber.toLowerCase().includes(needle) || (r.clientName ?? '').toLowerCase().includes(needle) || r.clientGstin.toLowerCase().includes(needle))
-  }, [overview, closedOnly, clientFilter, q])
+      .filter(r => recvFromMs == null || Date.parse(r.poReceivedAt) >= recvFromMs)
+      .filter(r => recvToMs == null || Date.parse(r.poReceivedAt) <= recvToMs)
+      .filter(r => targetFromMs == null || Date.parse(r.dispatchTargetDate) >= targetFromMs)
+      .filter(r => targetToMs == null || Date.parse(r.dispatchTargetDate) <= targetToMs)
+      .filter(r => poValMinN == null || tripOf(r.demand, basis) >= poValMinN)
+      .filter(r => poValMaxN == null || tripOf(r.demand, basis) <= poValMaxN)
+      .filter(r => rejMinN == null || tripOf(r.rejected, basis) >= rejMinN)
+      .filter(r => fillMaxN == null || (fillRateOf(r) ?? Infinity) * 100 <= fillMaxN)
+      .filter(r => !mlotPositiveOnly || (r.mlotTotal ?? 0) > 0)
+      .filter(r => !hasRejectionsOnly || r.rejected.units > 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overview, closedOnly, clientFilter, q, poRecvFrom, poRecvTo, targetFrom, targetTo, poValueMin, poValueMax, rejectedMin, fillRateMax, mlotPositiveOnly, hasRejectionsOnly, basis])
 
   const chipCounts = useMemo(() => ({
     all: scoped.length,
@@ -248,20 +297,6 @@ export default function SalesOrderDispatcherPage() {
     discrepancy: scoped.filter(r => r.grnStatus === 'discrepancy').length,
     reconciled: scoped.filter(r => r.grnStatus === 'reconciled').length,
   }), [scoped])
-
-  // Quality funnel (Demand → Delivered → Accepted, plus Damaged/Rejected) over the filtered set, in the
-  // chosen basis (Units / Kg / ₹). Delivered = accepted + damaged + rejected; rates are that over delivered.
-  // A PO's fill/rejection only mean something once we have its GRN — an awaiting-GRN or not-yet-shipped PO
-  // has demand but zero accepted, which would drag fill rate to 0 for no real reason. So fill rate's
-  // denominator counts ONLY received POs (reconciled/discrepancy); rejection rate already divides by GRN recd.
-  const hasGrn = (r: OverviewRow) => r.grnStatus === 'reconciled' || r.grnStatus === 'discrepancy'
-  // Per-row fill rate, same rule as the aggregate funnel below: only meaningful once a GRN is in, and in
-  // the same basis the rest of the row's columns are shown in — null (shown as "—") otherwise.
-  const fillRateOf = (r: OverviewRow): number | null => {
-    if (!hasGrn(r)) return null
-    const d = tripOf(r.demand, basis)
-    return d > 0 ? tripOf(r.accepted, basis) / d : null
-  }
 
   // Apply the status chip + sort for the table.
   const filtered = useMemo(() => {
@@ -272,7 +307,12 @@ export default function SalesOrderDispatcherPage() {
       .sort((a, b) => {
         if (sortKey === 'dispatchedAt') return dir * ((a.dispatchedAt ? Date.parse(a.dispatchedAt) : -Infinity) - (b.dispatchedAt ? Date.parse(b.dispatchedAt) : -Infinity))
         if (sortKey === 'poReceivedAt') return dir * (Date.parse(a.poReceivedAt) - Date.parse(b.poReceivedAt))
+        if (sortKey === 'dispatchTargetDate') return dir * (Date.parse(a.dispatchTargetDate) - Date.parse(b.dispatchTargetDate))
         if (sortKey === 'fillRate') return dir * (num(fillRateOf(a)) - num(fillRateOf(b)))
+        if (sortKey === 'rejected') return dir * (tripOf(a.rejected, basis) - tripOf(b.rejected, basis))
+        if (sortKey === 'poNumber') return dir * a.poNumber.localeCompare(b.poNumber)
+        if (sortKey === 'clientName') return dir * (a.clientShortName ?? a.clientName ?? a.clientGstin).localeCompare(b.clientShortName ?? b.clientName ?? b.clientGstin)
+        if (sortKey === 'grnStatus') return dir * (GRN_STATUS_ORDER[a.grnStatus] - GRN_STATUS_ORDER[b.grnStatus])
         return dir * (num(a[sortKey] as number | null) - num(b[sortKey] as number | null))
       })
   }, [scoped, status, sortKey, sortDir, basis])
@@ -377,7 +417,67 @@ export default function SalesOrderDispatcherPage() {
           <input type="checkbox" checked={!!closedOnly} onChange={e => { setClosedOnly(e.target.checked ? '1' : ''); setPage(1) }} />
           Closed POs only
         </label>
+        <button type="button" onClick={() => setShowMoreFilters(v => !v)}
+          className="text-xs text-blue-600 hover:underline">
+          {showMoreFilters ? '− Fewer filters' : '+ More filters'}
+        </button>
       </div>
+
+      {showMoreFilters && (
+        <div className="bg-gray-50 border border-gray-100 rounded-lg p-3 mb-3 flex flex-wrap items-end gap-x-5 gap-y-2">
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            PO Received
+            <input type="date" value={poRecvFrom} onChange={e => { setPoRecvFrom(e.target.value); setPage(1) }}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="PO Received from" />
+            <span>–</span>
+            <input type="date" value={poRecvTo} onChange={e => { setPoRecvTo(e.target.value); setPage(1) }}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="PO Received to" />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            Dispatch Target
+            <input type="date" value={targetFrom} onChange={e => { setTargetFrom(e.target.value); setPage(1) }}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="Dispatch target from" />
+            <span>–</span>
+            <input type="date" value={targetTo} onChange={e => { setTargetTo(e.target.value); setPage(1) }}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="Dispatch target to" />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            Ordered ({basis === 'value' ? '₹' : basis})
+            <input type="number" placeholder="min" value={poValueMin} onChange={e => { setPoValueMin(e.target.value); setPage(1) }}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-16" />
+            <span>–</span>
+            <input type="number" placeholder="max" value={poValueMax} onChange={e => { setPoValueMax(e.target.value); setPage(1) }}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-16" />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            Rejected ≥ ({basis === 'value' ? '₹' : basis})
+            <input type="number" placeholder="0" value={rejectedMin} onChange={e => { setRejectedMin(e.target.value); setPage(1) }}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-16" />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            Fill rate &lt;
+            <input type="number" placeholder="%" value={fillRateMax} onChange={e => { setFillRateMax(e.target.value); setPage(1) }}
+              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-14" />%
+          </label>
+          {moneyAccess && (
+            <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
+              <input type="checkbox" checked={mlotPositiveOnly} onChange={e => { setMlotPositiveOnly(e.target.checked); setPage(1) }} />
+              MLOT &gt; 0
+            </label>
+          )}
+          <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
+            <input type="checkbox" checked={hasRejectionsOnly} onChange={e => { setHasRejectionsOnly(e.target.checked); setPage(1) }} />
+            Has rejections
+          </label>
+          <button type="button"
+            onClick={() => {
+              setPoRecvFrom(''); setPoRecvTo(''); setTargetFrom(''); setTargetTo('')
+              setPoValueMin(''); setPoValueMax(''); setRejectedMin(''); setFillRateMax('')
+              setMlotPositiveOnly(false); setHasRejectionsOnly(false); setPage(1)
+            }}
+            className="text-xs text-gray-500 underline">Clear these</button>
+        </div>
+      )}
 
       {/* Quality funnel — reflects the filters above (window / status / client / search). Toggle Units / Kg / ₹. */}
       <div className="flex items-center justify-between mb-1">
@@ -438,14 +538,16 @@ export default function SalesOrderDispatcherPage() {
         <table className="w-full">
           <thead className="bg-gray-50"><tr>
             <th className={th}></th>
-            <th className={th}>PO</th>
-            <th className={th}>Client</th>
+            <th className={`${th} cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('poNumber')}>PO{sortArrow('poNumber')}</th>
+            <th className={`${th} cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('clientName')}>Client{sortArrow('clientName')}</th>
             <th className={thNum} onClick={() => sortBy('poReceivedAt')} title="When this PO was entered into MFlow.">PO Received{sortArrow('poReceivedAt')}</th>
-            <th className={th}>GRN</th>
+            <th className={thNum} onClick={() => sortBy('dispatchTargetDate')} title="When this PO is due to ship.">Dispatch Target{sortArrow('dispatchTargetDate')}</th>
+            <th className={`${th} cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('grnStatus')}>GRN{sortArrow('grnStatus')}</th>
             <th className={`${th} text-right`} title="What the client ordered on this PO">Ordered</th>
             <th className={thNum} onClick={() => sortBy('dispatchedValue')}>Dispatched{sortArrow('dispatchedValue')}</th>
             <th className={thNum} onClick={() => sortBy('receivedValue')}>Received{sortArrow('receivedValue')}</th>
             <th className={thNum} onClick={() => sortBy('variance')} title="Dispatched minus received — the value not yet acknowledged by a GRN.">Variance{sortArrow('variance')}</th>
+            <th className={thNum} onClick={() => sortBy('rejected')}>Rejected{sortArrow('rejected')}</th>
             {moneyAccess && <th className={thNum} onClick={() => sortBy('mlotTotal')} title="Money left on table — final for closed POs, provisional (recon gap only) for open POs with a GRN already in.">MLOT{sortArrow('mlotTotal')}</th>}
             <th className={thNum} onClick={() => sortBy('fillRate')} title="Accepted ÷ demand, once a GRN is in.">Fill %{sortArrow('fillRate')}</th>
             <th className={`${th} text-right cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('dispatchedAt')}>Dispatched On{sortArrow('dispatchedAt')}</th>
@@ -492,6 +594,7 @@ export default function SalesOrderDispatcherPage() {
                   </td>
                   <td className={td} title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>{r.clientShortName ?? r.clientName ?? r.clientGstin}</td>
                   <td className={`${td} text-right text-gray-500`}>{fmtDate(r.poReceivedAt)}</td>
+                  <td className={`${td} text-right text-gray-500`}>{fmtDate(r.dispatchTargetDate)}</td>
                   <td className={td}>
                     <span className={`px-2 py-0.5 rounded text-xs ${grnBadge[r.grnStatus].cls}`}>{grnBadge[r.grnStatus].label}</span>
                     {r.grnCount > 1 && <span className="text-[11px] text-gray-400 ml-1">×{r.grnCount}</span>}
@@ -500,6 +603,7 @@ export default function SalesOrderDispatcherPage() {
                   <td className={`${td} text-right`}>{fmt(dispatchedVal)}</td>
                   <td className={`${td} text-right`}>{receivedVal == null ? '—' : fmt(receivedVal)}</td>
                   <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-amber-600' : 'text-red-600') : 'text-gray-400'}`}>{fmt(varianceVal)}</td>
+                  <td className={`${td} text-right ${r.rejected.units ? 'text-red-600' : 'text-gray-400'}`}>{fmt(tripOf(r.rejected, basis))}</td>
                   {moneyAccess && (
                     <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : 'text-gray-400'}`}>
                       {inr(r.mlotTotal)}{r.mlotProvisional && r.mlotTotal != null && <span className="text-[10px] text-amber-600 ml-0.5" title="Provisional — this PO is still open, so the dispatch gap could still close.">*</span>}
@@ -511,7 +615,7 @@ export default function SalesOrderDispatcherPage() {
                 {isOpen && r.grnReceiptId && (
                   <tr className="border-t border-gray-50 bg-gray-50/60">
                     <td></td>
-                    <td colSpan={moneyAccess ? 11 : 10} className="px-3 py-2">
+                    <td colSpan={moneyAccess ? 13 : 12} className="px-3 py-2">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                         ? <span className="text-sm text-gray-400">Loading…</span>
                         : (details[r.grnReceiptId] as Detail).grns.length === 0
@@ -596,8 +700,8 @@ export default function SalesOrderDispatcherPage() {
               </Fragment>
               )
             })}
-            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 12 : 11} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
-            {!loaded && <tr><td colSpan={moneyAccess ? 12 : 11} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
+            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 14 : 13} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
+            {!loaded && <tr><td colSpan={moneyAccess ? 14 : 13} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
