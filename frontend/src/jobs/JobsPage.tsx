@@ -20,11 +20,11 @@ const errMsg = (e: unknown) => {
 
 interface JobRow {
   _id: string; shortId: string | null; status: string
-  skuLabel: string | null; clientName: string | null; clientGstin: string | null; poNumber: string | null
+  skuLabel: string | null; clientName: string | null; clientShortName: string | null; clientGstin: string | null; poNumber: string | null
   packSizeGrams: number | null; targetUnits: number | null; packedUnits: number | null
   shortfallUnits: number | null; dispatchState: string | null; deliveryDeadline: string | null
 }
-interface Client { clientGstin: string; clientName: string }
+interface Client { clientGstin: string; clientName: string; clientShortName: string | null }
 interface JobsResp { jobs: JobRow[]; clients: Client[] }
 
 // Status → chip. Dispatch state refines "completed" (packed, awaiting/partial dispatch).
@@ -108,7 +108,7 @@ export default function JobsPage() {
         </select>
         <select value={clientGstin} onChange={e => setClientGstin(e.target.value)} className="flex-1 text-xs border border-gray-200 rounded-lg px-2 py-1.5 bg-white">
           <option value="">All clients</option>
-          {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+          {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientShortName ?? c.clientName}</option>)}
         </select>
       </div>
 
@@ -131,8 +131,8 @@ export default function JobsPage() {
                       {j.shortId ? ' · ' : ''}<span className="capitalize">{j.skuLabel ?? '—'}</span>
                       {j.packSizeGrams ? <span className="text-gray-400"> · {fmtPack(j.packSizeGrams)}</span> : ''}
                     </p>
-                    <p className="text-[11px] text-gray-400 truncate">
-                      {j.clientName ?? '—'}{j.poNumber ? ` · ${j.poNumber}` : ''}
+                    <p className="text-[11px] text-gray-400 truncate" title={j.clientShortName ? (j.clientName ?? undefined) : undefined}>
+                      {j.clientShortName ?? j.clientName ?? '—'}{j.poNumber ? ` · ${j.poNumber}` : ''}
                       {j.packedUnits != null && j.targetUnits != null ? ` · ${j.packedUnits}/${j.targetUnits}` : ''}
                       {short ? <span className="text-red-600 font-medium"> · {j.shortfallUnits} short</span> : ''}
                     </p>

@@ -4,6 +4,7 @@ import ProductionJob from '../models/ProductionJob'
 import PoDraft from '../models/PoDraft'
 import { ensureProductConfig } from '../services/skuDetermination'
 import { requireAuth, hasRole } from '../middleware/auth'
+import { shortNameMap } from '../services/clientShortNames'
 
 const router = Router()
 const MANAGER_ROLES = ['plant_manager', 'ops_manager']
@@ -16,8 +17,11 @@ router.get('/', requireAuth, async (req, res) => {
   const filter: Record<string, unknown> = { orgId: res.locals.orgId }
   if (req.query.status) filter.status = String(req.query.status)
   if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
-  const items = await ClientSkuMapping.find(filter).sort({ status: 1, updatedAt: -1 }).limit(500)
-  res.json(items)
+  const [items, shortNames] = await Promise.all([
+    ClientSkuMapping.find(filter).sort({ status: 1, updatedAt: -1 }).limit(500),
+    shortNameMap(res.locals.orgId),
+  ])
+  res.json(items.map(it => ({ ...it.toObject(), clientShortName: shortNames.get(it.get('clientGstin')) ?? null })))
 })
 
 // Narrow read for receipt roles — returns ONLY outsourced SKUs with no pricing fields.

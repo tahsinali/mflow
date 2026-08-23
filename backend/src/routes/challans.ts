@@ -18,7 +18,7 @@ import { recognizeDispatchFromGrn } from '../services/grnDispatchRecognition'
 import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
 import ClientSkuMapping from '../models/ClientSkuMapping'
-import ClientTerms from '../models/ClientTerms'
+import { shortNameMap } from '../services/clientShortNames'
 
 const router = Router()
 // Who can create/operate a challan — must match the nav (frontend nav/navItems.ts "Create Challan").
@@ -32,9 +32,12 @@ router.get('/eligible', requireAuth, async (req, res) => {
   const orgId = res.locals.orgId
   const filter: Record<string, unknown> = { orgId, status: 'completed', dispatchState: { $ne: 'dispatched' } }
   if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
-  const jobs = await ProductionJob.find(filter)
-    .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations deliveryDeadline poNumber')
-    .sort({ deliveryDeadline: 1 }).limit(500).lean()
+  const [jobs, shortNames] = await Promise.all([
+    ProductionJob.find(filter)
+      .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations deliveryDeadline poNumber')
+      .sort({ deliveryDeadline: 1 }).limit(500).lean(),
+    shortNameMap(orgId),
+  ])
   const alreadyByJob = await dispatchedTotalByJob(orgId, jobs.map(j => String(j._id)))
   const out: any[] = []
   for (const j of jobs) {
@@ -59,7 +62,7 @@ router.get('/eligible', requireAuth, async (req, res) => {
       const disp = (await dispatchedToPo(orgId, po, g)).get(j.clientSku as string) ?? 0
       if (Number(ordered) - disp > 0) { eligible = true; break }                     // open PO with remaining
     }
-    if (eligible) out.push(j)
+    if (eligible) out.push({ ...j, clientShortName: shortNames.get(j.clientGstin as string) ?? null })
   }
   res.json(out)
 })
@@ -240,8 +243,12 @@ router.get('/', requireAuth, async (_req, res) => {
 // Discrepancy GRN receipts for the ops-manager board. MUST precede GET /:id (route-shadow guard).
 router.get('/discrepancies', requireAuth, async (_req, res) => {
   if (!canManage(res)) return res.status(403).json({ error: 'forbidden' })
-  const items = await GrnReceipt.find({ orgId: res.locals.orgId, status: 'discrepancy' }).sort({ updatedAt: -1 }).limit(200).lean()
-  res.json(items)
+  const orgId = res.locals.orgId
+  const [items, shortNames] = await Promise.all([
+    GrnReceipt.find({ orgId, status: 'discrepancy' }).sort({ updatedAt: -1 }).limit(200).lean(),
+    shortNameMap(orgId),
+  ])
+  res.json(items.map(it => ({ ...it, clientShortName: shortNames.get(it.clientGstin as string) ?? null })))
 })
 
 // #5: GRN reconciliation list — one row per per-PO GrnReceipt, paginated (25/page) with search by
@@ -282,12 +289,11 @@ router.get('/grn-list', requireAuth, async (req, res) => {
 router.get('/grn-overview', requireAuth, async (_req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const orgId = res.locals.orgId
-  const [history, receipts, terms] = await Promise.all([
+  const [history, receipts, shortNameByGstin] = await Promise.all([
     buildDispatchHistory(orgId),
     GrnReceipt.find({ orgId }).select('poNumber clientGstin status grns').lean(),
-    ClientTerms.find({ orgId, shortName: { $nin: [null, ''] } }).select('clientGstin shortName').lean(),
+    shortNameMap(orgId),
   ])
-  const shortNameByGstin = new Map((terms as any[]).map(t => [t.clientGstin as string, t.shortName as string]))
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
   // Lookups for the quality funnel in three bases (Units / Kg / ₹):
@@ -707,7 +713,8 @@ router.get('/:id', requireAuth, async (req, res) => {
   if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
   const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
   if (!c) return res.status(404).json({ error: 'not_found' })
-  res.json(c)
+  const shortNames = await shortNameMap(res.locals.orgId)
+  res.json({ ...c.toObject(), clientShortName: shortNames.get(c.get('clientGstin') as string) ?? null })
 })
 
 // Edit a draft: per-line dispatched qty and inline price fallback (PO-less jobs).

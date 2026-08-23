@@ -119,7 +119,7 @@ export const bulkSaveWages = (rows: WageWrite[], effectiveMonth: string) =>
 
 // ── SKU Profit Opportunity (demand-based, per-SKU ranked) ────────────────────
 export interface SkuProfitClientRow {
-  clientGstin: string; clientName: string
+  clientGstin: string; clientName: string; clientShortName: string | null
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
 }
 export interface SkuProfitRow {
@@ -128,7 +128,7 @@ export interface SkuProfitRow {
   clients: SkuProfitClientRow[]
 }
 export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
-export interface SkuProfitClientOption { clientGstin: string; clientName: string }
+export interface SkuProfitClientOption { clientGstin: string; clientName: string; clientShortName: string | null }
 export interface SkuProfitReport {
   range: string; from: string; to: string
   skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]

@@ -16,11 +16,12 @@ import PoDraft from '../models/PoDraft'
 import {
   getConfigByVariety, rawCostForKg, repackCostForKg, blendCostForKg, packingCostPerUnit, CostGapFlag, CostWarning,
 } from './mis'
+import { shortNameMap } from './clientShortNames'
 
 const DEMAND_STATUSES = ['review', 'created', 'completed'] as const
 
 export interface SkuProfitClientRow {
-  clientGstin: string; clientName: string
+  clientGstin: string; clientName: string; clientShortName: string | null
   units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number
 }
 export interface SkuProfitRow {
@@ -29,7 +30,7 @@ export interface SkuProfitRow {
   clients: SkuProfitClientRow[]
 }
 export interface SkuProfitTotals { units: number; revenue: number; rawCost: number; packingCost: number; profit: number; marginPct: number }
-export interface SkuProfitClientOption { clientGstin: string; clientName: string }
+export interface SkuProfitClientOption { clientGstin: string; clientName: string; clientShortName: string | null }
 export interface SkuProfitReport { skus: SkuProfitRow[]; totals: SkuProfitTotals; costGapFlags: CostGapFlag[]; costWarnings: CostWarning[]; clients: SkuProfitClientOption[] }
 
 const margin = (revenue: number, cost: number) => (revenue > 0 ? (revenue - cost) / revenue : 0)
@@ -40,13 +41,16 @@ interface Cell { clientGstin: string; clientName: string; clientSku: string; pro
 // but the `clients` option list is always built from the UNFILTERED window, so the dropdown never
 // loses entries the user could pick next.
 export async function computeSkuProfitReport(orgId: string, from: Date, to: Date, clientGstin?: string): Promise<SkuProfitReport> {
-  const allDrafts = await PoDraft.find({ orgId, status: { $in: DEMAND_STATUSES }, dispatchTargetDate: { $gte: from, $lt: to } })
-    .select('clientGstin clientName lines').lean() as any[]
+  const [allDrafts, shortNames] = await Promise.all([
+    PoDraft.find({ orgId, status: { $in: DEMAND_STATUSES }, dispatchTargetDate: { $gte: from, $lt: to } })
+      .select('clientGstin clientName lines').lean() as Promise<any[]>,
+    shortNameMap(orgId),
+  ])
 
   const clientOptions = new Map<string, string>()
   for (const d of allDrafts) clientOptions.set(d.clientGstin || '', d.clientName || d.clientGstin || '')
   const clients: SkuProfitClientOption[] = [...clientOptions.entries()]
-    .map(([gstin, name]) => ({ clientGstin: gstin, clientName: name }))
+    .map(([gstin, name]) => ({ clientGstin: gstin, clientName: name, clientShortName: shortNames.get(gstin) ?? null }))
     .sort((a, b) => a.clientName.localeCompare(b.clientName))
 
   const drafts = clientGstin ? allDrafts.filter(d => (d.clientGstin || '') === clientGstin) : allDrafts
@@ -113,7 +117,7 @@ export async function computeSkuProfitReport(orgId: string, from: Date, to: Date
     const clientProfit = c.revenue - c.rawCost - c.packingCost
     const row = bySku.get(c.clientSku) ?? { clientSku: c.clientSku, productLabel: c.productLabel, packSizeGrams: c.packSizeGrams, units: 0, revenue: 0, rawCost: 0, packingCost: 0, clients: [] }
     row.units += c.units; row.revenue += c.revenue; row.rawCost += c.rawCost; row.packingCost += c.packingCost
-    row.clients.push({ clientGstin: c.clientGstin, clientName: c.clientName, units: c.units, revenue: c.revenue, rawCost: c.rawCost, packingCost: c.packingCost, profit: clientProfit, marginPct: margin(c.revenue, c.rawCost + c.packingCost) })
+    row.clients.push({ clientGstin: c.clientGstin, clientName: c.clientName, clientShortName: shortNames.get(c.clientGstin) ?? null, units: c.units, revenue: c.revenue, rawCost: c.rawCost, packingCost: c.packingCost, profit: clientProfit, marginPct: margin(c.revenue, c.rawCost + c.packingCost) })
     bySku.set(c.clientSku, row)
   }
 

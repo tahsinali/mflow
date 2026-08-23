@@ -8,6 +8,7 @@ import { commitGrn, poDispatchedLines } from '../services/grnReceipt'
 import { checkGrnSkus } from '../services/grnSkuValidate'
 import GrnParseCache from '../models/GrnParseCache'
 import ClientSkuMapping from '../models/ClientSkuMapping'
+import { shortNameMap } from '../services/clientShortNames'
 
 const router = Router()
 
@@ -20,6 +21,8 @@ router.post('/resolve', requireAuth, async (req, res) => {
   const orgId = res.locals.orgId
   const files = Array.isArray(req.body?.files) ? req.body.files : []
   const results: any[] = []
+  const shortNames = await shortNameMap(orgId)
+  const withShort = (c: { clientGstin: string } | undefined) => c ? { ...c, clientShortName: shortNames.get(c.clientGstin) ?? null } : c
   for (const f of files) {
     const dataBase64 = String(f?.dataBase64 ?? '')
     const fileUrl = typeof f?.fileUrl === 'string' ? f.fileUrl : undefined
@@ -65,7 +68,10 @@ router.post('/resolve', requireAuth, async (req, res) => {
           if (!check.ok) skuValidation = { unknown: check.unknown.map(u => ({ clientSku: u.clientSku, suggestion: u.suggestion })) }
         } catch (e) { console.error('[grn resolve sku-validate]', e) }
       }
-      results.push({ fileName, ...r, parsedLines: parsed.lines, parsedClient: parsed.client, dispatched, skuValidation })
+      results.push({
+        fileName, ...r, matchedPo: withShort(r.matchedPo), candidatePos: r.candidatePos?.map(withShort),
+        parsedLines: parsed.lines, parsedClient: parsed.client, dispatched, skuValidation,
+      })
     } catch (err) {
       console.error('[grn resolve]', err)
       results.push({ fileName, fileHash, resolution: 'no_po', parsedPoNumber: null, parsedClient: { name: null, gstin: null }, error: 'grn_parse_failed' })

@@ -16,7 +16,7 @@ interface Line {
 }
 interface MakeupChild { shortId: string | null; targetUnits: number; status: string }
 interface Row {
-  id: string; soCode: string; poNumbers: string[]; clientName: string | null
+  id: string; soCode: string; poNumbers: string[]; clientName: string | null; clientShortName: string | null
   status: string; closeReason: 'all_dispatched' | 'expired' | null
   closed: boolean; dueStatus: 'past' | 'today' | 'future' | 'undated'
   dispatchTargetDate: string | null
@@ -113,12 +113,14 @@ export default function DemandDashboardPage() {
   // Reload on preset change; for custom, only once both dates are set (avoids a pointless fallback fetch).
   useEffect(() => { if (customReady) load() }, [range, customFrom, customTo])   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Filter value stays the full clientName (matches `visible`'s comparison below) — only the option's
+  // LABEL prefers the short name, so switching to it never breaks an already-selected filter.
   const clients = useMemo(() => {
-    const s = new Set<string>()
-    for (const r of rows) { const c = (r.clientName ?? '').trim(); if (c) s.add(c) }
-    return [...s].sort((a, b) => a.localeCompare(b))
+    const byName = new Map<string, string | null>()
+    for (const r of rows) { const c = (r.clientName ?? '').trim(); if (c && !byName.has(c)) byName.set(c, r.clientShortName) }
+    return [...byName.entries()].map(([name, short]) => ({ name, short })).sort((a, b) => a.name.localeCompare(b.name))
   }, [rows])
-  usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
+  usePruneStaleFilter(clientFilter, setClientFilter, clients.map(c => c.name), loaded)
 
   const visible = rows.filter(r => !clientFilter || (r.clientName ?? '').trim() === clientFilter)
 
@@ -163,7 +165,7 @@ export default function DemandDashboardPage() {
             <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
               className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[12rem]">
               <option value="">All clients</option>
-              {clients.map(c => <option key={c} value={c}>{c}</option>)}
+              {clients.map(c => <option key={c.name} value={c.name}>{c.short || c.name}</option>)}
             </select>
           </label>
         )}
@@ -216,8 +218,8 @@ export default function DemandDashboardPage() {
                       {r.closed ? 'target' : 'due'} {fmtDate(r.dispatchTargetDate)}
                     </span>
                   </div>
-                  <div className="text-xs text-gray-500 mt-0.5">
-                    {r.poNumbers.length ? r.poNumbers.join(' + ') : '(no PO number)'} · {r.clientName ?? '—'}
+                  <div className="text-xs text-gray-500 mt-0.5" title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>
+                    {r.poNumbers.length ? r.poNumbers.join(' + ') : '(no PO number)'} · {r.clientShortName ?? r.clientName ?? '—'}
                   </div>
                 </div>
                 <div className="text-right text-xs text-gray-500 shrink-0">

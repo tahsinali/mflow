@@ -14,7 +14,7 @@ interface TaskRow {
   } | null
 }
 interface Worker { uid: string; displayName: string; roles: string[] }
-interface Client { clientGstin: string; clientName: string }
+interface Client { clientGstin: string; clientName: string; clientShortName: string | null }
 interface AllTasks { tasks: TaskRow[]; workers: Worker[]; clients: Client[] }
 
 // Mill/sieve tasks consolidate into per-variety RUNS — assign/release act on the whole run.
@@ -129,7 +129,7 @@ export default function AllTasksPage() {
               <select value={clientFilter} onChange={e => setClientFilter(e.target.value)}
                 className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[9rem]">
                 <option value="">All clients</option>
-                {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientName}</option>)}
+                {clients.map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.clientShortName ?? c.clientName}</option>)}
               </select>
             </label>
           )}

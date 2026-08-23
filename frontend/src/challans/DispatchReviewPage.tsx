@@ -4,7 +4,7 @@ import { apiGet, apiPatch, apiPost, apiDelete } from '../api/client'
 import { skuName } from '../lib/skuName'
 
 interface Line { clientSku: string; productLabel?: string; packSizeGrams?: number; dispatchedUnits: number; unitSellPrice?: number; hsn?: string; gstRate?: number }
-interface Challan { _id: string; poNumbers: string[]; clientName?: string; clientGstin?: string; status: string; lines: Line[] }
+interface Challan { _id: string; poNumbers: string[]; clientName?: string; clientShortName?: string | null; clientGstin?: string; status: string; lines: Line[] }
 
 export default function DispatchReviewPage() {
   const [params] = useSearchParams()
@@ -99,7 +99,7 @@ export default function DispatchReviewPage() {
       {err && <p className="text-xs text-red-600 break-words">{err}</p>}
       {challans.map(ch => (
         <div key={ch._id} className="bg-white rounded border p-2 space-y-2">
-          <div className="text-sm font-medium">PO {ch.poNumbers.join(', ')} · {ch.clientName ?? '—'}</div>
+          <div className="text-sm font-medium" title={ch.clientShortName ? (ch.clientName ?? undefined) : undefined}>PO {ch.poNumbers.join(', ')} · {ch.clientShortName ?? ch.clientName ?? '—'}</div>
           {ch.lines.map((l, i) => (
             <div key={i} className="flex items-center justify-between gap-2">
               <span className="text-xs">{skuName({ productLabel: l.productLabel, clientSku: l.clientSku, packSizeGrams: l.packSizeGrams })} <span className="text-gray-400">(max {caps[ch._id]?.[i] ?? 0})</span></span>

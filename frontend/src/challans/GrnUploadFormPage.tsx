@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { uploadGrnPdf } from '../photos/uploadPhoto'
 
 type Resolution = 'matched' | 'no_po' | 'ambiguous' | 'duplicate'
-interface Candidate { poNumber: string; clientGstin: string; clientName: string | null }
+interface Candidate { poNumber: string; clientGstin: string; clientName: string | null; clientShortName?: string | null }
 interface UploadLine { clientSku: string; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
 interface Row {
   fileName?: string; fileHash: string; parsedPoNumber: string | null
@@ -197,16 +197,16 @@ export default function GrnUploadFormPage() {
                               }}>cancel</button>
                           </div>
                         : r.resolution === 'matched'
-                          ? <span>{r.poNumber} · <span className="text-gray-500">{r.matchedPo?.clientName ?? r.clientGstin}</span>
+                          ? <span>{r.poNumber} · <span className="text-gray-500" title={r.matchedPo?.clientShortName ? (r.matchedPo?.clientName ?? undefined) : undefined}>{r.matchedPo?.clientShortName ?? r.matchedPo?.clientName ?? r.clientGstin}</span>
                               {r.committed !== 'ok' && <button type="button" className="ml-1 text-[11px] text-blue-600 hover:underline" title="System matched this PO off the document — correct it if that's wrong" onClick={() => setEditingMatch(m => ({ ...m, [uk]: true }))}>change</button>}
                             </span>
                         : r.resolution === 'duplicate'
-                          ? <span>{r.poNumber} · <span className="text-gray-500">{r.matchedPo?.clientName ?? r.clientGstin}</span></span>
+                          ? <span>{r.poNumber} · <span className="text-gray-500" title={r.matchedPo?.clientShortName ? (r.matchedPo?.clientName ?? undefined) : undefined}>{r.matchedPo?.clientShortName ?? r.matchedPo?.clientName ?? r.clientGstin}</span></span>
                         : r.resolution === 'ambiguous'
                           ? <div className="flex flex-col gap-1">
                               <select className="border rounded px-1 py-0.5 text-sm" value={r.clientGstin}
                                 onChange={e => { const c = r.candidatePos?.find(x => x.clientGstin === e.target.value); edit(i, { clientGstin: e.target.value, poNumber: c?.poNumber ?? r.poNumber }) }}>
-                                {(r.candidatePos ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.poNumber} · {c.clientName ?? c.clientGstin}</option>)}
+                                {(r.candidatePos ?? []).map(c => <option key={c.clientGstin} value={c.clientGstin}>{c.poNumber} · {c.clientShortName ?? c.clientName ?? c.clientGstin}</option>)}
                               </select>
                               <button type="button" className="text-[11px] text-blue-600 hover:underline self-start" onClick={() => setEditingMatch(m => ({ ...m, [uk]: true }))}>none of these — type a PO</button>
                             </div>

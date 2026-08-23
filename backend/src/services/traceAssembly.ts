@@ -15,6 +15,7 @@ import { incidentsForJob, type IncidentContext } from './incidentContext'
 import { labCoverageForBatch, type LabCoverage } from './externalLabTests'
 import StockFlag from '../models/StockFlag'
 import Organization from '../models/Organization'
+import { shortNameMap } from './clientShortNames'
 
 // Pure assembly of a batch's full traceability chain — no Express/res, so it's
 // reusable by both the JSON route and the PDF renderer (single source of truth).
@@ -129,6 +130,7 @@ export async function assembleTrace(orgId: string, code: string): Promise<TraceR
   }
   if (!job) return null
   const jobId = job._id
+  if (job.clientGstin) job.clientShortName = (await shortNameMap(orgId)).get(job.clientGstin) ?? null
 
   const [tasks, millRuns, subLots, challan, ledger, rawConsumption, fgDispatchedRows, systemFlags, org, drawnFromRows, drawnByRows] = await Promise.all([
     Task.find({ orgId, jobId }).sort({ sequence: 1 }).lean(),

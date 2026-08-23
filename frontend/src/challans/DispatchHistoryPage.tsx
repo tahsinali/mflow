@@ -4,7 +4,7 @@ import { apiGet, apiPost } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 
 interface Row {
-  poNumber: string; clientName: string | null; clientGstin: string; status: 'open' | 'closed'
+  poNumber: string; clientName: string | null; clientShortName: string | null; clientGstin: string; status: 'open' | 'closed'
   closeReason: 'all_dispatched' | 'expired' | null
   // orderedValue/dispatchedValue/receivedValue/mlotTotal are the PO's LIFETIME totals — kept on the same
   // basis so a row never looks internally inconsistent (e.g. a fully-shipped PO reading as "partially
@@ -179,7 +179,7 @@ export default function DispatchHistoryPage() {
                     </button>
                   </td>
                   <td className={td}>{r.challanIds[0] ? <Link className="text-blue-600" to={`/dispatch/${r.challanIds[0]}`}>{r.poNumber}</Link> : r.poNumber}</td>
-                  <td className={td}>{r.clientName ?? '—'}</td>
+                  <td className={td} title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>{r.clientShortName ?? r.clientName ?? '—'}</td>
                   <td className={td}>
                     <span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span>
                     {r.status === 'open' && (

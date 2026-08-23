@@ -15,6 +15,7 @@ import { emitFlag } from '../services/flags'
 import { sweepExpiredPos, reopenPo, summarizeLeftBehind, startOfTodayIST } from '../services/poExpiry'
 import { buildMonitorRows, recommendForPo } from '../services/poMonitor'
 import { buildTracerRows } from '../services/poTracer'
+import { shortNameMap } from '../services/clientShortNames'
 import { deleteJobsCascade } from '../services/jobCascade'
 import { cleanupTaskTimers } from '../services/timerCleanup'
 import Task from '../models/Task'
@@ -335,8 +336,9 @@ router.get('/dispatch-history', requireAuth, async (req, res) => {
   const { range, from, to } = resolveRange(String(req.query.range ?? 'last7'), req.query.from, req.query.to, new Date())
   // resolveRange's `to` is exclusive (start of the next day); buildDispatchHistory's is inclusive — trim 1ms.
   const inclusiveTo = new Date(to.getTime() - 1)
-  const rows = await buildDispatchHistory(orgId, from, inclusiveTo)
-  res.json({ rows, scope: { range, from: istDay(from), to: istDay(inclusiveTo) } })
+  const [rows, shortNames] = await Promise.all([buildDispatchHistory(orgId, from, inclusiveTo), shortNameMap(orgId)])
+  const withShortNames = rows.map(r => ({ ...r, clientShortName: shortNames.get(r.clientGstin) ?? null }))
+  res.json({ rows: withShortNames, scope: { range, from: istDay(from), to: istDay(inclusiveTo) } })
 })
 
 router.post('/:id/recommend', requireAuth, async (req, res) => {
@@ -362,7 +364,10 @@ router.get('/:id', requireAuth, async (req, res) => {
   // stored line field) so it always reflects the current master.
   const lines = (draft.lines as any[]) ?? []
   const skus = [...new Set(lines.map(l => l.clientSku).filter(Boolean))]
-  const maps = await ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp status')
+  const [maps, shortNames] = await Promise.all([
+    ClientSkuMapping.find({ orgId: res.locals.orgId, clientSku: { $in: skus } }).select('clientSku shortLabel mrp status'),
+    shortNameMap(res.locals.orgId),
+  ])
   const shortBySku = new Map<string, string>()
   const mrpBySku = new Map<string, number>()
   // LIVE mapping status per SKU (pending = LLM-proposed, unconfirmed). The stored line.isNewSku is a
@@ -374,12 +379,16 @@ router.get('/:id', requireAuth, async (req, res) => {
     const mr = m.get('mrp'); if (mr != null) mrpBySku.set(m.get('clientSku'), Number(mr))
     statusBySku.set(m.get('clientSku'), m.get('status'))
   }
-  res.json({ ...draft, lines: lines.map(l => ({
-    ...l,
-    shortLabel: shortBySku.get(l.clientSku) ?? null,
-    skuMrp: mrpBySku.get(l.clientSku) ?? null,
-    mappingStatus: statusBySku.get(l.clientSku) ?? null,
-  })) })
+  res.json({
+    ...draft,
+    clientShortName: (draft.clientGstin && shortNames.get(draft.clientGstin as string)) ?? null,
+    lines: lines.map(l => ({
+      ...l,
+      shortLabel: shortBySku.get(l.clientSku) ?? null,
+      skuMrp: mrpBySku.get(l.clientSku) ?? null,
+      mappingStatus: statusBySku.get(l.clientSku) ?? null,
+    })),
+  })
 })
 
 // Edit the (untrusted) PO dates. Scheduling + rush key off dispatchTargetDate; poExpiryDate
