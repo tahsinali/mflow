@@ -87,7 +87,7 @@ export async function refreshJobDispatchState(orgId: string, jobId: string): Pro
 
 // Close ONE member PO: write its immutable PoCloseout snapshot, cancel its single-PO open jobs, and if it
 // was the run's last open member PO, complete the run.
-export async function closeMemberPo(orgId: string, draftId: string, poNumber: string, clientGstin: string, uid: string = 'system', now: Date = new Date()): Promise<void> {
+export async function closeMemberPo(orgId: string, draftId: string, poNumber: string, clientGstin: string, uid: string = 'system', now: Date = new Date(), closeNote?: string): Promise<void> {
   const draft = await PoDraft.findOne({ _id: draftId, orgId })
   if (!draft) return
   const member = memberPosFromDraft(draft).find(m => m.poNumber === poNumber && m.clientGstin === clientGstin)
@@ -95,7 +95,7 @@ export async function closeMemberPo(orgId: string, draftId: string, poNumber: st
     const d = await dispatchedForPo(orgId, poNumber, clientGstin)
     const mlot = computeMlot({ orderedValue: member.orderedValue, dispatchedValue: d.value, receivedValue: d.receivedValue })
     await PoCloseout.updateOne({ orgId, poNumber, clientGstin }, { $set: {
-      clientName: draft.get('clientName'), closeReason: 'all_dispatched', closedAt: now, runPoLabel: draft.get('poNumber'), sourceRunDraftId: draft._id,
+      clientName: draft.get('clientName'), closeReason: 'all_dispatched', closeNote: closeNote ?? null, closedAt: now, runPoLabel: draft.get('poNumber'), sourceRunDraftId: draft._id,
       orderedUnits: member.orderedUnits, orderedValue: member.orderedValue, dispatchedUnits: d.units, dispatchedValue: d.value,
       receivedValue: d.receivedValue, dispatchGap: mlot.dispatchGap, reconGap: mlot.reconGap, mlotTotal: mlot.mlotTotal, challanIds: d.challanIds,
     } }, { upsert: true })

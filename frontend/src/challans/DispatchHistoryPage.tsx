@@ -35,6 +35,8 @@ export default function DispatchHistoryPage() {
   const [customTo, setCustomTo] = useStickyState('dispatch.history.to', '')
   const customReady = range !== 'custom' || (!!customFrom && !!customTo)
   const [closingKey, setClosingKey] = useState<string | null>(null)
+  const [closeReasonKey, setCloseReasonKey] = useState<string | null>(null)   // row whose reason-entry is open
+  const [closeReason, setCloseReason] = useState('')
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [kids, setKids] = useState<Record<string, any[]>>({})
   const rowKey = (r: Row) => `${r.poNumber}|${r.clientGstin}`
@@ -67,12 +69,16 @@ export default function DispatchHistoryPage() {
   useEffect(() => { if (customReady) load() }, [range, customFrom, customTo]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // User-owned close: a fully-dispatched PO drops off Prepare Dispatch but stays 'open' here until closed.
+  // Reason is required — surfaced inline (same pattern as job-cancel) rather than a bare confirm, since
+  // "why" matters more once short-closes get common (units left undispatched become MLOT either way).
   const closePo = async (r: Row) => {
-    if (!window.confirm(`Close PO ${r.poNumber}? Any undispatched balance becomes MLOT.`)) return
+    const reason = closeReason.trim()
+    if (!reason) return
     const k = rowKey(r)
     setClosingKey(k); setErr(null)
     try {
-      await apiPost('/challans/close-po', { poNumber: r.poNumber, clientGstin: r.clientGstin })
+      await apiPost('/challans/close-po', { poNumber: r.poNumber, clientGstin: r.clientGstin, reason })
+      setCloseReasonKey(null); setCloseReason('')
       setKids(p => { const { [k]: _drop, ...rest } = p; return rest })
       await load()
     } catch (e) {
@@ -184,8 +190,9 @@ export default function DispatchHistoryPage() {
                     <span className={`px-2 py-0.5 rounded text-xs ${r.status === 'closed' ? 'bg-gray-200 text-gray-700' : 'bg-green-100 text-green-700'}`}>{r.status}{r.closeReason === 'expired' ? ' · expired' : ''}</span>
                     {r.status === 'open' && (
                       <button type="button" className="ml-2 text-xs text-red-600 hover:underline disabled:opacity-50 disabled:no-underline"
-                        disabled={closingKey === k} onClick={() => closePo(r)}>
-                        {closingKey === k ? '…' : 'Close'}
+                        disabled={closingKey === k}
+                        onClick={() => { const opening = closeReasonKey !== k; setCloseReasonKey(opening ? k : null); setCloseReason('') }}>
+                        {closingKey === k ? '…' : closeReasonKey === k ? 'close' : 'Close'}
                       </button>
                     )}
                   </td>
@@ -199,6 +206,22 @@ export default function DispatchHistoryPage() {
                   <td className={`${td} font-medium`}>{r.dispatchedAt ? fmtDate(r.dispatchedAt) : '—'}</td>
                   <td className={`${td} text-gray-500`}>{fmtDate(r.dispatchTargetDate)}</td>
                 </tr>
+                {closeReasonKey === k && (
+                  <tr className="border-t border-gray-50 bg-red-50/50">
+                    <td className={td} colSpan={10}>
+                      <p className="text-xs text-gray-600 mb-1">Close {r.poNumber}? Any undispatched balance becomes MLOT. A reason is required.</p>
+                      <div className="flex items-center gap-2">
+                        <input value={closeReason} onChange={e => setCloseReason(e.target.value)} placeholder="Reason (e.g. client cancelled the balance)"
+                          className="flex-1 max-w-sm border border-gray-200 rounded px-2 py-1 text-sm" autoFocus />
+                        <button type="button" disabled={!closeReason.trim() || closingKey === k} onClick={() => closePo(r)}
+                          className="bg-red-600 text-white rounded px-3 py-1 text-xs font-semibold disabled:opacity-40">
+                          {closingKey === k ? 'Closing…' : 'Confirm close'}
+                        </button>
+                        <button type="button" onClick={() => { setCloseReasonKey(null); setCloseReason('') }} className="text-xs text-gray-500">Cancel</button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
                 {open[k] && (
                   kids[k] == null
                     ? <tr key={`${k}-loading`} className="border-t border-gray-50 bg-gray-50/50"><td className={td} colSpan={10}>Loading…</td></tr>

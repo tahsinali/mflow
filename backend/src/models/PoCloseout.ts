@@ -9,6 +9,9 @@ const PoCloseoutSchema = new mongoose.Schema({
   clientGstin: { type: String, required: true },
   clientName: String,
   closeReason: { type: String, enum: ['all_dispatched', 'expired'], required: true },
+  // Human-entered explanation, captured only on a MANUAL close (Dispatch History's "Close" button) —
+  // null for the automatic paths (fully dispatched, expiry sweep, GRN-recognition seal).
+  closeNote: { type: String, default: null },
   closedAt: { type: Date, required: true },
   runPoLabel: String,                                              // the consolidated "A + B" it came from
   sourceRunDraftId: { type: mongoose.Schema.Types.ObjectId, ref: 'PoDraft' },

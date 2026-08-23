@@ -720,11 +720,13 @@ router.post('/close-po', requireAuth, async (req, res) => {
   const orgId = res.locals.orgId
   const poNumber = typeof req.body?.poNumber === 'string' ? req.body.poNumber.trim() : ''
   const clientGstin = typeof req.body?.clientGstin === 'string' ? req.body.clientGstin.trim() : ''
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
   if (!poNumber) return res.status(400).json({ error: 'po_required' })
+  if (!reason) return res.status(400).json({ error: 'reason_required' })
   if (await isPoClosed(orgId, poNumber, clientGstin)) return res.status(409).json({ error: 'po_closed', poNumber })
   const draft = await draftForMemberPo(orgId, poNumber, clientGstin)
   if (!draft) return res.status(404).json({ error: 'not_found' })
-  await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin, res.locals.uid)
+  await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin, res.locals.uid, new Date(), reason)
   try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
   res.json({ ok: true })
 })
