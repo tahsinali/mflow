@@ -71,9 +71,9 @@ export async function recordWhiteLabelReceipt(orgId: string, input: {
 }
 
 // Decrement FG when a job's units ship on a challan.
-// - Outsourced jobs: FIFO over white-label lots for the same clientSku (oldest receivedAt first);
-//   the last lot absorbs any shortfall (goes negative). Raises an fg_dispatch_no_stock flag instead
-//   of silently no-op'ing when no white-label lots exist for the SKU.
+// - Outsourced jobs: FIFO over white-label lots for the same clientSku (oldest receivedAt first). Never
+//   goes negative — each lot gives up only what it actually has on hand; any uncovered remainder raises
+//   an fg_dispatch_no_stock flag instead (same no-negative rule pack tally already enforces in-house).
 // - Production jobs (in_house/repack): deduct from the job's own production lot.
 //   No-op if the job never produced an FG lot.
 export async function recordDispatch(
@@ -98,15 +98,13 @@ export async function recordDispatch(
       .lean()
 
     let remaining = units
-    for (let i = 0; i < lots.length && remaining > 0; i++) {
-      const lot = lots[i]
-      const isLast = i === lots.length - 1
-      // On-hand for this lot = Σ delta.
+    for (const lot of lots) {
+      if (remaining <= 0) break
+      // On-hand for this lot = Σ delta. Every lot — including the last — only ever gives up what it
+      // actually has; never forced negative.
       const ledgerRows = await FinishedGoodsLedger.find({ orgId, lotId: lot._id }).select('delta').lean()
       const onHand = ledgerRows.reduce((s, r) => s + (r.delta as number), 0)
-      // Skip exhausted intermediate lots; the last lot always absorbs what remains.
-      if (!isLast && onHand <= 0) continue
-      const take = isLast ? remaining : Math.min(onHand, remaining)
+      const take = Math.min(Math.max(0, onHand), remaining)
       if (take <= 0) continue
       await writeLedger({
         orgId, lotId: lot._id, jobId, challanId, delta: -take, reason: 'dispatched', createdBy,
@@ -115,7 +113,7 @@ export async function recordDispatch(
     }
     if (remaining > 0) {
       // No (or insufficient) white-label stock received for this SKU, yet the goods shipped.
-      // The loop wrote no negative row for the uncovered units, so raise a visible alarm.
+      // No negative row was written for the uncovered units — raise a visible alarm instead.
       await emitFlag({
         orgId,
         type: 'fg_dispatch_no_stock',

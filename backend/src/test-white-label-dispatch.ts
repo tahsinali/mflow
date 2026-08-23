@@ -30,6 +30,20 @@ it('outsourced dispatch FIFO exhausts older lots first, then draws from newer', 
   expect(newerOnHand).toBe(400) // 500 received − 100 taken
 })
 
+it('outsourced dispatch never goes negative — a shortfall against EXISTING lots is capped + flagged, not over-drawn', async () => {
+  const ORG5 = 'org-wl-dispatch-shortfall'
+  const lot = await recordWhiteLabelReceipt(ORG5, { clientSku: 'MK-800', productLabel: 'Makhana', qty: 100, batchCode: 'VEND-MK-SHORT' }, 'seed')
+  const job = await makeJob(ORG5, { productionMode: 'outsourced', clientSku: 'MK-800' })
+  // Dispatch 150 against only 100 received — the old code let the last lot absorb the full 150,
+  // driving it to -50 with NO flag. It must now stop at 0 and flag the 50-unit shortfall instead.
+  await recordDispatch(ORG5, String(job._id), 150, undefined as any, 'seed')
+  const onHand = (await FinishedGoodsLedger.find({ orgId: ORG5, lotId: lot._id }).lean()).reduce((s, r) => s + (r.delta as number), 0)
+  expect(onHand).toBe(0)   // capped at 0, never negative
+  const flag = await SystemFlag.findOne({ orgId: ORG5, type: 'fg_dispatch_no_stock' }).lean()
+  expect(flag).not.toBeNull()
+  expect((flag!.payload as any).uncovered).toBe(50)
+})
+
 it('outsourced dispatch with no white-label stock emits fg_dispatch_no_stock flag and writes no ledger row', async () => {
   const ORG4 = 'org-wl-dispatch-nostock'
   const job = await makeJob(ORG4, { productionMode: 'outsourced', clientSku: 'MISSING-SKU' })
