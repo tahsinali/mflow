@@ -72,6 +72,15 @@ export default function ProductionRun() {
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
 
+  // Mid-run shortage: the picked lot can't cover grainUsedKg. The run already physically happened, so
+  // this never just refuses it — the miller either tops up from another lot they're shown (still
+  // registered, not new stock — self-service), or notifies the Supervisor and waits (restocking is
+  // purchasing's call, not something to self-serve here).
+  const [shortage, setShortage] = useState<{ remainingKg: number; neededKg: number; coveredKg: number } | null>(null)
+  const [extraLots, setExtraLots] = useState<{ grainLotId: string; kg: string }[]>([])
+  const [notifying, setNotifying] = useState(false)
+  const [notified, setNotified] = useState(false)
+
   useEffect(() => {
     (async () => {
       setLoadingPlan(true)
@@ -122,9 +131,10 @@ export default function ProductionRun() {
     loadLots(variety)
   }
 
-  const save = async () => {
+  const save = async (extras?: { grainLotId: string; kg: number }[]) => {
     setError(null)
     setSaved(null)
+    if (!extras?.length) { setShortage(null); setExtraLots([]); setNotified(false) }
     const grainUsedKg = Number(entry.grainUsedKg)
     const flourKg = Number(entry.flourKg)
     const chokerKg = entry.chokerKg === '' ? 0 : Number(entry.chokerKg)
@@ -146,20 +156,58 @@ export default function ProductionRun() {
         grainCondition: checkCondition
           ? { odourOk: condition.odourOk, visualOk: condition.visualOk, note: condition.note.trim() || undefined }
           : undefined,
+        extraGrainLots: extras?.length ? extras : undefined,
       })
       setSaved(`Saved — ${grainUsedKg} kg grain → ${flourKg} kg flour + ${chokerKg} kg choker.`)
       setEntry(EMPTY_ENTRY)
       setCheckCondition(false)
       setCondition(DEFAULT_CONDITION)
+      setShortage(null)
+      setExtraLots([])
+      setNotified(false)
       // Re-pull the plan (progress moved) and the lot list (remaining moved) for this variety.
       const planRes = await apiGet<PlanResponse>(`/plan?day=${encodeURIComponent(day)}`)
       setLines(planRes.lines)
       setProgress(planRes.progress)
       await loadLots(variety)
     } catch (e) {
-      setError(apiErrorMessage(e))
+      const detail = apiErrorDetail(e)
+      if (detail.error === 'grain_insufficient') {
+        const remainingKg = Number(detail.remainingKg) || 0
+        const neededKg = Number(detail.neededKg) || 0
+        const coveredKg = Number(detail.coveredKg) || 0
+        setShortage({ remainingKg, neededKg, coveredKg })
+        // Suggest the first other open lot for the shortfall, pre-filled — editable.
+        const stillNeeded = neededKg - coveredKg
+        const other = lots.find(l => l._id !== lotId)
+        setExtraLots(other ? [{ grainLotId: other._id, kg: String(Math.min(stillNeeded, other.remaining)) }] : [])
+      } else {
+        setError(apiErrorMessage(e))
+      }
     } finally {
       setSaving(false)
+    }
+  }
+
+  const saveWithExtras = () => {
+    const extras = extraLots
+      .map(x => ({ grainLotId: x.grainLotId, kg: Number(x.kg) }))
+      .filter(x => x.grainLotId && x.kg > 0)
+    save(extras)
+  }
+
+  const notifySupervisor = async () => {
+    if (!shortage) return
+    setNotifying(true)
+    try {
+      await apiPost('/production/notify-shortage', {
+        variety, neededKg: shortage.neededKg, shortfallKg: shortage.neededKg - shortage.coveredKg,
+      })
+      setNotified(true)
+    } catch (e) {
+      setError(apiErrorMessage(e))
+    } finally {
+      setNotifying(false)
     }
   }
 
@@ -355,7 +403,7 @@ export default function ProductionRun() {
       </div>
 
       <div className="flex gap-2">
-        <button onClick={save} disabled={saving || !variety || !lotId}
+        <button onClick={() => save()} disabled={saving || !variety || !lotId}
           className="flex-1 bg-gray-900 text-white rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
           {saving ? 'Saving…' : 'Save this lot'}
         </button>
@@ -364,6 +412,52 @@ export default function ProductionRun() {
           New grain lot
         </button>
       </div>
+
+      {shortage && (
+        <div className="bg-amber-50 border border-amber-300 rounded-lg p-4 space-y-3">
+          <p className="text-sm font-semibold text-amber-900">
+            ⚠ {selectedLot?.lotId ?? 'This lot'} only has {shortage.remainingKg} kg left — you're reporting {shortage.neededKg} kg used.
+          </p>
+          {lots.filter(l => l._id !== lotId).length > 0 ? (
+            <>
+              <p className="text-xs text-amber-800">Cover the other {(shortage.neededKg - shortage.coveredKg).toFixed(1)} kg from another lot already on hand — that's not new stock, just a different pile.</p>
+              {extraLots.map((row, i) => (
+                <div key={i} className="flex gap-2 items-center">
+                  <select value={row.grainLotId}
+                    onChange={e => setExtraLots(prev => prev.map((r, j) => j === i ? { ...r, grainLotId: e.target.value } : r))}
+                    className="flex-1 border border-amber-300 rounded px-2 py-1.5 text-sm bg-white">
+                    {lots.filter(l => l._id !== lotId).map(l => (
+                      <option key={l._id} value={l._id}>{l.lotId} — {l.remaining} kg remaining</option>
+                    ))}
+                  </select>
+                  <input type="number" min={0} step="0.1" value={row.kg}
+                    onChange={e => setExtraLots(prev => prev.map((r, j) => j === i ? { ...r, kg: e.target.value } : r))}
+                    className="w-24 border border-amber-300 rounded px-2 py-1.5 text-sm text-right tabular-nums bg-white" />
+                  <span className="text-xs text-amber-700">kg</span>
+                </div>
+              ))}
+              <div className="flex gap-2">
+                <button onClick={saveWithExtras} disabled={saving}
+                  className="flex-1 bg-amber-700 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-40">
+                  {saving ? 'Saving…' : 'Save run with top-up'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="text-xs text-amber-800">No other open {variety} lots on hand to top up from.</p>
+          )}
+          <div className="pt-2 border-t border-amber-200">
+            {notified ? (
+              <p className="text-xs text-green-700 font-medium">✓ Supervisor notified — waiting for more {variety} grain to arrive.</p>
+            ) : (
+              <button onClick={notifySupervisor} disabled={notifying}
+                className="w-full bg-white border border-amber-400 text-amber-900 rounded px-3 py-2 text-sm font-semibold disabled:opacity-40">
+                {notifying ? 'Notifying…' : `Notify Supervisor — wait for more ${variety || 'grain'} to arrive`}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="bg-white rounded-lg p-4 shadow-sm space-y-3">
         <div className="flex items-center justify-between gap-3">

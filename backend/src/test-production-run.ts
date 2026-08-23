@@ -332,3 +332,74 @@ test('GET /production/runs is refused to a non-record role and rejects a malform
   expect(badDay.status).toBe(400)
   expect(badDay.body.error).toBe('bad_day')
 })
+
+// Mid-run shortage: the primary lot can't cover the run, but the miller tops up from a second lot
+// they were shown — the run has already physically happened, so it must land as one real record,
+// never rejected outright as long as SOME combination of lots covers it.
+test('grain_insufficient now carries the shortfall, and extraGrainLots tops it up to succeed', async () => {
+  const orgId = 'test-prod-org11'
+  const lotA = await seedOpenGrainLot(orgId, 'sharbati', 140)
+  const lotB = await seedOpenGrainLot(orgId, 'sharbati', 310)
+
+  // First attempt, no top-up offered: refused, but now with the exact shortfall.
+  const bare = await siever(orgId).post('/api/production/runs').send({
+    variety: 'sharbati', grainLotId: String(lotA._id), grainUsedKg: 200, flourKg: 165, chokerKg: 10,
+    plannedForDay: '2026-08-23',
+  })
+  expect(bare.status).toBe(409)
+  expect(bare.body.error).toBe('grain_insufficient')
+  expect(bare.body.remainingKg).toBe(140)
+  expect(bare.body.neededKg).toBe(200)
+  expect(bare.body.coveredKg).toBe(140)
+
+  // Retry, topping up the missing 60 kg from lot B.
+  const topped = await siever(orgId).post('/api/production/runs').send({
+    variety: 'sharbati', grainLotId: String(lotA._id), grainUsedKg: 200, flourKg: 165, chokerKg: 10,
+    plannedForDay: '2026-08-23', extraGrainLots: [{ grainLotId: String(lotB._id), kg: 60 }],
+  })
+  expect(topped.status).toBe(200)
+  expect(topped.body.grainLotId).toBe(String(lotA._id))   // primary lot unchanged, for every existing reader
+  expect(topped.body.grainUsedKg).toBe(200)                // full total
+  expect(topped.body.grainLotAllocations).toEqual([
+    { lotId: lotA.get('lotId'), kg: 140 },
+    { lotId: lotB.get('lotId'), kg: 60 },
+  ])
+
+  expect(await grainRemainingKg(orgId, lotA.get('lotId'))).toBe(0)
+  expect(await grainRemainingKg(orgId, lotB.get('lotId'))).toBe(250)   // 310 - 60
+  expect((await GrainLot.findById(lotA._id))!.get('status')).toBe('exhausted')
+  expect((await GrainLot.findById(lotB._id))!.get('status')).toBe('open')
+})
+
+test('extraGrainLots that still fall short is refused with the true covered amount, no writes', async () => {
+  const orgId = 'test-prod-org12'
+  const lotA = await seedOpenGrainLot(orgId, 'sharbati', 100)
+  const lotB = await seedOpenGrainLot(orgId, 'sharbati', 30)
+
+  const res = await siever(orgId).post('/api/production/runs').send({
+    variety: 'sharbati', grainLotId: String(lotA._id), grainUsedKg: 200, flourKg: 165, chokerKg: 10,
+    plannedForDay: '2026-08-23', extraGrainLots: [{ grainLotId: String(lotB._id), kg: 30 }],
+  })
+  expect(res.status).toBe(409)
+  expect(res.body.error).toBe('grain_insufficient')
+  expect(res.body.coveredKg).toBe(130)   // 100 + 30, still short of 200
+
+  // Nothing written — neither lot moved.
+  expect(await grainRemainingKg(orgId, lotA.get('lotId'))).toBe(100)
+  expect(await grainRemainingKg(orgId, lotB.get('lotId'))).toBe(30)
+  expect(await SubLot.countDocuments({ orgId })).toBe(0)
+})
+
+test('POST /production/notify-shortage raises a Supervisor-audience flag', async () => {
+  const orgId = 'test-prod-org13'
+  const res = await siever(orgId).post('/api/production/notify-shortage').send({
+    variety: 'sharbati', neededKg: 200, shortfallKg: 60,
+  })
+  expect(res.status).toBe(200)
+  const SystemFlag = (await import('./models/SystemFlag')).default
+  const flag = await SystemFlag.findOne({ orgId, type: 'grain_shortage_reported' }).lean()
+  expect(flag).not.toBeNull()
+  expect(flag!.severity).toBe('critical')
+  expect(flag!.audience).toContain('supervisor')
+  expect((flag!.payload as any).shortfallKg).toBe(60)
+})

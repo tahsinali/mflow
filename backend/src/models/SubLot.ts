@@ -27,6 +27,11 @@ const SubLotSchema = new mongoose.Schema({
   variety: { type: String, index: true },              // grainVariety; direct on the lot, no job join
   grainLotId: { type: mongoose.Schema.Types.ObjectId, ref: 'GrainLot' },
   grainUsedKg: { type: Number },                        // mass-balance: grain in
+  // Full per-lot breakdown when the run drew from more than one grain lot (the primary lot ran short
+  // mid-run and the miller topped up from another) — grainLotId/grainUsedKg above stay as the primary
+  // lot + total for every existing reader; this is additive traceability only, unset for the common
+  // single-lot case.
+  grainLotAllocations: { type: [{ lotId: String, kg: Number, _id: false }], default: undefined },
   plannedForDay: { type: String },                      // IST yyyy-mm-dd this was milled toward (advisory)
   // QM release/hold of a day-variety group (Task 9): moisturePct is the reading the QM took at release
   // time (optional — no natural home elsewhere on this schema); holdReason is the QM's note when a

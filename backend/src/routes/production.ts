@@ -5,8 +5,9 @@ import {
   recordProductionRun, openGrainLotsForVariety, correctProductionRun, listProductionRuns,
   releaseFlourGroup, holdFlourGroup, flourQcQueueGroups, setGroupPsd,
   releaseHeldWithCorrection, discardHeldAsWaste, heldFlourGroups,
-  CorrectionCollisionError, type GrainConditionInput, type PsdWriteInput,
+  CorrectionCollisionError, GrainInsufficientError, type GrainConditionInput, type PsdWriteInput,
 } from '../services/production'
+import { emitFlag } from '../services/flags'
 import { FLOOR_READ_ROLES } from './rawMaterials'
 import { PSD_KEYS } from '../constants/psd'
 
@@ -58,6 +59,20 @@ function validateGrainCondition(raw: unknown): GrainConditionInput | undefined {
   return out
 }
 
+function validateExtraGrainLots(raw: unknown): { grainLotId: string; kg: number }[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: { grainLotId: string; kg: number }[] = []
+  for (const r of raw) {
+    const o = (r ?? {}) as Record<string, unknown>
+    const grainLotId = typeof o.grainLotId === 'string' ? o.grainLotId.trim() : ''
+    const kg = Number(o.kg)
+    if (!grainLotId || !mongoose.Types.ObjectId.isValid(grainLotId)) continue
+    if (!Number.isFinite(kg) || kg <= 0) continue
+    out.push({ grainLotId, kg })
+  }
+  return out.length ? out : undefined
+}
+
 function validate(body: unknown) {
   const b = (body ?? {}) as Record<string, unknown>
   const variety = typeof b.variety === 'string' ? b.variety.trim() : ''
@@ -68,6 +83,7 @@ function validate(body: unknown) {
   const drumCount = b.drumCount === undefined || b.drumCount === '' ? undefined : Number(b.drumCount)
   const quality = b.quality === undefined ? undefined : String(b.quality)
   const grainCondition = validateGrainCondition(b.grainCondition)
+  const extraGrainLots = validateExtraGrainLots(b.extraGrainLots)
 
   if (!variety) return null
   if (!grainLotId || !mongoose.Types.ObjectId.isValid(grainLotId)) return null
@@ -80,7 +96,7 @@ function validate(body: unknown) {
   return {
     variety, grainLotId, grainUsedKg, flourKg, chokerKg, drumCount,
     quality: quality as 'normal' | 'coarse' | 'fine' | undefined,
-    grainCondition,
+    grainCondition, extraGrainLots,
   }
 }
 
@@ -99,10 +115,40 @@ router.post('/runs', requireAuth, async (req, res) => {
     const subLot = await recordProductionRun(res.locals.orgId, res.locals.uid, { ...fields, plannedForDay })
     res.json(subLot)
   } catch (err) {
+    if (err instanceof GrainInsufficientError) {
+      return res.status(409).json({
+        error: 'grain_insufficient', remainingKg: err.remainingKg, neededKg: err.neededKg, coveredKg: err.coveredKg,
+      })
+    }
     const code = err instanceof Error ? err.message : ''
     const status = ERROR_STATUS[code]
     if (!status) console.error('[production run]', err)
     res.status(status ?? 400).json({ error: status ? code : 'production_run_failed' })
+  }
+})
+
+// The miller/siever can't top up grain stock themselves — that's purchasing/inventory's call. This
+// just raises a visible, role-targeted flag so the Supervisor knows a run is blocked on it, mirroring
+// every other "notify" moment in the app (emitFlag → the Alarms page), rather than a bespoke channel.
+router.post('/notify-shortage', requireAuth, async (req, res) => {
+  if (!canRecord(res)) return res.status(403).json({ error: 'forbidden' })
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const variety = typeof b.variety === 'string' ? b.variety.trim() : ''
+  const neededKg = Number(b.neededKg)
+  const shortfallKg = Number(b.shortfallKg)
+  if (!variety || !Number.isFinite(neededKg) || neededKg <= 0) return res.status(400).json({ error: 'invalid_value' })
+  try {
+    await emitFlag({
+      orgId: res.locals.orgId, type: 'grain_shortage_reported', source: 'production', severity: 'critical',
+      audience: ['supervisor', 'inventory_manager', 'ops_manager', 'plant_manager'],
+      message: `Out of ${variety} grain mid-run — needed ${neededKg} kg${Number.isFinite(shortfallKg) && shortfallKg > 0 ? `, short by ${shortfallKg} kg` : ''}. Waiting on a new delivery.`,
+      payload: { variety, neededKg, shortfallKg: Number.isFinite(shortfallKg) ? shortfallKg : null },
+      createdBy: res.locals.uid,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('[production notify-shortage]', err)
+    res.status(400).json({ error: 'notify_failed' })
   }
 })
 

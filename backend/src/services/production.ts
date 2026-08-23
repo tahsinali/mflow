@@ -29,6 +29,18 @@ export interface RecordProductionRunInput {
   quality?: 'normal' | 'coarse' | 'fine'
   plannedForDay: string
   grainCondition?: GrainConditionInput
+  // When the primary lot alone can't cover grainUsedKg, the miller tops up from other open lots
+  // they've already been shown (openGrainLotsForVariety) rather than the run being refused outright —
+  // the milling already happened, so the record has to land somewhere real.
+  extraGrainLots?: { grainLotId: string; kg: number }[]
+}
+
+// Carries the exact shortfall so the caller can show "lot X only has Y left, needs Z" and offer a
+// second-lot picker — a bare error code has nothing for the UI to work with.
+export class GrainInsufficientError extends Error {
+  constructor(public remainingKg: number, public neededKg: number, public coveredKg: number) {
+    super('grain_insufficient')
+  }
 }
 
 // Σ RawMaterialLedger.delta for a grain lot. The real accumulation already lives in rawConsumption.ts
@@ -116,7 +128,32 @@ export async function recordProductionRun(orgId: string, uid: string, input: Rec
   if (!(input.grainUsedKg > 0)) throw new Error('invalid_grain_used')
   const lotId = String(grainLot.get('lotId'))
   const remaining = await grainRemainingKg(orgId, lotId)
-  if (input.grainUsedKg > remaining) throw new Error('grain_insufficient')
+
+  // Allocation plan: draw the primary lot first, then any extra lots the miller topped up with
+  // (already validated open/on-hand by the picker they saw) — never more than each lot actually has.
+  const rawMaterialId = String(grainLot.get('rawMaterialId'))
+  const allocations: { lotId: string; take: number }[] = []
+  let remainingNeed = input.grainUsedKg
+  const primaryTake = Math.min(remaining, remainingNeed)
+  if (primaryTake > 0) { allocations.push({ lotId, take: primaryTake }); remainingNeed -= primaryTake }
+
+  for (const extra of input.extraGrainLots ?? []) {
+    if (remainingNeed <= 0) break
+    const extraLot = await GrainLot.findOne({ _id: extra.grainLotId, orgId })
+    if (!extraLot) throw new Error('extra_grain_lot_invalid')
+    if (extraLot.status !== 'open') throw new Error('extra_grain_lot_invalid')
+    if (isExpired(extraLot.get('expiresAt') as Date | undefined, now)) throw new Error('extra_grain_lot_invalid')
+    if (String(extraLot.get('rawMaterialId')) !== rawMaterialId) throw new Error('extra_grain_lot_invalid')
+    const extraLotId = String(extraLot.get('lotId'))
+    const extraRemaining = await grainRemainingKg(orgId, extraLotId)
+    const requested = Math.max(0, Number(extra.kg) || 0)
+    const take = Math.min(extraRemaining, requested, remainingNeed)
+    if (take > 0) { allocations.push({ lotId: extraLotId, take }); remainingNeed -= take }
+  }
+
+  if (remainingNeed > 0) {
+    throw new GrainInsufficientError(remaining, input.grainUsedKg, input.grainUsedKg - remainingNeed)
+  }
 
   const cfg = await ProductConfig.findOne({ orgId, productKey: input.variety }).select('shelfLifeDays').lean()
   const expiresAt = computeExpiry({ from: now, shelfLifeDays: (cfg as { shelfLifeDays?: number } | null)?.shelfLifeDays })
@@ -138,6 +175,9 @@ export async function recordProductionRun(orgId: string, uid: string, input: Rec
     variety: input.variety,
     grainLotId: grainLot._id,
     grainUsedKg: input.grainUsedKg,
+    // Full per-lot breakdown when more than one lot covered this run — grainLotId/grainUsedKg above
+    // stay as the primary lot + total for every existing reader; this is additive traceability.
+    grainLotAllocations: allocations.length > 1 ? allocations.map(a => ({ lotId: a.lotId, kg: a.take })) : undefined,
     kg: input.flourKg,
     drumCount: input.drumCount,
     chokerKg: input.chokerKg,
@@ -150,17 +190,13 @@ export async function recordProductionRun(orgId: string, uid: string, input: Rec
     createdBy: uid,
   })
 
-  await RawMaterialLedger.create({
-    orgId,
-    rawMaterialId: String(grainLot.get('rawMaterialId')),
-    lotId,
-    delta: -input.grainUsedKg,
-    reason: 'consumption',
-    createdBy: uid,
-  })
+  await RawMaterialLedger.insertMany(allocations.map(a => ({
+    orgId, rawMaterialId, lotId: a.lotId, delta: -a.take, reason: 'consumption', createdBy: uid,
+  })))
 
-  if (remaining - input.grainUsedKg <= 0) {
-    await GrainLot.findOneAndUpdate({ orgId, lotId, status: 'open' }, { $set: { status: 'exhausted' } })
+  for (const a of allocations) {
+    const left = (await grainRemainingKg(orgId, a.lotId))
+    if (left <= 0) await GrainLot.findOneAndUpdate({ orgId, lotId: a.lotId, status: 'open' }, { $set: { status: 'exhausted' } })
   }
 
   return subLot
