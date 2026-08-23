@@ -12,7 +12,8 @@ import { spawnRemainderJob } from '../services/makeup'
 import { dispatchedToPo, orderedForPoBySku, dispatchedTotalByJob, validateDispatchLines, refreshJobDispatchState, closeMemberPo, draftForMemberPo, isPoClosed } from '../services/dispatchOps'
 import { maybeCompletePo } from '../services/poExpiry'
 import { buildDispatchHistory } from '../services/dispatchHistory'
-import { reReconcilePoGrn, removeGrnDoc } from '../services/grnReceipt'
+import { reReconcilePoGrn, removeGrnDoc, moveGrnDoc } from '../services/grnReceipt'
+import { resolvePoForClient } from '../services/grnMatch'
 import { recognizeDispatchFromGrn } from '../services/grnDispatchRecognition'
 import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
@@ -498,6 +499,29 @@ router.post('/grn-list/:id/remove', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('[grn remove]', err)
     res.status(400).json({ error: 'grn_remove_failed' })
+  }
+})
+
+// Re-point ONE already-filed GRN document to a different PO (undo a wrong-PO match without losing the
+// parsed document/losing history via remove+reupload). Body: { fileHash, poNumber, clientGstin }.
+// Managers + operators; org-scoped inside moveGrnDoc.
+router.post('/grn-list/:id/move', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const fileHash = String(req.body?.fileHash ?? '').trim()
+  const typedPoNumber = String(req.body?.poNumber ?? '').trim()
+  const clientGstin = String(req.body?.clientGstin ?? '').trim()
+  if (!fileHash || !typedPoNumber || !clientGstin) return res.status(400).json({ error: 'bad_request' })
+  try {
+    // Canonicalize the typed destination against the org's real POs — same guard as manual commit, so
+    // "move" can't create the exact orphan-PO mistake it exists to fix.
+    const poNumber = await resolvePoForClient(res.locals.orgId, clientGstin, typedPoNumber)
+    if (!poNumber) return res.status(400).json({ error: 'po_not_found' })
+    const r = await moveGrnDoc(res.locals.orgId, String(req.params.id), fileHash, poNumber, clientGstin)
+    if (!r.ok) return res.status(r.error === 'not_found' || r.error === 'grn_not_found' ? 404 : 400).json({ error: r.error })
+    res.json(r)
+  } catch (err) {
+    console.error('[grn move]', err)
+    res.status(400).json({ error: 'grn_move_failed' })
   }
 })
 

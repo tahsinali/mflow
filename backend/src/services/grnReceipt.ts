@@ -100,7 +100,7 @@ export function grnContentSig(lines: { clientSku: string; receivedQty: number; d
 // allowDuplicateContent overrides the content-dedup guard (a human confirming a genuine identical reship).
 export async function commitGrn(
   orgId: string, poNumber: string, clientGstin: string, entry: GrnCommitEntry, allowDuplicateContent = false,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; receiptId?: string }> {
   // Org-wide dedup: reject if this exact file was already committed to ANY PO, not just this one — the
   // resolve preview flags it too, this is the authoritative server-side guard (also covers a mis-picked PO).
   const priorHash = await GrnReceipt.findOne({ orgId, 'grns.fileHash': entry.fileHash }).select('_id').lean()
@@ -130,7 +130,7 @@ export async function commitGrn(
     sourceEmailFrom: entry.sourceEmailFrom ?? null, sourceEmailId: entry.sourceEmailId ?? null,
   })
   await recomputeAndSave(doc, orgId, poNumber, clientGstin)
-  return { ok: true }
+  return { ok: true, receiptId: String(doc._id) }
 }
 
 // Remove ONE ingested GRN document (by its fileHash) from a receipt — undo an accidental/duplicate commit.
@@ -159,4 +159,51 @@ export async function removeGrnDoc(
   doc.markModified('grns')
   await recomputeAndSave(doc, orgId, po, gstin)
   return { ok: true, deletedReceipt: false }
+}
+
+// Re-point ONE already-filed GRN document (by its fileHash) from its current PO to a different one —
+// undoes a wrong-PO auto-file or a fat-fingered manual commit without losing the parsed document. Pulls
+// the entry out of the source receipt (deleting it if that was the last GRN, same as removeGrnDoc) and
+// appends it to the destination receipt (creating it if needed), re-reconciling both sides.
+export async function moveGrnDoc(
+  orgId: string, receiptId: string, fileHash: string, poNumber: string, clientGstin: string,
+): Promise<{ ok: boolean; error?: string }> {
+  poNumber = poNumber.trim(); clientGstin = clientGstin.trim()
+  if (!poNumber || !clientGstin) return { ok: false, error: 'bad_request' }
+  const doc = await GrnReceipt.findOne({ _id: receiptId, orgId })
+  if (!doc) return { ok: false, error: 'not_found' }
+  const srcPo = doc.get('poNumber') as string, srcGstin = doc.get('clientGstin') as string
+  if (srcPo === poNumber && srcGstin === clientGstin) return { ok: false, error: 'same_po' }
+  const grns = doc.get('grns') as any[]
+  const idx = grns.findIndex(g => g.fileHash === fileHash)
+  if (idx < 0) return { ok: false, error: 'grn_not_found' }
+  const entry = (grns[idx] as any).toObject ? (grns[idx] as any).toObject() : { ...grns[idx] }
+
+  // Content-dedup on the destination — it may already carry a re-forward of this same document.
+  let dest = await GrnReceipt.findOne({ orgId, poNumber, clientGstin })
+  if (dest) {
+    const sig = grnContentSig(entry.parsedLines)
+    if ((dest.get('grns') as any[]).some(g => grnContentSig(g.parsedLines) === sig)) return { ok: false, error: 'duplicate_content' }
+  } else {
+    const anyCh = await Challan.findOne({ orgId, poNumbers: poNumber, $expr: { $eq: [{ $size: '$poNumbers' }, 1] } }).select('isTest clientName').lean() as any
+    dest = new GrnReceipt({ orgId, poNumber, clientGstin, clientName: anyCh?.clientName ?? null, isTest: !!anyCh?.isTest, grns: [] })
+  }
+
+  grns.splice(idx, 1)
+  if (grns.length === 0) {
+    await doc.deleteOne()
+    await Challan.updateMany(
+      { orgId, poNumbers: srcPo, status: { $in: ['reconciled', 'discrepancy'] }, $expr: { $eq: [{ $size: '$poNumbers' }, 1] } },
+      { $set: { status: 'dispatched' } },
+    )
+    try { await refreshCloseoutReconForPo(orgId, srcPo, srcGstin) } catch (e) { console.error('[grn move src closeout]', e) }
+    try { await reconcileReceivableCreditForPo(orgId, srcPo, srcGstin) } catch (e) { console.error('[grn move src ar]', e) }
+  } else {
+    doc.markModified('grns')
+    await recomputeAndSave(doc, orgId, srcPo, srcGstin)
+  }
+
+  ;(dest.get('grns') as any[]).push(entry)
+  await recomputeAndSave(dest, orgId, poNumber, clientGstin)
+  return { ok: true }
 }

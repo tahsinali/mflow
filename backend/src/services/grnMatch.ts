@@ -95,3 +95,22 @@ export async function resolveGrnToPo(
   const only = matches[0]
   return { ...base, resolution: 'matched', matchedPo: only }
 }
+
+// Canonicalize an operator-typed (poNumber, clientGstin) pair against the org's real POs — the same
+// dispatch-history universe resolveGrnToPo matches against. Guards the manual commit/move endpoints:
+// without this, a typed PO number missing its "PO-...-FRHBLRKKH01" wrapper (or just wrong) silently
+// creates an orphan GrnReceipt that no screen can find again (the overview only lists real dispatch-
+// history POs) — instead of erroring, it looks like the GRN vanished. Scoped by clientGstin so a PO
+// number that only matches a DIFFERENT client's order still counts as not found. Returns the exact
+// stored poNumber to commit under, or null if nothing in the org matches.
+export async function resolvePoForClient(orgId: string, clientGstin: string, typedPoNumber: string): Promise<string | null> {
+  const typed = typedPoNumber.trim()
+  const gstin = clientGstin.trim().toUpperCase()
+  if (!typed || !gstin) return null
+  const rows = await buildDispatchHistory(orgId)
+  const scoped = rows.filter(r => r.clientGstin.toUpperCase() === gstin)
+  const exact = scoped.find(r => r.poNumber.toUpperCase() === typed.toUpperCase())
+  if (exact) return exact.poNumber
+  const tokenMatch = scoped.find(r => poNumbersMatch(r.poNumber, typed))
+  return tokenMatch ? tokenMatch.poNumber : null
+}
