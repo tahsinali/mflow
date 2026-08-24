@@ -5,6 +5,7 @@ import ProductionJob from './models/ProductionJob'
 import Challan from './models/Challan'
 import PackTally from './models/PackTally'
 import Task from './models/Task'
+import GrnReceipt from './models/GrnReceipt'
 import { buildDemandFacts, factSignature } from './services/demandDashboard'
 import { resolveRange } from './routes/demand'
 import { startOfTodayIST, startOfMonthIST } from './services/poExpiry'
@@ -20,6 +21,7 @@ async function wipe() {
     Challan.deleteMany({ orgId: ORG }),
     PackTally.deleteMany({ orgId: ORG }),
     Task.deleteMany({ orgId: ORG }),
+    GrnReceipt.deleteMany({ orgId: ORG }),
   ])
 }
 
@@ -212,6 +214,34 @@ test('buildDemandFacts: QC status — held (qc_hold) outranks pending (open gate
   expect(f.qcPendingLines).toBe(1)
 })
 
+test('buildDemandFacts: GRN fill rate = accepted ÷ ordered, summed across the run\'s member PO(s); null with no GRN yet', async () => {
+  await connectDB(); await wipe()
+  const job1 = await job({ status: 'dispatched', packSizeGrams: 1000, targetUnits: 100 })
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-GRN', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+    dispatchTargetDate: new Date('2026-08-05'),
+    lines: [{ clientSku: 'SKU1', qty: 100, packSizeGrams: 1000, productLabel: 'Ragi', jobId: job1._id }],
+    createdJobIds: [job1._id],
+  })
+  await dispatched(job1._id, 100)
+  // No GRN yet — null, not 0%.
+  const before = (await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })).facts.find(f => f.poNumbers.includes('PO-GRN'))!
+  expect(before.grnFillRate).toBeNull()
+  expect(before.grnAcceptedUnits).toBe(0)
+
+  // GRN comes in: 85 accepted, 10 damaged, 5 rejected (100 physically received, of which 85 good).
+  await GrnReceipt.create({
+    orgId: ORG, poNumber: 'PO-GRN', clientGstin: 'G1', clientName: 'Acme', status: 'discrepancy',
+    grns: [{ uploadedAt: NOW, uploadedBy: 'seed', fileHash: 'h1',
+      parsedLines: [{ clientSku: 'SKU1', receivedQty: 85, damagedQty: 10, rejectedQty: 5 }] }],
+  })
+  const after = (await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })).facts.find(f => f.poNumbers.includes('PO-GRN'))!
+  expect(after.grnAcceptedUnits).toBe(85)
+  expect(after.grnDamagedUnits).toBe(10)
+  expect(after.grnRejectedUnits).toBe(5)
+  expect(after.grnFillRate).toBe(85)   // 85/100
+})
+
 test('buildDemandFacts: closed orders honour the dispatch-target window; open orders always show', async () => {
   await connectDB(); await wipe()
   // Two closed orders — one targeted inside a recent window, one 100 days before NOW — plus a live open
@@ -241,18 +271,20 @@ test('factSignature: stable to labels, sensitive to delivered / status / due-dat
     closed: false, dueStatus: 'future', dispatchTargetDate: '2026-08-05',
     orderedUnits: 100, orderedKg: 100, codedUnits: 60, packedUnits: 55, deliveredUnits: 50, deliveredKg: 50,
     deliveredPct: 50, completionPct: 55, qcHeldLines: 0, qcPendingLines: 0,
+    grnAcceptedUnits: 0, grnDamagedUnits: 0, grnRejectedUnits: 0, grnFillRate: null,
     lines: [{ sku: 'A 1kg', orderedUnits: 100, orderedKg: 100, codedUnits: 60, packedUnits: 55, deliveredUnits: 50, deliveredKg: 50, fillPct: 50, jobStatus: 'in_progress', cancelled: false, qcStatus: null }],
     makeupChildren: [],
   } as any
   const sig = factSignature(base)
   // Cosmetic-only changes (client name, SO code) do not move the signature.
   expect(factSignature({ ...base, clientName: 'Renamed', soCode: 'ZZH01' })).toBe(sig)
-  // Real changes do: more delivered, packing progressing, QC state, or crossing the due date.
+  // Real changes do: more delivered, packing progressing, QC state, a GRN coming in, or crossing the due date.
   expect(factSignature({ ...base, deliveredUnits: 80 })).not.toBe(sig)
   expect(factSignature({ ...base, packedUnits: 90 })).not.toBe(sig)
   expect(factSignature({ ...base, completionPct: 70 })).not.toBe(sig)
   expect(factSignature({ ...base, qcHeldLines: 1 })).not.toBe(sig)
   expect(factSignature({ ...base, dueStatus: 'past' })).not.toBe(sig)
+  expect(factSignature({ ...base, grnAcceptedUnits: 85, grnFillRate: 85 })).not.toBe(sig)
 })
 
 test('resolveRange: presets map to IST dispatch-target windows; custom is inclusive; bad input falls back', () => {

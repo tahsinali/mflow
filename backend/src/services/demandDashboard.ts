@@ -5,6 +5,7 @@ import ProductionJob from '../models/ProductionJob'
 import PackTally from '../models/PackTally'
 import Task from '../models/Task'
 import Challan, { DISPATCHED_STATUSES } from '../models/Challan'
+import GrnReceipt from '../models/GrnReceipt'
 import { buildChildrenIndex, subtreeIds } from './productionProgressDb'
 import { skuName, soCode } from './productionProgress'
 import { startOfTodayIST } from './poExpiry'
@@ -73,6 +74,15 @@ export interface DemandFacts {
   completionPct: number
   qcHeldLines: number      // # lines quarantined on a failed quality gate (dispatch-blocking)
   qcPendingLines: number   // # lines packed and awaiting QC sign-off
+  // The client's own GRN acknowledgement, summed across this run's member PO(s) — distinct from
+  // deliveredPct (what WE shipped). grnAcceptedUnits is the good-quality quantity the client actually
+  // accepted (GrnReceipt parsedLines' receivedQty, same convention as challans.ts's grn-overview funnel);
+  // grnDamagedUnits/grnRejectedUnits are recorded separately. grnFillRate is accepted ÷ ordered, null
+  // until at least one GRN has come in for this run (no GRN yet ≠ 0% fill).
+  grnAcceptedUnits: number
+  grnDamagedUnits: number
+  grnRejectedUnits: number
+  grnFillRate: number | null
   lines: DemandLine[]
   makeupChildren: DemandMakeupChild[]
 }
@@ -148,6 +158,13 @@ async function jobsAwaitingQc(orgId: string, jobIds: any[]): Promise<Set<string>
   return new Set(rows.map((r: any) => String(r.jobId)))
 }
 
+// A run's member PO number(s) — a multi-PO run's sourcePos, or the single legacy poNumber. Shared by the
+// GRN pre-fetch below and the per-fact poNumbers field so both agree on what this run's POs are.
+function poNumbersOf(po: any): string[] {
+  const srcPos = (((po.get('sourcePos') as any[]) ?? []).map((s: any) => s.poNumber)).filter(Boolean).map(String)
+  return srcPos.length ? [...new Set(srcPos)] : (po.get('poNumber') ? [String(po.get('poNumber'))] : [])
+}
+
 // Scope: OPEN orders (in review / in production) are always shown; CLOSED ones (delivered / short-closed)
 // only when their dispatch target falls in the [closedFrom, closedTo) window — keeps the list from
 // growing without bound as history accumulates. A null bound removes that side (both null = all closed).
@@ -185,6 +202,25 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
   const codedByJob = await packTallyUnitsByJob(orgId, jobIds, 'packer_code_all_pouches')
   const packedByJob = await packTallyUnitsByJob(orgId, jobIds, 'packer_box_and_carton')
   const awaitingQc = await jobsAwaitingQc(orgId, jobIds)
+
+  // GRN acknowledgement per member PO, scoped to only the POs actually in view (mirrors the light-then-
+  // scoped pattern dispatchHistory.ts uses) — accepted/damaged/rejected units, keyed by (poNumber,
+  // clientGstin) so a repeated PO number across clients doesn't cross-credit.
+  const allPoNumbers = [...new Set(pos.flatMap(poNumbersOf))]
+  const receipts = allPoNumbers.length
+    ? await GrnReceipt.find({ orgId, poNumber: { $in: allPoNumbers } }).select('poNumber clientGstin grns.parsedLines').lean()
+    : []
+  const grnByPo = new Map<string, { accepted: number; damaged: number; rejected: number }>()
+  for (const r of receipts as any[]) {
+    const k = `${r.poNumber}|||${r.clientGstin}`
+    const agg = grnByPo.get(k) ?? { accepted: 0, damaged: 0, rejected: 0 }
+    for (const g of (r.grns as any[] ?? [])) for (const l of (g.parsedLines as any[] ?? [])) {
+      agg.accepted += Number(l.receivedQty) || 0
+      agg.damaged += Number(l.damagedQty) || 0
+      agg.rejected += Number(l.rejectedQty) || 0
+    }
+    grnByPo.set(k, agg)
+  }
 
   const facts: DemandFacts[] = []
   const drafts = new Map<string, any>()
@@ -258,8 +294,14 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
     const deliveredUnits = lines.reduce((s, l) => s + l.deliveredUnits, 0)
     const deliveredKg = round1(lines.reduce((s, l) => s + l.deliveredKg, 0))
 
-    const srcPos = (((po.get('sourcePos') as any[]) ?? []).map((s: any) => s.poNumber)).filter(Boolean).map(String)
-    const poNumbers = srcPos.length ? [...new Set<string>(srcPos)] : (po.get('poNumber') ? [String(po.get('poNumber'))] : [])
+    const poNumbers = poNumbersOf(po)
+    const clientGstin = (po.get('clientGstin') as string | null) ?? null
+    let grnAcceptedUnits = 0, grnDamagedUnits = 0, grnRejectedUnits = 0
+    if (clientGstin) for (const p of poNumbers) {
+      const agg = grnByPo.get(`${p}|||${clientGstin}`)
+      if (agg) { grnAcceptedUnits += agg.accepted; grnDamagedUnits += agg.damaged; grnRejectedUnits += agg.rejected }
+    }
+    const grnReceivedTotal = grnAcceptedUnits + grnDamagedUnits + grnRejectedUnits
     // The app's Sales-Order short code — same helper the Daily Review / order carousel use, so an SO reads
     // by the same id everywhere. Keyed off the dispatch target (falls back to created date if undated).
     const code = soCode((po.get('clientName') as string) ?? '', (targetDate as Date | null) ?? (po.get('createdAt') as Date))
@@ -269,7 +311,7 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
       soCode: code,
       poNumbers,
       clientName: (po.get('clientName') as string | null) ?? null,
-      clientGstin: (po.get('clientGstin') as string | null) ?? null,
+      clientGstin,
       status, closeReason, closed, dueStatus,
       dispatchTargetDate: istDay(targetDate),
       orderedUnits, orderedKg, codedUnits, packedUnits, deliveredUnits, deliveredKg,
@@ -277,6 +319,8 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
       completionPct: completionScore(lines),
       qcHeldLines: lines.filter(l => l.qcStatus === 'held').length,
       qcPendingLines: lines.filter(l => l.qcStatus === 'pending').length,
+      grnAcceptedUnits, grnDamagedUnits, grnRejectedUnits,
+      grnFillRate: grnReceivedTotal > 0 && orderedUnits > 0 ? Math.round((grnAcceptedUnits / orderedUnits) * 100) : null,
       lines, makeupChildren,
     })
   }
@@ -289,6 +333,7 @@ export function factSignature(f: DemandFacts): string {
   const norm = {
     s: f.status, o: f.orderedUnits, d: f.deliveredUnits, p: f.deliveredPct, due: f.dueStatus,
     c: f.codedUnits, pk: f.packedUnits, comp: f.completionPct, qh: f.qcHeldLines, qp: f.qcPendingLines,
+    ga: f.grnAcceptedUnits, gd: f.grnDamagedUnits, gr: f.grnRejectedUnits,
     l: f.lines.map(l => [l.sku, l.orderedUnits, l.codedUnits, l.packedUnits, l.deliveredUnits, l.jobStatus, l.qcStatus]),
     m: f.makeupChildren.map(c => [c.shortId, c.targetUnits, c.status]),
   }
@@ -311,6 +356,10 @@ function templateFallback(f: DemandFacts): string {
   if (openInProgress && (f.codedUnits > f.deliveredUnits || f.packedUnits > f.deliveredUnits)) {
     bullets.push(`${f.codedUnits} u batch-coded, ${f.packedUnits} u packed — ahead of dispatch.`)
   }
+  if (f.grnFillRate != null) {
+    const badQty = f.grnDamagedUnits + f.grnRejectedUnits
+    bullets.push(`GRN fill rate ${f.grnFillRate}% — ${f.grnAcceptedUnits} u accepted${badQty ? `, ${badQty} u rejected/damaged` : ''} of ${f.orderedUnits} u ordered.`)
+  }
   if (f.qcHeldLines) bullets.push(`${f.qcHeldLines} line${f.qcHeldLines > 1 ? 's' : ''} on QC hold — blocking dispatch.`)
   if (f.qcPendingLines) bullets.push(`${f.qcPendingLines} line${f.qcPendingLines > 1 ? 's' : ''} awaiting QC sign-off.`)
   if (cancelledLines) bullets.push(`${cancelledLines} line${cancelledLines > 1 ? 's' : ''} cancelled.`)
@@ -318,14 +367,15 @@ function templateFallback(f: DemandFacts): string {
   return bullets.map(b => `- ${b}`).join('\n')
 }
 
-const PROMPT_HEAD = `You are an operations analyst for a flour mill. Summarise this sales order's fulfilment as 2-5 short bullet points. Output ONLY the bullets: each on its own line, starting with "- ", one clause each, no headers, no markdown bold, no ₹/money. Be concrete with the numbers you're given; never invent any.
+const PROMPT_HEAD = `You are an operations analyst for a flour mill. Summarise this sales order's fulfilment as 2-6 short bullet points. Output ONLY the bullets: each on its own line, starting with "- ", one clause each, no headers, no markdown bold, no ₹/money. Be concrete with the numbers you're given; never invent any.
 
 Cover, in order, only the bullets that apply:
 1. Headline (always): lead with the PO number — ordered vs delivered in units and kg, and the effective delivered %.
 2. Packing completion (open orders): completionPct is how far the order is through the three packing stages (batch-code → pack → dispatch), crediting produced-but-not-yet-shipped work — e.g. "Packing 78% complete". Do not conflate this with the delivered %.
 3. Production progress (open orders, when useful): codedUnits (pouches batch-coded) and packedUnits (packets filled/sealed/cartoned); most worth noting when packedUnits exceeds delivered, i.e. stock is packed and waiting to ship. Never present coded/packed as delivered — they are production stages, not dispatch.
-4. Quality (when present): qcHeldLines = lines quarantined on a failed quality gate — call these out as blocking dispatch; qcPendingLines = lines packed and awaiting QC sign-off. Name the affected SKUs from the lines (line.qcStatus is 'held' or 'pending').
-5. Exceptions (when present): cancelled SKUs/lines by name, and cancelled makeup child-jobs by short id (e.g. SH-16a).
+4. GRN fill rate (when grnFillRate is not null): this is the CLIENT's own GRN acknowledgement — grnAcceptedUnits ÷ orderedUnits — a stricter, client-confirmed measure of fulfilment, distinct from delivered % (which only says what WE shipped). Always mention it by name ("GRN fill rate") with its percentage. If grnDamagedUnits or grnRejectedUnits is non-zero, call out that quantity too (e.g. "GRN fill rate 92% — 8 u rejected/damaged on receipt"). Say nothing about GRN when grnFillRate is null (no GRN back yet) — do not imply 0%.
+5. Quality (when present): qcHeldLines = lines quarantined on a failed quality gate — call these out as blocking dispatch; qcPendingLines = lines packed and awaiting QC sign-off. Name the affected SKUs from the lines (line.qcStatus is 'held' or 'pending').
+6. Exceptions (when present): cancelled SKUs/lines by name, and cancelled makeup child-jobs by short id (e.g. SH-16a).
 
 TENSE — match the order's state so you never imply a still-open order is finished or missed:
 - closed=true (status "completed" or "expired"): the order is done. Past tense. If short of order, "short-closed at N%" is correct.
