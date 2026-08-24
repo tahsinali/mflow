@@ -202,6 +202,13 @@ export default function PlanBoard() {
     return { active: a, done: d, stockRows: rows, pickerOptions: options }
   }, [data, extraAdded])
 
+  // Commit state. save() only sends a line for a variety the user touched this session or that
+  // already carries a commitment (see save()), so an untouched board has literally nothing to commit —
+  // `touched` is therefore the exact "is there anything to save" predicate, not an approximation.
+  const dirty = touched.size > 0
+  const anyCommitted = (data?.campaigns.some(c => c.committedKg != null) ?? false)
+    || (data?.millable.some(m => m.committedKg != null) ?? false)
+
   const shareStockRows = stockRows.filter(r => (targets[r.variety] ?? 0) >= 1)
   const shareText = useMemo(() => {
     if (!data) return ''
@@ -269,7 +276,7 @@ export default function PlanBoard() {
       <div className="md:hidden space-y-3">
         {active.map(c => (
           <CampaignCard key={c.variety} c={c} horizon={data!.horizonDays}
-            target={targets[c.variety] ?? 0} setTarget={kg => setTarget(c.variety, kg)}
+            target={targets[c.variety] ?? 0} setTarget={kg => setTarget(c.variety, kg)} edited={touched.has(c.variety)}
             drift={dismissedDrift[c.variety] ? null : driftFor(c)} onUpdateDrift={to => { setTarget(c.variety, to); setDismissedDrift(p => ({ ...p, [c.variety]: true })) }} />
         ))}
       </div>
@@ -292,7 +299,7 @@ export default function PlanBoard() {
             <tbody>
               {active.map(c => (
                 <PlanRow key={c.variety} c={c} horizon={data!.horizonDays}
-                  target={targets[c.variety] ?? 0} setTarget={kg => setTarget(c.variety, kg)}
+                  target={targets[c.variety] ?? 0} setTarget={kg => setTarget(c.variety, kg)} edited={touched.has(c.variety)}
                   drift={dismissedDrift[c.variety] ? null : driftFor(c)} onUpdateDrift={to => { setTarget(c.variety, to); setDismissedDrift(p => ({ ...p, [c.variety]: true })) }} />
               ))}
             </tbody>
@@ -344,7 +351,7 @@ export default function PlanBoard() {
                 <div className="divide-y divide-line">
                   {stockRows.map(r => (
                     <StockRowView key={r.variety} row={r}
-                      target={targets[r.variety] ?? 0} setTarget={kg => setTarget(r.variety, kg)} />
+                      target={targets[r.variety] ?? 0} setTarget={kg => setTarget(r.variety, kg)} edited={touched.has(r.variety)} />
                   ))}
                 </div>
               )}
@@ -386,8 +393,9 @@ export default function PlanBoard() {
         <div className="max-w-4xl mx-auto flex items-center gap-3">
           <button onClick={() => setShowShare(s => !s)} className="border border-line text-ink-soft rounded px-3 py-2 text-sm font-semibold">Share to miller</button>
           <div className="flex-1" />
-          <button onClick={save} disabled={saving} className="bg-ink text-canvas rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
-            {saving ? 'Saving…' : 'Commit targets'}
+          {dirty && <span className="text-xs text-ink-soft tabular-nums">{touched.size} edited</span>}
+          <button onClick={save} disabled={saving || !dirty} className="bg-ink text-canvas rounded px-4 py-2 text-sm font-semibold disabled:opacity-40">
+            {saving ? 'Saving…' : dirty ? 'Commit targets' : anyCommitted ? 'Targets committed ✓' : 'No changes to commit'}
           </button>
         </div>
       </div>
@@ -413,11 +421,11 @@ function Trend({ k, v, sub }: { k: string; v: string; sub?: string }) {
 
 interface RowProps {
   c: Campaign; horizon: number
-  target: number; setTarget: (kg: number) => void
+  target: number; setTarget: (kg: number) => void; edited: boolean
   drift: { dir: 'up' | 'down'; to: number } | null; onUpdateDrift: (to: number) => void
 }
 
-function CampaignCard({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowProps) {
+function CampaignCard({ c, horizon, target, setTarget, edited, drift, onUpdateDrift }: RowProps) {
   const [open, setOpen] = useState(false)
   const u = URGENCY[c.urgency]
   const warn = evalWarn(c, target, horizon)
@@ -441,6 +449,7 @@ function CampaignCard({ c, horizon, target, setTarget, drift, onUpdateDrift }: R
           <span className="text-[11px] uppercase tracking-wide text-ink-faint">Today's Target</span>
           <input type="number" min={0} step={50} value={target} onChange={e => setTarget(Number(e.target.value))}
             className={`w-24 border rounded-lg px-2 py-1.5 text-sm text-right font-semibold tabular-nums ${warn ? (warn.level === 'crit' ? 'border-bad' : 'border-warn') : 'border-line'}`} /> <span className="text-xs text-ink-faint">kg</span>
+          <TargetState committedKg={c.committedKg} edited={edited} />
           <span className="text-xs text-ink-faint">proposed {fmt(c.proposedKg)}</span>
           <div className="flex-1" />
           <button onClick={() => setTarget(0)} className="text-xs text-ink-soft border border-line rounded px-2 py-1 hover:text-ink">Not milling today → 0</button>
@@ -479,7 +488,7 @@ function CampaignCard({ c, horizon, target, setTarget, drift, onUpdateDrift }: R
   )
 }
 
-function PlanRow({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowProps) {
+function PlanRow({ c, horizon, target, setTarget, edited, drift, onUpdateDrift }: RowProps) {
   const [open, setOpen] = useState(false)
   const u = URGENCY[c.urgency]
   const warn = evalWarn(c, target, horizon)
@@ -507,8 +516,9 @@ function PlanRow({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowPro
               className={`w-20 border rounded-lg px-2 py-1 text-sm text-right font-semibold tabular-nums ${warn ? (warn.level === 'crit' ? 'border-bad' : 'border-warn') : 'border-line'}`} />
             <span className="text-[11px] text-ink-faint">kg</span>
           </div>
-          <div className="text-[11px] text-ink-faint mt-1">
-            proposed {fmt(c.proposedKg)} · <button onClick={() => setTarget(0)} className="text-accent">skip →0</button>
+          <div className="text-[11px] text-ink-faint mt-1 flex items-center justify-end gap-1.5">
+            <TargetState committedKg={c.committedKg} edited={edited} />
+            <span>proposed {fmt(c.proposedKg)} · <button onClick={() => setTarget(0)} className="text-accent">skip →0</button></span>
           </div>
         </td>
         <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(c.producedKg)}</td>
@@ -538,7 +548,7 @@ function PlanRow({ c, horizon, target, setTarget, drift, onUpdateDrift }: RowPro
   )
 }
 
-function StockRowView({ row, target, setTarget }: { row: StockRow; target: number; setTarget: (kg: number) => void }) {
+function StockRowView({ row, target, setTarget, edited }: { row: StockRow; target: number; setTarget: (kg: number) => void; edited: boolean }) {
   const [open, setOpen] = useState(false)
   const warn = evalStockWarn(row, target)
   return (
@@ -556,7 +566,8 @@ function StockRowView({ row, target, setTarget }: { row: StockRow; target: numbe
         {row.drivers.length > 0 && (
           <button onClick={() => setOpen(o => !o)} className="text-xs text-accent">{open ? 'hide' : `${row.drivers.length} order${row.drivers.length > 1 ? 's' : ''}`}</button>
         )}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1.5">
+          <TargetState committedKg={row.committedKg} edited={edited} neutral="not set" />
           <input type="number" min={0} step={50} value={target} onChange={e => setTarget(Number(e.target.value))}
             className={`w-20 border rounded-lg px-2 py-1.5 text-sm text-right font-semibold tabular-nums ${warn ? 'border-warn' : 'border-line'}`} />
           <span className="text-[11px] text-ink-faint">kg</span>
@@ -579,6 +590,18 @@ function StockRowView({ row, target, setTarget }: { row: StockRow; target: numbe
       )}
     </div>
   )
+}
+
+// What the number in the target box actually IS. A committed target and an untouched system proposal
+// render identically otherwise — the seed in load() falls back from committedKg to proposedKg — so a
+// manager can't tell whether a row is their pinned intent or just today's live suggestion.
+function TargetState({ committedKg, edited, neutral = 'proposed' }: { committedKg: number | null; edited: boolean; neutral?: string }) {
+  const [cls, label] = edited
+    ? ['bg-warn-soft text-warn ring-warn', 'unsaved']
+    : committedKg != null
+      ? ['bg-good-soft text-good ring-good', 'committed']
+      : ['bg-surface-alt text-ink-soft ring-line', neutral]
+  return <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ring-1 whitespace-nowrap ${cls}`}>{label}</span>
 }
 
 function Metric({ k, v, big }: { k: string; v: string; big?: boolean }) {
