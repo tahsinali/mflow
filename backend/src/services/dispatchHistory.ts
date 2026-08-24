@@ -8,7 +8,6 @@ import { DISPATCHED_STATUSES } from './dispatchAttribution'
 export interface DispatchHistoryRow {
   poNumber: string; clientGstin: string; clientName: string | null
   draftId: string   // the PoDraft this member PO belongs to — deleting it removes every member PO + job on it
-  runLabel: string | null   // cosmetic combined-run tracking label (PoDraft.runLabel) — null on a lone PO
   status: 'open' | 'closed'; closeReason: 'all_dispatched' | 'expired' | null
   // orderedValue/dispatchedValue/receivedValue/mlotTotal are always the PO's LIFETIME totals — a date
   // filter only decides which PO rows are relevant to a period, it must never make one PO row internally
@@ -83,7 +82,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   // drafts costs well under a second. memberPosFromDraft degrades gracefully with lines absent (an empty
   // loop → orderedValue 0), so this pass gets every PO's identity + target date cheaply; the real ordered
   // value is fetched below for only the POs that actually end up relevant to this call.
-  const LIGHT_DRAFT_FIELDS = 'sourcePos.poNumber sourcePos.clientGstin poNumber clientGstin clientName dispatchTargetDate createdAt status runLabel'
+  const LIGHT_DRAFT_FIELDS = 'sourcePos.poNumber sourcePos.clientGstin poNumber clientGstin clientName dispatchTargetDate createdAt status'
   const [drafts, relevantPos] = await Promise.all([
     PoDraft.find({ orgId, status: { $ne: 'discarded' } }).select(LIGHT_DRAFT_FIELDS),
     windowed ? posDispatchedInWindow(orgId, from, to) : Promise.resolve(null),
@@ -91,15 +90,14 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
 
   // Dedupe member POs (first draft wins), remembering the PO's target date. orderedValue is a 0
   // placeholder here (lines wasn't fetched) — filled in for real below, for whichever POs are relevant.
-  const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; draftId: string; runLabel: string | null; orderedValue: number; targetDate: Date; receivedAt: Date; draftStatus: string }>()
+  const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; draftId: string; orderedValue: number; targetDate: Date; receivedAt: Date; draftStatus: string }>()
   for (const d of drafts) {
     const targetDate = (d.dispatchTargetDate as Date) ?? (d.createdAt as Date)
     const receivedAt = d.createdAt as Date
     const draftStatus = d.get('status') as string
-    const runLabel = (d.get('runLabel') as string | null) ?? null
     for (const m of memberPosFromDraft(d as any)) {
       const k = key(m.poNumber, m.clientGstin)
-      if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, draftId: String(d._id), runLabel, orderedValue: m.orderedValue, targetDate, receivedAt, draftStatus })
+      if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, draftId: String(d._id), orderedValue: m.orderedValue, targetDate, receivedAt, draftStatus })
     }
   }
 
@@ -144,7 +142,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
     if (snap) {
       return {
         poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (snap.clientName as string) ?? m.clientName,
-        draftId: m.draftId, runLabel: m.runLabel,
+        draftId: m.draftId,
         status: 'closed' as const, closeReason: snap.closeReason as 'all_dispatched' | 'expired',
         poReceivedAt: new Date(m.receivedAt).toISOString(),
         orderedValue: snap.orderedValue as number, dispatchedValue: snap.dispatchedValue as number,
@@ -178,7 +176,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
     else if (d.receivedValue != null) { mlotTotal = mlot.reconGap ?? 0; mlotProvisional = true }
     return {
       poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: m.clientName,
-      draftId: m.draftId, runLabel: m.runLabel,
+      draftId: m.draftId,
       status: (closed ? 'closed' : 'open') as 'closed' | 'open',
       closeReason: m.draftStatus === 'expired' ? 'expired' as const : m.draftStatus === 'completed' ? 'all_dispatched' as const : null,
       poReceivedAt: new Date(m.receivedAt).toISOString(),

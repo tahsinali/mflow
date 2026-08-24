@@ -25,7 +25,6 @@ interface OverviewRow {
   poReceivedAt: string
   mlotTotal: number | null; mlotProvisional: boolean
   dispatchedAt: string | null; dispatchTargetDate: string
-  runLabel: string | null
 }
 interface Counts { all: number; awaiting_dispatch: number; awaiting_grn: number; discrepancy: number; reconciled: number }
 interface ParsedLine { clientSku: string; batchCode: string | null; receivedQty: number; damagedQty: number | null; rejectedQty: number | null }
@@ -55,18 +54,6 @@ const fmtBasis = (b: Basis) => (n: number) => b === 'value' ? inr(n) : b === 'kg
 const tripOf = (t: Triple, b: Basis) => b === 'value' ? t.value : b === 'kg' ? t.kg : t.units
 const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
-// Same day-key the "combinable" gate uses: two dispatchTargetDate ISO strings are "the same day" when
-// their UTC calendar date matches (mirrors PoDraft.dispatchTargetDate's UTC-midnight-normalized storage).
-const dayKeyOf = (iso: string) => iso.slice(0, 10)
-// Client-side PREVIEW only — the real label is computed server-side (poRun.computeRunLabel) and returned
-// after a successful combine; this just mirrors that convention (A=Jan..L=Dec) for the confirm prompt.
-const MONTH_LETTERS = 'ABCDEFGHIJKL'
-const previewRunLabel = (shortName: string | null, clientName: string | null, dispatchTargetDate: string) => {
-  const base = (shortName || clientName || 'Client').trim().replace(/\s+/g, '') || 'Client'
-  const d = new Date(dispatchTargetDate)
-  return `${base}_${MONTH_LETTERS[d.getUTCMonth()]}_${String(d.getUTCDate()).padStart(2, '0')}`
-}
-
 // [from, to] in ms for a window preset; null bound = open-ended. Custom is handled by the caller.
 // Narrow, CLOSED (both ends bounded) presets on purpose — `to` must never be left null/open-ended here.
 // An open upper bound doesn't just widen the display: GRN Reconciliation's "what's due" fallback (server
@@ -110,17 +97,17 @@ export default function SalesOrderDispatcherPage() {
   const [loaded, setLoaded] = useState(false)
   const [listErr, setListErr] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null)   // draftId of the PO being deleted
-  const [selectedForRun, setSelectedForRun] = useState<Set<string>>(new Set())   // draftIds picked to combine into one run
-  const [combining, setCombining] = useState(false)
-  const [clearingRun, setClearingRun] = useState<string | null>(null)   // draftId whose run label is being cleared
   const [status, setStatus] = useStickyState('grn.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
   // Defaults to FirstClub (the dominant client) per Tahsin's request — a fresh tab's first load lands
   // narrowed instead of "All clients". usePruneStaleFilter below still clears it if that name ever stops
   // matching (empty options list, or client renamed) rather than leaving a silently-empty board.
   const [clientFilter, setClientFilter] = useStickyState('grn.client', 'Firstclub Technology PVT. LTD')
-  const [q, setQ] = useState('')
-  const [sortKey, setSortKey] = useState<SortKey>('variance')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const [q, setQ] = useStickyState('grn.q')
+  // Sort defaults to Dispatch Target ASCENDING — soonest-due first, which is what this board is for
+  // (what ships next), not the largest reconciliation gap. Sticky like every other control here so
+  // leaving the page and coming back returns you to the view you left, not a reset one.
+  const [sortKey, setSortKey] = useStickyState('grn.sortKey', 'dispatchTargetDate') as [SortKey, (v: SortKey) => void]
+  const [sortDir, setSortDir] = useStickyState('grn.sortDir', 'asc') as ['asc' | 'desc', (v: 'asc' | 'desc') => void]
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
   const [win, setWin] = useStickyState('grn.win', 'today') as [Win, (v: Win) => void]            // time window (dispatch date)
   // A tab's sessionStorage can still hold a preset key retired when the period picker was simplified
@@ -139,12 +126,18 @@ export default function SalesOrderDispatcherPage() {
   const [poRecvTo, setPoRecvTo] = useStickyState('grn.porecv.to')
   const [targetFrom, setTargetFrom] = useStickyState('grn.target.from')
   const [targetTo, setTargetTo] = useStickyState('grn.target.to')
-  const [poValueMin, setPoValueMin] = useState('')
-  const [poValueMax, setPoValueMax] = useState('')
-  const [rejectedMin, setRejectedMin] = useState('')
-  const [fillRateMax, setFillRateMax] = useState('')   // "fill rate below X%" — the useful direction to filter for
-  const [mlotPositiveOnly, setMlotPositiveOnly] = useState(false)
-  const [hasRejectionsOnly, setHasRejectionsOnly] = useState(false)
+  // Sticky like the rest of the controls — these are filter settings, and losing them on every visit
+  // was the same annoyance as the sort resetting.
+  const [poValueMin, setPoValueMin] = useStickyState('grn.poval.min')
+  const [poValueMax, setPoValueMax] = useStickyState('grn.poval.max')
+  const [rejectedMin, setRejectedMin] = useStickyState('grn.rej.min')
+  const [fillRateMax, setFillRateMax] = useStickyState('grn.fill.max')   // "fill rate below X%" — the useful direction to filter for
+  const [mlotPositiveOnlyRaw, setMlotPositiveOnlyRaw] = useStickyState('grn.mlotpos')
+  const [hasRejectionsOnlyRaw, setHasRejectionsOnlyRaw] = useStickyState('grn.hasrej')
+  const mlotPositiveOnly = mlotPositiveOnlyRaw === '1'
+  const hasRejectionsOnly = hasRejectionsOnlyRaw === '1'
+  const setMlotPositiveOnly = (v: boolean) => setMlotPositiveOnlyRaw(v ? '1' : '')
+  const setHasRejectionsOnly = (v: boolean) => setHasRejectionsOnlyRaw(v ? '1' : '')
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [details, setDetails] = useState<Record<string, Detail | 'loading'>>({})
   const [recording, setRecording] = useState<string | null>(null)   // "po|gstin" of the row being recognised
@@ -275,46 +268,9 @@ export default function SalesOrderDispatcherPage() {
     } finally { setDeleting(null) }
   }
 
-  // Combine 2+ selected open POs (same client, same Dispatch Target date — enforced both by the checkbox
-  // gate below and again server-side) into one cosmetic tracking run. Does not touch dispatch/GRN/poNumber
-  // — each PO still dispatches individually; this only sets a shared display label.
-  async function combineIntoRun() {
-    const ids = [...selectedForRun]
-    if (ids.length < 2) return
-    const first = overview.find(r => r.draftId === ids[0])
-    const preview = first ? previewRunLabel(first.clientShortName, first.clientName, first.dispatchTargetDate) : ''
-    if (!window.confirm(`Combine ${ids.length} POs into one run${preview ? ` (label: ${preview})` : ''}? This only adds a shared tracking label — each PO still dispatches individually.`)) return
-    setCombining(true); setListErr('')
-    try {
-      await apiPost('/challans/grn-overview/combine-run', { draftIds: ids })
-      setSelectedForRun(new Set())
-      await loadOverview()
-    } catch (e) {
-      let msg = String((e as Error).message ?? e)
-      try {
-        const j = JSON.parse(msg)
-        if (j.error === 'different_clients') msg = 'Selected POs must all be for the same client.'
-        else if (j.error === 'different_dates') msg = 'Selected POs must all share the same Dispatch Target date.'
-        else if (j.error === 'has_closed_po') msg = "One of the selected POs is already closed and can't be combined."
-        else if (j.error === 'need_at_least_two') msg = 'Select at least 2 POs to combine.'
-        else if (j.error) msg = j.error
-      } catch { /* raw */ }
-      setListErr(msg)
-    } finally { setCombining(false) }
-  }
-
-  // Undo a mis-combine — clears one PO's run label (the others keep theirs; combine again to re-group).
-  async function clearRun(draftId: string) {
-    setClearingRun(draftId); setListErr('')
-    try {
-      await apiPost('/challans/grn-overview/clear-run', { draftId })
-      await loadOverview()
-    } catch (e) { setListErr(String((e as Error).message ?? e)) }
-    finally { setClearingRun(null) }
-  }
-
   function sortBy(k: SortKey) {
-    if (k === sortKey) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
+    // Reads sortDir directly rather than via a functional update — sticky setters take a value, not a fn.
+    if (k === sortKey) setSortDir(sortDir === 'asc' ? 'desc' : 'asc')
     else { setSortKey(k); setSortDir('desc') }
     setPage(1)
   }
@@ -419,25 +375,6 @@ export default function SalesOrderDispatcherPage() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const pageClamped = Math.min(page, totalPages)
   const visible = filtered.slice((pageClamped - 1) * PAGE_SIZE, pageClamped * PAGE_SIZE)
-
-  // "Combine into one run" selection — client + Dispatch Target date of whichever row was picked first
-  // pins what else is selectable (checkbox disabled otherwise below), so the constraint is obvious as you
-  // click rather than only enforced on submit. Selection persists across pages/filters by draftId.
-  const selectedAnchor = useMemo(() => {
-    if (!selectedForRun.size) return null
-    const first = overview.find(r => selectedForRun.has(r.draftId))
-    return first ? { clientGstin: first.clientGstin, dayKey: dayKeyOf(first.dispatchTargetDate) } : null
-  }, [selectedForRun, overview])
-  const canSelectForRun = (r: OverviewRow) =>
-    r.poStatus === 'open' && (!selectedAnchor || selectedForRun.has(r.draftId) ||
-      (r.clientGstin === selectedAnchor.clientGstin && dayKeyOf(r.dispatchTargetDate) === selectedAnchor.dayKey))
-  const toggleSelectForRun = (r: OverviewRow) => {
-    setSelectedForRun(prev => {
-      const next = new Set(prev)
-      if (next.has(r.draftId)) next.delete(r.draftId); else next.add(r.draftId)
-      return next
-    })
-  }
 
   const chips: { key: StatusFilter; label: string; n: number }[] = [
     { key: 'all', label: 'All', n: chipCounts.all },
@@ -625,22 +562,9 @@ export default function SalesOrderDispatcherPage() {
 
       {listErr && <p className="text-sm text-bad mb-2">{listErr}</p>}
 
-      {selectedForRun.size > 0 && (
-        <div className="flex items-center gap-3 mb-2 rounded-2xl border border-line bg-surface backdrop-blur-lg px-3.5 py-2">
-          <span className="text-xs font-semibold text-ink">{selectedForRun.size} selected</span>
-          <button type="button" disabled={combining || selectedForRun.size < 2} onClick={combineIntoRun}
-            className={buttonClasses('primary', 'disabled:opacity-40')}>
-            {combining ? 'Combining…' : `Combine into one run`}
-          </button>
-          {selectedForRun.size < 2 && <span className="text-[11px] text-ink-faint">pick at least one more PO — same client, same Dispatch Target date</span>}
-          <button type="button" onClick={() => setSelectedForRun(new Set())} className="ml-auto text-xs text-ink-faint hover:text-ink-soft">Clear selection</button>
-        </div>
-      )}
-
       <div className="overflow-x-auto">
         <table className="w-full border-separate border-spacing-y-2">
           <thead><tr>
-            <th className={th}></th>
             <th className={th}></th>
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('poNumber')}>PO{sortArrow('poNumber')}</th>
             <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('clientName')}>Client{sortArrow('clientName')}</th>
@@ -675,26 +599,12 @@ export default function SalesOrderDispatcherPage() {
               <Fragment key={`${r.poNumber}|${r.clientGstin}`}>
                 <tr>
                   <td className={td}>
-                    {r.poStatus === 'open' && (
-                      <input type="checkbox" checked={selectedForRun.has(r.draftId)} disabled={!canSelectForRun(r)}
-                        onChange={() => toggleSelectForRun(r)} title="Select to combine into one tracking run"
-                        className="h-4 w-4 cursor-pointer accent-accent disabled:cursor-not-allowed disabled:opacity-30" />
-                    )}
-                  </td>
-                  <td className={td}>
                     {canExpand
                       ? <button type="button" className="text-ink-faint hover:text-ink w-4" onClick={() => toggleDetail(r)}>{isOpen ? '▾' : '▸'}</button>
                       : <span className="text-line w-4 inline-block">·</span>}
                   </td>
                   <td className={`${td} font-display font-bold whitespace-nowrap`}>
                     {r.poNumber}
-                    {r.runLabel && (
-                      <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-accent-ink">
-                        {r.runLabel}
-                        <button type="button" disabled={clearingRun === r.draftId} onClick={() => clearRun(r.draftId)}
-                          title="Remove this PO from the run" className="text-accent-ink/60 hover:text-accent-ink disabled:opacity-40">×</button>
-                      </span>
-                    )}
                     {r.grnReceiptId && r.dispatchedValue === 0 && r.accepted.units > 0 && (
                       <button type="button" disabled={recording === `${r.poNumber}|${r.clientGstin}`}
                         className="block mt-0.5 text-[11px] font-sans font-semibold text-accent hover:underline disabled:text-ink-faint"
@@ -751,7 +661,7 @@ export default function SalesOrderDispatcherPage() {
                 {isOpen && r.grnReceiptId && (
                   <tr>
                     <td></td>
-                    <td colSpan={moneyAccess ? 16 : 15} className="px-3 py-1">
+                    <td colSpan={moneyAccess ? 15 : 14} className="px-3 py-1">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
                         ? <span className="text-sm text-ink-faint">Loading…</span>
                         : (details[r.grnReceiptId] as Detail).grns.length === 0
@@ -836,8 +746,8 @@ export default function SalesOrderDispatcherPage() {
               </Fragment>
               )
             })}
-            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 16 : 15} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
-            {!loaded && <tr><td colSpan={moneyAccess ? 16 : 15} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
+            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
+            {!loaded && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
