@@ -704,6 +704,20 @@ cycle. Cross-references below point at the older line-items they absorb — don'
   this is the productized version. (Note: org already carries a `pilot` mode flag; the current ad-hoc
   test data in dev — `kuttu`, `PO-*-TEST`, orphaned-job POs — must NOT carry into the first prod DB.)
 
+### Client Access Portal — PARKED (scoped, not designed further, 2026-08-21/22)
+- [ ] **External client visibility into MFlow.** No build started, explicitly parked by Tahsin
+  ("don't want to work on it yet"). The `feat/client-access` branch/worktree held no code and was
+  retired 2026-08-24 — start fresh from `main`. Scope decided (in/out per nav item) at
+  `docs/superpowers/specs/2026-08-21-client-access-scope.md`: combined PO-status+workflow-tasks
+  page (trimmed, clientGstin-filtered Job Tracer), Traceability (clientGstin-scoped, mismatched
+  batch code shows a scoping error), Held Jobs status, Finished Goods + Packing Materials stock
+  (packing materials has a schema gap — no `clientGstin` field yet), Lab Reports + downloadable
+  COA PDF, facility-wide hygiene/upkeep summary (not per-line — no equipment link on hygiene
+  schedules to support that). **Not yet designed:** the client auth/access model itself (a new
+  scoping dimension by `clientGstin`, not a `User` role) and a HACCP paper-record printability
+  question (which client-facing/internal records need to be print/export-ready as real HACCP
+  records) — both flagged as open topics in the spec doc.
+
 ## 3. Built — still needs browser testing
 - [x] **PO ingestion end-to-end (2026-06-17).** Upload a real PO → review/correct → create jobs →
   verify they hit the queues with the right per-mode workflow + scheduling. **Live-tested 2026-06-17.**
