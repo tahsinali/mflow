@@ -452,7 +452,7 @@ export default function SalesOrderDispatcherPage() {
   const td = 'px-3 py-2.5 text-sm bg-surface backdrop-blur-lg border-t border-b border-line first:rounded-l-2xl first:border-l last:rounded-r-2xl last:border-r'
 
   return (
-    <div className="relative isolate min-h-screen max-w-6xl mx-auto p-4 bg-canvas text-ink">
+    <div className="relative isolate min-h-screen max-w-[1600px] mx-auto p-4 bg-canvas text-ink">
       <AmbientBlobs />
       <div className="flex items-start justify-between gap-3 flex-wrap mb-1">
         <h1 className="font-display text-xl font-bold tracking-tight">SO Dispatch</h1>
