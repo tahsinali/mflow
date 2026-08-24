@@ -708,10 +708,13 @@ export default function SalesOrderDispatcherPage() {
                       </button>
                     )}
                   </td>
-                  <td className={`${td} whitespace-nowrap`} title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>
-                    <span className="inline-flex items-center gap-2">
+                  <td className={`${td} max-w-[8rem]`} title={r.clientName ?? undefined}>
+                    <span className="flex items-center gap-2">
                       <Avatar name={r.clientShortName ?? r.clientName ?? r.clientGstin} />
-                      <span className="text-ink-soft">{r.clientShortName ?? r.clientName ?? r.clientGstin}</span>
+                      {/* No short name set in Client Setup → first word of the legal name (e.g. "MOKSH" off
+                          "MOKSH ENTERPRISES PRIVATE LIMITED"), never the full name — that's the exact space
+                          this column exists to save, so Dispatch stays visible without a configured short name. */}
+                      <span className="truncate text-ink-soft">{r.clientShortName || r.clientName?.split(/\s+/)[0] || r.clientGstin}</span>
                     </span>
                   </td>
                   <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.poReceivedAt)}</td>
