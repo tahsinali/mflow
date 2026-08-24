@@ -31,6 +31,17 @@ test('unique PO → matched', async () => {
   expect(r.matchedPo).toMatchObject({ poNumber: 'PO1', clientGstin: 'G1' })
 })
 
+test('an empty manual-create draft (no poNumber) in the org does not crash resolution', async () => {
+  await connectDB(); await reset(); await seedPo('PO1', 'G1', 'Acme')
+  // Reproduces the prod incident: routes/po.ts POST /manual leaves an abandoned draft with no
+  // poNumber, status 'review', sitting in the same org as real POs.
+  await PoDraft.create({ orgId: ORG, source: 'manual', status: 'review', clientName: '', clientGstin: 'G2',
+    sourcePos: [{ clientGstin: 'G2', lines: [] }], lines: [], createdBy: 's' })
+  const r = await resolveGrnToPo(ORG, { poNumber: 'po1', client: { name: null, gstin: null }, lines: [] }, 'h2', 'url2')
+  expect(r.resolution).toBe('matched')
+  expect(r.matchedPo).toMatchObject({ poNumber: 'PO1', clientGstin: 'G1' })
+})
+
 test('no PO parsed → no_po; unknown PO → no_po', async () => {
   await connectDB(); await reset(); await seedPo('PO1', 'G1', 'Acme')
   expect((await resolveGrnToPo(ORG, { poNumber: null, client: { name: null, gstin: null }, lines: [] }, 'h', undefined)).resolution).toBe('no_po')

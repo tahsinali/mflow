@@ -40,6 +40,21 @@ test('buildDispatchHistory: one row per member PO, closed from snapshot, open de
   expect(byPo['PO-OPEN'].mlotTotal).toBeNull()         // MLOT only for closed
 })
 
+test('buildDispatchHistory: an empty manual-create draft (no poNumber yet) is skipped, not a crash', async () => {
+  await connectDB()
+  await Promise.all([PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
+  // Reproduces routes/po.ts POST /manual: an abandoned from-scratch draft with no poNumber on the
+  // draft OR its single empty sourcePos member. Org-wide queries (dispatch history, GRN matching)
+  // must tolerate this sitting alongside real POs rather than throwing on the undefined poNumber.
+  await PoDraft.create({ orgId: ORG, source: 'manual', status: 'review', clientName: '', clientGstin: 'G1',
+    sourcePos: [{ clientGstin: 'G1', lines: [] }], lines: [], createdBy: 'seed' })
+  await PoDraft.create({ orgId: ORG, poNumber: 'PO-REAL', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'created',
+    sourcePos: [{ poNumber: 'PO-REAL', clientGstin: 'G1', lines: [{ clientSku: 'S1', qty: 10, unitPrice: 100, gstRate: 5 }] }] })
+
+  const rows = await buildDispatchHistory(ORG)
+  expect(rows.map(r => r.poNumber)).toEqual(['PO-REAL'])
+})
+
 test('buildDispatchHistory: filtered + dated by ACTUAL dispatch date, not the PO target date', async () => {
   await connectDB()
   await Promise.all([PoDraft.deleteMany({ orgId: ORG }), Challan.deleteMany({ orgId: ORG }), PoCloseout.deleteMany({ orgId: ORG }), ProductionJob.deleteMany({ orgId: ORG })])
