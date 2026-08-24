@@ -3,25 +3,82 @@
 
 /* App design tokens — proof-of-concept palette + type, applied live on SO Dispatch first.
    Additive only: these are new Tailwind utility names (bg-accent, text-ink, etc.), so pages
-   that don't opt in are byte-identical to before. See docs/superpowers/specs for the rollout call. */
+   that don't opt in are byte-identical to before. See docs/superpowers/specs for the rollout call.
+   Light values live in @theme (the default); dark values override the same custom properties
+   under prefers-color-scheme and [data-theme="dark"] — see useTheme.ts for the toggle that sets
+   data-theme on <html>. Because Tailwind v4 compiles utilities to var(--color-*), every utility
+   (bg-canvas, text-ink, stroke-good, from-accent, …) repaints automatically when these change. */
 @theme {
-  --color-ink: #201b14;
-  --color-ink-soft: #5b5346;
-  --color-ink-faint: #93897a;
-  --color-canvas: #faf8f3;
-  --color-surface: #ffffff;
-  --color-line: #e7e0d3;
-  --color-line-soft: #f0ebdf;
-  --color-accent: #a8752e;
-  --color-accent-soft: #f3e6d0;
-  --color-accent-ink: #6b4a1c;
-  --color-good: #3c7a52;
-  --color-good-soft: #e1efe3;
-  --color-warn: #b5762a;
-  --color-warn-soft: #f6e7d2;
-  --color-bad: #b03b33;
-  --color-bad-soft: #f7e1de;
-  --font-sans: 'Public Sans', system-ui, -apple-system, sans-serif;
+  --color-canvas: #eef0f6;
+  --color-surface: rgba(255, 255, 255, 0.72);
+  --color-surface-alt: rgba(255, 255, 255, 0.5);
+  --color-ink: #1b1b22;
+  --color-ink-soft: #6a6b78;
+  --color-ink-faint: #9a9aa8;
+  --color-line: rgba(40, 40, 60, 0.13);
+  --color-line-soft: rgba(40, 40, 60, 0.07);
+  --color-accent: #7c4fe0;
+  --color-accent-2: #d6478c;
+  --color-accent-soft: #ece3ff;
+  --color-accent-ink: #4a2e99;
+  --color-good: #1faa63;
+  --color-good-soft: #dff5e7;
+  --color-warn: #d97a16;
+  --color-warn-soft: #fcebd2;
+  --color-bad: #e13f56;
+  --color-bad-soft: #fbe1e5;
+  --color-blob-a: #c9a8ff;
+  --color-blob-b: #ffb6d5;
+  --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Roboto Mono', ui-monospace, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --color-canvas: #0b0b12;
+    --color-surface: rgba(255, 255, 255, 0.045);
+    --color-surface-alt: rgba(255, 255, 255, 0.03);
+    --color-ink: #f4f3fa;
+    --color-ink-soft: #a8a6c0;
+    --color-ink-faint: #6e6c87;
+    --color-line: rgba(255, 255, 255, 0.1);
+    --color-line-soft: rgba(255, 255, 255, 0.055);
+    --color-accent: #a45cff;
+    --color-accent-2: #ec4899;
+    --color-accent-soft: rgba(164, 92, 255, 0.16);
+    --color-accent-ink: #e6d4ff;
+    --color-good: #3ddc84;
+    --color-good-soft: rgba(61, 220, 132, 0.14);
+    --color-warn: #ffb454;
+    --color-warn-soft: rgba(255, 180, 84, 0.14);
+    --color-bad: #ff5c7a;
+    --color-bad-soft: rgba(255, 92, 122, 0.14);
+    --color-blob-a: #a45cff;
+    --color-blob-b: #3ddc84;
+  }
+}
+:root[data-theme='dark'] {
+  --color-canvas: #0b0b12;
+  --color-surface: rgba(255, 255, 255, 0.045);
+  --color-surface-alt: rgba(255, 255, 255, 0.03);
+  --color-ink: #f4f3fa;
+  --color-ink-soft: #a8a6c0;
+  --color-ink-faint: #6e6c87;
+  --color-line: rgba(255, 255, 255, 0.1);
+  --color-line-soft: rgba(255, 255, 255, 0.055);
+  --color-accent: #a45cff;
+  --color-accent-2: #ec4899;
+  --color-accent-soft: rgba(164, 92, 255, 0.16);
+  --color-accent-ink: #e6d4ff;
+  --color-good: #3ddc84;
+  --color-good-soft: rgba(61, 220, 132, 0.14);
+  --color-warn: #ffb454;
+  --color-warn-soft: rgba(255, 180, 84, 0.14);
+  --color-bad: #ff5c7a;
+  --color-bad-soft: rgba(255, 92, 122, 0.14);
+  --color-blob-a: #a45cff;
+  --color-blob-b: #3ddc84;
 }
 
 body {

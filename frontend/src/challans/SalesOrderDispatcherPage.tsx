@@ -3,6 +3,14 @@ import { Link } from 'react-router-dom'
 import { apiGet, apiPost, apiDelete } from '../api/client'
 import { useStickyState, usePruneStaleFilter } from '../hooks/useStickyState'
 import { useAuth } from '../auth/AuthContext'
+import AmbientBlobs from '../ui/AmbientBlobs'
+import ThemeToggle from '../ui/ThemeToggle'
+import Card from '../ui/Card'
+import Badge, { type BadgeTone } from '../ui/Badge'
+import Avatar from '../ui/Avatar'
+import FillRing from '../ui/FillRing'
+import SegmentedControl from '../ui/SegmentedControl'
+import { buttonClasses } from '../ui/Button'
 
 // ── Sales Order Dispatcher — every PO, dispatch/GRN state, and close-out in one table ────────
 type GrnStatus = 'awaiting_dispatch' | 'awaiting_grn' | 'discrepancy' | 'reconciled'
@@ -26,11 +34,11 @@ interface DetailGrn {
 }
 interface Detail { _id: string; grns: DetailGrn[] }
 
-const grnBadge: Record<GrnStatus, { cls: string; label: string }> = {
-  awaiting_dispatch: { cls: 'bg-gray-200 text-gray-600', label: 'not shipped' },
-  awaiting_grn: { cls: 'bg-amber-100 text-amber-700', label: 'awaiting GRN' },
-  discrepancy: { cls: 'bg-red-100 text-red-700', label: 'discrepancy' },
-  reconciled: { cls: 'bg-green-100 text-green-700', label: 'reconciled' },
+const grnBadge: Record<GrnStatus, { tone: BadgeTone; label: string }> = {
+  awaiting_dispatch: { tone: 'neutral', label: 'not shipped' },
+  awaiting_grn: { tone: 'warn', label: 'awaiting GRN' },
+  discrepancy: { tone: 'bad', label: 'discrepancy' },
+  reconciled: { tone: 'good', label: 'reconciled' },
 }
 type StatusFilter = 'all' | GrnStatus
 type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance' | 'poReceivedAt' | 'mlotTotal' | 'fillRate'
@@ -352,121 +360,116 @@ export default function SalesOrderDispatcherPage() {
     { key: 'fy', label: 'This FY' }, { key: 'all', label: 'All' }, { key: 'custom', label: 'Custom' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
-  const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
-  const thNum = 'text-right text-xs font-medium text-gray-500 px-3 py-2 cursor-pointer select-none hover:text-gray-800'
-  const td = 'px-3 py-2 text-sm'
+  const th = 'text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5'
+  const thNum = 'text-right text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5 cursor-pointer select-none hover:text-ink'
+  const td = 'px-3 py-2.5 text-sm bg-surface backdrop-blur-lg border-t border-b border-line first:rounded-l-2xl first:border-l last:rounded-r-2xl last:border-r'
 
   return (
-    <div className="p-4 max-w-5xl mx-auto">
+    <div className="relative isolate min-h-screen max-w-6xl mx-auto p-4 bg-canvas text-ink">
+      <AmbientBlobs />
       <div className="flex items-start justify-between gap-3 flex-wrap mb-1">
-        <h1 className="text-lg font-semibold">SO Dispatch</h1>
+        <h1 className="font-display text-xl font-bold tracking-tight">SO Dispatch</h1>
         <div className="flex items-center gap-2 text-sm">
-          <a href="/po" className="px-3 py-1.5 rounded border border-gray-200 text-gray-700 hover:border-gray-400">+ Upload a new Sales Order</a>
-          <a href="/upload-grn" className="px-3 py-1.5 rounded border border-gray-200 text-gray-700 hover:border-gray-400">+ Upload a GRN for an existing Sales Order</a>
+          <ThemeToggle />
+          <a href="/po" className={buttonClasses('ghost')}>+ Upload a new Sales Order</a>
+          <a href="/upload-grn" className={buttonClasses('ghost')}>+ Upload a GRN for an existing Sales Order</a>
         </div>
       </div>
-      <p className="text-xs text-gray-400 mb-3">Every PO and where its GRN stands. <b>Awaiting GRN</b> = shipped but no GRN back yet — chase these. <b>Not shipped</b> = ordered, not dispatched (no GRN due). Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
+      <p className="text-xs text-ink-faint mb-3 leading-relaxed">Every PO and where its GRN stands. <b className="text-ink-soft">Awaiting GRN</b> = shipped but no GRN back yet — chase these. <b className="text-ink-soft">Not shipped</b> = ordered, not dispatched (no GRN due). Expand a received PO to see the lines parsed off each document and open the source PDF to cross-check the parse.</p>
 
       {/* Time window (dispatch date) */}
-      <div className="flex items-center gap-2 flex-wrap mb-2">
-        <span className="text-[11px] uppercase tracking-wide text-gray-400" title="By dispatch date, or the PO's target date if not yet dispatched">Period</span>
-        {winChips.map(w => (
-          <button key={w.key} type="button" onClick={() => { setWin(w.key); setPage(1) }}
-            className={`px-2.5 py-1 rounded-full text-xs border ${win === w.key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
-            {w.label}
-          </button>
-        ))}
+      <div className="flex items-center gap-2 flex-wrap mb-3">
+        <span className="text-[11px] uppercase tracking-wide font-bold text-ink-faint" title="By dispatch date, or the PO's target date if not yet dispatched">Period</span>
+        <SegmentedControl options={winChips.map(w => ({ value: w.key, label: w.label }))} value={win} onChange={v => { setWin(v); setPage(1) }} />
         {win === 'custom' && (
-          <span className="flex items-center gap-1 text-xs text-gray-500">
+          <span className="flex items-center gap-1 text-xs text-ink-soft">
             <input type="date" value={customFrom} onChange={e => { setCustomFrom(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="From date" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg" aria-label="From date" />
             <span>–</span>
             <input type="date" value={customTo} onChange={e => { setCustomTo(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="To date" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg" aria-label="To date" />
           </span>
         )}
       </div>
 
       {/* Status chips */}
-      <div className="flex flex-wrap gap-2 mb-3">
-        {chips.map(c => (
-          <button key={c.key} type="button" onClick={() => { setStatus(c.key); setPage(1) }}
-            className={`px-3 py-1 rounded-full text-xs border ${status === c.key ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
-            {c.label} <span className={status === c.key ? 'text-gray-300' : 'text-gray-400'}>{c.n}</span>
-          </button>
-        ))}
+      <div className="mb-3">
+        <SegmentedControl
+          options={chips.map(c => ({ value: c.key, label: <>{c.label} <span className="opacity-60">{c.n}</span></> }))}
+          value={status} onChange={v => { setStatus(v); setPage(1) }}
+        />
       </div>
 
       {/* Client + search filters */}
       <div className="flex items-center gap-2 flex-wrap mb-3">
         {clients.length >= 2 && (
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-faint">
             Client
             <select value={clientFilter} onChange={e => { setClientFilter(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white max-w-[11rem]">
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg max-w-[11rem]">
               <option value="">All clients</option>
               {clients.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </label>
         )}
-        <label className="flex items-center gap-1 text-xs text-gray-500">
+        <label className="flex items-center gap-1 text-xs text-ink-faint">
           Search
           <input value={q} onChange={e => { setQ(e.target.value); setPage(1) }} placeholder="PO / client"
-            className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-40" />
+            className="text-xs border border-line rounded-lg px-2 py-1 bg-surface backdrop-blur-lg w-40" />
         </label>
-        <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer" title="Only fully-closed POs — a truer fill rate (excludes orders still in progress)">
+        <label className="flex items-center gap-1.5 text-xs text-ink-faint cursor-pointer" title="Only fully-closed POs — a truer fill rate (excludes orders still in progress)">
           <input type="checkbox" checked={!!closedOnly} onChange={e => { setClosedOnly(e.target.checked ? '1' : ''); setPage(1) }} />
           Closed POs only
         </label>
         <button type="button" onClick={() => setShowMoreFilters(v => !v)}
-          className="text-xs text-blue-600 hover:underline">
+          className="text-xs font-semibold text-accent hover:underline">
           {showMoreFilters ? '− Fewer filters' : '+ More filters'}
         </button>
       </div>
 
       {showMoreFilters && (
-        <div className="bg-gray-50 border border-gray-100 rounded-lg p-3 mb-3 flex flex-wrap items-end gap-x-5 gap-y-2">
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+        <Card className="p-3 mb-3 flex flex-wrap items-end gap-x-5 gap-y-2">
+          <label className="flex items-center gap-1 text-xs text-ink-faint">
             PO Received
             <input type="date" value={poRecvFrom} onChange={e => { setPoRecvFrom(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="PO Received from" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" aria-label="PO Received from" />
             <span>–</span>
             <input type="date" value={poRecvTo} onChange={e => { setPoRecvTo(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="PO Received to" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" aria-label="PO Received to" />
           </label>
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-faint">
             Dispatch Target
             <input type="date" value={targetFrom} onChange={e => { setTargetFrom(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="Dispatch target from" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" aria-label="Dispatch target from" />
             <span>–</span>
             <input type="date" value={targetTo} onChange={e => { setTargetTo(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white" aria-label="Dispatch target to" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface" aria-label="Dispatch target to" />
           </label>
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-faint">
             Ordered ({basis === 'value' ? '₹' : basis})
             <input type="number" placeholder="min" value={poValueMin} onChange={e => { setPoValueMin(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-16" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-16" />
             <span>–</span>
             <input type="number" placeholder="max" value={poValueMax} onChange={e => { setPoValueMax(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-16" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-16" />
           </label>
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-faint">
             Rejected ≥ ({basis === 'value' ? '₹' : basis})
             <input type="number" placeholder="0" value={rejectedMin} onChange={e => { setRejectedMin(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-16" />
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-16" />
           </label>
-          <label className="flex items-center gap-1 text-xs text-gray-500">
+          <label className="flex items-center gap-1 text-xs text-ink-faint">
             Fill rate &lt;
             <input type="number" placeholder="%" value={fillRateMax} onChange={e => { setFillRateMax(e.target.value); setPage(1) }}
-              className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white w-14" />%
+              className="text-xs border border-line rounded-lg px-2 py-1 bg-surface w-14" />%
           </label>
           {moneyAccess && (
-            <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
+            <label className="flex items-center gap-1.5 text-xs text-ink-faint cursor-pointer">
               <input type="checkbox" checked={mlotPositiveOnly} onChange={e => { setMlotPositiveOnly(e.target.checked); setPage(1) }} />
               MLOT &gt; 0
             </label>
           )}
-          <label className="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
+          <label className="flex items-center gap-1.5 text-xs text-ink-faint cursor-pointer">
             <input type="checkbox" checked={hasRejectionsOnly} onChange={e => { setHasRejectionsOnly(e.target.checked); setPage(1) }} />
             Has rejections
           </label>
@@ -476,74 +479,70 @@ export default function SalesOrderDispatcherPage() {
               setPoValueMin(''); setPoValueMax(''); setRejectedMin(''); setFillRateMax('')
               setMlotPositiveOnly(false); setHasRejectionsOnly(false); setPage(1)
             }}
-            className="text-xs text-gray-500 underline">Clear these</button>
-        </div>
+            className="text-xs text-ink-faint underline">Clear these</button>
+        </Card>
       )}
 
       {/* Quality funnel — reflects the filters above (window / status / client / search). Toggle Units / Kg / ₹. */}
-      <div className="flex items-center justify-between mb-1">
-        <p className="text-[11px] uppercase tracking-wide text-gray-400">Demand → Dispatched → GRN recd → Accepted (in view)</p>
-        <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs">
-          {(moneyAccess ? (['units', 'kg', 'value'] as const) : (['units', 'kg'] as const)).map(b => (
-            <button key={b} type="button" onClick={() => setBasis(b)}
-              className={`px-2.5 py-1 ${basis === b ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
-              {b === 'units' ? 'Units' : b === 'kg' ? 'Kg' : '₹'}
-            </button>
-          ))}
-        </div>
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-[11px] uppercase tracking-wide font-bold text-ink-faint">Demand → Dispatched → GRN recd → Accepted (in view)</p>
+        <SegmentedControl
+          options={(moneyAccess ? (['units', 'kg', 'value'] as const) : (['units', 'kg'] as const)).map(b => ({ value: b, label: b === 'units' ? 'Units' : b === 'kg' ? 'Kg' : '₹' }))}
+          value={basis} onChange={setBasis}
+        />
       </div>
       <div className={`grid grid-cols-2 gap-2 mb-1 ${moneyAccess ? 'sm:grid-cols-6' : 'sm:grid-cols-5'}`}>
-        <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
-          <p className="text-[11px] uppercase tracking-wide text-gray-500">Demand</p>
-          <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.demand)}</p>
-          <p className="text-[11px] text-gray-400">ordered</p>
-        </div>
-        <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
-          <p className="text-[11px] uppercase tracking-wide text-gray-500">Dispatched</p>
-          <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.dispatched)}</p>
-          <p className="text-[11px] text-gray-400">{pct(quality.demand ? quality.dispatched / quality.demand : null)} of demand</p>
-        </div>
-        <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
-          <p className="text-[11px] uppercase tracking-wide text-gray-500">GRN Recd</p>
-          <p className="text-lg font-semibold text-gray-900">{quality.fmt(quality.delivered)}</p>
-          <p className="text-[11px] text-gray-400">{pct(quality.demand ? quality.delivered / quality.demand : null)} of demand</p>
-        </div>
-        <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
-          <p className="text-[11px] uppercase tracking-wide text-gray-500">Accepted</p>
-          <p className="text-lg font-semibold text-green-700">{quality.fmt(quality.accepted)}</p>
-          <p className="text-[11px] text-gray-400">fill rate {pct(quality.fillRate)}</p>
-        </div>
-        <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50">
-          <p className="text-[11px] uppercase tracking-wide text-gray-500">Rejected</p>
-          <p className={`text-lg font-semibold ${quality.rejected ? 'text-red-600' : 'text-gray-900'}`}>{quality.fmt(quality.rejected)}</p>
-          <p className="text-[11px] text-gray-400">rejection rate {pct(quality.rejRate)}</p>
-        </div>
+        <Card className="px-3 py-2.5">
+          <p className="text-[11px] uppercase tracking-wide text-ink-faint font-bold">Demand</p>
+          <p className="font-display text-xl font-bold text-ink mt-0.5 mb-0.5">{quality.fmt(quality.demand)}</p>
+          <p className="text-[11px] text-ink-faint">ordered</p>
+        </Card>
+        <Card className="px-3 py-2.5">
+          <p className="text-[11px] uppercase tracking-wide text-ink-faint font-bold">Dispatched</p>
+          <p className="font-display text-xl font-bold text-ink mt-0.5 mb-0.5">{quality.fmt(quality.dispatched)}</p>
+          <p className="text-[11px] text-ink-faint">{pct(quality.demand ? quality.dispatched / quality.demand : null)} of demand</p>
+        </Card>
+        <Card className="px-3 py-2.5">
+          <p className="text-[11px] uppercase tracking-wide text-ink-faint font-bold">GRN Recd</p>
+          <p className="font-display text-xl font-bold text-ink mt-0.5 mb-0.5">{quality.fmt(quality.delivered)}</p>
+          <p className="text-[11px] text-ink-faint">{pct(quality.demand ? quality.delivered / quality.demand : null)} of demand</p>
+        </Card>
+        <Card className="px-3 py-2.5">
+          <p className="text-[11px] uppercase tracking-wide text-ink-faint font-bold">Accepted</p>
+          <p className="font-display text-xl font-bold text-good mt-0.5 mb-0.5">{quality.fmt(quality.accepted)}</p>
+          <p className="text-[11px] text-ink-faint">fill rate {pct(quality.fillRate)}</p>
+        </Card>
+        <Card className="px-3 py-2.5">
+          <p className="text-[11px] uppercase tracking-wide text-ink-faint font-bold">Rejected</p>
+          <p className={`font-display text-xl font-bold mt-0.5 mb-0.5 ${quality.rejected ? 'text-bad' : 'text-ink'}`}>{quality.fmt(quality.rejected)}</p>
+          <p className="text-[11px] text-ink-faint">rejection rate {pct(quality.rejRate)}</p>
+        </Card>
         {moneyAccess && (
-          <div className="border border-gray-100 rounded px-3 py-2 bg-gray-50" title="Money left on table: ordered but never dispatched, plus dispatched but never acknowledged by a GRN. Final for closed POs; provisional (recon gap only) for open POs with a GRN already in.">
-            <p className="text-[11px] uppercase tracking-wide text-gray-500">MLOT</p>
-            <p className={`text-lg font-semibold ${quality.mlotTotal ? 'text-red-600' : 'text-gray-900'}`}>{inr(quality.mlotTotal)}</p>
-            <p className="text-[11px] text-gray-400">{quality.mlotCount ? (quality.mlotProvisional ? 'incl. provisional' : 'across ' + quality.mlotCount + ' PO' + (quality.mlotCount === 1 ? '' : 's')) : 'no data yet'}</p>
-          </div>
+          <Card className="px-3 py-2.5" title="Money left on table: ordered but never dispatched, plus dispatched but never acknowledged by a GRN. Final for closed POs; provisional (recon gap only) for open POs with a GRN already in.">
+            <p className="text-[11px] uppercase tracking-wide text-ink-faint font-bold">MLOT</p>
+            <p className={`font-display text-xl font-bold mt-0.5 mb-0.5 ${quality.mlotTotal ? 'text-bad' : 'text-ink'}`}>{inr(quality.mlotTotal)}</p>
+            <p className="text-[11px] text-ink-faint">{quality.mlotCount ? (quality.mlotProvisional ? 'incl. provisional' : 'across ' + quality.mlotCount + ' PO' + (quality.mlotCount === 1 ? '' : 's')) : 'no data yet'}</p>
+          </Card>
         )}
       </div>
-      <p className="text-[11px] text-gray-400 mb-3">
-        Demand = ordered (PO) · Dispatched = shipped · GRN recd/Accepted/Rejected = from the GRN. <b>Fill rate</b> = accepted ÷ demand <i>of POs we've received a GRN for</i> (awaiting-GRN and not-shipped POs are excluded — their fill isn't known yet); <b>rejection rate</b> = rejected ÷ GRN recd.
+      <p className="text-[11px] text-ink-faint mb-3 leading-relaxed">
+        Demand = ordered (PO) · Dispatched = shipped · GRN recd/Accepted/Rejected = from the GRN. <b className="text-ink-soft">Fill rate</b> = accepted ÷ demand <i>of POs we've received a GRN for</i> (awaiting-GRN and not-shipped POs are excluded — their fill isn't known yet); <b className="text-ink-soft">rejection rate</b> = rejected ÷ GRN recd.
         {basis === 'kg' && ' Kg uses each SKU\'s pack weight; SKUs with no weight on file are excluded from the Kg figure.'}
         {basis === 'value' && ' ₹ values each unit at its PO price (GST-inclusive, same convention as Dispatched/Received/Variance/MLOT); SKUs with no price on file are excluded from the ₹ figure.'}
       </p>
 
 
-      {listErr && <p className="text-sm text-red-600 mb-2">{listErr}</p>}
+      {listErr && <p className="text-sm text-bad mb-2">{listErr}</p>}
 
-      <div className="overflow-x-auto border border-gray-100 rounded">
-        <table className="w-full">
-          <thead className="bg-gray-50"><tr>
+      <div className="overflow-x-auto">
+        <table className="w-full border-separate border-spacing-y-2">
+          <thead><tr>
             <th className={th}></th>
-            <th className={`${th} cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('poNumber')}>PO{sortArrow('poNumber')}</th>
-            <th className={`${th} cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('clientName')}>Client{sortArrow('clientName')}</th>
+            <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('poNumber')}>PO{sortArrow('poNumber')}</th>
+            <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('clientName')}>Client{sortArrow('clientName')}</th>
             <th className={thNum} onClick={() => sortBy('poReceivedAt')} title="When this PO was entered into MFlow.">PO Received{sortArrow('poReceivedAt')}</th>
             <th className={thNum} onClick={() => sortBy('dispatchTargetDate')} title="When this PO is due to ship.">Dispatch Target{sortArrow('dispatchTargetDate')}</th>
-            <th className={`${th} cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('grnStatus')}>GRN{sortArrow('grnStatus')}</th>
+            <th className={`${th} cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('grnStatus')}>GRN{sortArrow('grnStatus')}</th>
             <th className={`${th} text-right`} title="What the client ordered on this PO">Ordered</th>
             <th className={thNum} onClick={() => sortBy('dispatchedValue')}>Dispatched{sortArrow('dispatchedValue')}</th>
             <th className={thNum} onClick={() => sortBy('receivedValue')}>Received{sortArrow('receivedValue')}</th>
@@ -551,7 +550,7 @@ export default function SalesOrderDispatcherPage() {
             <th className={thNum} onClick={() => sortBy('rejected')}>Rejected{sortArrow('rejected')}</th>
             {moneyAccess && <th className={thNum} onClick={() => sortBy('mlotTotal')} title="Money left on table — final for closed POs, provisional (recon gap only) for open POs with a GRN already in.">MLOT{sortArrow('mlotTotal')}</th>}
             <th className={thNum} onClick={() => sortBy('fillRate')} title="Accepted ÷ demand, once a GRN is in.">Fill %{sortArrow('fillRate')}</th>
-            <th className={`${th} text-right cursor-pointer select-none hover:text-gray-800`} onClick={() => sortBy('dispatchedAt')}>Dispatched On{sortArrow('dispatchedAt')}</th>
+            <th className={`${th} text-right cursor-pointer select-none hover:text-ink`} onClick={() => sortBy('dispatchedAt')}>Dispatched On{sortArrow('dispatchedAt')}</th>
             <th className={th}></th>
           </tr></thead>
           <tbody>
@@ -567,19 +566,20 @@ export default function SalesOrderDispatcherPage() {
               const dispatchedVal = tripOf(r.dispatched, basis)
               const receivedVal = r.receivedValue == null ? null : (basis === 'value' ? r.receivedValue : tripOf(r.accepted, basis))
               const varianceVal = dispatchedVal - (receivedVal ?? 0)
+              const fillFrac = fillRateOf(r)
               return (
               <Fragment key={`${r.poNumber}|${r.clientGstin}`}>
-                <tr className="border-t border-gray-100">
+                <tr>
                   <td className={td}>
                     {canExpand
-                      ? <button type="button" className="text-gray-500 hover:text-gray-800 w-4" onClick={() => toggleDetail(r)}>{isOpen ? '▾' : '▸'}</button>
-                      : <span className="text-gray-200 w-4 inline-block">·</span>}
+                      ? <button type="button" className="text-ink-faint hover:text-ink w-4" onClick={() => toggleDetail(r)}>{isOpen ? '▾' : '▸'}</button>
+                      : <span className="text-line w-4 inline-block">·</span>}
                   </td>
-                  <td className={`${td} font-medium`}>
+                  <td className={`${td} font-display font-bold whitespace-nowrap`}>
                     {r.poNumber}
                     {r.grnReceiptId && r.dispatchedValue === 0 && r.accepted.units > 0 && (
                       <button type="button" disabled={recording === `${r.poNumber}|${r.clientGstin}`}
-                        className="block mt-0.5 text-[11px] text-blue-600 hover:underline disabled:text-gray-400"
+                        className="block mt-0.5 text-[11px] font-sans font-semibold text-accent hover:underline disabled:text-ink-faint"
                         title="A GRN is in but no dispatch was recorded — record it from the PO's order lines, book the receivable, and close the PO."
                         onClick={() => recordDispatch(r)}>
                         {recording === `${r.poNumber}|${r.clientGstin}` ? 'recording…' : '⤵ record dispatch from GRN'}
@@ -587,58 +587,63 @@ export default function SalesOrderDispatcherPage() {
                     )}
                     {canDelete && (
                       <button type="button" disabled={deleting === r.draftId}
-                        className="block mt-0.5 text-[11px] text-red-600 hover:underline disabled:text-gray-400"
+                        className="block mt-0.5 text-[11px] font-sans font-semibold text-bad hover:underline disabled:text-ink-faint"
                         title="Delete this Sales Order and every job/task it created."
                         onClick={() => deletePo(r)}>
                         {deleting === r.draftId ? 'deleting…' : '✕ delete PO + jobs'}
                       </button>
                     )}
                   </td>
-                  <td className={td} title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>{r.clientShortName ?? r.clientName ?? r.clientGstin}</td>
-                  <td className={`${td} text-right text-gray-500`}>{fmtDate(r.poReceivedAt)}</td>
-                  <td className={`${td} text-right text-gray-500`}>{fmtDate(r.dispatchTargetDate)}</td>
-                  <td className={td}>
-                    <span className={`px-2 py-0.5 rounded text-xs ${grnBadge[r.grnStatus].cls}`}>{grnBadge[r.grnStatus].label}</span>
-                    {r.grnCount > 1 && <span className="text-[11px] text-gray-400 ml-1">×{r.grnCount}</span>}
+                  <td className={`${td} whitespace-nowrap`} title={r.clientShortName ? (r.clientName ?? undefined) : undefined}>
+                    <span className="inline-flex items-center gap-2">
+                      <Avatar name={r.clientShortName ?? r.clientName ?? r.clientGstin} />
+                      <span className="text-ink-soft">{r.clientShortName ?? r.clientName ?? r.clientGstin}</span>
+                    </span>
                   </td>
-                  <td className={`${td} text-right text-gray-500`}>{fmt(orderedVal)}</td>
+                  <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.poReceivedAt)}</td>
+                  <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.dispatchTargetDate)}</td>
+                  <td className={td}>
+                    <Badge tone={grnBadge[r.grnStatus].tone}>{grnBadge[r.grnStatus].label}</Badge>
+                    {r.grnCount > 1 && <span className="text-[11px] text-ink-faint ml-1">×{r.grnCount}</span>}
+                  </td>
+                  <td className={`${td} text-right text-ink-faint`}>{fmt(orderedVal)}</td>
                   <td className={`${td} text-right`}>{fmt(dispatchedVal)}</td>
                   <td className={`${td} text-right`}>{receivedVal == null ? '—' : fmt(receivedVal)}</td>
-                  <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-amber-600' : 'text-red-600') : 'text-gray-400'}`}>{fmt(varianceVal)}</td>
-                  <td className={`${td} text-right ${r.rejected.units ? 'text-red-600' : 'text-gray-400'}`}>{fmt(tripOf(r.rejected, basis))}</td>
+                  <td className={`${td} text-right ${r.variance ? (r.grnStatus === 'awaiting_grn' || r.grnStatus === 'awaiting_dispatch' ? 'text-warn' : 'text-bad') : 'text-ink-faint'}`}>{fmt(varianceVal)}</td>
+                  <td className={`${td} text-right ${r.rejected.units ? 'text-bad' : 'text-ink-faint'}`}>{fmt(tripOf(r.rejected, basis))}</td>
                   {moneyAccess && (
-                    <td className={`${td} text-right ${r.mlotTotal ? 'text-red-600' : 'text-gray-400'}`}>
-                      {inr(r.mlotTotal)}{r.mlotProvisional && r.mlotTotal != null && <span className="text-[10px] text-amber-600 ml-0.5" title="Provisional — this PO is still open, so the dispatch gap could still close.">*</span>}
+                    <td className={`${td} text-right ${r.mlotTotal ? 'text-bad' : 'text-ink-faint'}`}>
+                      {inr(r.mlotTotal)}{r.mlotProvisional && r.mlotTotal != null && <span className="text-[10px] text-warn ml-0.5" title="Provisional — this PO is still open, so the dispatch gap could still close.">*</span>}
                     </td>
                   )}
-                  <td className={`${td} text-right text-gray-500`}>{pct(fillRateOf(r))}</td>
-                  <td className={`${td} text-right text-gray-500`}>{fmtDate(r.dispatchedAt)}</td>
+                  <td className={`${td} text-right`}><FillRing pct={fillFrac == null ? null : fillFrac * 100} label={pct(fillFrac)} /></td>
+                  <td className={`${td} text-right text-ink-faint`}>{fmtDate(r.dispatchedAt)}</td>
                   <td className={`${td} text-right`}>
                     {r.poStatus === 'open' && (
                       <Link to={`/sales-order-dispatcher/dispatch?po=${encodeURIComponent(r.poNumber)}&gstin=${encodeURIComponent(r.clientGstin)}`}
-                        className="inline-block px-2.5 py-1 rounded bg-gray-800 text-white text-xs font-medium hover:bg-gray-700">
+                        className={buttonClasses('primary')}>
                         Dispatch
                       </Link>
                     )}
                   </td>
                 </tr>
                 {isOpen && r.grnReceiptId && (
-                  <tr className="border-t border-gray-50 bg-gray-50/60">
+                  <tr>
                     <td></td>
-                    <td colSpan={moneyAccess ? 15 : 14} className="px-3 py-2">
+                    <td colSpan={moneyAccess ? 15 : 14} className="px-3 py-1">
                       {details[r.grnReceiptId] === 'loading' || !details[r.grnReceiptId]
-                        ? <span className="text-sm text-gray-400">Loading…</span>
+                        ? <span className="text-sm text-ink-faint">Loading…</span>
                         : (details[r.grnReceiptId] as Detail).grns.length === 0
-                          ? <span className="text-sm text-gray-400">No parsed documents on this receipt.</span>
+                          ? <span className="text-sm text-ink-faint">No parsed documents on this receipt.</span>
                           : <div className="space-y-3">
                               {(details[r.grnReceiptId] as Detail).grns.map((g, gi) => {
                                 const moveKey = `${r.grnReceiptId}|${g.fileHash}`
                                 const move = moveOpen[moveKey]
                                 return (
-                                <div key={gi} className="border border-gray-200 rounded bg-white p-2">
+                                <Card key={gi} className="p-2.5">
                                   <div className="flex items-center justify-between flex-wrap gap-1 mb-1">
-                                    <span className="text-xs text-gray-500">
-                                      <span className={`px-1.5 py-0.5 rounded text-[11px] mr-1 ${g.source === 'inbound_email' ? 'bg-blue-100 text-blue-700' : 'bg-gray-200 text-gray-600'}`}>
+                                    <span className="text-xs text-ink-faint">
+                                      <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-semibold mr-1 ${g.source === 'inbound_email' ? 'bg-accent-soft text-accent-ink' : 'bg-line-soft text-ink-faint'}`}>
                                         {g.source === 'inbound_email' ? 'email' : 'upload'}
                                       </span>
                                       {fmtDateTime(g.uploadedAt)}
@@ -648,51 +653,51 @@ export default function SalesOrderDispatcherPage() {
                                     </span>
                                     <span className="flex items-center gap-2">
                                       {g.fileUrl
-                                        ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs text-blue-600 hover:underline">View source PDF ↗</a>
-                                        : <span className="text-xs text-gray-400">no file</span>}
+                                        ? <a href={g.fileUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold text-accent hover:underline">View source PDF ↗</a>
+                                        : <span className="text-xs text-ink-faint">no file</span>}
                                       {r.grnReceiptId && !move && (
-                                        <button type="button" className="text-xs text-blue-600 hover:underline"
+                                        <button type="button" className="text-xs font-semibold text-accent hover:underline"
                                           title="Filed against the wrong PO? Move this document (with its parsed lines) to the correct one."
                                           onClick={() => setMoveOpen(m => ({ ...m, [moveKey]: { poNumber: '', clientGstin: r.clientGstin } }))}>
                                           Move to different PO
                                         </button>
                                       )}
                                       {r.grnReceiptId && <button type="button" onClick={() => removeDoc(r.grnReceiptId!, g.fileHash)}
-                                        className="text-xs text-red-600 hover:underline">Remove</button>}
+                                        className="text-xs font-semibold text-bad hover:underline">Remove</button>}
                                     </span>
                                   </div>
                                   {move && (
-                                    <div className="flex items-center gap-1 mb-2 bg-blue-50 border border-blue-100 rounded px-2 py-1.5">
-                                      <input className="border rounded px-1 py-0.5 text-sm w-32" placeholder="Correct PO number" value={move.poNumber}
+                                    <div className="flex items-center gap-1 mb-2 bg-accent-soft border border-line rounded-lg px-2 py-1.5">
+                                      <input className="border border-line rounded px-1 py-0.5 text-sm w-32 bg-surface" placeholder="Correct PO number" value={move.poNumber}
                                         onChange={e => setMoveOpen(m => ({ ...m, [moveKey]: { ...m[moveKey], poNumber: e.target.value } }))} />
-                                      <input className="border rounded px-1 py-0.5 text-sm w-32" placeholder="Client GSTIN" value={move.clientGstin}
+                                      <input className="border border-line rounded px-1 py-0.5 text-sm w-32 bg-surface" placeholder="Client GSTIN" value={move.clientGstin}
                                         onChange={e => setMoveOpen(m => ({ ...m, [moveKey]: { ...m[moveKey], clientGstin: e.target.value } }))} />
                                       <button type="button" disabled={moving === moveKey || !move.poNumber.trim() || !move.clientGstin.trim()}
-                                        className="text-xs px-2 py-1 rounded bg-blue-600 text-white disabled:opacity-50"
+                                        className={buttonClasses('primary', 'disabled:opacity-50')}
                                         onClick={() => moveDoc(r.grnReceiptId!, g.fileHash, move.poNumber, move.clientGstin)}>
                                         {moving === moveKey ? 'Moving…' : 'Move'}
                                       </button>
-                                      <button type="button" disabled={moving === moveKey} className="text-xs text-gray-500 hover:text-gray-700"
+                                      <button type="button" disabled={moving === moveKey} className="text-xs text-ink-faint hover:text-ink-soft"
                                         onClick={() => setMoveOpen(m => { const { [moveKey]: _drop, ...rest } = m; return rest })}>
                                         Cancel
                                       </button>
                                     </div>
                                   )}
                                   {g.parsedLines.length === 0
-                                    ? <p className="text-xs text-gray-400">No lines parsed.</p>
+                                    ? <p className="text-xs text-ink-faint">No lines parsed.</p>
                                     : <table className="w-full">
                                         <thead><tr>
-                                          <th className="text-left text-[11px] font-medium text-gray-400 px-2 py-1">SKU</th>
-                                          <th className="text-left text-[11px] font-medium text-gray-400 px-2 py-1">Batch</th>
-                                          <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Received</th>
-                                          <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Damaged</th>
-                                          <th className="text-right text-[11px] font-medium text-gray-400 px-2 py-1">Rejected</th>
+                                          <th className="text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">SKU</th>
+                                          <th className="text-left text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">Batch</th>
+                                          <th className="text-right text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">Received</th>
+                                          <th className="text-right text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">Damaged</th>
+                                          <th className="text-right text-[11px] font-bold uppercase tracking-wide text-ink-faint px-2 py-1">Rejected</th>
                                         </tr></thead>
                                         <tbody>
                                           {g.parsedLines.map((l, li) => (
-                                            <tr key={li} className="border-t border-gray-100">
+                                            <tr key={li} className="border-t border-line-soft">
                                               <td className="px-2 py-1 text-sm">{l.clientSku}</td>
-                                              <td className="px-2 py-1 text-sm text-gray-500">{l.batchCode ?? '—'}</td>
+                                              <td className="px-2 py-1 text-sm text-ink-faint">{l.batchCode ?? '—'}</td>
                                               <td className="px-2 py-1 text-sm text-right">{l.receivedQty}</td>
                                               <td className="px-2 py-1 text-sm text-right">{l.damagedQty ?? '—'}</td>
                                               <td className="px-2 py-1 text-sm text-right">{l.rejectedQty ?? '—'}</td>
@@ -700,7 +705,7 @@ export default function SalesOrderDispatcherPage() {
                                           ))}
                                         </tbody>
                                       </table>}
-                                </div>
+                                </Card>
                                 )
                               })}
                             </div>}
@@ -710,8 +715,8 @@ export default function SalesOrderDispatcherPage() {
               </Fragment>
               )
             })}
-            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-gray-400">No POs match the current filters.</td></tr>}
-            {!loaded && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-gray-400">Loading…</td></tr>}
+            {loaded && visible.length === 0 && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-ink-faint">No POs match the current filters.</td></tr>}
+            {!loaded && <tr><td colSpan={moneyAccess ? 15 : 14} className="px-3 py-3 text-sm text-ink-faint">Loading…</td></tr>}
           </tbody>
         </table>
       </div>
@@ -719,10 +724,10 @@ export default function SalesOrderDispatcherPage() {
       {totalPages > 1 && (
         <div className="flex items-center justify-center gap-3 mt-3 text-sm">
           <button disabled={pageClamped <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}
-            className="px-2 py-1 rounded border border-gray-200 disabled:opacity-40">Prev</button>
-          <span className="text-gray-500">Page {pageClamped} / {totalPages} · {filtered.length} POs</span>
+            className={buttonClasses('ghost')}>Prev</button>
+          <span className="text-ink-soft">Page {pageClamped} / {totalPages} · {filtered.length} POs</span>
           <button disabled={pageClamped >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-            className="px-2 py-1 rounded border border-gray-200 disabled:opacity-40">Next</button>
+            className={buttonClasses('ghost')}>Next</button>
         </div>
       )}
     </div>
