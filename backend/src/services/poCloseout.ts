@@ -27,7 +27,10 @@ export function memberPosFromDraft(draft: any): MemberPo[] {
   const rows = sourcePos?.length
     ? sourcePos.map(sp => ({ poNumber: sp.poNumber as string, clientGstin: (sp.clientGstin as string) ?? gstin, lines: sp.lines as any[] }))
     : [{ poNumber: draft.get('poNumber') as string, clientGstin: gstin, lines: (draft.get('lines') as any[]) ?? [] }]
-  return rows.map(r => {
+  // A manual-create draft starts as an empty member with no poNumber yet (filled in later via the
+  // review-queue editor). Drop it here — it isn't a real PO, and every caller (closeouts, dispatch
+  // history, GRN matching) treats poNumber as a non-empty match key.
+  return rows.filter(r => r.poNumber && String(r.poNumber).trim()).map(r => {
     let orderedUnits = 0, orderedValue = 0
     for (const l of r.lines ?? []) {
       const qty = Number(l.qty) || 0, price = Number(l.unitPrice) || 0, gst = Number(l.gstRate) || 0
