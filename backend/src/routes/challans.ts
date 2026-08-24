@@ -126,12 +126,19 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   const orgGstin = org?.company?.gstin ?? null
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
   const allPos = [...new Set(history.map(h => h.poNumber))]
-  // Scoped to the POs actually in view (the windowed history), not an unbounded org-wide fetch — this
-  // receipt collection carries every ingested GRN's full parsed lines, so a full scan on every load
-  // does real work the date-window filter otherwise never gets credit for.
-  const receipts = allPos.length
-    ? await GrnReceipt.find({ orgId, poNumber: { $in: allPos } }).select('poNumber clientGstin status grns').lean()
-    : []
+  // Every fetch below is scoped to the POs actually in view (the windowed history), not an unbounded
+  // org-wide fetch — and the four independent ones fire together instead of one-at-a-time (each extra
+  // sequential round trip to Atlas is real added latency; the window filter shrinks allPos but that
+  // saving was previously being spent again on a serial query chain).
+  const [receipts, drafts, skus, jobPoRows] = allPos.length
+    ? await Promise.all([
+        GrnReceipt.find({ orgId, poNumber: { $in: allPos } }).select('poNumber clientGstin status grns').lean(),
+        PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
+          .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.packSizeGrams').lean(),
+        ClientSkuMapping.find({ orgId }).select('clientGstin clientSku packSizeGrams').lean(),
+        ProductionJob.find({ orgId, poNumber: { $in: allPos } }).select('_id poNumber').lean(),
+      ])
+    : [[], [], [], []]
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
   // Lookups for the quality funnel in three bases (Units / Kg / ₹):
   //  • priceMap  (po|||sku → ₹/unit) + gstRateMap (po|||sku → %): PRIMARY from the PO ORDER — it prices
@@ -150,8 +157,6 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   const demandByPo = new Map<string, { units: number; kg: number; value: number }>()
   const dispatchByPo = new Map<string, { units: number; kg: number }>()   // shipped units/kg per PO (value tile = h.dispatchedValue)
   if (allPos.length) {
-    const drafts = await PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
-      .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.packSizeGrams').lean()
     // Ordered qty per (PO, gstin, SKU) — kept so demand KG can be computed AFTER gramMap is fully built
     // (a line's own packSizeGrams is usually blank; the real weight comes from the SKU master below).
     const demandLines: { k: string; gstin: string; sku: string; qty: number }[] = []
@@ -173,7 +178,6 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       }
     }
     // SKU master fills a net weight for any SKU not present on an order line (e.g. a GRN SKU never ordered).
-    const skus = await ClientSkuMapping.find({ orgId }).select('clientGstin clientSku packSizeGrams').lean()
     for (const s of skus as any[]) {
       const grams = Number(s.packSizeGrams) || 0
       if (grams > 0 && !gramMap.has(gramKey(s.clientGstin, s.clientSku))) gramMap.set(gramKey(s.clientGstin, s.clientSku), grams)
@@ -188,9 +192,9 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     // credits its own PO; otherwise a line follows its job's single-PO poNumber (jobPo) — recovering legacy
     // multi-PO / untagged challans, matching services/dispatchAttribution.ts.
     const dispatchLines: { k: string; gstin: string; sku: string; units: number }[] = []
-    const jobPoRows = await ProductionJob.find({ orgId, poNumber: { $in: allPos } }).select('_id poNumber').lean()
     const jobPo = new Map(jobPoRows.map((j: any) => [String(j._id), j.poNumber as string]))
     const allPosSet = new Set(allPos)
+    // Depends on jobPoRows (its ids feed the $or), so this one can't join the batch above.
     const priced = await Challan.find({
       orgId, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] },
       $or: [{ poNumbers: { $in: allPos } }, { 'lines.jobId': { $in: jobPoRows.map((j: any) => j._id) } }],

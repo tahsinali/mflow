@@ -48,15 +48,17 @@ const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
 
 // [from, to] in ms for a window preset; null bound = open-ended. Custom is handled by the caller.
-// Narrow, close-ended presets on purpose — the wider ones (month/FY/all) used to look free (client-side
-// filtering) but actually made the backend do full-org work every time regardless of what was picked;
-// "Today" as the default keeps the common case fast. Any unrecognised/legacy stored value (an older
-// preset key from localStorage) falls through to "Today" rather than silently going unbounded.
+// Narrow, CLOSED (both ends bounded) presets on purpose — `to` must never be left null/open-ended here.
+// An open upper bound doesn't just widen the display: GRN Reconciliation's "what's due" fallback (server
+// side, includeUndispatchedInWindow) counts an undispatched PO as in-window whenever its target date is
+// after `from` with no upper cap — so "Today" with to:null silently swept in every future-dated open PO
+// too, which is most of them, and defeated the whole point of a narrow window. Bounding `to` at "now" is
+// what actually lets the server skip work for POs outside the window instead of just hiding them client-side.
 function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
   if (w === 'custom') return { from: null, to: null }
-  if (w === 'd7') return { from: now - 7 * 864e5, to: null }
+  if (w === 'd7') return { from: now - 7 * 864e5, to: now }
   const d = new Date(now)
-  return { from: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), to: null }
+  return { from: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), to: now }
 }
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 // Translate a commit/move error code into operator-facing text. Anything unrecognised falls back to the raw code.
