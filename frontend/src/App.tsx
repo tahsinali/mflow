@@ -51,9 +51,6 @@ import CashFlowPage from './accounts/CashFlowPage'
 import BankStatementsPage from './accounts/BankStatementsPage'
 import HeldJobsPage from './jobs/HeldJobsPage'
 import MakeupJobsPage from './jobs/MakeupJobsPage'
-import CreateChallanPage from './challans/CreateChallanPage'
-import DispatchReviewPage from './challans/DispatchReviewPage'
-import ChallanDetailPage from './challans/ChallanDetailPage'
 import DiscrepanciesPage from './challans/DiscrepanciesPage'
 import DispatchHistoryPage from './challans/DispatchHistoryPage'
 import SalesOrderDispatcherPage from './challans/SalesOrderDispatcherPage'
@@ -189,17 +186,14 @@ export default function App() {
             <Route path="/materials/invoices/review/:id" element={<PackingInvoiceReviewPage />} />
             <Route path="/inventory/valuation" element={<InventoryValuationPage />} />
             <Route path="/company" element={<CompanyProfilePage />} />
-            <Route path="/dispatch/new" element={<CreateChallanPage />} />
             <Route path="/dispatch/discrepancies" element={<DiscrepanciesPage />} />
             <Route path="/dispatch-history" element={<DispatchHistoryPage />} />
-            <Route path="/dispatch/review" element={<DispatchReviewPage />} />
             <Route path="/sales-order-dispatcher" element={<SalesOrderDispatcherPage />} />
             <Route path="/sales-order-dispatcher/dispatch" element={<PoDispatchDetailPage />} />
             <Route path="/po-ledger" element={<Navigate to="/sales-order-dispatcher" replace />} />
             <Route path="/dispatch/grn" element={<Navigate to="/sales-order-dispatcher" replace />} />
             <Route path="/upload-grn" element={<GrnUploadFormPage />} />
             <Route path="/dispatch/grn-upload" element={<Navigate to="/upload-grn" replace />} />
-            <Route path="/dispatch/:id" element={<ChallanDetailPage />} />
             <Route path="/trace" element={<TracePage />} />
             <Route path="/trace/:code" element={<TracePage />} />
             <Route path="/daily-review" element={<DailyReviewPage />} />
