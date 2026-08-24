@@ -85,6 +85,10 @@ export default function SalesOrderDispatcherPage() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
   const [win, setWin] = useStickyState('grn.win', 'today') as [Win, (v: Win) => void]            // time window (dispatch date)
+  // A tab's sessionStorage can still hold a preset key retired when the period picker was simplified
+  // (This month/30d/90d/This FY/All → Today/Last 7 days/Custom) — coerce it to the new default so a pill
+  // is always shown selected instead of silently falling back to "Today" behavior with none highlighted.
+  useEffect(() => { if (win !== 'today' && win !== 'd7' && win !== 'custom') setWin('today') }, [win])
   const [customFrom, setCustomFrom] = useStickyState('grn.from')
   const [customTo, setCustomTo] = useStickyState('grn.to')
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
