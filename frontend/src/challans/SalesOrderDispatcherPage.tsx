@@ -45,7 +45,7 @@ type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance'
   | 'poNumber' | 'clientName' | 'grnStatus' | 'rejected' | 'dispatchTargetDate'
 const GRN_STATUS_ORDER: Record<GrnStatus, number> = { awaiting_dispatch: 0, awaiting_grn: 1, discrepancy: 2, reconciled: 3 }
 type Basis = 'units' | 'kg' | 'value'
-type Win = 'today' | 'd7' | 'custom'
+type Win = 'today' | 'd7' | 'next7' | 'custom'
 const PAGE_SIZE = 50
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const units = (n: number) => n.toLocaleString('en-IN')
@@ -64,9 +64,16 @@ const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN'
 // what actually lets the server skip work for POs outside the window instead of just hiding them client-side.
 function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
   if (w === 'custom') return { from: null, to: null }
-  if (w === 'd7') return { from: now - 7 * 864e5, to: now }
   const d = new Date(now)
-  return { from: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), to: now }
+  const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  // Last/Next 7 days both include today — 7 calendar days total, so the other 6 days run
+  // backward/forward from today's own date, not from "today" as a 7th day tacked on.
+  if (w === 'd7') return { from: new Date(d.getFullYear(), d.getMonth(), d.getDate() - 6).getTime(), to: now }
+  if (w === 'next7') {
+    const endDay = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6)
+    return { from: todayStart, to: new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate(), 23, 59, 59, 999).getTime() }
+  }
+  return { from: todayStart, to: now }
 }
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 // Translate a commit/move error code into operator-facing text. Anything unrecognised falls back to the raw code.
@@ -99,9 +106,9 @@ export default function SalesOrderDispatcherPage() {
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
   const [win, setWin] = useStickyState('grn.win', 'today') as [Win, (v: Win) => void]            // time window (dispatch date)
   // A tab's sessionStorage can still hold a preset key retired when the period picker was simplified
-  // (This month/30d/90d/This FY/All → Today/Last 7 days/Custom) — coerce it to the new default so a pill
-  // is always shown selected instead of silently falling back to "Today" behavior with none highlighted.
-  useEffect(() => { if (win !== 'today' && win !== 'd7' && win !== 'custom') setWin('today') }, [win])
+  // (This month/30d/90d/This FY/All → Today/Last 7 days/Next 7 days/Custom) — coerce it to the new default
+  // so a pill is always shown selected instead of silently falling back to "Today" behavior with none highlighted.
+  useEffect(() => { if (win !== 'today' && win !== 'd7' && win !== 'next7' && win !== 'custom') setWin('today') }, [win])
   const [customFrom, setCustomFrom] = useStickyState('grn.from')
   const [customTo, setCustomTo] = useStickyState('grn.to')
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
@@ -365,7 +372,7 @@ export default function SalesOrderDispatcherPage() {
     { key: 'reconciled', label: 'Reconciled', n: chipCounts.reconciled },
   ]
   const winChips: { key: Win; label: string }[] = [
-    { key: 'today', label: 'Today' }, { key: 'd7', label: 'Last 7 days' }, { key: 'custom', label: 'Custom' },
+    { key: 'today', label: 'Today' }, { key: 'd7', label: 'Last 7 days' }, { key: 'next7', label: 'Next 7 days' }, { key: 'custom', label: 'Custom' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const th = 'text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5'
