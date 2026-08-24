@@ -242,6 +242,39 @@ test('buildDemandFacts: GRN fill rate = accepted ÷ ordered, summed across the r
   expect(after.grnFillRate).toBe(85)   // 85/100
 })
 
+test('buildDemandFacts: a duplicate/orphan draft sharing a real PO number does not inherit its GRN credit', async () => {
+  await connectDB(); await wipe()
+  // The real run: PO-DUP actually produced + dispatched + completed.
+  const realJob = await job({ status: 'completed', packSizeGrams: 1000, targetUnits: 100 })
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-DUP', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'completed',
+    dispatchTargetDate: new Date('2026-07-10'),
+    lines: [{ clientSku: 'SKU1', qty: 100, packSizeGrams: 1000, productLabel: 'Ragi', jobId: realJob._id }],
+    createdJobIds: [realJob._id],
+  })
+  await dispatched(realJob._id, 100)
+  await GrnReceipt.create({
+    orgId: ORG, poNumber: 'PO-DUP', clientGstin: 'G1', clientName: 'Acme', status: 'reconciled',
+    grns: [{ uploadedAt: NOW, uploadedBy: 'seed', fileHash: 'h2',
+      parsedLines: [{ clientSku: 'SKU1', receivedQty: 100, damagedQty: 0, rejectedQty: 0 }] }],
+  })
+  // An orphan re-upload of the SAME PO number: never produced, no dispatch date, still sitting in review.
+  await PoDraft.create({
+    orgId: ORG, poNumber: 'PO-DUP', clientName: 'Acme', clientGstin: 'G1', createdBy: 'seed', status: 'review',
+    lines: [{ clientSku: 'SKU1', qty: 100, packSizeGrams: 1000, productLabel: 'Ragi' }],
+  })
+
+  const { facts } = await buildDemandFacts(ORG, NOW, { closedFrom: null, closedTo: null })
+  const real = facts.find(f => f.status === 'completed' && f.poNumbers.includes('PO-DUP'))!
+  const orphan = facts.find(f => f.status === 'review' && f.poNumbers.includes('PO-DUP'))!
+  expect(real.grnFillRate).toBe(100)
+  expect(real.deliveredUnits).toBe(100)
+  // The orphan never shipped anything and must NOT borrow the real run's GRN acknowledgement.
+  expect(orphan.deliveredUnits).toBe(0)
+  expect(orphan.grnFillRate).toBeNull()
+  expect(orphan.grnAcceptedUnits).toBe(0)
+})
+
 test('buildDemandFacts: closed orders honour the dispatch-target window; open orders always show', async () => {
   await connectDB(); await wipe()
   // Two closed orders — one targeted inside a recent window, one 100 days before NOW — plus a live open

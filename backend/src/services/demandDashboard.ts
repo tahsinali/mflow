@@ -221,6 +221,25 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
     }
     grnByPo.set(k, agg)
   }
+  // A PO number should belong to exactly one draft, but a stray duplicate upload can leave a second,
+  // never-produced draft claiming the same poNumber (e.g. a PO already folded into a combined run gets
+  // re-uploaded alone and the leftover is never discarded). GRN acknowledgement is a PO-level fact, not a
+  // draft-level one — without an owner pick, BOTH drafts would show the same GRN, including the orphan
+  // that shipped nothing (a "0 delivered, 100% accepted" contradiction). Ownership: closed (completed/
+  // expired) beats open; among opens, one with at least one job actually linked beats one with none.
+  const poOwner = new Map<string, string>()
+  const poOwnerRank = new Map<string, number>()
+  for (const po of pos) {
+    const gstin = po.get('clientGstin') as string | null
+    if (!gstin) continue
+    const status = po.get('status') as string
+    const hasJobs = ((po.get('lines') as any[]) ?? []).some((l: any) => l.jobId)
+    const rank = (status === 'completed' || status === 'expired') ? 2 : hasJobs ? 1 : 0
+    for (const p of poNumbersOf(po)) {
+      const k = `${p}|||${gstin}`
+      if (rank > (poOwnerRank.get(k) ?? -1)) { poOwnerRank.set(k, rank); poOwner.set(k, String(po._id)) }
+    }
+  }
 
   const facts: DemandFacts[] = []
   const drafts = new Map<string, any>()
@@ -296,9 +315,12 @@ export async function buildDemandFacts(orgId: string, now: Date = new Date(), sc
 
     const poNumbers = poNumbersOf(po)
     const clientGstin = (po.get('clientGstin') as string | null) ?? null
+    const thisId = String(po._id)
     let grnAcceptedUnits = 0, grnDamagedUnits = 0, grnRejectedUnits = 0
     if (clientGstin) for (const p of poNumbers) {
-      const agg = grnByPo.get(`${p}|||${clientGstin}`)
+      const k = `${p}|||${clientGstin}`
+      if (poOwner.get(k) !== thisId) continue   // a duplicate/orphan draft for this PO — not the owner, no credit
+      const agg = grnByPo.get(k)
       if (agg) { grnAcceptedUnits += agg.accepted; grnDamagedUnits += agg.damaged; grnRejectedUnits += agg.rejected }
     }
     const grnReceivedTotal = grnAcceptedUnits + grnDamagedUnits + grnRejectedUnits
