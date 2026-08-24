@@ -45,7 +45,7 @@ type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance'
   | 'poNumber' | 'clientName' | 'grnStatus' | 'rejected' | 'dispatchTargetDate'
 const GRN_STATUS_ORDER: Record<GrnStatus, number> = { awaiting_dispatch: 0, awaiting_grn: 1, discrepancy: 2, reconciled: 3 }
 type Basis = 'units' | 'kg' | 'value'
-type Win = 'month' | 'd30' | 'd90' | 'fy' | 'all' | 'custom'
+type Win = 'today' | 'd7' | 'custom'
 const PAGE_SIZE = 50
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const units = (n: number) => n.toLocaleString('en-IN')
@@ -56,15 +56,17 @@ const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
 
 // [from, to] in ms for a window preset; null bound = open-ended. Custom is handled by the caller.
+// Narrow, CLOSED (both ends bounded) presets on purpose — `to` must never be left null/open-ended here.
+// An open upper bound doesn't just widen the display: GRN Reconciliation's "what's due" fallback (server
+// side, includeUndispatchedInWindow) counts an undispatched PO as in-window whenever its target date is
+// after `from` with no upper cap — so "Today" with to:null silently swept in every future-dated open PO
+// too, which is most of them, and defeated the whole point of a narrow window. Bounding `to` at "now" is
+// what actually lets the server skip work for POs outside the window instead of just hiding them client-side.
 function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
+  if (w === 'custom') return { from: null, to: null }
+  if (w === 'd7') return { from: now - 7 * 864e5, to: now }
   const d = new Date(now)
-  if (w === 'all' || w === 'custom') return { from: null, to: null }
-  if (w === 'month') return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: null }
-  if (w === 'd30') return { from: now - 30 * 864e5, to: null }
-  if (w === 'd90') return { from: now - 90 * 864e5, to: null }
-  // India FY starts 1 Apr; before Apr the FY began the previous calendar year.
-  const fyStartYear = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1
-  return { from: new Date(fyStartYear, 3, 1).getTime(), to: null }
+  return { from: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), to: now }
 }
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 // Translate a commit/move error code into operator-facing text. Anything unrecognised falls back to the raw code.
@@ -87,12 +89,19 @@ export default function SalesOrderDispatcherPage() {
   const [listErr, setListErr] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null)   // draftId of the PO being deleted
   const [status, setStatus] = useStickyState('grn.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
-  const [clientFilter, setClientFilter] = useStickyState('grn.client')
+  // Defaults to FirstClub (the dominant client) per Tahsin's request — a fresh tab's first load lands
+  // narrowed instead of "All clients". usePruneStaleFilter below still clears it if that name ever stops
+  // matching (empty options list, or client renamed) rather than leaving a silently-empty board.
+  const [clientFilter, setClientFilter] = useStickyState('grn.client', 'Firstclub Technology PVT. LTD')
   const [q, setQ] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('variance')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
-  const [win, setWin] = useStickyState('grn.win', 'month') as [Win, (v: Win) => void]            // time window (dispatch date)
+  const [win, setWin] = useStickyState('grn.win', 'today') as [Win, (v: Win) => void]            // time window (dispatch date)
+  // A tab's sessionStorage can still hold a preset key retired when the period picker was simplified
+  // (This month/30d/90d/This FY/All → Today/Last 7 days/Custom) — coerce it to the new default so a pill
+  // is always shown selected instead of silently falling back to "Today" behavior with none highlighted.
+  useEffect(() => { if (win !== 'today' && win !== 'd7' && win !== 'custom') setWin('today') }, [win])
   const [customFrom, setCustomFrom] = useStickyState('grn.from')
   const [customTo, setCustomTo] = useStickyState('grn.to')
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
@@ -356,8 +365,7 @@ export default function SalesOrderDispatcherPage() {
     { key: 'reconciled', label: 'Reconciled', n: chipCounts.reconciled },
   ]
   const winChips: { key: Win; label: string }[] = [
-    { key: 'month', label: 'This month' }, { key: 'd30', label: '30d' }, { key: 'd90', label: '90d' },
-    { key: 'fy', label: 'This FY' }, { key: 'all', label: 'All' }, { key: 'custom', label: 'Custom' },
+    { key: 'today', label: 'Today' }, { key: 'd7', label: 'Last 7 days' }, { key: 'custom', label: 'Custom' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const th = 'text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5'

@@ -30,46 +30,6 @@ const MANAGER_ROLES = ['plant_manager', 'ops_manager']
 const canOperate = (res: any) => CHALLAN_ROLES.some(r => hasRole(res, r))
 const canManage = (res: any) => MANAGER_ROLES.some(r => hasRole(res, r))
 
-// Packed jobs not yet fully dispatched — candidates for a new challan. Single-client filter optional.
-router.get('/eligible', requireAuth, async (req, res) => {
-  const orgId = res.locals.orgId
-  const filter: Record<string, unknown> = { orgId, status: 'completed', dispatchState: { $ne: 'dispatched' } }
-  if (req.query.clientGstin) filter.clientGstin = String(req.query.clientGstin)
-  const [jobs, shortNames] = await Promise.all([
-    ProductionJob.find(filter)
-      .select('shortId clientName clientGstin clientSku product batchCode packSizeGrams packedUnits cartonCount packedTotalKg targetUnits unitSellPrice hsn gstRate coo dispatchState sourceAllocations deliveryDeadline poNumber')
-      .sort({ deliveryDeadline: 1 }).limit(500).lean(),
-    shortNameMap(orgId),
-  ])
-  const alreadyByJob = await dispatchedTotalByJob(orgId, jobs.map(j => String(j._id)))
-  const out: any[] = []
-  for (const j of jobs) {
-    const packed = Number(j.packedUnits) || 0
-    // Skip intermediate production jobs (milled flour for a blend, e.g. "Milling: sp_green_moong"):
-    // they have no pack size AND no customer linkage, so there are nothing sellable to dispatch. Without
-    // this they fall through the no-PO branch below and wrongly appear in Prepare Dispatch. (A real
-    // make-to-stock finished good has a pack size; an unpacked-but-ordered job keeps its PO/SKU.)
-    const packG = Number(j.packSizeGrams) || 0
-    const hasCustomer = !!(j.poNumber || j.clientSku || ((j.sourceAllocations as any[])?.length))
-    if (packG <= 0 && !hasCustomer) continue
-    if ((alreadyByJob.get(String(j._id)) ?? 0) >= packed && packed > 0) continue   // fully dispatched
-    const allocs = ((j.sourceAllocations as any[]) ?? [])
-    const pos = allocs.length ? allocs.map(a => ({ po: a.poNumber as string, g: (a.clientGstin as string) ?? (j.clientGstin as string) })) : [{ po: j.poNumber as string, g: j.clientGstin as string }]
-    let eligible = false
-    for (const { po, g } of pos) {
-      // No-PO leg: unconstrained by any order cap. The base query already drops fully-dispatched jobs
-      // (dispatchState !== 'dispatched'), so a completed no-PO job stays eligible until fully dispatched.
-      if (!po) { eligible = true; break }
-      if (await isPoClosed(orgId, po, g)) continue                                   // closed PO contributes nothing
-      const ordered = allocs.length ? (allocs.find(a => a.poNumber === po)?.units ?? 0) : packed
-      const disp = (await dispatchedToPo(orgId, po, g)).get(j.clientSku as string) ?? 0
-      if (Number(ordered) - disp > 0) { eligible = true; break }                     // open PO with remaining
-    }
-    if (eligible) out.push({ ...j, clientShortName: shortNames.get(j.clientGstin as string) ?? null })
-  }
-  res.json(out)
-})
-
 // Challan history: date-filtered list of all challans (any status), newest first. Mirrors the PO
 // viewer. Registered before /:id so the literal path isn't captured as an :id.
 router.get('/list', requireAuth, async (req, res) => {
@@ -90,150 +50,6 @@ router.get('/list', requireAuth, async (req, res) => {
     units: (c.lines ?? []).reduce((s: number, l: any) => s + (l.dispatchedUnits ?? 0), 0),
   }))
   res.json({ rows })
-})
-
-// Create a draft challan from a set of same-client jobs (one line per job; price/tax carried from job).
-router.post('/', requireAuth, async (req, res) => {
-  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
-  const orgId = res.locals.orgId
-  const jobIds: string[] = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : []
-  if (jobIds.length === 0) return res.status(400).json({ error: 'no_jobs' })
-  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId })
-  if (jobs.length !== jobIds.length) return res.status(400).json({ error: 'job_not_found' })
-  const clients = new Set(jobs.map(j => j.get('clientGstin')))
-  if (clients.size > 1) return res.status(400).json({ error: 'mixed_client' })
-  const lines = jobs.map(j => ({
-    jobId: j._id, clientSku: j.get('clientSku'), productLabel: j.get('product'),
-    batchCode: j.get('batchCode'), packSizeGrams: j.get('packSizeGrams'),
-    dispatchedUnits: j.get('packedUnits') ?? 0, dispatchedCartons: j.get('cartonCount'),
-    dispatchedWeightKg: j.get('packedTotalKg'),
-    // Price/tax carried from the PO via the job (Task 1.1); editable inline for PO-less jobs.
-    unitSellPrice: j.get('unitSellPrice'), hsn: j.get('hsn'),
-    gstRate: j.get('gstRate'), coo: j.get('coo') ?? 'India',
-  }))
-  try {
-    // Cover every member PO of each job: an aggregated job (a multi-PO run) serves several POs, so we
-    // union its sourceAllocations' PO numbers — falling back to the primary poNumber for legacy jobs.
-    const poNumbers = [...new Set(jobs.flatMap(j => {
-      const allocs = (j.get('sourceAllocations') as any[]) ?? []
-      const fromAllocs = allocs.map(a => a.poNumber as string).filter(Boolean)
-      return fromAllocs.length ? fromAllocs : [j.get('poNumber') as string]
-    }).filter(Boolean))]
-    const c = await Challan.create({
-      orgId, clientGstin: String(jobs[0].get('clientGstin') ?? ''), clientName: jobs[0].get('clientName'),
-      poNumbers,
-      challanNo: await assignChallanNo(orgId),
-      lines, createdBy: res.locals.uid,
-    })
-    res.json(c)
-  } catch (err) {
-    console.error('[challan create]', err)
-    res.status(400).json({ error: 'challan_create_failed' })
-  }
-})
-
-// Split a run's packed jobs into one DRAFT challan PER source PO (the "both at once" dispatch): each
-// warehouse gets its own challan, pre-filled with that PO's allocated units, then dispatched normally.
-// Falls back to the job's own poNumber for non-aggregated jobs, so a mixed selection still groups by PO.
-router.post('/split', requireAuth, async (req, res) => {
-  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
-  const orgId = res.locals.orgId
-  const jobIds: string[] = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : []
-  if (jobIds.length === 0) return res.status(400).json({ error: 'no_jobs' })
-  const jobs = await ProductionJob.find({ _id: { $in: jobIds }, orgId })
-  if (jobs.length !== jobIds.length) return res.status(400).json({ error: 'job_not_found' })
-  const clients = new Set(jobs.map(j => j.get('clientGstin')))
-  if (clients.size > 1) return res.status(400).json({ error: 'mixed_client' })
-
-  // Idempotent re-entry: drop any existing DRAFT challans referencing these jobs so re-splitting a
-  // partially-dispatched selection never accumulates stray drafts (the duplicate-challan root cause).
-  await Challan.deleteMany({ orgId, status: 'draft', 'lines.jobId': { $in: jobs.map(j => j._id) } })
-  const alreadyByJob = await dispatchedTotalByJob(orgId, jobIds)
-
-  // Group challan lines by source PO. A line's dispatchedUnits is the REMAINING units for that PO/SKU
-  // (ordered − already dispatched to the PO, capped by packed − already dispatched overall); weight is
-  // derived from it. W4f: cartons are apportioned pro-rata (cartonCount × units/packedUnits, rounded)
-  // as a starting estimate the dispatcher can adjust on the challan.
-  const linesByPo = new Map<string, any[]>()
-  for (const j of jobs) {
-    const allocs = ((j.get('sourceAllocations') as any[]) ?? [])
-      .filter(a => a.poNumber)
-    let effective: any[] = allocs
-    if (!effective.length) {
-      // No per-PO allocation (single-PO job): the "order" for this SKU is the PO's ORDERED qty, not this
-      // job's packed count. Using packedUnits capped a makeup job at packed − siblings-already-dispatched
-      // (JW-2a: 154 − 97 = 57) because orderedRemaining below subtracts PO/SKU-level dispatch, which
-      // includes sibling makeup jobs. Look up the real order so the cap is min(order-remaining, packed-left);
-      // fall back to packedUnits only if the draft is gone.
-      const po = String(j.get('poNumber') ?? '')
-      const sku = String(j.get('clientSku') ?? '')
-      const draft = po ? await draftForMemberPo(orgId, po, String(j.get('clientGstin') ?? '')) : null
-      const ordered = draft ? (orderedForPoBySku(draft, po).get(sku) ?? 0) : 0
-      effective = [{ poNumber: po, units: ordered || (Number(j.get('packedUnits')) || 0) }]
-    }
-    const packG = Number(j.get('packSizeGrams')) || 0
-    const dispByPo = new Map<string, Map<string, number>>()   // po -> (sku -> dispatched)
-    // Apportion the job's still-packed-but-undispatched units across its member POs (in allocation
-    // order) instead of recomputing the same full remainder for every PO — otherwise a partially-packed
-    // job's per-PO prefills sum to more than what's actually packed (the over-fill bug: cap-2 409s with
-    // no single line over its own cap).
-    let packedLeft = (Number(j.get('packedUnits')) || 0) - (alreadyByJob.get(String(j._id)) ?? 0)
-    for (const a of effective) {
-      const po = String(a.poNumber ?? '')
-      if (!po) continue
-      if (!dispByPo.has(po)) dispByPo.set(po, await dispatchedToPo(orgId, po, String(j.get('clientGstin') ?? '')))
-      const sku = String(j.get('clientSku') ?? '')
-      const orderedRemaining = (Number(a.units) || 0) - (dispByPo.get(po)!.get(sku) ?? 0)
-      const units = Math.max(0, Math.min(orderedRemaining, packedLeft))
-      packedLeft -= units
-      if (units <= 0) continue                                 // nothing left to dispatch for this PO/SKU
-      const jobCartons = Number(j.get('cartonCount')) || 0
-      const jobPacked = Number(j.get('packedUnits')) || 0
-      const line = {
-        jobId: j._id, clientSku: j.get('clientSku'), productLabel: j.get('product'),
-        batchCode: j.get('batchCode'), packSizeGrams: j.get('packSizeGrams'),
-        dispatchedUnits: units, dispatchedWeightKg: (units * packG) / 1000,
-        // Pro-rata carton estimate for this partial line (dispatcher can adjust on the challan).
-        dispatchedCartons: jobCartons > 0 && jobPacked > 0 ? Math.round((jobCartons * units) / jobPacked) : undefined,
-        unitSellPrice: j.get('unitSellPrice'), hsn: j.get('hsn'),
-        gstRate: j.get('gstRate'), coo: j.get('coo') ?? 'India',
-      }
-      if (!linesByPo.has(po)) linesByPo.set(po, [])
-      linesByPo.get(po)!.push(line)
-    }
-  }
-  // Guard: merge any lines that share (jobId, SKU, batch) within a PO. A job carrying two allocations to
-  // the same PO would otherwise emit two identical lines (the CH/241 951845×2 double-entry) — sum them so
-  // one SKU appears once per challan with the combined quantity.
-  for (const [po, lines] of linesByPo) {
-    const merged = new Map<string, any>()
-    for (const l of lines) {
-      const k = `${String(l.jobId)}|${l.clientSku}|${l.batchCode ?? ''}`
-      const ex = merged.get(k)
-      if (ex) {
-        ex.dispatchedUnits += l.dispatchedUnits
-        ex.dispatchedWeightKg += l.dispatchedWeightKg
-        if (l.dispatchedCartons != null) ex.dispatchedCartons = (ex.dispatchedCartons ?? 0) + l.dispatchedCartons
-      } else merged.set(k, { ...l })
-    }
-    linesByPo.set(po, [...merged.values()])
-  }
-  if (linesByPo.size === 0) return res.status(400).json({ error: 'nothing_to_dispatch' })
-
-  try {
-    const challans = []
-    for (const [po, lines] of linesByPo) {
-      challans.push(await Challan.create({
-        orgId, clientGstin: String(jobs[0].get('clientGstin') ?? ''), clientName: jobs[0].get('clientName'),
-        poNumbers: [po], challanNo: await assignChallanNo(orgId),
-        lines, createdBy: res.locals.uid,
-      }))
-    }
-    res.json({ challans })
-  } catch (err) {
-    console.error('[challan split]', err)
-    res.status(400).json({ error: 'challan_split_failed' })
-  }
 })
 
 // List challans (most recent first).
@@ -302,14 +118,27 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   }
   const from = parseMs(req.query.from)
   const to = parseMs(req.query.to)
-  const [history, receipts, shortNameByGstin, org] = await Promise.all([
+  const [history, shortNameByGstin, org] = await Promise.all([
     buildDispatchHistory(orgId, from, to, { includeUndispatchedInWindow: true }),
-    GrnReceipt.find({ orgId }).select('poNumber clientGstin status grns').lean(),
     shortNameMap(orgId),
     Organization.findOne({ slug: orgId }).select('company.gstin').lean() as Promise<any>,
   ])
   const orgGstin = org?.company?.gstin ?? null
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
+  const allPos = [...new Set(history.map(h => h.poNumber))]
+  // Every fetch below is scoped to the POs actually in view (the windowed history), not an unbounded
+  // org-wide fetch — and the four independent ones fire together instead of one-at-a-time (each extra
+  // sequential round trip to Atlas is real added latency; the window filter shrinks allPos but that
+  // saving was previously being spent again on a serial query chain).
+  const [receipts, drafts, skus, jobPoRows] = allPos.length
+    ? await Promise.all([
+        GrnReceipt.find({ orgId, poNumber: { $in: allPos } }).select('poNumber clientGstin status grns').lean(),
+        PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
+          .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.packSizeGrams').lean(),
+        ClientSkuMapping.find({ orgId }).select('clientGstin clientSku packSizeGrams').lean(),
+        ProductionJob.find({ orgId, poNumber: { $in: allPos } }).select('_id poNumber').lean(),
+      ])
+    : [[], [], [], []]
   const byPo = new Map((receipts as any[]).map(r => [key(r.poNumber, r.clientGstin), r]))
   // Lookups for the quality funnel in three bases (Units / Kg / ₹):
   //  • priceMap  (po|||sku → ₹/unit) + gstRateMap (po|||sku → %): PRIMARY from the PO ORDER — it prices
@@ -320,7 +149,6 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   //  • demandByPo(po|||gstin → ordered {units,kg,value}): the funnel's TOP — what the client ORDERED.
   // ₹ is GST-INCLUSIVE throughout (same taxSplit() math as dispatchedValue/receivedValue/MLOT) so every
   // money figure on this page ties to one convention — see grnReconcile.ts's lineValue().
-  const allPos = [...new Set(history.map(h => h.poNumber))]
   const skuKey = (po: string, sku: string) => `${po}|||${sku}`
   const gramKey = (gstin: string, sku: string) => `${gstin}|||${sku}`
   const priceMap = new Map<string, number>()
@@ -329,8 +157,6 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   const demandByPo = new Map<string, { units: number; kg: number; value: number }>()
   const dispatchByPo = new Map<string, { units: number; kg: number }>()   // shipped units/kg per PO (value tile = h.dispatchedValue)
   if (allPos.length) {
-    const drafts = await PoDraft.find({ orgId, 'sourcePos.poNumber': { $in: allPos }, status: { $ne: 'discarded' } })
-      .select('clientGstin sourcePos.poNumber sourcePos.clientGstin sourcePos.lines.clientSku sourcePos.lines.qty sourcePos.lines.unitPrice sourcePos.lines.gstRate sourcePos.lines.packSizeGrams').lean()
     // Ordered qty per (PO, gstin, SKU) — kept so demand KG can be computed AFTER gramMap is fully built
     // (a line's own packSizeGrams is usually blank; the real weight comes from the SKU master below).
     const demandLines: { k: string; gstin: string; sku: string; qty: number }[] = []
@@ -352,7 +178,6 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       }
     }
     // SKU master fills a net weight for any SKU not present on an order line (e.g. a GRN SKU never ordered).
-    const skus = await ClientSkuMapping.find({ orgId }).select('clientGstin clientSku packSizeGrams').lean()
     for (const s of skus as any[]) {
       const grams = Number(s.packSizeGrams) || 0
       if (grams > 0 && !gramMap.has(gramKey(s.clientGstin, s.clientSku))) gramMap.set(gramKey(s.clientGstin, s.clientSku), grams)
@@ -367,9 +192,9 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     // credits its own PO; otherwise a line follows its job's single-PO poNumber (jobPo) — recovering legacy
     // multi-PO / untagged challans, matching services/dispatchAttribution.ts.
     const dispatchLines: { k: string; gstin: string; sku: string; units: number }[] = []
-    const jobPoRows = await ProductionJob.find({ orgId, poNumber: { $in: allPos } }).select('_id poNumber').lean()
     const jobPo = new Map(jobPoRows.map((j: any) => [String(j._id), j.poNumber as string]))
     const allPosSet = new Set(allPos)
+    // Depends on jobPoRows (its ids feed the $or), so this one can't join the batch above.
     const priced = await Challan.find({
       orgId, status: { $in: ['dispatched', 'reconciled', 'discrepancy'] },
       $or: [{ poNumbers: { $in: allPos } }, { 'lines.jobId': { $in: jobPoRows.map((j: any) => j._id) } }],
@@ -820,49 +645,6 @@ router.post('/close-po', requireAuth, async (req, res) => {
   if (!draft) return res.status(404).json({ error: 'not_found' })
   await closeMemberPo(orgId, String(draft._id), poNumber, clientGstin, res.locals.uid, new Date(), reason)
   try { await reconcileReceivableCreditForPo(orgId, poNumber, clientGstin) } catch (e) { console.error('[ar credit] non-fatal:', e) }
-  res.json({ ok: true })
-})
-
-// One challan.
-router.get('/:id', requireAuth, async (req, res) => {
-  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
-  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId })
-  if (!c) return res.status(404).json({ error: 'not_found' })
-  const shortNames = await shortNameMap(res.locals.orgId)
-  res.json({ ...c.toObject(), clientShortName: shortNames.get(c.get('clientGstin') as string) ?? null })
-})
-
-// Edit a draft: per-line dispatched qty and inline price fallback (PO-less jobs).
-router.patch('/:id', requireAuth, async (req, res) => {
-  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
-  const c = await Challan.findOne({ _id: req.params.id, orgId: res.locals.orgId, status: 'draft' })
-  if (!c) return res.status(404).json({ error: 'not_found' })
-  const b = req.body ?? {}
-  if (Array.isArray(b.lines)) {
-    const lines = c.get('lines')
-    for (const patch of b.lines) {
-      const i = Number(patch?.index)
-      if (!Number.isInteger(i) || i < 0 || i >= lines.length) continue
-      if (patch.dispatchedUnits !== undefined) { const n = Number(patch.dispatchedUnits); if (Number.isFinite(n) && n >= 0) lines[i].dispatchedUnits = n }
-      if (patch.dispatchedCartons !== undefined) { const n = Number(patch.dispatchedCartons); if (Number.isFinite(n) && n >= 0) lines[i].dispatchedCartons = n }
-      if (patch.unitSellPrice !== undefined) { const n = Number(patch.unitSellPrice); if (Number.isFinite(n) && n >= 0) lines[i].unitSellPrice = n }
-      if (typeof patch.hsn === 'string') lines[i].hsn = patch.hsn.trim()
-      if (patch.gstRate !== undefined) { const n = Number(patch.gstRate); if (Number.isFinite(n) && n >= 0) lines[i].gstRate = n }
-    }
-    c.markModified('lines')
-  }
-  try { await c.save(); res.json(c) }
-  catch (err) { console.error('[challan patch]', err); res.status(400).json({ error: 'challan_update_failed' }) }
-})
-
-// Delete a draft challan (discard from UI).
-router.delete('/:id', requireAuth, async (req, res) => {
-  if (!canOperate(res)) return res.status(403).json({ error: 'forbidden' })
-  const orgId = res.locals.orgId
-  const c = await Challan.findOne({ _id: req.params.id, orgId })
-  if (!c) return res.status(404).json({ error: 'not_found' })
-  if (c.get('status') !== 'draft') return res.status(409).json({ error: 'not_draft' })
-  await c.deleteOne()
   res.json({ ok: true })
 })
 

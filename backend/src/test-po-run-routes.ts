@@ -9,7 +9,7 @@ import { connectDB } from './db'
 import PoDraft from './models/PoDraft'
 import ProductionJob from './models/ProductionJob'
 import ClientSkuMapping from './models/ClientSkuMapping'
-import { as, makeJob } from './test/http'
+import { as } from './test/http'
 
 // "Add another PO to this run": at upload time a manager can attach a second PO to an existing run
 // (via runId) so the floor produces the combined quantity once. The run is guarded — every member PO
@@ -121,39 +121,5 @@ describe('PO run — add another PO at upload (#run)', () => {
       { poNumber: 'CA', clientGstin: NOICE, units: 100 },
       { poNumber: 'CB', clientGstin: NOICE, units: 60 },
     ])
-  })
-
-  it('splits a run into one DRAFT challan per source PO, each with that PO’s allocated units', async () => {
-    const org = 'org-split'
-    const job = await makeJob(org, {
-      clientGstin: NOICE, clientName: 'MOKSH', status: 'completed', packedUnits: 160,
-      batchCode: 'B-1', clientSku: 'SH-1KG', product: 'Sharbati 1kg', packSizeGrams: 1000, poNumber: 'SA',
-      sourceAllocations: [
-        { poNumber: 'SA', clientGstin: NOICE, units: 100 },
-        { poNumber: 'SB', clientGstin: NOICE, units: 60 },
-      ],
-    })
-    const res = await as({ roles: ['supervisor'], orgId: org, uid: 'u-d' }).post('/api/challans/split').send({ jobIds: [String(job._id)] })
-    expect(res.status).toBe(200)
-    expect(res.body.challans).toHaveLength(2)
-    const byPo = Object.fromEntries((res.body.challans as any[]).map(c => [c.poNumbers[0], c]))
-    expect(byPo['SA'].lines[0]).toMatchObject({ clientSku: 'SH-1KG', dispatchedUnits: 100 })
-    expect(byPo['SB'].lines[0]).toMatchObject({ clientSku: 'SH-1KG', dispatchedUnits: 60 })
-    expect(byPo['SA'].status).toBe('draft')
-    expect(byPo['SB'].poNumbers).toEqual(['SB'])
-  })
-
-  it('challan poNumbers cover every source PO of an aggregated job (GRN match)', async () => {
-    const org = 'org-challan-po'
-    const job = await makeJob(org, {
-      clientGstin: NOICE, status: 'completed', packedUnits: 160, poNumber: 'CA',
-      sourceAllocations: [
-        { poNumber: 'CA', clientGstin: NOICE, units: 100 },
-        { poNumber: 'CB', clientGstin: NOICE, units: 60 },
-      ],
-    })
-    const res = await as({ roles: ['supervisor'], orgId: org, uid: 'u-d' }).post('/api/challans').send({ jobIds: [String(job._id)] })
-    expect(res.status).toBe(200)
-    expect(new Set(res.body.poNumbers)).toEqual(new Set(['CA', 'CB']))
   })
 })

@@ -5,19 +5,15 @@ import GrnReceipt from './models/GrnReceipt'
 import PoDraft from './models/PoDraft'
 import PoCloseout from './models/PoCloseout'
 import ProductionJob from './models/ProductionJob'
-import { anon, as, expectDenied, makeChallan, makeJob } from './test/http'
+import { as, expectDenied } from './test/http'
 
 // L2 route-contract tests for the challan/invoice routes — the money path (strategy-doc risk #3).
-// Locks both the security boundary (role tiers, tenant isolation, no cross-org job sourcing) and the
-// money-correctness invariants (no dispatch without complete pricing, no tax invoice before dispatch,
-// single-client challans) — the rules that keep GST invoices and dispatched value trustworthy.
+// Locks the GRN reconciliation surface (role tiers, dispatched-PO/GRN join, money-correctness of the
+// funnel) — the rules that keep the SO Dispatch reconciliation numbers trustworthy.
 
 const ORG_A = 'org-a'
-const ORG_B = 'org-b'
 // Dispatch operator after the dispatcher-role retirement: supervisors + managers, not packers.
 const supA = { roles: ['supervisor'], orgId: ORG_A, uid: 'sup-a' }
-const packerA = { roles: ['packer'], orgId: ORG_A, uid: 'packer-a' } // no longer a challan operator
-const pmA = { roles: ['plant_manager'], orgId: ORG_A, uid: 'pm-a' }
 const millerA = { roles: ['miller'], orgId: ORG_A, uid: 'miller-a' }
 
 beforeAll(async () => {
@@ -25,21 +21,6 @@ beforeAll(async () => {
 })
 
 describe('challan routes — auth & role tiers', () => {
-  it('rejects unauthenticated create with 401', async () => {
-    const res = await anon().post('/api/challans').send({ jobIds: [] })
-    expect(res.status).toBe(401)
-  })
-
-  it('rejects create by a non-challan role (403)', async () => {
-    const res = await as(millerA).post('/api/challans').send({ jobIds: ['x'] })
-    expectDenied(res, [403])
-  })
-
-  it('rejects create by a packer — dispatch is off packers after the dispatcher-role retirement (403)', async () => {
-    const res = await as(packerA).post('/api/challans').send({ jobIds: ['x'] })
-    expectDenied(res, [403])
-  })
-
   it('rejects /discrepancies for an operator who is not a manager (supervisor → 403)', async () => {
     const res = await as(supA).get('/api/challans/discrepancies')
     expectDenied(res, [403]) // supervisor can operate dispatch but not manage
@@ -242,30 +223,5 @@ describe('GRN overview (dispatched-PO universe + GRN join)', () => {
     // S1: 10×100×1.05 = 1050. S2: 10×100×1.12 = 1120. Sum = 2170.
     expect(row.demand.value).toBe(2170)
     expect(row.accepted.value).toBe(2170)
-  })
-})
-
-describe('challan routes — multi-tenant isolation', () => {
-  it('org A cannot read an org B challan (404)', async () => {
-    const cB = await makeChallan(ORG_B)
-    const res = await as(supA).get(`/api/challans/${cB._id}`)
-    expect(res.status).toBe(404)
-  })
-
-  it('cannot build a challan from another tenant job (job_not_found)', async () => {
-    const jobB = await makeJob(ORG_B, { clientGstin: '29BBBBB0000B1Z5' })
-    const res = await as(supA).post('/api/challans').send({ jobIds: [String(jobB._id)] })
-    expect(res.status).toBe(400)
-    expect(res.body.error).toBe('job_not_found') // org-scoped job lookup misses
-  })
-})
-
-describe('challan routes — money correctness', () => {
-  it('rejects a challan spanning two clients (mixed_client)', async () => {
-    const j1 = await makeJob(ORG_A, { clientGstin: '29AAAAA0000A1Z5' })
-    const j2 = await makeJob(ORG_A, { clientGstin: '29CCCCC0000C1Z5' })
-    const res = await as(supA).post('/api/challans').send({ jobIds: [String(j1._id), String(j2._id)] })
-    expect(res.status).toBe(400)
-    expect(res.body.error).toBe('mixed_client') // single-client invariant for GST correctness
   })
 })
