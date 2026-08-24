@@ -104,3 +104,22 @@ test('GET /plan/history is role-gated the same as /plan/demand (siever denied)',
   expect(allowed.status).toBe(200)
   expect(allowed.body.range).toBe('yesterday')
 })
+
+test('buildHistoryReport totals sum the rows and derive Δ% from the summed target, not an average', async () => {
+  const orgId = await makeOrg(undefined, { settings: { millingVarianceThresholdPct: 10 } })
+  await ProductionPlan.create({
+    orgId, day: YESTERDAY,
+    lines: [{ variety: 'ragi', targetKg: 5000 }, { variety: 'jowar', targetKg: 100 }],
+    createdBy: 'm', updatedBy: 'm',
+  })
+  await seedRun(orgId, 'ragi', YESTERDAY, 5000)   // on target
+  await seedRun(orgId, 'jowar', YESTERDAY, 50)    // -50% on a tiny line
+
+  const report = await buildHistoryReport(orgId, 'yesterday', null, null, NOW)
+  expect(report.totals.targetKg).toBe(5100)
+  expect(report.totals.actualKg).toBe(5050)
+  // Averaging the two rows' percentages would give ~-25%; weighting by volume is the truth: -50/5100.
+  expect(report.totals.deltaPct).toBeCloseTo(-0.98, 1)
+  // ...and the small absolute miss stays on_target, using the same threshold+floor as every row.
+  expect(report.totals.status).toBe('on_target')
+})

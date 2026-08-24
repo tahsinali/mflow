@@ -17,7 +17,10 @@ interface Row {
   deltaPct: number | null
   status: Status
 }
-interface HistoryResponse { range: RangeKey; days: string[]; isSingleDay: boolean; rows: Row[] }
+// Totals come from the server, not summed here — the Δ% verdict needs the org's variance threshold
+// (which isn't sent to the client) to match the per-row badges and the EOD alert email.
+interface Totals { demandKg?: number; stockKg?: number; targetKg: number; actualKg: number; deltaPct: number | null; status: Status }
+interface HistoryResponse { range: RangeKey; days: string[]; isSingleDay: boolean; rows: Row[]; totals?: Totals }
 
 const fmt = (n: number) => Math.round(n).toLocaleString('en-IN')
 const RANGES: { key: RangeKey; label: string }[] = [
@@ -159,6 +162,27 @@ export default function PlanHistory() {
                 </tr>
               ))}
             </tbody>
+            {data.totals && (
+              // Sticky so the total stays visible while scrolling a long variety list.
+              <tfoot className="sticky bottom-0">
+                <tr className="border-t-2 border-line bg-surface-alt font-semibold">
+                  <td className="px-4 py-3 text-ink">Total</td>
+                  {data.isSingleDay && <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(data.totals.demandKg ?? 0)}</td>}
+                  {data.isSingleDay && <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(data.totals.stockKg ?? 0)}</td>}
+                  <td className="px-4 py-3 text-right tabular-nums text-ink-soft">{fmt(data.totals.targetKg)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums text-ink">{fmt(data.totals.actualKg)}</td>
+                  <td className="px-4 py-3 text-right">
+                    {data.totals.deltaPct == null ? (
+                      <span className="text-ink-faint">—</span>
+                    ) : (
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ring-1 tabular-nums ${STATUS_STYLE[data.totals.status]}`}>
+                        {data.totals.deltaPct > 0 ? '+' : ''}{data.totals.deltaPct.toFixed(1)}%
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       )}

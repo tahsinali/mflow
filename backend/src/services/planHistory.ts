@@ -86,11 +86,26 @@ export interface HistoryRow {
   status: VarianceStatus
 }
 
+// The all-varieties total. Computed HERE rather than summed in the browser so its verdict comes from
+// the same computeVarianceStatus + org threshold as every row (and as the EOD variance email) — a
+// client-side total would have to guess the threshold, which isn't sent, and could contradict the rows
+// above it. Note deltaPct is derived from the SUMMED target vs actual, never an average of the rows'
+// percentages: averaging percentages weights a 50 kg variety the same as a 5,000 kg one.
+export interface HistoryTotals {
+  demandKg?: number
+  stockKg?: number
+  targetKg: number
+  actualKg: number
+  deltaPct: number | null
+  status: VarianceStatus
+}
+
 export interface HistoryReport {
   range: PlanRangeKey
   days: string[]
   isSingleDay: boolean
   rows: HistoryRow[]
+  totals: HistoryTotals
 }
 
 // DB wiring: Target (ProductionPlan) and Actual (SubLot) are summed across every day in the range —
@@ -150,5 +165,18 @@ export async function buildHistoryReport(orgId: string, rangeParam: string, from
     return row
   })
 
-  return { range, days, isSingleDay, rows }
+  const sum = (pick: (r: HistoryRow) => number | undefined) => rows.reduce((s, r) => s + (pick(r) ?? 0), 0)
+  const totalTarget = sum(r => r.targetKg)
+  const totalActual = sum(r => r.actualKg)
+  const totalVariance = computeVarianceStatus(totalActual, totalTarget, thresholdPct)
+  const totals: HistoryTotals = {
+    targetKg: totalTarget, actualKg: totalActual,
+    deltaPct: totalVariance.deltaPct, status: totalVariance.status,
+  }
+  if (isSingleDay) {
+    totals.demandKg = sum(r => r.demandKg)
+    totals.stockKg = sum(r => r.stockKg)
+  }
+
+  return { range, days, isSingleDay, rows, totals }
 }
