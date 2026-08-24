@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { apiGet, apiPatch, apiPost, apiDelete } from '../api/client'
 import { ChartCard } from './poCharts'
 
@@ -93,6 +93,11 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 export default function PoReviewPage() {
   const { id } = useParams()
   const nav = useNavigate()
+  // Reached from the SO Analyzer (/po/list) — a read-only drill-down into archived POs, not a workflow
+  // step. Job-creation and delete stay exclusive to the upload/review flow (PoUploadPage → here), which
+  // is the only path that still needs them now that manual PO entry is gone.
+  const [params] = useSearchParams()
+  const readOnly = params.get('from') === 'analyzer'
   const [d, setD] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -431,7 +436,7 @@ export default function PoReviewPage() {
       )}
 
       {/* Grouping — combine several POs into this one run so the floor produces them once. */}
-      {!created && (
+      {!created && !readOnly && (
         <div className="bg-white rounded-lg p-3 shadow-sm space-y-2">
           <p className="text-[11px] font-medium text-gray-500">Group more POs into this run</p>
           <div className="flex gap-2">
@@ -471,7 +476,7 @@ export default function PoReviewPage() {
 
       {err && <p className="text-xs text-red-600">{err}</p>}
       <div className="space-y-2">
-        {!created && (
+        {!created && !readOnly && (
           <>
             <button onClick={() => create()} disabled={busy || !canCreate}
               className="w-full bg-gray-900 text-white rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50">
@@ -490,9 +495,11 @@ export default function PoReviewPage() {
             {canCreate && !d.poExpiryDate && <p className="text-[10px] text-gray-400 text-center">Tip: set a Sales Order expiry too (optional) so the auto-expiry sweep can track it.</p>}
           </>
         )}
-        <button onClick={del} disabled={busy}
-          className="w-full border border-red-300 text-red-700 rounded-lg py-2 text-sm font-medium disabled:opacity-50">
-          {busy ? 'Working…' : created ? 'Delete Sales Order + jobs' : 'Delete Sales Order'}</button>
+        {!readOnly && (
+          <button onClick={del} disabled={busy}
+            className="w-full border border-red-300 text-red-700 rounded-lg py-2 text-sm font-medium disabled:opacity-50">
+            {busy ? 'Working…' : created ? 'Delete Sales Order + jobs' : 'Delete Sales Order'}</button>
+        )}
       </div>
     </div>
   )

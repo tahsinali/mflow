@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { apiGet, apiPost } from '../api/client'
+import { apiGet } from '../api/client'
 import { ChartCard } from './poCharts'
 
 interface ListLine { clientSku: string; productLabel?: string; shortLabel?: string | null; grainVariety?: string | null; qty: number; unitPrice?: number | null; packSizeGrams?: number | null }
@@ -43,19 +43,14 @@ export default function PoListPage() {
   const [client, setClient] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [status, setStatus] = useState<StatusGroup>('active')
+  // Defaults to Completed: this page is a read-only analyzer over the PO archive, and "what already
+  // shipped" is the common question — not the small in-flight "active" set (that lives on SO Dispatch).
+  const [status, setStatus] = useState<StatusGroup>('completed')
   const [pos, setPos] = useState<ListPo[]>([])
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
   useEffect(() => { apiGet<string[]>('/po/clients').then(setClients).catch(() => {}) }, [])
-
-  // Manual entry — the catchall when there's no PDF (or the parser couldn't read one). Creates an empty
-  // draft and drops the manager straight into the editable table.
-  const createManual = async () => {
-    try { const d = await apiPost<{ _id: string }>('/po/manual', {}); nav(`/po/review/${d._id}`) }
-    catch { setErr("Couldn't create a manual Sales Order — check the backend connection.") }
-  }
 
   const load = useCallback(() => {
     const qs = new URLSearchParams({ status })
@@ -100,7 +95,6 @@ export default function PoListPage() {
     <div className="min-h-screen bg-gray-50 p-4 max-w-3xl mx-auto space-y-3">
       <div className="flex justify-between items-baseline">
         <h1 className="font-semibold text-gray-900">SO Analyzer</h1>
-        <button onClick={createManual} className="text-sm text-gray-600">+ New (manual)</button>
       </div>
 
       {/* Filters */}
@@ -118,8 +112,8 @@ export default function PoListPage() {
           <input type="date" className={`${sel} w-full mt-0.5`} value={from} onChange={e => setFrom(e.target.value)} /></label>
         <label className="text-xs font-medium text-gray-600">Dispatch to
           <input type="date" className={`${sel} w-full mt-0.5`} value={to} onChange={e => setTo(e.target.value)} /></label>
-        {(client || from || to || status !== 'active') && (
-          <button onClick={() => { setClient(''); setFrom(''); setTo(''); setStatus('active') }}
+        {(client || from || to || status !== 'completed') && (
+          <button onClick={() => { setClient(''); setFrom(''); setTo(''); setStatus('completed') }}
             className="col-span-2 sm:col-span-4 text-xs text-gray-500 text-left">Clear filters</button>
         )}
       </div>
@@ -150,7 +144,7 @@ export default function PoListPage() {
       {!loading && pos.length === 0 && <p className="text-sm text-gray-400">No Sales Orders match these filters.</p>}
       <div className="space-y-2">
         {pos.map(po => (
-          <button key={po._id} onClick={() => nav(`/po/review/${po._id}`)}
+          <button key={po._id} onClick={() => nav(`/po/review/${po._id}?from=analyzer`)}
             className="w-full bg-white rounded-lg shadow-sm p-3 text-left hover:bg-gray-50">
             <div className="flex justify-between items-baseline gap-2">
               <span className="text-sm font-medium text-gray-900 truncate">{po.poNumber || '(no PO#)'}</span>

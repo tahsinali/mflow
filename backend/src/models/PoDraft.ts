@@ -95,4 +95,9 @@ PoDraftSchema.index(
   { unique: true, partialFilterExpression: { contentHash: { $type: 'string' } } },
 )
 
+// Backs GET /po/list — filters by (orgId, status) and sorts by dispatchTargetDate desc. Without this,
+// the query falls back to the single-field orgId index and sorts the whole result set in memory, which
+// only gets slower as the `completed` archive (the analyzer's default view) grows.
+PoDraftSchema.index({ orgId: 1, status: 1, dispatchTargetDate: -1 })
+
 export default mongoose.model('PoDraft', PoDraftSchema)

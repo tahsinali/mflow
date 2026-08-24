@@ -46,7 +46,7 @@ type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance'
   | 'poNumber' | 'clientName' | 'grnStatus' | 'rejected' | 'dispatchTargetDate'
 const GRN_STATUS_ORDER: Record<GrnStatus, number> = { awaiting_dispatch: 0, awaiting_grn: 1, discrepancy: 2, reconciled: 3 }
 type Basis = 'units' | 'kg' | 'value'
-type Win = 'today' | 'd7' | 'next7' | 'custom'
+type Win = 'today' | 'd7' | 'next7' | 'all' | 'custom'
 const PAGE_SIZE = 50
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const units = (n: number) => n.toLocaleString('en-IN')
@@ -74,8 +74,11 @@ const previewRunLabel = (shortName: string | null, clientName: string | null, di
 // after `from` with no upper cap — so "Today" with to:null silently swept in every future-dated open PO
 // too, which is most of them, and defeated the whole point of a narrow window. Bounding `to` at "now" is
 // what actually lets the server skip work for POs outside the window instead of just hiding them client-side.
+// 'all' is the one deliberate exception — no bound on either end sends buildDispatchHistory unwindowed,
+// which is the only way to see every PO regardless of dispatch/target date (an org-wide fetch, not a scan
+// avoided by a window — it's already scoped to relevant POs either way).
 function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
-  if (w === 'custom') return { from: null, to: null }
+  if (w === 'custom' || w === 'all') return { from: null, to: null }
   const d = new Date(now)
   const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   // Last/Next 7 days both include today — 7 calendar days total, so the other 6 days run
@@ -123,7 +126,7 @@ export default function SalesOrderDispatcherPage() {
   // A tab's sessionStorage can still hold a preset key retired when the period picker was simplified
   // (This month/30d/90d/This FY/All → Today/Last 7 days/Next 7 days/Custom) — coerce it to the new default
   // so a pill is always shown selected instead of silently falling back to "Today" behavior with none highlighted.
-  useEffect(() => { if (win !== 'today' && win !== 'd7' && win !== 'next7' && win !== 'custom') setWin('today') }, [win])
+  useEffect(() => { if (win !== 'today' && win !== 'd7' && win !== 'next7' && win !== 'all' && win !== 'custom') setWin('today') }, [win])
   const [customFrom, setCustomFrom] = useStickyState('grn.from')
   const [customTo, setCustomTo] = useStickyState('grn.to')
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
@@ -444,7 +447,8 @@ export default function SalesOrderDispatcherPage() {
     { key: 'reconciled', label: 'Reconciled', n: chipCounts.reconciled },
   ]
   const winChips: { key: Win; label: string }[] = [
-    { key: 'today', label: 'Today' }, { key: 'd7', label: 'Last 7 days' }, { key: 'next7', label: 'Next 7 days' }, { key: 'custom', label: 'Custom' },
+    { key: 'today', label: 'Today' }, { key: 'd7', label: 'Last 7 days' }, { key: 'next7', label: 'Next 7 days' },
+    { key: 'all', label: 'All' }, { key: 'custom', label: 'Custom' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const th = 'text-left text-[10.5px] uppercase tracking-wide font-bold text-ink-faint px-3 py-2.5'
