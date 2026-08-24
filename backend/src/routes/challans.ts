@@ -118,10 +118,16 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
   }
   const from = parseMs(req.query.from)
   const to = parseMs(req.query.to)
-  const [history, shortNameByGstin, org] = await Promise.all([
-    buildDispatchHistory(orgId, from, to, { includeUndispatchedInWindow: true }),
+  // Client narrowing happens IN the query (see buildDispatchHistory's clientName opt), not in the
+  // browser — one client is the common view and the org's other POs are pure waste on the wire.
+  const clientName = typeof req.query.client === 'string' && req.query.client.trim() ? req.query.client.trim() : undefined
+  const [history, shortNameByGstin, org, allClients] = await Promise.all([
+    buildDispatchHistory(orgId, from, to, { includeUndispatchedInWindow: true, clientName }),
     shortNameMap(orgId),
     Organization.findOne({ slug: orgId }).select('company.gstin').lean() as Promise<any>,
+    // The dropdown's options must span every client, not just the one currently selected — otherwise
+    // narrowing server-side would strand the user with no way to switch away. Cheap distinct.
+    PoDraft.distinct('clientName', { orgId, status: { $ne: 'discarded' } }) as Promise<string[]>,
   ])
   const orgGstin = org?.company?.gstin ?? null
   const key = (po: string, gstin: string) => `${po}|||${gstin}`
@@ -292,7 +298,10 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
     demand: zeroTrip(r.demand), dispatched: zeroTrip(r.dispatched), accepted: zeroTrip(r.accepted),
     damaged: zeroTrip(r.damaged), rejected: zeroTrip(r.rejected),
   }))
-  res.json({ rows: outRows, counts, moneyAccess: money })
+  res.json({
+    rows: outRows, counts, moneyAccess: money,
+    clients: (allClients ?? []).filter(Boolean).sort((a, b) => a.localeCompare(b)),
+  })
 })
 
 // Recognise a forgotten dispatch from its GRN: a GRN is in but our team never keyed the dispatch, so the

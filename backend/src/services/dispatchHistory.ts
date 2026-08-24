@@ -69,6 +69,10 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   // wants "what's due/expected in this period" to include not-yet-shipped POs, so it falls back to the
   // PO's target date for those rows — matching what this page's client-side filter used to do.
   includeUndispatchedInWindow?: boolean
+  // Narrow to ONE client at the query, not after the fact. SO Dispatch defaults to a single client, and
+  // without this every request still paid for the whole org (263 of 310 POs are one client) just to have
+  // the browser discard the rest. A PO's client never changes, so this is safe to push all the way down.
+  clientName?: string
 }): Promise<DispatchHistoryRow[]> {
   const fromMs = from?.getTime(), toMs = to?.getTime()
   const windowed = fromMs != null || toMs != null
@@ -83,8 +87,10 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   // loop → orderedValue 0), so this pass gets every PO's identity + target date cheaply; the real ordered
   // value is fetched below for only the POs that actually end up relevant to this call.
   const LIGHT_DRAFT_FIELDS = 'sourcePos.poNumber sourcePos.clientGstin poNumber clientGstin clientName dispatchTargetDate createdAt status'
+  const draftQuery: Record<string, unknown> = { orgId, status: { $ne: 'discarded' } }
+  if (opts?.clientName) draftQuery.clientName = opts.clientName
   const [drafts, relevantPos] = await Promise.all([
-    PoDraft.find({ orgId, status: { $ne: 'discarded' } }).select(LIGHT_DRAFT_FIELDS),
+    PoDraft.find(draftQuery).select(LIGHT_DRAFT_FIELDS),
     windowed ? posDispatchedInWindow(orgId, from, to) : Promise.resolve(null),
   ])
 

@@ -92,6 +92,7 @@ export default function SalesOrderDispatcherPage() {
   const { user } = useAuth()
   const canDelete = !!user && (user.roles.includes('plant_manager') || user.roles.includes('ops_manager'))   // matches DELETE /po/:id's own gate
   const [overview, setOverview] = useState<OverviewRow[]>([])
+  const [allClients, setAllClients] = useState<string[]>([])   // every client in the org, from the server — the dropdown's options
   const [moneyAccess, setMoneyAccess] = useState(true)   // false → ₹ figures are server-redacted to 0; hide the ₹ view option
   const [now] = useState(() => Date.now())   // stable clock for the time-window presets
   const [loaded, setLoaded] = useState(false)
@@ -160,12 +161,16 @@ export default function SalesOrderDispatcherPage() {
       const params = new URLSearchParams()
       if (range.from != null) params.set('from', String(range.from))
       if (range.to != null) params.set('to', String(range.to))
+      // Sent so the SERVER narrows to this client — it used to be a browser-side filter, which meant
+      // every request paid for the whole org's POs and then discarded most of them.
+      if (clientFilter) params.set('client', clientFilter)
       const qs = params.toString()
-      const r = await apiGet<{ rows: OverviewRow[]; counts: Counts; moneyAccess: boolean }>(`/challans/grn-overview${qs ? `?${qs}` : ''}`)
+      const r = await apiGet<{ rows: OverviewRow[]; counts: Counts; moneyAccess: boolean; clients?: string[] }>(`/challans/grn-overview${qs ? `?${qs}` : ''}`)
       setOverview(r.rows)
       setMoneyAccess(r.moneyAccess)
+      if (r.clients) setAllClients(r.clients)
     } catch (e) { setListErr(String((e as Error).message ?? e)) } finally { setLoaded(true) }
-  }, [range.from, range.to])
+  }, [range.from, range.to, clientFilter])
   useEffect(() => { loadOverview() }, [loadOverview])
   // ₹ was picked before we knew this viewer is money-blind (or the role changed) — fall back to Units.
   useEffect(() => { if (!moneyAccess && basis === 'value') setBasis('units') }, [moneyAccess, basis, setBasis])
@@ -275,12 +280,12 @@ export default function SalesOrderDispatcherPage() {
     setPage(1)
   }
 
-  // Distinct clients for the dropdown (≥2 gate), pruned if a stale sticky value no longer applies.
-  const clients = useMemo(() => {
-    const s = new Set<string>()
-    for (const r of overview) { const c = (r.clientName ?? '').trim(); if (c) s.add(c) }
-    return [...s].sort((a, b) => a.localeCompare(b))
-  }, [overview])
+  // Dropdown options come from the SERVER's org-wide client list, not from the rows in view. Deriving
+  // them from `overview` was only ever right while every client's rows were fetched — now that the query
+  // narrows to one client it would leave you stuck on that client with nothing else to pick. It also
+  // fixes a silent bug: a client with no POs in the current window (e.g. the FirstClub default on a day
+  // it has none) used to be pruned out of the sticky filter on load, resetting it to "All clients".
+  const clients = allClients
   usePruneStaleFilter(clientFilter, setClientFilter, clients, loaded)
 
   // A PO's fill/rejection only mean something once we have its GRN — an awaiting-GRN or not-yet-shipped PO
