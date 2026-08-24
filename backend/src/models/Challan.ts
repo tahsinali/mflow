@@ -82,6 +82,12 @@ const ChallanSchema = new mongoose.Schema({
 
 ChallanSchema.index({ orgId: 1, status: 1 })
 
+// SO Dispatch windows challans by dispatch date (posDispatchedInWindow) and looks them up per-PO
+// (the grn-overview route's priced-lines query). Without these both fall back to scanning every
+// dispatched challan in the org — measured at ~330ms and growing with each shipment.
+ChallanSchema.index({ orgId: 1, status: 1, dispatchedAt: -1 })
+ChallanSchema.index({ orgId: 1, poNumbers: 1 })
+
 // The statuses that mean a challan HAS physically shipped: 'dispatched' plus the post-GRN states
 // 'reconciled'/'discrepancy' (a GRN upload flips a dispatched challan to one of these, but the goods
 // still left the door). Any report of "what was dispatched/shipped/delivered" must count all three —

@@ -89,10 +89,29 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   const LIGHT_DRAFT_FIELDS = 'sourcePos.poNumber sourcePos.clientGstin poNumber clientGstin clientName dispatchTargetDate createdAt status'
   const draftQuery: Record<string, unknown> = { orgId, status: { $ne: 'discarded' } }
   if (opts?.clientName) draftQuery.clientName = opts.clientName
-  const [drafts, relevantPos] = await Promise.all([
-    PoDraft.find(draftQuery).select(LIGHT_DRAFT_FIELDS),
-    windowed ? posDispatchedInWindow(orgId, from, to) : Promise.resolve(null),
-  ])
+
+  // The window is pushed INTO the draft query rather than applied to the results. This used to fetch
+  // every non-discarded draft in the org on every request and narrow afterwards in JS — measured at
+  // 675ms for 114 drafts versus 54ms for the 4 a "Today" window actually needs, and it was the single
+  // biggest cost on the page. That means waiting for posDispatchedInWindow instead of racing it (one
+  // extra round trip, worth it many times over). A draft is in scope when any member PO shipped inside
+  // the window, or — for the "what's due" view — its own target date falls inside it; the targetDate
+  // fallback to createdAt below is mirrored here so dateless drafts aren't silently dropped.
+  const relevantPos = windowed ? await posDispatchedInWindow(orgId, from, to) : null
+  if (windowed) {
+    const dateCond: Record<string, Date> = {}
+    if (from) dateCond.$gte = from
+    if (to) dateCond.$lte = to
+    const or: Record<string, unknown>[] = []
+    if (relevantPos!.size) or.push({ 'sourcePos.poNumber': { $in: [...relevantPos!] } })
+    if (opts?.includeUndispatchedInWindow) {
+      or.push({ dispatchTargetDate: dateCond })
+      or.push({ dispatchTargetDate: null, createdAt: dateCond })
+    }
+    if (!or.length) return []            // nothing shipped in-window and no due-date fallback → no rows
+    draftQuery.$or = or
+  }
+  const drafts = await PoDraft.find(draftQuery).select(LIGHT_DRAFT_FIELDS)
 
   // Dedupe member POs (first draft wins), remembering the PO's target date. orderedValue is a 0
   // placeholder here (lines wasn't fetched) — filled in for real below, for whichever POs are relevant.
