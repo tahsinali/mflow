@@ -81,7 +81,10 @@ export default function SalesOrderDispatcherPage() {
   const [listErr, setListErr] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null)   // draftId of the PO being deleted
   const [status, setStatus] = useStickyState('grn.status', 'all') as [StatusFilter, (v: StatusFilter) => void]
-  const [clientFilter, setClientFilter] = useStickyState('grn.client')
+  // Defaults to FirstClub (the dominant client) per Tahsin's request — a fresh tab's first load lands
+  // narrowed instead of "All clients". usePruneStaleFilter below still clears it if that name ever stops
+  // matching (empty options list, or client renamed) rather than leaving a silently-empty board.
+  const [clientFilter, setClientFilter] = useStickyState('grn.client', 'Firstclub Technology PVT. LTD')
   const [q, setQ] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('variance')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')

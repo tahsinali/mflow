@@ -73,16 +73,23 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   const fromMs = from?.getTime(), toMs = to?.getTime()
   const windowed = fromMs != null || toMs != null
 
-  // NOT .lean() on drafts: memberPosFromDraft (services/poCloseout.ts) calls draft.get(...), which
-  // requires a hydrated Mongoose document — matches how every other caller of that helper invokes it.
-  const [drafts, closeouts, relevantPos] = await Promise.all([
-    PoDraft.find({ orgId, status: { $ne: 'discarded' } }),
-    PoCloseout.find({ orgId }).lean(),
+  // NOT .lean(): memberPosFromDraft (services/poCloseout.ts) calls draft.get(...), which requires a
+  // hydrated Mongoose document — matches how every other caller of that helper invokes it.
+  //
+  // Projected to EXCLUDE sourcePos.lines / lines (the per-SKU order data) on this first pass. Checked
+  // directly against the cluster: fetching those two nested arrays for all ~115 open drafts costs ~4.5s
+  // on their own, every time, regardless of the date window — while every other field on those same
+  // drafts costs well under a second. memberPosFromDraft degrades gracefully with lines absent (an empty
+  // loop → orderedValue 0), so this pass gets every PO's identity + target date cheaply; the real ordered
+  // value is fetched below for only the POs that actually end up relevant to this call.
+  const LIGHT_DRAFT_FIELDS = 'sourcePos.poNumber sourcePos.clientGstin poNumber clientGstin clientName dispatchTargetDate createdAt status'
+  const [drafts, relevantPos] = await Promise.all([
+    PoDraft.find({ orgId, status: { $ne: 'discarded' } }).select(LIGHT_DRAFT_FIELDS),
     windowed ? posDispatchedInWindow(orgId, from, to) : Promise.resolve(null),
   ])
-  const closeoutByPo = new Map(closeouts.map(c => [key(c.poNumber as string, c.clientGstin as string), c]))
 
-  // Dedupe member POs (first draft wins), remembering the PO's target date.
+  // Dedupe member POs (first draft wins), remembering the PO's target date. orderedValue is a 0
+  // placeholder here (lines wasn't fetched) — filled in for real below, for whichever POs are relevant.
   const members = new Map<string, { poNumber: string; clientGstin: string; clientName: string | null; draftId: string; orderedValue: number; targetDate: Date; receivedAt: Date; draftStatus: string }>()
   for (const d of drafts) {
     const targetDate = (d.dispatchTargetDate as Date) ?? (d.createdAt as Date)
@@ -91,6 +98,38 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
     for (const m of memberPosFromDraft(d as any)) {
       const k = key(m.poNumber, m.clientGstin)
       if (!members.has(k)) members.set(k, { poNumber: m.poNumber, clientGstin: m.clientGstin, clientName: (d.clientName as string) ?? null, draftId: String(d._id), orderedValue: m.orderedValue, targetDate, receivedAt, draftStatus })
+    }
+  }
+
+  // A member PO is relevant to a windowed call when either it has a challan dispatched in-window
+  // (relevantPos, precomputed once for the org above) or — for GRN Reconciliation's "what's due" view —
+  // its target date falls in the window. An unwindowed call (po.ts, /dispatch-history "All") treats
+  // every member as relevant. Used both to scope the two queries below to a handful of POs instead of
+  // the whole org, and (in the per-PO loop further down) to skip the expensive live-dispatch lookup for
+  // anything provably outside the window.
+  const isRelevant = (m: { poNumber: string; targetDate: Date }): boolean => {
+    if (!windowed) return true
+    if (relevantPos!.has(m.poNumber)) return true
+    return !!(opts?.includeUndispatchedInWindow &&
+      (fromMs == null || m.targetDate.getTime() >= fromMs) && (toMs == null || m.targetDate.getTime() <= toMs))
+  }
+  const relevantMembers = [...members.values()].filter(isRelevant)
+  const relevantDraftIds = [...new Set(relevantMembers.map(m => m.draftId))]
+  const relevantPoNumbers = [...new Set(relevantMembers.map(m => m.poNumber))]
+
+  // Two more fetches, now scoped to only the relevant POs instead of the whole org:
+  //  • closeouts — was previously fetched unscoped up front (every closed PO ever, org-wide).
+  //  • heavyDrafts — the real ordered value needs the expensive sourcePos/lines fields skipped above;
+  //    fetch them only for the drafts behind a relevant member.
+  const [closeouts, heavyDrafts] = await Promise.all([
+    relevantPoNumbers.length ? PoCloseout.find({ orgId, poNumber: { $in: relevantPoNumbers } }).lean() : Promise.resolve([]),
+    relevantDraftIds.length ? PoDraft.find({ orgId, _id: { $in: relevantDraftIds } }).select('sourcePos poNumber lines clientGstin') : Promise.resolve([]),
+  ])
+  const closeoutByPo = new Map(closeouts.map(c => [key(c.poNumber as string, c.clientGstin as string), c]))
+  for (const d of heavyDrafts) {
+    for (const m of memberPosFromDraft(d as any)) {
+      const existing = members.get(key(m.poNumber, m.clientGstin))
+      if (existing) existing.orderedValue = m.orderedValue
     }
   }
 
@@ -117,16 +156,10 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         challanIds: ((snap.challanIds as any[]) ?? []).map(String),
       }
     }
-    // When windowed, skip the expensive live-dispatch lookup for a PO that provably has nothing in the
-    // window: no challan of ANY PO dispatched in [from,to] named this one (relevantPos, precomputed once
-    // for the whole org), and — for GRN Reconciliation's "what's due" view — its target date isn't in the
-    // window either. Such a PO would be dropped by the window filter below regardless of what
+    // Skip the expensive live-dispatch lookup for a PO that isRelevant() already says can't appear in a
+    // windowed result — it would be dropped by the window filter below regardless of what
     // dispatchedForPo returns, so there is nothing correctness-wise to lose by not calling it.
-    if (relevantPos && !relevantPos.has(m.poNumber)) {
-      const dueInWindow = opts?.includeUndispatchedInWindow &&
-        (fromMs == null || m.targetDate.getTime() >= fromMs) && (toMs == null || m.targetDate.getTime() <= toMs)
-      if (!dueInWindow) return null
-    }
+    if (!isRelevant(m)) return null
     const d = await dispatchedForPo(orgId, m.poNumber, m.clientGstin, { from, to })
     // A run already marked completed/expired is "closed" (a legacy close, pre-snapshot). For a closed PO
     // MLOT is final, so compute it live (ordered−dispatched + dispatched−received) even without a snapshot.
