@@ -88,6 +88,11 @@ ChallanSchema.index({ orgId: 1, status: 1 })
 ChallanSchema.index({ orgId: 1, status: 1, dispatchedAt: -1 })
 ChallanSchema.index({ orgId: 1, poNumbers: 1 })
 
+// The other half of the same $or: a legacy/untagged challan is reached through its line's job
+// (dispatchAttribution's rule, and the purge's Challan scoping). Unindexed this was the slowest
+// branch of the grn-overview priced-lines query — 421ms of its 462ms.
+ChallanSchema.index({ orgId: 1, 'lines.jobId': 1 })
+
 // The statuses that mean a challan HAS physically shipped: 'dispatched' plus the post-GRN states
 // 'reconciled'/'discrepancy' (a GRN upload flips a dispatched challan to one of these, but the goods
 // still left the door). Any report of "what was dispatched/shipped/delivered" must count all three —
