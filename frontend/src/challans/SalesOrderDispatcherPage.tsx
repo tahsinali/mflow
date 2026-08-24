@@ -673,7 +673,8 @@ export default function SalesOrderDispatcherPage() {
                   <td className={td}>
                     {r.poStatus === 'open' && (
                       <input type="checkbox" checked={selectedForRun.has(r.draftId)} disabled={!canSelectForRun(r)}
-                        onChange={() => toggleSelectForRun(r)} title="Select to combine into one tracking run" />
+                        onChange={() => toggleSelectForRun(r)} title="Select to combine into one tracking run"
+                        className="h-4 w-4 cursor-pointer accent-accent disabled:cursor-not-allowed disabled:opacity-30" />
                     )}
                   </td>
                   <td className={td}>
