@@ -19,8 +19,10 @@ import { resolvePoForClient } from '../services/grnMatch'
 import { recognizeDispatchFromGrn } from '../services/grnDispatchRecognition'
 import GrnReceipt from '../models/GrnReceipt'
 import PoDraft from '../models/PoDraft'
+import PoCloseout from '../models/PoCloseout'
 import ClientSkuMapping from '../models/ClientSkuMapping'
 import { shortNameMap } from '../services/clientShortNames'
+import { computeRunLabel } from '../services/poRun'
 import { getPoDispatchLines } from '../services/poDispatchDetail'
 
 const router = Router()
@@ -272,6 +274,7 @@ router.get('/grn-overview', requireAuth, async (req, res) => {
       poReceivedAt: h.poReceivedAt,
       mlotTotal: h.mlotTotal, mlotProvisional: h.mlotProvisional,
       dispatchedAt: h.dispatchedAt, dispatchTargetDate: h.dispatchTargetDate,
+      runLabel: h.runLabel,
     }
   })
   const counts = {
@@ -321,6 +324,47 @@ router.post('/grn-overview/record-dispatch', requireAuth, async (req, res) => {
     console.error('[grn record-dispatch]', err)
     res.status(400).json({ error: 'record_dispatch_failed' })
   }
+})
+
+// Combine 2+ open POs into one cosmetic tracking run ({ClientShortName}_{MonthLetter}_{DD} — see
+// poRun.computeRunLabel). Same client + same Dispatch Target date required (server-revalidated, not just
+// trusted from the client); poNumber/GRN-matching identity is untouched, this only sets a display label.
+router.post('/grn-overview/combine-run', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const draftIds = Array.isArray(req.body?.draftIds) ? [...new Set(req.body.draftIds.map(String))] : []
+  if (draftIds.length < 2) return res.status(400).json({ error: 'need_at_least_two' })
+  const orgId = res.locals.orgId
+  const drafts = await PoDraft.find({ _id: { $in: draftIds }, orgId, status: { $ne: 'discarded' } })
+  if (drafts.length !== draftIds.length) return res.status(404).json({ error: 'draft_not_found' })
+  if (drafts.some(d => ['completed', 'expired'].includes(d.get('status') as string))) return res.status(409).json({ error: 'has_closed_po' })
+
+  const clientGstins = new Set(drafts.map(d => d.get('clientGstin') as string))
+  if (clientGstins.size > 1) return res.status(400).json({ error: 'different_clients' })
+  const dayKey = (d: Date) => new Date(d).toISOString().slice(0, 10)
+  const targetDays = new Set(drafts.map(d => dayKey(d.get('dispatchTargetDate') as Date)))
+  if (targetDays.size > 1) return res.status(400).json({ error: 'different_dates' })
+
+  const poNumbers = drafts.flatMap(d => ((d.get('sourcePos') as any[] ?? []).map(s => s.poNumber).filter(Boolean)))
+  if (poNumbers.length && await PoCloseout.exists({ orgId, poNumber: { $in: poNumbers } })) {
+    return res.status(409).json({ error: 'has_closed_po' })
+  }
+
+  const clientGstin = [...clientGstins][0]
+  const clientName = (drafts[0].get('clientName') as string) ?? null
+  const dispatchTargetDate = drafts[0].get('dispatchTargetDate') as Date
+  const shortName = (await shortNameMap(orgId)).get(clientGstin) ?? null
+  const runLabel = computeRunLabel(shortName, clientName, dispatchTargetDate)
+  await PoDraft.updateMany({ _id: { $in: draftIds }, orgId }, { $set: { runLabel } })
+  res.json({ ok: true, runLabel })
+})
+
+// Undo a mis-combine — clears one PO's draft back to no run label. Same edit-role gate as combine.
+router.post('/grn-overview/clear-run', requireAuth, async (req, res) => {
+  if (!canOperate(res) && !canManage(res)) return res.status(403).json({ error: 'forbidden' })
+  const draftId = String(req.body?.draftId ?? '').trim()
+  if (!draftId) return res.status(400).json({ error: 'bad_request' })
+  await PoDraft.updateOne({ _id: draftId, orgId: res.locals.orgId }, { $set: { runLabel: null } })
+  res.json({ ok: true })
 })
 
 // GRN detail — every ingested GRN document on a per-PO receipt, with the lines parsed off each PDF

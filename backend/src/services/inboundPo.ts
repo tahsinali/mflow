@@ -3,8 +3,9 @@ import PoDraft from '../models/PoDraft'
 import { parsePoPdf, type ParsedPo } from './poParse'
 import { fetchInboundPdfBase64, senderAllowed, extractEmail } from './resendInbound'
 import { sendResendEmail, resolvePoRecipients, esc } from './email'
-import { aggregatePoLines, rawLine, runPoNumber, determineLines } from './poRun'
+import { aggregatePoLines, rawLine, runPoNumber, determineLines, computeRunLabel } from './poRun'
 import { parseDispatchTarget, isRush, dispatchDayKey, dueDateFromParsed } from './poDates'
+import { shortNameMap } from './clientShortNames'
 
 // Orchestrates one inbound `email.received` event into a PO run. The webhook route has already verified
 // the Svix signature (proving the request is really from Resend); everything here is trust + parse +
@@ -213,7 +214,10 @@ export async function processInboundPo(
         })
         const aggregated = aggregatePoLines(sourcePos.map(s => ({ lines: s.lines })))
         const lines = await determineLines(org.orgId, parsed.clientGstin, parsed.clientName, aggregated)
-        run.set({ sourcePos, lines, poNumber: runPoNumber(sourcePos) })
+        // sourcePos just grew to 2+ (this run now combines multiple POs) — (re)compute the cosmetic label.
+        const shortName = (await shortNameMap(org.orgId)).get(parsed.clientGstin) ?? null
+        const runLabel = computeRunLabel(shortName, parsed.clientName, effectiveDate!)  // non-null: only reached inside `if (dayKey)`, which is truthy only when effectiveDate is set
+        run.set({ sourcePos, lines, poNumber: runPoNumber(sourcePos), runLabel })
         run.markModified('sourcePos'); run.markModified('lines')
         await run.save()
         await notify(org.settings, `PO received & added to run — ${parsed.clientName || 'client'} (${parsed.poNumber})`, [

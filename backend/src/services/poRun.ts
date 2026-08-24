@@ -1,4 +1,5 @@
 import { determineLine } from './skuDetermination'
+import { monthLetter } from './batchCode'
 
 // A "run" groups one or more uploaded POs that share a client (clientGstin) and dispatch date, so the
 // floor produces their combined quantity ONCE instead of duplicating milling/packing per PO. NOICE
@@ -38,6 +39,17 @@ export function rawLine(l: any) {
 export function runPoNumber(sourcePos: { poNumber?: string | null }[]): string | undefined {
   const nums = sourcePos.map(s => s.poNumber).filter(Boolean) as string[]
   return nums.length ? nums.join(' + ') : undefined
+}
+
+// Cosmetic tracking label for a combined run — {ClientShortName}_{MonthLetter}_{DD}, e.g. "Firstclub_H_24"
+// for an August 24 dispatch target. NOT the identity field: poNumber (runPoNumber above) stays the real
+// client PO number(s), since GRN matching/dedup key off that — this is purely a human-facing grouping
+// label, set only once a run actually combines 2+ POs. Falls back to the full client name (whitespace
+// stripped) when no short name is set in Settings → Client Setup.
+export function computeRunLabel(clientShortName: string | null | undefined, clientName: string | null | undefined, dispatchTargetDate: Date): string {
+  const base = (clientShortName || clientName || 'Client').trim().replace(/\s+/g, '') || 'Client'
+  const day = String(dispatchTargetDate.getDate()).padStart(2, '0')
+  return `${base}_${monthLetter(dispatchTargetDate.getMonth() + 1)}_${day}`
 }
 
 // Each UNKNOWN sku costs one Claude call inside determineLine. Resolving one-at-a-time made a first PO

@@ -53,6 +53,11 @@ const PoDraftSchema = new mongoose.Schema({
   poExpiryDate: { type: Date },       // when the PO lapses (drives the expiry sweep) — user-entered in review, or auto-set
                                        // from the parsed PO for inbound-auto POs
   rush: { type: Boolean, default: false },
+  // Cosmetic tracking label for a combined dispatch run ({ClientShortName}_{MonthLetter}_{DD}) — set
+  // when 2+ POs (same client, same dispatchTargetDate) are grouped, either by a human on SO Dispatch or
+  // automatically when same-day sibling POs arrive by email (services/poRun.ts computeRunLabel). NEVER
+  // used for matching/dedup — poNumber stays the real client PO number(s) for that. Null on a lone PO.
+  runLabel: { type: String, default: null },
   // How this draft was started — 'upload' (drag a PDF), 'inbound_email' (auto-forwarded + parsed), or
   // 'manual' (typed from scratch). Provenance only; the review + create flow is identical for all.
   source: { type: String, enum: ['upload', 'inbound_email', 'manual'], default: 'upload' },
