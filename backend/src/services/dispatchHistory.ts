@@ -1,7 +1,9 @@
 import PoDraft from '../models/PoDraft'
 import PoCloseout from '../models/PoCloseout'
 import Challan from '../models/Challan'
+import ProductionJob from '../models/ProductionJob'
 import { memberPosFromDraft, dispatchedForPo, computeMlot } from './poCloseout'
+import { DISPATCHED_STATUSES } from './dispatchAttribution'
 
 export interface DispatchHistoryRow {
   poNumber: string; clientGstin: string; clientName: string | null
@@ -30,6 +32,33 @@ const istDay = (ms: number) => new Date(ms + 5.5 * 3600 * 1000).toISOString().sl
 
 const key = (po: string, gstin: string) => `${po}|||${gstin}`
 
+// Which PO numbers had at least one challan dispatched inside [from,to] — a SINGLE pair of batched
+// queries (mirrors the attribution rule in dispatchAttribution.ts's attributedDispatchLines: a
+// single-PO-tagged challan, or a legacy/untagged challan reached via its line's single-PO job) instead of
+// running that same check once per PO. Lets the caller skip the expensive per-PO dispatchedForPo() call
+// for every PO that provably has nothing in the window, which is most of them for a narrow window like
+// "Today" — the date filter used to be applied only after doing all that work, which is why picking a
+// narrower window never made the page faster.
+async function posDispatchedInWindow(orgId: string, from?: Date, to?: Date): Promise<Set<string>> {
+  const range: Record<string, Date> = {}
+  if (from) range.$gte = from
+  if (to) range.$lte = to
+  const challans = await Challan.find({ orgId, status: { $in: DISPATCHED_STATUSES }, dispatchedAt: range })
+    .select('poNumbers lines.jobId').lean()
+  const pos = new Set<string>()
+  const jobIds = new Set<string>()
+  for (const c of challans as any[]) {
+    const p = (c.poNumbers as string[] | undefined) ?? []
+    if (p.length === 1) pos.add(p[0])
+    for (const l of (c.lines as any[]) ?? []) if (l.jobId) jobIds.add(String(l.jobId))
+  }
+  if (jobIds.size) {
+    const jobs = await ProductionJob.find({ orgId, _id: { $in: [...jobIds] } }).select('poNumber').lean()
+    for (const j of jobs as any[]) if (j.poNumber) pos.add(j.poNumber as string)
+  }
+  return pos
+}
+
 // One row per member PO across the org. Closed POs read their frozen PoCloseout; open POs derive live.
 // The date filter/sort key off ACTUAL dispatch date (when goods actually shipped), NOT the PO's target
 // date — a future-dated PO shipped in partial loads should appear under the day it was dispatched. Each
@@ -41,11 +70,15 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   // PO's target date for those rows — matching what this page's client-side filter used to do.
   includeUndispatchedInWindow?: boolean
 }): Promise<DispatchHistoryRow[]> {
+  const fromMs = from?.getTime(), toMs = to?.getTime()
+  const windowed = fromMs != null || toMs != null
+
   // NOT .lean() on drafts: memberPosFromDraft (services/poCloseout.ts) calls draft.get(...), which
   // requires a hydrated Mongoose document — matches how every other caller of that helper invokes it.
-  const [drafts, closeouts] = await Promise.all([
+  const [drafts, closeouts, relevantPos] = await Promise.all([
     PoDraft.find({ orgId, status: { $ne: 'discarded' } }),
     PoCloseout.find({ orgId }).lean(),
+    windowed ? posDispatchedInWindow(orgId, from, to) : Promise.resolve(null),
   ])
   const closeoutByPo = new Map(closeouts.map(c => [key(c.poNumber as string, c.clientGstin as string), c]))
 
@@ -64,7 +97,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
   // Each member PO's row is independent of every other — fetch them all concurrently instead of one
   // sequential await per PO. With 100+ open POs a serial loop means 100+ round trips to Atlas one at a
   // time (same failure mode as the Daily Review 503 fix); Promise.all fires them together.
-  const rows: DispatchHistoryRow[] = await Promise.all([...members.values()].map(async m => {
+  const rawRows = await Promise.all([...members.values()].map(async (m): Promise<DispatchHistoryRow | null> => {
     const targetDate = new Date(m.targetDate).toISOString()
     const snap = closeoutByPo.get(key(m.poNumber, m.clientGstin))
     if (snap) {
@@ -83,6 +116,16 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
         dispatchTargetDate: targetDate, dispatchedAt: null, dispatchDays: [],
         challanIds: ((snap.challanIds as any[]) ?? []).map(String),
       }
+    }
+    // When windowed, skip the expensive live-dispatch lookup for a PO that provably has nothing in the
+    // window: no challan of ANY PO dispatched in [from,to] named this one (relevantPos, precomputed once
+    // for the whole org), and — for GRN Reconciliation's "what's due" view — its target date isn't in the
+    // window either. Such a PO would be dropped by the window filter below regardless of what
+    // dispatchedForPo returns, so there is nothing correctness-wise to lose by not calling it.
+    if (relevantPos && !relevantPos.has(m.poNumber)) {
+      const dueInWindow = opts?.includeUndispatchedInWindow &&
+        (fromMs == null || m.targetDate.getTime() >= fromMs) && (toMs == null || m.targetDate.getTime() <= toMs)
+      if (!dueInWindow) return null
     }
     const d = await dispatchedForPo(orgId, m.poNumber, m.clientGstin, { from, to })
     // A run already marked completed/expired is "closed" (a legacy close, pre-snapshot). For a closed PO
@@ -110,6 +153,7 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
       challanIds: d.challanIds,
     }
   }))
+  const rows: DispatchHistoryRow[] = rawRows.filter((r): r is DispatchHistoryRow => r != null)
 
   // Actual dispatch dates per PO come from its challans' dispatchedAt (a consolidated challan shares one
   // dispatchedAt across its POs). Load them once and map by challan id.
@@ -119,8 +163,6 @@ export async function buildDispatchHistory(orgId: string, from?: Date, to?: Date
     : []
   const dispAtById = new Map(challans.map(c => [String(c._id), c.dispatchedAt ? new Date(c.dispatchedAt as Date).getTime() : null]))
 
-  const fromMs = from?.getTime(), toMs = to?.getTime()
-  const windowed = fromMs != null || toMs != null
   const out: DispatchHistoryRow[] = []
   for (const r of rows) {
     const dates = r.challanIds.map(id => dispAtById.get(id)).filter((t): t is number => t != null)

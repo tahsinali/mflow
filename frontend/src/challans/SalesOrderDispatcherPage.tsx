@@ -37,7 +37,7 @@ type SortKey = 'dispatchedAt' | 'dispatchedValue' | 'receivedValue' | 'variance'
   | 'poNumber' | 'clientName' | 'grnStatus' | 'rejected' | 'dispatchTargetDate'
 const GRN_STATUS_ORDER: Record<GrnStatus, number> = { awaiting_dispatch: 0, awaiting_grn: 1, discrepancy: 2, reconciled: 3 }
 type Basis = 'units' | 'kg' | 'value'
-type Win = 'month' | 'd30' | 'd90' | 'fy' | 'all' | 'custom'
+type Win = 'today' | 'd7' | 'custom'
 const PAGE_SIZE = 50
 const inr = (n: number | null) => n == null ? '—' : `₹${Math.round(n).toLocaleString('en-IN')}`
 const units = (n: number) => n.toLocaleString('en-IN')
@@ -48,15 +48,15 @@ const pct = (r: number | null) => r == null ? '—' : `${(r * 100).toFixed(2)}%`
 const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—'
 
 // [from, to] in ms for a window preset; null bound = open-ended. Custom is handled by the caller.
+// Narrow, close-ended presets on purpose — the wider ones (month/FY/all) used to look free (client-side
+// filtering) but actually made the backend do full-org work every time regardless of what was picked;
+// "Today" as the default keeps the common case fast. Any unrecognised/legacy stored value (an older
+// preset key from localStorage) falls through to "Today" rather than silently going unbounded.
 function windowRange(w: Win, now: number): { from: number | null; to: number | null } {
+  if (w === 'custom') return { from: null, to: null }
+  if (w === 'd7') return { from: now - 7 * 864e5, to: null }
   const d = new Date(now)
-  if (w === 'all' || w === 'custom') return { from: null, to: null }
-  if (w === 'month') return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: null }
-  if (w === 'd30') return { from: now - 30 * 864e5, to: null }
-  if (w === 'd90') return { from: now - 90 * 864e5, to: null }
-  // India FY starts 1 Apr; before Apr the FY began the previous calendar year.
-  const fyStartYear = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1
-  return { from: new Date(fyStartYear, 3, 1).getTime(), to: null }
+  return { from: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), to: null }
 }
 const fmtDateTime = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 // Translate a commit/move error code into operator-facing text. Anything unrecognised falls back to the raw code.
@@ -84,7 +84,7 @@ export default function SalesOrderDispatcherPage() {
   const [sortKey, setSortKey] = useState<SortKey>('variance')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [basis, setBasis] = useStickyState('grn.basis', 'units') as [Basis, (v: Basis) => void]  // Units / Kg / ₹
-  const [win, setWin] = useStickyState('grn.win', 'month') as [Win, (v: Win) => void]            // time window (dispatch date)
+  const [win, setWin] = useStickyState('grn.win', 'today') as [Win, (v: Win) => void]            // time window (dispatch date)
   const [customFrom, setCustomFrom] = useStickyState('grn.from')
   const [customTo, setCustomTo] = useStickyState('grn.to')
   const [closedOnly, setClosedOnly] = useStickyState('grn.closed')   // '1' = only closed POs (truer fill rate)
@@ -348,8 +348,7 @@ export default function SalesOrderDispatcherPage() {
     { key: 'reconciled', label: 'Reconciled', n: chipCounts.reconciled },
   ]
   const winChips: { key: Win; label: string }[] = [
-    { key: 'month', label: 'This month' }, { key: 'd30', label: '30d' }, { key: 'd90', label: '90d' },
-    { key: 'fy', label: 'This FY' }, { key: 'all', label: 'All' }, { key: 'custom', label: 'Custom' },
+    { key: 'today', label: 'Today' }, { key: 'd7', label: 'Last 7 days' }, { key: 'custom', label: 'Custom' },
   ]
   const sortArrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   const th = 'text-left text-xs font-medium text-gray-500 px-3 py-2'
